@@ -65,13 +65,23 @@ def _same_sh(tensors: Dict[str, Any], a: Optional[str], b: Optional[str]) -> boo
 
 
 def _in_tids(op: Dict[str, Any]) -> List[str]:
-    """Collect tensor IDs referenced in ``op`` attributes.args (fallback: input_tensor_ids)."""
+    """Collect all input tensor IDs from ``op`` attributes.args (including tensor_tuple) and input_tensor_ids."""
+    out: List[str] = []
     raw = (op.get("attributes") or {}).get("args")
-    if not isinstance(raw, list):
-        return list(op.get("input_tensor_ids") or [])
-    items = [sub for a in raw for sub in (a if isinstance(a, list) else (a,))]
-    out = [x["tensor_id"] for x in items if isinstance(x, dict) and x.get("type") in ("tensor", "tensor_ref") and x.get("tensor_id")]
-    return out or list(op.get("input_tensor_ids") or [])
+    if isinstance(raw, list):
+        items = [sub for a in raw for sub in (a if isinstance(a, list) else (a,))]
+        for x in items:
+            if not isinstance(x, dict):
+                continue
+            kind = x.get("type")
+            if kind in ("tensor", "tensor_ref") and x.get("tensor_id"):
+                out.append(x["tensor_id"])
+            elif kind == "tensor_tuple":
+                out.extend(t for t in (x.get("tensor_ids") or []) if t)
+    for tid in op.get("input_tensor_ids") or []:
+        if tid and tid not in out:
+            out.append(tid)
+    return out
 
 
 def _in0(op: Dict[str, Any]) -> Optional[str]:
