@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Choice-score MoE fusion (`GLM-4.7-Flash`):** unpacked `tensor_tuple` arguments and merged `input_tensor_ids` in `moe_choice_fusion._in_tids()`, restoring fusion of all 46 choice-score routers that regressed in `0.7.0`.
+
 ### Changed
 
 - **The PyTorch branch runs the torch it is validated with: torch 2.14.0 exactly.** `pip install "neurobrix[pytorch]"`
