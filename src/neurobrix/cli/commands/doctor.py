@@ -5,6 +5,8 @@ not see the card); it exits non-zero when nothing can run, so it is usable in a 
 
 from __future__ import annotations
 
+from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable
+
 import logging
 import shutil
 import subprocess
@@ -89,6 +91,15 @@ def _apple_silicon() -> bool:
     return is_apple_silicon()
 
 
+def _triton_meets_floor(ver_str: str, floor: tuple[int, int, int] = (3, 5, 0)) -> bool:
+    import re
+    m = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", str(ver_str or "").strip())
+    if not m:
+        return True
+    parsed = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+    return parsed >= floor
+
+
 def _triton_engine() -> tuple[bool, str]:
     """(ready, what to say) for the Triton engine (`--triton`): nbxtensor and Triton import, and nbxtensor finds a GPU
     runtime. Torch-free: PyTorch is not this engine's dependency, and its absence is not this engine's fault."""
@@ -99,6 +110,12 @@ def _triton_engine() -> tuple[bool, str]:
         if _apple_silicon():
             return False, f"not installed ({exc}): {_MAC_TRITON}"
         return False, f"not installed ({exc}): pip install neurobrix"
+    if not _triton_meets_floor(getattr(triton, "__version__", "")):
+        return (
+            False,
+            f"Triton {getattr(triton, '__version__', 'unknown')} is too old: "
+            "Triton >= 3.5.0 (triton-windows >= 3.5.0 on Windows) is required",
+        )
     from nbxtensor.backend.cpu_backend import triton_cpu_installed
     try:
         from nbxtensor.backend.runtime import gpu_backend
@@ -175,7 +192,7 @@ def check_compute_environment() -> list[str]:
         for i in range(torch.cuda.device_count()):
             major, minor = torch.cuda.get_device_capability(i)
             sm = f"sm_{major}{minor}"
-            supported = sm in arch_list or hip_build is not None
+            supported = cuda_arch_runnable(sm, arch_list) or hip_build is not None
             mark = "ok" if supported else "NOT SUPPORTED by this PyTorch build"
             print(f"    [{i}] {torch.cuda.get_device_name(i)}  ({sm})  {mark}")
             if not supported:
