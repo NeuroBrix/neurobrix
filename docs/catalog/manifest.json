@@ -774,6 +774,31 @@
    ]
   },
   {
+   "slug": "mistralai/Devstral-Small-2-24B-Instruct-2512",
+   "family": "llm",
+   "category": "llm",
+   "container": {
+    "sha256": "3697d84bf825b91ad6a3bd6a28724f66e53ca22af260fefa2267ddb16d1d7b63",
+    "bytes": 48065363178
+   },
+   "neurotax": "5.0",
+   "licence": "apache-2.0",
+   "validation": [
+    {
+     "branch": "pytorch",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-11-27",
+     "output_sha256": "4a0c81403a3b7ae1fbaf52a497e9f4857da84958b43b2163f40bd6e7879adca8"
+    },
+    {
+     "branch": "triton",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-11-27",
+     "output_sha256": "4a0c81403a3b7ae1fbaf52a497e9f4857da84958b43b2163f40bd6e7879adca8"
+    }
+   ]
+  },
+  {
    "slug": "mistralai/Voxtral-Mini-3B-2507",
    "family": "audio_llm",
    "category": "audio_llm",
@@ -1107,6 +1132,31 @@
    ]
   },
   {
+   "slug": "Qwen/Qwen2.5-Coder-7B-Instruct",
+   "family": "llm",
+   "category": "llm",
+   "container": {
+    "sha256": "b7dc9a7a82467395acb58ad36047f230f3cfa0c264e3df3ac0638c464d67ec24",
+    "bytes": 15876343410
+   },
+   "neurotax": "5.0",
+   "licence": "apache-2.0",
+   "validation": [
+    {
+     "branch": "pytorch",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-12-01",
+     "output_sha256": "37e809e5c9791f94930ef7fe2787f1903a5733e16d40fd6f0f0a35799d0ca20c"
+    },
+    {
+     "branch": "triton",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-12-01",
+     "output_sha256": "55822af365787de91d158b4489811c428aa650014dcf42949811e83c480bc506"
+    }
+   ]
+  },
+  {
    "slug": "Qwen/Qwen3-30B-A3B-Thinking-2507",
    "family": "llm",
    "category": "llm",
@@ -1203,6 +1253,31 @@
      "platform": "NVIDIA Volta (V100), Linux",
      "judged": "2026-10-11",
      "output_sha256": "ba583c7fb4bc0b935de7c9c82499a35b2c5f8f449c06f4a82e95fc555cb4c315"
+    }
+   ]
+  },
+  {
+   "slug": "Qwen/Qwen3.8-27B",
+   "family": "llm",
+   "category": "llm",
+   "container": {
+    "sha256": "1d67ce6cf913e1291bf0e1f57e7a0e544fef75796daf3115588ad7afae456848",
+    "bytes": 54912496597
+   },
+   "neurotax": "5.0",
+   "licence": "apache-2.0",
+   "validation": [
+    {
+     "branch": "pytorch",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-11-27",
+     "output_sha256": "f7cc30d95fe654a383421bf05dfb931234f941731822f465b6f62ee258b4104a"
+    },
+    {
+     "branch": "triton",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-11-27",
+     "output_sha256": "f7cc30d95fe654a383421bf05dfb931234f941731822f465b6f62ee258b4104a"
     }
    ]
   },
@@ -1697,6 +1772,31 @@
      "platform": "Apple Silicon (Metal), macOS",
      "judged": "2026-11-07",
      "output_sha256": "54bd634831f586a1d6944ff9223d4a37555fe268afb42236d300c7287505740a"
+    }
+   ]
+  },
+  {
+   "slug": "zai-org/GLM-4.7-Flash",
+   "family": "llm",
+   "category": "llm",
+   "container": {
+    "sha256": "8ab7d1618f8e9ca8195870aa7c095f6e70c3b8926c7d167b6ad2a803a284e9d3",
+    "bytes": 59925756143
+   },
+   "neurotax": "5.0",
+   "licence": "mit",
+   "validation": [
+    {
+     "branch": "pytorch",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-11-27",
+     "output_sha256": "f7cc30d95fe654a383421bf05dfb931234f941731822f465b6f62ee258b4104a"
+    },
+    {
+     "branch": "triton",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-11-27",
+     "output_sha256": "f7cc30d95fe654a383421bf05dfb931234f941731822f465b6f62ee258b4104a"
     }
    ]
   }
