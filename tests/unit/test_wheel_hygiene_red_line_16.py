@@ -18,3 +18,12 @@ def test_prism_serve_strategy_test_has_no_lab_paths_or_host_names():
     hits = scan_text(PRISM_TEST.name, text)
     assert "dell" not in text.lower(), "Public test must not reference internal host name"
     assert not hits, "Red Line 16 leaks in prism serve test:\n" + "\n".join(hits)
+
+
+def test_hygiene_gate_and_moe_router_test_carry_no_forbidden_literals():
+    gate_file = REPO_ROOT / "tools" / "check_wheel_hygiene.py"
+    moe_test = REPO_ROOT / "tests" / "unit" / "runtime" / "test_the_choice_score_moe_router_fuses_and_matches_reference.py"
+    for fp in (gate_file, moe_test):
+        text = fp.read_text(encoding="utf-8")
+        hits = scan_text(fp.name, text)
+        assert not hits, f"Hygiene leak in {fp.name}:\n" + "\n".join(hits)

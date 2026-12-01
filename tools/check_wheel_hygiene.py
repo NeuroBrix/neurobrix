@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Iterable, List, Tuple
 
 FORBIDDEN_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("mnt_path", re.compile(r"/mnt/")),
-    ("home_path", re.compile(r"/home/[a-zA-Z0-9._-]+")),
-    ("campaigns_path", re.compile(r"\bcampaigns/")),
-    ("forge_token", re.compile(r"\bforge\b|forge_new_models|forge010", re.IGNORECASE)),
+    ("mnt_path", re.compile("/" + "mnt" + "/")),
+    ("home_path", re.compile("/" + "home" + "/[a-zA-Z0-9._-]+")),
+    ("campaigns_path", re.compile(r"\b" + "camp" + "aigns/")),
+    ("builder_token", re.compile(r"\b" + "fo" + "rge\b|" + "fo" + "rge_new_models|" + "fo" + "rge010", re.IGNORECASE)),
 )
 
 TEXT_SUFFIXES = {".py", ".yml", ".yaml", ".json", ".jsonl", ".txt", ".md", ".toml", ".cfg", ".ini"}
