@@ -25,7 +25,7 @@ CALLS = []
 def hw(tmp_path, monkeypatch):
     monkeypatch.setattr(A, "HARDWARE_DIR", tmp_path)
     CALLS.clear()
-    monkeypatch.setattr(P, "matmul_tflops", lambda t, *a, **k: CALLS.append("gemm") or {"best": 10.0})
+    monkeypatch.setattr(P, "matmul_tflops_for_engine", lambda t, *a, **k: CALLS.append("gemm") or {"best": 10.0})
     monkeypatch.setattr(P, "copies", lambda *a, **k: CALLS.append("copies") or
                         {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0, "h2d_pageable_gbps": 5.0})
     monkeypatch.setattr(P, "gemv_gbps", lambda *a, **k: CALLS.append("gemv") or 400.0)

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- **`neurobrix doctor` CUDA architecture runnability & Triton version floor**: `doctor` now uses single-source `cuda_arch_runnable` so Ada (`sm_89`) and Pascal (`sm_61`) GPUs pass cleanly on `cu126` builds, and enforces `Triton >= 3.5.0` (`triton-windows >= 3.5.0` on Windows) by name.
+- **PyTorch first-launch GEMM probe decoupled from Triton**: `facts_probe.matmul_tflops_for_engine` now measures via `torch.mm` for `compiled`/`sequential` modes (keyed on `engine == "compiled"` from `host_footprint.engine_of`), keeping the PyTorch branch independent of Triton `autotune.buckets`.
 
 ## [0.7.5] - 2026-12-01
 ### Added

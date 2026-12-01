@@ -38,6 +38,22 @@ from nbxtensor.io.read_rate import cold_read_gbps as storage_read_gbps, evict  #
 from nbxtensor import device as _nbx_device
 
 
+def matmul_tflops_for_engine(
+    dtype: str,
+    sizes: Sequence[int],
+    warmup: int,
+    rep: int,
+    engine: Optional[str] = None,
+) -> Dict[str, float]:
+    """Measure square GEMM TFLOP/s on the Triton engine (torch-free twin of pytorch.prism.facts_probe)."""
+    if engine not in (None, "triton"):
+        raise ValueError(
+            f"matmul_tflops_for_engine: engine {engine!r} is the PyTorch branch's, measured by its own Prism "
+            "(neurobrix.pytorch.prism.facts_probe); the Triton Prism measures the Triton engine"
+        )
+    return matmul_tflops(dtype, sizes, warmup, rep)
+
+
 def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
     """The weight bandwidth one decode step's matrix-vector product reaches on the ENGINE: x[1, k] @ W[n, k]^T, the
     linear of a generated token, timed over `reps` launches; W's bytes / time. A decode is weight-bound and an engine
