@@ -252,7 +252,7 @@ def price_working_set(topologies: Dict[str, ExpertTopology], weight_bytes: Dict[
 
 def routing_reuse(cache_path, component: str) -> Optional[List[Tuple[float, float]]]:
     """The routing's reuse curve of a routed component — {slots per layer: hit rate}, the share of a store layer's routed
-    experts an LRU cache of that many slots per layer finds, recorded from a decode (the Dell, Qwen3-30B-A3B,
+    experts an LRU cache of that many slots per layer finds, recorded from a decode (the reference GPU host, Qwen3-30B-A3B,
     2026-10-28: 8 -> 0.30, 16 -> 0.53, 32 -> 0.74, 64 -> 0.93, 96 -> 0.96). Read as the calibration record is
     (`precision_contract.load_calibration`): the ARTIFACT's own section first (components/<component>/profile.json
     `routing_reuse.hit_by_slots_per_layer`, embedded by the container builder), else the ENGINE STORE beside the calibration records

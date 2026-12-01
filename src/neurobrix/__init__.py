@@ -20,7 +20,7 @@ else:
 
 # The engine's tensor library is the installed `nbxtensor` package, the release `pyproject.toml` pins (its own repository).
 # The library's replay cache follows the engine's home: nbxtensor reads NEUROBRIX_REPLAY_CACHE, else ~/.neurobrix; a
-# configured NEUROBRIX_HOME is told to it before it is imported (the Mac's new-user run, 2026-11-07)
+# configured NEUROBRIX_HOME is told to it before it is imported (Apple silicon's new-user run, 2026-11-07)
 import os as _os
 if _os.environ.get("NEUROBRIX_HOME") and not _os.environ.get("NEUROBRIX_REPLAY_CACHE"):
     _os.environ["NEUROBRIX_REPLAY_CACHE"] = _os.path.join(_os.path.expanduser(_os.environ["NEUROBRIX_HOME"]), "replay_cache")

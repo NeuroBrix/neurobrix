@@ -563,7 +563,7 @@ class TritonDtypeEngine:
             # promotion `launch_keys.mm_dtypes` and its kin decide), not the operands' dtype nor the store. On hardware
             # that computes bf16 natively the compiled branch casts a GEMM's or a conv's float operands to bf16
             # (`_wrap_lower_precision`); the Triton wrapper took them as they came, so an island's fp32 output stayed
-            # fp32 through every self-managed op after it (2 017 policy sites on Sana's transformer, the Mac, 06:40).
+            # fp32 through every self-managed op after it (2 017 policy sites on Sana's transformer, Apple silicon, 06:40).
             # An island — the build's or the calibration's (returned above) — keeps fp32. Under fp16 compute without
             # native bf16 nothing changes: the in-kernel widening IS the compiled branch's fp32-internal rule there.
             from neurobrix.core.dtype.built_island import is_built_fp32_island

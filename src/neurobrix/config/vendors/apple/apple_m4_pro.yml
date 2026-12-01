@@ -48,7 +48,7 @@ memory:
   # aten._softmax::6 = weights 157 + live tensors 3 882 + the pool's parked blocks 3 540, for a walk of 6 215 MB:
   # (7 579 - 157) / 6 215 = 1.19. The live tensors alone are 0.62x the walk: the excess is the pool's parking.
   # Output bit-equal to the judged artefact (7ab1111f). Native on the same request: 10 113 MB (sampled MPS driver).
-  # Since 2026-11-03 (the owner 17:22, the supervisor 17:35 7c): MEASURED BY THE ENGINE at each machine's first Triton
+  # Since 2026-11-03 (the owner 17:22, the maintainer 17:35 7c): MEASURED BY THE ENGINE at each machine's first Triton
   # launch (autodetect._measure_arena_factor, pytorch/prism/arena_probe) into its generated profile — the hand-run
   # measurement above (1.19) is kept as the reference a first launch is compared with, never served from here. The
   # first such launch on this M4 Pro (TinyLlama triton, 2026-11-03 20:02, output = its reference sha) wrote 1.477.
@@ -56,7 +56,7 @@ memory:
   # What the DRIVER holds for a temporal-stream chunk on the compiled engine, as a multiple of the chunk's PRICE (the
   # profiler's figure), per component family (the container's component name): MPS's heaps kept across the chunk's
   # ops and its other allocations are inside it, so the chunk is checked against the device limit less the engine's
-  # base, the private reserve not taken again (decision C1, the supervisor 2026-10-27 07:30). MEASURED 2026-10-26
+  # base, the private reserve not taken again (decision C1, the maintainer 2026-10-27 07:30). MEASURED 2026-10-26
   # 23:4x on the M4 Pro (torch 2.14.0, macOS 27.0.1): mochi-1-preview native at 480x848x25, VAE chunks [1,1,1,1,1]
   # priced 10 159 MB, driver peak 17 714 MB (a 1 ms sampler of torch.mps.driver_allocated_memory), the run green;
   # results/heap_slack_2026_10_26/MEASURE.md. A family not listed is priced at its tensors (the door covers it).
@@ -66,16 +66,16 @@ memory:
   # but fused into a single MPSGraph or Metal shader" — "not an implementation of the Flash Attention algorithm"; no
   # memory-efficient kernel on MPS (pytorch/pytorch#179294, maintainer, 2026-04). It writes the full [B, H, Tq, Tk]
   # scores: Allegro native at 720x1280 (79 200 tokens) added ~13 GB in the transformer's first second on an M4 Pro
-  # (the Mac, 2026-10-15). Prism prices those scores and the compiled engine runs such an attention in query chunks
+  # (Apple silicon, 2026-10-15). Prism prices those scores and the compiled engine runs such an attention in query chunks
   # (pytorch/prism/attention_scratch.py): each chunk's fp32 scores within this fraction of the device's memory, its rows
   # a multiple of this file's sdpa_math_min_chunk_rows.
   compiled_sdpa_full_scores: true
   # THE COMPILED ENGINE'S CONV3D WORKSPACE, beside its input and output, as a fraction of its input's bytes: MPS's
-  # conv3d takes about its input's size on top (a layout copy). MEASURED 2026-10-17 on an M4 Pro by the Mac
+  # conv3d takes about its input's size on top (a layout copy). MEASURED 2026-10-17 on an M4 Pro by Apple silicon
   # (_agents/archives/mac.conv3d_mps_mem_probe.py, bf16 3x3x3 96->96): input (2,96,26,512,512), in+out 4 782 MB -> 2 514 MB
   # extra; (2,96,26,256,256) -> 633 MB; (2,96,6,512,512) -> 643 MB. Wan2.1-VACE's encoder chunk ran 19.3 GB against
   # 10.9 GB priced without it.
-  # RE-MEASURED 2026-11-05 by the Mac (campagnes/2026_11_02_m4_apple/conv3d_ws/law.jsonl, run 37b): one bf16 3x3x3 C->C conv3d
+  # RE-MEASURED 2026-11-05 by Apple silicon (campagnes/2026_11_02_m4_apple/conv3d_ws/law.jsonl, run 37b): one bf16 3x3x3 C->C conv3d
   # alone per process, the workspace read as the smallest MPS watermark cap it runs under, less its input, weight and output;
   # 36 shapes (channels 64-512, frames 3/5/8, 122x214 / 242x426 / 482x850). Below a 1 GB cap nothing runs: the MPS heap is the
   # floor (floor_bytes). For inputs >= ~800 MB the workspace is 1.08-1.60 x the input (800 MB -> 896, 1 000 -> 1 087,
@@ -86,27 +86,27 @@ memory:
   # What the compiled engine's other ops hold beside input, output and operand copies while they run, per op type, as a
   # fraction of the op's first input's bytes (pytorch/prism/op_workspace.py). MPS decomposes aten::linalg_vector_norm into
   # full-size intermediates before the fp32 copy the wrapper makes: VACE's 52-frame encoder chunk held 9.95 GiB at that op
-  # where the price said 3.2 GB live (the Mac, 2026-10-18 08:10). `null` = declared, not measured: a plan holding the op is
-  # refused by name on this device until the Mac's ceiling bisection of the op alone (T = 4, 8, 16) writes the value.
+  # where the price said 3.2 GB live (Apple silicon, 2026-10-18 08:10). `null` = declared, not measured: a plan holding the op is
+  # refused by name on this device until Apple silicon's ceiling bisection of the op alone (T = 4, 8, 16) writes the value.
   compiled_op_workspace:
     aten::linalg_vector_norm: 0.01   # MEASURED 2026-10-18 on the M4 Pro (MPS, torch 2.14): the op alone, fp32 (1,96,T,512,512), dim 1, ceiling bisection: 0.01 x input at T 8 and 16 (a fixed ~650 MB floor at T 4)
   # The compiled engine's allocator retention (core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): MPS gives a tensor of at
   # least kXLargeHeap / 2 = 512 MiB a dedicated heap (OVERSIZE), rounded up to kRoundLarge = 2 MiB, and keeps it
   # cached once freed, serving only a later tensor that fits in it; cached heaps return only through garbage
   # collection above the low watermark (aten/src/ATen/mps/MPSAllocator.h). Measured: Open-Sora-v2's VAE decode, live
-  # 0.5-3.8 GB while the driver climbed to 21.2 GB as the upsampled tensors grew (the Mac, 2026-10-23 14:57).
+  # 0.5-3.8 GB while the driver climbed to 21.2 GB as the upsampled tensors grew (Apple silicon, 2026-10-23 14:57).
   compiled_allocator_retention:
     dedicated_heap_min_bytes: 536870912
     round_bytes: 2097152
-  compiled_sdpa_scores_device_fraction: 0.1     # provenance: chosen 2026-10-15 under the plan's activation headroom; the Mac measures it
+  compiled_sdpa_scores_device_fraction: 0.1     # provenance: chosen 2026-10-15 under the plan's activation headroom; Apple silicon measures it
   # MPS runs asynchronously: a chunk's freed scores stay unusable until the GPU has run the command that used them, so
-  # chunks enqueued without a wait are all alive at once (the Mac, 2026-10-15 08:01: Allegro 720x1280, 672 chunks of
+  # chunks enqueued without a wait are all alive at once (Apple silicon, 2026-10-15 08:01: Allegro 720x1280, 672 chunks of
   # 1.8 GB -> 21.3 GB of IOAccelerator buffers within one second, flat at the allocator's cap). The engine waits for the
   # device every this many chunks, and Prism prices that many chunks' scores within the budget.
   compiled_sdpa_chunks_in_flight: 2              # provenance: one chunk computing while the next is enqueued
   # How far the compiled engine's MPS pool may grow, a fraction of the device's recommended working set
   # (core/runtime/torch_allocator.py). torch's default 1.7 let the pool keep the freed buffers of a cut attention and
-  # grow past the working set into swap (Allegro 720x1280: 23.7 GB footprint on a 17.8 GB working set, the Mac,
+  # grow past the working set into swap (Allegro 720x1280: 23.7 GB footprint on a 17.8 GB working set, Apple silicon,
   # 2026-10-15 08:30); bounded, the allocator releases its cached blocks before it grows.
   compiled_allocator_memory_fraction: 1.0           # provenance: the device's own working set, the figure Prism plans in
   # MPS's pool (2026-10-18, the M4 Pro; torch 2.14): see core/runtime/torch_allocator.LOW_WATERMARK_KEY. 0.2 = VACE's encoder
@@ -335,7 +335,7 @@ measured:
   h2d_gbps: 59.3
   d2h_gbps: 66.1
   h2d_pageable_gbps: 66.3
-  # the engines' loaders, GB/s landed — measured 2026-10-27 21:48 CET on the M4 Pro by the Mac, alone (loader-rates-tool 6a8e1175 + eb15e505 cold drop msync MS_INVALIDATE): Janus-Pro-7B:language_model BF16 3.1 GB, CogVideoX-2b:transformer F16 3.0 GB, F32 re-measured 2026-10-28 01:1x on stable 58b39d7e on PixArt-XL-2-1024-MS:transformer F32 2.4 GB (the Mac, results/loader_f32_2026_10_28/run.log); compiled F16 host predates the pin fix 8d294144
+  # the engines' loaders, GB/s landed — measured 2026-10-27 21:48 CET on the M4 Pro by Apple silicon, alone (loader-rates-tool 6a8e1175 + eb15e505 cold drop msync MS_INVALIDATE): Janus-Pro-7B:language_model BF16 3.1 GB, CogVideoX-2b:transformer F16 3.0 GB, F32 re-measured 2026-10-28 01:1x on stable 58b39d7e on PixArt-XL-2-1024-MS:transformer F32 2.4 GB (Apple silicon, results/loader_f32_2026_10_28/run.log); compiled F16 host predates the pin fix 8d294144
   weight_load_gbps:
     triton:
       BF16: {device: {cold: 2.38, warm: 12.28}, host: {cold: 1.55, warm: 3.0}}
@@ -346,7 +346,7 @@ measured:
       F16: {device: {cold: 1.67, warm: 7.21}, host: {cold: 72.35, warm: 360.69}}
       F32: {device: {cold: 0.82, warm: 5.21}, host: {cold: 0.85, warm: 5.94}}
   # the decode-shaped matvec (x[1,4096] @ W[14336,4096]^T, 50 launches) per engine and dtype, GB/s of weights read —
-  # measured 2026-10-28 01:46-01:56 CET on the M4 Pro (card 0) by the Mac, alone, the VM off, gemv-facts cfd9e2ff
+  # measured 2026-10-28 01:46-01:56 CET on the M4 Pro (card 0) by Apple silicon, alone, the VM off, gemv-facts cfd9e2ff
   # (tools/profile_facts.py --card 0 --dtypes float16,bfloat16,float32; atelier results/gemv_2026_10_28/run.log)
   gemv_gbps:
     triton: {float16: 65.0, bfloat16: 67.5, float32: 73.2}
@@ -359,16 +359,16 @@ host_measured:
   # decode, bf16->fp16 conversion, upload), measured on Janus-Pro-7B triton 2026-10-27 19:0x on stable f8def0b9: the
   # language model's 2 segments (13.8 GB together, fp16) re-read 716 times in 2 348 s -> 3.28 s per 6.9 GB segment
   # per engine and stored dtype (the estimator's key, time_estimate.reload_bps): this one is the triton loader on BF16
-  # Since 2026-11-03 (the supervisor 22:50): no longer stated here — the engine measures it at each machine's first launch
+  # Since 2026-11-03 (the maintainer 22:50): no longer stated here — the engine measures it at each machine's first launch
   # (pytorch/prism/arena_probe.reloads, per stored dtype of the cache) into the generated profile's host_measured, read over
   # this block key by key; the Janus figure above (2.1 GB/s, triton BF16) stays as the reference it is compared with.
   # what a sliced stretch whose inputs wait on the host moves through host memory per second (its slices cut from the
-  # host tensors + its outputs assembled), measured IN SITU by the Mac 2026-10-28 05:12-05:16 on stable 58b39d7e
+  # host tensors + its outputs assembled), measured IN SITU by Apple silicon 2026-10-28 05:12-05:16 on stable 58b39d7e
   # (mochi-1-preview native at an imposed 8 GB rung, per-call timing inside each pass, synced): the two host-read
   # stretches moved 9.9 GiB each (halo included) in 3.61 s and 3.32 s of take_slice + put_slice -> 3.06 GB/s
   # (atelier results/s6_price_2026_10_28/MEASURE.md, diagnosis 4b)
   host_slab_gbps: 3.06
-  # the system's own share of the installed RAM, measured calm by the Mac 2026-10-26 17:50-17:55 (no run, no copy, VM
+  # the system's own share of the installed RAM, measured calm by Apple silicon 2026-10-26 17:50-17:55 (no run, no copy, VM
   # off; 30 readings 10 s apart via core/host_memory.memory_state, median available 17 582 of 24 576 MB; atelier
   # campagnes/2026_09_22_apple/results/system_share_2026_10_26/MEASURE.md)
   system_share_mb: 6994

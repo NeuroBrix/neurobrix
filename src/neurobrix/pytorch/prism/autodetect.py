@@ -180,7 +180,7 @@ _PCIE_BW_MAP = {
 
 # What every cascade answers when its OS probes find nothing: the host has no
 # accelerator, said by name, and Prism plans CPU. No compute branch is imported
-# to look again (R33; the Dell's decision 2026-10-11 20:17): a torch-build
+# to look again (R33; the reference GPU host's decision 2026-10-11 20:17): a torch-build
 # fallback made the profile depend on which build was installed and made a
 # CPU-only discovery pay a framework import.
 _NO_DEVICE: Tuple[List[Dict[str, Any]], str] = ([], "none")
@@ -389,7 +389,7 @@ def load_default_profile():
 
 
 # ============================================================================
-# MAIN DETECTION ORCHESTRATOR (OS-FIRST)
+# MAIN DETECTION coordinator (OS-FIRST)
 # ============================================================================
 
 #: One probe per engine, measured from the state a run plans in (the CLI imported, no engine yet): the
@@ -442,7 +442,7 @@ _PEAK_MB = "print(_mb('peak'))\n"
 def _measure_runtime_base_mb(engine: str) -> Optional[int]:
     """MB — what `engine`'s device work adds to a process at the planning state, measured on this machine in ONE child
     process of that engine alone (`_BASE_PROBES[engine]`: this process imports neither engine's device stack, R33).
-    Lazy (the orchestrator's ruling of 22/11/2026 17:43, line 3): measured at the first launch of THAT engine and kept
+    Lazy (the coordinator's ruling of 22/11/2026 17:43, line 3): measured at the first launch of THAT engine and kept
     in `cpu.runtime_base_mb` (`ensure_measured_facts`); the other engine's base waits for its own first launch and
     compiles nothing before. None when the probe cannot run here: a plan on this profile then says its base is
     unmeasured — a number is never written that was not measured."""
@@ -1543,8 +1543,8 @@ def _parse_system_profiler() -> List[Dict[str, Any]]:
             pcie_ver = "N/A"
         elif "amd" in vendor_str or "ati" in vendor_str:
             # An Intel Mac's Radeon: no backend of this engine drives an AMD GPU under macOS (ROCm does not exist
-            # there; the Metal device files describe Apple silicon). Refused by name, the Mac planned on its CPU — it
-            # was written as a DRIVEN AMD device before, a plan on a GPU nothing could run (the Mac's review, 2026-11-08).
+            # there; the Metal device files describe Apple silicon). Refused by name, Apple silicon planned on its CPU — it
+            # was written as a DRIVEN AMD device before, a plan on a GPU nothing could run (Apple silicon's review, 2026-11-08).
             devices.append({"model": name, "brand": "amd",
                             "refused": "no backend of this engine drives an AMD GPU under macOS (ROCm does not exist "
                                        "there; the Metal device files describe Apple silicon)"})
@@ -2240,7 +2240,7 @@ def _detect_apple_max_allocation_mb() -> int:
     device's `max_allocation_mb` for the solver to cut against. The device is asked, never a table; a profile
     that does not carry the key says "no limit below the device's memory", which is what a CUDA card gives.
 
-    The Mac, 2026-11-08: a profile regenerated without the key let a 13 912.6 MiB arena through and Open-Sora-v2's Triton
+    Apple silicon, 2026-11-08: a profile regenerated without the key let a 13 912.6 MiB arena through and Open-Sora-v2's Triton
     cell failed at weight loading; this function had swallowed its own failure. A device that cannot be asked is now a
     named refusal: a profile is never written without the fact (rule 1, ZERO FALLBACK).
     """
@@ -2458,7 +2458,7 @@ def device_sharing(index: int):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# First-launch facts (the supervisor's S2, 2026-10-27 22:20): what the time estimate reads, measured where it runs
+# First-launch facts (the maintainer's S2, 2026-10-27 22:20): what the time estimate reads, measured where it runs
 # ---------------------------------------------------------------------------------------------------------------------
 #: the quick first-launch probe (`facts_probe`): one GEMM size, 256 MB copies
 FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_bytes": 256 << 20, "copy_reps": 5,
@@ -2474,7 +2474,7 @@ FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_
 #: a load smaller than this is not a loader rate (its fixed costs dominate)
 LOADER_RATE_MIN_BYTES = 256 << 20
 #: draws of one measure agree when their spread is within this share of their median: the steadiness gate the
-#: supervisor set for profile facts a neighbour can disturb (2026-11-02 09:50) — the reload rate's three runs
+#: maintainer set for profile facts a neighbour can disturb (2026-11-02 09:50) — the reload rate's three runs
 #: (`layer_streaming._note_reload`) and the arena factor's (`_measure_arena_factor`); a policy, not a measure
 STEADY_SPREAD = 0.05
 #: the hardware profile this process runs under (set by the run once it resolved it): the one its loaders write into
@@ -2503,7 +2503,7 @@ def generated_profile(hardware_id: Optional[str]) -> Optional[Path]:
     if not str(hardware_id).startswith("default"):
         return None
     # the census module ships with the engine: one that cannot be imported or read is a broken install, raised by its
-    # own name — never taken for "no census", which would let a census shadow measure (qa 1231-n1)
+    # own name — never taken for "no census", which would let a census shadow measure (review finding-n1)
     from neurobrix.kernels import census as _census
     if _census.active():
         return None
@@ -2515,7 +2515,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     """Measure, ONCE, on a GENERATED profile (`default-*`), the device and host facts Prism's time estimate reads that
     neither the profile nor its architecture's tracked vendor file states (the quick probe), and write them with their
     source. The engine's LOADER rate is not probed here: the loader measures itself at its first real load
-    (`note_loader_rate`) — until then Prism ranks without an estimate and says so (the supervisor's decision S2,
+    (`note_loader_rate`) — until then Prism ranks without an estimate and says so (the maintainer's decision S2,
     2026-10-27 23:00). A committed profile is never written; a census shadow (no card) measures nothing. Returns what
     was added; with `container_dir` (the requested model's), only the reload rates of its own stored dtypes."""
     path = generated_profile(hardware_id)
@@ -2539,7 +2539,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     first = measured_of(devices[0])
     # the runtime's card facts, READ in this process when it sees one card (`card_facts_reader`), are read FIRST: the
     # context the driver attributes to this process is the launch's own only before any measure of this process holds
-    # memory on the card (qa 1235-1, Dell p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
+    # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
     # 306 in a child); the child, which holds nothing of this process, keeps its place after the chunk is written
     now, after_chunk = P.card_facts_readers(devices)
     added.update(P.complete_runtime_card_facts(devices, now))
@@ -2584,17 +2584,17 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # facts' write until those left the first launch)
     if added or chunks:
         _write_first(path, data, devices, first, measured_of, added, q, chunks)
-    # the Triton arena's factor is never measured at a user's first run (the supervisor 2026-11-07 12:00): its vendor
+    # the Triton arena's factor is never measured at a user's first run (the maintainer 2026-11-07 12:00): its vendor
     # file or its family declares it (core/config/loader.declared_arena_factor); a probe on whatever the user imported
     # measured 1.4 to 28 and swept uncertified kernels for 40 minutes. The bounded probe (census shapes) is 0.6.2's.
     if engine == "triton" and "expert_copy" not in first and devices[0].get("unified_memory"):
         # a unified device maps the host's experts in place (Prism's Strategy 2.5, core/runtime/expert_files.py): the
         # card-side miss copy is not its path, and its launch (Triton's own, host addresses in the tables) does not bind
-        # on Metal (the Mac, 2026-11-03 10:43) — not measured, said; the store refuses by name if it is ever reached
+        # on Metal (Apple silicon, 2026-11-03 10:43) — not measured, said; the store refuses by name if it is ever reached
         _log.debug("   [Auto-detect] expert_copy not measured: a unified device maps its experts (Strategy 2.5), the "
                    "card-side miss copy is not its path")
     elif engine == "triton" and "expert_copy" not in first:
-        # the expert store's miss copy on this card (the supervisor 2026-11-03 10:32: 75-93 % of a MoE decode's GPU time)
+        # the expert store's miss copy on this card (the maintainer 2026-11-03 10:32: 75-93 % of a MoE decode's GPU time)
         from nbxtensor.ops.moe_device_residency import measure_miss_copy
         first["expert_copy"] = {k: v for k, v in measure_miss_copy(q["copy_bytes"], q["expert_copy_reps"],
                                                                    q["expert_copy_blocks"], q["expert_copy_warps"],
@@ -2642,7 +2642,7 @@ def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloa
     pieces a token loads again — read from the container through the page cache, decoded, converted, uploaded —
     `reloaded_bytes` in `seconds`. Written on a GENERATED profile only, as `host_measured.weight_reload_gbps.{engine}.
     {stored}` when neither it nor the vendor file states it: the fact Prism prices a per-token reload with BEFORE the run
-    (`time_estimate.reload_bps`, refused by name without it — the supervisor 2026-11-02 06:40). True when written.
+    (`time_estimate.reload_bps`, refused by name without it — the maintainer 2026-11-02 06:40). True when written.
 
     `spread`: (low, high) GB/s of draws that did not agree within the steadiness gate (a busy machine). Such a measure is
     KEPT — with its spread and its date in `weight_reload_spread.{engine}.{stored}` — and the figure Prism reads is its

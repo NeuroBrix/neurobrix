@@ -180,7 +180,7 @@ def replace_model(path: Path, model: str, rows: Iterable[Dict], keyless_ops: int
     profile, never in an autotune key: volta-tensor-cores, 2026-10-08). Only with that proof may the
     rows be replaced by none.
 
-    Under an exclusive lock beside the table: many census processes (one per model, the supervisor's
+    Under an exclusive lock beside the table: many census processes (one per model, the maintainer's
     2026-09-28 21:56) write one class table, and an unlocked read-modify-write lets the last writer
     drop the rows the others wrote in between."""
     rows = list(rows)

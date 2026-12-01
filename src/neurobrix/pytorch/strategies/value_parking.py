@@ -16,7 +16,7 @@ def to_host(value: Any) -> Any:
         raise RuntimeError("ZERO FALLBACK: value parking: the Triton branch's strategies are neurobrix.triton.strategies")
     # torch.Tensor on ANY accelerator: `is_cuda` is False on MPS, and a value "parked" by it stayed in Metal's pool —
     # mochi-1-preview's VAE at an 8 GB rung held three whole 2 981 MB maps on the device the plan had put on the host
-    # (the Mac, 2026-10-27 12:06)
+    # (Apple silicon, 2026-10-27 12:06)
     dev = getattr(value, "device", None)
     kind = getattr(dev, "type", None) or str(dev or "cpu").split(":", 1)[0]
     if hasattr(value, "to") and dev is not None and kind != "cpu":

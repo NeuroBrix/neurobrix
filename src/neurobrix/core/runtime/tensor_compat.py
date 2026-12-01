@@ -20,7 +20,7 @@ from typing import Any, Optional
 def aten() -> Optional[Any]:
     """The ATen library (torch) if the process has loaded it, else None.
 
-    Shared orchestration code that must act differently when the compiled
+    Shared coordination code that must act differently when the compiled
     branch owns the device (its caching allocator, its RNG) asks here. It
     never imports the library: on the Triton branch the answer is None
     for the whole life of the process (R33).

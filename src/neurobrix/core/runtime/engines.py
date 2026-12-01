@@ -90,6 +90,6 @@ def triton_missing_message(what: str) -> str:
 def default_mode() -> tuple:
     """The mode of a run that names none, and the launch line that says it: `triton`, ALWAYS, whether torch is
     installed or not — the Triton engine is the default, the PyTorch branch is optional and runs only when its flag
-    asks for it (`--compiled`, `--sequential`; the owner via the supervisor, 23/11/2026 16:00, orders row 251; until
+    asks for it (`--compiled`, `--sequential`; the owner via the maintainer, 23/11/2026 16:00, orders row 251; until
     then the default was `compiled` where torch was installed). A mode asked for by its flag is never changed."""
     return "triton", "engine: triton (the default; --compiled or --sequential runs the PyTorch branch)"

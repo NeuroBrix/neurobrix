@@ -1,5 +1,5 @@
 """
-AudioEngine — Orchestrator for Kokoro-82M and VibeVoice-1.5B audio flows.
+AudioEngine — Coordinator for Kokoro-82M and VibeVoice-1.5B audio flows.
 
 Dispatches stage execution to model-specific handlers in stages/.
 All behavior driven by topology.json flow.audio section.
@@ -35,7 +35,7 @@ STAGE_EXECUTIONS = ("forward",)
 @register_flow("audio")
 class AudioEngine(AudioSteps, ComponentFlowHandler):
     """
-    Audio flow orchestrator for Kokoro-82M and VibeVoice-1.5B.
+    Audio flow coordinator for Kokoro-82M and VibeVoice-1.5B.
 
     Reads flow.audio from topology.json and executes stages mechanically:
     1. Input preprocessing (audio->features or text->tokens)

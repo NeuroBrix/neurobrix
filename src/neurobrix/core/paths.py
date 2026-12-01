@@ -101,7 +101,7 @@ def neurobrix_home() -> Path:
 def engine_home() -> Path:
     """The engine's home as configured ($NEUROBRIX_HOME, else ~/.neurobrix/paths.json's `home`, else ~/.neurobrix),
     neither created nor checked: what a module's directory constant is computed from at import. A constant written
-    `Path.home() / ".neurobrix" / ...` ignored a configured home (the Mac's new-user run, 2026-11-07: the replay cache,
+    `Path.home() / ".neurobrix" / ...` ignored a configured home (Apple silicon's new-user run, 2026-11-07: the replay cache,
     the license acceptances and the hardware profiles went to ~/.neurobrix while NEUROBRIX_HOME pointed elsewhere)."""
     env = os.environ.get(_ENV["home"])
     if env:
@@ -153,7 +153,7 @@ def describe() -> dict:
 # package, the environment it is installed into, and the tree it was built
 # from. pip records that last one in `direct_url.json`, so it can be read back.
 #
-# The comparison is by RESOLVED PREFIX, never by substring. `/Users/x/tmpwork`
+# The comparison is by RESOLVED PREFIX, never by substring. `<user_home>
 # is a durable directory; a guard that refused it would be disabled within a
 # week, and then it guards nothing.
 # ---------------------------------------------------------------------------

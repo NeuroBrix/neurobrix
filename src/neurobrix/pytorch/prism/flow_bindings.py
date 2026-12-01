@@ -24,7 +24,7 @@
   `grid_thw` the grid whose VALUES bind its grid symbols (the flow's contract, core/flow/vlm.py and
   triton/flow/vlm.py). Unbound, every one of them took its build extent under the placement floor:
   Ming-Lite-Omni-1.5's tower was priced at its build's 17 020 patches (4 x 17 020 x 17 020 fp32 attention, 9.9 GB
-  of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on the Mac and on a
+  of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on Apple silicon and on a
   16 GB card (2026-10-14).
 * **A VACE control encoder's pair** — under the loop component's `vace_control_conditioning`
   flag the run feeds the component `global.image` reaches the (inactive, reactive) clips stacked on
@@ -115,7 +115,7 @@ class FlowBindings:
         component. Unbound, the
         language model's sequence axis took its BUILD extent under the placement floor, the whole cache at once:
         Janus-Pro-7B, built at 704 positions (576 image tokens + 128), priced its text logits over 5 x 704 rows,
-        687.5 MB of a 1 375 MB activation figure, where the run held ~300 MB (the Dell's split on a V100, 2026-10-28)."""
+        687.5 MB of a 1 375 MB activation figure, where the run held ~300 MB (the reference GPU host's split on a V100, 2026-10-28)."""
         gen = self.flow.get("generation") or {}
         lm = gen.get("lm_component")
         if not lm or self.cache_path is None:

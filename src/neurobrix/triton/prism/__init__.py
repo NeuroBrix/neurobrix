@@ -1,5 +1,5 @@
 """
-NeuroBrix Prism - Hardware Supervisor
+NeuroBrix Prism - Hardware Maintainer
 Multi-Interconnect Topology Support with Smart Allocation
 
 Features:

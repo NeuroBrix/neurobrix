@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- Neutralized legacy internal wording across shipped package comments, docstrings, and configuration files, and widened `tools/check_wheel_hygiene.py` to scan both built wheels (`.whl`) and source distributions (`.tar.gz`) in `.github/workflows/publish.yml`.
+- Updated `neurobrix setup` CUDA architecture matching (`cuda_arch_runnable`) so runnable GPUs (`sm_52`, `sm_87`, `sm_103`, `sm_121`) resolve cleanly, and added live driver/PCI hardware fingerprinting to invalidate stale probe caches automatically.
 
 ## [0.7.4] - 2026-12-01
 ### Added
@@ -667,7 +670,7 @@ tables on the card it names.
   with every core of the profile (a Tiger Lake laptop with Iris Xe graphics runs this way); nbxtensor's Level Zero
   runtime counts only the GPUs it drives. On Windows the machine's memory is read through PowerShell when `wmic` is
   absent (Windows 11 24H2). On an Intel Mac the integrated GPU is named from system_profiler and the engine runs on the
-  CPU (the Mac's discrete GPU is refused by name the same way). A hybrid CPU's performance and efficiency cores are told
+  CPU (Apple silicon's discrete GPU is refused by name the same way). A hybrid CPU's performance and efficiency cores are told
   apart on macOS (on Linux and Windows from 0.6.5), and on a laptop with an NVIDIA card the integrated GPU beside it is
   named from 0.6.5.
 - **Every AMD GPU is planned with its real memory**, read from rocminfo's memory pools (stated in KB), from a 24 GB

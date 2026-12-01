@@ -285,3 +285,33 @@ def test_m5_runtime_matrix_has_no_internal_referee_wording():
     """M5: runtime_matrix.yml must not leak internal lab wording like our referee machine."""
     text = MATRIX_PATH.read_text(encoding="utf-8").lower()
     assert "referee machine" not in text
+
+
+def test_n3_resolver_accepts_runnable_cuda_arches_not_listed_verbatim():
+    from neurobrix.pytorch.torch_version import VALIDATED_TORCH
+    for arch, drv in (("sm_52", "535.104"), ("sm_87", "535.104"), ("sm_103", "585.0"), ("sm_121", "585.0")):
+        probe = HardwareProbe(
+            os_name="linux", machine="x86_64", python_version="3.12",
+            devices=(DetectedDevice(vendor="nvidia", name=f"GPU-{arch}", arch=arch, driver_version=drv, memory_mb=24576),),
+        )
+        plan = resolve_runtime_plan(probe, requested_branch="pytorch")
+        assert plan.action == "install_pytorch", f"Expected install_pytorch for {arch}, got {plan.action}: {plan.refusal_reason}"
+        assert plan.torch_version == VALIDATED_TORCH
+
+
+def test_n4_cache_invalidates_when_live_hardware_stamp_changes(tmp_path, monkeypatch):
+    import neurobrix.core.runtime.setup_resolver as sr
+    cache = tmp_path / "probe.json"
+    stamps = iter(["drv=535.104;gpus=1", "drv=580.65;gpus=1"])
+    monkeypatch.setattr(sr, "_live_hw_stamp", lambda os_name, machine: next(stamps))
+    calls = {"n": 0}
+    def fake_nvml():
+        calls["n"] += 1
+        drv = "535.104" if calls["n"] == 1 else "585.0"
+        return [DetectedDevice(vendor="nvidia", name="V100", arch="sm_70", driver_version=drv, memory_mb=32768)]
+    monkeypatch.setattr(sr, "_probe_nvidia_nvml", fake_nvml)
+    p1 = sr.detect_hardware_fast(force=False, cache_path=cache)
+    assert p1.devices[0].driver_version == "535.104"
+    p2 = sr.detect_hardware_fast(force=False, cache_path=cache)
+    assert p2.devices[0].driver_version == "585.0"
+    assert calls["n"] == 2

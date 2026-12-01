@@ -27,3 +27,16 @@ def test_hygiene_gate_and_moe_router_test_carry_no_forbidden_literals():
         text = fp.read_text(encoding="utf-8")
         hits = scan_text(fp.name, text)
         assert not hits, f"Hygiene leak in {fp.name}:\n" + "\n".join(hits)
+
+
+def test_n5_hygiene_gate_scans_sdist_and_catches_widened_words(tmp_path):
+    import io, tarfile
+    from tools.check_wheel_hygiene import scan_target
+    sdist = tmp_path / "demo-0.0.1.tar.gz"
+    payload = ("# note from " + "super" + "visor on " + "De" + "ll host\n").encode("utf-8")
+    with tarfile.open(sdist, "w:gz") as tf:
+        info = tarfile.TarInfo("demo-0.0.1/src/demo.py")
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    hits = scan_target(sdist)
+    assert len(hits) >= 2, f"Expected widened sdist hits, got: {hits}"

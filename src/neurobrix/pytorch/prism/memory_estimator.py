@@ -170,7 +170,7 @@ def compute_dtype_factor(source_dtype: str, target_dtype: str) -> float:
     """
     # The historical widths for an ABSENT operand are preserved exactly (source 2,
     # target 4) so no plan that works today moves; only an unrecognised NAME — the
-    # defect the Mac flagged in b945e040 — now refuses instead of silently returning 2.0.
+    # defect Apple silicon flagged in b945e040 — now refuses instead of silently returning 2.0.
     source_bytes = 2 if source_dtype is None else _bytes_of(source_dtype, "source")
     target_bytes = 4 if target_dtype is None else _bytes_of(target_dtype, "target")
     return target_bytes / source_bytes

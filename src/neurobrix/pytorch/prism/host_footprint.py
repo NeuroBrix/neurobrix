@@ -41,7 +41,7 @@ where the rule lives, so a change there is a change to price here:
         plan's. Its file pages are clean and reclaimable, counted as available by the host reader this
         price is set against (nbxtensor/backend/host_memory.py), so not priced: the M4 read PixArt-XL-2's T5 (17.7 GB
         fp32) per tensor with 8 workers at a peak RSS of 15.6 GB and a peak phys_footprint of 0.59 GB.
-        The passes do not add up under eager. The Mac, 2026-10-12: PixArt-XL-2 (T5 stored fp32, 18 GB)
+        The passes do not add up under eager. Apple silicon, 2026-10-12: PixArt-XL-2 (T5 stored fp32, 18 GB)
         native priced 50 170 MB of host, 32 740 MB of it the CUDA rule's whole component read + pinned;
         Sana native rows priced ~12 GB measured 2.6-2.8 GB of host peak;
     triton: one tensor at a time, as read and as converted (triton/weight_loader.py);
@@ -57,7 +57,7 @@ where the rule lives, so a change there is a change to price here:
     engine (`cpu.runtime_base_mb`); a profile without it prices no base and says so;
   device — on a UNIFIED device (the profile's `has_unified_memory`), the device plan itself: its bytes
     ARE host memory, so the plan's planned device memory is held on the host too. On a discrete card
-    the pools are disjoint and this term is 0. The Mac, 2026-10-03: granite-speech triton planned
+    the pools are disjoint and this term is 0. Apple silicon, 2026-10-03: granite-speech triton planned
     18 085 MB on the device and 1 019 MB of host footprint from one 24 GB pool; a ledger reserving
     the 1 019 MB alone admits it beside a VM holding most of the machine, and the run swaps.
 
@@ -271,13 +271,13 @@ def process_footprint_now() -> int:
     holds when it prices; solve()'s unified descent takes it off as already out of the reading). ONE
     reader for both: the resident term was read by its own function, ru_maxrss on macOS — a high-water
     mark, not what the process holds, so the descent took off more than the reading had excluded and
-    the host ledger reserved it in full. DeepSeek-Coder-V2-Lite-Instruct on the Mac (2026-10-04 20:25,
+    the host ledger reserved it in full. DeepSeek-Coder-V2-Lite-Instruct on Apple silicon (2026-10-04 20:25,
     15.5-15.7 GB free): resident 5 025 MB, yet the plan read at least 12 288 MB free in that same
     process (it planned the 12 288 rung, base 0), so it held at most ~3.2 GB then; a host side of
     17 128 MB was accepted as 12 103 and no ledger could admit it. Linux: VmRSS (/proc/self/status). macOS: the physical footprint
     (`proc_pid_rusage`, `ri_phys_footprint` — what `footprint -f` reports and what a unified-memory
     guard kills on), never `ru_maxrss`, a high-water mark: the certifier read it ONCE at its start
-    (425 MiB on the Mac, 2026-10-03) while the process sat at 1.1-1.7 GB between keys, so the door
+    (425 MiB on Apple silicon, 2026-10-03) while the process sat at 1.1-1.7 GB between keys, so the door
     admitted up to ~1 GB more than its budget. Windows: the working set (psapi GetProcessMemoryInfo). Anywhere else:
     refused by name (ZERO FALLBACK)."""
     import os

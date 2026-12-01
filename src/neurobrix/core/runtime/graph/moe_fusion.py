@@ -2220,7 +2220,7 @@ def _fuse_grouped_mm_stacked_layer(
 def _unfused(dag: dict, family: str, declared: bool) -> dict:
     """NBX_DISABLE_MOE_FUSION on a graph that HAS a routed MoE: refused by name. The recorded MoE chain carries the
     build-time routing as constants (per-expert token counts, split sizes, index lengths): it runs only the prompt it
-    was built with, on either branch (granite on the Mac, 23/11: a split that sums to the build-time count, a
+    was built with, on either branch (granite on Apple silicon, 23/11: a split that sums to the build-time count, a
     broadcast of the build-time rows). A graph with no routed MoE is returned as it is."""
     if (family == "llm" or declared) and _wide_topks(dag.get("ops", {}), dag.get("execution_order", [])):
         raise RuntimeError(

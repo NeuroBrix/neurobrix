@@ -310,7 +310,7 @@ def request_decode_bound(args, cached_defaults=None):
     the template's special tokens sit in the margin). None — the package's declared max_tokens — when the request names
     no --max-tokens, decodes something other than text (runtime/defaults.json `type`), or carries an image, video or
     audio input: their positions (Ming's apple, 243) are no request
-    fact here. The Mac, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
+    fact here. Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
     275-position request."""
     asked = getattr(args, 'max_tokens', None)
     # only a flow that decodes TEXT spends --max-tokens positions: an image flow decodes its declared image tokens

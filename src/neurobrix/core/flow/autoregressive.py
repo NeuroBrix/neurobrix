@@ -824,7 +824,7 @@ class AutoregressiveHandler(FlowHandler):
                         # the matching triton-path dump in
                         # triton/flow/autoregressive.py uses "triton".
                         # Historical value "native" was renamed for vocabulary
-                        # consistency — see CLAUDE.md "Execution Modes".
+                        # consistency — see project guidelines "Execution Modes".
                         # the whole first-token logits too: the identity proof of a prefill class (a row count
                         # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
                         _json_dl.dump({"engine": "compiled",
@@ -1065,7 +1065,7 @@ class AutoregressiveHandler(FlowHandler):
             # A served session takes the executor's ONE served cache (R30 mirror of triton/flow/autoregressive.py's
             # executor-scoped cache): the conversation it held before is parked in the KV host tier first, when one
             # serves, then the cache is reset — so a conversation that left the cache can come back from the host (a
-            # new cache per session parked nothing: the Dell's device cell, 2026-11-10 11:41).
+            # new cache per session parked nothing: the reference GPU host's device cell, 2026-11-10 11:41).
             served = executor.__dict__.get("_kv_served_wrapper") if kv_session is not None else None
             if kv_wrapper is None and served is not None:
                 prev = served.cache.holder

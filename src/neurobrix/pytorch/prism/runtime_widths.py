@@ -3,7 +3,7 @@
 Why this exists. `ActivationProfiler` sized every floating activation at the component's
 compute dtype C (`force_compute_dtype_for_fp=True`). The engines do not execute every
 tensor at C. Measured on Sana_1600M_4Kpx_BF16 at 3072x4096 with no calibration record
-(the Mac, and the same log line on this rack's CUDA): the VAE decoder's full-resolution
+(Apple silicon, and the same log line on this rack's CUDA): the VAE decoder's full-resolution
 tail ran in fp32 — every `custom::rms_norm` (AMP_FP32 class) kept an fp32 output, the
 binary ops took the wider operand so the residual stream stayed fp32, and the fused
 upsample+conv allocated its output at its pre-input's width. The allocator trace at the
@@ -191,7 +191,7 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
     if flow is not None and flow.head_runs_without_amp(component_name):
         # `flow`: the request's FlowBindings. The flow turns this head's AMP off (core/flow/autoregressive.py): the
         # fp32 wrapper that would copy its vocabulary x hidden weight to fp32 is never built (Qwen3-Coder-30B: 1 187 MB
-        # priced for a copy no run makes — the Dell's reading, 2026-11-10 18:16)
+        # priced for a copy no run makes — the reference GPU host's reading, 2026-11-10 18:16)
         return PrecisionContract(False, frozenset(), frozenset(), "the flow runs this head with AMP off", amp=False)
     c = str(compute_dtype).replace("torch.", "")
     if c != "float16":                                   # precision_contract.py:231-233

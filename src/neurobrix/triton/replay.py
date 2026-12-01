@@ -13,7 +13,7 @@ resolvers, allocation, autotune lookup, triton's Python launcher —
 measured ~0.57 ms/launch on the Ming denoiser) by recording the FINAL
 launch tuples of one execution and replaying them as direct C-launcher
 calls. Design + byte/lifecycle contract:
-docs/internal/optimization_engine_scoping.md "Phase 4a".
+internal documentation "Phase 4a".
 
 Per-bucket state machine (bucket = shape/symbol/interceptor signature):
   1st run  MEASURE  — normal execution, autotune warms (E2), the
@@ -57,14 +57,14 @@ import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)
 
-# THE ENGINE REPLAYS BY DEFAULT (the supervisor's order 2026-10-28 08:20, S3): a sequence that runs again with the same
+# THE ENGINE REPLAYS BY DEFAULT (the maintainer's order 2026-10-28 08:20, S3): a sequence that runs again with the same
 # signature is measured, recorded, compared byte for byte against the normal path on one step, and only then replayed;
 # every sequence it cannot vouch for is refused BY NAME once (`_decline`) and keeps the normal path. No environment switch:
 # what decides is the sequence's own eligibility and that comparison. Measured on the rack (V100, 2026-10-28): TinyLlama-1.1B triton 120
 # tokens at a ~600-word prompt 96.6 -> 17.2 ms a token, Qwen3-30B-A3B on 4 cards 383 -> 278 ms, texts byte-identical.
 ENABLED = True
 
-# THE COMPARISON IS A DIVERGENCE GUARD, NOT A PROOF (the supervisor's decision 2026-11-06 21:30). The verify step replays
+# THE COMPARISON IS A DIVERGENCE GUARD, NOT A PROOF (the maintainer's decision 2026-11-06 21:30). The verify step replays
 # the plan, then runs the normal path on the same inputs and compares the graph outputs: it catches a plan that departs
 # from the normal path (it refused whisper-large's noinv plan and Qwen3-30B-A3B's expert tail). It CANNOT see an error both
 # passes share — a stale value both read, a wrong input both receive: on 2026-11-06 it matched 237 times on a wrong text.

@@ -192,7 +192,7 @@ class LayerPartitioner:
         (`profiler.dag_last_uses`), one rule for both walks of the same graph. This copy recorded
         consumers only, so an output no op reads (a layer norm's statistics, an attention's
         log-sum-exp, a RoPE `copy_` result) was never freed and the curve climbed to the last op:
-        Wan2.2-I2V-A14B's transformer at 480x832x81, 108 800 MB of "activations alone" (the Mac's
+        Wan2.2-I2V-A14B's transformer at 480x832x81, 108 800 MB of "activations alone" (Apple silicon's
         refusal, 2026-10-04); this rule prices 7 737 MB."""
         from neurobrix.pytorch.prism.profiler import dag_last_uses
         index = {uid: i for i, uid in enumerate(self.order)}
@@ -309,17 +309,17 @@ class LayerPartitioner:
         unified device serves it beside the parked block. So at each change — the step's
         wrap-around included, the last piece to the first — the device holds the incoming arena,
         the outgoing one when it parks and is not taken back, and the activations live across the
-        cut. Measured on the Mac (deepseek-moe-16b-chat, 2026-10-04): the last piece's 4.5 GB
+        cut. Measured on Apple silicon (deepseek-moe-16b-chat, 2026-10-04): the last piece's 4.5 GB
         parked while the first one's arena allocated, 13.5 GB live against an 11.3 GB plan.
 
         Cut again lower until every change fits, or the cut refuses. Lower by the overshoot, but by
         at most a tenth of the cut at a time: the change peak is not monotonic in the cut (a change
         whose incoming arena takes the parked one back costs nothing), and one jump by the whole
-        overshoot went from 3 768 MB to 486 MB on PixArt-XL-2-1024-MS's T5 at the Mac's 4096 rung —
+        overshoot went from 3 768 MB to 486 MB on PixArt-XL-2-1024-MS's T5 at Apple silicon's 4096 rung —
         under its 502 MB embedding, a refusal — where pieces of about half the budget fit every
         change. Nor below the cut's own floor in one step (`_cut_floor`: the activations' peak plus
         the most weight one op reads — under it the greedy refuses whatever the change): a step
-        that would cross it lands ON it. Janus-Pro-7B's language model at the Mac's 4096 rung
+        that would cross it lands ON it. Janus-Pro-7B's language model at Apple silicon's 4096 rung
         (triton-sequential) stepped from 1 508 to 1 427 MB, under its 1 461 MB floor, and was
         refused, where every cut from 1 461 to 1 470 MB fits every change at 1 439 MB."""
         if parked_cap_bytes is not None and pool_fit_slack is None:
@@ -760,7 +760,7 @@ class LayerPartitioner:
     def _host_moved_bytes(self, plan) -> int:
         """What a stretch whose inputs wait on the host moves through host memory at the request: the inputs it reads in
         slices, cut from their host tensors (`ChunkedPiece._run_pass` take_slice), and its outputs assembled whole
-        (put_slice) — the term the slicing adds to such a stretch's time (the Mac's diagnosis 4b, 2026-10-28: 2.4-2.9 s of
+        (put_slice) — the term the slicing adds to such a stretch's time (Apple silicon's diagnosis 4b, 2026-10-28: 2.4-2.9 s of
         cuts and 0.5-1.3 s of assembly per host-read stretch of mochi's VAE, against 0.1 s on the device)."""
         from neurobrix.pytorch.prism.chunked_region import sliced_reads
         return int(sum(self._bytes_at(t, self._symbol_map) for t in sliced_reads(plan, self.ops))
@@ -1204,7 +1204,7 @@ def rewire_arg(arg: Any, rewire: Dict[str, str]) -> Any:
     only: a seam inside a `tensor_tuple` kept its raw id, the piece held it under `input::<tid>`,
     and triton-sequential met None — Flex.1-alpha's joint attention `aten.cat::19` concatenated
     512 text queries with nothing, and the next `mul` failed `(1, 24, 512, 128)` against the
-    4 608-token RoPE table (the Mac's two Flex rows, df2588e7)."""
+    4 608-token RoPE table (Apple silicon's two Flex rows, df2588e7)."""
     if not isinstance(arg, dict):
         return arg
     arg_type = arg.get("type")
@@ -1560,9 +1560,9 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
     # dim carrying the SAME symbol id, and kept the original source when none did — which then
     # refused. It could not serve a build that minted two ids for one extent: PixArt's T5 binds
     # seq_len twice, `s1` from attention_mask and `s3` from input_ids; the hidden states carry
-    # `s3`, a later piece uses `s1`, and the Mac's 2048x1024 render died after 1 821 s:
+    # `s3`, a later piece uses `s1`, and Apple silicon's 2048x1024 render died after 1 821 s:
     #     UnboundSymbolError: symbol 's1' (seq_len, binds from input::attention_mask::dim_1)
-    #     is not bound at runtime ... Bound: ['s0', 's3']          (the Mac, 8e786e70)
+    #     is not bound at runtime ... Bound: ['s0', 's3']          (Apple silicon, 8e786e70)
     #
     # So the segment CARRIES the component input its symbols bind from: that input is declared as
     # one of the segment's inputs, the symbol keeps its original source, and the streaming

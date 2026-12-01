@@ -33,7 +33,7 @@ _CHOSEN: list = [None]       # the side this process runs, once a command chose 
 
 def side_of(mode: str) -> str:
     """The branch a mode runs: "triton" for the Triton modes, "pytorch" for the PyTorch modes; an unknown mode is
-    refused by name, never sent to a side by default (qa 1278-3)."""
+    refused by name, never sent to a side by default (review finding-3)."""
     if str(mode) in TRITON_MODES:
         return "triton"
     if str(mode) in PYTORCH_MODES:
@@ -50,7 +50,7 @@ def choose(mode: str) -> str:
     first, _CHOSEN[0] = _CHOSEN[0] is None, side
     if first and side == "pytorch":
         # the PyTorch branch runs the torch it is validated with: refused at the CHOICE, before any Prism solve, probe
-        # or weight load of a first launch (qa 1301-1); the Triton branch never imports torch and never reaches it
+        # or weight load of a first launch (review finding-1); the Triton branch never imports torch and never reaches it
         try:
             module("torch_version").require_validated_torch()
         except BaseException:
@@ -69,7 +69,7 @@ def side() -> str:
 
 def module(brick: str, sub: str = "") -> Any:
     """`neurobrix.<side>.<brick>[.<sub>]` imported, for this process's branch; a branch whose directory this install
-    does not hold is refused by name (qa 1278-1), never a bare ModuleNotFoundError."""
+    does not hold is refused by name (review finding-1), never a bare ModuleNotFoundError."""
     where = side()
     try:
         return importlib.import_module(f"neurobrix.{where}.{brick}" + (f".{sub}" if sub else ""))

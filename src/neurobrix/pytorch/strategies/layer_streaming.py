@@ -65,11 +65,11 @@ def _reset_segment_peak(seg_exec) -> None:
 
 def _segment_memory_line(seg_exec) -> str:
     """The device memory a streamed segment leaves when it has computed, before its release — said per segment so a
-    per-second trace can tell live tensors from an allocator's cache (the Mac, 2026-10-15 01:58: Allegro's first
+    per-second trace can tell live tensors from an allocator's cache (Apple silicon, 2026-10-15 01:58: Allegro's first
     transformer segment held 1.3 GB of weights while the footprint sat at 19 GB wired during its compute). The
     compiled branch reads torch's allocator (CUDA allocated / reserved, MPS allocated / driver)."""
     dev = str(getattr(seg_exec, "device", "") or "")
-    # read after the device's queue drained: the line follows the run's last LAUNCH (the Mac, 2026-10-15 04:21:
+    # read after the device's queue drained: the line follows the run's last LAUNCH (Apple silicon, 2026-10-15 04:21:
     # MPS printed it the second the segment's weights arrived)
     from neurobrix.core.device_utils import device_sync
     if dev:
@@ -99,7 +99,7 @@ _RELOAD_DRAWS: Dict[tuple, list] = {}
 
 def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, seconds: float) -> None:
     """The engine's own measure of its per-token reload, handed to the active generated profile
-    (`autodetect.note_reload_rate`): the fact Prism prices a streamed piece's reload with, BEFORE the run. The supervisor's row 167
+    (`autodetect.note_reload_rate`): the fact Prism prices a streamed piece's reload with, BEFORE the run. The maintainer's row 167
     (2026-11-19) REPLACES the ruling of 2026-11-02 09:50 that "a rate a neighbour can disturb is no fact": a measured
     fact is kept once measured and never paid twice, and a measure that cannot conclude keeps its best figure with
     its spread. Three consecutive runs whose rates agree within
@@ -180,7 +180,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
 
         The SAME normalisation, with the SAME MoE declaration, over the base executor's graph. A
         streamed base holds no weights and never compiles, so its graph is the one loaded (plus
-        the MoE fusion its load performed for an `llm` family); the 26 refusals the Mac counted
+        the MoE fusion its load performed for an `llm` family); the 26 refusals Apple silicon counted
         were exactly the boundaries on a fused op. The declaration comes from the PLAN: the vlm
         flows declare a MoE LM only after its pieces are built. The normalisation leaves an
         already-normalised graph unchanged (unit-gated); a base compiled whole would carry the
@@ -219,7 +219,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         """Hold the component's non-block weights on its BASE executor, once, when a flow reads
         it by name (`flow_reads_by_name`: the flow embeds its tokens from this executor's table, or
         projects its logits with this head's weight) —
-        what a whole executor holds and a streamed base did not: the Mac's 30 "requires
+        what a whole executor holds and a streamed base did not: Apple silicon's 30 "requires
         embed_tokens weight" refusals. Prism budgets these bytes as resident beside the pieces. Idempotent (a held
         key is not reloaded), and called on every entry, so a base unloaded between phases gets
         them back."""
@@ -426,7 +426,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # A piece computes under its COMPONENT's plan figures, which the factory gives the base only: the attention
         # scores budget its device's compiled attention is cut at (`ComponentAllocation.attention_scores_budget_bytes`)
         # and the drain cliff its Triton hot loop drains at (`deferred_drain_cliff_bytes`). Unset, a streamed
-        # transformer's pieces reached their attention with no budget and were refused on the Mac (Allegro 720x1280,
+        # transformer's pieces reached their attention with no budget and were refused on Apple silicon (Allegro 720x1280,
         # 2026-10-15 16:02), and drained at the profile's cliff instead of the plan's.
         seg_exec._attention_scores_budget_bytes = getattr(base, "_attention_scores_budget_bytes", None)
         seg_exec._deferred_drain_cliff_bytes = getattr(base, "_deferred_drain_cliff_bytes", None)
@@ -506,7 +506,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         (`enable_hidden_states_capture`: the pre-head tensor of a graph whose output is the
         logits). That tid lives INSIDE a piece, never crosses a seam, and was protected on the
         base, which runs no op — so no piece kept it and the base's reader found nothing:
-        Janus-Pro-7B streamed on the Mac fed its text-vocab logits to gen_head as the hidden
+        Janus-Pro-7B streamed on Apple silicon fed its text-vocab logits to gen_head as the hidden
         (addmm M = 102400 / 4096 = 25), while whole it reads the (B, T, 4096) hidden. Each
         protected tid is now protected on the piece that PRODUCES it, and read from that piece
         after it runs and BEFORE it unloads — unloading drops the arena and the capture both.
@@ -598,7 +598,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 else:
                     # A held piece keeps its weights and nothing of its run: its arena keeps its slots — inputs,
                     # intermediates, outputs — to the next run, and 33 held pieces of mochi-1-preview's transformer held
-                    # 4.5 GB of them beside 10.8 GB of weights, MPS out of memory at the 27th (the Mac, 2026-10-27 23:26).
+                    # 4.5 GB of them beside 10.8 GB of weights, MPS out of memory at the 27th (Apple silicon, 2026-10-27 23:26).
                     # Its outputs are `out` (taken into `values` below), so the arena's references go now.
                     seg_exec.release_run_tensors()
             lost = sorted(t for t in protected & produced if t not in capture)
