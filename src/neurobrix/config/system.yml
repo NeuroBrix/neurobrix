@@ -48,7 +48,7 @@ io:
   # read-convert-upload temporaries then come from the heap and stay there: 6 deepseek-moe shards
   # (12.3 GB) streamed to a V100 left 22.7 GB of anonymous RSS at the end; pinned at 1 MiB, 1.07 GB
   # peak and 0.27 GB after, at 7.1 s against 7.2 s for the whole-shard loader (2026-10-10,
-  # nbx/campaigns/2026_10_10_stageb_peak loadexp/stepexp; MALLOC_ARENA_MAX 1 or 2 changed nothing).
+  # measured MALLOC_ARENA_MAX 1 or 2 changed nothing).
   host_mmap_threshold_bytes: 1048576
 
   # Linux only: may numpy back an array over 4 MiB with transparent huge pages (madvise MADV_HUGEPAGE,

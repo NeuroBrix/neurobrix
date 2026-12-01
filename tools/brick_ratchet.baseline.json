@@ -30,7 +30,7 @@
     0
    ],
    "src/neurobrix/cli/__init__.py::create_parser": [
-    347,
+    327,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [
@@ -854,8 +854,8 @@
     5
    ],
    "src/neurobrix/serving/openai_api/routes.py::chat_completions": [
-    124,
-    4
+    74,
+    3
    ],
    "src/neurobrix/triton/cfg/engine.py::TritonCFGEngine._execute_batched_cfg": [
     155,

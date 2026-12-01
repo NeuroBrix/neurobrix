@@ -36,16 +36,16 @@ from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "user"}
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
-                    "repetition_penalty", "seed", "user"}
+                    "repetition_penalty", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "n", "size", "response_format", "user", "seed", "steps", "guidance_scale"}
 _SPEECH_KEYS = {"model", "input", "voice", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _TRANSCRIPTION_KEYS = {"model", "file", "prompt", "response_format", "temperature"}
 
 _NEUTRAL = {
-    "n": (1,), "logprobs": (False, None), "top_logprobs": (None, 0), "stop": (None,), "echo": (False,),
+    "n": (1,), "logprobs": (False, None), "top_logprobs": (None, 0), "echo": (False,),
     "suffix": (None,), "best_of": (1, None), "frequency_penalty": (0, 0.0, None), "presence_penalty": (0, 0.0, None),
     "logit_bias": (None,), "speed": (1, 1.0, None), "response_format": (None,), "store": (False, None),
     "metadata": (None,), "service_tier": (None, "auto"), "reasoning_effort": (None,),
@@ -54,7 +54,6 @@ _WHY = {
     "n": "one choice per request; send n requests",
     "logprobs": "the decode does not return log-probabilities",
     "top_logprobs": "the decode does not return log-probabilities",
-    "stop": "the decode does not stop on caller strings; it stops on the model's own end-of-turn",
     "echo": "the prompt is not echoed",
     "suffix": "no insertion mode",
     "best_of": "one sample per request",
@@ -205,7 +204,66 @@ def _model(door, body) -> str:
     return served
 
 
-def _run(door, handler, method: str, work, deliver=None) -> Tuple[Any, Dict[str, Any]]:
+
+def _parse_stop(body: Dict[str, Any]) -> List[str]:
+    raw = body.get("stop")
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        if not raw:
+            raise errors.ApiError(400, "`stop` strings must be non-empty", param="stop")
+        return [raw]
+    if isinstance(raw, list):
+        if len(raw) > 4:
+            raise errors.ApiError(400, "`stop` accepts at most 4 sequences", param="stop")
+        out: List[str] = []
+        for item in raw:
+            if not isinstance(item, str) or not item:
+                raise errors.ApiError(400, "`stop` must be a non-empty string or list of non-empty strings", param="stop")
+            out.append(item)
+        return out
+    raise errors.ApiError(400, "`stop` must be a string or a list of strings", param="stop")
+
+
+_RESERVED_CHAT_TEMPLATE_KWARGS = frozenset({
+    "messages", "tools", "bos_token", "eos_token", "add_generation_prompt",
+    "continue_final_message", "documents", "tokenize", "return_dict", "return_tensors",
+})
+_MAX_CHAT_TEMPLATE_KWARGS_KEYS = 16
+_MAX_CHAT_TEMPLATE_KWARGS_BYTES = 4096
+
+
+def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[str]) -> Dict[str, Any]:
+    raw = body.get("chat_template_kwargs")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise errors.ApiError(400, "`chat_template_kwargs` must be an object", param="chat_template_kwargs")
+    if len(raw) > _MAX_CHAT_TEMPLATE_KWARGS_KEYS:
+        raise errors.ApiError(400, f"`chat_template_kwargs` accepts at most {_MAX_CHAT_TEMPLATE_KWARGS_KEYS} keys", param="chat_template_kwargs")
+    try:
+        if len(json.dumps(raw).encode("utf-8")) > _MAX_CHAT_TEMPLATE_KWARGS_BYTES:
+            raise errors.ApiError(400, f"`chat_template_kwargs` exceeds {_MAX_CHAT_TEMPLATE_KWARGS_BYTES} bytes", param="chat_template_kwargs")
+    except (TypeError, ValueError):
+        raise errors.ApiError(400, "`chat_template_kwargs` values must be JSON-serializable", param="chat_template_kwargs")
+    import re as _re
+    tpl = template_text or ""
+    cleaned: Dict[str, Any] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k:
+            raise errors.ApiError(400, "`chat_template_kwargs` keys must be non-empty strings", param="chat_template_kwargs")
+        if k in _RESERVED_CHAT_TEMPLATE_KWARGS:
+            raise errors.ApiError(400, f"`chat_template_kwargs` cannot override reserved template parameter '{k}'", param="chat_template_kwargs")
+        if not tpl or not _re.search(rf"\b{_re.escape(k)}\b", tpl):
+            raise errors.unsupported(
+                "chat_template_kwargs",
+                f"this model's chat template does not declare '{k}'",
+            )
+        cleaned[k] = v
+    return cleaned
+
+
+def _run(door, handler, method: str, work, deliver=None, on_op=None) -> Tuple[Any, Dict[str, Any]]:
     """One operation of the daemon for this HTTP request: admitted under the queue bound, run on the worker,
     watched for a vanished client; returns (op, the result) or raises the OpenAI error."""
     daemon = door.daemon
@@ -217,6 +275,8 @@ def _run(door, handler, method: str, work, deliver=None) -> Tuple[Any, Dict[str,
     except ValueError as e:
         raise errors.ApiError(400, str(e), code="op_id")
     handler.op_id = op.op_id
+    if on_op is not None:
+        on_op(op)
     door.watch(handler, op)
     state, result = daemon.run_operation(op, work, deliver)
     snap = daemon._ops.snapshot(op)
@@ -342,6 +402,47 @@ def _turn_reader(tokenizer, parser, reasoning, opens) -> TurnReader:
                       gap=reply_gap(tokenizer))
 
 
+def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer):
+    mode = "chat" if "chat" in served.supported else ("text" if served.strict and "text" in served.supported else None)
+    if mode is None or served.refusal(mode):
+        raise errors.not_served("/v1/chat/completions", model, served.family,
+                                served.refusal(mode) or "its family declares no chat or text-answer mode")
+    if _constrained(body, None, False, None, None, None, None) is not None:
+        raise errors.not_served("/v1/chat/completions with response_format json_schema", model, served.family,
+                                "a grammar binds the agent path's decode; this family serves chat without it")
+    if tools:
+        raise errors.not_served("/v1/chat/completions with tools", model, served.family,
+                                "its family does not declare the agent mode")
+    if body.get("chat_template_kwargs"):
+        raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
+    messages = body.get("messages")
+    if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
+        raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
+                                 "its media); it keeps no history")
+    text, media = _text_of(messages[0].get("content"))
+    spool = _spool(door, f"{int(time.time() * 1e6)}")
+    try:
+        params: Dict[str, Any] = {"prompt": text, **decode, **served.mode_arg(mode)}
+        given = {}
+        for part in media:
+            flag, path = _media_part(part, spool)
+            if flag in given:
+                raise errors.unsupported("messages", f"one {part.get('type')} part per request")
+            given[flag] = path
+        for flag in ("--input-image", "--audio"):
+            if flag in served.required and flag not in given:
+                raise errors.ApiError(400, f"a {served.family} model needs a "
+                                     f"{'image_url' if flag == '--input-image' else 'input_audio'} part", param="messages")
+        for flag, path in given.items():
+            params["image_path" if flag == "--input-image" else "audio_path"] = str(path)
+    except Exception:
+        shutil.rmtree(spool, ignore_errors=True)
+        raise
+    reader = TurnReader(tokenizer) if tokenizer is not None else None
+    work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
+    return spool, reader, work, None
+
+
 def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     _check_keys(body, _CHAT_KEYS, "/v1/chat/completions")
     model = _model(door, body)
@@ -370,8 +471,10 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         raise errors.ApiError(400, "tool_choice forces a call and the request declares no tools", param="tool_choice")
     _decided(policy.single_call_needs_a_forced_call, body.get("parallel_tool_calls"), forced)
 
+    stops = _parse_stop(body)
     tokenizer = engine.tokenizer
     template = engine.chat_template_text()
+    ctk = _parse_chat_template_kwargs(body, template)
     if "agent" in served.supported:
         messages = _template_messages(body.get("messages"))
         parser = None
@@ -386,7 +489,9 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         reasoning = select_reasoning(template)
         opens = False
         if reasoning is not None:
-            kwargs = {"tools": tools} if tools else {}
+            kwargs = dict(ctk)
+            if tools:
+                kwargs["tools"] = tools
             prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
             opens = prompt.rstrip().endswith(reasoning[0])
         reader = _turn_reader(tokenizer, parser, reasoning, opens)
@@ -394,68 +499,41 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         extra = {"grammar": grammar} if grammar is not None else {}
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, ConversationNotKept
         try:                               # past what a served session holds: refused before it runs (OpenAI's code)
-            engine.check_context(messages, tools=tools, **decode)
+            engine.check_context(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)
         except (ContextLengthExceeded, ConversationNotKept) as e:    # the request's fault: a 400 naming it
             raise errors.ApiError(400, str(e), param="messages", code=e.api_code) from e
-        work = lambda: engine.complete_turn(messages, tools=tools, **extra, **decode)   # noqa: E731
+        work = lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None, **extra, **decode)   # noqa: E731
         spool = None
     else:
-        mode = "chat" if "chat" in served.supported else ("text" if served.strict and "text" in served.supported
-                                                          else None)
-        if mode is None or served.refusal(mode):
-            raise errors.not_served("/v1/chat/completions", model, served.family,
-                                    served.refusal(mode) or "its family declares no chat or text-answer mode")
-        if _constrained(body, None, False, None, None, None, None) is not None:
-            raise errors.not_served("/v1/chat/completions with response_format json_schema", model, served.family,
-                                    "a grammar binds the agent path's decode; this family serves chat without it")
-        if tools:
-            raise errors.not_served("/v1/chat/completions with tools", model, served.family,
-                                    "its family does not declare the agent mode")
-        messages = body.get("messages")
-        if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
-            raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
-                                     "its media); it keeps no history")
-        text, media = _text_of(messages[0].get("content"))
-        spool = _spool(door, f"{int(time.time() * 1e6)}")
-        try:
-            params: Dict[str, Any] = {"prompt": text, **decode, **served.mode_arg(mode)}
-            given = {}
-            for part in media:
-                flag, path = _media_part(part, spool)
-                if flag in given:
-                    raise errors.unsupported("messages", f"one {part.get('type')} part per request")
-                given[flag] = path
-            for flag in ("--input-image", "--audio"):
-                if flag in served.required and flag not in given:
-                    raise errors.ApiError(400, f"a {served.family} model needs a "
-                                         f"{'image_url' if flag == '--input-image' else 'input_audio'} part", param="messages")
-            for flag, path in given.items():
-                params["image_path" if flag == "--input-image" else "audio_path"] = str(path)
-        except Exception:
-            shutil.rmtree(spool, ignore_errors=True)
-            raise
-        reader = TurnReader(tokenizer) if tokenizer is not None else None
-        work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
-        tools = None
+        spool, reader, work, tools = _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
 
     created = int(time.time())
     method = "complete" if "agent" in served.supported else "generate"
     try:
         if stream:
-            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage)
-        op, result = _run(door, handler, method, work)
+            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops=stops)
+        from neurobrix.serving.openai_api.stop_buffer import make_nonstream_stopper, apply_stop_to_content
+        stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
+        op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
     finally:
         if spool is not None:
             shutil.rmtree(spool, ignore_errors=True)
+    return _finalize_nonstream_chat(op, result, reader, stop_deliver, stopper, tools, created, model)
+
+
+def _finalize_nonstream_chat(op, result, reader, stop_deliver, stopper, tools, created, model):
+    from neurobrix.serving.openai_api.stop_buffer import apply_stop_to_content
     ids = result.get("token_ids")
     if reader is not None and ids is not None:
-        for t in ids:
-            reader.push(t)
+        if stop_deliver is None:
+            for t in ids:
+                reader.push(t)
         reader.finish()
         turn = reader.turn
         content, reasoning_text, calls = turn.content, turn.reasoning, turn.calls
     else:
         content, reasoning_text, calls = result.get("text", ""), "", []
+    content, hit_stop = apply_stop_to_content(stopper, content)
     message: Dict[str, Any] = {"role": "assistant", "content": content if (content or not calls) else None}
     if reasoning_text:
         message["reasoning_content"] = reasoning_text
@@ -463,7 +541,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         message["tool_calls"] = [_call_record(op.op_id, i, c, tools) for i, c in enumerate(calls)]
     out = {"id": f"chatcmpl-{op.op_id}", "object": "chat.completion", "created": created, "model": model,
            "choices": [{"index": 0, "message": message,
-                        "finish_reason": _finish(result, calls, ids)}]}
+                        "finish_reason": "stop" if hit_stop else _finish(result, calls, ids)}]}
     usage = _usage(result, ids)
     if usage is not None:
         out["usage"] = usage
@@ -489,37 +567,47 @@ def _usage(result, ids) -> Optional[Dict[str, int]]:
     return out
 
 
-def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage) -> None:
+def _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, deltas):
+    for d in deltas:
+        if stopper.stopped:
+            return
+        if d.channel == "content":
+            emit, hit = stopper.push(d.text)
+            if emit:
+                sse.send(chunk({"content": emit}))
+            if hit:
+                if state["op"] is not None:
+                    state["op"].stop_event.set()
+                return
+        elif d.channel == "reasoning":
+            sse.send(chunk({"reasoning_content": d.text}))
+        else:
+            rec = _call_record(handler.op_id, state["calls"], d.call, tools)
+            sse.send(chunk({"tool_calls": [{"index": state["calls"], **rec}]}))
+            state["calls"] += 1
+
+
+def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops: Optional[List[str]] = None) -> None:
+    from neurobrix.serving.openai_api.stop_buffer import StopBuffer
+    stopper = StopBuffer(stops or [])
     sse = handler.start_sse()
-    state = {"id": None, "calls": 0}
-
-    def chunk(delta, finish=None):
-        return {"id": state["id"], "object": "chat.completion.chunk", "created": created, "model": model,
-                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
-
-    def send_deltas(deltas):
-        for d in deltas:
-            if d.channel == "content":
-                sse.send(chunk({"content": d.text}))
-            elif d.channel == "reasoning":
-                sse.send(chunk({"reasoning_content": d.text}))
-            else:
-                rec = _call_record(handler.op_id, state["calls"], d.call, tools)
-                sse.send(chunk({"tool_calls": [{"index": state["calls"], **rec}]}))
-                state["calls"] += 1
+    state: Dict[str, Any] = {"id": None, "calls": 0, "op": None}
+    chunk = lambda delta, finish=None: {"id": state["id"], "object": "chat.completion.chunk", "created": created, "model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
 
     def deliver(step, n, token_id, done):
+        if stopper.stopped:
+            return
         if state["id"] is None:
             state["id"] = f"chatcmpl-{handler.op_id}"
             sse.send(chunk({"role": "assistant", "content": ""}))
         if reader is not None:
-            send_deltas(reader.push(token_id))
+            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.push(token_id))
 
     try:
-        op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a))
+        op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a), on_op=lambda o: state.__setitem__("op", o))
     except errors.ApiError as e:
         if not sse.started:
-            raise                   # nothing streamed yet: the error answers with its own status
+            raise
         sse.send(e.body())
         sse.done()
         return None
@@ -528,21 +616,24 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         sse.send(chunk({"role": "assistant", "content": ""}))
     ids = result.get("token_ids")
     if reader is not None:
-        send_deltas(reader.finish())
+        if not stopper.stopped:
+            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.finish())
+            tail = stopper.flush()
+            if tail:
+                sse.send(chunk({"content": tail}))
         calls = reader.turn.calls
     else:
         text = result.get("text", "")
+        if stopper.active and text:
+            text, _ = stopper.truncate(text)
         if text:
             sse.send(chunk({"content": text}))
         calls = []
-    sse.send(chunk({}, _finish(result, calls, ids)))
+    sse.send(chunk({}, "stop" if stopper.stopped else _finish(result, calls, ids)))
     if include_usage:
-        usage = _usage(result, ids)
-        sse.send({"id": state["id"], "object": "chat.completion.chunk", "created": created, "model": model,
-                  "choices": [], "usage": usage})
+        sse.send({"id": state["id"], "object": "chat.completion.chunk", "created": created, "model": model, "choices": [], "usage": _usage(result, ids)})
     sse.done()
     return None
-
 
 def completions(door, handler, body) -> Optional[Dict[str, Any]]:
     _check_keys(body, _COMPLETION_KEYS, "/v1/completions")
@@ -559,34 +650,62 @@ def completions(door, handler, body) -> Optional[Dict[str, Any]]:
     mt = _number(body, "max_tokens", int, 1)
     if mt is not None:
         decode["max_tokens"] = mt
+    stop_seqs = _parse_stop(body)
     params = {"prompt": prompt, "chat_mode": False, **decode}
     work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
     created = int(time.time())
     if body.get("stream"):
-        sse = handler.start_sse()
-        reader = TurnReader(engine.tokenizer)
+        return _stream_completion(door, handler, engine, model, created, work, stop_seqs)
+    op, result = _run(door, handler, "generate", work)
+    from neurobrix.serving.openai_api.stop_buffer import StopBuffer, apply_stop_to_content
+    text, hit = apply_stop_to_content(StopBuffer(stop_seqs), result.get("text", ""))
+    finish = "stop" if hit else _finish(result, [], result.get("token_ids"))
+    return {"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
+            "choices": [{"index": 0, "text": text, "finish_reason": finish, "logprobs": None}]}
 
-        def deliver(step, n, token_id, done):
-            for d in reader.push(token_id):
+
+def _stream_completion(door, handler, engine, model: str, created: int, work, stop_seqs: List[str]) -> Optional[Dict[str, Any]]:
+    from neurobrix.serving.openai_api.stop_buffer import StopBuffer
+    sse = handler.start_sse()
+    reader = TurnReader(engine.tokenizer)
+    stopper = StopBuffer(stop_seqs)
+    active_op: List[Any] = [None]
+
+    def deliver(step, n, token_id, done):
+        if stopper.stopped:
+            return
+        for d in reader.push(token_id):
+            emit, hit = stopper.push(d.text)
+            if emit:
                 sse.send({"id": f"cmpl-{handler.op_id}", "object": "text_completion", "created": created,
-                          "model": model, "choices": [{"index": 0, "text": d.text, "finish_reason": None}]})
-        try:
-            op, result = _run(door, handler, "generate", work, deliver=lambda *a: sse.guard(deliver, *a))
-        except errors.ApiError as e:
-            if not sse.started:
-                raise               # nothing streamed yet: the error answers with its own status
-            sse.send(e.body())
-            sse.done()
-            return None
-        tail = "".join(d.text for d in reader.finish())
-        sse.send({"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
-                  "choices": [{"index": 0, "text": tail, "finish_reason": "stop"}]})
+                          "model": model, "choices": [{"index": 0, "text": emit, "finish_reason": None}]})
+            if hit:
+                if active_op[0] is not None:
+                    active_op[0].stop_event.set()
+                return
+
+    try:
+        op, result = _run(door, handler, "generate", work, deliver=lambda *a: sse.guard(deliver, *a), on_op=lambda o: active_op.__setitem__(0, o))
+    except errors.ApiError as e:
+        if not sse.started:
+            raise
+        sse.send(e.body())
         sse.done()
         return None
-    op, result = _run(door, handler, "generate", work)
-    text = result.get("text", "")
-    return {"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
-            "choices": [{"index": 0, "text": text, "finish_reason": "stop", "logprobs": None}]}
+    tail = ""
+    if not stopper.stopped:
+        for d in reader.finish():
+            emit, hit = stopper.push(d.text)
+            tail += emit
+            if hit:
+                break
+        if not stopper.stopped:
+            tail += stopper.flush()
+    finish = "stop" if stopper.stopped else _finish(result, [], result.get("token_ids"))
+    sse.send({"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
+              "choices": [{"index": 0, "text": tail, "finish_reason": finish}]})
+    sse.done()
+    return None
 
 
 def _binary(door, handler, endpoint, mode, params, ext) -> bytes:
