@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.7.5] - 2026-12-01
 ### Added
 - Shipped the certified Volta element-wise tile proof table (`src/neurobrix/config/autotune/nvidia/volta/ew_tile_proof.json`, 676 proven variants) so fresh single-GPU 16 GB Volta runs (including `Qwen2.5-Coder-7B-Instruct`) serve without spawning on-the-spot proof workers.
 
