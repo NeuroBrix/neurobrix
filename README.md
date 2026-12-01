@@ -33,7 +33,7 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
   profile and the model's container: one GPU, several GPUs, streamed through GPU memory, or offloaded to the host. A
   request that does not fit is refused with the figures, never silently degraded.
 - **One engine for every family.** A mixture-of-experts language model, a speech recognizer and a video diffusion model
-  run through the same engine from the same `.nbx` container: 49 models on the
+  run through the same engine from the same `.nbx` container: 54 models on the
   [hub](https://neurobrix.org/models), no pipeline per model.
 - **No PyTorch underneath, if you want.** The Triton engine runs on [nbxtensor](https://github.com/NeuroBrix/nbxtensor),
   our tensor library, with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
@@ -44,7 +44,7 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
 | Hardware | Status |
 |---|---|
 | NVIDIA GPUs on Linux | Released. Both engines. Our own test machines are V100s. See [Hardware](#hardware) for the card generations that have a profile. |
-| NVIDIA GPUs on Windows | Support is on main and comes with the next release. |
+| NVIDIA GPUs on Windows | Released in the 0.7 line (PyTorch engine). The Triton engine needs Linux: PyPI publishes Triton wheels only for Linux. |
 | Mac GPUs (Metal) | Released; both engines (`python -m nbxtensor install-metal`). |
 | CPU (x86-64) | Released (PyTorch engine). |
 | Other GPUs | Experimental, not yet validated on hardware by our lab; reports welcome: [open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
@@ -98,9 +98,9 @@ NeuroBrix: `neurobrix import` downloads ready-made containers from the hub.
 
 ## Install and first run
 
-NeuroBrix needs Python 3.10 or newer. The current release on PyPI is
-**0.6.16** ([release notes](https://github.com/NeuroBrix/neurobrix/releases/tag/v0.6.16)).
-This README describes `main`, which is ahead of that release; where `main` differs, the text says so.
+NeuroBrix needs Python 3.10 or newer. The current release line on PyPI is
+**0.7** ([release notes](https://github.com/NeuroBrix/neurobrix/releases/latest)).
+This README describes `main`; where `main` differs from the release, the text says so.
 
 It has two engines. The **Triton engine** (`--triton`) runs on
 [nbxtensor](https://github.com/NeuroBrix/nbxtensor) and Triton and needs no PyTorch. The
@@ -171,8 +171,8 @@ set CUDA_VISIBLE_DEVICES=-1
 neurobrix serve --model TinyLlama/TinyLlama-1.1B-Chat-v1.0
 ```
 
-In PowerShell: `$env:CUDA_VISIBLE_DEVICES = "-1"`, then the same command. Windows support, this variable included, is on
-main and comes with the next release.
+In PowerShell: `$env:CUDA_VISIBLE_DEVICES = "-1"`, then the same command. Windows support, this variable included, is in
+the 0.7 line.
 
 `neurobrix doctor` checks that the `neurobrix` command is on your PATH, whether the Triton
 engine can run (nbxtensor, Triton and a GPU runtime), which PyTorch build is installed if any,
@@ -287,13 +287,13 @@ in the OpenAI error object, never ignored. Every endpoint, parameter and setting
 
 | Hardware | Status |
 |---|---|
-| NVIDIA GPUs, Linux (CUDA) | Released in 0.6.0. Both compute branches. The project's own test machines are V100s. A card plans on the hardware profile of its architecture: 0.6.16 has Volta, Ampere (A100, compute capability 8.0) and Hopper. `main` adds Turing (T4, RTX 20xx), Ada (L4, L40S, RTX 40xx) and Blackwell (B200); these three profiles are read from NVIDIA's documentation, not yet measured on a card, and run the PyTorch engine (`--triton` is refused by name on them). A card whose architecture has no profile is refused by name, and `--hardware` reads a profile you give. |
+| NVIDIA GPUs, Linux (CUDA) | Released in 0.6.0. Both compute branches. The project's own test machines are V100s. A card plans on the hardware profile of its architecture: The 0.7 line has Volta, Ampere (A100, compute capability 8.0) and Hopper, and adds Turing (T4, RTX 20xx), Ada (L4, L40S, RTX 40xx) and Blackwell (B200); these three profiles are read from NVIDIA's documentation, not yet measured on a card, and run the PyTorch engine (`--triton` is refused by name on them). A card whose architecture has no profile is refused by name, and `--hardware` reads a profile you give. |
 | CPU (x86-64) | Released in 0.6.0 (the PyTorch engine). |
 | Apple Silicon (Metal) | In 0.6.0. Both engines: the Triton engine through Metal (NeuroBrix's Triton build for Apple GPUs, installed by `python -m nbxtensor install-metal`), the PyTorch engine on MPS. Install: [Install and first run](#install-and-first-run), Apple Silicon. |
 | Intel GPUs | **Experimental, not yet validated on hardware by the NeuroBrix lab — reports welcome.** An Intel GPU whose Level Zero runtime is installed (Arc, Core Ultra, and Gen12: Tiger, Alder, Raptor Lake) is tried by the Triton engine, with Intel's Triton build (`neurobrix doctor` gives the install commands). If the driver says the chip cannot do what was asked (a kernel it will not build, an unsupported feature), the run says which call failed and why, runs again without that chip (on the CPU when it was the only device), and remembers it until the driver or nbxtensor changes; any other error is the run's own, named. Please tell us what happened: [Intel GPU report](https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml). |
 | AMD GPUs | A target, not yet validated on a card: the Triton engine reaches them through nbxtensor's HIP driver, with the vendor's runtime and its Triton build (`neurobrix doctor` gives the vendor's install commands). Tried it on your card? [Open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
 | Integrated GPUs | In 0.6.3. An integrated GPU is described in the machine's profile as one memory pool with the host and named with its platform. Apple Silicon is driven (Metal); an Intel integrated GPU with its Level Zero runtime is tried (experimental, the row above); AMD integrated GPUs and Intel chips older than Gen12 are not driven — they are named, with the reason, and the model runs on the CPU with every core of the machine's profile. |
-| Windows | Support is on main and comes with the next release. On main it runs the PyTorch engine: `--compiled` (the default where PyTorch is installed) and `--sequential`. PyPI publishes no triton for Windows: on `main` neurobrix asks for triton only on Linux x86_64 and aarch64, and `--triton` (or `--triton-sequential`) is refused by name: the error says PyPI publishes no triton for the platform and gives the PyTorch engine's install. Found a bug on Windows? [Open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
+| Windows | Released in the 0.7 line. It runs the PyTorch engine: `--compiled` (the default where PyTorch is installed) and `--sequential`. PyPI publishes no triton for Windows: neurobrix asks for triton only on Linux x86_64 and aarch64, and `--triton` (or `--triton-sequential`) is refused by name: the error says PyPI publishes no triton for the platform and gives the PyTorch engine's install. Found a bug on Windows? [Open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
 
 Several GPUs in one machine are used automatically when a model does not fit on one. The first launch names each GPU
 from what the operating system ships (the PCI bus on Linux, Win32_VideoController on Windows), with its platform and
@@ -320,25 +320,25 @@ component needed, re-plans it and goes on, once, keeping the components already 
   [apple-v0.1.0+triton3.8.0-macos14](https://github.com/NeuroBrix/triton-ext/releases/tag/apple-v0.1.0%2Btriton3.8.0-macos14)
   and `python -m nbxtensor install-metal` selects them (since nbxtensor 0.0.9).
 
-The [release notes](https://github.com/NeuroBrix/neurobrix/releases/tag/v0.6.16) say more. Read them
+The [release notes](https://github.com/NeuroBrix/neurobrix/releases/latest) say more. Read them
 before filing a bug.
 
 ### Models on the hub
 
-The hub lists 49 models. It is the live list (`neurobrix hub`, or
+The hub lists 54 models. It is the live list (`neurobrix hub`, or
 [neurobrix.org/models](https://neurobrix.org/models)). Each identifier below is what you pass to `neurobrix import`,
 and then to `--model`.
 
 | Category | Models |
 |---|---|
-| Language models (`LLM`) | `TinyLlama/TinyLlama-1.1B-Chat-v1.0`, `ibm-granite/granite-3.1-1b-a400m-instruct`, `deepseek-ai/deepseek-moe-16b-chat`, `Qwen/Qwen3-30B-A3B-Thinking-2507` |
-| Code (`CODE`) | `deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct`, `Qwen/Qwen3-Coder-30B-A3B-Instruct` |
+| Language models (`LLM`) | `TinyLlama/TinyLlama-1.1B-Chat-v1.0`, `ibm-granite/granite-3.1-1b-a400m-instruct`, `deepseek-ai/deepseek-moe-16b-chat`, `Qwen/Qwen3-30B-A3B-Thinking-2507`, `zai-org/GLM-4.7-Flash` |
+| Code (`CODE`) | `deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct`, `Qwen/Qwen3-Coder-30B-A3B-Instruct`, `Qwen/Qwen2.5-Coder-7B-Instruct`, `mistralai/Devstral-Small-2-24B-Instruct-2512` |
 | Vision-language (`VLM`) | `zai-org/GLM-4.1V-9B-Thinking` |
-| Multimodal (`MULTIMODAL`) | `deepseek-ai/Janus-Pro-7B`, `inclusionAI/Ming-Lite-Omni-1.5`, `openbmb/MiniCPM-o-4_5`, `Qwen/Qwen3-Omni-30B-A3B-Instruct`, `Qwen/Qwen3-VL-30B-A3B-Thinking` |
+| Multimodal (`MULTIMODAL`) | `deepseek-ai/Janus-Pro-7B`, `inclusionAI/Ming-Lite-Omni-1.5`, `openbmb/MiniCPM-o-4_5`, `Qwen/Qwen3-Omni-30B-A3B-Instruct`, `Qwen/Qwen3-VL-30B-A3B-Thinking`, `Qwen/Qwen3.8-27B` |
 | Speech-to-text (`STT`) | `openai/whisper-large`, `openai/whisper-large-v3-turbo`, `nvidia/parakeet-tdt-1.1b` |
 | Speech understanding (`AUDIO_LLM`) | `mistralai/Voxtral-Mini-3B-2507`, `nvidia/canary-qwen-2.5b`, `ibm-granite/granite-speech-3.3-8b` |
 | Text-to-speech (`TTS`) | `hexgrad/Kokoro-82M`, `ResembleAI/chatterbox`, `microsoft/VibeVoice-1.5B`, `canopylabs/orpheus-3b-0.1-ft`, `fishaudio/s1-mini` |
-| Image generation (`IMAGE`) | `ostris/Flex.1-alpha`, `PixArt-alpha/PixArt-XL-2-1024-MS`, `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`, `Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers`, `Efficient-Large-Model/Sana_1600M_4Kpx_BF16_diffusers` |
+| Image generation (`IMAGE`) | `ostris/Flex.1-alpha`, `PixArt-alpha/PixArt-XL-2-1024-MS`, `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`, `Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers`, `Efficient-Large-Model/Sana_1600M_4Kpx_BF16_diffusers`, `Tongyi-MAI/Z-Image-Turbo` |
 | Video generation (`VIDEO`) | `zai-org/CogVideoX-2b`, `zai-org/CogVideoX-5b-I2V`, `genmo/mochi-1-preview`, `hpcai-tech/Open-Sora-v2`, `rhymes-ai/Allegro`, `rhymes-ai/Allegro-TI2V`, `Efficient-Large-Model/SANA-Video_2B_720p_diffusers`, `Wan-AI/Wan2.1-T2V-1.3B-Diffusers`, `Wan-AI/Wan2.1-VACE-1.3B-diffusers`, `Wan-AI/Wan2.1-I2V-14B-480P-Diffusers`, `Wan-AI/Wan2.2-I2V-A14B-Diffusers` |
 | Upscaling (`UPSCALER`) | Real-ESRGAN (x2, x4plus, x8), SwinIR (classical x2, x4), Swin2SR (classical x2, x4, real-world x4), HAT (L x4, S x4) |
 
