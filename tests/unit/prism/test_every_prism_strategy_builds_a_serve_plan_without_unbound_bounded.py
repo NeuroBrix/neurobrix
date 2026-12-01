@@ -2,9 +2,10 @@
 SERVE plan for a text model on BOTH PyTorch and Triton branches, computing `_bounded`
 from the plan itself rather than leaving it unbound outside multi-card.
 
-A missing container on a Dell host is a FAILURE, never a skip.
+A missing container when NEUROBRIX_TEST_MODEL_DIR is configured is a FAILURE, never a skip.
 """
 import copy
+import os
 from pathlib import Path
 import pytest
 
@@ -19,8 +20,7 @@ from tests.unit.prism._pinned_machine import (
     profile,
 )
 
-NVME_ROOT = Path("/mnt/nvme_ai_work")
-STAGED_V02 = NVME_ROOT / "forge010_retrace_proof" / "staged_v02"
+MODEL_DIR_ENV = "NEUROBRIX_TEST_MODEL_DIR"
 GRANITE = "granite-3.1-1b-a400m-instruct"
 QWEN7B = "Qwen2.5-Coder-7B-Instruct"
 
@@ -31,11 +31,15 @@ BRANCHES = [
 
 
 def _load_v02(name: str) -> NBXContainer:
-    if not NVME_ROOT.is_dir():
-        pytest.skip("Dell NVMe container mount (/mnt/nvme_ai_work) not present on this host")
-    root = STAGED_V02 / name
+    raw_dir = os.environ.get(MODEL_DIR_ENV, "").strip()
+    if not raw_dir:
+        pytest.skip(f"{MODEL_DIR_ENV} is not set")
+    base = Path(raw_dir)
+    if not base.is_dir():
+        pytest.fail(f"{MODEL_DIR_ENV} directory does not exist: {base}")
+    root = base / name
     if not root.is_dir():
-        pytest.fail(f"Required v0.2 container missing on Dell host at {root}")
+        pytest.fail(f"Required v0.2 container missing at {root}")
     return NBXContainer.load(str(root))
 
 

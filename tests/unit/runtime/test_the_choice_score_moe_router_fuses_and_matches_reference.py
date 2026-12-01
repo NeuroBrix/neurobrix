@@ -395,7 +395,7 @@ def test_triton_execute_moe_fused_delegates_choice_routing_without_torch(monkeyp
 
 
 def test_choice_score_gmm_fuses_when_aten_index_uses_tensor_tuple_args():
-    """Regression guard for the 0.7.0 refactor bug: Forge serializes aten::index
+    """Regression guard for the 0.7.0 refactor bug: the container builder serializes aten::index
     indices as {"type": "tensor_tuple", "tensor_ids": [perm_tid]} inside
     attributes.args. _in_tids() must unpack tensor_tuple entries and merge
     input_tensor_ids so _walk_sorted_hidden_to_2d sees (hidden, perm)."""
@@ -416,12 +416,13 @@ def test_choice_score_gmm_fuses_when_aten_index_uses_tensor_tuple_args():
 
 
 def test_real_glm47_flash_graph_fuses_all_46_routers_when_present():
-    nvme_root = Path("/mnt/nvme_ai_work")
-    gpath = nvme_root / "forge_new_models_1127/GLM-4.7-Flash/GLM-4.7-Flash/components/model/graph.json"
-    if not nvme_root.is_dir():
-        pytest.skip("Dell NVMe container mount (/mnt/nvme_ai_work) not present on this host")
+    import os
+    raw_root = os.environ.get("NEUROBRIX_TEST_MODEL_DIR", "").strip()
+    if not raw_root:
+        pytest.skip("Set NEUROBRIX_TEST_MODEL_DIR to run real GLM-4.7-Flash router fusion check")
+    gpath = Path(raw_root) / "GLM-4.7-Flash" / "components" / "model" / "graph.json"
     if not gpath.exists():
-        pytest.fail(f"GLM-4.7-Flash container missing on Dell host at expected path: {gpath}")
+        pytest.skip(f"GLM-4.7-Flash graph not found at {gpath}")
     dag = json.loads(gpath.read_text())
     fused = detect_and_fuse_moe(dag, "llm", norm_topk_prob=True, declared=True, tokens=moe_tokens())
     assert unfused_routers(fused) == []

@@ -60,7 +60,7 @@ memory:
   # during a run (kernel modules and the local memory the driver reserves as they load): Prism's budget holds it
   # (`PrismSolver._runtime_growth`). The envelope over the models measured, through the entry point on the rack's
   # V100-SXM2 (NBX_LIVE_WATERMARK_TRACE untracked_mb = driver used less the allocator's live, max less the 312 MB context;
-  # nbx/campaigns/2026_10_27_mochi_states_parked/s4/wm, 2026-10-28): Wan2.2-I2V-A14B 911, Sana_1600M_4Kpx 742,
+  # measured 2026-10-28): Wan2.2-I2V-A14B 911, Sana_1600M_4Kpx 742,
   # Flex.1-alpha 716, Janus-Pro-7B 588, deepseek-moe-16b 574, CogVideoX-5b-I2V 250, Allegro 128, mochi 100,
   # Qwen3-VL-30B 88, HAT-L 67 MB.
   triton_runtime_growth_mb: 911
@@ -104,7 +104,7 @@ memory:
   compiled_op_workspace: {}
   # The compiled engine's allocator retention (core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): null — CUDA's caching
   # allocator splits its segments and reuses a freed block for any request that fits a free range; the V100 per-op
-  # trace of Open-Sora-v2's VAE (native, 2026-10-23, campaigns/2026_10_12_mq25_gate/stable/opensora_apple) held the
+  # trace of Open-Sora-v2's VAE (native, 2026-10-23) held the
   # live set within 0.38 GB at every op, nothing retained beyond it.
   compiled_allocator_retention: null
   # The state engine's pages (docs/design/state-engine.md §4.3, core/state/price.page_tokens): a page of one layer is

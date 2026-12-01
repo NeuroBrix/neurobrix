@@ -207,6 +207,54 @@ _REPROVE_EPOCH_HELP = ('re-prove, into the draft tree --out (required, apart fro
                        '(tools/certified_epoch_stamp.py replaces a shipped file from the draft)')
 
 
+def _add_setup_subparser(subparsers):
+    """Register `neurobrix setup` (hardware-aware PyTorch / Triton Metal runtime installer)."""
+    p = subparsers.add_parser(
+        'setup',
+        help='Detect hardware and install the exact PyTorch or Triton Metal runtime build',
+        description='Resolve the right PyTorch or Triton Metal build from config/runtime_matrix.yml, '
+                    'show the one-line plan, ask [y/N], install it, and verify it.'
+    )
+    p.add_argument('--branch', default='auto', choices=['auto', 'triton', 'pytorch'],
+                   help='Target compute branch (default: auto — Triton on Linux/macOS, PyTorch on Windows)')
+    p.add_argument('-y', '--yes', action='store_true', help='Install without interactive [y/N] confirmation')
+    p.add_argument('--plan-only', action='store_true', dest='plan_only', help='Print plan and exit without installing')
+    p.add_argument('--json', action='store_true', help='Emit the resolved plan as JSON on stdout')
+    p.add_argument('--force-detect', action='store_true', dest='force_detect', help='Re-probe hardware and refresh cache')
+
+
+
+def _add_upscale_subparser(subparsers):
+    # ========================================
+    # UPSCALE command — image super-resolution
+    # ========================================
+    upscale_parser = subparsers.add_parser(
+        'upscale',
+        help='Upscale an image using a super-resolution model',
+        description='Image super-resolution. Loads an input image, '
+                    'runs it through an upscaler model, writes the '
+                    'high-resolution result.'
+    )
+    upscale_parser.add_argument('--model', required=True,
+                                help='Upscaler model name (e.g. '
+                                     'swin2SR-realworld-sr-x4-64-bsrgan-psnr)')
+    # `--input-image` is what `neurobrix run` calls the same file for the same
+    # family; accepting both here removes a trap that depended only on which
+    # subcommand the user reached first (hub walkthrough, 2026-09-03).
+    upscale_parser.add_argument('--input', '--input-image', required=True,
+                                dest='input',
+                                help='Input image path (PNG/JPEG). '
+                                     '`--input-image` is accepted as an alias.')
+    upscale_parser.add_argument('--output', required=True,
+                                help='Output image path (PNG)')
+    add_engine_flags(upscale_parser)      # the engine chosen as `run` chooses it (cli/engine_choice.py)
+    upscale_parser.add_argument('--mode', default=None, choices=['compiled', 'sequential', 'triton', 'triton-sequential'],
+                                help='The same choice as the engine flags (--mode triton = --triton)')
+    upscale_parser.add_argument('--hardware', default=None,
+                                help='Hardware profile ID '
+                                     '(auto-detected if omitted)')
+
+
 def create_parser(show_dev: bool = False):
     """Create the main argument parser with subcommands. `show_dev`: the developer commands are listed in the help."""
     from neurobrix.cli.utils import REGISTRY_URL, IMPORT_EXAMPLES     # not at import: it resolves the paths
@@ -604,35 +652,9 @@ Validation levels:
     validate_parser.add_argument('--json', action='store_true', help='Output results as JSON')
     validate_parser.add_argument('--verbose', '-v', action='store_true', help='Show detailed info')
 
-    # ========================================
-    # UPSCALE command — image super-resolution
-    # ========================================
-    upscale_parser = subparsers.add_parser(
-        'upscale',
-        help='Upscale an image using a super-resolution model',
-        description='Image super-resolution. Loads an input image, '
-                    'runs it through an upscaler model, writes the '
-                    'high-resolution result.'
-    )
-    upscale_parser.add_argument('--model', required=True,
-                                help='Upscaler model name (e.g. '
-                                     'swin2SR-realworld-sr-x4-64-bsrgan-psnr)')
-    # `--input-image` is what `neurobrix run` calls the same file for the same
-    # family; accepting both here removes a trap that depended only on which
-    # subcommand the user reached first (hub walkthrough, 2026-09-03).
-    upscale_parser.add_argument('--input', '--input-image', required=True,
-                                dest='input',
-                                help='Input image path (PNG/JPEG). '
-                                     '`--input-image` is accepted as an alias.')
-    upscale_parser.add_argument('--output', required=True,
-                                help='Output image path (PNG)')
-    add_engine_flags(upscale_parser)      # the engine chosen as `run` chooses it (cli/engine_choice.py)
-    upscale_parser.add_argument('--mode', default=None, choices=['compiled', 'sequential', 'triton', 'triton-sequential'],
-                                help='The same choice as the engine flags (--mode triton = --triton)')
-    upscale_parser.add_argument('--hardware', default=None,
-                                help='Hardware profile ID '
-                                     '(auto-detected if omitted)')
+    _add_setup_subparser(subparsers)
 
+    _add_upscale_subparser(subparsers)
     for name, sub in subparsers.choices.items():
         if not any('-v' in a.option_strings for a in sub._actions):    # `validate` keeps its own -v
             _add_verbose(sub)
@@ -667,6 +689,7 @@ CALLED = {
     'chat': ('chat', 'cmd_chat'),
     'stop': ('serve', 'cmd_stop'),
     'validate': ('validate', 'cmd_validate'),
+    'setup': ('setup', 'cmd_setup'),
     'upscale': ('upscale', 'cmd_upscale'),
 }
 

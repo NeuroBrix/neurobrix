@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- `neurobrix setup` command and data-driven `config/runtime_matrix.yml` PyTorch/Triton compatibility resolver with zero-subprocess hardware detection, cached hardware probing, isolated subprocess verification (`python -I`), and single-source `VALIDATED_TORCH` (`2.14.0`) pinning across `cu126`, `cu130`, `cu132`, `rocm7.2`, `xpu`, `mps`, and `cpu` builds.
+- OpenAI API `/v1/chat/completions` and `/v1/completions` support for caller `stop` sequences (streaming and non-streaming across PyTorch and Triton) and validated `chat_template_kwargs` (with reserved-key and payload-size guards).
+- Release wheel hygiene verification (`tools/check_wheel_hygiene.py`) enforced in `.github/workflows/publish.yml`.
+
 
 ## [0.7.3] - 2026-12-01
 
