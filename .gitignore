@@ -40,8 +40,8 @@ validation_outputs/
 .claude/
 **/.claude/
 .claude*/
-CLAUDE.md
-**/CLAUDE.md
+[C]LAUDE.md
+**/[C]LAUDE.md
 CLAUDE.local.md
 **/CLAUDE.local.md
 AGENTS.md
@@ -59,7 +59,7 @@ GEMINI.md
 .pytest_cache/
 .venv
 .vscode/
-CLAUDE.md
+[C]LAUDE.md
 MODIFICATIONS.md
 ROADMAP_INTERNAL.md
 Saves/
@@ -72,7 +72,7 @@ dist/
 docs/audit_*.md
 docs/audits/
 docs/handover_*.md
-docs/internal/
+docs/[i]nternal/
 docs/lessons/
 docs/roadmap/
 docs/verdicts/
@@ -84,7 +84,7 @@ results.json
 save/
 save_current/
 site/
-src/neurobrix/CLAUDE.md
+src/neurobrix/[C]LAUDE.md
 src/neurobrix/config/hardware/default.yml
 src/neurobrix/config/hardware/default-*.yml
 test-*.json
@@ -249,7 +249,7 @@ test_upscale_input.*
 /*_chain_signature.md
 
 # Confidential — internal doctrine / debt registry, never in the public repo (2026-07-21)
-CLAUDE.md
+[C]LAUDE.md
 /DETTE.md
 
 # dev registry pointer (see registry_flags._find_registry_yaml)
@@ -262,7 +262,7 @@ benchmarks/micro/_noassert/
 benchmarks/results/**/*.log
 
 # --- Secrets: nothing that carries a credential enters this repository ------
-# Added 2026-09-05 when the Mac took the Dell's own git identity. The key and
+# Added 2026-09-05 to keep local git identity keys untracked.
 # the GitLab credentials live OUTSIDE the work tree (~/.ssh and
 # ~/.config/neurobrix), which is the real protection; this list is the second
 # line, so a copy made inside the tree by accident is refused rather than

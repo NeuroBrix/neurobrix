@@ -262,7 +262,7 @@ autotune:
   # The rows ARE the measurement: p95 of the spread, by the band the kernel ran in. A single
   # figure would hide that this chip is worst below 1 ms AND rises again above 5 ms, where
   # unified memory is bandwidth-bound and shared with every other process on the machine.
-  # Certification tries software-pipelining depths 1 and 2 only (the owner's decision, 2026-09-26, inbox 19:14).
+  # Certification tries software-pipelining depths 1 and 2 only (project decision, 2026-09-26).
   # Upstream's pipeliner is "best effort and helps only in specific configurations, my recommendation is to
   # autotune between ns=1 and ns=2 and use the best" (the triton-ext AppleGPU author,
   # https://github.com/triton-lang/triton-ext/pull/126#issuecomment-5847709477, 2026-09-26). Measured here the

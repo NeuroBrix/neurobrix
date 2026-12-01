@@ -39,16 +39,20 @@ def scan_text(rel_name: str, text: str) -> List[str]:
     return hits
 
 
+def _is_binary(raw: bytes) -> bool:
+    return b"\x00" in raw[:8192]
+
+
 def scan_wheel(wheel_path: Path) -> List[str]:
     hits: List[str] = []
     with zipfile.ZipFile(wheel_path, "r") as zf:
         for info in zf.infolist():
             if info.is_dir():
                 continue
-            if Path(info.filename).suffix.lower() not in TEXT_SUFFIXES:
+            raw = zf.read(info.filename)
+            if _is_binary(raw):
                 continue
-            data = zf.read(info.filename).decode("utf-8", errors="ignore")
-            hits.extend(scan_text(f"{wheel_path.name}!{info.filename}", data))
+            hits.extend(scan_text(f"{wheel_path.name}!{info.filename}", raw.decode("utf-8", errors="ignore")))
     return hits
 
 
@@ -58,13 +62,13 @@ def scan_sdist(tar_path: Path) -> List[str]:
         for member in tf.getmembers():
             if not member.isfile():
                 continue
-            if Path(member.name).suffix.lower() not in TEXT_SUFFIXES:
-                continue
             fh = tf.extractfile(member)
             if fh is None:
                 continue
-            data = fh.read().decode("utf-8", errors="ignore")
-            hits.extend(scan_text(f"{tar_path.name}!{member.name}", data))
+            raw = fh.read()
+            if _is_binary(raw):
+                continue
+            hits.extend(scan_text(f"{tar_path.name}!{member.name}", raw.decode("utf-8", errors="ignore")))
     return hits
 
 
