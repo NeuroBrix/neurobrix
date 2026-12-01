@@ -98,8 +98,8 @@ NeuroBrix: `neurobrix import` downloads ready-made containers from the hub.
 
 ## Install and first run
 
-NeuroBrix needs Python 3.10 or newer. The current release line on PyPI is
-**0.7** ([release notes](https://github.com/NeuroBrix/neurobrix/releases/latest)).
+NeuroBrix needs Python 3.10 or newer. The current release on PyPI is
+**0.7.4** ([release notes](https://github.com/NeuroBrix/neurobrix/releases/tag/v0.7.4)).
 This README describes `main`; where `main` differs from the release, the text says so.
 
 It has two engines. The **Triton engine** (`--triton`) runs on
