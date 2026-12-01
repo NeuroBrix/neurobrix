@@ -79,7 +79,7 @@ def test_reasoning_effort_remains_refused_by_name():
     assert exc.value.param == "reasoning_effort"
 
 
-# ── QA 1429 Regression Gates (B2, M1) ────────────────────────────────────────
+# ── Review Finding Regression Gates (B2, M1) ────────────────────────────────────────
 
 def test_m1_chat_template_kwargs_denies_reserved_names_and_oversized_values():
     """M1: reserved template names (messages, tools, bos_token, add_generation_prompt) -> 400."""

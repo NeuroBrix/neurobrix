@@ -197,7 +197,7 @@ def test_resolution_latency_under_1ms():
     assert avg_ms < 1.0, f"Expected < 1 ms resolution, got {avg_ms:.3f} ms"
 
 
-# ── QA 1429 Regression Gates (B1, B3, M2-M5, Cache) ──────────────────────────
+# ── Review Finding Regression Gates (B1, B3, M2-M5, Cache) ──────────────────────────
 
 def test_b1_setup_resolves_only_to_validated_torch():
     """B1: every resolved PyTorch plan must match VALIDATED_TORCH (2.14.0), never 2.14.1/2.15.0/2.7.1."""
