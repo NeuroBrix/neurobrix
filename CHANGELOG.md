@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Prism serving plans across all hardware topologies:** single-GPU, layer-streaming, and CPU serving plans compute their bounded-card set directly from the plan across both PyTorch and Triton branches, with per-strategy serve plan tests covering single-GPU, layer-streaming, CPU, and multi-card topologies.
+
 ## [0.7.2] - 2026-11-30
 
 ### Fixed
