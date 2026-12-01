@@ -1271,13 +1271,13 @@
      "branch": "pytorch",
      "platform": "NVIDIA Volta (V100), Linux",
      "judged": "2026-11-27",
-     "output_sha256": "f7cc30d95fe654a383421bf05dfb931234f941731822f465b6f62ee258b4104a"
+     "output_sha256": "0b41cfa210c62aa71c720173e9aaf90fc1e1f16e807b018e8925bd839fc2b5c3"
     },
     {
      "branch": "triton",
      "platform": "NVIDIA Volta (V100), Linux",
      "judged": "2026-11-27",
-     "output_sha256": "f7cc30d95fe654a383421bf05dfb931234f941731822f465b6f62ee258b4104a"
+     "output_sha256": "0b41cfa210c62aa71c720173e9aaf90fc1e1f16e807b018e8925bd839fc2b5c3"
     }
    ]
   },
@@ -1426,6 +1426,31 @@
      "platform": "Apple Silicon (Metal), macOS",
      "judged": "2026-11-06",
      "output_sha256": "6f0f97042be11657cbb798c63a82fb01ffe36ce723b231fd5c667f345c5cca34"
+    }
+   ]
+  },
+  {
+   "slug": "Tongyi-MAI/Z-Image-Turbo",
+   "family": "image",
+   "category": "image",
+   "container": {
+    "sha256": "990121e1944206bf6dd03925f995100f4c58116c4000e14211de0039ed725818",
+    "bytes": 32880676416
+   },
+   "neurotax": "5.0",
+   "licence": "apache-2.0",
+   "validation": [
+    {
+     "branch": "pytorch",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-11-27",
+     "output_sha256": "9ee4004339938c29e4fa547b11c2e694a541d32137787af0e4bb14933b573532"
+    },
+    {
+     "branch": "triton",
+     "platform": "NVIDIA Volta (V100), Linux",
+     "judged": "2026-11-27",
+     "output_sha256": "695179923f6f7787dd410b4327aeece5fb0a521d5df2a3cb89f86115a65fb61c"
     }
    ]
   },
@@ -1790,13 +1815,13 @@
      "branch": "pytorch",
      "platform": "NVIDIA Volta (V100), Linux",
      "judged": "2026-11-27",
-     "output_sha256": "f7cc30d95fe654a383421bf05dfb931234f941731822f465b6f62ee258b4104a"
+     "output_sha256": "8d094e36bb4c7f6bfe96d85f472d6cbf0dd573a4bc55438c550eebe0acf58fb6"
     },
     {
      "branch": "triton",
      "platform": "NVIDIA Volta (V100), Linux",
      "judged": "2026-11-27",
-     "output_sha256": "f7cc30d95fe654a383421bf05dfb931234f941731822f465b6f62ee258b4104a"
+     "output_sha256": "ead2dfc7bbddb41016a825c8427be8188d4a4d08289ea2761953cf76739cb61b"
     }
    ]
   }
