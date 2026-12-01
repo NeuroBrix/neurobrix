@@ -91,15 +91,6 @@ def _apple_silicon() -> bool:
     return is_apple_silicon()
 
 
-def _triton_meets_floor(ver_str: str, floor: tuple[int, int, int] = (3, 5, 0)) -> bool:
-    import re
-    m = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", str(ver_str or "").strip())
-    if not m:
-        return True
-    parsed = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
-    return parsed >= floor
-
-
 def _triton_engine() -> tuple[bool, str]:
     """(ready, what to say) for the Triton engine (`--triton`): nbxtensor and Triton import, and nbxtensor finds a GPU
     runtime. Torch-free: PyTorch is not this engine's dependency, and its absence is not this engine's fault."""
@@ -110,12 +101,11 @@ def _triton_engine() -> tuple[bool, str]:
         if _apple_silicon():
             return False, f"not installed ({exc}): {_MAC_TRITON}"
         return False, f"not installed ({exc}): pip install neurobrix"
-    if not _triton_meets_floor(getattr(triton, "__version__", "")):
-        return (
-            False,
-            f"Triton {getattr(triton, '__version__', 'unknown')} is too old: "
-            "Triton >= 3.5.0 (triton-windows >= 3.5.0 on Windows) is required",
-        )
+    from nbxtensor.backend import triton_floor
+    try:
+        triton_floor.ensure(getattr(triton, "__version__", ""))
+    except (triton_floor.TritonBelowFloor, ValueError) as exc:
+        return False, str(exc)
     from nbxtensor.backend.cpu_backend import triton_cpu_installed
     try:
         from nbxtensor.backend.runtime import gpu_backend

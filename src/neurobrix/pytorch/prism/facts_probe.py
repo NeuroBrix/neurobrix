@@ -47,15 +47,20 @@ def matmul_tflops_for_engine(
 ) -> Dict[str, float]:
     """Measure square GEMM TFLOP/s on the requested engine.
 
-    When engine == 'pytorch' (--compiled / --sequential), measures via torch.mm directly so the PyTorch
-    branch never depends on Triton's autotune.buckets ladder. Otherwise delegates to nbxtensor's Triton measure.
+    When engine == 'compiled' (--compiled / --sequential, from host_footprint.engine_of), measures via
+    torch.mm directly so the PyTorch branch never depends on Triton's autotune.buckets ladder. Otherwise
+    delegates to nbxtensor's Triton measure.
     """
-    if engine != "pytorch":
+    if engine != "compiled":
         return matmul_tflops(dtype, sizes, warmup, rep)
     import torch
-    dev = "cuda" if torch.cuda.is_available() else "mps"
+    if torch.cuda.is_available():
+        dev, sync = "cuda", torch.cuda.synchronize
+    elif getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
+        dev, sync = "mps", torch.mps.synchronize
+    else:
+        dev, sync = "cpu", (lambda: None)
     td = {"float16": torch.float16, "float32": torch.float32, "bfloat16": torch.bfloat16}[dtype]
-    sync = torch.cuda.synchronize if dev == "cuda" else torch.mps.synchronize
     best = 0.0
     out: Dict[str, float] = {}
     for n in sizes:
