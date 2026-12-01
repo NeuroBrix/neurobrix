@@ -305,3 +305,9 @@ src/neurobrix/config/census/**/*.jsonl.lock
 # tests/unit/packaging/test_no_tracked_path_names_the_builder.py holds the tracked list to the same rule
 *[Ff][Oo][Rr][Gg][Ee]
 *[Ff][Oo][Rr][Gg][Ee][!Tt]*
+
+.[c]laude/
+**/.[c]laude/
+[C]LAUDE.local.md
+**/[C]LAUDE.local.md
+docs/[i]nternal/
