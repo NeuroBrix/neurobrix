@@ -242,3 +242,17 @@ def make_pages_policy_decision(memory_bytes: int):
     """Construct the standard pages PolicyDecision for a fitting KV cache."""
     from neurobrix.core.state.policy import PolicyDecision
     return PolicyDecision("pages", f"pages: the whole cache fits ({memory_bytes / 2**20:,.0f} MB)")
+
+
+def plan_bounded_cards(strat_name: str, strat_allocs, strat_devices, profile, unified_store_mb_fn):
+    """Return the set of device strings bounded by a non-multi-card plan (derived from the plan itself)."""
+    if strat_name in ("cpu_execution", "cpu_streaming"):
+        return frozenset()
+    if strat_name == "layer_streaming":
+        return frozenset(d.device_string for d in strat_devices[:1])
+    store_devs = {
+        (a[0] if isinstance(a, tuple) else a)
+        for n, a in strat_allocs.items()
+        if unified_store_mb_fn(strat_name, n, a[0] if isinstance(a, tuple) else a, profile) is not None
+    }
+    return frozenset(store_devs & {d.device_string for d in strat_devices})
