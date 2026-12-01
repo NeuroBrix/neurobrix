@@ -6,9 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Changed
-- Neutralized legacy internal wording across shipped package comments, docstrings, and configuration files, and widened `tools/check_wheel_hygiene.py` to scan both built wheels (`.whl`) and source distributions (`.tar.gz`) in `.github/workflows/publish.yml`.
-- Updated `neurobrix setup` CUDA architecture matching (`cuda_arch_runnable`) so runnable GPUs (`sm_52`, `sm_87`, `sm_103`, `sm_121`) resolve cleanly, and added live driver/PCI hardware fingerprinting to invalidate stale probe caches automatically.
+### Added
+- Shipped the certified Volta element-wise tile proof table (`src/neurobrix/config/autotune/nvidia/volta/ew_tile_proof.json`, 676 proven variants) so fresh single-GPU 16 GB Volta runs (including `Qwen2.5-Coder-7B-Instruct`) serve without spawning on-the-spot proof workers.
 
 ## [0.7.4] - 2026-12-01
 ### Added
