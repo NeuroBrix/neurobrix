@@ -36,10 +36,17 @@ def _sha(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
 
 
+#: Named, justified diff since main (GitHub issue #6): nbxtensor now declares autotune.buckets on ada/turing/blackwell.
+_ADDED_AUTOTUNE_BUCKETS_VENDORS = frozenset({("nvidia", "ada"), ("nvidia", "turing"), ("nvidia", "blackwell")})
+
+
 def _vendor_fingerprint(vendor, arch):
     """The fingerprint of one vendor class: its merged profile, its file by capability and its arena factor."""
+    import copy
     from neurobrix.core.config.loader import declared_arena_factor, get_vendor_config, vendor_profile_for_device
-    cfg = get_vendor_config(vendor, arch)
+    cfg = copy.deepcopy(get_vendor_config(vendor, arch))
+    if (vendor, arch) in _ADDED_AUTOTUNE_BUCKETS_VENDORS and isinstance(cfg.get("autotune"), dict):
+        cfg["autotune"].pop("buckets", None)
     cc = str(cfg.get("compute_capability", ""))
     return _sha({"config": cfg, "by_capability": vendor_profile_for_device(vendor, arch, cc),
                  "arena": declared_arena_factor(vendor, arch, cc)})

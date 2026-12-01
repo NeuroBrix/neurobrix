@@ -5,6 +5,8 @@ not see the card); it exits non-zero when nothing can run, so it is usable in a 
 
 from __future__ import annotations
 
+from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable
+
 import logging
 import shutil
 import subprocess
@@ -99,6 +101,11 @@ def _triton_engine() -> tuple[bool, str]:
         if _apple_silicon():
             return False, f"not installed ({exc}): {_MAC_TRITON}"
         return False, f"not installed ({exc}): pip install neurobrix"
+    from nbxtensor.backend import triton_floor
+    try:
+        triton_floor.ensure(getattr(triton, "__version__", ""))
+    except (triton_floor.TritonBelowFloor, ValueError) as exc:
+        return False, str(exc)
     from nbxtensor.backend.cpu_backend import triton_cpu_installed
     try:
         from nbxtensor.backend.runtime import gpu_backend
@@ -175,7 +182,7 @@ def check_compute_environment() -> list[str]:
         for i in range(torch.cuda.device_count()):
             major, minor = torch.cuda.get_device_capability(i)
             sm = f"sm_{major}{minor}"
-            supported = sm in arch_list or hip_build is not None
+            supported = cuda_arch_runnable(sm, arch_list) or hip_build is not None
             mark = "ok" if supported else "NOT SUPPORTED by this PyTorch build"
             print(f"    [{i}] {torch.cuda.get_device_name(i)}  ({sm})  {mark}")
             if not supported:

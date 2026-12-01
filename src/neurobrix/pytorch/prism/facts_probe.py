@@ -38,6 +38,51 @@ from nbxtensor.io.read_rate import cold_read_gbps as storage_read_gbps, evict  #
 from nbxtensor import device as _nbx_device
 
 
+def matmul_tflops_for_engine(
+    dtype: str,
+    sizes: Sequence[int],
+    warmup: int,
+    rep: int,
+    engine: Optional[str] = None,
+) -> Dict[str, float]:
+    """Measure square GEMM TFLOP/s on the requested engine.
+
+    When engine == 'compiled' (--compiled / --sequential, from host_footprint.engine_of), measures via
+    torch.mm directly so the PyTorch branch never depends on Triton's autotune.buckets ladder. Otherwise
+    delegates to nbxtensor's Triton measure.
+    """
+    if engine != "compiled":
+        return matmul_tflops(dtype, sizes, warmup, rep)
+    import torch
+    if torch.cuda.is_available():
+        dev, sync = "cuda", torch.cuda.synchronize
+    elif getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
+        dev, sync = "mps", torch.mps.synchronize
+    else:
+        dev, sync = "cpu", (lambda: None)
+    td = {"float16": torch.float16, "float32": torch.float32, "bfloat16": torch.bfloat16}[dtype]
+    best = 0.0
+    out: Dict[str, float] = {}
+    for n in sizes:
+        a = torch.ones((int(n), int(n)), device=dev, dtype=td)
+        b = torch.ones((int(n), int(n)), device=dev, dtype=td)
+        for _ in range(max(1, int(warmup))):
+            torch.mm(a, b)
+        sync()
+        t0 = time.perf_counter()
+        iters = max(1, int(rep))
+        for _ in range(iters):
+            torch.mm(a, b)
+        sync()
+        dt = max(time.perf_counter() - t0, 1e-9)
+        tflops = (2.0 * (float(n) ** 3) * iters) / (dt * 1e12)
+        out[str(n)] = tflops
+        if tflops > best:
+            best = tflops
+    out["best"] = best
+    return out
+
+
 def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
     """The weight bandwidth one decode step's matrix-vector product reaches on the ENGINE: x[1, k] @ W[n, k]^T, the
     linear of a generated token, timed over `reps` launches; W's bytes / time. A decode is weight-bound and an engine
