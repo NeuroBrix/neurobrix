@@ -23,7 +23,7 @@ from neurobrix.core.paths import ephemeral_reason, installation_refusals
 
 
 def test_a_session_scratchpad_is_ephemeral():
-    why = ephemeral_reason("/private/tmp/claude-502/x/scratchpad/agpu-b9d5c06")
+    why = ephemeral_reason("/private/tmp/ephemeral-502/x/scratchpad/agpu-b9d5c06")
     assert why is not None
     assert "/private/tmp" in why or "tmp" in why
 
@@ -51,7 +51,7 @@ def test_every_leg_is_reported_not_just_the_first(monkeypatch, tmp_path):
     dist = tmp_path / "site-packages" / "fake_backend-0.1.0.dist-info"
     dist.mkdir()
     (dist / "direct_url.json").write_text(json.dumps(
-        {"url": "file:///private/tmp/claude-502/dead/scratchpad/agpu-b9d5c06/backend/AppleGPU"}))
+        {"url": "file:///private/tmp/ephemeral-502/dead/scratchpad/agpu-b9d5c06/backend/AppleGPU"}))
 
     reasons = installation_refusals("fake_backend", search_root=tmp_path / "site-packages")
     assert reasons, "a build tree on /private/tmp must be refused"
@@ -59,7 +59,7 @@ def test_every_leg_is_reported_not_just_the_first(monkeypatch, tmp_path):
 
 
 def test_the_refusal_names_the_environment(tmp_path, monkeypatch):
-    monkeypatch.setattr("sys.prefix", "/private/tmp/claude-502/dead/venv")
+    monkeypatch.setattr("sys.prefix", "/private/tmp/ephemeral-502/dead/venv")
     reasons = installation_refusals("neurobrix", search_root=tmp_path)
     assert any("environment" in r for r in reasons), reasons
 

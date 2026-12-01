@@ -109,7 +109,7 @@ def classify(fn: ast.FunctionDef) -> tuple:
     return "UNCLEAR", names
 
 
-# Vendored upstream kept for reference (CLAUDE.md calls it OBSOLETE) and scratch
+# Vendored upstream kept for reference (the design guide calls it OBSOLETE) and scratch
 # investigations are not this project's probes and are not counted as its findings.
 EXCLUDED = ("triton_kernels_ref", "tests/scratch", "__pycache__")
 

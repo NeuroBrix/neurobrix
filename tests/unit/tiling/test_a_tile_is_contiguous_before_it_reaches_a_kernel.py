@@ -4,7 +4,7 @@
 32-wide tile of a 64-wide image comes back with strides (16384, 4096, 64, 1) — row stride 64
 for a 32-wide tile. Handed to a flat-indexed wrapper that assumes packed memory it resolves
 to the wrong addresses and produces silent garbage, which is the rule this repository already
-carries in `.claude/rules/kernels-and-triton.md`:
+carries in `.agent-config/rules/kernels-and-triton.md`:
 
     A non-contiguous slice fed to a flat-indexed wrapper resolves to the wrong addresses and
     produces silent garbage — the Sana 4Kpx conv::55 incident, 94 % of elements past 1.0

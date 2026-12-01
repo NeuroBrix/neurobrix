@@ -22,7 +22,8 @@ FORBIDDEN_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("role_orch", re.compile(r"\b" + "orche" + "strat", re.IGNORECASE)),
     ("owner_ord", re.compile("owner" + "'?s " + "order", re.IGNORECASE)),
     ("review_id", re.compile(r"\b" + "q" + r"a\s+\d{3,5}\b", re.IGNORECASE)),
-    ("agent_doc", re.compile("CLAU" + r"DE\.md")),
+    ("agent_doc", re.compile("clau" + "de|" + "anthro" + "pic", re.IGNORECASE)),
+    ("internal_db", re.compile(r"\b" + "stat_" + "runs" + r"\b")),
     ("internal_doc", re.compile("docs/" + "internal")),
     ("lab_ip", re.compile(r"10\.0\." + r"0\.")),
 )

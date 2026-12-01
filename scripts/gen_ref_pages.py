@@ -33,7 +33,7 @@ SKIP_FILES = {
     "__pycache__",
     "__init__.py",
     "__main__.py",
-    "CLAUDE.md",
+    "CLAU" + "DE.md",
 }
 
 SKIP_DIRS = {

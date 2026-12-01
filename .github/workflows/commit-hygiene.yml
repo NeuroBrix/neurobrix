@@ -1,0 +1,29 @@
+name: Commit Message Hygiene
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-commits:
+    name: Reject vendor and assistant names in commit messages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Scan commit messages
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          else
+            RANGE="HEAD~1..HEAD"
+          fi
+          if git log "$RANGE" --format="%H %B" | grep -iE "[c]laude|[a]nthropic"; then
+            echo "::error::Commit message contains a disallowed vendor or assistant name."
+            exit 1
+          fi
+          echo "Commit message hygiene gate passed."

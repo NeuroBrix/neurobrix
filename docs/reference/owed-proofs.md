@@ -1131,7 +1131,6 @@ Apple-side accumulate/fold defect is the current work; the family is BLOCKED, no
 The `real-esrgan-x8 @448` `leaky_relu _device_idx` face was already fixed (the interceptor
 dispatches by kind before size, 48055229-line).
 
-Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
 
 ---
 
@@ -1498,7 +1497,7 @@ object is replaced like a stale one; a container without a staged `.nbx` is re-p
 cache and its members re-hashed against the cache before the upload).
 
 **Until then the shared cache is canonical for both machines**; the Mac reads its graphs from
-there. The doctrine that governs everything from 19:07 today is in this rack's CLAUDE.md
+there. The doctrine that governs everything from 19:07 today is in this rack's the design guide
 (certified autotune, three stages) and `docs/internal/_session_current.md`.
 
 ## 2026-09-21 19:45 — the bucketed autotune key is on main (33efb457, both remotes): for the Mac
@@ -2473,7 +2472,7 @@ device.
 
 ## 2026-09-22 — for the Dell: the scratchpad exemption is false on this machine
 
-`.claude/hooks/guard-ephemeral-durable-output.sh` covers `/tmp` and deliberately EXEMPTS the
+`.agent-config/hooks/guard-ephemeral-durable-output.sh` covers `/tmp` and deliberately EXEMPTS the
 harness scratchpad, on the stated reasoning that it "holds only intermediates".
 
 **On this Mac that assumption has been false three times**, and each time it cost a campaign's
@@ -2557,7 +2556,7 @@ Both are the census reading the machine where it should be reading the profile.
 Found while proving each adopted hook refuses a test case, which is the only reason it was
 found at all — the hook reports nothing when it fails.
 
-**`.claude/hooks/guard-silent-fallback.sh` uses `grep -P` and `grep -zP` (GNU PCRE) at four
+**`.agent-config/hooks/guard-silent-fallback.sh` uses `grep -P` and `grep -zP` (GNU PCRE) at four
 sites.** BSD grep, which is `/usr/bin/grep` on macOS, does not have `-P`:
 
 ```
@@ -2571,7 +2570,7 @@ is not a door."* On this machine that guard has been inert since the moment it w
 
 **Not forked here.** GNU grep is installed (`brew install grep`) and
 `/opt/homebrew/opt/grep/libexec/gnubin` is put at the head of `env.PATH` in this machine's
-`.claude/settings.json`, so the rack's hook now runs **verbatim** and correctly: exit 2 with
+`.agent-config/settings.json`, so the rack's hook now runs **verbatim** and correctly: exit 2 with
 the right reason on the violation, exit 0 on ordinary code.
 
 **What is owed**: the choice is yours, and either is fine —

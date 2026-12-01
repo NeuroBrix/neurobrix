@@ -33,7 +33,7 @@ def test_the_roots_come_from_the_machines_file(atelier):
 
 
 def test_a_write_outside_the_roots_is_refused_by_name(atelier):
-    for bad in ("/tmp/claude-x/out.png", Path.home() / "backups" / "x", "/home/elsewhere/validation_outputs/v.md"):
+    for bad in ("/tmp/scratch-x/out.png", Path.home() / "backups" / "x", "/home/elsewhere/validation_outputs/v.md"):
         with pytest.raises(A.OutsideTheAtelier, match=str(Path(bad).name)):
             A.writable(bad)
     with pytest.raises(A.OutsideTheAtelier):

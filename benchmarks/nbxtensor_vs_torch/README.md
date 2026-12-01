@@ -37,7 +37,7 @@ tiling, a streamed piece, a temporal chunk) — the census keys of a cut op are 
 certified directory is swept at the first call, which `first_ms` carries. Torch reads one floating dtype per call:
 an op the Triton engine runs at mixed widths (an fp32 island beside half weights) is given to torch at the widest.
 On Apple, MPS keeps no peak counter: torch's peak is the driver sampled every 2 ms (`sampled driver`), blind to an
-op shorter than that; and timings under 1 ms sit inside the M4 Pro's measured noise floor (51 % p95 spread, CLAUDE.local).
+op shorter than that; and timings under 1 ms sit inside the M4 Pro's measured noise floor (51 % p95 spread, local engineering notes).
 
 ## Commands
 

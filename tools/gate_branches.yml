@@ -15,7 +15,7 @@
 #   inert                  moves no cell (documentation, tests, benchmarks, CI): it neither confines
 #                          nor widens a batch. A batch touching no branch at all re-runs both.
 #
-# The roots are the two engines of CLAUDE.md ("Mode 1 compiled lives in core/; mode 2 triton lives
+# The roots are the two engines of the design guide ("Mode 1 compiled lives in core/; mode 2 triton lives
 # in triton/ and kernels/"), with core's Triton placement strategies on the Triton side, where
 # their package puts them.
 branches:

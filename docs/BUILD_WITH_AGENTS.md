@@ -1,6 +1,6 @@
 # Building applications with NeuroBrix (a guide for coding agents)
 
-This page is written for coding agents (Claude Code and others) and for the developers who drive them. It describes the
+This page is written for coding agents and for the developers who drive them. It describes the
 surface an application should use to put NeuroBrix models inside a product, and the rules that keep that integration small.
 
 ## The surface
@@ -132,7 +132,7 @@ Every endpoint and setting: [Serving and chat](serving.md#openai-compatible-http
 
 ## Example: dictate (voice recording → transcript → summary)
 
-A complete application, written by Claude Code from an empty folder with only this repository and PyPI as sources, and run on
+A complete application, written by a coding agent from an empty folder with only this repository and PyPI as sources, and run on
 an Apple M4 Pro with NeuroBrix 0.6.2 installed from PyPI (its model names written here as 0.6.3's one name, the hub name):
 
 ```python

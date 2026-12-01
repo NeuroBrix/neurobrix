@@ -43,7 +43,7 @@ rack:
   vendor_profile: "nbxtensor.ops._configs:active_vendor_profile"
   setup: "nbxtensor.ops.wrappers:set_hardware_profile"
 
-# Memory classes of this rack (CLAUDE.local.md: cards 0,1 = 16 GB, cards 2,3 = 32 GB).
+# Memory classes of this rack (local engineering notes: cards 0,1 = 16 GB, cards 2,3 = 32 GB).
 classes:
   16g: default-ff6008b7
   32g: default-5ca6057c

@@ -2249,7 +2249,7 @@ that avoids it is the measurement.
 
 ### 85 — three hooks that read an environment variable nothing sets, and never ran a line
 
-**Where.** `.claude/hooks/audio-tracker-update.sh`, `neurotax-key-guard.sh`,
+**Where.** `.agent-config/hooks/audio-tracker-update.sh`, `neurotax-key-guard.sh`,
 `neurotax-new-model-check.sh`, this rack, found 2026-09-22 while rebuilding the assistant
 configuration. Present since `?` — the first is dated in its own header to the audio workstream.
 
@@ -2274,7 +2274,7 @@ and make one of its branches produce an observable.
 
 ### 86 — five guards that exited 2 from the wrong event, and could only report
 
-**Where.** `.claude/hooks/{no-cache-hacks,no-silent-fallback,confidentiality,<seq-len>,
+**Where.** `.agent-config/hooks/{no-cache-hacks,no-silent-fallback,confidentiality,<seq-len>,
 runtime}-guard.sh`, this rack, found 2026-09-22. Since `?`.
 
 **What they did.** Every one of them ends `exit 2  # Block the edit`, and their headers say
@@ -2306,7 +2306,7 @@ thing that exists at that time.
 
 ### 87 — a guard that refused the file describing it, and then its own repair
 
-**Where.** `.claude/hooks/guard-composite-kill.sh`, this rack, 2026-09-22, within an hour of
+**Where.** `.agent-config/hooks/guard-composite-kill.sh`, this rack, 2026-09-22, within an hour of
 being written.
 
 **What it did.** It matched the pattern-kill spelling anywhere in the command string. A
@@ -2404,7 +2404,7 @@ write that assertion down, or select by name.)
 
 ### 90 — a door that watches the command line cannot see a library that computes where it writes
 
-**Where.** `.claude/hooks/guard-cache-hacks.sh`, the blocking hook that refuses writes to the
+**Where.** `.agent-config/hooks/guard-cache-hacks.sh`, the blocking hook that refuses writes to the
 shared container cache, against `src/neurobrix/nbx/cache.py:extract()`.
 
 **The shape.** The hook inspects a SHELL COMMAND and refuses it when the command names the
