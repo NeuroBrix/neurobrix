@@ -1,374 +1,930 @@
 # NeuroBrix Runtime & PyTorch Compatibility Matrix (DATA, not code)
 # Every row cites its authoritative source URL and the date it was verified.
-# Used by `neurobrix setup` (and called by NeuroBrix Studio & NBX Code).
+# PyTorch version selection is anchored to pytorch/torch_version.py::VALIDATED_TORCH.
 schema: neurobrix.runtime_matrix/1
-verified_date: "2026-12-01"
-
+verified_date: '2026-12-01'
 sources:
   nvidia_cuda_table3:
-    url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#cuda-major-component-versions"
-    verified_date: "2026-12-01"
+    url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#cuda-major-component-versions
+    verified_date: '2026-12-01'
   nvidia_minor_compat:
-    url: "https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html"
-    verified_date: "2026-12-01"
+    url: https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html
+    verified_date: '2026-12-01'
   pytorch_whl_index:
-    url: "https://download.pytorch.org/whl/"
-    verified_date: "2026-12-01"
+    url: https://download.pytorch.org/whl/
+    verified_date: '2026-12-01'
   pytorch_xpu_docs:
-    url: "https://docs.pytorch.org/docs/stable/notes/get_start_xpu.html"
-    verified_date: "2026-12-01"
+    url: https://docs.pytorch.org/docs/stable/notes/get_start_xpu.html
+    verified_date: '2026-12-01'
   amd_rocm_pytorch:
-    url: "https://rocm.docs.amd.com/projects/install-on-linux/en/latest/install/3rd-party/pytorch-install.html"
-    verified_date: "2026-12-01"
+    url: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/install/3rd-party/pytorch-install.html
+    verified_date: '2026-12-01'
   amd_therock_windows:
-    url: "https://github.com/ROCm/TheRock"
-    verified_date: "2026-12-01"
+    url: https://github.com/ROCm/TheRock
+    verified_date: '2026-12-01'
   nbxtensor_metal:
-    url: "https://github.com/NeuroBrix/triton-ext"
-    verified_date: "2026-12-01"
-
-# Default compute branch per OS (Linux & macOS default to zero-Torch Triton; Windows uses PyTorch).
+    url: https://github.com/NeuroBrix/triton-ext
+    verified_date: '2026-12-01'
 policy:
   default_branch_by_os:
     linux: triton
     macos: triton
     windows: pytorch
   triton_macos_metal:
-    install_module: "nbxtensor"
-    install_args: ["install-metal"]
-    source_url: "https://github.com/NeuroBrix/triton-ext"
-    verified_date: "2026-12-01"
-  # Maximum accepted PyTorch release per compute architecture.
-  # Volta is pinned to 2.14.0 (our referee machine, and the last series with cu126 Volta wheels).
-  # Newer architectures receive the newest checked release (never capped at 2.14).
-  max_accepted_torch_by_arch:
-    sm_50: "2.7.1"
-    sm_52: "2.7.1"
-    sm_60: "2.7.1"
-    sm_61: "2.7.1"
-    sm_70: "2.14.0"
-    sm_75: "2.15.0"
-    sm_80: "2.15.0"
-    sm_86: "2.15.0"
-    sm_89: "2.15.0"
-    sm_90: "2.15.0"
-    sm_100: "2.15.0"
-    sm_120: "2.15.0"
-    gfx908: "2.14.1"
-    gfx90a: "2.14.1"
-    gfx942: "2.14.1"
-    gfx950: "2.14.1"
-    gfx1030: "2.14.1"
-    gfx1100: "2.14.1"
-    gfx1101: "2.14.1"
-    gfx1102: "2.14.1"
-    gfx1150: "2.14.1"
-    gfx1151: "2.14.1"
-    gfx1200: "2.14.1"
-    gfx1201: "2.14.1"
-    xpu: "2.15.0"
-    apple_silicon: "2.15.0"
-    cpu: "2.15.0"
-
-# NVIDIA CUDA driver floors (CUDA Toolkit Release Notes Table 3 + Minor Version Compatibility).
+    install_module: nbxtensor
+    install_args:
+    - install-metal
+    source_url: https://github.com/NeuroBrix/triton-ext
+    verified_date: '2026-12-01'
+  official_pytorch_index: https://download.pytorch.org/whl/
+  rocm_windows_note: Official PyTorch ROCm wheels on download.pytorch.org are Linux-only;
+    run on Linux (or WSL2) with ROCm, or install AMD experimental Windows TheRock
+    PyTorch wheels manually.
 nvidia_cuda_drivers:
   minor_version_compat_floors:
-    "11":
-      linux: "450.80.02"
-      windows: "452.39"
-      source_url: "https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html"
-      verified_date: "2026-12-01"
-    "12":
-      linux: "525.60.13"
-      windows: "528.33"
-      source_url: "https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html"
-      verified_date: "2026-12-01"
-    "13":
-      linux: "580.65.06"
-      windows: "580.00"
-      source_url: "https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html"
-      verified_date: "2026-12-01"
+    '11':
+      linux: 450.80.02
+      windows: '452.39'
+      source_url: https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html
+      verified_date: '2026-12-01'
+    '12':
+      linux: 525.60.13
+      windows: '528.33'
+      source_url: https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html
+      verified_date: '2026-12-01'
+    '13':
+      linux: 580.65.06
+      windows: '580.00'
+      source_url: https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html
+      verified_date: '2026-12-01'
   toolkit_ga_drivers:
-    "11.8": { linux: "520.61.05", windows: "520.06", major: "11", source_url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html", verified_date: "2026-12-01" }
-    "12.1": { linux: "530.30.02", windows: "531.14", major: "12", source_url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html", verified_date: "2026-12-01" }
-    "12.4": { linux: "550.54.14", windows: "551.61", major: "12", source_url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html", verified_date: "2026-12-01" }
-    "12.6": { linux: "560.28.03", windows: "560.76", major: "12", source_url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html", verified_date: "2026-12-01" }
-    "12.8": { linux: "570.26", windows: "570.65", major: "12", source_url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html", verified_date: "2026-12-01" }
-    "12.9": { linux: "575.51.03", windows: "576.02", major: "12", source_url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html", verified_date: "2026-12-01" }
-    "13.0": { linux: "580.65.06", windows: "580.00", major: "13", source_url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html", verified_date: "2026-12-01" }
-    "13.2": { linux: "580.65.06", windows: "580.00", major: "13", source_url: "https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html", verified_date: "2026-12-01" }
-
-# Published PyTorch builds from 2.0 to 2.15.0 (verified against https://download.pytorch.org/whl/ on 2026-12-01).
-# Ordered from newest to oldest for fast deterministic lookup.
+    '11.8':
+      linux: 520.61.05
+      windows: '520.06'
+      major: '11'
+      source_url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+      verified_date: '2026-12-01'
+    '12.1':
+      linux: 530.30.02
+      windows: '531.14'
+      major: '12'
+      source_url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+      verified_date: '2026-12-01'
+    '12.4':
+      linux: 550.54.14
+      windows: '551.61'
+      major: '12'
+      source_url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+      verified_date: '2026-12-01'
+    '12.6':
+      linux: 560.28.03
+      windows: '560.76'
+      major: '12'
+      source_url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+      verified_date: '2026-12-01'
+    '12.8':
+      linux: '570.26'
+      windows: '570.65'
+      major: '12'
+      source_url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+      verified_date: '2026-12-01'
+    '12.9':
+      linux: 575.51.03
+      windows: '576.02'
+      major: '12'
+      source_url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+      verified_date: '2026-12-01'
+    '13.0':
+      linux: 580.65.06
+      windows: '580.00'
+      major: '13'
+      source_url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+      verified_date: '2026-12-01'
+    '13.2':
+      linux: 580.65.06
+      windows: '580.00'
+      major: '13'
+      source_url: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+      verified_date: '2026-12-01'
 pytorch_builds:
-  # --- CUDA 13.2 (PyTorch 2.12.1 - 2.15.0) ---
-  - release: "2.15.0"
-    build_tag: "cu132"
-    backend: "cuda"
-    cuda_version: "13.2"
-    index_url: "https://download.pytorch.org/whl/cu132"
-    architectures: ["sm_75", "sm_80", "sm_86", "sm_89", "sm_90", "sm_100", "sm_120"]
-    ptx_linux_only: true
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64"]
-    python_versions: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cu132/torch/"
-    verified_date: "2026-12-01"
-
-  # --- CUDA 13.0 (PyTorch 2.9.0 - 2.14.1; default PyPI since 2.11) ---
-  - release: "2.14.1"
-    build_tag: "cu130"
-    backend: "cuda"
-    cuda_version: "13.0"
-    index_url: "https://download.pytorch.org/whl/cu130"
-    architectures: ["sm_75", "sm_80", "sm_86", "sm_89", "sm_90", "sm_100", "sm_120"]
-    ptx_linux_only: true
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cu130/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.14.0"
-    build_tag: "cu130"
-    backend: "cuda"
-    cuda_version: "13.0"
-    index_url: "https://download.pytorch.org/whl/cu130"
-    architectures: ["sm_75", "sm_80", "sm_86", "sm_89", "sm_90", "sm_100", "sm_120"]
-    ptx_linux_only: true
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cu130/torch/"
-    verified_date: "2026-12-01"
-
-  # --- CUDA 12.9 (Linux only, 2.8.0 - 2.13.0; dropped sm_70 at 2.11) ---
-  - release: "2.13.0"
-    build_tag: "cu129"
-    backend: "cuda"
-    cuda_version: "12.9"
-    index_url: "https://download.pytorch.org/whl/cu129"
-    architectures: ["sm_75", "sm_80", "sm_86", "sm_89", "sm_90", "sm_100", "sm_120"]
-    ptx_linux_only: true
-    os_arches: ["linux_x86_64", "linux_aarch64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cu129/torch/"
-    verified_date: "2026-12-01"
-
-  # --- CUDA 12.6 (2.6.0 - 2.14.1; last CUDA 12.x release & last Volta sm_70 wheel) ---
-  - release: "2.14.1"
-    build_tag: "cu126"
-    backend: "cuda"
-    cuda_version: "12.6"
-    index_url: "https://download.pytorch.org/whl/cu126"
-    architectures: ["sm_50", "sm_60", "sm_61", "sm_70", "sm_75", "sm_80", "sm_86", "sm_89", "sm_90"]
-    ptx_linux_only: false
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cu126/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.14.0"
-    build_tag: "cu126"
-    backend: "cuda"
-    cuda_version: "12.6"
-    index_url: "https://download.pytorch.org/whl/cu126"
-    architectures: ["sm_50", "sm_60", "sm_61", "sm_70", "sm_75", "sm_80", "sm_86", "sm_89", "sm_90"]
-    ptx_linux_only: false
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cu126/torch/"
-    verified_date: "2026-12-01"
-
-  # --- CUDA 12.8 (2.7.0 - 2.11.0; dropped sm_50/60 at 2.8, dropped sm_70 at 2.11) ---
-  - release: "2.11.0"
-    build_tag: "cu128"
-    backend: "cuda"
-    cuda_version: "12.8"
-    index_url: "https://download.pytorch.org/whl/cu128"
-    architectures: ["sm_75", "sm_80", "sm_86", "sm_89", "sm_90", "sm_100", "sm_120"]
-    ptx_linux_only: true
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-    source_url: "https://download.pytorch.org/whl/cu128/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.10.0"
-    build_tag: "cu128"
-    backend: "cuda"
-    cuda_version: "12.8"
-    index_url: "https://download.pytorch.org/whl/cu128"
-    architectures: ["sm_70", "sm_75", "sm_80", "sm_86", "sm_89", "sm_90", "sm_100", "sm_120"]
-    ptx_linux_only: true
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-    source_url: "https://download.pytorch.org/whl/cu128/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.7.1"
-    build_tag: "cu126"
-    backend: "cuda"
-    cuda_version: "12.6"
-    index_url: "https://download.pytorch.org/whl/cu126"
-    architectures: ["sm_50", "sm_52", "sm_60", "sm_61", "sm_70", "sm_75", "sm_80", "sm_86", "sm_89", "sm_90"]
-    ptx_linux_only: false
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64"]
-    python_versions: ["3.9", "3.10", "3.11", "3.12", "3.13"]
-    source_url: "https://download.pytorch.org/whl/cu126/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.7.1"
-    build_tag: "cu118"
-    backend: "cuda"
-    cuda_version: "11.8"
-    index_url: "https://download.pytorch.org/whl/cu118"
-    architectures: ["sm_50", "sm_52", "sm_60", "sm_61", "sm_70", "sm_75", "sm_80", "sm_86", "sm_89", "sm_90"]
-    ptx_linux_only: false
-    os_arches: ["linux_x86_64", "windows_x86_64"]
-    python_versions: ["3.9", "3.10", "3.11", "3.12", "3.13"]
-    source_url: "https://download.pytorch.org/whl/cu118/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.6.0"
-    build_tag: "cu124"
-    backend: "cuda"
-    cuda_version: "12.4"
-    index_url: "https://download.pytorch.org/whl/cu124"
-    architectures: ["sm_50", "sm_52", "sm_60", "sm_61", "sm_70", "sm_75", "sm_80", "sm_86", "sm_89", "sm_90"]
-    ptx_linux_only: false
-    os_arches: ["linux_x86_64", "windows_x86_64"]
-    python_versions: ["3.9", "3.10", "3.11", "3.12", "3.13"]
-    source_url: "https://download.pytorch.org/whl/cu124/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.5.1"
-    build_tag: "cu121"
-    backend: "cuda"
-    cuda_version: "12.1"
-    index_url: "https://download.pytorch.org/whl/cu121"
-    architectures: ["sm_50", "sm_52", "sm_60", "sm_61", "sm_70", "sm_75", "sm_80", "sm_86", "sm_89", "sm_90"]
-    ptx_linux_only: false
-    os_arches: ["linux_x86_64", "windows_x86_64"]
-    python_versions: ["3.9", "3.10", "3.11", "3.12", "3.13"]
-    source_url: "https://download.pytorch.org/whl/cu121/torch/"
-    verified_date: "2026-12-01"
-
-  # --- AMD ROCm (Official PyTorch Linux wheels; Windows AMD ROCm is NOT published on download.pytorch.org) ---
-  - release: "2.14.1"
-    build_tag: "rocm7.2"
-    backend: "rocm"
-    rocm_version: "7.2"
-    index_url: "https://download.pytorch.org/whl/rocm7.2"
-    architectures: ["gfx908", "gfx90a", "gfx942", "gfx950", "gfx1030", "gfx1100", "gfx1101", "gfx1102", "gfx1150", "gfx1151", "gfx1200", "gfx1201"]
-    os_arches: ["linux_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/rocm7.2/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.13.0"
-    build_tag: "rocm7.1"
-    backend: "rocm"
-    rocm_version: "7.1"
-    index_url: "https://download.pytorch.org/whl/rocm7.1"
-    architectures: ["gfx908", "gfx90a", "gfx942", "gfx950", "gfx1030", "gfx1100", "gfx1101", "gfx1102", "gfx1150", "gfx1151", "gfx1200", "gfx1201"]
-    os_arches: ["linux_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/rocm7.1/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.9.1"
-    build_tag: "rocm6.4"
-    backend: "rocm"
-    rocm_version: "6.4"
-    index_url: "https://download.pytorch.org/whl/rocm6.4"
-    architectures: ["gfx908", "gfx90a", "gfx942", "gfx1030", "gfx1100", "gfx1101", "gfx1102", "gfx1150", "gfx1151", "gfx1200", "gfx1201"]
-    os_arches: ["linux_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-    source_url: "https://download.pytorch.org/whl/rocm6.4/torch/"
-    verified_date: "2026-12-01"
-
-  # --- Intel XPU (Arc A-series, Arc B-series, Core Ultra iGPU, Data Center Max; Linux & Windows) ---
-  - release: "2.15.0"
-    build_tag: "xpu"
-    backend: "xpu"
-    index_url: "https://download.pytorch.org/whl/xpu"
-    architectures: ["xpu", "dg2", "bmg", "mtl", "arl_h", "arl_s", "lnl", "ptl_h", "ptl_u", "pvc", "wcl", "xe_lp"]
-    os_arches: ["linux_x86_64", "windows_x86_64"]
-    python_versions: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/xpu/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.14.1"
-    build_tag: "xpu"
-    backend: "xpu"
-    index_url: "https://download.pytorch.org/whl/xpu"
-    architectures: ["xpu", "dg2", "bmg", "mtl", "arl_h", "arl_s", "lnl", "ptl_h", "ptl_u", "pvc", "wcl", "xe_lp"]
-    os_arches: ["linux_x86_64", "windows_x86_64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/xpu/torch/"
-    verified_date: "2026-12-01"
-
-  # --- Apple Silicon MPS (macOS arm64, M1 to M6) ---
-  - release: "2.15.0"
-    build_tag: "mps"
-    backend: "mps"
-    index_url: "https://pypi.org/simple"
-    architectures: ["apple_silicon", "apple_m1", "apple_m2", "apple_m3", "apple_m4", "apple_m5", "apple_m6"]
-    os_arches: ["macos_arm64"]
-    python_versions: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cpu/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.14.1"
-    build_tag: "mps"
-    backend: "mps"
-    index_url: "https://pypi.org/simple"
-    architectures: ["apple_silicon", "apple_m1", "apple_m2", "apple_m3", "apple_m4", "apple_m5", "apple_m6"]
-    os_arches: ["macos_arm64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cpu/torch/"
-    verified_date: "2026-12-01"
-
-  # --- CPU only ---
-  - release: "2.15.0"
-    build_tag: "cpu"
-    backend: "cpu"
-    index_url: "https://download.pytorch.org/whl/cpu"
-    architectures: ["cpu"]
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64", "windows_arm64", "macos_arm64"]
-    python_versions: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cpu/torch/"
-    verified_date: "2026-12-01"
-  - release: "2.14.1"
-    build_tag: "cpu"
-    backend: "cpu"
-    index_url: "https://download.pytorch.org/whl/cpu"
-    architectures: ["cpu"]
-    os_arches: ["linux_x86_64", "linux_aarch64", "windows_x86_64", "windows_arm64", "macos_arm64"]
-    python_versions: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-    source_url: "https://download.pytorch.org/whl/cpu/torch/"
-    verified_date: "2026-12-01"
-
-# Mapping of every NeuroBrix vendor profile (config/vendors/**) to its compute identity.
+- release: 2.15.0
+  build_tag: cu132
+  backend: cuda
+  cuda_version: '13.2'
+  index_url: https://download.pytorch.org/whl/cu132
+  architectures:
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  - sm_100
+  - sm_120
+  ptx_linux_only: true
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/cu132/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.1
+  build_tag: cu130
+  backend: cuda
+  cuda_version: '13.0'
+  index_url: https://download.pytorch.org/whl/cu130
+  architectures:
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  - sm_100
+  - sm_120
+  ptx_linux_only: true
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/cu130/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.0
+  build_tag: cu130
+  backend: cuda
+  cuda_version: '13.0'
+  index_url: https://download.pytorch.org/whl/cu130
+  architectures:
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  - sm_100
+  - sm_120
+  ptx_linux_only: true
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/cu130/torch/
+  verified_date: '2026-12-01'
+- release: 2.13.0
+  build_tag: cu129
+  backend: cuda
+  cuda_version: '12.9'
+  index_url: https://download.pytorch.org/whl/cu129
+  architectures:
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  - sm_100
+  - sm_120
+  ptx_linux_only: true
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/cu129/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.1
+  build_tag: cu126
+  backend: cuda
+  cuda_version: '12.6'
+  index_url: https://download.pytorch.org/whl/cu126
+  architectures:
+  - sm_50
+  - sm_60
+  - sm_61
+  - sm_70
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  ptx_linux_only: false
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/cu126/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.0
+  build_tag: cu126
+  backend: cuda
+  cuda_version: '12.6'
+  index_url: https://download.pytorch.org/whl/cu126
+  architectures:
+  - sm_50
+  - sm_60
+  - sm_61
+  - sm_70
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  ptx_linux_only: false
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/cu126/torch/
+  verified_date: '2026-12-01'
+- release: 2.11.0
+  build_tag: cu128
+  backend: cuda
+  cuda_version: '12.8'
+  index_url: https://download.pytorch.org/whl/cu128
+  architectures:
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  - sm_100
+  - sm_120
+  ptx_linux_only: true
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  source_url: https://download.pytorch.org/whl/cu128/torch/
+  verified_date: '2026-12-01'
+- release: 2.10.0
+  build_tag: cu128
+  backend: cuda
+  cuda_version: '12.8'
+  index_url: https://download.pytorch.org/whl/cu128
+  architectures:
+  - sm_70
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  - sm_100
+  - sm_120
+  ptx_linux_only: true
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  source_url: https://download.pytorch.org/whl/cu128/torch/
+  verified_date: '2026-12-01'
+- release: 2.7.1
+  build_tag: cu126
+  backend: cuda
+  cuda_version: '12.6'
+  index_url: https://download.pytorch.org/whl/cu126
+  architectures:
+  - sm_50
+  - sm_52
+  - sm_60
+  - sm_61
+  - sm_70
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  ptx_linux_only: false
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.9'
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  source_url: https://download.pytorch.org/whl/cu126/torch/
+  verified_date: '2026-12-01'
+- release: 2.7.1
+  build_tag: cu118
+  backend: cuda
+  cuda_version: '11.8'
+  index_url: https://download.pytorch.org/whl/cu118
+  architectures:
+  - sm_50
+  - sm_52
+  - sm_60
+  - sm_61
+  - sm_70
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  ptx_linux_only: false
+  os_arches:
+  - linux_x86_64
+  - windows_x86_64
+  python_versions:
+  - '3.9'
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  source_url: https://download.pytorch.org/whl/cu118/torch/
+  verified_date: '2026-12-01'
+- release: 2.6.0
+  build_tag: cu124
+  backend: cuda
+  cuda_version: '12.4'
+  index_url: https://download.pytorch.org/whl/cu124
+  architectures:
+  - sm_50
+  - sm_52
+  - sm_60
+  - sm_61
+  - sm_70
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  ptx_linux_only: false
+  os_arches:
+  - linux_x86_64
+  - windows_x86_64
+  python_versions:
+  - '3.9'
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  source_url: https://download.pytorch.org/whl/cu124/torch/
+  verified_date: '2026-12-01'
+- release: 2.5.1
+  build_tag: cu121
+  backend: cuda
+  cuda_version: '12.1'
+  index_url: https://download.pytorch.org/whl/cu121
+  architectures:
+  - sm_50
+  - sm_52
+  - sm_60
+  - sm_61
+  - sm_70
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  ptx_linux_only: false
+  os_arches:
+  - linux_x86_64
+  - windows_x86_64
+  python_versions:
+  - '3.9'
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  source_url: https://download.pytorch.org/whl/cu121/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.1
+  build_tag: rocm7.2
+  backend: rocm
+  rocm_version: '7.2'
+  index_url: https://download.pytorch.org/whl/rocm7.2
+  architectures:
+  - gfx908
+  - gfx90a
+  - gfx942
+  - gfx950
+  - gfx1030
+  - gfx1100
+  - gfx1101
+  - gfx1102
+  - gfx1150
+  - gfx1151
+  - gfx1200
+  - gfx1201
+  os_arches:
+  - linux_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/rocm7.2/torch/
+  verified_date: '2026-12-01'
+- release: 2.13.0
+  build_tag: rocm7.1
+  backend: rocm
+  rocm_version: '7.1'
+  index_url: https://download.pytorch.org/whl/rocm7.1
+  architectures:
+  - gfx908
+  - gfx90a
+  - gfx942
+  - gfx950
+  - gfx1030
+  - gfx1100
+  - gfx1101
+  - gfx1102
+  - gfx1150
+  - gfx1151
+  - gfx1200
+  - gfx1201
+  os_arches:
+  - linux_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/rocm7.1/torch/
+  verified_date: '2026-12-01'
+- release: 2.9.1
+  build_tag: rocm6.4
+  backend: rocm
+  rocm_version: '6.4'
+  index_url: https://download.pytorch.org/whl/rocm6.4
+  architectures:
+  - gfx908
+  - gfx90a
+  - gfx942
+  - gfx1030
+  - gfx1100
+  - gfx1101
+  - gfx1102
+  - gfx1150
+  - gfx1151
+  - gfx1200
+  - gfx1201
+  os_arches:
+  - linux_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  source_url: https://download.pytorch.org/whl/rocm6.4/torch/
+  verified_date: '2026-12-01'
+- release: 2.15.0
+  build_tag: xpu
+  backend: xpu
+  index_url: https://download.pytorch.org/whl/xpu
+  architectures:
+  - xpu
+  - dg2
+  - bmg
+  - mtl
+  - arl_h
+  - arl_s
+  - lnl
+  - ptl_h
+  - ptl_u
+  - pvc
+  - wcl
+  - xe_lp
+  os_arches:
+  - linux_x86_64
+  - windows_x86_64
+  python_versions:
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/xpu/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.1
+  build_tag: xpu
+  backend: xpu
+  index_url: https://download.pytorch.org/whl/xpu
+  architectures:
+  - xpu
+  - dg2
+  - bmg
+  - mtl
+  - arl_h
+  - arl_s
+  - lnl
+  - ptl_h
+  - ptl_u
+  - pvc
+  - wcl
+  - xe_lp
+  os_arches:
+  - linux_x86_64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/xpu/torch/
+  verified_date: '2026-12-01'
+- release: 2.15.0
+  build_tag: mps
+  backend: mps
+  index_url: https://pypi.org/simple
+  architectures:
+  - apple_silicon
+  - apple_m1
+  - apple_m2
+  - apple_m3
+  - apple_m4
+  - apple_m5
+  - apple_m6
+  os_arches:
+  - macos_arm64
+  python_versions:
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://pypi.org/project/torch/2.15.0/#files
+  verified_date: '2026-12-01'
+- release: 2.14.1
+  build_tag: mps
+  backend: mps
+  index_url: https://pypi.org/simple
+  architectures:
+  - apple_silicon
+  - apple_m1
+  - apple_m2
+  - apple_m3
+  - apple_m4
+  - apple_m5
+  - apple_m6
+  os_arches:
+  - macos_arm64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://pypi.org/project/torch/2.14.1/#files
+  verified_date: '2026-12-01'
+- release: 2.15.0
+  build_tag: cpu
+  backend: cpu
+  index_url: https://download.pytorch.org/whl/cpu
+  architectures:
+  - cpu
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  - windows_arm64
+  python_versions:
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/cpu/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.1
+  build_tag: cpu
+  backend: cpu
+  index_url: https://download.pytorch.org/whl/cpu
+  architectures:
+  - cpu
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  - windows_arm64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
+  source_url: https://download.pytorch.org/whl/cpu/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.0
+  backend: cuda
+  build_tag: cu132
+  cuda_version: '13.2'
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  index_url: https://download.pytorch.org/whl/cu132
+  source_url: https://download.pytorch.org/whl/cu132/torch/
+  verified_date: '2026-12-01'
+  architectures:
+  - sm_75
+  - sm_80
+  - sm_86
+  - sm_89
+  - sm_90
+  - sm_100
+  - sm_120
+- release: 2.14.0
+  backend: rocm
+  build_tag: rocm7.2
+  rocm_version: '7.2'
+  os_arches:
+  - linux_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  index_url: https://download.pytorch.org/whl/rocm7.2
+  source_url: https://download.pytorch.org/whl/rocm7.2/torch/
+  verified_date: '2026-12-01'
+  architectures:
+  - gfx908
+  - gfx90a
+  - gfx942
+  - gfx950
+  - gfx1030
+  - gfx1100
+  - gfx1101
+  - gfx1102
+  - gfx1150
+  - gfx1151
+  - gfx1200
+  - gfx1201
+- release: 2.14.0
+  backend: xpu
+  build_tag: xpu
+  intel_families:
+  - Arc A-series
+  - Arc B-series
+  - Core Ultra
+  - Data Center GPU Max
+  os_arches:
+  - linux_x86_64
+  - windows_x86_64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  index_url: https://download.pytorch.org/whl/xpu
+  source_url: https://download.pytorch.org/whl/xpu/torch/
+  verified_date: '2026-12-01'
+- release: 2.14.0
+  backend: mps
+  build_tag: mps
+  os_arches:
+  - macos_arm64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  index_url: https://pypi.org/simple
+  source_url: https://pypi.org/project/torch/2.14.0/#files
+  verified_date: '2026-12-01'
+- release: 2.14.0
+  backend: cpu
+  build_tag: cpu
+  os_arches:
+  - linux_x86_64
+  - linux_aarch64
+  - windows_x86_64
+  - windows_arm64
+  python_versions:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  index_url: https://download.pytorch.org/whl/cpu
+  source_url: https://download.pytorch.org/whl/cpu/torch/
+  verified_date: '2026-12-01'
 vendor_profiles:
-  nvidia/maxwell: { vendor: "nvidia", compute_ids: ["sm_50", "sm_52"] }
-  nvidia/pascal: { vendor: "nvidia", compute_ids: ["sm_60", "sm_61"] }
-  nvidia/volta: { vendor: "nvidia", compute_ids: ["sm_70"] }
-  nvidia/turing: { vendor: "nvidia", compute_ids: ["sm_75"] }
-  nvidia/ampere: { vendor: "nvidia", compute_ids: ["sm_80", "sm_86"] }
-  nvidia/ada: { vendor: "nvidia", compute_ids: ["sm_89"] }
-  nvidia/hopper: { vendor: "nvidia", compute_ids: ["sm_90"] }
-  nvidia/blackwell: { vendor: "nvidia", compute_ids: ["sm_100"] }
-  nvidia/blackwell_consumer: { vendor: "nvidia", compute_ids: ["sm_120"] }
-  amd/cdna: { vendor: "amd", compute_ids: ["gfx908"] }
-  amd/cdna2: { vendor: "amd", compute_ids: ["gfx90a"] }
-  amd/cdna3: { vendor: "amd", compute_ids: ["gfx942"] }
-  amd/cdna4: { vendor: "amd", compute_ids: ["gfx950"] }
-  amd/rdna3: { vendor: "amd", compute_ids: ["gfx1100", "gfx1101", "gfx1102", "gfx1150", "gfx1151"] }
-  amd/rdna4: { vendor: "amd", compute_ids: ["gfx1200", "gfx1201"] }
-  intel/dg2: { vendor: "intel", compute_ids: ["dg2", "xpu"] }
-  intel/bmg: { vendor: "intel", compute_ids: ["bmg", "xpu"] }
-  intel/mtl: { vendor: "intel", compute_ids: ["mtl", "xpu"] }
-  intel/arl_h: { vendor: "intel", compute_ids: ["arl_h", "xpu"] }
-  intel/arl_s: { vendor: "intel", compute_ids: ["arl_s", "xpu"] }
-  intel/lnl: { vendor: "intel", compute_ids: ["lnl", "xpu"] }
-  intel/ptl_h: { vendor: "intel", compute_ids: ["ptl_h", "xpu"] }
-  intel/ptl_u: { vendor: "intel", compute_ids: ["ptl_u", "xpu"] }
-  intel/pvc: { vendor: "intel", compute_ids: ["pvc", "xpu"] }
-  intel/wcl: { vendor: "intel", compute_ids: ["wcl", "xpu"] }
-  intel/xe_lp: { vendor: "intel", compute_ids: ["xe_lp", "xpu"] }
-  apple/apple_silicon: { vendor: "apple", compute_ids: ["apple_silicon"] }
-  apple/apple_m1: { vendor: "apple", compute_ids: ["apple_m1", "apple_silicon"] }
-  apple/apple_m2: { vendor: "apple", compute_ids: ["apple_m2", "apple_silicon"] }
-  apple/apple_m3: { vendor: "apple", compute_ids: ["apple_m3", "apple_silicon"] }
-  apple/apple_m4: { vendor: "apple", compute_ids: ["apple_m4", "apple_silicon"] }
-  apple/apple_m5: { vendor: "apple", compute_ids: ["apple_m5", "apple_silicon"] }
-  apple/apple_m6: { vendor: "apple", compute_ids: ["apple_m6", "apple_silicon"] }
-  cpu/x86_64: { vendor: "cpu", compute_ids: ["cpu"] }
-  cpu/arm64: { vendor: "cpu", compute_ids: ["cpu"] }
+  nvidia/maxwell:
+    vendor: nvidia
+    compute_ids:
+    - sm_50
+    - sm_52
+  nvidia/pascal:
+    vendor: nvidia
+    compute_ids:
+    - sm_60
+    - sm_61
+  nvidia/volta:
+    vendor: nvidia
+    compute_ids:
+    - sm_70
+  nvidia/turing:
+    vendor: nvidia
+    compute_ids:
+    - sm_75
+  nvidia/ampere:
+    vendor: nvidia
+    compute_ids:
+    - sm_80
+    - sm_86
+  nvidia/ada:
+    vendor: nvidia
+    compute_ids:
+    - sm_89
+  nvidia/hopper:
+    vendor: nvidia
+    compute_ids:
+    - sm_90
+  nvidia/blackwell:
+    vendor: nvidia
+    compute_ids:
+    - sm_100
+  nvidia/blackwell_consumer:
+    vendor: nvidia
+    compute_ids:
+    - sm_120
+  amd/cdna:
+    vendor: amd
+    compute_ids:
+    - gfx908
+  amd/cdna2:
+    vendor: amd
+    compute_ids:
+    - gfx90a
+  amd/cdna3:
+    vendor: amd
+    compute_ids:
+    - gfx942
+  amd/cdna4:
+    vendor: amd
+    compute_ids:
+    - gfx950
+  amd/rdna3:
+    vendor: amd
+    compute_ids:
+    - gfx1100
+    - gfx1101
+    - gfx1102
+    - gfx1150
+    - gfx1151
+  amd/rdna4:
+    vendor: amd
+    compute_ids:
+    - gfx1200
+    - gfx1201
+  intel/dg2:
+    vendor: intel
+    compute_ids:
+    - dg2
+    - xpu
+  intel/bmg:
+    vendor: intel
+    compute_ids:
+    - bmg
+    - xpu
+  intel/mtl:
+    vendor: intel
+    compute_ids:
+    - mtl
+    - xpu
+  intel/arl_h:
+    vendor: intel
+    compute_ids:
+    - arl_h
+    - xpu
+  intel/arl_s:
+    vendor: intel
+    compute_ids:
+    - arl_s
+    - xpu
+  intel/lnl:
+    vendor: intel
+    compute_ids:
+    - lnl
+    - xpu
+  intel/ptl_h:
+    vendor: intel
+    compute_ids:
+    - ptl_h
+    - xpu
+  intel/ptl_u:
+    vendor: intel
+    compute_ids:
+    - ptl_u
+    - xpu
+  intel/pvc:
+    vendor: intel
+    compute_ids:
+    - pvc
+    - xpu
+  intel/wcl:
+    vendor: intel
+    compute_ids:
+    - wcl
+    - xpu
+  intel/xe_lp:
+    vendor: intel
+    compute_ids:
+    - xe_lp
+    - xpu
+  apple/apple_silicon:
+    vendor: apple
+    compute_ids:
+    - apple_silicon
+  apple/apple_m1:
+    vendor: apple
+    compute_ids:
+    - apple_m1
+    - apple_silicon
+  apple/apple_m2:
+    vendor: apple
+    compute_ids:
+    - apple_m2
+    - apple_silicon
+  apple/apple_m3:
+    vendor: apple
+    compute_ids:
+    - apple_m3
+    - apple_silicon
+  apple/apple_m4:
+    vendor: apple
+    compute_ids:
+    - apple_m4
+    - apple_silicon
+  apple/apple_m5:
+    vendor: apple
+    compute_ids:
+    - apple_m5
+    - apple_silicon
+  apple/apple_m6:
+    vendor: apple
+    compute_ids:
+    - apple_m6
+    - apple_silicon
+  cpu/x86_64:
+    vendor: cpu
+    compute_ids:
+    - cpu
+  cpu/arm64:
+    vendor: cpu
+    compute_ids:
+    - cpu

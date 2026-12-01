@@ -37,5 +37,7 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: python3 tools/release_files_check.py --manifest "release/$TAG.sha256" --dist dist
+      - name: Red Line 16 wheel hygiene gate
+        run: python3 tools/check_wheel_hygiene.py dist/*.whl
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

@@ -1,14 +1,13 @@
-"""`neurobrix setup` — hardware-aware PyTorch / Triton Metal runtime installer.
-
-Called directly by users, NeuroBrix Studio, and NBX Code (`nibux`).
-"""
+"""`neurobrix setup` CLI command — data-driven runtime build installer & verifier."""
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
-from typing import List, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from neurobrix.core.runtime.setup_resolver import (
     SetupPlan,
@@ -16,6 +15,50 @@ from neurobrix.core.runtime.setup_resolver import (
     load_runtime_matrix,
     resolve_runtime_plan,
 )
+
+_ARCH_RE = re.compile(r"^(sm|compute)_(\d+)(\d)(?:\+ptx)?$", re.IGNORECASE)
+_STRIP_PIP_ENV = (
+    "PIP_EXTRA_INDEX_URL",
+    "PIP_INDEX_URL",
+    "PIP_FIND_LINKS",
+    "UV_EXTRA_INDEX_URL",
+    "UV_INDEX_URL",
+)
+
+
+def _parse_cuda_sm(arch: str) -> Optional[Tuple[int, int, bool]]:
+    m = _ARCH_RE.match(arch.strip())
+    if not m:
+        return None
+    kind, major, minor = m.group(1).lower(), int(m.group(2)), int(m.group(3))
+    is_ptx = kind == "compute" or arch.strip().lower().endswith("+ptx")
+    return (major, minor, is_ptx)
+
+
+def cuda_arch_runnable(target_arch: str, wheel_archs: Sequence[str]) -> bool:
+    """Return True if a wheel listing `wheel_archs` can execute on `target_arch` (CUDA binary/PTX compatibility)."""
+    tgt = _parse_cuda_sm(target_arch)
+    if tgt is None:
+        return any(target_arch in a for a in wheel_archs)
+    t_maj, t_min, _ = tgt
+    for entry in wheel_archs:
+        parsed = _parse_cuda_sm(entry)
+        if parsed is None:
+            continue
+        w_maj, w_min, is_ptx = parsed
+        if is_ptx and (t_maj, t_min) >= (w_maj, w_min):
+            return True
+        if t_maj == w_maj and t_min >= w_min:
+            return True
+    return False
+
+
+def _installer_env(base: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
+    env = dict(os.environ if base is None else base)
+    for key in _STRIP_PIP_ENV:
+        env.pop(key, None)
+    env["PIP_CONFIG_FILE"] = os.devnull
+    return env
 
 
 def _build_installer_cmd(plan: SetupPlan) -> List[str]:
@@ -25,49 +68,65 @@ def _build_installer_cmd(plan: SetupPlan) -> List[str]:
         uv = shutil.which("uv")
         if uv:
             return [uv, "pip", "install", "--python", sys.executable, plan.pip_spec, "--index-url", plan.index_url]
-        return [sys.executable, "-m", "pip", "install", plan.pip_spec, "--index-url", plan.index_url]
+        return [sys.executable, "-I", "-m", "pip", "install", plan.pip_spec, "--index-url", plan.index_url]
     return list(plan.install_command)
 
 
 def _verify_installed(plan: SetupPlan) -> Tuple[bool, str]:
-    """Verify the installed runtime matches the detected accelerator."""
+    """Verify the installed runtime matches both the planned version and detected accelerator."""
     if plan.action == "install_triton_metal":
         check_code = "import triton; print('triton', triton.__version__)"
-    elif plan.backend == "cuda":
-        arch = plan.expected_arch or ""
-        check_code = (
-            "import torch, sys; "
-            "ok = torch.cuda.is_available(); "
-            "archs = torch.cuda.get_arch_list() if ok else []; "
-            f"has = any('{arch}' in a for a in archs) if '{arch}' else ok; "
-            "print(f'torch={torch.__version__} cuda={ok} archs={archs}'); "
-            "sys.exit(0 if (ok and has) else 1)"
-        )
-    elif plan.backend == "rocm":
-        check_code = (
-            "import torch, sys; "
-            "ok = torch.cuda.is_available(); "
-            "print(f'torch={torch.__version__} rocm_hip={getattr(torch.version, \"hip\", None)} avail={ok}'); "
-            "sys.exit(0 if ok else 1)"
-        )
-    elif plan.backend == "xpu":
-        check_code = (
-            "import torch, sys; "
-            "ok = hasattr(torch, 'xpu') and torch.xpu.is_available(); "
-            "print(f'torch={torch.__version__} xpu={ok}'); "
-            "sys.exit(0 if ok else 1)"
-        )
-    elif plan.backend == "mps":
-        check_code = (
-            "import torch, sys; "
-            "ok = hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(); "
-            "print(f'torch={torch.__version__} mps={ok}'); "
-            "sys.exit(0 if ok else 1)"
-        )
     else:
-        check_code = "import torch; print(f'torch={torch.__version__} cpu=True')"
+        want_ver = plan.torch_version or ""
+        ver_check = (
+            f"have_rel = torch.__version__.split('+', 1)[0]; "
+            f"ver_ok = (have_rel == {want_ver!r}) if {want_ver!r} else True; "
+        )
+        if plan.backend == "cuda":
+            arch = plan.expected_arch or ""
+            check_code = (
+                "import torch, sys; "
+                "from neurobrix.cli.commands.setup import cuda_arch_runnable; "
+                + ver_check
+                + "ok = torch.cuda.is_available(); "
+                "archs = torch.cuda.get_arch_list() if ok else []; "
+                f"has = cuda_arch_runnable({arch!r}, archs) if {arch!r} else ok; "
+                "print(f'torch={torch.__version__} ver_ok={ver_ok} cuda={ok} runnable={has} archs={archs}'); "
+                "sys.exit(0 if (ver_ok and ok and has) else 1)"
+            )
+        elif plan.backend == "rocm":
+            check_code = (
+                "import torch, sys; "
+                + ver_check
+                + "ok = torch.cuda.is_available(); "
+                "print(f'torch={torch.__version__} ver_ok={ver_ok} rocm_hip={getattr(torch.version, \"hip\", None)} avail={ok}'); "
+                "sys.exit(0 if (ver_ok and ok) else 1)"
+            )
+        elif plan.backend == "xpu":
+            check_code = (
+                "import torch, sys; "
+                + ver_check
+                + "ok = hasattr(torch, 'xpu') and torch.xpu.is_available(); "
+                "print(f'torch={torch.__version__} ver_ok={ver_ok} xpu={ok}'); "
+                "sys.exit(0 if (ver_ok and ok) else 1)"
+            )
+        elif plan.backend == "mps":
+            check_code = (
+                "import torch, sys; "
+                + ver_check
+                + "ok = hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(); "
+                "print(f'torch={torch.__version__} ver_ok={ver_ok} mps={ok}'); "
+                "sys.exit(0 if (ver_ok and ok) else 1)"
+            )
+        else:
+            check_code = (
+                "import torch, sys; "
+                + ver_check
+                + "print(f'torch={torch.__version__} ver_ok={ver_ok} cpu=True'); "
+                "sys.exit(0 if ver_ok else 1)"
+            )
 
-    res = subprocess.run([sys.executable, "-c", check_code], capture_output=True, text=True)
+    res = subprocess.run([sys.executable, "-I", "-c", check_code], capture_output=True, text=True)
     out = (res.stdout + res.stderr).strip()
     return (res.returncode == 0, out)
 
@@ -109,7 +168,7 @@ def cmd_setup(args) -> int:
 
     cmd = _build_installer_cmd(plan)
     print(f"Running: {' '.join(cmd)}")
-    proc = subprocess.run(cmd)
+    proc = subprocess.run(cmd, env=_installer_env())
     if proc.returncode != 0:
         print(f"Installation failed (exit code {proc.returncode}).", file=sys.stderr)
         return proc.returncode

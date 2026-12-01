@@ -2,8 +2,8 @@
 
 ZERO HARDCODE / ZERO SILENT FALLBACK:
 - Every compatibility fact lives in `src/neurobrix/config/runtime_matrix.yml`.
-- Hardware detection uses in-process OS/driver probes (no subprocesses).
-- Resolution is a pure in-memory table lookup (< 1 ms), cached by fingerprint.
+- The validated PyTorch release is read from one source (`pytorch/torch_version.py::VALIDATED_TORCH`).
+- Hardware detection uses in-process OS/driver probes (no subprocesses) and caches by environment.
 """
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from neurobrix.pytorch.torch_version import VALIDATED_TORCH
+
 MATRIX_PATH = Path(__file__).resolve().parents[2] / "config" / "runtime_matrix.yml"
 _MATRIX_CACHE: Optional[Dict[str, Any]] = None
 
@@ -29,6 +31,7 @@ class DetectedDevice:
     name: str
     arch: str
     driver_version: Optional[str] = None
+    memory_mb: int = 0
 
 
 @dataclass(frozen=True)
@@ -117,7 +120,7 @@ def _probe_nvidia_nvml() -> List[DetectedDevice]:
             return []
         try:
             drv_buf = (ctypes.c_ubyte * 80)()
-            driver_version = bytes(drv_buf).split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip() if nvml.nvmlSystemGetDriverVersion(drv_buf, 80) == 0 else None
+            drv = bytes(drv_buf).split(b"\x00", 1)[0].decode("ascii", "ignore") if nvml.nvmlSystemGetDriverVersion(drv_buf, 80) == 0 else None
             count = ctypes.c_uint(0)
             if nvml.nvmlDeviceGetCount_v2(ctypes.byref(count)) != 0:
                 return []
@@ -126,18 +129,21 @@ def _probe_nvidia_nvml() -> List[DetectedDevice]:
                 if nvml.nvmlDeviceGetHandleByIndex_v2(idx, ctypes.byref(handle)) != 0:
                     continue
                 name_buf = (ctypes.c_ubyte * 96)()
-                name = bytes(name_buf).split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip() if nvml.nvmlDeviceGetName(handle, name_buf, 96) == 0 else "NVIDIA GPU"
-                major, minor = ctypes.c_int(0), ctypes.c_int(0)
-                if nvml.nvmlDeviceGetCudaComputeCapability(handle, ctypes.byref(major), ctypes.byref(minor)) == 0:
-                    devices.append(DetectedDevice(vendor="nvidia", name=name, arch=f"sm_{major.value}{minor.value}", driver_version=driver_version))
+                name = bytes(name_buf).split(b"\x00", 1)[0].decode("utf-8", "ignore") if nvml.nvmlDeviceGetName(handle, name_buf, 96) == 0 else f"NVIDIA GPU {idx}"
+                maj, mn = ctypes.c_int(0), ctypes.c_int(0)
+                if nvml.nvmlDeviceGetCudaComputeCapability(handle, ctypes.byref(maj), ctypes.byref(mn)) != 0:
+                    continue
+                devices.append(DetectedDevice(vendor="nvidia", name=name, arch=f"sm_{maj.value}{mn.value}", driver_version=drv))
         finally:
-            try:
-                nvml.nvmlShutdown()
-            except Exception:
-                pass
+            nvml.nvmlShutdown()
     except Exception:
         return []
     return devices
+
+
+def _numeric_node_key(p: Path) -> Tuple[int, str]:
+    digits = "".join(ch for ch in p.name if ch.isdigit())
+    return (int(digits) if digits else 10**9, p.name)
 
 
 def _probe_amd_kfd_sysfs() -> List[DetectedDevice]:
@@ -145,7 +151,7 @@ def _probe_amd_kfd_sysfs() -> List[DetectedDevice]:
     if not kfd_nodes.exists():
         return []
     devices: List[DetectedDevice] = []
-    for node_dir in sorted(kfd_nodes.iterdir()):
+    for node_dir in sorted(kfd_nodes.iterdir(), key=_numeric_node_key):
         props_file = node_dir / "properties"
         if not props_file.is_file():
             continue
@@ -168,22 +174,51 @@ def _probe_intel_sysfs() -> List[DetectedDevice]:
     if not drm.exists():
         return []
     devices: List[DetectedDevice] = []
-    for card in sorted(drm.glob("card[0-9]*")):
+    for card in sorted(drm.glob("card[0-9]*"), key=_numeric_node_key):
         vendor_file = card / "device" / "vendor"
+        class_file = card / "device" / "class"
         if "-" in card.name or not vendor_file.is_file():
             continue
         try:
-            if vendor_file.read_text(encoding="utf-8").strip().lower() == "0x8086":
-                devices.append(DetectedDevice(vendor="intel", name="Intel GPU", arch="xpu"))
+            if vendor_file.read_text(encoding="utf-8").strip().lower() != "0x8086":
+                continue
+            if class_file.is_file():
+                pci_cls = class_file.read_text(encoding="utf-8").strip().lower()
+                if not pci_cls.startswith(("0x0300", "0x0380")):
+                    continue
+            devices.append(DetectedDevice(vendor="intel", name="Intel GPU", arch="xpu"))
         except Exception:
             continue
     return devices
+
+
+def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str) -> Optional[HardwareProbe]:
+    if not cache_path.is_file():
+        return None
+    try:
+        raw = json.loads(cache_path.read_text(encoding="utf-8"))
+        pdata = raw.get("probe") if isinstance(raw, dict) else None
+        if not isinstance(pdata, dict):
+            return None
+        if pdata.get("os_name") != os_name or pdata.get("machine") != machine or pdata.get("python_version") != py_ver:
+            return None
+        devs = tuple(DetectedDevice(**d) for d in pdata.get("devices", []))
+        return HardwareProbe(os_name=os_name, machine=machine, python_version=py_ver, devices=devs)
+    except Exception:
+        return None
 
 
 def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None) -> HardwareProbe:
     os_name = _normalize_os()
     machine = platform.machine() or "x86_64"
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+    if cache_path is None:
+        from neurobrix.core.paths import engine_home
+        cache_path = engine_home() / "setup_probe_cache.json"
+    if not force:
+        cached = _read_cached_probe(cache_path, os_name, machine, py_ver)
+        if cached is not None:
+            return cached
     if os_name == "macos" and machine.lower() in ("arm64", "aarch64"):
         devices: List[DetectedDevice] = [DetectedDevice(vendor="apple", name="Apple Silicon", arch="apple_silicon")]
     else:
@@ -191,80 +226,72 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
         if not devices:
             devices = [DetectedDevice(vendor="cpu", name="CPU", arch="cpu")]
     probe = HardwareProbe(os_name=os_name, machine=machine, python_version=py_ver, devices=tuple(devices))
-    if cache_path is None:
-        from neurobrix.core.paths import engine_home
-        cache_path = engine_home() / "setup_probe_cache.json"
     try:
-        cached = json.loads(cache_path.read_text(encoding="utf-8")) if (not force and cache_path.is_file()) else None
-        if not cached or cached.get("fingerprint") != probe.fingerprint:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            cache_path.write_text(json.dumps({"fingerprint": probe.fingerprint, "probe": asdict(probe)}, indent=2), encoding="utf-8")
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps({"fingerprint": probe.fingerprint, "probe": asdict(probe)}, indent=2), encoding="utf-8")
     except Exception:
         pass
     return probe
 
 
+def _select_primary_device(devices: Tuple[DetectedDevice, ...]) -> DetectedDevice:
+    if not devices:
+        return DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
+    def _rank(d: DetectedDevice) -> Tuple[int, int]:
+        if d.vendor == "nvidia" and d.arch.startswith("sm_") and d.arch[3:].isdigit():
+            return (int(d.arch[3:]), d.memory_mb)
+        return (0, d.memory_mb)
+    return max(devices, key=_rank)
+
+
 def _cuda_driver_floor(matrix: Dict[str, Any], cuda_version: str, os_name: str) -> Tuple[int, ...]:
     drv_cfg = matrix["nvidia_cuda_drivers"]
     major = cuda_version.split(".")[0]
-    if major in ("12", "13"):
-        floor_str = drv_cfg["minor_version_compat_floors"].get(major, {}).get(os_name)
+    compat_floors = drv_cfg.get("minor_version_compat_floors") or {}
+    if major in compat_floors:
+        floor_str = compat_floors[major].get(os_name)
         if floor_str:
             return _parse_ver(floor_str)
     return _parse_ver(drv_cfg["toolkit_ga_drivers"].get(cuda_version, {}).get(os_name, "999.0"))
 
 
-def _max_policy_version(matrix: Dict[str, Any], arch: str, vendor: str) -> Tuple[int, ...]:
-    pol = matrix["policy"]["max_accepted_torch_by_arch"]
-    if arch in pol:
-        return _parse_ver(pol[arch])
-    if vendor == "intel" and "xpu" in pol:
-        return _parse_ver(pol["xpu"])
-    if vendor == "apple" and "apple_silicon" in pol:
-        return _parse_ver(pol["apple_silicon"])
-    return _parse_ver(pol.get("cpu", "2.15.0"))
-
-
 def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summary: str, default_branch: str, mat: Dict[str, Any]) -> SetupPlan:
-    if probe.os_name == "macos" and primary.vendor == "apple":
-        metal = mat["policy"]["triton_macos_metal"]
-        cmd = (sys.executable, "-m", metal["install_module"], *metal["install_args"])
-        return SetupPlan(
-            default_branch=default_branch, target_branch="triton", action="install_triton_metal",
-            hardware_summary=hw_summary,
-            summary_line=f"{hw_summary} -> Triton Metal (triton-ext) via `python -m nbxtensor install-metal`",
-            backend="metal", install_command=cmd, expected_arch=primary.arch,
-        )
     if probe.os_name == "windows":
         return SetupPlan(
             default_branch=default_branch, target_branch="triton", action="refused",
-            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused (Triton branch is not available on Windows)",
-            refusal_reason="The Triton branch is not supported on Windows; Windows uses the PyTorch branch.",
+            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> Triton branch unavailable on Windows",
+            refusal_reason="The Triton zero-Torch branch is not supported on Windows.",
             remedy="Run `neurobrix setup --branch pytorch` (the default on Windows).",
+        )
+    if probe.os_name == "macos" and primary.vendor == "apple":
+        metal = mat["policy"]["triton_macos_metal"]
+        cmd = (sys.executable, "-I", "-m", metal["install_module"], *metal["install_args"])
+        return SetupPlan(
+            default_branch=default_branch, target_branch="triton", action="install_triton_metal",
+            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> Triton Metal (`{' '.join(cmd[2:])}`)",
+            backend="metal", install_command=cmd, expected_arch="apple_silicon",
         )
     return SetupPlan(
         default_branch=default_branch, target_branch="triton", action="triton_ready",
-        hardware_summary=hw_summary, summary_line=f"{hw_summary} -> Triton branch (default on Linux, zero PyTorch required)",
+        hardware_summary=hw_summary, summary_line=f"{hw_summary} -> Triton zero-Torch branch ready (no PyTorch install needed)",
         backend="triton", expected_arch=primary.arch,
     )
 
 
 def _filter_pytorch_candidates(probe: HardwareProbe, primary: DetectedDevice, desired_backend: str, mat: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Tuple[str, str]], bool, bool]:
-    max_pol = _max_policy_version(mat, primary.arch, primary.vendor)
     candidates: List[Dict[str, Any]] = []
     driver_floors: List[Tuple[str, str]] = []
-    arch_seen = os_seen = False
+    arch_seen, os_seen = False, False
     for b in mat["pytorch_builds"]:
-        if b["backend"] != desired_backend:
+        if b["backend"] != desired_backend or b["release"] != VALIDATED_TORCH:
             continue
-        archs = b.get("architectures", [])
-        if not (primary.arch in archs or (primary.vendor == "intel" and "xpu" in archs) or (primary.vendor == "apple" and "apple_silicon" in archs)):
+        if desired_backend in ("cuda", "rocm") and primary.arch not in b.get("architectures", []):
             continue
         arch_seen = True
         if probe.os_arch not in b.get("os_arches", []):
             continue
         os_seen = True
-        if probe.python_version not in b.get("python_versions", []) or _parse_ver(b["release"]) > max_pol:
+        if probe.python_version not in b.get("python_versions", []):
             continue
         if desired_backend == "cuda":
             floor = _cuda_driver_floor(mat, b["cuda_version"], probe.os_name)
@@ -275,23 +302,32 @@ def _filter_pytorch_candidates(probe: HardwareProbe, primary: DetectedDevice, de
     return candidates, driver_floors, arch_seen, os_seen
 
 
-def _refuse_pytorch_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summary: str, default_branch: str, desired_backend: str, driver_floors: List[Tuple[str, str]], arch_seen: bool, os_seen: bool) -> SetupPlan:
+def _supported_python_summary(mat: Dict[str, Any], desired_backend: str) -> str:
+    vers = sorted(
+        {v for b in mat["pytorch_builds"] if b["release"] == VALIDATED_TORCH and b["backend"] == desired_backend for v in b.get("python_versions", [])},
+        key=_parse_ver,
+    )
+    return ", ".join(vers) if vers else "a supported Python version"
+
+
+def _refuse_pytorch_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summary: str, default_branch: str, desired_backend: str, driver_floors: List[Tuple[str, str]], arch_seen: bool, os_seen: bool, mat: Dict[str, Any]) -> SetupPlan:
     if desired_backend == "cuda" and driver_floors:
         min_floor = min(driver_floors, key=lambda x: _parse_ver(x[1]))
-        reason = f"NVIDIA driver {primary.driver_version or 'unknown'} on {probe.os_name} is too old for every supported CUDA PyTorch build covering {primary.arch}."
+        reason = f"NVIDIA driver {primary.driver_version or 'unknown'} on {probe.os_name} is too old for every torch {VALIDATED_TORCH} CUDA build covering {primary.arch}."
         remedy = f"Update the NVIDIA driver to >= {min_floor[1]} (for CUDA {min_floor[0]})."
     elif desired_backend == "rocm" and probe.os_name == "windows":
-        reason = f"Official PyTorch ROCm wheels on download.pytorch.org are Linux-only; no official Windows ROCm wheel exists for {primary.arch}."
-        remedy = "Run on Linux (or WSL2) with ROCm, or install AMD experimental Windows TheRock PyTorch wheels manually."
+        reason = f"Official torch {VALIDATED_TORCH} ROCm wheels are Linux-only; no Windows ROCm wheel exists for {primary.arch}."
+        remedy = mat.get("policy", {}).get("rocm_windows_note") or "Run on Linux with ROCm."
     elif not arch_seen:
-        reason = f"GPU architecture {primary.arch} ({primary.name}) is not supported by any listed PyTorch wheel."
+        reason = f"GPU architecture {primary.arch} ({primary.name}) is not supported by validated torch {VALIDATED_TORCH}."
         remedy = "Use a supported GPU architecture or run explicitly in CPU mode."
     elif not os_seen:
-        reason = f"No official PyTorch {desired_backend} wheel exists for platform {probe.os_arch} ({primary.arch})."
+        reason = f"No official torch {VALIDATED_TORCH} {desired_backend} wheel exists for platform {probe.os_arch} ({primary.arch})."
         remedy = "Check supported OS/architecture combinations in runtime_matrix.yml."
     else:
-        reason = f"No PyTorch {desired_backend} wheel matches {primary.arch} on {probe.os_arch} with Python {probe.python_version}."
-        remedy = "Use Python 3.11-3.13 or check driver/architecture requirements."
+        py_list = _supported_python_summary(mat, desired_backend)
+        reason = f"No torch {VALIDATED_TORCH} {desired_backend} wheel matches {primary.arch} on {probe.os_arch} with Python {probe.python_version}."
+        remedy = f"Use Python {py_list} or check driver/architecture requirements."
     return SetupPlan(
         default_branch=default_branch, target_branch="pytorch", action="refused",
         hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused ({reason})",
@@ -303,14 +339,14 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
     mat = matrix if matrix is not None else load_runtime_matrix()
     default_branch = mat["policy"]["default_branch_by_os"].get(probe.os_name, "triton")
     target_branch = default_branch if (requested_branch or default_branch).lower() == "auto" else (requested_branch or default_branch).lower()
-    primary = probe.devices[0] if probe.devices else DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
+    primary = _select_primary_device(probe.devices)
     hw_summary = f"{primary.name} ({primary.arch}), driver {primary.driver_version}" if primary.driver_version else f"{primary.name} ({primary.arch})"
     if target_branch == "triton":
         return _resolve_triton_plan(probe, primary, hw_summary, default_branch, mat)
     desired_backend = {"nvidia": "cuda", "amd": "rocm", "intel": "xpu", "apple": "mps", "cpu": "cpu"}.get(primary.vendor, "cpu")
     candidates, driver_floors, arch_seen, os_seen = _filter_pytorch_candidates(probe, primary, desired_backend, mat)
     if not candidates:
-        return _refuse_pytorch_plan(probe, primary, hw_summary, default_branch, desired_backend, driver_floors, arch_seen, os_seen)
+        return _refuse_pytorch_plan(probe, primary, hw_summary, default_branch, desired_backend, driver_floors, arch_seen, os_seen, mat)
     best = max(candidates, key=lambda b: (_parse_ver(b["release"]), _parse_ver(b.get("cuda_version") or b.get("rocm_version") or "0")))
     rel, tag, idx_url = best["release"], best["build_tag"], best["index_url"]
     pip_spec = f"torch=={rel}" if tag == "mps" else f"torch=={rel}+{tag}"
@@ -319,6 +355,6 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
         default_branch=default_branch, target_branch="pytorch", action="install_pytorch",
         hardware_summary=hw_summary, summary_line=summary, torch_version=rel, build_tag=tag,
         backend=desired_backend, index_url=idx_url, pip_spec=pip_spec,
-        install_command=(sys.executable, "-m", "pip", "install", pip_spec, "--index-url", idx_url),
+        install_command=(sys.executable, "-I", "-m", "pip", "install", pip_spec, "--index-url", idx_url),
         expected_arch=primary.arch,
     )

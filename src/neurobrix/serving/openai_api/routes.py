@@ -225,18 +225,35 @@ def _parse_stop(body: Dict[str, Any]) -> List[str]:
     raise errors.ApiError(400, "`stop` must be a string or a list of strings", param="stop")
 
 
+_RESERVED_CHAT_TEMPLATE_KWARGS = frozenset({
+    "messages", "tools", "bos_token", "eos_token", "add_generation_prompt",
+    "continue_final_message", "documents", "tokenize", "return_dict", "return_tensors",
+})
+_MAX_CHAT_TEMPLATE_KWARGS_KEYS = 16
+_MAX_CHAT_TEMPLATE_KWARGS_BYTES = 4096
+
+
 def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[str]) -> Dict[str, Any]:
     raw = body.get("chat_template_kwargs")
     if raw is None:
         return {}
     if not isinstance(raw, dict):
         raise errors.ApiError(400, "`chat_template_kwargs` must be an object", param="chat_template_kwargs")
+    if len(raw) > _MAX_CHAT_TEMPLATE_KWARGS_KEYS:
+        raise errors.ApiError(400, f"`chat_template_kwargs` accepts at most {_MAX_CHAT_TEMPLATE_KWARGS_KEYS} keys", param="chat_template_kwargs")
+    try:
+        if len(json.dumps(raw).encode("utf-8")) > _MAX_CHAT_TEMPLATE_KWARGS_BYTES:
+            raise errors.ApiError(400, f"`chat_template_kwargs` exceeds {_MAX_CHAT_TEMPLATE_KWARGS_BYTES} bytes", param="chat_template_kwargs")
+    except (TypeError, ValueError):
+        raise errors.ApiError(400, "`chat_template_kwargs` values must be JSON-serializable", param="chat_template_kwargs")
     import re as _re
     tpl = template_text or ""
     cleaned: Dict[str, Any] = {}
     for k, v in raw.items():
         if not isinstance(k, str) or not k:
             raise errors.ApiError(400, "`chat_template_kwargs` keys must be non-empty strings", param="chat_template_kwargs")
+        if k in _RESERVED_CHAT_TEMPLATE_KWARGS:
+            raise errors.ApiError(400, f"`chat_template_kwargs` cannot override reserved template parameter '{k}'", param="chat_template_kwargs")
         if not tpl or not _re.search(rf"\b{_re.escape(k)}\b", tpl):
             raise errors.unsupported(
                 "chat_template_kwargs",
@@ -385,6 +402,47 @@ def _turn_reader(tokenizer, parser, reasoning, opens) -> TurnReader:
                       gap=reply_gap(tokenizer))
 
 
+def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer):
+    mode = "chat" if "chat" in served.supported else ("text" if served.strict and "text" in served.supported else None)
+    if mode is None or served.refusal(mode):
+        raise errors.not_served("/v1/chat/completions", model, served.family,
+                                served.refusal(mode) or "its family declares no chat or text-answer mode")
+    if _constrained(body, None, False, None, None, None, None) is not None:
+        raise errors.not_served("/v1/chat/completions with response_format json_schema", model, served.family,
+                                "a grammar binds the agent path's decode; this family serves chat without it")
+    if tools:
+        raise errors.not_served("/v1/chat/completions with tools", model, served.family,
+                                "its family does not declare the agent mode")
+    if body.get("chat_template_kwargs"):
+        raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
+    messages = body.get("messages")
+    if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
+        raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
+                                 "its media); it keeps no history")
+    text, media = _text_of(messages[0].get("content"))
+    spool = _spool(door, f"{int(time.time() * 1e6)}")
+    try:
+        params: Dict[str, Any] = {"prompt": text, **decode, **served.mode_arg(mode)}
+        given = {}
+        for part in media:
+            flag, path = _media_part(part, spool)
+            if flag in given:
+                raise errors.unsupported("messages", f"one {part.get('type')} part per request")
+            given[flag] = path
+        for flag in ("--input-image", "--audio"):
+            if flag in served.required and flag not in given:
+                raise errors.ApiError(400, f"a {served.family} model needs a "
+                                     f"{'image_url' if flag == '--input-image' else 'input_audio'} part", param="messages")
+        for flag, path in given.items():
+            params["image_path" if flag == "--input-image" else "audio_path"] = str(path)
+    except Exception:
+        shutil.rmtree(spool, ignore_errors=True)
+        raise
+    reader = TurnReader(tokenizer) if tokenizer is not None else None
+    work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
+    return spool, reader, work, None
+
+
 def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     _check_keys(body, _CHAT_KEYS, "/v1/chat/completions")
     model = _model(door, body)
@@ -447,43 +505,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         work = lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None, **extra, **decode)   # noqa: E731
         spool = None
     else:
-        mode = "chat" if "chat" in served.supported else ("text" if served.strict and "text" in served.supported
-                                                          else None)
-        if mode is None or served.refusal(mode):
-            raise errors.not_served("/v1/chat/completions", model, served.family,
-                                    served.refusal(mode) or "its family declares no chat or text-answer mode")
-        if _constrained(body, None, False, None, None, None, None) is not None:
-            raise errors.not_served("/v1/chat/completions with response_format json_schema", model, served.family,
-                                    "a grammar binds the agent path's decode; this family serves chat without it")
-        if tools:
-            raise errors.not_served("/v1/chat/completions with tools", model, served.family,
-                                    "its family does not declare the agent mode")
-        messages = body.get("messages")
-        if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
-            raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
-                                     "its media); it keeps no history")
-        text, media = _text_of(messages[0].get("content"))
-        spool = _spool(door, f"{int(time.time() * 1e6)}")
-        try:
-            params: Dict[str, Any] = {"prompt": text, **decode, **served.mode_arg(mode)}
-            given = {}
-            for part in media:
-                flag, path = _media_part(part, spool)
-                if flag in given:
-                    raise errors.unsupported("messages", f"one {part.get('type')} part per request")
-                given[flag] = path
-            for flag in ("--input-image", "--audio"):
-                if flag in served.required and flag not in given:
-                    raise errors.ApiError(400, f"a {served.family} model needs a "
-                                         f"{'image_url' if flag == '--input-image' else 'input_audio'} part", param="messages")
-            for flag, path in given.items():
-                params["image_path" if flag == "--input-image" else "audio_path"] = str(path)
-        except Exception:
-            shutil.rmtree(spool, ignore_errors=True)
-            raise
-        reader = TurnReader(tokenizer) if tokenizer is not None else None
-        work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
-        tools = None
+        spool, reader, work, tools = _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
 
     created = int(time.time())
     method = "complete" if "agent" in served.supported else "generate"
@@ -628,34 +650,62 @@ def completions(door, handler, body) -> Optional[Dict[str, Any]]:
     mt = _number(body, "max_tokens", int, 1)
     if mt is not None:
         decode["max_tokens"] = mt
+    stop_seqs = _parse_stop(body)
     params = {"prompt": prompt, "chat_mode": False, **decode}
     work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
     created = int(time.time())
     if body.get("stream"):
-        sse = handler.start_sse()
-        reader = TurnReader(engine.tokenizer)
+        return _stream_completion(door, handler, engine, model, created, work, stop_seqs)
+    op, result = _run(door, handler, "generate", work)
+    from neurobrix.serving.openai_api.stop_buffer import StopBuffer, apply_stop_to_content
+    text, hit = apply_stop_to_content(StopBuffer(stop_seqs), result.get("text", ""))
+    finish = "stop" if hit else _finish(result, [], result.get("token_ids"))
+    return {"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
+            "choices": [{"index": 0, "text": text, "finish_reason": finish, "logprobs": None}]}
 
-        def deliver(step, n, token_id, done):
-            for d in reader.push(token_id):
+
+def _stream_completion(door, handler, engine, model: str, created: int, work, stop_seqs: List[str]) -> Optional[Dict[str, Any]]:
+    from neurobrix.serving.openai_api.stop_buffer import StopBuffer
+    sse = handler.start_sse()
+    reader = TurnReader(engine.tokenizer)
+    stopper = StopBuffer(stop_seqs)
+    active_op: List[Any] = [None]
+
+    def deliver(step, n, token_id, done):
+        if stopper.stopped:
+            return
+        for d in reader.push(token_id):
+            emit, hit = stopper.push(d.text)
+            if emit:
                 sse.send({"id": f"cmpl-{handler.op_id}", "object": "text_completion", "created": created,
-                          "model": model, "choices": [{"index": 0, "text": d.text, "finish_reason": None}]})
-        try:
-            op, result = _run(door, handler, "generate", work, deliver=lambda *a: sse.guard(deliver, *a))
-        except errors.ApiError as e:
-            if not sse.started:
-                raise               # nothing streamed yet: the error answers with its own status
-            sse.send(e.body())
-            sse.done()
-            return None
-        tail = "".join(d.text for d in reader.finish())
-        sse.send({"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
-                  "choices": [{"index": 0, "text": tail, "finish_reason": "stop"}]})
+                          "model": model, "choices": [{"index": 0, "text": emit, "finish_reason": None}]})
+            if hit:
+                if active_op[0] is not None:
+                    active_op[0].stop_event.set()
+                return
+
+    try:
+        op, result = _run(door, handler, "generate", work, deliver=lambda *a: sse.guard(deliver, *a), on_op=lambda o: active_op.__setitem__(0, o))
+    except errors.ApiError as e:
+        if not sse.started:
+            raise
+        sse.send(e.body())
         sse.done()
         return None
-    op, result = _run(door, handler, "generate", work)
-    text = result.get("text", "")
-    return {"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
-            "choices": [{"index": 0, "text": text, "finish_reason": "stop", "logprobs": None}]}
+    tail = ""
+    if not stopper.stopped:
+        for d in reader.finish():
+            emit, hit = stopper.push(d.text)
+            tail += emit
+            if hit:
+                break
+        if not stopper.stopped:
+            tail += stopper.flush()
+    finish = "stop" if stopper.stopped else _finish(result, [], result.get("token_ids"))
+    sse.send({"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
+              "choices": [{"index": 0, "text": tail, "finish_reason": finish}]})
+    sse.done()
+    return None
 
 
 def _binary(door, handler, endpoint, mode, params, ext) -> bytes:
