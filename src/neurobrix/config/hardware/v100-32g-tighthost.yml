@@ -4,7 +4,7 @@
 # WHY IT EXISTS. `layer_streaming` is unreachable on this rack: measured at rungs 4096,
 # 8192 and 12288 under the rack's own profile, the answer is `lazy_sequential` every time,
 # because 251 GB of host makes offloading always viable. The class-1 MoE models reached
-# layer_streaming only under the Mac's UNIFIED profile — and executing that plan on a
+# layer_streaming only under Apple silicon's UNIFIED profile — and executing that plan on a
 # discrete 16 GB V100 dies early (`GPU malloc failed for 30993538048 bytes`), because the
 # plan is taken for an 18 GB unified device and run on a 16 GB discrete one.
 #

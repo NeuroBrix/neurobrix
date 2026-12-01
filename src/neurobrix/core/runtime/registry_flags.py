@@ -3,11 +3,11 @@
 Phase 1 (DtypeEngine triton fix) read per-component flags straight from the
 build toolchain's config/model_registry.yml so a YAML edit took effect with no
 rebuild. That made a model run differently wherever the registry was not
-reachable — the Mac, an installed engine, a worktree without the gitignored
+reachable — Apple silicon, an installed engine, a worktree without the gitignored
 `.nbx_registry` pointer — and it did: Wan2.1-T2V-1.3B rendered a lattice of
 16-px cells without `zero_pad_embeddings` (2026-09-20), and on 2026-09-27
 fifteen flags of eight video containers still existed only in the registry.
-The supervisor's R18 decision of 2026-09-27 02:57: a container carries every
+The maintainer's R18 decision of 2026-09-27 02:57: a container carries every
 flag the engine reads; the registry serves the build only.
 
 Lookup precedence at runtime:
@@ -128,7 +128,7 @@ def get_component_flag(
 ) -> Any:
     """The flag a shipped container declares on a component.
 
-    Precedence (the supervisor's R18 decision of 2026-09-27 02:57 — a
+    Precedence (the maintainer's R18 decision of 2026-09-27 02:57 — a
     container carries every flag the engine reads; the developer registry
     serves the build toolchain only, never the runtime):
       1. env var (when env_override is provided and set in environment)
@@ -139,7 +139,7 @@ def get_component_flag(
     checkout with the `.nbx_registry` pointer) it is a CHECK: a flag it
     declares truthy that the container does not carry, or carries with
     another value, is refused by name — the container is stale and runs
-    differently on every machine without the registry (the Mac, an installed
+    differently on every machine without the registry (Apple silicon, an installed
     engine, a worktree without the pointer: Wan2.1-T2V rendered a lattice of
     16-px cells that way on 2026-09-20). A registry file that exists but is
     unreadable/malformed raises from `_load_registry` (engine audit #2

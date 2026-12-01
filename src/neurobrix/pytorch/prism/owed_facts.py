@@ -1,4 +1,4 @@
-"""The facts a plan is priced with that a first launch does not owe (the orchestrator's ruling of 22/11/2026 17:43,
+"""The facts a plan is priced with that a first launch does not owe (the coordinator's ruling of 22/11/2026 17:43,
 lines 4 and 5): the per-piece reload rate of a streamed candidate and the host's GEMM and copy of a host-placed one,
 measured when Prism prices a candidate whose time can decide the plan (`measure_owed`), once, and kept in the generated
 profile. The profile's file, its directory and the first-launch sizes are `autodetect`'s: read there at each call,
@@ -19,7 +19,7 @@ _log = logging.getLogger(__name__)
 
 def measure_owed(mode, ranked, container, profile) -> None:
     """The facts a candidate in the running is priced with that this machine has not measured yet, measured NOW,
-    once, and kept in the generated profile — never at every first launch (the orchestrator's ruling of 22/11/2026
+    once, and kept in the generated profile — never at every first launch (the coordinator's ruling of 22/11/2026
     17:43): the per-piece reload rate when a STREAMED candidate (reloaded at every use from the container, not
     host-held) is ranked (`measure_reload_rates`, line 4); the host's GEMM and copy when a candidate
     places a component on the host, the branch of the estimate that reads them (`measure_host_facts`,
@@ -54,7 +54,7 @@ def each_rank_priced(ranked, priced, estimates):
     taken into `estimates`). The best rank was measured before the first estimate (`measure_owed` measures the best
     rank present only); when the selection turns every candidate of it down (its host side declined, the arena door, a
     KV cache that does not fit), the streamed or host-placed plan that wins is ordered by its measured time, never by
-    the figure taken before its facts existed (qa 1231-2). A rank never reached is never measured."""
+    the figure taken before its facts existed (review finding-2). A rank never reached is never measured."""
     from neurobrix.pytorch.prism.solver import STRATEGY_RANK, order_candidates
     for i, rank in enumerate(dict.fromkeys(STRATEGY_RANK.get(c[1], 9) for c in ranked)):
         group = [c for c in ranked if STRATEGY_RANK.get(c[1], 9) == rank]
@@ -66,7 +66,7 @@ def each_rank_priced(ranked, priced, estimates):
 
 def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     """The host's GEMM and copy (`host_matmul_gflops`, `host_memory_gbps`), measured when Prism prices a plan that
-    places a component on the host (`measure_owed`), never at every first launch — the orchestrator's
+    places a component on the host (`measure_owed`), never at every first launch — the coordinator's
     ruling of 22/11/2026 17:43, line 5. The host's block lies over the vendor's key by key (`loader.load_profile`): only
     what neither states is measured, once, and kept in the generated profile. Returns the keys written; [] when none is
     owed, on a committed profile or under a census shadow."""
@@ -75,7 +75,7 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     if path is None:
         return []
     from neurobrix.pytorch.prism.loader import vendor_block
-    from nbxtensor.backend import host_measure as H      # the library's measures (qa 1231-4: numpy measures are its own)
+    from nbxtensor.backend import host_measure as H      # the library's measures (review finding-4: numpy measures are its own)
     import time as _time
     data = yaml.safe_load(path.read_text()) or {}
     devices = data.get("devices") or []
@@ -95,7 +95,7 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
 
 def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=None) -> List[str]:
     """The per-piece reload rate a STREAMED candidate is priced with (`time_estimate.reload_bps`), measured when Prism
-    prices one (`measure_owed`), never at every first launch — the orchestrator's ruling of
+    prices one (`measure_owed`), never at every first launch — the coordinator's ruling of
     22/11/2026 17:43, line 4 (a model that fits its card owes none). Per stored dtype of the requested model (of the cache
     without one) that neither the generated profile nor its vendor block states for `engine`: the smallest component
     stored so, at least the loader-rate floor and at most the card, reloaded in its own process (`arena_probe.child`),

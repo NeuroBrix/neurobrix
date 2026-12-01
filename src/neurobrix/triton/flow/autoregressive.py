@@ -168,7 +168,7 @@ def _sync_triton_recurrent_prefix(start: int, session) -> int:
 class TritonAutoregressiveHandler:
     """Zero-torch autoregressive generation handler.
 
-    Orchestrates: tokenize → prefill → decode loop → output.
+    Coordinates: tokenize → prefill → decode loop → output.
     All tensors are NBXTensor. Sampling uses Triton kernels.
     """
 

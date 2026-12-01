@@ -1,4 +1,4 @@
-# Hardware Profile: Dell C4140 — 2x V100 16GB + 2x V100 32GB NVLink Mesh
+# Hardware Profile: the reference GPU host C4140 — 2x V100 16GB + 2x V100 32GB NVLink Mesh
 # Heterogeneous 96GB total in full NVLink mesh
 
 id: c4140-4xv100-custom-nvlink
@@ -182,5 +182,5 @@ pcie_fallback:
   lanes: 16
   bandwidth_gbps: 32
 notes: |
-  Dell C4140 Server with 2x V100 16GB + 2x V100 32GB in NVLink full mesh.
+  the reference GPU host C4140 Server with 2x V100 16GB + 2x V100 32GB in NVLink full mesh.
   No bfloat16 hardware support (Volta architecture).

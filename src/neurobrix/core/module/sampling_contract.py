@@ -7,7 +7,7 @@ engines can call it without either subtree pulling on the other.
 
 `resolve_sampling` — THE resolution of a decode's four sampling parameters (request > container > family file), read
 by every text, vlm and audio_llm decode of both branches, which then draw with their branch's one `CombinedSampler`
-(`CombinedSampler(sampler_config(...))` in each branch, no compute shared; the supervisor 2026-11-02 06:40).
+(`CombinedSampler(sampler_config(...))` in each branch, no compute shared; the maintainer 2026-11-02 06:40).
 Before it, four flow paths sampled on their own and each implemented a different subset (the vlm and audio_llm decodes
 had no top-k; the compiled vlm dropped top-p; audio_llm read the container's temperature whatever the request said).
 

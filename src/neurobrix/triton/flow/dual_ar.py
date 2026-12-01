@@ -114,7 +114,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         # Full DualAR generation (slow backbone + fast/depth transformer) — R30
         # mirror of core/flow/dual_ar.py (replaces the slow-AR-only + numpy
-        # embedding shortcut). Orchestration in numpy, COMPUTE via executor.run on
+        # embedding shortcut). Coordination in numpy, COMPUTE via executor.run on
         # NBXTensors (R33 — the flow handler may use numpy, never torch).
         import json as _json
         from pathlib import Path as _Path

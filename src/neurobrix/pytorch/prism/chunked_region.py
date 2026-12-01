@@ -47,7 +47,7 @@ FREE, SLICE, CONTRACT, MIX = "free", "slice", "contract", "mix"
 #: A group norm over the axis: its statistics read every row of its input, then each output row is its input row's.
 #: It runs on slices only as the FIRST op a stretch reads whole from outside: the statistics are taken once over that
 #: whole input (`group_norm_stats`, fp32, a fixed summation order), and every slice is normalised with them — the
-#: two passes of an exact tiled norm (the supervisor's decision 2026-10-27 11:15, "Tiled VAE"'s synchronisation point).
+#: two passes of an exact tiled norm (the maintainer's decision 2026-10-27 11:15, "Tiled VAE"'s synchronisation point).
 NORM = "norm"
 
 

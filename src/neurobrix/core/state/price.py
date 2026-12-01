@@ -129,7 +129,7 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
 
 
 def page_tokens(token_bytes_per_layer: int, tile_candidates, granule_bytes: int, rung_bytes: int) -> int:
-    """Positions per state page (step 2; owner 2026-10-15 Q2: derived, never a hand value; agreed with the Dell 10:16).
+    """Positions per state page (step 2; owner 2026-10-15 Q2: derived, never a hand value; agreed with the reference GPU host 10:16).
     Every input is named and sourced, no constant inside:
     - `tile_candidates`: the position tiles the paged attention read declares (a kernel fact, one source for every
       backend). The page starts at the largest, so every candidate divides it and a tile never straddles two pages; the

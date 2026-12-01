@@ -107,7 +107,7 @@ def from_image_size(max_area: int, size_multiple: int, image_hw: Tuple[int, int]
         aspect_ratio = image.height / image.width
         height = round(np.sqrt(max_area * aspect_ratio)) // mod_value * mod_value
         width = round(np.sqrt(max_area / aspect_ratio)) // mod_value * mod_value
-    The vendor lines are quoted in transfer/dell_cards/size_policy/research.md (Dell lead, 23/11/2026). A vendor that
+    The vendor lines are quoted in transfer/dell_cards/size_policy/research.md (the reference GPU host lead, 23/11/2026). A vendor that
     rounds otherwise declares its own key then; it is not a branch here.
 
     A daemon plans at load, before any image (serving/engine.py `_container_extent`): with the declared height and

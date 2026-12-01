@@ -17,7 +17,7 @@ Execution Modes:
 - "sequential": Pure PyTorch ATen ops, op-by-op eager (debug/compatibility)
 - "triton": Triton-pure compiled (NeuroBrix arena + closures + fused kernels)
 - "triton_sequential": Triton-pure op-by-op (debug Triton kernels)
-See CLAUDE.md "Execution Modes" section for the full performance contract
+See project guidelines "Execution Modes" section for the full performance contract
 between the four modes. The string value "native" is deprecated and
 remapped to "sequential".
 
@@ -205,7 +205,7 @@ def process_peak_reserved(idx: int) -> int:
 
 def _left_after_release(device, mode) -> str:
     """'; the device still holds A MB' after a compiled release, read after the device drained: what crosses into the
-    next component (the Mac, 2026-10-15 04:57: 5.3 GiB live at the transformer's load after the text encoder's release,
+    next component (Apple silicon, 2026-10-15 04:57: 5.3 GiB live at the transformer's load after the text encoder's release,
     ~4 GB more than one segment). The Triton branch reads its own allocator."""
     dev = str(device or "")
     from neurobrix.core.device_utils import device_sync
@@ -244,7 +244,7 @@ def _cuda_peak_since_load(device, mode, window=None) -> str:
 def _held_line(loaded, device) -> str:
     """What a compiled load holds, said beside its load line: the loaded tensors' bytes (each storage once), how
     many sit on the HOST rather than the device, and the device allocator's own figures (CUDA allocated /
-    reserved, MPS allocated / driver). The Mac's unified overruns (2026-10-14): each loaded bf16 piece cost ~2x its
+    reserved, MPS allocated / driver). Apple silicon's unified overruns (2026-10-14): each loaded bf16 piece cost ~2x its
     stored bytes, and nothing the run printed could tell a host copy, allocator overhead or a wider dtype apart."""
     import torch
     seen, nbytes, on_host, n = set(), 0, 0, 0
@@ -323,7 +323,7 @@ class GraphExecutor:
     #: strategy, not the factory, and the runtime never reaches it — so its computable buffers
     #: (a sincos pos_embed, absent from the weights by construction) were never computed, and the
     #: op reading one met None: Sana_1600M_4Kpx_BF16 streamed in 24 pieces, `aten.add::0` (patch
-    #: embed + pos_embed), the Mac 2026-09-29. Read at EVERY load, never copied once at build: a
+    #: embed + pos_embed), Apple silicon 2026-09-29. Read at EVERY load, never copied once at build: a
     #: piece outlives a request, and the next request may ask another resolution. None: its own.
     _component_from = None
     #: What a `layer_streaming` BASE's last run left behind, collected from its pieces: the
@@ -332,7 +332,7 @@ class GraphExecutor:
     #: runs no op — its `run` walks the pieces — so its own run state stays empty, and
     #: `get_hidden_states` answered None on it: the compiled session refused, the triton one
     #: fell to its output scan and handed the image-AR head the text-vocab logits as "hidden"
-    #: (Janus-Pro-7B streamed on the Mac: gen_head's addmm asked M = 102400 / 4096 = 25).
+    #: (Janus-Pro-7B streamed on Apple silicon: gen_head's addmm asked M = 102400 / 4096 = 25).
     #: Rebuilt by every streamed run. None: not a streamed base, read this executor's own run.
     _pieces_capture = None
 
@@ -5949,7 +5949,7 @@ class GraphExecutor:
         MemoryManager.cleanup_context(self._ctx)
         MemoryManager.unload_weights(self._weights)
         # The load says when a component arrives; the release says when it leaves — the two lines a
-        # per-second memory build is aligned on to read which components a peak held (the Mac's unified
+        # per-second memory build is aligned on to read which components a peak held (Apple silicon's unified
         # overruns peaked at a component load, 2026-10-14; nothing said whether the previous one had left).
         if _released:
             _log.debug(f"   [{'Triton' if str(self.mode).startswith('triton') else 'Compiled'}] "

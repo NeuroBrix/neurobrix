@@ -439,7 +439,7 @@ def tiled_rms_norm_spatial(
     # device=)` (default C-contig, unambiguous) + force `.contiguous()`
     # on `x_band` before the math so the slice math is on packed
     # storage. Mirrors the repo's "Contiguous-guard pattern" doctrine
-    # for tiled wrappers (CLAUDE.md).
+    # for tiled wrappers (project guidelines).
     output = torch.empty(x.shape, dtype=x.dtype, device=x.device)
     for h_start in range(0, H, band_h):
         h_end = min(h_start + band_h, H)

@@ -1,6 +1,6 @@
 """In-process per-token decode progress sink — observability, both engines.
 
-Grows the NBX_DECODE_PROGRESS file diagnostic (src/neurobrix/CLAUDE.md §8)
+Grows the NBX_DECODE_PROGRESS file diagnostic (src/neurobrix/project guidelines §8)
 into a first-class in-process channel: a consumer (the serving daemon's
 streaming RPC) registers a listener for the duration of one request, and
 the autoregressive generators emit one event per sampled token at the same
@@ -77,7 +77,7 @@ def emit(step_idx: int, n_generated: int, token_id: int, is_done: bool) -> None:
 
 def record(step_idx: int, n_generated: int, token_id: int, is_done: bool) -> None:
     """One per-token decode event on BOTH channels: the buffer-immune
-    `NBX_DECODE_PROGRESS` file (src/neurobrix/CLAUDE.md section 8) and the
+    `NBX_DECODE_PROGRESS` file (src/neurobrix/project guidelines section 8) and the
     in-process listener above.
 
     A flow that keeps its own decode loop calls this instead of writing the line

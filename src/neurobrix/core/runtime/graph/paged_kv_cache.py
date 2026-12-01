@@ -66,7 +66,7 @@ class PagedKVCache:
                 raise RuntimeError(f"ZERO FALLBACK: the paged KV cache holds {self.batch} sequences mid-request "
                                    f"({self._seq_len} positions), and a step brought {batch}")
             # A new request of another batch (`neurobrix serve`): the cache is empty, so it re-pages for the new batch
-            # — pool, tables and per-layer pools rebuilt as at a first prefill (supervisor 2026-10-21 12:15)
+            # — pool, tables and per-layer pools rebuilt as at a first prefill (maintainer 2026-10-21 12:15)
             for t in self.tables:
                 t.free()
             self.k_pools.clear(); self.v_pools.clear(); self.lens.clear()

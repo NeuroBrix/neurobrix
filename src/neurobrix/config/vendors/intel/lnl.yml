@@ -1,5 +1,5 @@
 # Intel lnl — NeuroBrix's half of the device (Prism's budgets and the engine's precision facts); the library's half is
-# nbxtensor/backend/devices/intel/lnl.yml. Written 2026-11-06 (the owner's order: Intel code in 0.0.2).
+# nbxtensor/backend/devices/intel/lnl.yml. Written 2026-11-06 (the project policy: Intel code in 0.0.2).
 # validation_status: hand_curated_from_docs — no Intel card here; the memory rows are CDNA3's, not measured on it.
 # The token "cuda" is the engine's name for device memory on every backend (nbxtensor.backend.runtime.device_label).
 # Precision: Intel's oneAPI GPU optimization guide, "Intel Xe GPU architecture" (Xe2 XMX: fp16, bf16, int8; fp64 not stated); a type not listed is

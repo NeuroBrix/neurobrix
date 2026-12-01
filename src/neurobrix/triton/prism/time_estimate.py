@@ -70,7 +70,7 @@ class HostFacts:
     reload_gbps: Optional[Mapping[str, Any]] = None
     #: what a sliced stretch whose inputs wait on the host moves through host memory per second — its slices cut from
     #: the host tensors and its outputs assembled (`host_slab_gbps`, measured in situ: mochi's VAE at an 8 GB rung on
-    #: the M4 Pro, the Mac's diagnosis 4b 2026-10-28)
+    #: the M4 Pro, Apple silicon's diagnosis 4b 2026-10-28)
     slab_bps: Optional[float] = None
 
 
@@ -165,7 +165,7 @@ def compute_seconds(work: Work, facts: DeviceFacts, dtype: str) -> float:
 def decode_seconds(work: Work, facts: DeviceFacts, dtype: str, engine: Optional[str], dev: str) -> float:
     """One generated token of a component: weight-bound, its weights streamed at the bandwidth the ENGINE's decode
     product reaches (`gemv_gbps`), not the device's copy bandwidth — the Triton engine on the M4 Pro reaches ~1/15 of
-    it (Janus-Pro-7B: 41-47 s estimated, 445 s measured, the Mac 2026-10-27 23:02)."""
+    it (Janus-Pro-7B: 41-47 s estimated, 445 s measured, Apple silicon 2026-10-27 23:02)."""
     eng = engine or "compiled"
     try:
         gemv = float(facts.gemv_rates[eng][dtype]) * 1e9
@@ -332,7 +332,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
                 total += passes * max(0.0, w.weight_bytes - kept_b) / f.h2d_bps
         elif strategy in STREAM_EVERY_USE:
             # a piece reloaded from the container at every use after the first (layer_streaming): at the engine's
-            # measured reload rate (`weight_reload_gbps`), refused by name without it (the supervisor 2026-11-02 06:40)
+            # measured reload rate (`weight_reload_gbps`), refused by name without it (the maintainer 2026-11-02 06:40)
             # the pieces held between uses (`held`, S5 2026-10-27) load once: only the rest is reloaded
             moved = w.weight_bytes * (1.0 - float((held or {}).get(comp, 0.0)))
             total += w.weight_bytes / _loader_bps(f, engine, st, "device", "cold", dev)

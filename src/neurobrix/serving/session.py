@@ -8,7 +8,7 @@ nothing assumes the rendering of earlier turns is stable.
 
 The ceiling is the plan's: the positions a session may hold on this device (`session_ceiling`). A turn whose rendered
 conversation and generation budget pass it is refused by name — the conversation is never summarised or truncated
-behind the user's back (the owner's decision, 2026-11-08).
+behind the user's back (project decision, 2026-11-08).
 
 `play_turn` is the one turn both the daemon (`InferenceEngine.chat`) and `neurobrix run --turns` play.
 """

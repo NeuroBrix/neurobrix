@@ -2,7 +2,7 @@
 measuring tool (`tools/profile_facts.py`, the full measurement a committed profile records) and for the first launch on
 a machine (`autodetect`, `ensure_loader_rates`: the quick measurement a generated profile records), so a machine whose
 profile and vendor file carry no measured facts is measured where it runs instead of planned without them (the
-supervisor's S2, 2026-10-27 22:20).
+maintainer's S2, 2026-10-27 22:20).
 
   matmul_tflops.<dtype>   a square GEMM through the Triton matmul wrapper, 2*M*N*K / time, the best of the sizes
   memory_gbps             a device-to-device copy, (read + write) bytes / time
@@ -16,7 +16,7 @@ supervisor's S2, 2026-10-27 22:20).
                           (`nbxtensor.memory.chunk_rule`, `ruled_chunk`) is READ; a class it does not answer is swept
                           once (`sweep_chunk`) and kept: the device's allocation granularity x k, k the smallest whose
                           map + unmap costs no more than an ordinary allocation of the same bytes (its median plus its
-                          spread) — the supervisor's criterion of 2026-11-02 06:40; absent when the device has no VMM
+                          spread) — the maintainer's criterion of 2026-11-02 06:40; absent when the device has no VMM
   expert_copy             the expert store's miss copy, measured by the library next to its kernel
                           (`nbxtensor.ops.moe_device_residency.measure_miss_copy`, autodetect's first launch)
   weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per engine,
@@ -41,7 +41,7 @@ from nbxtensor import device as _nbx_device
 def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
     """The weight bandwidth one decode step's matrix-vector product reaches on the ENGINE: x[1, k] @ W[n, k]^T, the
     linear of a generated token, timed over `reps` launches; W's bytes / time. A decode is weight-bound and an engine
-    reaches a fraction of the device's copy bandwidth on it (the Mac, 2026-10-27 23:02: Triton on the M4 Pro ~1/15 —
+    reaches a fraction of the device's copy bandwidth on it (Apple silicon, 2026-10-27 23:02: Triton on the M4 Pro ~1/15 —
     Janus-Pro-7B estimated 41-47 s at the device bandwidth, measured 445 s)."""
     if engine != "triton":
         raise ValueError(f"gemv_gbps: engine {engine!r} is the PyTorch branch's, measured by its own Prism "
@@ -145,7 +145,7 @@ def vmm_first_replay(device: int):
 def best_of_unconcluded(times) -> Tuple[int, dict]:
     """The best candidate of a sweep with no chunk (`chunk_by_replay`'s times; 0 is the driver segments): the lowest
     median replay, the larger chunk on a tie (fewer mappings, the cost the sweep measures), and its spread: plain data,
-    kept beside the chunk and replaced by a sweep that concludes (the supervisor, row 167: the rack's busy 4-card fresh
+    kept beside the chunk and replaced by a sweep that concludes (the maintainer, row 167: the rack's busy 4-card fresh
     home wrote 0 on its four cards, kept for ever)."""
     import statistics
     import time as _time
@@ -164,7 +164,7 @@ def ruled_chunk(device: int, memory_mb) -> Optional[int]:
     """The expandable pool's chunk the LIBRARY's rule gives `device` for its memory class (`nbxtensor.memory.chunk_rule`,
     read from the profile's `memory_mb` exactly as the library's allocator reads it): READ, never swept (OWNER RESET
     22/11 point 1; the allocator takes it before any measured chunk, so a sweep of a class the rule answers was run and
-    then ignored: 40-48 s of the Dell's 61.7 s first launch). None: no VMM, no card size, or no entry for the class."""
+    then ignored: 40-48 s of the reference GPU host's 61.7 s first launch). None: no VMM, no card size, or no entry for the class."""
     if not memory_mb:
         return None
     from nbxtensor.memory import chunk_rule
@@ -174,7 +174,7 @@ def ruled_chunk(device: int, memory_mb) -> Optional[int]:
 def sweep_chunk(device: int, reps: int, ks: Sequence[int],
                 off_first: Optional[float] = None) -> Tuple[Optional[int], Optional[dict]]:
     """The expandable pool's chunk on `device` for a class the library's rule does not answer (`ruled_chunk` None),
-    measured ONCE on a REAL run's allocations (R16; the supervisor 2026-11-02
+    measured ONCE on a REAL run's allocations (R16; the maintainer 2026-11-02
     17:15): the library's recorded allocation trace (`nbxtensor.memory.trace_replay`) replayed through the allocator on
     this device alone, under the card size it was recorded on, with the range off (the driver segments) and then at
     each chunk = granularity x k, `ks` ascending; the chunk is the first whose median replay is within R16 OFF's median
@@ -226,7 +226,7 @@ def card_facts_reader(devices):
 
 def card_facts_readers(devices):
     """(read now, read after the chunk is written) — one of them None: `card_facts_reader`'s in-process reading is
-    taken FIRST, before any measure of this process holds memory on the card (qa 1235-1: read after torch's GEMM and
+    taken FIRST, before any measure of this process holds memory on the card (review finding-1: read after torch's GEMM and
     copies it kept 564 MiB against 306); the child, which reads the profile's chunk, after it is written."""
     reader = card_facts_reader(devices)
     return (None, reader) if reader is card_facts_in_a_child else (reader, None)

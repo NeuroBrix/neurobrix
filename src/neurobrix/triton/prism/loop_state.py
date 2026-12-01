@@ -5,7 +5,7 @@ must keep the state's shape, step after step. The graph says whether it does —
 output's dims are both written in the request's symbols. Allegro's transformer patchifies with a stride-2
 convolution and unpatchifies by 2: its output height is ((h - 2) // 2 + 1) * 2, which is h only when the latent
 height is even. A 360x640 request (latent 45 rows) ran its first step and died in the scheduler, "45 vs 44"
-(the Mac, 2026-10-15 05:30); the vendor's pipeline checks its inputs first.
+(Apple silicon, 2026-10-15 05:30); the vendor's pipeline checks its inputs first.
 
 Read from the graph and the request alone: the state input's dims and the output's evaluated at the request's own
 binding (`ActivationProfiler.build_symbol_map`, the binding the plan prices). A mismatch is refused with the nearest

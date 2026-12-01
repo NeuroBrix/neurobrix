@@ -404,7 +404,7 @@ def load_embedded_record(cache_path, component: str) -> Optional[CalibrationReco
     """The record the ARTIFACT carries (the `precision_calibration` section of
     the component's profile.json — the same file as its memory profile, a
     measured property of the artifact written by the build), or None. The
-    owner's decision of 2026-09-06 on D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT:
+    project decision of 2026-09-06 on D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT:
     the record travels with the container; the engine store is the local
     measurement that precedes a rebuild."""
     p = embedded_record_path(cache_path, component)

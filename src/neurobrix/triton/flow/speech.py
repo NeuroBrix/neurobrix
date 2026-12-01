@@ -276,7 +276,7 @@ class SpeechLeg(FlowLeg):
         talker_context = NBXTensor.cat(talker_embeds, dim=1).to(dtype)
 
         # ── 4. talker outer AR + predictor MTP inner AR ──────────────
-        # MTP componentization (supervisor pattern): every codec embedding
+        # MTP componentization (maintainer pattern): every codec embedding
         # lookup and the per-step head projection are GRAPH work — the
         # flow owns only the loops, the context concats and the seeded
         # draws (WHEN). Declared-MoE late fusion for the talker backbone,

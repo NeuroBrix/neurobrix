@@ -102,7 +102,7 @@ def sized_by_the_moment(r: DeviceReading) -> bool:
     — dedicated, unified, a display on it, another process on it — is budgeted by that fact (the owner, 2026-10-25
     15:16: a plan must be reproducible from one run to the next; the moment's free reading is the DOOR at execution,
     `execution_door`, never the budget). Until then a unified pool's budget was its free memory rounded down, and
-    Janus-Pro-7B on the Mac moved from a resident plan to layer_streaming (six times slower) for 0.3 GB less free
+    Janus-Pro-7B on Apple silicon moved from a resident plan to layer_streaming (six times slower) for 0.3 GB less free
     at a rung edge (2026-10-25 14:56)."""
     return r.kind == "host" or not r.measured
 

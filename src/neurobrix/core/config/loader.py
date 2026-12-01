@@ -89,9 +89,9 @@ def vendor_config_for_device(vendor: str, architecture: Optional[str], compute_c
     (`nbxtensor/ops/_configs.py`, the shared-memory budget: `arch_smem_budget`): the file whose declared `compute_capability` equals the
     device's, else one whose `compute_capability_matches` prefixes it, else the same major's, dotted, at or below it,
     else the architecture's file. The Apple M4 Pro reports `apple-m4-pro` and its facts live in the CHIP file
-    `apple/apple_m4_pro.yml`, not in the family file `apple_silicon.yml` (the Mac, 2026-10-25 17:20: the time estimate
+    `apple/apple_m4_pro.yml`, not in the family file `apple_silicon.yml` (Apple silicon, 2026-10-25 17:20: the time estimate
     found no measured facts there). A device whose detection reports no capability (autodetect writes "0.0" for every
-    non-NVIDIA brand; the Mac's generated profile, 17:37) is resolved by the arch string of its MODEL name
+    non-NVIDIA brand; Apple silicon's generated profile, 17:37) is resolved by the arch string of its MODEL name
     (`device_arch_string`: "Apple M4 Pro" -> "apple-m4-pro"), the string the chip files are keyed by."""
     found = _vendor_file_for_device(vendor, compute_capability, model)
     if found is not None:
@@ -142,7 +142,7 @@ def declared_arena_factor(vendor: str, architecture: Optional[str], compute_capa
                           model: Optional[str] = None) -> Tuple[Optional[float], str]:
     """(the Triton arena's activation factor of a device, where it comes from): its vendor file's
     `memory.triton_arena_activation_factor` (the architecture or chip), else its family's (`vendors/family_facts.yml`),
-    else (None, why). Never measured at a user's first run (the supervisor 2026-11-07 12:00)."""
+    else (None, why). Never measured at a user's first run (the maintainer 2026-11-07 12:00)."""
     import yaml
     try:
         own = (vendor_config_for_device(vendor, architecture, compute_capability, model=model).get("memory") or {})

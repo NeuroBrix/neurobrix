@@ -29,7 +29,7 @@ def load_dump(path) -> Tuple[Dict[Tuple[str, str], dict], List[Tuple[str, str]]]
     """Records keyed by (component, tid) — the component tagged with its pass ("vae_encoder#3") when the record names
     one above 0 — in file order, first write kept. A component run several times (a vendor-tiled VAE's 30 tiles) is
     then matched pass by pass: keyed by its tid alone, the oracle's dump of every tile met the engine's first, and the
-    walk compared different tiles (the Mac, Allegro-TI2V, 2026-10-24)."""
+    walk compared different tiles (Apple silicon, Allegro-TI2V, 2026-10-24)."""
     recs: Dict[Tuple[str, str], dict] = {}
     order: List[Tuple[str, str]] = []
     with open(path) as fh:

@@ -26,31 +26,7 @@ _STRIP_PIP_ENV = (
 )
 
 
-def _parse_cuda_sm(arch: str) -> Optional[Tuple[int, int, bool]]:
-    m = _ARCH_RE.match(arch.strip())
-    if not m:
-        return None
-    kind, major, minor = m.group(1).lower(), int(m.group(2)), int(m.group(3))
-    is_ptx = kind == "compute" or arch.strip().lower().endswith("+ptx")
-    return (major, minor, is_ptx)
-
-
-def cuda_arch_runnable(target_arch: str, wheel_archs: Sequence[str]) -> bool:
-    """Return True if a wheel listing `wheel_archs` can execute on `target_arch` (CUDA binary/PTX compatibility)."""
-    tgt = _parse_cuda_sm(target_arch)
-    if tgt is None:
-        return any(target_arch in a for a in wheel_archs)
-    t_maj, t_min, _ = tgt
-    for entry in wheel_archs:
-        parsed = _parse_cuda_sm(entry)
-        if parsed is None:
-            continue
-        w_maj, w_min, is_ptx = parsed
-        if is_ptx and (t_maj, t_min) >= (w_maj, w_min):
-            return True
-        if t_maj == w_maj and t_min >= w_min:
-            return True
-    return False
+from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable  # single source
 
 
 def _installer_env(base: Optional[Mapping[str, str]] = None) -> Dict[str, str]:

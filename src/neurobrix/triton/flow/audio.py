@@ -1,4 +1,4 @@
-"""Triton AudioEngine — zero torch orchestrator for audio flows.
+"""Triton AudioEngine — zero torch coordinator for audio flows.
 
 Ported from core/flow/audio.py. Dispatches stage execution to
 model-specific handlers. All tensor ops via NBXTensor + kernel wrappers.
@@ -33,7 +33,7 @@ STAGE_EXECUTIONS = ("forward",)
 
 class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
     """
-    Triton-mode audio flow orchestrator.
+    Triton-mode audio flow coordinator.
 
     Reads flow.audio from topology.json and executes stages mechanically:
     1. Input preprocessing (audio->features or text->tokens)

@@ -24,7 +24,7 @@ _log = logging.getLogger(__name__)
 # NBX_MOE_DIAG gate, hoisted to import time (C1 hygiene: never read the environ on the per-MoE-op hot path).
 # Empty/unset: no dump at all.
 _MOE_DIAG_ENV = os.environ.get("NBX_MOE_DIAG", "")
-# The two kill switches of the one-token int4 band and the memory log, read at import too (the Mac's reread of lot 3):
+# The two kill switches of the one-token int4 band and the memory log, read at import too (Apple silicon's reread of lot 3):
 # NBX_MOE_VEC=0 refuses the band, NBX_MOEV_DSPLIT=0 its split down projection, NBX_Z3_TRITON_DIAG=1 logs the memory.
 _INT4_BAND, _SPLIT_DOWN = (os.environ.get(name, "1") != "0" for name in ("NBX_MOE_VEC", "NBX_MOEV_DSPLIT"))
 _LOG_MEMORY = os.environ.get("NBX_Z3_TRITON_DIAG") == "1"

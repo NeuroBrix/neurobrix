@@ -480,7 +480,7 @@ def declared_voice(defaults):
     """What the container's `runtime/defaults.json` declares as its voice: ("name", voice) for a voice name,
     ("clip_required", None) for `{"reference_clip_required": true}` (a model that speaks only in a voice cloned from a
     reference clip: builder 1237), (None, None) when it declares none. Any other value is refused by name: a voice is
-    never read from a value the engine does not understand (a dict read as truthy passed as a voice, qa 1237-3)."""
+    never read from a value the engine does not understand (a dict read as truthy passed as a voice, review finding-3)."""
     value = defaults.get("voice")
     if value is None or value == "":
         return None, None
@@ -507,7 +507,7 @@ def refuses_a_cloned_voice_without_its_clip(execute):
 def refuse_without_reference_clip(defaults) -> None:
     """The run of a container that declares its voice is cloned from a reference clip, refused by name: this version
     takes no clip (`--reference-audio` is refused at the command line, cli/utils.UNREAD_FLAGS), and the model has no
-    voice of its own to speak in — nothing is invented in its place (supervisor 23/11 08:00, order B)."""
+    voice of its own to speak in — nothing is invented in its place (maintainer 23/11 08:00, order B)."""
     if declared_voice(defaults)[0] == "clip_required":
         raise RuntimeError("ZERO FALLBACK: this model speaks only in a voice cloned from a reference recording "
                            '(runtime/defaults.json: voice {"reference_clip_required": true}), and cloning from a '

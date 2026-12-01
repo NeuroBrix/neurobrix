@@ -235,7 +235,7 @@ def _parse_interconnect(data: dict) -> InterconnectTopology:
 def vendor_block(d_data: dict, block: str) -> Optional[dict]:
     """A device's `measured:` / the machine's `host_measured:` block read from the TRACKED vendor file of its
     architecture (config/vendors/<brand>/<architecture>.yml) when the hardware profile carries none — a machine whose
-    profile is auto-generated (the Mac's `auto-apple-m4-pro-18g`, untracked) keeps its measured facts with their
+    profile is auto-generated (Apple silicon's `auto-apple-m4-pro-18g`, untracked) keeps its measured facts with their
     source under git all the same (point B, 2026-10-25). None when the vendor file has no such block or no vendor file
     describes the architecture: nothing is invented."""
     from neurobrix.core.config.loader import vendor_config_for_device, UnsupportedArchitectureError
@@ -262,7 +262,7 @@ def _refuse_unified_without_largest_allocation(spec: DeviceSpec, path) -> None:
     of the device at generation: Metal's MTLDevice.maxBufferLength, Level Zero's maxMemAllocSize), or the profile is
     refused by name. Silence would read as "no limit below memory_mb" — true of a CUDA card, false of the unified
     devices this engine drives, whose single buffer is capped below their working set (13 639 of 18 186 MB on an
-    M4 Pro). The Mac, 2026-11-08: a profile regenerated without the key let a 13 912.6 MiB arena through to
+    M4 Pro). Apple silicon, 2026-11-08: a profile regenerated without the key let a 13 912.6 MiB arena through to
     Open-Sora-v2's Triton cell, which failed at weight loading. Keyed on the device's own answer
     (`DeviceSpec.has_unified_memory`: its `unified_memory` fact, else its architecture's), never a brand — a profile
     unified only through its architecture (an older hand-written `apple_silicon` one) is asked the same."""
@@ -366,7 +366,7 @@ def load_profile(hardware_id: str) -> PrismProfile:
         cpu=cpu_config,
         preferred_dtype=data.get("preferred_dtype", None),
         # the vendor's block (the architecture's facts) under the profile's (this machine's, measured by the engine), key by
-        # key, into its tables (weight_reload_gbps: {engine: {stored}}) — the Dell's 1.12 rule, 2026-11-03 22:54
+        # key, into its tables (weight_reload_gbps: {engine: {stored}}) — the reference GPU host's 1.12 rule, 2026-11-03 22:54
         host_measured=_over(next((vendor_block(d, "host_measured") for d in data.get("devices", [])
                                   if vendor_block(d, "host_measured")), None), data.get("host_measured")) or None,
         nodes=nodes,

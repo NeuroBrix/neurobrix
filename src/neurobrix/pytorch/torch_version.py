@@ -1,4 +1,4 @@
-"""THE TORCH THE PyTorch BRANCH IS VALIDATED WITH: one version, written once, here (owner's order 23/11/2026, row 275).
+"""THE TORCH THE PyTorch BRANCH IS VALIDATED WITH: one version, written once, here (project policy 23/11/2026, row 275).
 
 The engine is frozen on that torch: the PyTorch branch (`--compiled`, `--sequential`) runs on torch 2.14.0 and on no
 other. pyproject.toml's `pytorch` extra pins the same release (`torch==2.14.0`; a CUDA build such as 2.14.0+cu126

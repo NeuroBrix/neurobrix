@@ -831,7 +831,7 @@ class DtypeEngine:
         circuited them out of AMP_FP32_OPS: `torch.view_as_complex` requires
         a last dimension of stride 1 and even strides, so an upstream
         channels-last conv would make it raise. Contiguous tensors return
-        themselves at no cost (see the CLAUDE.md contiguous-guard pattern).
+        themselves at no cost (see the project guidelines contiguous-guard pattern).
         """
         def complex_out_func(*args, **kwargs):
             new_args = tuple(

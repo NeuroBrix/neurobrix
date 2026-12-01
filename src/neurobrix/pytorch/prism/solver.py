@@ -174,13 +174,13 @@ def _held_weight_sizes(comp, compute_dtype, exclude=frozenset()) -> Optional[Lis
 def unified_device_bytes(plan, profile, peak_loaded_bytes: Optional[int] = None) -> int:
     """The plan's device bytes that are host bytes: all of them when the profile declares its device
     unified (one pool for both), none on a discrete card. The host footprint adds them, so a host
-    ledger reserves what a unified run really takes (the Mac, 2026-10-03).
+    ledger reserves what a unified run really takes (Apple silicon, 2026-10-03).
 
     What a plan holds AT ONCE, not every component it ever loads: a streamed plan the larger of its
     window and the dearest phase its whole components hold (`peak_loaded_bytes`); a plan
     that loads on demand (`loading_mode == "lazy"`) the dearest of its flow's phases, which the solver
     passes as `peak_loaded_bytes` (`PrismSolver._peak_loaded_bytes`); an eager plan, or a caller with
-    no phases to give, the plan's total. Janus-Pro-7B on the Mac's idle reading planned
+    no phases to give, the plan's total. Janus-Pro-7B on Apple silicon's idle reading planned
     lazy_sequential whole at the 16 384 rung and was then sent down to a streamed 12 288 because its
     host side summed the decoder the triton flow loads only after the language model is released."""
     if any(d.has_unified_memory for d in profile.devices):
@@ -545,7 +545,7 @@ class ExecutionPlan:
     #: (whole components, graph constants, flow-read weights, the KV reserve) plus the largest
     #: segment's weights and the activations alive while it runs. None for a plan that holds its
     #: components as `total_memory_mb` says. `total_memory_mb` of a streamed plan is the components'
-    #: sum at full residency (granite-speech 18 085 MB where the window is a fraction of it, the Mac
+    #: sum at full residency (granite-speech 18 085 MB where the window is a fraction of it, Apple silicon
     #: 2026-10-03), which no reservation should take for what the run holds.
     device_window_mb: Optional[float] = None
     # Component-level spatial tiling — per-component plan emitted when a
@@ -899,8 +899,8 @@ class PrismSolver:
         prism_defaults = get_prism_defaults()
         # `safety_margin` (0.95, config/system.yml) multiplied every device's capacity before the budget law and
         # its reserves — a coefficient hedging what the measured reserve (`_margin_mb`, the runtime's own context in
-        # `memory_budget.budget_mb`) already hedges, 909 MB of the Mac's pool and 819 MB of a V100-16GB taken from
-        # every plan (the Mac, 2026-10-25 18:10: 17 277 where the device declares 18 186). The budget is the pool's
+        # `memory_budget.budget_mb`) already hedges, 909 MB of Apple silicon's pool and 819 MB of a V100-16GB taken from
+        # every plan (Apple silicon, 2026-10-25 18:10: 17 277 where the device declares 18 186). The budget is the pool's
         # declared figure less MEASURED facts (the owner, 15:16); the coefficient is gone.
         self.overhead_factor = overhead_factor
         # Driver/library overhead reserve. Value + empirical derivation:
@@ -925,7 +925,7 @@ class PrismSolver:
         #:   live_tracked=10073MB  driver_free 1390 / 2042 / 2350 MB
         #:                         spread  960 MB =  5.9%
         #:
-        #: The Mac measured 12598 -> 15248 MB on an idle machine, 21%, which is
+        #: Apple silicon measured 12598 -> 15248 MB on an idle machine, 21%, which is
         #: what `plan_advice.READING_VOLATILITY` already carries for its advice
         #: text. 0.12 is this rack's, and it is the one a CUDA plan is budgeted
         #: against; the two are not averaged, because they are measurements of
@@ -954,7 +954,7 @@ class PrismSolver:
         when it states one). The 12 % "reading volatility" term hedged a budget taken from the
         moment's free reading; since 2026-10-25 the budget is the pool's declared fact
         (`memory_budget.budget_mb`) and the moment's reading is the execution door, so there is no
-        volatility left to hedge - Janus-Pro-7B on the Mac lost its resident plan to that hedge
+        volatility left to hedge - Janus-Pro-7B on Apple silicon lost its resident plan to that hedge
         (692 MB of KV refused behind 3 072 MB held back)."""
         vendor = getattr(self, "_vendor_plan_reserve_mb", None)
         return int(vendor) if vendor else int(self.oom_reserve_mb)
@@ -996,7 +996,7 @@ class PrismSolver:
     def _kv_devices(self, strat_allocs: Dict, profile=None) -> Optional[set]:
         """The memory pools the decode cache lives in: the decoder's own cards (the cache sits beside the layers that
         read it), and the host with them when a card is unified — one pool, so a component placed on the host holds the
-        same memory (the Mac: MiniCPM-o's towers on the host, 2026-10-15). None when no decoder is named."""
+        same memory (Apple silicon: MiniCPM-o's towers on the host, 2026-10-15). None when no decoder is named."""
         lm = self._lm_component_name
         if lm is None or lm not in strat_allocs:
             return None
@@ -1145,7 +1145,7 @@ class PrismSolver:
         output mode (`InputConfig.mode`) decides the legs the flow runs, and a leg that does not run
         loads nothing. A text request to an omni VLM never loads its speech components; they were
         priced beside its streamed language model all the same, and Qwen3-Omni-30B-A3B-Instruct
-        (the Mac, 2026-10-04, --mode text) was refused: 11 607 MB of whole components — talker.model
+        (Apple silicon, 2026-10-04, --mode text) was refused: 11 607 MB of whole components — talker.model
         6 345 MB, code2wav, the talker pieces — filled the 11 305 MB usable beside the thinker's
         segments. Empty for a served session, and where the mode is not known: every leg is priced."""
         from neurobrix.core.flow.base import unloaded_by_request
@@ -1342,12 +1342,12 @@ class PrismSolver:
             mult = dev.get_cost_multiplier(self._get_component_dtype(container, name))
             window_mb = 0.0 if unified else 2.0 * max(
                 self._parse_blocks(container, name).get("block_sizes", {}).values(), default=0.0) * mult
-            # The Triton hot loop's dead-tensor queue is a plan promise too (the supervisor's rule,
+            # The Triton hot loop's dead-tensor queue is a plan promise too (the maintainer's rule,
             # 2026-10-13 02:05: never a cache granted on memory the plan has already promised): the usable
             # part is net of the profile's cliff (`_usable_mb`), and the store's device keeps that cliff
             # because `_assign_drain_cliffs` prices a store at what it holds (`_held_component_mb`). The
             # grant subtracted the cliff a second time from 2026-10-13 and the served KV check, sized against
-            # the usable part, took the store's floor: DeepSeek-Coder-V2-Lite served on the Mac's profile
+            # the usable part, took the store's floor: DeepSeek-Coder-V2-Lite served on Apple silicon's profile
             # descended 16 384 -> 8 192 and streamed.
             room_mb = self._usable_mb(dev) - held_mb - window_mb
             weight_mb = plan.component_memory[name].weight_mb * mult
@@ -1393,7 +1393,7 @@ class PrismSolver:
         from the last one down while their experts fit its room: its usable rung less what the plan already places on
         it and less the component's live activations (the fused MoE op of each block runs there). The largest room
         first; a card with no room for one block's experts takes none. Before: Qwen3-30B-A3B on 4 V100-16GB served
-        every routed expert from card 0's 3.7 GB cache over its host link, three cards idle (the Mac's probe, 2026-10-28)."""
+        every routed expert from card 0's 3.7 GB cache over its host link, three cards idle (Apple silicon's probe, 2026-10-28)."""
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
         others = [d for d in (devices or []) if d.device_string != alloc.device
                   and not getattr(d.spec, "has_unified_memory", False)]
@@ -1431,7 +1431,7 @@ class PrismSolver:
         # The HOME card: its room is the cache of the blocks left on the host, and a block it holds WHOLE never misses
         # but takes that room from the cache every other block shares. Priced by the routing's reuse curve (a measured
         # fact of the model, `expert_topology.routing_reuse`): the home holds the number of blocks that least expert
-        # bytes cross its host link per token. Without the curve it holds none — the Dell's 4 V100 decode went 381 ->
+        # bytes cross its host link per token. Without the curve it holds none — the reference GPU host's 4 V100 decode went 381 ->
         # 468 ms when blocks were held there unpriced (2026-10-28 05:56).
         from neurobrix.pytorch.prism.expert_topology import routing_reuse, hit_rate
         curve = routing_reuse(getattr(container, "cache_path", None), name) if container is not None else None
@@ -1776,7 +1776,7 @@ class PrismSolver:
 
         A streamed plan: its components held WHOLE, each at what it holds under that rung (a tiled
         one its tiled figure, `_layer_stream_cost`); the streamed ones are the window's
-        (`unified_device_bytes` takes the larger). CogVideoX-2b on the Mac: text_encoder streamed in
+        (`unified_device_bytes` takes the larger). CogVideoX-2b on Apple silicon: text_encoder streamed in
         a 4 610 MB window, then the transformer whole at 4 622 MB and the tiled VAE at 4 436 MB."""
         totals = {n: int(m.total_bytes) for n, m in plan.component_memory.items()}
         streamed = getattr(plan, "layer_stream_plan", None)
@@ -1789,7 +1789,7 @@ class PrismSolver:
         else:
             # A plan that is not streamed holds a TILED component at its tile, as the placement priced it
             # (`_tiled_component_mb`: its weights at the card's cost multiplier and one tile's activations),
-            # never at its untiled activations: Allegro's VAE under the Mac's profile is tiled to 6.7 GB per
+            # never at its untiled activations: Allegro's VAE under Apple silicon's profile is tiled to 6.7 GB per
             # tile and was priced at 415 GB — a 436 GB unified device figure, a 419 GB host reservation
             # (2026-10-14).
             by_name = {d.device_string: d for d in (devices or [])}
@@ -1839,7 +1839,7 @@ class PrismSolver:
         refuses and cuts their segments against it. They used to read two different figures —
         0.92 x rung to place whole, the rung itself to stream — and a component between the two
         was served by neither: PixArt-XL-2-1024-MS's 9 630 MB text_encoder (9 171.7 MB whole) on
-        the Mac's profile, at any rung in [9 630, 9 969) MB, planned `cpu_streaming`, off the
+        Apple silicon's profile, at any rung in [9 630, 9 969) MB, planned `cpu_streaming`, off the
         accelerator, on a device that holds it.
 
         Under the Triton engine the part is net of the DEFERRED DRAIN at the profile's cliff
@@ -1997,7 +1997,7 @@ class PrismSolver:
         activations are separate allocations and are not in it. At 17.1 GB free Prism cut
         deepseek-moe-16b-chat in 3 segments against the usable 15 073 MB; the first piece's arena asked
         14 661 558 272 bytes in one allocation and the device refused it by SIZE with 17 785 MB free
-        ("GPU malloc failed (error 1)", the Mac, 2026-10-04).
+        ("GPU malloc failed (error 1)", Apple silicon, 2026-10-04).
 
         The ARENA is the Triton engine's: the compiled engine loads each weight as its own tensor,
         so a component is never one allocation there and this bound does not apply (None)."""
@@ -2133,7 +2133,7 @@ class PrismSolver:
         figure, dead at 25 202 MB live asking 8 493 MB more — 2026-09-26). Read by the three
         decisions that hold a component whole on a card — `_place_component`'s whole, zero3 and
         tiling-trigger tests — and by nothing else: the streamed segments of a language model
-        keep the profiled figure and their own reserve rules (pinned on the Mac's readings), for
+        keep the profiled figure and their own reserve rules (pinned on Apple silicon's readings), for
         no measurement of the factor exists on them, and a factor applied where it was not
         measured is a guess wearing a number."""
         if str(getattr(self, "_mode", "compiled")).startswith("triton"):
@@ -2374,8 +2374,8 @@ class PrismSolver:
         On unified memory the device plan and the run's host side (the engine's base, the weights a
         streamed or lazy plan holds and loads, the output boundary) come out of ONE pool. The rung is
         read from the free memory alone, so more free memory gave a larger window whose host side no
-        longer fit: Janus-Pro-7B on the Mac planned a 7 531 MB window (host 12 760 MB) at 11 638 MB free
-        and a 10 362 MB window (host 15 592 MB) at 12 652 MB free (the Mac, 2026-10-03 23:48) — every
+        longer fit: Janus-Pro-7B on Apple silicon planned a 7 531 MB window (host 12 760 MB) at 11 638 MB free
+        and a 10 362 MB window (host 15 592 MB) at 12 652 MB free (Apple silicon, 2026-10-03 23:48) — every
         streamed model oscillated between fitting and not with the minute's reading. The plan's host
         side is priced (Step 7.9, host_footprint.py); when it exceeds the reading, the rung steps DOWN
         the ladder and the plan is solved again. The lowest rung that still overshoots is kept, said
@@ -2395,8 +2395,8 @@ class PrismSolver:
             plan = self._solve_at_rung(container, profile, input_config, serve_mode=serve_mode, mode=mode)
         except RuntimeError as refusal:
             # A rung no strategy fits is not the machine's last word on a pool whose rung is read from
-            # the free memory: the rungs below are tried, highest first (Flex.1-alpha on the Mac at
-            # 12.6 GB free was refused at 11 264 and planned at 8 192 — the Mac, 2026-10-03 23:48).
+            # the free memory: the rungs below are tried, highest first (Flex.1-alpha on Apple silicon at
+            # 12.6 GB free was refused at 11 264 and planned at 8 192 — Apple silicon, 2026-10-03 23:48).
             if not descends:
                 raise
             # The refusal's own record (what it rejected and why streaming declined) is the one said if
@@ -2424,7 +2424,7 @@ class PrismSolver:
         # THE POOL'S FACT (the owner, 2026-10-25 15:16): on a unified machine the whole host side of a plan must fit
         # the installed RAM the profile declares, less the engine's measured base — never the moment's free reading,
         # which moved HAT-L (157 MB of weights) to layer_streaming beside another run and back to single_gpu a minute
-        # later (the Mac, 16:56). The moment's reading is the execution door after the loop.
+        # later (Apple silicon, 16:56). The moment's reading is the execution door after the loop.
         pool_mb = self._unified_host_pool_mb(profile)
         while True:
             fp = plan.host_footprint
@@ -2441,7 +2441,7 @@ class PrismSolver:
                 break
             # The SAME rung first, without this strategy: a lower rung shrinks the device window, never
             # an eager load, so an eager plan overshot by its loading overshoots at every rung (VibeVoice-
-            # 1.5B on the Mac, 2026-10-08: single_gpu's 15 066 MB at 12 288 down to 6 144, then
+            # 1.5B on Apple silicon, 2026-10-08: single_gpu's 15 066 MB at 12 288 down to 6 144, then
             # layer_streaming at 4 096 reloading its language model every step). A strategy that loads
             # lazily holds one component's load at a time.
             self._host_declined = set(self._host_declined) | {plan.strategy}
@@ -2608,7 +2608,7 @@ class PrismSolver:
         self._needs_kv_cache = self._kv_declared(container) is not None
         # The cache is sized for the request the package declares (runtime/defaults.json: max_tokens, its margin); a
         # decoding package without that file has no request to size it for. Planned anyway, its estimate fell to the
-        # decoder's whole window (Qwen3-Coder-30B-A3B on the Mac, its package without runtime/defaults.json: 24 GB of
+        # decoder's whole window (Qwen3-Coder-30B-A3B on Apple silicon, its package without runtime/defaults.json: 24 GB of
         # KV reserve, 2026-10-12): refused, naming the file.
         if self._needs_kv_cache:
             _defaults = (container.cache_path / "runtime" / "defaults.json" if container.cache_path else None)
@@ -2976,7 +2976,7 @@ class PrismSolver:
                     # Through `_host_budget_mb`: the free reading rounded DOWN onto the
                     # commercial ladder, honouring NBX_PRISM_BUDGET_MB. NOT a fraction of
                     # installed RAM — that formula is gone, and this comment claimed it for
-                    # long enough that a reader took a measurement off it (the Mac, 9675411a).
+                    # long enough that a reader took a measurement off it (Apple silicon, 9675411a).
                     if profile.cpu and profile.cpu.ram_mb > 0:
                         total_capacity = int(self._host_budget_mb(profile) * 1024 * 1024)
                     else:
@@ -2998,7 +2998,7 @@ class PrismSolver:
                     # The figure its segments were cut against: the usable part of the TARGET's
                     # rung (`_usable_mb`), not the sum of every device's raw capacity. Judged
                     # against the sum, a streamed LLM's KV cache was sized from memory the rung
-                    # does not grant — measured on the Mac's profile, serve mode:
+                    # does not grant — measured on Apple silicon's profile, serve mode:
                     #   DeepSeek-Coder-V2-Lite  segments+resident 13 598.8 + KV 3 846.4 = 17 445 MB
                     #   Qwen3-Coder-30B-A3B     segments+resident 11 966.3 + KV 8 394.4 = 20 361 MB
                     # against a 16 384 MB rung, 15 073 usable, 17 277 capacity.
@@ -3024,7 +3024,7 @@ class PrismSolver:
                     # granted from that same figure after the cache (`_zero3_resident_budgets`). Sized
                     # against the rung, a served cache took the difference between the two figures out
                     # of the store's floor, and the grant refused the plan at every rung of the ladder:
-                    # DeepSeek-Coder-V2-Lite served on the Mac's profile descended 16 384 -> 4 096 and
+                    # DeepSeek-Coder-V2-Lite served on Apple silicon's profile descended 16 384 -> 4 096 and
                     # streamed (usable 14 120 MB - held 13 154 MB with the cache = 965 MB of room).
                     _store_devs = {(a[0] if isinstance(a, tuple) else a) for n, a in strat_allocs.items()
                                    if self._unified_store_mb(strat_name, n, a[0] if isinstance(a, tuple) else a,
@@ -3136,7 +3136,7 @@ class PrismSolver:
                     # segments were cut around, which is the cache this check sizes. The SUM above
                     # counted every streamed component's segment peak at once and every whole
                     # component of every phase, which no moment of the plan holds: Ming-Lite-Omni-1.5
-                    # on the Mac's profile, its vision tower and image denoiser streamed beside its
+                    # on Apple silicon's profile, its vision tower and image denoiser streamed beside its
                     # language model to make room, was then rejected for a 37 MB cache (2026-10-04).
                     total_allocated = int(self._layer_stream_window_bytes
                                           - self._layer_stream_kv_reserve_bytes)
@@ -3680,7 +3680,7 @@ class PrismSolver:
                 # has candidates — also when nothing overflows, its in-place-only pass — and the
                 # strategy gates compare that figure. A plan that then installs nothing runs
                 # those adds out of place, holding a third buffer the gate never saw. Measured
-                # on the Mac, 2026-09-28: Sana_1600M_4Kpx_BF16 triton at 3072x4096, single_gpu
+                # on Apple silicon, 2026-09-28: Sana_1600M_4Kpx_BF16 triton at 3072x4096, single_gpu
                 # accepted at 8 420 MB weights + 6 144 MB activation (+5 %) under a 16 384 MB
                 # rung; no op overflowed 0.85 of the card alone, so no interceptor was
                 # registered, and aten.add::86 ran full size — 3 x 3.2 GB — to an 18 157 MB
@@ -3930,7 +3930,7 @@ class PrismSolver:
             door = getattr(plan, "execution_door", None)
             if not door or not replan:
                 # `replan=False` (a dry --explain-plan): the plan of the pool's FACTS, the moment said beside it — a table
-                # of plans is reproducible on a loaded machine (the Mac's 4-job table read its own workers as other
+                # of plans is reproducible on a loaded machine (Apple silicon's 4-job table read its own workers as other
                 # applications and re-planned 7 cells, 2026-10-26 23:27)
                 return plan
             caps, host_free, held = self._busy_readings(profile)
@@ -3955,7 +3955,7 @@ class PrismSolver:
                 raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
                                    f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
             free_now = host_free if host_free is not None else min(caps.values())
-            # The supervisor's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning —
+            # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning —
             # what the fast plan lacks, both plans' honest times, and what the user can do about it.
             _fp = plan.host_footprint or {}
             _need = (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20)
@@ -4936,7 +4936,7 @@ class PrismSolver:
         # `{"dims": [{"type":"mul","left":{"type":"symbol","id":"s1","trace":112},
         # "right":2,"trace":224}, ...]}`, a structured expression, and every one
         # of the 1801 tensors carries one. The premise was false, and I made the
-        # same mistake re-checking it before believing the Mac's measurement.
+        # same mistake re-checking it before believing Apple silicon's measurement.
         #
         # So once `build_symbol_map` binds a spatial symbol to the request, the
         # profiler's peak is ALREADY at the requested extent and multiplying by
@@ -5369,11 +5369,11 @@ class PrismSolver:
             #
             # Without this bound a foreign profile is not reproducible, which is the premise
             # the whole census rests on — the cascade reads the profile, not the card.
-            # Measured 2026-09-22: Flex.1-alpha under the Mac's `default-9f169c79`
+            # Measured 2026-09-22: Flex.1-alpha under Apple silicon's `default-9f169c79`
             # (memory_mb 18 186, cpu.ram_mb 24 576) planned on THIS rack at
             # `budget_mb=131072` — the 128 GB rung of a 251 GB host — and took `single_gpu`
             # with its four components summing to 30 327 MB against a capacity of 17 277 MB.
-            # The Mac, planning the same container under the same profile, refuses.
+            # Apple silicon, planning the same container under the same profile, refuses.
             #
             # `_host_budget_mb` already applies exactly this bound, `min(free, installed)`;
             # this path did not, so the two halves of the same law disagreed.
@@ -5386,7 +5386,7 @@ class PrismSolver:
             # AND never more than the device itself can hold. On unified memory the device's
             # pool is a SUBSET of the machine's RAM, so a reading taken from host memory has
             # to be capped by the device's own capacity or the budget exceeds the thing it is
-            # a budget for. Measured 2026-09-22 on the Mac's profile: capacity 17 276.7 MB,
+            # a budget for. Measured 2026-09-22 on Apple silicon's profile: capacity 17 276.7 MB,
             # budget 24 576.0 — the profile's cpu.ram_mb, straight through. A plan budgeted
             # at 24 GB against a 17 GB device accepts plans that cannot run, which is the
             # same failure as the 131 072 MB reading this bound was added to remove, just
@@ -5462,7 +5462,7 @@ class PrismSolver:
         except Exception:  # noqa: BLE001 — no measured base: nothing subtracted, nothing invented
             base = 0.0
         # The device's declared working set bounds the pool: the system keeps its own share of the installed RAM
-        # (the Mac M4 Pro: 24 576 MB installed, 18 186 MB declared; at 24 403 MB MiniCPM-o-4_5 planned 20 852 MB
+        # (Apple silicon M4 Pro: 24 576 MB installed, 18 186 MB declared; at 24 403 MB MiniCPM-o-4_5 planned 20 852 MB
         # under triton that the door refused at every reading this machine has, 2026-10-26).
         declared = float(max((getattr(d, "memory_mb", 0) or 0 for d in profile.devices if getattr(d, "has_unified_memory", False)),
                              default=0) or 0)
@@ -5471,7 +5471,7 @@ class PrismSolver:
         # The system's own share of the installed RAM, MEASURED calm (`host_measured.system_share_mb`: installed less
         # the calm available memory, tools/profile_facts.py) — the OS and its resident apps hold it whatever the run
         # does; without it the door decided by luck at the calm-free edge (Ming 16 462 MB and Qwen3-VL 16 648 MB of
-        # host side against 16 711-17 506 MB calm free on the Mac, 2026-10-26). Absent: nothing measured, nothing taken.
+        # host side against 16 711-17 506 MB calm free on Apple silicon, 2026-10-26). Absent: nothing measured, nothing taken.
         installed = self._less_the_system_share(profile, installed)
         if declared > 0:
             installed = min(installed, declared)
@@ -5490,18 +5490,18 @@ class PrismSolver:
         # reading already honours it through `budget_mb`. This path did not, so a census
         # enumerating rungs left the HOST budget at the machine's real free RAM: the rungs
         # where layer_streaming must fire were never reached, and the strategy went uncensused
-        # at exactly the sizes it exists for (the Mac, 9675411a).
+        # at exactly the sizes it exists for (Apple silicon, 9675411a).
         r = host_reading()
         door = budget_mb(r)
         import os
         if os.environ.get("NBX_PRISM_BUDGET_MB"):
             # The door models a smaller CARD. On a unified-memory profile the host IS the card's
-            # memory, and the door caps it (the Mac's 9675411a: the rungs where layer_streaming
+            # memory, and the door caps it (Apple silicon's 9675411a: the rungs where layer_streaming
             # fires). On a discrete profile the host is the profile's own installed RAM — never
             # the door and never a live reading the census cannot share: the door capped the host
             # at the card's rung, so the census refused Allegro at the 16 GB top rung
             # (cpu_streaming needs 89 148 MB of host for its VAE) where the live card plans
-            # cpu_streaming as its last resort (2026-09-29, the supervisor's decision 3).
+            # cpu_streaming as its last resort (2026-09-29, the maintainer's decision 3).
             devices = list(getattr(profile, "devices", None) or [])
             if installed <= 0 or any(d.has_unified_memory for d in devices):
                 return float(door)
@@ -5550,12 +5550,12 @@ class PrismSolver:
                 # free gives the 12 GB rung, never all of it. A safety factor taken BEFORE the rounding
                 # (dd9acdc1, 2026-09-10, written before the ladder law of 2026-09-20 and never removed when it
                 # came) reduced twice: 11 581 MB free became 11 002 and rounded to the 8 192 rung instead of
-                # 11 264 (the Mac, 2026-10-03 — granite, Janus, Flex cut against 7.5 GB windows).
+                # 11 264 (Apple silicon, 2026-10-03 — granite, Janus, Flex cut against 7.5 GB windows).
                 # On a unified device the run's own host side lives in the same pool. What this process holds
                 # NOW is already out of the reading (it is taken inside the process); what the engine's device
                 # work adds once it starts — its modules, context, the libraries the first ops load: the
                 # profile's MEASURED cpu.runtime_base_mb for this engine — is not, and is taken off first. Read,
-                # not a factor (the Mac, 23:00: the 11 264 rung on 11 581 free left ~300 MB for it).
+                # not a factor (Apple silicon, 23:00: the 11 264 rung on 11 581 free left ~300 MB for it).
                 _base = ((getattr(profile.cpu, "runtime_base_mb", None) or {}).get(engine_of(self._mode))
                          if profile.cpu and getattr(self, "_mode", None) else None) or 0
                 # The pool's FACTS size the plan (the owner, 2026-10-25 15:16): what the device recommends less the
@@ -5626,7 +5626,7 @@ class PrismSolver:
             # The rung a tiled or streamed component sizes its pieces from follows a rung LOWERED below the facts — the
             # unified descent or a busy re-plan: left at the device's nominal rung, mochi-1-preview's VAE kept its
             # [1,2,2] temporal chunks down to the 4 096 MB rung and the busy re-plan refused where 1-frame chunks ran
-            # (the Mac, 2026-10-27 01:21). The facts' plan keeps the device's own rung.
+            # (Apple silicon, 2026-10-27 01:21). The facts' plan keeps the device's own rung.
             _tile_rung = int(_tile_rung_mb(reading))
             if _busy is not None or getattr(self, "_unified_rung_cap_mb", None):
                 _tile_rung = min(_tile_rung, int(rung_down_mb(budget)))
@@ -6613,7 +6613,7 @@ class PrismSolver:
 
         fits_cost = (room_bytes if callable(room_bytes) else
                      (lambda c: c <= room_bytes) if room_bytes is not None else (lambda c: True))
-        # Decision C1 (the supervisor, 2026-10-27 07:30): on the compiled engine a chunk holds on the device what its
+        # Decision C1 (the maintainer, 2026-10-27 07:30): on the compiled engine a chunk holds on the device what its
         # DRIVER holds — its price times the family's measured driver/price ratio (the vendor file's
         # memory.compiled_stream_driver_over_price, the allocator's heaps and other allocations inside it) — checked
         # against the device's own limit less the engine's base, the private reserve not taken again.
@@ -7447,7 +7447,7 @@ class PrismSolver:
         # pages, and the runtime copies the experts each call routes to into a cache on the device.
         # zero3 frees nothing here (one pool) and is refused below; layer streaming cut such a
         # component into segments that each hold whole layers — 128 experts of 9 MB for the 8 a token
-        # reads (Qwen3-30B-A3B-Thinking-2507 on the Mac's M4 Pro, 2026-10-12: segments re-read from
+        # reads (Qwen3-30B-A3B-Thinking-2507 on Apple silicon's M4 Pro, 2026-10-12: segments re-read from
         # disk per token, or refused where one layer's 1 152 MB exceeds a segment). The cache beyond
         # the floor is granted with the plan (`_zero3_resident_budgets`), after the KV cache.
         if _device_is_unified(largest.device_string, profile):
@@ -7851,7 +7851,7 @@ class PrismSolver:
             profile=profile, component_dtypes=component_dtypes)
         # the vendor's declared cuts hold at every request, the split pass's included (`_solve_at_rung` applies them
         # to its own memory): without them CogVideoX-5b-I2V's VAE was priced whole, 69 705 MB, the moment a busy
-        # Mac took this path, and the plan's door refused 86 230 MB (the Mac, 2026-10-26 23:27)
+        # Mac took this path, and the plan's door refused 86 230 MB (Apple silicon, 2026-10-26 23:27)
         self._declared_streams(container, memory, profile)
         ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
         split_devices = self._prepare_devices(profile)
@@ -8141,7 +8141,7 @@ class PrismSolver:
         times the share its slices read beyond their rows (`slice_reads`), at the device's roofline; (2) a stretch whose
         inputs wait on the host cuts its slices from host tensors and assembles its outputs (`host_moved_bytes`), at the
         host's measured slab rate (`host_slab_gbps`) — refused by name without it. Measured on mochi-1-preview's VAE at an
-        8 GB rung on the M4 Pro (the Mac, 2026-10-28, results/s6_price_2026_10_28/MEASURE.md): the halo +2.7 s, the two
+        8 GB rung on the M4 Pro (Apple silicon, 2026-10-28, results/s6_price_2026_10_28/MEASURE.md): the halo +2.7 s, the two
         host-read stretches +3.3 / +3.6 s of cuts and assembly; MPS convolutions on slabs run as fast as whole."""
         from neurobrix.pytorch.prism import time_estimate as TE
         from neurobrix.pytorch.prism.chunked_region import slice_reads
@@ -8275,7 +8275,7 @@ class PrismSolver:
         _span = float(max(_in_rank) - min(_in_rank))
         # today's order inside the rank, spread over the rank's window so that the penalties below (a lazy load's
         # 20 points a component, zero3's PCIe share) order within it and never invert it: without measured facts
-        # lazy_sequential (300) stays above layer_streaming (50) for a model of several components (the Mac, 17:18)
+        # lazy_sequential (300) stays above layer_streaming (50) for a model of several components (Apple silicon, 17:18)
         def _offset(b: float) -> float:
             return ((b - min(_in_rank)) / _span) * (RANK_FLOOR_SPAN - 9.0) if _span > 0 else 0.0
         offset = _offset(base)
@@ -8284,7 +8284,7 @@ class PrismSolver:
         # Without measured facts the order inside a rank is today's base order and nothing else: a penalty below
         # separates strategies of ONE base and never takes one under the next base beneath it. The spread alone did
         # not hold it: Janus's 7 components cost lazy_sequential 140 points and it fell under layer_streaming (324
-        # against 400; the Mac, 2026-10-25 17:37, Ming, Qwen3-Omni, CogVideoX-5b, Flex.1, VACE the same) — the tie
+        # against 400; Apple silicon, 2026-10-25 17:37, Ming, Qwen3-Omni, CogVideoX-5b, Flex.1, VACE the same) — the tie
         # without facts falls on the plan that re-reads the LEAST (the owner, 17:40).
         _below = [b for b in _in_rank if b < base]
         base_floor = RANK_BASE[rank] + _offset(max(_below)) + 1.0 if _below else rank_floor
@@ -8480,7 +8480,7 @@ class PrismSolver:
         # already counted, and selecting zero3 there hands the executor a plan accepted under
         # one memory model and run under another — it dies in zero3's CUDA machinery before a
         # single op runs. The component path has refused this since 2026-09-09; this global
-        # path never did (the Mac, 9675411a).
+        # path never did (Apple silicon, 9675411a).
         if _device_is_unified(largest.device_string, profile):
             return None
         allocations = {}
@@ -8569,7 +8569,7 @@ class PrismSolver:
         Strategy 3.5 prices it, `_tiled_component_mb`); on a unified device the weights share the
         pool, so the whole figure is the component's. Returns False — the rung is not viable — when
         a component fits neither: that run fails at that component, so it is never planned (the
-        supervisor's decision, 2026-09-29 11:33); the refusal says the arithmetic and that the
+        maintainer's decision, 2026-09-29 11:33); the refusal says the arithmetic and that the
         compiled engine computes it on the host (`_fail_error`).
 
         Kept per rung, never in `_component_tiling`, which rejected attempts leave behind. Before
@@ -8662,8 +8662,8 @@ class PrismSolver:
         # schedule (`core/flow/residency`, the rule both engines' flows release by: a pre-loop component unloaded
         # after its run, the loop ones before the post-loop stage); a flow with no stated schedule, or serve mode,
         # holds every component at once. The rung used to demand every component's weights resident TOGETHER
-        # ("the weights alone do not fit the room") and so refused Sana 4K's tiled VAE on the Mac's 11 021 MB room
-        # for 11 411 MB of weights of which 303 run beside the VAE (the Mac, 2026-10-25 17:56 / 18:06).
+        # ("the weights alone do not fit the room") and so refused Sana 4K's tiled VAE on Apple silicon's 11 021 MB room
+        # for 11 411 MB of weights of which 303 run beside the VAE (Apple silicon, 2026-10-25 17:56 / 18:06).
         from neurobrix.core.flow.residency import resident_beside
         _topology = self._flow_topology(container)
         _serve = bool(getattr(self, "_serve_mode", False))
@@ -8745,7 +8745,7 @@ class PrismSolver:
         # upsample a proxy, every fused and standalone conv in bands, the chains streamed and the adds in place —
         # the profile `_compute_memory` keeps, under the plan's own view of the widths. A rung that claimed the
         # floor alone handed the footprint a 27.6 GB VAE on an 11 GB room and the solve descended for nothing
-        # (Sana 4K on the Mac, 2026-10-25 18:5x: accepted here, declined by its host side two rungs later).
+        # (Sana 4K on Apple silicon, 2026-10-25 18:5x: accepted here, declined by its host side two rungs later).
         priced = {}
         for n, _m in blocking:
             peak_b, at = self._tiled_peak_bytes(container, n, plans[n], profile, input_config)
@@ -8862,7 +8862,7 @@ class PrismSolver:
         from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
 
         # WHY this rung declined, in numbers, for the refusal to print. It returned None at eight
-        # places and said nothing: 62 of the Mac's 242 refusals (4a3658d7) listed every strategy
+        # places and said nothing: 62 of Apple silicon's 242 refusals (4a3658d7) listed every strategy
         # tried except this one, so a model with 65 271 MB of weights and 16 MB of activations
         # (Ming) was refused at every rung with no word on why streaming could not serve it.
         self._layer_streaming_declined = None
@@ -8879,7 +8879,7 @@ class PrismSolver:
         # segments. This rung used the raw `capacity_mb` for both, and a component landing
         # between the two was served by nothing:
         #
-        #   PixArt-XL-2-1024-MS at 2048x1024, Apple M4 Pro, the Mac 2026-09-24 (e904da83)
+        #   PixArt-XL-2-1024-MS at 2048x1024, Apple M4 Pro, Apple silicon 2026-09-24 (e904da83)
         #     text_encoder   9 630 MB
         #     rung           8 192 MB   free 10 638 rounded down onto the ladder
         #     capacity      10 638 MB
@@ -8917,7 +8917,7 @@ class PrismSolver:
         # And the figure is the rung's USABLE part (`_usable_mb`), the same one `_place_component`
         # holds a whole component to. Streaming against the rung itself while placing whole against
         # 0.92 x rung left a band where a component was too big to place whole and too small to
-        # stream (PixArt's text_encoder at a 9 700 MB rung went to cpu_streaming on the Mac's
+        # stream (PixArt's text_encoder at a 9 700 MB rung went to cpu_streaming on Apple silicon's
         # profile); and cutting segments against the rung would hold a streamed peak to a looser
         # standard than a whole component, and would fit such a component in ONE segment, which
         # this rung then declines. One figure for both decisions closes the band.
@@ -9018,7 +9018,7 @@ class PrismSolver:
             # strategies were refused because the language model's KV cache does not fit beside it whole.
             # The language model — the cache's owner — streams its layers inside the rung; the others stay
             # whole. Before, nothing was offered ("the streamed []") and the solve refused: orpheus on a 24 GB
-            # Mac with 10.4 GB usable (the Mac, 2026-10-03 22:00), MiniCPM-o on the idle Mac. Only the KV
+            # Mac with 10.4 GB usable (Apple silicon, 2026-10-03 22:00), MiniCPM-o on the idle Mac. Only the KV
             # owner: a component that fits whole is never the one streamed otherwise
             # (test_no_component_falls_between_placing_whole_and_streaming).
             streamed = {_lm_kv}
@@ -9031,7 +9031,7 @@ class PrismSolver:
         # component's activation peak beside the streamed one priced PixArt-XL-2-1024-MS's
         # VAE decode (5 120 MB at 1024x2048 once its fp32 widths are counted) beside its
         # TEXT ENCODER's segments, which run in another phase, and refused a plan that
-        # streams on the Mac (2026-09-28). A flow that declares no phases keeps every
+        # streams on Apple silicon (2026-09-28). A flow that declares no phases keeps every
         # component concurrent — the TinyLlama case above, lm_head beside the model, is
         # one — and reserves exactly what it did.
         #
@@ -9039,7 +9039,7 @@ class PrismSolver:
         # the streamed one can fill the rung by themselves — Ming-Lite-Omni-1.5's flow declares no
         # phases, and 24 115 MB of components that each fit whole (its vision tower among them) were
         # reserved beside its 62 GB language model against a 15 073 MB usable rung, so the plan
-        # refused on an 18 GB device that runs it one segment at a time (the Mac, 2026-10-04). The
+        # refused on an 18 GB device that runs it one segment at a time (Apple silicon, 2026-10-04). The
         # owner's rule is that the engine never refuses while streaming can run it: when the
         # segments do not fit, the whole component whose reserve weighs most beside them is
         # streamed as well — a streamed component holds nothing between its own runs — and the cut
@@ -9078,7 +9078,7 @@ class PrismSolver:
             # (`LayerStreamingStrategy._ensure_flow_reads`), the way a whole executor holds them, and
             # a piece that consumes one BORROWS it — one copy, reserved here once, and the pieces
             # are sized without them below. Stored bytes, as the partitioner sizes the pieces.
-            # Before, the base held none (the Mac's 30 "requires embed_tokens weight") and every
+            # Before, the base held none (Apple silicon's 30 "requires embed_tokens weight") and every
             # piece loaded all of them, in no budget.
             # Only for a component a flow reads by name (`flow_reads_by_name`: its graph takes
             # `inputs_embeds`, or it is the VLM's `head_component`) — a VAE, a DiT, an encoder fed token ids is read by no flow, and
@@ -9158,7 +9158,7 @@ class PrismSolver:
                 # sequence rewrites the graph in place before running it, so a boundary chosen on
                 # the raw graph can name an op the fusions have already folded away — measured:
                 # the swiglu fusion takes `aten.silu::843` and `aten.silu::890`, the two boundary
-                # ids the Mac saw for one model at two rungs. Re-partitioning at execution is
+                # ids Apple silicon saw for one model at two rungs. Re-partitioning at execution is
                 # design-rejected (the Plan dataclass), so the graph is normalized HERE instead
                 # and both sides then speak about the same ops.
                 from neurobrix.core.optim.passes.normalize import (graph_fingerprint,
@@ -9245,14 +9245,14 @@ class PrismSolver:
                     # the partitioner prices the same activations by the dataflow, without the
                     # arena, and found one piece that fits. "A whole-component rung serves it" was
                     # this rung's answer, and those rungs had already refused it: CogVideoX-5b-I2V's
-                    # transformer on the Mac's profile at the 16 384 rung, 15 212 MB whole against
+                    # transformer on Apple silicon's profile at the 16 384 rung, 15 212 MB whole against
                     # 15 073 usable. Cut it in two — each half's weights at most half of them plus
                     # the largest op's — priced as every streamed cut is, by the partitioner's own
                     # activation figure: the arena's factor is measured on WHOLE components only and
                     # a streamed piece keeps the profiled figure (`_live_activation_mb`). Holding
                     # the halves alone to the factor made the cut a function of which path reached
                     # it, and a bigger rung refused what a smaller one planned (Ming-Lite-Omni-1.5's
-                    # vision tower on the Mac's profile: 12 288 refused, 11 264 planned).
+                    # vision tower on Apple silicon's profile: 12 288 refused, 11 264 planned).
                     _halves = _cutter.partition(int(part.peak_live_bytes + (part.total_weight_bytes + 1) // 2),
                                                 max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap,
                                                 pool_fit_slack=_fit_slack)
@@ -9432,7 +9432,7 @@ class PrismSolver:
 
         At least the minimum the KV plan will demand of this plan (`_kv_min_bytes`): in serve mode
         two turns, twice the run estimate. Reserving only the run estimate cut segments that left too
-        little for the serve minimum — Qwen3-Coder-30B-A3B on the Mac's profile, serve, was then
+        little for the serve minimum — Qwen3-Coder-30B-A3B on Apple silicon's profile, serve, was then
         refused (or, judged against the summed capacity, planned at 20 361 MB on a 17 277 MB device).
 
         Reserved once. A WHOLE language model whose total sits in `resident_beside` carries the
@@ -9468,9 +9468,9 @@ class PrismSolver:
 
         e4b1370a reserved another phase's WEIGHTS ("an eager load, a serve session never
         unloads") — neither happens under this plan — and a bigger rung refused what a smaller one
-        planned: CogVideoX-5b-I2V on the Mac's profile at the 16 384 rung kept its 11 003 MB text
+        planned: CogVideoX-5b-I2V on Apple silicon's profile at the 16 384 rung kept its 11 003 MB text
         encoder whole and reserved it beside the transformer's segments (3 088 MB left), while at
-        8 192 the encoder was itself streamed and the plan held (the Mac, 2026-10-04)."""
+        8 192 the encoder was itself streamed and the plan held (Apple silicon, 2026-10-04)."""
         phases = self._flow_phases(container)
         # A component the request never loads is beside nothing (`_unloaded_by_request`).
         unloaded = self._unloaded_by_request(container)
@@ -9847,7 +9847,7 @@ class PrismSolver:
         ratio = float(policy.get("conv2d_to_sdpa_ratio_min", 10))
 
         # Op-type markers (NeuroBrix canonical aten::op format,
-        # src/neurobrix/CLAUDE.md §6).
+        # src/neurobrix/project guidelines §6).
         _CONV_OPS = {"aten::conv2d", "aten::convolution",
                      "aten::_convolution"}
         _SDPA_OPS = {"aten::scaled_dot_product_attention",
@@ -10226,7 +10226,7 @@ class PrismSolver:
         # does not hold (test_prism_never_offloads_to_host_on_unified_memory), so the last rung is
         # layer streaming — one segment at a time on the device — and the bound is ITS decline, not
         # "the largest component whole in host RAM", which no rung there asks for. The headline said
-        # the latter on the Mac's five refusals of 2026-10-04 while the line above it named the
+        # the latter on Apple silicon's five refusals of 2026-10-04 while the line above it named the
         # streaming decline that actually bound each one.
         # Under the TRITON engine a host-placed component computes on the card as well (the host rung's
         # own decline above says so), so on a discrete card too the last rung that can help is layer
@@ -10496,7 +10496,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
         # WHY, not just "none". `_op_tiling_declined` was assigned in three
         # places and read in NONE, so the rung's reason existed only for
         # whoever thought to wrap the method from outside and look — which is
-        # exactly what the Mac had to do. A reason nobody can read is the same
+        # exactly what Apple silicon had to do. A reason nobody can read is the same
         # silence as no reason at all, and this file catalogues that family.
         _why = getattr(plan, "op_tiling_declined", None)
         if _why:

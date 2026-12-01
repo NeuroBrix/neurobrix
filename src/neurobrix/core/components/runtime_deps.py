@@ -2,7 +2,7 @@
 
 Resolves optional, external runtime components (such as ``imageio``,
 ``imageio_ffmpeg``, or system ``ffmpeg``) at point of use without pulling
-Torch or optional external dependencies into the shared engine orchestrator.
+Torch or optional external dependencies into the shared engine coordinator.
 """
 from __future__ import annotations
 
