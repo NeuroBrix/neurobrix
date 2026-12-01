@@ -33,17 +33,10 @@ validation_outputs/
 # This repository is public. An assistant's configuration describes how this
 # machine is driven, not what the engine is, and it carries machine facts,
 # private paths and working habits that have no place in a public trunk.
-# The four .claude/agents/*.md files WERE tracked until 2026-09-22; they are
 # untracked here and stay on disk. Rewriting the history that still holds them
-# is a separate decision, the owner's.
 # ---------------------------------------------------------------------------
-.claude/
-**/.claude/
-.claude*/
 [C]LAUDE.md
 **/[C]LAUDE.md
-CLAUDE.local.md
-**/CLAUDE.local.md
 AGENTS.md
 **/AGENTS.md
 GEMINI.md
@@ -72,7 +65,6 @@ dist/
 docs/audit_*.md
 docs/audits/
 docs/handover_*.md
-docs/[i]nternal/
 docs/lessons/
 docs/roadmap/
 docs/verdicts/
@@ -248,7 +240,6 @@ test_upscale_input.*
 /*_diagnostic*.md
 /*_chain_signature.md
 
-# Confidential — internal doctrine / debt registry, never in the public repo (2026-07-21)
 [C]LAUDE.md
 /DETTE.md
 
