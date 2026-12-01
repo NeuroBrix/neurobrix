@@ -26,9 +26,9 @@ def _tool():
     return m
 
 
-def test_53_models_one_entry_per_slug_with_the_schema():
+def test_54_models_one_entry_per_slug_with_the_schema():
     slugs = [m["slug"] for m in DOC["models"]]
-    assert DOC["schema"] == 1 and len(slugs) == 53 and len(set(slugs)) == 53
+    assert DOC["schema"] == 1 and len(slugs) == 54 and len(set(slugs)) == 54
     for m in DOC["models"]:
         assert set(m) == {"slug", "family", "category", "container", "neurotax", "licence", "validation"}, m["slug"]
         assert re.fullmatch(r"[0-9a-f]{64}", m["container"]["sha256"]) and m["container"]["bytes"] > 0, m["slug"]
