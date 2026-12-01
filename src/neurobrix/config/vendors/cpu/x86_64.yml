@@ -1,6 +1,6 @@
 # The host CPU as an execution device (Prism's cpu_execution rung, the compiled branch on torch's CPU backend) — x86_64.
 #
-# What the CPU path reads from a vendor file, and nothing more: the key census of 2026-11-01 (the Mac's, cpu/arm64.yml —
+# What the CPU path reads from a vendor file, and nothing more: the key census of 2026-11-01 (Apple silicon's, cpu/arm64.yml —
 # a card-less plan and run of TinyLlama-1.1B, whisper-large-v3-turbo and Real-ESRGAN, every get_vendor_config('cpu', ...)
 # read recorded with its reader): Prism's planning reads no cpu/ key; the compiled paged KV cache reads the two below
 # (core/module/cache/factory.paged_params -> core/state/price.paged_cache_params), for a model with a decoder cache.

@@ -3,7 +3,7 @@ multipliers, symbols, brand words and acronyms written out, as a speech front-en
 (espeak's text normalizer, Kokoro's own misaki front-end: a year read as a year, "3.14" as "three point one four").
 Stdlib only: the g2p stays Zero Outsider.
 
-Before (the Dell, 2026-11-12): the g2p tokenizer took a digit for punctuation, and Kokoro's phoneme vocabulary has no
+Before (the reference GPU host, 2026-11-12): the g2p tokenizer took a digit for punctuation, and Kokoro's phoneme vocabulary has no
 digit, so "2017" was dropped from the speech with nothing said; "NeuroBrix" and "PyTorch" went to the letter-to-sound
 fallback ("Nair Aubrix", "P-Torch"). A character still unspeakable after this pass is refused by name
 (`unspeakable`), never dropped.

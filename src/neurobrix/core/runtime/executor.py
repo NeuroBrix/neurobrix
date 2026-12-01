@@ -1,7 +1,7 @@
 """
 NeuroBrix Runtime Executor
 
-ORCHESTRATOR ONLY: This file orchestrates execution flow.
+coordinator ONLY: This file coordinates execution flow.
 Flow logic is delegated to flow handlers in core/runtime/flow/.
 
 ZERO SEMANTIC: Executes flow defined in topology.json mechanically.
@@ -54,7 +54,7 @@ def _release_device_memory(mode: str, device) -> None:
 
 class RuntimeExecutor:
     """
-    NeuroBrix Runtime Executor - Orchestrator Only
+    NeuroBrix Runtime Executor - Coordinator Only
 
     RESPONSIBILITY: Setup and dispatch to flow handlers.
     DOES NOT: Contain flow logic, CFG logic, synthesis logic.
@@ -74,7 +74,7 @@ class RuntimeExecutor:
                   - "sequential": PyTorch eager op-by-op
                   - "triton": Triton-pure compiled (TritonSequence)
                   - "triton_sequential": Triton-pure op-by-op (debug)
-                  See CLAUDE.md "Execution Modes" section. The legacy value
+                  See project guidelines "Execution Modes" section. The legacy value
                   "native" is deprecated — use "sequential".
         """
         self.pkg = runtime_package
@@ -935,7 +935,7 @@ class RuntimeExecutor:
                                               _flag, default=None)
                     if _val is not None:
                         config = dict(config, **{_flag: _val})
-                # Two totally separate scheduler implementations; the orchestrator
+                # Two totally separate scheduler implementations; the coordinator
                 # (this shared entry point) picks by mode. Triton gets the
                 # zero-torch NBXTensor scheduler; PyTorch gets the torch one.
                 if self.mode in ("triton", "triton_sequential"):
@@ -1713,7 +1713,7 @@ class RuntimeExecutor:
             # honored on the multi-device path).
             if hasattr(executor, '_devices_computed'):
                 executor._devices_computed = False
-            # ONE collect per released component (the Dell 2026-11-04 08:14; never per segment, 4d1187f9): cycles still
+            # ONE collect per released component (the reference GPU host 2026-11-04 08:14; never per segment, 4d1187f9): cycles still
             # holding device memory leave before the next component (mochi's VAE met 1-2 GB of them on Metal)
             _release_device_memory(self.mode, getattr(executor, "device", None))
 

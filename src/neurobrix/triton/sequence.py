@@ -3316,7 +3316,7 @@ class TritonSequence(SequenceSteps):
         R33: the copy crosses the diagnostic boundary through NBXTensor →
         numpy, never through torch (the triton-sequential loop used to
         `import torch` and call `.cpu()`, a method an NBXTensor does not
-        have: the run died on the first matching op — the Mac's report,
+        have: the run died on the first matching op — Apple silicon's report,
         2026-09-26). A bf16 output is widened to float32 (exact: bf16 is the
         top half of an fp32) because numpy's 2-byte void carrier cannot be
         read as numbers.

@@ -1,5 +1,5 @@
 # The facts of a vendor FAMILY, read where the device's own vendor file (its architecture or chip) declares none; an
-# architecture's value always comes first. Each value with its source (the supervisor's decision 2026-11-07 12:00: a
+# architecture's value always comes first. Each value with its source (the maintainer's decision 2026-11-07 12:00: a
 # first `neurobrix run` never measures these — a probe on whatever the user imported gave unstable values and swept kernels).
 triton_arena_activation_factor:    # what the Triton arena holds over the walked activations while a component runs whole
   apple:

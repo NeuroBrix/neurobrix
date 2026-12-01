@@ -24,7 +24,7 @@ from pathlib import Path
 log = logging.getLogger("neurobrix.cli.update_check")
 
 SWITCH = "NEUROBRIX_NO_UPDATE_CHECK"
-CHECK_EVERY_S = 24 * 3600            # the owner's order (17/11): at most one network check a day
+CHECK_EVERY_S = 24 * 3600            # the project policy (17/11): at most one network check a day
 TIMEOUT_S = 3.0                      # the child's whole life: both answers, or it ends by itself
 TEMP_GLOB = "update_check.json.*.tmp"  # write_cache's own temp names, the only files the sweep removes
 ENGINE = "neurobrix"
@@ -236,7 +236,7 @@ def notice_lines(record=None) -> list:
     lines = []
     have_engine, have_lib, pin = installed_version(ENGINE), installed_version(LIBRARY), nbxtensor_requirement()
     # between releases the engine pins its library by COMMIT (`nbxtensor @ git+<repository>@<sha40>`): a version says
-    # nothing of it, the commit pip recorded does (supervisor 23/11 01:01)
+    # nothing of it, the commit pip recorded does (maintainer 23/11 01:01)
     want = pin.url.rsplit("@", 1)[-1] if pin is not None and pin.url else None
     have_commit = library_commit() if want and have_lib else None
     if want and have_commit is not None and have_commit != want:

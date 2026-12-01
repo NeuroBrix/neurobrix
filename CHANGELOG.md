@@ -669,7 +669,7 @@ tables on the card it names.
   with every core of the profile (a Tiger Lake laptop with Iris Xe graphics runs this way); nbxtensor's Level Zero
   runtime counts only the GPUs it drives. On Windows the machine's memory is read through PowerShell when `wmic` is
   absent (Windows 11 24H2). On an Intel Mac the integrated GPU is named from system_profiler and the engine runs on the
-  CPU (the Mac's discrete GPU is refused by name the same way). A hybrid CPU's performance and efficiency cores are told
+  CPU (Apple silicon's discrete GPU is refused by name the same way). A hybrid CPU's performance and efficiency cores are told
   apart on macOS (on Linux and Windows from 0.6.5), and on a laptop with an NVIDIA card the integrated GPU beside it is
   named from 0.6.5.
 - **Every AMD GPU is planned with its real memory**, read from rocminfo's memory pools (stated in KB), from a 24 GB

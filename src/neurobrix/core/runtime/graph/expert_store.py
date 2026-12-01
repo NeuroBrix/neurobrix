@@ -39,7 +39,7 @@ class TorchExpertStore:
         # A unified device (no CUDA streams): a missed expert is copied through ONE host staging
         # buffer per projection, allocated once, never through a device buffer over the file's own
         # pages, and `release(view)` gives the kernel back the expert's pages after each copy
-        # (`GraphExecutor._release_expert_pages`). The Mac, 2026-10-14, Qwen3-30B-A3B-Thinking native:
+        # (`GraphExecutor._release_expert_pages`). Apple silicon, 2026-10-14, Qwen3-30B-A3B-Thinking native:
         # the process's footprint flat, free memory gone and swap +7 GB during the first forward's
         # misses over 55 GB of mapped experts — memory outside the process, held by the copies.
         self._release = release

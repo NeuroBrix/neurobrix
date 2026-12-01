@@ -4,7 +4,7 @@ NeuroBrix Runtime System.
 Unified execution layer for neural network inference.
 
 Architecture:
-- RuntimeExecutor: High-level orchestration from execution.json
+- RuntimeExecutor: High-level coordination from execution.json
 - GraphExecutor: Low-level graph execution
 - ExecutorFactory: Creates appropriate executor based on Prism allocation
 - WeightLoader: Loads weights from NBX container
@@ -50,7 +50,7 @@ __all__ = [
     # Loader
     "NBXRuntimeLoader",
     "RuntimePackage",
-    # Orchestration
+    # Coordination
     "RuntimeExecutor",
     "VariableResolver",
     # Execution

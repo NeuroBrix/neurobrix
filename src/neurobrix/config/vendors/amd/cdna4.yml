@@ -1,5 +1,5 @@
 # AMD cdna4 — NeuroBrix's half of the device (Prism's budgets and the engine's precision facts); the library's half is
-# nbxtensor/backend/devices/amd/cdna4.yml. Written 2026-11-06 (the owner's order: AMD code in 0.0.2).
+# nbxtensor/backend/devices/amd/cdna4.yml. Written 2026-11-06 (the project policy: AMD code in 0.0.2).
 # validation_status: hand_curated_from_docs — no such card here; the memory rows are CDNA3's, not measured on it.
 # Precision: AMD's ISA and data-type references (CDNA4 ISA: MFMA fp16/bf16/fp8/fp6/fp4, fp64).
 

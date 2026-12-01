@@ -13,7 +13,7 @@ Zero torch: the heavy compute (LM forward, diffusion head, acoustic/semantic
 tokenizers, connectors) runs through the component graphs as NBXTensor; the
 diffusion sampler is the zero-torch `TritonDPMSolverPPScheduler` + the
 `TritonCFGEngine` guidance formula; init noise comes from a seeded numpy RNG
-uploaded as an NBXTensor. numpy is used only for CPU orchestration glue
+uploaded as an NBXTensor. numpy is used only for CPU coordination glue
 (prompt assembly, embedding-table lookups, scalar latent scaling) exactly as the
 sibling triton/flow/tts_llm.py does — numpy is not torch and never touches the
 GPU compute path.

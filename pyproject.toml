@@ -49,7 +49,7 @@ dependencies = [
     # library is a runtime dependency (those moved to the `adapter` extra below).
     # The tensor library the Triton engine is built on: its own project in its own repository
     # (github.com/NeuroBrix/nbxtensor), never from a path or a copy in this repository. Pinned exactly, by the library
-    # COMMIT between releases (supervisor 23/11 01:01: engine main never imports what its pinned library lacks; a version
+    # COMMIT between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and by the published version in the tag's commit at a release
     # (tools/library_pin.py reads both forms).
     "nbxtensor==0.1.12",
@@ -60,7 +60,7 @@ dependencies = [
     "nbxgrammar==0.1.1; (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')",
     # Core compute: triton only where PyPI publishes a triton wheel, manylinux x86_64 and aarch64 (recorded and checked
     # by tests/unit/packaging). Elsewhere pip installs none and --triton is refused by name: Windows runs the PyTorch
-    # engine, Apple Metal a triton with its Metal backend (the Mac's install), which this line must not try to resolve.
+    # engine, Apple Metal a triton with its Metal backend (the macOS install), which this line must not try to resolve.
     "triton; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "numpy>=1.24.0",
     # .nbx container + config + schema

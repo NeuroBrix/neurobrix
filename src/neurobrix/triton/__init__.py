@@ -9,7 +9,7 @@ component through TritonSequence; weights load through triton/weight_loader.py.
 Flow handlers (ported from core/flow/):
     TritonAutoregressiveHandler — autoregressive LLM generation
     TritonForwardPassHandler — sequential component execution
-    TritonAudioEngine — audio STT/TTS orchestration
+    TritonAudioEngine — audio STT/TTS coordination
     TritonEncoderDecoderEngine — encoder-decoder (Whisper)
     TritonRNNTEngine — RNNT transducer (Parakeet)
     TritonTTSLLMEngine — TTS via LLM (Chatterbox)

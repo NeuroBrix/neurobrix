@@ -1,4 +1,4 @@
-"""What a launch keeps of what it measured on this machine, and reuses at the next one (the supervisor, row 167: a
+"""What a launch keeps of what it measured on this machine, and reuses at the next one (the maintainer, row 167: a
 measured fact is kept once measured and never paid twice; a measure that cannot conclude keeps its best figure with its
 spread, and is replaced by one that concludes).
 
@@ -164,7 +164,7 @@ _RELOAD_FACTS = ("weight_reload_gbps", "weight_reload_spread", "weight_reload_so
 
 def drop_stale(data: dict) -> list:
     """Drops from a generated profile's content `data` the kept facts measured under another driver or library than
-    this process's (`card_key`), so the launch measures them again (qa on 1215, the orchestrator's decision: the chunk
+    this process's (`card_key`), so the launch measures them again (qa on 1215, the coordinator's decision: the chunk
     and the reload rates were kept by card model alone and copied into every sibling profile): each device's chunk
     (`vmm_chunk_bytes` with its spread, keyed by `vmm_chunk_under`), the host's reload rates (keyed by
     `weight_reload_under`), and a reader width kept with no key. A fact with no key is stale. Returns what was dropped,

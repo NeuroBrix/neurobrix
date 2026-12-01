@@ -226,7 +226,7 @@ class AutoregressiveGenerator:
         )
 
         # NBX_DECODE_TOPK=<jsonl>: per-step top-4 raw logits + top-2 margin
-        # (src/neurobrix/CLAUDE.md §8) — the measuring tool for a greedy
+        # (src/neurobrix/project guidelines §8) — the measuring tool for a greedy
         # cross-engine token divergence: near-tie vs large-margin flip.
         # Mirrored in triton/generator.py; records pair by (engine, step).
         _topk_path = os.environ.get("NBX_DECODE_TOPK")
@@ -273,7 +273,7 @@ class AutoregressiveGenerator:
 
         prog_path = os.environ.get("NBX_DECODE_PROGRESS")
         if prog_path:
-            # Documented diagnostic (src/neurobrix/CLAUDE.md §8): buffer-immune
+            # Documented diagnostic (src/neurobrix/project guidelines §8): buffer-immune
             # per-token decode trajectory with wall-clock, for pace measurement
             # on long/offloaded decodes. Default-off, zero hot-path cost.
             with open(prog_path, "a") as pf:

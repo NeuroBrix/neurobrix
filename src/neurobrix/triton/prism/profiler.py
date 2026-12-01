@@ -580,7 +580,7 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
     once, a stride view of its own buffer (triton/sequence.py `_eliminate_weight_transpose_ops`);
     triton_sequential runs it as the same view (`NBXTensor.t`). Counted as an allocation, a linear's
     weight was priced twice while its contraction ran: orpheus-3b's `lm_head` (156 940 x 3 072,
-    920 MB in bf16) planned 927 MB of "activations" for 7 MB of logits, and the Mac's 24 GB machine
+    920 MB in bf16) planned 927 MB of "activations" for 7 MB of logits, and Apple silicon's 24 GB machine
     streamed a model whose 7 241 MB of weights it holds whole (196 s for 16 tokens, 2026-10-04). The
     arena's own record agrees: Qwen3-Coder-30B's lm_head held 593.5 MB — its weight, once — at the
     failure measured 2026-09-22.
@@ -629,7 +629,7 @@ def dag_last_uses(dag: Dict[str, Any]) -> Dict[str, str]:
     partitioner kept a second copy without the dead-output rule, and a Wan
     transformer's never-read outputs (layer-norm statistics, attention
     log-sum-exps, RoPE `copy_` results) stayed alive to the last op: 108 800 MB
-    of "activations alone" at 480x832x81 where this rule prices 7 737 (the Mac,
+    of "activations alone" at 480x832x81 where this rule prices 7 737 (Apple silicon,
     2026-10-04).
 
     The rule itself is `core/runtime/liveness.py`, the one the Triton sequence and
@@ -753,7 +753,7 @@ class ActivationProfiler:
         # fell back to its BUILD dim, and the profiler answered for the built
         # request instead of the one being planned.
         #
-        # Measured on `real-esrgan-x8` at 1024x1024 (the Mac found it, 2026-09-18):
+        # Measured on `real-esrgan-x8` at 1024x1024 (Apple silicon found it, 2026-09-18):
         # ActivationProfiler reported 128 MB where the solver's own estimator
         # reported A=16384 MB — 128x apart, because 128 MB is the answer at the
         # build extent s1=112 and 16384 MB is the answer at 1024. The largest

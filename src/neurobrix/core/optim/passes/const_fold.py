@@ -11,7 +11,7 @@ op machinery at first bind-with-weights and stores the frontier values
 as constants — byte-identical to the per-forward computation by
 construction, because the same op callables run in the same order on
 the same inputs (see the Phase 2 design section of
-docs/internal/optimization_engine_scoping.md).
+internal documentation).
 
 Deliberate exclusions (evidence-driven, recorded in the design doc):
   - transpose/permute/detach class: owned by the existing per-engine

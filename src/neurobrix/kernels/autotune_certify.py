@@ -77,7 +77,7 @@ def witnessed_bench(contenders, time_one, witness_ms, spec: Dict[str, Any], labe
     The witness brackets each CHUNK of `spec["chunk"]` contenders, not the whole sweep: a sweep long
     enough for the OS to move the GPU regime across it was refused every time, though every candidate
     pair inside a short span was comparable (the M4 Pro's baddbmm (23,4096,1024) key: 16.5 / 27.1 /
-    17.4 / 25.3 % across its whole sweep, up and down, on a quiet host; the Mac, 2026-10-08). A chunk
+    17.4 / 25.3 % across its whole sweep, up and down, on a quiet host; Apple silicon, 2026-10-08). A chunk
     whose bracket drifts past `drift_tolerance` is timed again, up to `chunk_attempts` times, then the
     key is refused (WitnessDrift). Across chunks each time is ranked by its ratio to its own chunk's
     witness; the ranking's two best are then timed again together inside ONE bracket, and that bracket
@@ -139,7 +139,7 @@ def witnessed_bench(contenders, time_one, witness_ms, spec: Dict[str, Any], labe
 def keys_file(path: str) -> Dict[str, List[tuple]]:
     """{kernel qualname: [key, ...]} from a file of "<qualname>::<key repr>" lines or the local sweep store (its keys)
     — the keys a coverage check found missing, a launch record formed: certified exactly, no census table read (the
-    supervisor, 2026-10-26 12:35: the coverage check's list suffices). An empty file, a malformed line or a
+    maintainer, 2026-10-26 12:35: the coverage check's list suffices). An empty file, a malformed line or a
     kernel the certifier has no tuner for is refused by name: a list that certified nothing must not read green."""
     import ast
     out: Dict[str, List[tuple]] = {}
@@ -265,7 +265,7 @@ _PADDED_ROW = ("softmax_forward_kernel", "softmax_forward_looped_kernel", "mean_
 def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes, short: str) -> tuple:
     """On a unified-memory device, the key a padded-row kernel is DRAWN at: the class's top where its phase price fits
     the card, else the shortest row that forms the key — `Room.row_shape`'s rule, which a unified device skipped: its
-    bound is the phase price, so it was called with no card and drew every softmax at its top; the Mac's census on
+    bound is the phase price, so it was called with no card and drew every softmax at its top; Apple silicon's census on
     00e31765 refused HAT-L's 1 572 864 - 2 621 440 rows of 1 024 at 21-27 GB of a 19 GB card while the shortest row of
     the class (513) holds them (2026-10-24 07:18). The key filed is the census's; only the drawn row length moves."""
     if card_bytes is None or short not in _PADDED_ROW + ("ew_launch_kernel",):
@@ -290,7 +290,7 @@ def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes, short: str) ->
 
 def _refuse_unified(qual: str, tuner, key: tuple, card_bytes) -> None:
     """On a device whose memory IS the host's, the host copies live in the same pool as the
-    device buffers (a conv sized at 3 GB of device bytes took the Mac's certifier past 14 GB,
+    device buffers (a conv sized at 3 GB of device bytes took Apple silicon's certifier past 14 GB,
     2026-09-27), so the bound is the key's phase price — host draws, device copies, oracle —
     against the card. Checked before any draw.
 
@@ -364,7 +364,7 @@ def _draw_bytes(dt: str) -> int:
 
 def price_key(qual: str, tuner, key: tuple) -> Optional[Dict[str, int]]:
     """The bytes a certification of `key` holds, phase by phase, from what the code allocates —
-    never a constant per element. Measured on the Mac 2026-09-28 (`NBX_CERTIFY_PHASES=1`,
+    never a constant per element. Measured on Apple silicon 2026-09-28 (`NBX_CERTIFY_PHASES=1`,
     results/certifier_price): a depthwise key's peak is the windowed fp64 conv oracle (three
     output windows, each an fp64 input slab, its padded copy and a kept fp64 block), a matmul
     key's is its draws and the row-windowed launch oracle, and none of it is 10 bytes per element.
@@ -509,7 +509,7 @@ def synthesize(qual: str, tuner, key: tuple, rng, card_bytes: Optional[int] = No
     synthesize`: the wrapper run on operands of the key's shape and dtypes, and its LAZY fp64 oracle) behind the
     campaign's doors, all before any draw:
 
-    - `budget_bytes`: THE PRICE BEFORE ANY DRAW (supervisor, 2026-09-28 05:41): what this key's certification will hold
+    - `budget_bytes`: THE PRICE BEFORE ANY DRAW (maintainer, 2026-09-28 05:41): what this key's certification will hold
       at its peak phase, over the process's measured floor, against the budget the run is gated on — the same figure
       its guard kills at; refused by name, with the phases (`_refuse_unpriced`). The key DRAWN is priced, not the key
       filed: on a unified device the open element class (its label, 68 719 476 736 elements) asked 2.2 TB of an 18 GB
@@ -592,7 +592,7 @@ def _read_certifying_device() -> Optional[Dict[str, Any]]:
             "name": str(getattr(dev, "name", "?")), "memory_mb": int(getattr(dev, "memory_mb", 0) or 0),
             # `DeviceSpec.has_unified_memory` is a PROPERTY. It was called as a method, which
             # raised "'bool' object is not callable" on every profile that lists its devices
-            # (the Mac's first certify on 2026-09-27); the test's stub had made it a method.
+            # (Apple silicon's first certify on 2026-09-27); the test's stub had made it a method.
             "unified": bool(dev.has_unified_memory) if hasattr(dev, "has_unified_memory") else False}
 
 
@@ -725,11 +725,11 @@ def _protocol_file() -> Optional[Path]:
     locked). It is DISCOVERED, never shipped with a built-in value.
 
     SCOPED BY BACKEND so it cannot LEAK across machines: the file is
-    `rig_protocol.<backend>.json`, and a Mac (metal) never reads the Dell's
+    `rig_protocol.<backend>.json`, and a Mac (metal) never reads the reference GPU host's
     `rig_protocol.cuda.json`. The un-suffixed `rig_protocol.json` was a leak by
     construction — the checkout carried one machine's V100 protocol and every
     other machine inherited it (2026-09-16: a Mac refused certification because
-    it could not read the NVIDIA clocks the Dell's committed protocol named).
+    it could not read the NVIDIA clocks the reference GPU host's committed protocol named).
 
     Order: an explicit env pointer, then the backend file in a source checkout,
     then the machine's dotfile. A legacy un-suffixed file is honoured ONLY if it
@@ -1409,7 +1409,7 @@ def _file_entries(cache: Dict[str, Dict[str, Dict]], dtype: str, path: Path) -> 
     `cache.setdefault(dtype, _read_file(path))`, whose default is evaluated on every call: every
     key of the census re-read and re-parsed its whole kernel file (up to 21 MB, 0.25 s) and threw
     it away — the 16 and 32 GB GEMM certifiers sat 8-10 minutes in it before their first key, the
-    card idle (py-spy, 2026-09-29), which the supervisor saw as the cards waiting between passes. The view is refreshed by `_write_file` after
+    card idle (py-spy, 2026-09-29), which the maintainer saw as the cards waiting between passes. The view is refreshed by `_write_file` after
     each certification, so reading it once loses nothing."""
     entries = cache.get(dtype)
     if entries is None:
