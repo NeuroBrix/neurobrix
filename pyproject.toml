@@ -9,7 +9,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "neurobrix"
-version = "0.7.3"
+version = "0.7.4"
 description = "Inference engine that runs language, speech, image and video models from one container format"
 dynamic = ["readme"]
 license = "Apache-2.0"
