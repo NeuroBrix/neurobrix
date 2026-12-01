@@ -9,7 +9,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "neurobrix"
-version = "0.7.4"
+version = "0.7.5"
 description = "Inference engine that runs language, speech, image and video models from one container format"
 dynamic = ["readme"]
 license = "Apache-2.0"
@@ -52,7 +52,7 @@ dependencies = [
     # COMMIT between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and by the published version in the tag's commit at a release
     # (tools/library_pin.py reads both forms).
-    "nbxtensor==0.1.12",
+    "nbxtensor==0.1.13",
     # The grammar engine of constrained decoding (its own package, github.com/NeuroBrix/nbxgrammar): pinned exactly, and
     # only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
     # constrained request answers 501 constrained_decoding_not_installed, by name.
