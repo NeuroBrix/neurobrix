@@ -38,3 +38,15 @@ def test_doctor_refuses_old_triton_below_3_5_0_by_name(monkeypatch):
     ready, msg = doctor._triton_engine()
     assert not ready
     assert "3.5.0" in msg
+
+
+def test_doctor_refuses_unparsable_triton_version_by_name(monkeypatch):
+    from neurobrix.cli.commands import doctor
+
+    fake_triton = types.ModuleType("triton")
+    fake_triton.__version__ = "not-a-version"
+    monkeypatch.setitem(sys.modules, "triton", fake_triton)
+
+    ready, msg = doctor._triton_engine()
+    assert not ready
+    assert "no version" in msg.lower()
