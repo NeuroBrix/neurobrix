@@ -462,25 +462,28 @@ class InferenceEngine:
         from neurobrix.core.state.kv_tier import served_reach
         return served_reach(getattr(self._plan, "kv_cache_plan", None), self._executor.kv_tier, self._window())
 
-    def check_context(self, messages: list, tools: Optional[list] = None, **kwargs) -> int:
+    def check_context(self, messages: list, tools: Optional[list] = None, chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs) -> int:
         """The positions a completion over `messages` needs (rendered prompt + its decode bound), refused BEFORE it runs
         when past the session's reach (ContextLengthExceeded: the OpenAI door's 400 context_length_exceeded)."""
         decode = self._decode_inputs(kwargs)
         from neurobrix.core.runtime.prompt_length import declared_context_keeps, refuse_past_reach
         if sum(m.get("role") != "system" for m in messages) > 1:     # the request carries its history: before it runs
             declared_context_keeps(self._pkg.defaults, "a request with its history")
-        rendered, (reach, source) = len(self._rendered(messages, tools)), self.session_reach()
+        rendered, (reach, source) = len(self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs)), self.session_reach()
         return refuse_past_reach("these messages need", rendered, self._decode_bound(decode, rendered, reach, source),
                                  "a session", reach, source)
 
-    def _rendered(self, messages: list, tools: Optional[list]) -> list:
+    def _rendered(self, messages: list, tools: Optional[list], chat_template_kwargs: Optional[Dict[str, Any]] = None) -> list:
         """`messages` as a completion prefills them: the embedded chat template's ids, its tools contract when given."""
         tokenizer = self._executor.modules.get("tokenizer")
         if tokenizer is None:
             raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
         from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output
+        tpl_kwargs: Dict[str, Any] = dict(chat_template_kwargs or {})
+        if tools:
+            tpl_kwargs["tools"] = tools
         return [int(t) for t in _flatten_tokenizer_output(tokenizer.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True, **({"tools": tools} if tools else {})))]
+            messages, tokenize=True, add_generation_prompt=True, **tpl_kwargs))]
 
     def _max_tokens(self, decode: Dict[str, Any]) -> Optional[int]:
         """The decode bound the request declares, else the container's, else None: the session's reach left after
@@ -598,7 +601,7 @@ class InferenceEngine:
         """
         return self.complete_turn(messages, tools=tools, **kwargs)["text"]
 
-    def complete_turn(self, messages: list, tools: Optional[list] = None, grammar=None, **kwargs) -> Dict[str, Any]:
+    def complete_turn(self, messages: list, tools: Optional[list] = None, grammar=None, chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs) -> Dict[str, Any]:
         """`complete`, with what a caller that reads the turn itself needs: `text` (decoded with the special
         tokens skipped except the template's dialect markers), `token_ids` (the generated ids) and
         `prompt_tokens` (the rendered prompt's length)."""
@@ -618,7 +621,7 @@ class InferenceEngine:
             from neurobrix.core.runtime.prompt_length import declared_context_keeps
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         decode = self._decode_inputs(kwargs)
-        token_ids, tokenizer = self._rendered(messages, tools), self._executor.modules["tokenizer"]
+        token_ids, tokenizer = self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs), self._executor.modules["tokenizer"]
         from neurobrix.core.runtime.prompt_length import refuse_past_reach
         if self._agent_kv is None:
             from nbxtensor.memory.kv_session import KVSession
