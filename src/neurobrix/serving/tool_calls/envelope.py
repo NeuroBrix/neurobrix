@@ -1,5 +1,5 @@
 """The tool-call envelope of a request, as a grammar description our grammar engine enforces (constrained decoding,
-reste_apres_064 point 9a; the Dell's review 2026-11-09 22:21).
+reste_apres_064 point 9a; the reference GPU host's review 2026-11-09 22:21).
 
 The dialect is the template's (agent/parsers: the parser select_parser picked), never a model's name. Each dialect's
 format is the one its parser reads back: json (`<tool_call>\\n{"name": ..., "arguments": {...}}\\n</tool_call>`), xml
@@ -68,7 +68,7 @@ def _xml_call(tool: Dict[str, Any], inner) -> Dict[str, Any]:
     parts, close = [{"lit": "\n"}], "\n" + inner[3]      # the close in an enum's literal: "a", "ab" stay distinct
     for name, sch in [(k, props[k]) for k in props if k in required]:
         parts.append({"lit": f"{inner[2]}{name}>\n"})
-        if {"enum", "const"} & set(sch):        # the bare alternatives, never their JSON literals (the Dell's D3)
+        if {"enum", "const"} & set(sch):        # the bare alternatives, never their JSON literals (the reference GPU host's D3)
             values = [sch["const"]] if "const" in sch else list(sch["enum"])
             parts.append({"choice": [{"lit": _raw(v) + close, "then": {"lit": "\n"}} for v in values]})
         elif sch.get("type") == "string":

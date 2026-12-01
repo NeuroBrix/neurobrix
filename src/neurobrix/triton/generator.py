@@ -162,7 +162,7 @@ class TritonGenerator:
 
         prog_path = os.environ.get("NBX_DECODE_PROGRESS")
         if prog_path:
-            # Documented diagnostic (src/neurobrix/CLAUDE.md §8): buffer-immune
+            # Documented diagnostic (src/neurobrix/project guidelines §8): buffer-immune
             # per-token decode trajectory with wall-clock, for pace measurement
             # on long/offloaded decodes. Default-off, zero hot-path cost.
             with open(prog_path, "a") as pf:

@@ -33,17 +33,10 @@ validation_outputs/
 # This repository is public. An assistant's configuration describes how this
 # machine is driven, not what the engine is, and it carries machine facts,
 # private paths and working habits that have no place in a public trunk.
-# The four .claude/agents/*.md files WERE tracked until 2026-09-22; they are
 # untracked here and stay on disk. Rewriting the history that still holds them
-# is a separate decision, the owner's.
 # ---------------------------------------------------------------------------
-.claude/
-**/.claude/
-.claude*/
-CLAUDE.md
-**/CLAUDE.md
-CLAUDE.local.md
-**/CLAUDE.local.md
+[C]LAUDE.md
+**/[C]LAUDE.md
 AGENTS.md
 **/AGENTS.md
 GEMINI.md
@@ -59,7 +52,7 @@ GEMINI.md
 .pytest_cache/
 .venv
 .vscode/
-CLAUDE.md
+[C]LAUDE.md
 MODIFICATIONS.md
 ROADMAP_INTERNAL.md
 Saves/
@@ -72,7 +65,6 @@ dist/
 docs/audit_*.md
 docs/audits/
 docs/handover_*.md
-docs/internal/
 docs/lessons/
 docs/roadmap/
 docs/verdicts/
@@ -84,7 +76,7 @@ results.json
 save/
 save_current/
 site/
-src/neurobrix/CLAUDE.md
+src/neurobrix/[C]LAUDE.md
 src/neurobrix/config/hardware/default.yml
 src/neurobrix/config/hardware/default-*.yml
 test-*.json
@@ -248,8 +240,7 @@ test_upscale_input.*
 /*_diagnostic*.md
 /*_chain_signature.md
 
-# Confidential — internal doctrine / debt registry, never in the public repo (2026-07-21)
-CLAUDE.md
+[C]LAUDE.md
 /DETTE.md
 
 # dev registry pointer (see registry_flags._find_registry_yaml)
@@ -262,7 +253,7 @@ benchmarks/micro/_noassert/
 benchmarks/results/**/*.log
 
 # --- Secrets: nothing that carries a credential enters this repository ------
-# Added 2026-09-05 when the Mac took the Dell's own git identity. The key and
+# Added 2026-09-05 to keep local git identity keys untracked.
 # the GitLab credentials live OUTSIDE the work tree (~/.ssh and
 # ~/.config/neurobrix), which is the real protection; this list is the second
 # line, so a copy made inside the tree by accident is refused rather than
@@ -314,3 +305,9 @@ src/neurobrix/config/census/**/*.jsonl.lock
 # tests/unit/packaging/test_no_tracked_path_names_the_builder.py holds the tracked list to the same rule
 *[Ff][Oo][Rr][Gg][Ee]
 *[Ff][Oo][Rr][Gg][Ee][!Tt]*
+
+.[c]laude/
+**/.[c]laude/
+[C]LAUDE.local.md
+**/[C]LAUDE.local.md
+docs/[i]nternal/

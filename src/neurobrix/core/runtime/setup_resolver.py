@@ -192,7 +192,34 @@ def _probe_intel_sysfs() -> List[DetectedDevice]:
     return devices
 
 
-def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str) -> Optional[HardwareProbe]:
+def _live_hw_stamp(os_name: str, machine: str) -> str:
+    if os_name != "linux":
+        return f"{os_name}:{machine}"
+    parts: List[str] = []
+    nv_ver = Path("/proc/driver/nvidia/version")
+    if nv_ver.is_file():
+        try:
+            parts.append("nv=" + nv_ver.read_text(encoding="utf-8", errors="ignore").splitlines()[0].strip())
+        except OSError:
+            pass
+    pci_root = Path("/sys/bus/pci/devices")
+    if pci_root.is_dir():
+        gpus: List[str] = []
+        for dev in sorted(pci_root.iterdir()):
+            try:
+                cls = (dev / "class").read_text(encoding="utf-8").strip().lower()
+                if cls.startswith(("0x0300", "0x0302")):
+                    v = (dev / "vendor").read_text(encoding="utf-8").strip().lower()
+                    d = (dev / "device").read_text(encoding="utf-8").strip().lower()
+                    gpus.append(f"{v}:{d}")
+            except OSError:
+                continue
+        if gpus:
+            parts.append("pci=" + ",".join(gpus))
+    return ";".join(parts) if parts else f"{os_name}:{machine}"
+
+
+def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str, live_stamp: str = "") -> Optional[HardwareProbe]:
     if not cache_path.is_file():
         return None
     try:
@@ -201,6 +228,8 @@ def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str
         if not isinstance(pdata, dict):
             return None
         if pdata.get("os_name") != os_name or pdata.get("machine") != machine or pdata.get("python_version") != py_ver:
+            return None
+        if live_stamp and raw.get("live_stamp") != live_stamp:
             return None
         devs = tuple(DetectedDevice(**d) for d in pdata.get("devices", []))
         return HardwareProbe(os_name=os_name, machine=machine, python_version=py_ver, devices=devs)
@@ -215,8 +244,9 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
     if cache_path is None:
         from neurobrix.core.paths import engine_home
         cache_path = engine_home() / "setup_probe_cache.json"
+    live_stamp = _live_hw_stamp(os_name, machine)
     if not force:
-        cached = _read_cached_probe(cache_path, os_name, machine, py_ver)
+        cached = _read_cached_probe(cache_path, os_name, machine, py_ver, live_stamp)
         if cached is not None:
             return cached
     if os_name == "macos" and machine.lower() in ("arm64", "aarch64"):
@@ -228,7 +258,7 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
     probe = HardwareProbe(os_name=os_name, machine=machine, python_version=py_ver, devices=tuple(devices))
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps({"fingerprint": probe.fingerprint, "probe": asdict(probe)}, indent=2), encoding="utf-8")
+        cache_path.write_text(json.dumps({"fingerprint": probe.fingerprint, "live_stamp": live_stamp, "probe": asdict(probe)}, indent=2), encoding="utf-8")
     except Exception:
         pass
     return probe
@@ -278,6 +308,30 @@ def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
     )
 
 
+def cuda_arch_runnable(target_arch: str, build_archs: Any) -> bool:
+    if not target_arch or not build_archs:
+        return False
+    if target_arch in build_archs:
+        return True
+    if not target_arch.startswith("sm_") or not target_arch[3:].isdigit():
+        return False
+    t_cc = int(target_arch[3:])
+    t_maj, t_min = t_cc // 10, t_cc % 10
+    for entry in build_archs:
+        tok = str(entry).strip()
+        is_ptx = tok.startswith("compute_") or tok.endswith("+PTX")
+        digits = tok.replace("compute_", "").replace("sm_", "").replace("+PTX", "").rstrip("af")
+        if not digits.isdigit():
+            continue
+        cc = int(digits)
+        maj, mn = cc // 10, cc % 10
+        if is_ptx and t_cc >= cc:
+            return True
+        if maj == t_maj and t_min >= mn:
+            return True
+    return False
+
+
 def _filter_pytorch_candidates(probe: HardwareProbe, primary: DetectedDevice, desired_backend: str, mat: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Tuple[str, str]], bool, bool]:
     candidates: List[Dict[str, Any]] = []
     driver_floors: List[Tuple[str, str]] = []
@@ -285,7 +339,9 @@ def _filter_pytorch_candidates(probe: HardwareProbe, primary: DetectedDevice, de
     for b in mat["pytorch_builds"]:
         if b["backend"] != desired_backend or b["release"] != VALIDATED_TORCH:
             continue
-        if desired_backend in ("cuda", "rocm") and primary.arch not in b.get("architectures", []):
+        if desired_backend == "cuda" and not cuda_arch_runnable(primary.arch, b.get("architectures", [])):
+            continue
+        if desired_backend == "rocm" and primary.arch not in b.get("architectures", []):
             continue
         arch_seen = True
         if probe.os_arch not in b.get("os_arches", []):

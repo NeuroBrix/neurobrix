@@ -58,12 +58,12 @@ memory:
   # but fused into a single MPSGraph or Metal shader" — "not an implementation of the Flash Attention algorithm"; no
   # memory-efficient kernel on MPS (pytorch/pytorch#179294, maintainer, 2026-04). It writes the full [B, H, Tq, Tk]
   # scores: Allegro native at 720x1280 (79 200 tokens) added ~13 GB in the transformer's first second on an M4 Pro
-  # (the Mac, 2026-10-15). Prism prices those scores and the compiled engine runs such an attention in query chunks
+  # (Apple silicon, 2026-10-15). Prism prices those scores and the compiled engine runs such an attention in query chunks
   # (pytorch/prism/attention_scratch.py): each chunk's fp32 scores within this fraction of the device's memory, its rows
   # a multiple of this file's sdpa_math_min_chunk_rows.
   compiled_sdpa_full_scores: true
   # THE COMPILED ENGINE'S CONV3D WORKSPACE, beside its input and output, as a fraction of its input's bytes: MPS's
-  # conv3d takes about its input's size on top (a layout copy). MEASURED 2026-10-17 on an M4 Pro by the Mac
+  # conv3d takes about its input's size on top (a layout copy). MEASURED 2026-10-17 on an M4 Pro by Apple silicon
   # (_agents/archives/mac.conv3d_mps_mem_probe.py, bf16 3x3x3 96->96): input (2,96,26,512,512), in+out 4 782 MB -> 2 514 MB
   # extra; (2,96,26,256,256) -> 633 MB; (2,96,6,512,512) -> 643 MB. Wan2.1-VACE's encoder chunk ran 19.3 GB against
   # 10.9 GB priced without it.
@@ -75,27 +75,27 @@ memory:
   # What the compiled engine's other ops hold beside input, output and operand copies while they run, per op type, as a
   # fraction of the op's first input's bytes (pytorch/prism/op_workspace.py). MPS decomposes aten::linalg_vector_norm into
   # full-size intermediates before the fp32 copy the wrapper makes: VACE's 52-frame encoder chunk held 9.95 GiB at that op
-  # where the price said 3.2 GB live (the Mac, 2026-10-18 08:10). `null` = declared, not measured: a plan holding the op is
-  # refused by name on this device until the Mac's ceiling bisection of the op alone (T = 4, 8, 16) writes the value.
+  # where the price said 3.2 GB live (Apple silicon, 2026-10-18 08:10). `null` = declared, not measured: a plan holding the op is
+  # refused by name on this device until Apple silicon's ceiling bisection of the op alone (T = 4, 8, 16) writes the value.
   compiled_op_workspace:
     aten::linalg_vector_norm: 0.01   # MEASURED 2026-10-18 on the M4 Pro (MPS, torch 2.14): the op alone, fp32 (1,96,T,512,512), dim 1, ceiling bisection: 0.01 x input at T 8 and 16 (a fixed ~650 MB floor at T 4)
   # The compiled engine's allocator retention (core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): MPS gives a tensor of at
   # least kXLargeHeap / 2 = 512 MiB a dedicated heap (OVERSIZE), rounded up to kRoundLarge = 2 MiB, and keeps it
   # cached once freed, serving only a later tensor that fits in it; cached heaps return only through garbage
   # collection above the low watermark (aten/src/ATen/mps/MPSAllocator.h). Measured: Open-Sora-v2's VAE decode, live
-  # 0.5-3.8 GB while the driver climbed to 21.2 GB as the upsampled tensors grew (the Mac, 2026-10-23 14:57).
+  # 0.5-3.8 GB while the driver climbed to 21.2 GB as the upsampled tensors grew (Apple silicon, 2026-10-23 14:57).
   compiled_allocator_retention:
     dedicated_heap_min_bytes: 536870912
     round_bytes: 2097152
-  compiled_sdpa_scores_device_fraction: 0.1     # provenance: chosen 2026-10-15 under the plan's activation headroom; the Mac measures it
+  compiled_sdpa_scores_device_fraction: 0.1     # provenance: chosen 2026-10-15 under the plan's activation headroom; Apple silicon measures it
   # MPS runs asynchronously: a chunk's freed scores stay unusable until the GPU has run the command that used them, so
-  # chunks enqueued without a wait are all alive at once (the Mac, 2026-10-15 08:01: Allegro 720x1280, 672 chunks of
+  # chunks enqueued without a wait are all alive at once (Apple silicon, 2026-10-15 08:01: Allegro 720x1280, 672 chunks of
   # 1.8 GB -> 21.3 GB of IOAccelerator buffers within one second, flat at the allocator's cap). The engine waits for the
   # device every this many chunks, and Prism prices that many chunks' scores within the budget.
   compiled_sdpa_chunks_in_flight: 2              # provenance: one chunk computing while the next is enqueued
   # How far the compiled engine's MPS pool may grow, a fraction of the device's recommended working set
   # (core/runtime/torch_allocator.py). torch's default 1.7 let the pool keep the freed buffers of a cut attention and
-  # grow past the working set into swap (Allegro 720x1280: 23.7 GB footprint on a 17.8 GB working set, the Mac,
+  # grow past the working set into swap (Allegro 720x1280: 23.7 GB footprint on a 17.8 GB working set, Apple silicon,
   # 2026-10-15 08:30); bounded, the allocator releases its cached blocks before it grows.
   compiled_allocator_memory_fraction: 1.0           # provenance: the device's own working set, the figure Prism plans in
 

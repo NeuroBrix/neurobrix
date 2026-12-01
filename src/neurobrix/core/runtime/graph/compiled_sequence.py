@@ -444,7 +444,7 @@ class CompiledSequence(SequenceSteps):
         # least this many bytes holds a heap of its own that the allocator keeps cached once freed and reuses only for
         # a tensor that fits inside it (MPS's OVERSIZE heaps, MPSAllocator.h), so an op stream whose tensors grow
         # (a decoder's upsampling) holds every step's heap at once: Open-Sora-v2's VAE on MPS held 21.2 GB of driver
-        # memory for 3.8 GB live (the Mac, 2026-10-23). The engine gives such a heap back when it frees such a
+        # memory for 3.8 GB live (Apple silicon, 2026-10-23). The engine gives such a heap back when it frees such a
         # tensor — the device synchronised (its frees are still in flight until its queue has run) and its cache
         # emptied — so what the device holds is what the plan priced: the live set. None: an allocator that reuses
         # freed memory for any request (CUDA's), or no device named (the executor's tests).
@@ -4159,7 +4159,7 @@ class CompiledSequence(SequenceSteps):
         boundary (a state output, `temporal_stream_runner.STATE_OUT_PREFIX`), whatever the size of what died: the
         stream frees many mid-size slices whose heaps the allocator keeps part-occupied, under the dedicated-heap
         size. mochi-1-preview's VAE on MPS held 19.8 GB of driver memory for 7.0 GB live at its 32nd stream boundary
-        (the Mac, 2026-10-23 20:17)."""
+        (Apple silicon, 2026-10-23 20:17)."""
         release = False
         if self._release_from is not None and op_uid is not None and op_uid.startswith(STATE_OUT_PREFIX):
             release = True

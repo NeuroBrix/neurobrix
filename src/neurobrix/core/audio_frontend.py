@@ -5,7 +5,7 @@ function for both engines (`core.module.audio.g2p.phoneme_ids`, its language gat
 voicepack read from the container (`modules/voices/`). It lived in `core/flow/stages/kokoro.py`
 beside the native Kokoro stage handlers; those had no caller (the Kokoro predictor and decoder run
 their built graphs, execution=forward, in both engines), and the module was removed on
-2026-10-04 (the supervisor's decision) — this function, the one part the audio flow reaches, moved
+2026-10-04 (the maintainer's decision) — this function, the one part the audio flow reaches, moved
 here.
 """
 

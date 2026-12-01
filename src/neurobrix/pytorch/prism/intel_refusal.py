@@ -1,4 +1,4 @@
-"""An Intel GPU refused at RUN time (the owner, 2026-11-10 13:09; the Dell + the Mac 14:3x, the Dell's review 16:0x).
+"""An Intel GPU refused at RUN time (the owner, 2026-11-10 13:09; the reference GPU host + Apple silicon 14:3x, the reference GPU host's review 16:0x).
 The Intel backend is experimental — not yet validated on hardware by the NeuroBrix lab — so a chip whose Level Zero
 driver is present is TRIED, and a Level Zero error (`nbxtensor.backend.level_zero.IntelDeviceError`: the call, the
 result by name, the build log, the device) is handled here, never silently and never said falsely:

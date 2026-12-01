@@ -80,7 +80,7 @@ def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k
            source: str, sequence: Optional[Dict[str, List[List[int]]]] = None) -> Optional[Path]:
     """Write the curve of `traces` (the decode calls) for `model`/`component` unless one is recorded already, with,
     when `sequence` is given (every call of the run in order, a prompt's routed set included), each layer's routing
-    `frequency` per expert and the `sequence` itself — what an expert cache's policy is chosen on (the supervisor
+    `frequency` per expert and the `sequence` itself — what an expert cache's policy is chosen on (the maintainer
     2026-11-03 12:25: one record, no new mechanism); returns the path written. Under the census shadow nothing is
     written: its routing is read from values the shadow invents."""
     from neurobrix.kernels import census

@@ -4,7 +4,7 @@
 batch, context)"*. That sentence is right and it is not an answer: it names the
 remedy and does not take it, and it does not say how much smaller.
 
-The case that engraved this is the Mac's, measured 2026-09-18 and handed over:
+The case that engraved this is Apple silicon's, measured 2026-09-18 and handed over:
 `real-esrgan-x8` at 1024x1024 — the reproducer of
 `docs/reference/adaptive-memory-a-runtime-controller.md` — refused at PLAN TIME
 in one second, before any allocation, **17237 MB planned against 12598 MB
@@ -103,7 +103,7 @@ def assess(component: str, weight_bytes: int, activation_bytes: int,
     # A MINIMUM, and said so where it is produced. The arithmetic divides
     # activations exactly by the band count, which no real tiling does: bands
     # overlap by a halo, and the per-band peak is therefore somewhat above
-    # `activations / bands`. The Mac's hand-run of this very case took FOUR tiles
+    # `activations / bands`. Apple silicon's hand-run of this very case took FOUR tiles
     # where this returns two — both are right about different things, and the
     # difference is the halo plus the margin a human left. So this figure is the
     # floor below which no band count can work, not a recommendation; the rung

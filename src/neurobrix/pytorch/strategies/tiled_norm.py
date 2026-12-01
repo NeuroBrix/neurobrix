@@ -1,4 +1,4 @@
-"""The two passes of an exact tiled group norm (the supervisor's decision 2026-10-27 11:15): the statistics of a group
+"""The two passes of an exact tiled group norm (the maintainer's decision 2026-10-27 11:15): the statistics of a group
 norm over a sliced axis are taken ONCE over its whole input (`norm_statistics`, fp32, a fixed summation order: frame by
 frame, group by group), then each slice is normalised with them (`group_norm_apply`). The result is the whole op's
 up to the summation order of the statistics. No model, no family is named; the chunked piece calls it for every

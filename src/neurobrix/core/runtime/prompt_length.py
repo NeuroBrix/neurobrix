@@ -21,7 +21,7 @@ class ContextLengthExceeded(ValueError):
 def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, reach: int, source: str) -> int:
     """The positions `rendered` prompt tokens and `max_tokens` to generate need, refused by name BEFORE anything runs
     when past `reach` — the ONE check of `neurobrix run`, a chat turn (served, or `run --turns`) and both serving doors
-    (a run's prompt past TinyLlama's 2048 reached the GPU while the served one was refused: the Mac, 2026-11-12)."""
+    (a run's prompt past TinyLlama's 2048 reached the GPU while the served one was refused: Apple silicon, 2026-11-12)."""
     if (need := rendered + max_tokens) > reach:
         raise ContextLengthExceeded(f"{what} {need} positions ({rendered} rendered + {max_tokens} to generate) and "
                                     f"{holder} holds at most {reach} — {source}.")
@@ -51,7 +51,7 @@ def declared_chat_mode(defaults: Optional[Dict[str, Any]], asked: Any = None) ->
 def decode_bound(rendered: int, reach: int, source: str, asked: Optional[int] = None) -> int:
     """The tokens a served generation may decode: the bound the request or the container declares (`asked`), else
     the positions the session still holds after the `rendered` prompt — a container that declares no max_tokens
-    (Devstral, Qwen3.8) is bounded by its own window, neither refused nor given an engine number (orchestrator
+    (Devstral, Qwen3.8) is bounded by its own window, neither refused nor given an engine number (coordinator
     23/11 09:19). A prompt that leaves no position is refused by name."""
     if asked is not None:
         return int(asked)
@@ -70,7 +70,7 @@ class ConversationNotKept(RuntimeError):
 def declared_context_keeps(defaults: Optional[Dict[str, Any]], what: str) -> None:
     """A conversation kept across turns (`neurobrix run --turns`, a served chat session, a request that carries its
     history) runs only for a container that declares it keeps one — runtime/defaults.json `context: {"keeps": true}`;
-    the container decides, not its family (supervisor 23/11, order B). Declared false, or not declared, refused by
+    the container decides, not its family (maintainer 23/11, order B). Declared false, or not declared, refused by
     name: the engine supplies no answer of its own."""
     ctx = (defaults or {}).get("context")
     if not isinstance(ctx, dict) or "keeps" not in ctx:

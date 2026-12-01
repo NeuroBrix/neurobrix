@@ -123,6 +123,6 @@ vendor's units.
 ## Apple
 
 The place is reserved and deliberately empty here: the Metal profiles and their
-per-variant files are the Mac's work, and this file does not touch them. The
+per-variant files are Apple silicon's work, and this file does not touch them. The
 axis there is the GPU family (`apple7` = M1, `apple8` = M2, `apple9` = M3/M4),
 which `config/vendors/apple/apple_silicon.yml` already declares.

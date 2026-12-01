@@ -27,7 +27,7 @@ Apple's MPS allocator has one setting of its own: how far its pool may grow, a f
 recommended working set (`torch.mps.set_per_process_memory_fraction`, its high watermark; torch's default 1.7).
 Past that fraction the allocator first releases the freed blocks it caches, then refuses. At 1.7 the pool kept
 the freed buffers of Allegro's cut attention and grew past the M4 Pro's 17.8 GB working set into swap (23.7 GB
-footprint at the first feed-forward, the Mac, 2026-10-15 08:30) while the live set was ~15.5 GiB. A vendor file
+footprint at the first feed-forward, Apple silicon, 2026-10-15 08:30) while the live set was ~15.5 GiB. A vendor file
 states it as `memory.compiled_allocator_memory_fraction`, applied through the executing device's torch backend
 (`torch.<type>.set_per_process_memory_fraction`); an operator's `PYTORCH_MPS_HIGH_WATERMARK_RATIO` wins.
 
@@ -63,7 +63,7 @@ FRACTION_OPERATOR_ENV = ("PYTORCH_MPS_HIGH_WATERMARK_RATIO",)
 #: The vendor-profile key of the MPS pool's LOW watermark: above it the allocator returns its cached blocks to the system.
 #: torch reads it once, when the MPS allocator is created (PYTORCH_MPS_LOW_WATERMARK_RATIO, MPSAllocator.mm), so it is set
 #: in the environment before the first pool call below. Default 1.4 x the working set on unified memory: the cache can
-#: hold the whole device beside the plan (measured 2026-10-18, the Mac: VACE's encoder stream alone 31.3 GB at the
+#: hold the whole device beside the plan (measured 2026-10-18, Apple silicon: VACE's encoder stream alone 31.3 GB at the
 #: default, 18.3 GB at 0.5; the encoder completes in the full run at 0.2).
 LOW_WATERMARK_KEY = "compiled_allocator_low_watermark_ratio"
 LOW_WATERMARK_ENV = "PYTORCH_MPS_LOW_WATERMARK_RATIO"

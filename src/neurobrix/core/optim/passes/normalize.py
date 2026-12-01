@@ -7,11 +7,11 @@ fusions have already rewritten away, and the strategy refuses at execution:
     layer_streaming: the plan's segment boundaries are not in 'model's graph
     (2 of 4 op ids absent, e.g. 'aten.silu::843')
 
-Measured 2026-09-22 on this rack, under the Mac's own unified profile (the census shadow
+Measured 2026-09-22 on this rack, under Apple silicon's own unified profile (the census shadow
 reads the PROFILE, not the card, so another machine's plan is reproducible here):
 `_fuse_swiglu_ops` alone takes DeepSeek-Coder-V2-Lite from 11 722 ops to 10 745 in the
 execution order, folding 977 silu+mul pairs into `custom.swiglu_fused` — and both
-`aten.silu::843` and `aten.silu::890`, the two boundary ids the Mac measured at two different
+`aten.silu::843` and `aten.silu::890`, the two boundary ids Apple silicon measured at two different
 rungs, are among what it removes.
 
 Re-partitioning at execution is design-rejected (`solver.py`, the `Plan` dataclass): a
@@ -36,7 +36,7 @@ The others are deliberately NOT applied, and the reason is not tidiness:
 
 WHICH GRAPH THE STRATEGY CUTS (2026-09-24). The header above assumed the executor's graph is
 rewritten before `layer_streaming` reads it. A streamed component's base executor holds no
-weights and never compiles, so its graph is the one loaded — and the Mac's 26 "boundaries not in
+weights and never compiles, so its graph is the one loaded — and Apple silicon's 26 "boundaries not in
 the graph" refusals were exactly the boundaries the partition had put ON a fused op
 (`custom.swiglu_fused::15` and `::31` of granite-speech at 4 096 MB: 2 of 16, both absent, the
 base graph holding no fused op at all). So the strategy now cuts `normalize_for_branch(base
@@ -202,7 +202,7 @@ def boundaries_present(graph: Dict[str, Any], bounds) -> list:
     """The boundary op ids in `bounds` that the graph's execution order does NOT contain.
 
     The invariant a gate should assert. Deliberately NOT a check for one op id: the boundary
-    MOVES with the memory rung — the Mac measured `aten.silu::890` at its profile budget and
+    MOVES with the memory rung — Apple silicon measured `aten.silu::890` at its profile budget and
     `aten.silu::843` at 12 288 MB for the same model — so a cell pinned to an id would pass at
     another rung and prove nothing.
     """

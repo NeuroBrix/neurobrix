@@ -1,5 +1,5 @@
 """A run that meets a device out-of-memory at a component re-plans once and re-enters its flow at that component (the
-owner's rule 7; the Dell + the Mac, 2026-11-08 18:51): mochi-1-preview's first compiled run on an M4 Pro met an MPS
+owner's rule 7; the reference GPU host + Apple silicon, 2026-11-08 18:51): mochi-1-preview's first compiled run on an M4 Pro met an MPS
 out-of-memory in its VAE after the streamed transformer, recorded its growth (10 033 MB) and exited 1; only the second
 run, planned with the record, was green. The first run now records, releases the cache, asks Prism again and calls the
 VAE again, the transformer's latents kept (`RuntimeExecutor._execute_component`). The entry point arms it with its

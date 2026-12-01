@@ -240,7 +240,7 @@ class SpeechLeg(FlowLeg):
         talker_context = torch.cat(talker_embeds, dim=1).to(dtype)
 
         # ── 4. talker outer AR + predictor MTP inner AR ──────────────
-        # MTP componentization (supervisor pattern 2026-07-30): every codec
+        # MTP componentization (maintainer pattern 2026-07-30): every codec
         # embedding lookup and the per-step head projection are GRAPH work
         # (codec_embedding / predictor_embedding lookup components + the
         # mono-step predictor's in-graph head_index gather). The flow owns

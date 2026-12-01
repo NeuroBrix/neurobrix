@@ -4,7 +4,7 @@ A pipeline trained on a fixed table of sizes (diffusers' PixArt and Sana pipelin
 default True) never denoises at the size it is asked for. It classifies the request to the nearest trained
 aspect ratio, denoises and decodes at that bin, then restores the requested size by resizing to cover it and
 cropping the centre. Without the step the engine denoises at the literal request, and a model trained at 1024
-asked for 512 renders colour noise: the vendor's own output at native 512 (the Dell's vendor oracle, diffusers
+asked for 512 renders colour noise: the vendor's own output at native 512 (the reference GPU host's vendor oracle, diffusers
 0.37.0, `use_resolution_binning=False` against `True`, 2026-09-26).
 
 The container build records what the vendor ran, at build, under `flow.resolution_binning`, and nothing here

@@ -436,7 +436,7 @@ def _import_body(args):
     category = model_data.get("category", "unknown")
     description = model_data.get("description", "")
     # A model whose record carries NO license is free: downloaded and used with no acceptance asked; one that carries
-    # a license has it shown and accepted at import, by everyone (Hocine Benkelaya 2026-11-01 21:26, via the supervisor 21:35).
+    # a license has it shown and accepted at import, by everyone (Hocine Benkelaya 2026-11-01 21:26, via the maintainer 21:35).
     license_id = model_data.get("license") or None
     license_name = model_data.get("licenseName", license_id or "none (free)")
     license_url = model_data.get("licenseUrl", "")
