@@ -124,7 +124,7 @@ your GPU (avoiding the default PyPI wheel mismatch where PyTorch cannot see your
 
 ```bash
 pip install "neurobrix[pytorch]"
-neurobrix setup
+neurobrix setup --branch pytorch
 neurobrix doctor
 ```
 

@@ -32,7 +32,7 @@ picks the PyTorch build for your GPU:
 
 ```bash
 pip install "neurobrix[pytorch]"
-neurobrix setup
+neurobrix setup --branch pytorch
 neurobrix doctor
 ```
 
