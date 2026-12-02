@@ -5977,8 +5977,6 @@ class PrismSolver:
 
             model_dtype = self._get_component_dtype(container, comp_name)   # refuses an undeclared name
 
-            n_blocks = len(blocks['blocks'])
-            act_per_block = mem.activation_mb / n_blocks
             # The room a card keeps beside this component's blocks is THIS component's live activation — not the
             # largest activation of any component of the model (mochi's VAE decode, 20 GB, was reserved on every
             # card beside every transformer block, and the scatter declined on four cards that hold the model;
@@ -6014,8 +6012,7 @@ class PrismSolver:
                 # never via fresh[0]. The reserve keeps forward headroom
                 # on every packed device.
                 def _block_cost(d):
-                    return (d.get_real_block_size(base_block, model_dtype)
-                            + act_per_block) * packing_overhead
+                    return d.get_real_block_size(base_block, model_dtype) * packing_overhead
 
                 fit_devs = [d for d in fresh
                             if d.can_fit(_block_cost(d) + act_reserve_mb)]
