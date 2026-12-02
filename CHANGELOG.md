@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`neurobrix doctor` CUDA compatibility clarity (`cli/commands/doctor.py`, `core/runtime/setup_resolver.py`)**: accurately distinguish PTX compatibility (`runs via sm_XX+PTX` for `+PTX`/`compute_XX` tokens) from same-major binary compatibility (`runs via sm_XX binary`), treat architecture-specific `a`-suffix tokens (`sm_90a`, `sm_100a`) as exact-arch only, and keep exact install remedies for truly unsupported architectures.
 - **NVIDIA vendor profile docs (`config/vendors/nvidia/{ada,turing,blackwell,blackwell_consumer}.yml`)**: updated header notes to reflect that `autotune.buckets` is supplied by the merged `nbxtensor` library half and uncertified keys run.
 
+## [0.7.7] - 2026-12-02
+### Fixed
+- **Prism `block_scatter` activation budget double-counting**: `PrismSolver._try_block_scatter` no longer adds `act_per_block` permanently into each packed device's `used_mb` on top of the per-device `act_reserve_mb` headroom check (both Triton and PyTorch twins). Multi-GPU models near total VRAM capacity (such as `GLM-4.7-Flash` on 4x V100) now stay resident in `block_scatter` instead of falling back to `zero3` streaming, while preserving each block-holding card's activation reserve when placing regular components afterwards.
+
 ## [0.7.6] - 2026-12-01
 ### Fixed
 - Pinned `nbxtensor==0.1.14` (Ada/Turing/Blackwell `autotune.buckets`, NVML + AMD iGPU backend detection, single-source Triton >= 3.5.0 floor, and Red Line 16 wheel hygiene).
