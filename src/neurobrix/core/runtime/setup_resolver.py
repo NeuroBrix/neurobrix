@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -119,6 +120,36 @@ def is_intel_mac(os_name: Optional[str] = None, machine: Optional[str] = None) -
     sys_os = _normalize_os(os_name) if os_name is not None else _normalize_os(platform.system())
     mach = (machine if machine is not None else platform.machine()).lower()
     return sys_os == "macos" and mach in _INTEL_MAC_MACHINES
+
+
+WINDOWS_VCREDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+
+
+def is_windows_vcredist_error(
+    detail: str,
+    *,
+    winerror: Optional[int] = None,
+    platform_name: Optional[str] = None,
+) -> bool:
+    """Return True when a Windows PyTorch load failure may indicate a missing VC++ Redistributable."""
+    plat = (platform_name if platform_name is not None else sys.platform).lower()
+    if not plat.startswith("win"):
+        return False
+    if winerror is not None:
+        return winerror == 126
+    low = (detail or "").lower()
+    m = re.search(r"winerror\s+(\d+)", low)
+    if m is not None:
+        return m.group(1) == "126"
+    return ("c10.dll" in low) or ("dll load failed" in low)
+
+
+def windows_vcredist_remedy() -> str:
+    """Actionable Windows remediation for a likely missing Microsoft Visual C++ Redistributable (x64)."""
+    return (
+        "A likely cause is a missing Microsoft Visual C++ Redistributable (x64). "
+        f"Install it from {WINDOWS_VCREDIST_URL}, then re-run this command."
+    )
 
 
 def _probe_nvidia_nvml() -> List[DetectedDevice]:

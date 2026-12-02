@@ -265,6 +265,28 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
             "loading": plan.loading_mode}
 
 
+import ctypes
+from ctypes import wintypes
+
+
+class _WinProcessMemoryCounters(ctypes.Structure):  # <psapi.h>, PROCESS_MEMORY_COUNTERS
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("PageFaultCount", wintypes.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+_WinProcessMemoryCountersPtr = ctypes.POINTER(_WinProcessMemoryCounters)
+
+
 def process_footprint_now() -> int:
     """This process's memory NOW, as the host's memory guard counts it — the floor a price door adds a
     key's priced peak to, and the `resident` term of a plan's host footprint (what the planning process
@@ -289,7 +311,6 @@ def process_footprint_now() -> int:
                     return int(line.split()[1]) << 10
         raise RuntimeError("ZERO FALLBACK: /proc/self/status carries no VmRSS")
     if sys.platform == "darwin":
-        import ctypes
 
         class _RusageInfoV0(ctypes.Structure):                      # <sys/resource.h>, RUSAGE_INFO_V0
             _fields_ = [("ri_uuid", ctypes.c_uint8 * 16), ("ri_user_time", ctypes.c_uint64),
@@ -306,20 +327,19 @@ def process_footprint_now() -> int:
     if sys.platform == "win32":
         # the process's working set (psapi GetProcessMemoryInfo, through ctypes: psutil is no dependency) — the physical
         # memory the process holds, the analogue of VmRSS
-        import ctypes
-        from ctypes import wintypes
-
-        class _Counters(ctypes.Structure):                          # <psapi.h>, PROCESS_MEMORY_COUNTERS
-            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
-                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
-                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
-        c = _Counters()
-        c.cb = ctypes.sizeof(_Counters)
-        process = ctypes.windll.kernel32.GetCurrentProcess()
-        if not ctypes.windll.psapi.GetProcessMemoryInfo(process, ctypes.byref(c), c.cb):
-            raise RuntimeError(f"ZERO FALLBACK: GetProcessMemoryInfo failed ({ctypes.windll.kernel32.GetLastError()})")
+        c = _WinProcessMemoryCounters()
+        c.cb = ctypes.sizeof(_WinProcessMemoryCounters)
+        kernel32 = ctypes.windll.kernel32
+        psapi = ctypes.windll.psapi
+        kernel32.GetCurrentProcess.argtypes = []
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.GetLastError.argtypes = []
+        kernel32.GetLastError.restype = wintypes.DWORD
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, _WinProcessMemoryCountersPtr, wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        process = kernel32.GetCurrentProcess()
+        if not psapi.GetProcessMemoryInfo(process, ctypes.byref(c), c.cb):
+            raise RuntimeError(f"ZERO FALLBACK: GetProcessMemoryInfo failed ({kernel32.GetLastError()})")
         return int(c.WorkingSetSize)
     raise RuntimeError(f"ZERO FALLBACK: no reader of a process's footprint on {sys.platform}")
 

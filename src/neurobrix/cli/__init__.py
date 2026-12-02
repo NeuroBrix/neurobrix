@@ -694,6 +694,13 @@ CALLED = {
 }
 
 
+def _run_called(command: str, args) -> None:
+    _module, _function = CALLED[command]
+    _rc = getattr(importlib.import_module(f"neurobrix.cli.commands.{_module}"), _function)(args)
+    if isinstance(_rc, int) and not isinstance(_rc, bool) and _rc != 0:
+        sys.exit(_rc)
+
+
 def main():
     """Main entry point."""
     _utf8_streams(sys.stdout, sys.stderr)
@@ -748,8 +755,7 @@ def main():
             if _rc:
                 sys.exit(int(_rc))
         elif args.command in CALLED:
-            _module, _function = CALLED[args.command]
-            getattr(importlib.import_module(f"neurobrix.cli.commands.{_module}"), _function)(args)
+            _run_called(args.command, args)
         elif args.command == PROCESSOR_COMMAND:
             from neurobrix.cli.commands.processor import cmd_processor
             sys.exit(cmd_processor(args))

@@ -77,12 +77,20 @@ def test_the_resident_term_is_the_working_set_on_windows(monkeypatch):
     import ctypes
     from neurobrix.pytorch.prism import host_footprint as H
 
-    class Psapi:
-        def GetProcessMemoryInfo(self, process, counters, cb):
-            counters._obj.WorkingSetSize = 123456789
-            return 1
+    def get_process_memory_info(process, counters, cb):
+        counters._obj.WorkingSetSize = 123456789
+        return 1
+
+    def get_current_process():
+        return -1
+
+    def get_last_error():
+        return 0
+
+    k32 = types.SimpleNamespace(GetCurrentProcess=get_current_process, GetLastError=get_last_error)
+    psapi = types.SimpleNamespace(GetProcessMemoryInfo=get_process_memory_info)
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(kernel32=_Kernel32({}), psapi=Psapi()), raising=False)
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(kernel32=k32, psapi=psapi), raising=False)
     assert H.process_footprint_now() == 123456789
 
 
