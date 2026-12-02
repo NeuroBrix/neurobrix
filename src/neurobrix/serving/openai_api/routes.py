@@ -390,9 +390,17 @@ def models(door) -> Dict[str, Any]:
 
 
 def model_record(door) -> Dict[str, Any]:
+    from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
     engine = door.daemon._engine
-    return {"id": door.daemon.served_name(), "object": "model", "created": door.started, "owned_by": "neurobrix",
-            "neurobrix": {"family": engine.family, "warm_serving": bool(getattr(engine, "_warm_serving", False))}}
+    template = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else ""
+    return {
+        "id": door.daemon.served_name(),
+        "object": "model",
+        "created": door.started,
+        "owned_by": "neurobrix",
+        "chat_template_kwargs": declared_kwargs(template),
+        "neurobrix": {"family": engine.family, "warm_serving": bool(getattr(engine, "_warm_serving", False))},
+    }
 
 
 def _turn_reader(tokenizer, parser, reasoning, opens) -> TurnReader:

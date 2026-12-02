@@ -47,3 +47,34 @@ def environment():
     env.filters["tojson"] = _tojson
     env.globals.update(raise_exception=raise_exception, strftime_now=lambda fmt: datetime.now().strftime(fmt))
     return env
+
+
+# Standard variables supplied by apply_chat_template / tokenizer and Jinja2 built-ins.
+_BUILTIN_TEMPLATE_VARS = frozenset({
+    "messages", "tools", "documents",
+    "add_generation_prompt", "continue_final_message",
+    "bos_token", "eos_token", "pad_token", "unk_token",
+    "sep_token", "cls_token", "mask_token",
+    "strftime_now", "raise_exception",
+    "namespace", "loop", "range", "dict", "cycler", "joiner", "lipsum",
+    "true", "false", "none", "tojson",
+    "tokenize", "return_dict", "return_tensors",
+})
+
+
+def declared_kwargs(template_text: str | None) -> list[str]:
+    """Return the sorted extra `chat_template_kwargs` keys referenced by a chat template."""
+    if not isinstance(template_text, str) or not template_text.strip():
+        return []
+    try:
+        from jinja2 import exceptions, meta
+        env = environment()
+    except (ImportError, RuntimeError):
+        return []
+    try:
+        ast = env.parse(template_text)
+    except exceptions.TemplateError:
+        return []
+    undeclared = meta.find_undeclared_variables(ast)
+    excluded = _BUILTIN_TEMPLATE_VARS | set(env.globals)
+    return sorted(name for name in undeclared - excluded if isinstance(name, str) and name)
