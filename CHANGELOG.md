@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-12-02
 ### Fixed
+- Pinned `nbxtensor==0.1.15` (explicit Windows `triton-windows>=3.5.0` error hints on floor and `PTXASError` import failures).
 - **Windows default engine (`core/runtime/engines.py`)**: default to `--compiled` (PyTorch) on Windows (`win32`) to match Windows packaging while keeping `--triton` as the default on Linux and macOS; explicit engine flags always win.
 - **Uncertified profiles never refused on `--triton` or `--compiled` conv3d (`{triton,pytorch}/prism/memory_budget.py`, `{triton,pytorch}/prism/op_workspace.py`)**: when an uncertified NVIDIA profile (`ada`, `turing`, `blackwell`, `blackwell_consumer`) omits `memory.deferred_drain_cliff_bytes` or `memory.compiled_conv3d_workspace_*`, Prism runs on the uncertified path (0 retained drain cliff with immediate drain — slower until measured — and 0 extra conv3d workspace when both conv3d keys are absent, logged once per profile; half-stated conv3d workspace profiles remain refused) instead of refusing the card.
 - **`neurobrix doctor` CUDA compatibility clarity (`cli/commands/doctor.py`, `core/runtime/setup_resolver.py`)**: accurately distinguish PTX compatibility (`runs via sm_XX+PTX` for `+PTX`/`compute_XX` tokens) from same-major binary compatibility (`runs via sm_XX binary`), treat architecture-specific `a`-suffix tokens (`sm_90a`, `sm_100a`) as exact-arch only, and keep exact install remedies for truly unsupported architectures.
