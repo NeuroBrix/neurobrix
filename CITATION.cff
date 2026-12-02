@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: "NeuroBrix"
+abstract: "Universal inference engine and CLI that runs language, speech, image, and video models from one open .nbx container format across NVIDIA and Apple GPUs without requiring PyTorch."
+version: "0.7.6"
+date-released: "2026-12-01"
+license: Apache-2.0
+repository-code: "https://github.com/NeuroBrix/neurobrix"
+url: "https://neurobrix.org"
+authors:
+  - family-names: Benkelaya
+    given-names: Hocine
+    orcid: "https://orcid.org/0009-0001-1740-4488"
+keywords:
+  - deep-learning
+  - inference-engine
+  - triton
+  - llm
+  - diffusion
+  - multimodal
+  - model-serving
+  - gpu
