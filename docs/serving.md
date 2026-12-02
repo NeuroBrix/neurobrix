@@ -586,3 +586,31 @@ for kind, event in work.generate_stream("Tell me a long story.", op_id="my-op", 
         print("\n", event["status"], event.get("steps"))   # "cancelled" and the tokens produced
 work.close(); control.close()
 ```
+
+## Slow-plan consent gate (HTTP `409 Conflict`)
+
+When `neurobrix serve --http` is started without `--accept-slow` and Prism selects a last-resort slow plan (Prism strategies `zero3`, `layer_streaming`, or on an accelerator machine `cpu_execution` / `cpu_streaming`, or any plan with an estimated duration of at least 1 hour):
+
+- Read-only endpoints **`GET /v1/models`** and **`GET /health`** **never** return `409`.
+- Generation / inference endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/embeddings`, `/v1/videos/*`) return **`409 Conflict`** (`Content-Type: application/json`) with a flat JSON object:
+
+```json
+{
+  "error": "slow_plan_consent_required",
+  "model": "Qwen/Qwen2.5-32B-Instruct",
+  "strategy": "cpu_offload",
+  "strategy_label": "CPU offload (weights streamed from system RAM)",
+  "estimate_s": 7200,
+  "estimate_display": "~2h 00m (~0.4 tok/s)",
+  "estimate_rate": {"value": 0.4, "unit": "tok/s"},
+  "message": "Loading Qwen/Qwen2.5-32B-Instruct requires CPU offload (weights streamed from system RAM) (estimated: ~2h 00m (~0.4 tok/s)). This may take a very long time. Resend with X-NeuroBrix-Accept-Slow: 1 to proceed."
+}
+```
+
+When hardware measurements cannot support an estimate, `estimate_s` and `estimate_rate` are `null` and `estimate_display` is `"unknown"`.
+
+To consent and proceed, resend the same request with either:
+1. **Header (preferred):** `X-NeuroBrix-Accept-Slow: 1` (accepts `"1"`, `"true"`, or `"yes"`, case-insensitive), or
+2. **JSON body fallback:** `"accept_slow": true` (validated as boolean and stripped before generation parameters are forwarded).
+
+Once consented for a served model instance (or when the daemon is launched with `neurobrix serve --accept-slow`), subsequent requests to that served model proceed without prompting again.

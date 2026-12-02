@@ -172,6 +172,7 @@ class ServingDaemon:
         max_context: Optional[int] = None,
         keep_alive: Optional[float] = None,
         watchdog_exit_fn=None,
+        accept_slow: bool = False,
     ):
         from neurobrix.core.state.price import validate_max_context
         max_context = validate_max_context(max_context)
@@ -179,8 +180,10 @@ class ServingDaemon:
         self._watchdog_exit_fn = watchdog_exit_fn or os._exit
         # `engine` is injected only by a test (a fake engine that yields tokens
         # without a model); the daemon builds its InferenceEngine.
+        self._accept_slow = bool(accept_slow)
         self._engine = (engine if engine is not None
-                        else InferenceEngine(model_name, hardware_id, mode, max_context=max_context))
+                        else InferenceEngine(model_name, hardware_id, mode, max_context=max_context,
+                                             accept_slow=self._accept_slow, defer_slow_consent=(http is not None)))
         # an Intel GPU refused at run time (pytorch/prism/intel_refusal.py): the daemon reloads once on the CPU plan — only
         # when it resolved the machine's profile itself (an explicit --hardware is the user's: it is not replaced)
         self._auto_hardware, self._intel_refused = not hardware_id, False
@@ -288,6 +291,7 @@ class ServingDaemon:
         record = wait_ready(proc, read_fd=read_fd,
                             ready_file=None if read_fd is not None else INSTANCE.ready_path,
                             poll_s=self._settings["ready_poll_s"])
+        _raise_if_slow_consent(record)
         if not _announce(record):
             if exit_parent:
                 sys.exit(1)
@@ -307,6 +311,7 @@ class ServingDaemon:
                  if getattr(self._engine, "max_context", None) is not None else []),
                *(["--keep-alive", str(self._keep_alive)]
                  if self._keep_alive is not None else []),
+               *(["--accept-slow"] if getattr(self, "_accept_slow", False) else []),
                "--foreground"]
         if self._http is not None:
             cmd.append("--http")
@@ -358,6 +363,12 @@ class ServingDaemon:
         _log.warning(f"[Daemon] reloaded on {new.hardware_id} after the Intel GPU's refusal")
         return said
 
+    def slow_plan_consent_pending(self):
+        return self._engine.slow_plan_consent_pending()
+
+    def grant_slow_consent(self) -> None:
+        self._worker.call(self._engine.grant_slow_consent, "grant_slow_consent")
+
     def served_name(self) -> str:
         """The one name of the model this daemon serves (the API's model id): the hub name `import` recorded
         beside its cache entry, else (an entry installed before 0.6.3) the entry's name (neurobrix/nbx/names.py)."""
@@ -394,6 +405,7 @@ class ServingDaemon:
             _log.debug(f"[Serve] Log: {LOG_PATH}")
 
             record = wait_ready(_ForkedChild(pid), read_fd=read_fd)
+            _raise_if_slow_consent(record)
             ok = _announce(record)
             if exit_parent:
                 sys.exit(0 if ok else 1)
@@ -434,7 +446,11 @@ class ServingDaemon:
         rec = {"state": "failed" if error is not None else "ready", "pid": os.getpid(),
                "model": self._engine.model_name, **daemon_identity()}
         if error is not None:
+            from neurobrix.core.slow_consent import SLOW_CONSENT_ERROR_CODE, SlowPlanConsentRequired
             rec["error"] = f"{type(error).__name__}: {error}"
+            if isinstance(error, SlowPlanConsentRequired):
+                rec["error_code"] = SLOW_CONSENT_ERROR_CODE
+                rec["slow_consent"] = error.to_record()
         else:
             from neurobrix.core.paths import cache_dir
             from neurobrix.nbx.names import name_of
@@ -1123,8 +1139,23 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
                     continue   # written just before the exit: read it
                 break
             time.sleep(poll_s)
-    return {"state": "failed", "pid": proc.pid,
-            "error": f"the daemon process exited with code {code} before it was ready; see {LOG_PATH}"}
+    from neurobrix.core.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SLOW_CONSENT_ERROR_CODE
+    rec = {"state": "failed", "pid": proc.pid, "exit_code": code,
+           "error": f"the daemon process exited with code {code} before it was ready; see {LOG_PATH}"}
+    if code == EXIT_SLOW_PLAN_CONSENT_REQUIRED:
+        rec["error_code"] = SLOW_CONSENT_ERROR_CODE
+    return rec
+
+
+def _raise_if_slow_consent(record: Dict[str, Any]) -> None:
+    """Propagate a child daemon slow-plan consent refusal to the parent CLI process."""
+    from neurobrix.core.slow_consent import SLOW_CONSENT_ERROR_CODE, SlowPlanConsentRequired
+    if record.get("error_code") != SLOW_CONSENT_ERROR_CODE:
+        return
+    payload = record.get("slow_consent")
+    if isinstance(payload, dict):
+        raise SlowPlanConsentRequired.from_record(payload)
+    raise SlowPlanConsentRequired.from_record({"model": record.get("model") or "model"})
 
 
 def _announce(record: Dict[str, Any]) -> bool:

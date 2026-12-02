@@ -42,3 +42,15 @@ def model_not_found(asked: Any, served: str) -> ApiError:
                          f"model: start another with `neurobrix serve --model {asked}`).",
                     "invalid_request_error", "model", "model_not_found")
 
+
+
+class SlowConsentApiError(ApiError):
+    """HTTP 409 Conflict with the flat JSON body defined by the v1 Slow-Plan Consent Contract."""
+
+    def __init__(self, model: str, assessment: Any) -> None:
+        from neurobrix.core.slow_consent import build_slow_consent_payload
+        self._payload = build_slow_consent_payload(model, assessment)
+        super().__init__(409, self._payload["message"], "slow_plan_consent_required", None, "slow_plan_consent_required")
+
+    def body(self) -> Dict[str, Any]:
+        return dict(self._payload)

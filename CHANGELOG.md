@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- **Slow-plan consent gate (`{pytorch,triton}/prism/slow_plan.py`, `core/slow_consent.py`, `cli/slow_consent.py`, `serving/`)**: Prism now flags last-resort slow plans (CPU offload, layer streaming, full CPU execution, or estimated duration >= 1 hour) with honest hardware-measured duration/rate estimates (`"unknown"` when hardware facts are absent). Added `--accept-slow` to `neurobrix run`, `neurobrix chat`, and `neurobrix serve` with named exit code `EXIT_SLOW_PLAN_CONSENT_REQUIRED = 75`, plus the HTTP `409 Conflict` (`slow_plan_consent_required`) contract on inference routes with `X-NeuroBrix-Accept-Slow` header and `"accept_slow": true` body consent retry while keeping `/v1/models` and `/health` exempt.
 
 ## [0.7.10] - 2026-12-02
 ### Fixed

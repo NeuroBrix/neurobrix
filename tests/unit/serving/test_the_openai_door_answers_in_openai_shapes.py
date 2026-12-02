@@ -58,6 +58,12 @@ class PieceTokenizer:
 
 class FakeEngine:
     model_name = "fake-model"
+
+    def slow_plan_consent_pending(self):
+        return None
+
+    def grant_slow_consent(self):
+        pass
     _warm_serving = True
     _session = None
     hardware_id = "none"

@@ -118,7 +118,8 @@ class InferenceEngine:
     """
 
     def __init__(self, model_name: str, hardware_id: str, mode: str = "compiled",
-                 max_context: Optional[int] = None):
+                 max_context: Optional[int] = None, accept_slow: bool = False,
+                 defer_slow_consent: bool = False):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
         self.hardware_id = hardware_id
@@ -136,6 +137,40 @@ class InferenceEngine:
         self._is_loaded = False
         self._warm_serving = False  # True if strategy supports persistent weights
         self._device = None        # Primary device string (set during load)
+        self._slow_consent_granted = bool(accept_slow)
+        self._defer_slow_consent = bool(defer_slow_consent)
+        self._slow_plan_assessment = None
+        self._prewarm_deferred = False
+
+
+    def _plan_and_gate_slow(self, hw_profile, input_config):
+        from neurobrix.core.slow_consent import SlowPlanConsentRequired
+        solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
+        plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode)
+        stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
+        assessment = stamp_plan(plan, hw_profile)
+        self._slow_plan_assessment = assessment
+        if assessment.requires_slow_consent and not self._slow_consent_granted:
+            if not self._defer_slow_consent:
+                raise SlowPlanConsentRequired(self.model_name, assessment)
+            self._prewarm_deferred = True
+        return plan, resolved_cfg
+
+    def _maybe_prewarm(self) -> None:
+        if not self._prewarm_deferred:
+            self._prewarm()
+
+    def slow_plan_consent_pending(self):
+        assessment = self._slow_plan_assessment
+        if assessment is not None and assessment.requires_slow_consent and not self._slow_consent_granted:
+            return assessment
+        return None
+
+    def grant_slow_consent(self) -> None:
+        self._slow_consent_granted = True
+        if self._prewarm_deferred:
+            self._prewarm_deferred = False
+            self._prewarm()
 
     def load(self) -> None:
         """
@@ -201,11 +236,8 @@ class InferenceEngine:
             max_context=self.max_context,
         )
 
-        # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py); the input
-        # config it was priced at is the daemon's, so a re-plan prices the same rows
-        solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
-        self._plan, input_config = solve_served(self._container, hw_profile, input_config, mode=self.mode)
-        self._input_config = input_config
+        # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)
+        self._plan, self._input_config = self._plan_and_gate_slow(hw_profile, input_config)
 
         # 3b. Resolve primary device from plan
         self._device = self._plan.primary_device
@@ -250,8 +282,8 @@ class InferenceEngine:
 
         self._executor.setup()
 
-        # 7. Pre-warm weights for warm strategies (load into VRAM now, not on R1)
-        self._prewarm()
+        # 7. Pre-warm weights for warm strategies (deferred when waiting for HTTP slow-plan consent)
+        self._maybe_prewarm()
 
         t_load = time.time() - t_start
         self._is_loaded = True
