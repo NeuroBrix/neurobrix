@@ -2388,7 +2388,7 @@ def runtime_card_facts(index: int) -> dict:
         if measured is None:
             return {}
         total, own = measured
-        if total <= 0 or own < 0:
+        if total <= 0 or not own or own <= 0:
             return {}
         return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
     except _nbx_device.NoGpuRuntime:  # no runtime here: the facts are absent, said by the shadow's refusal

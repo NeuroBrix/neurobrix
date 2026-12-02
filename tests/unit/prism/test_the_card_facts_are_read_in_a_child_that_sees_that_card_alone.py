@@ -40,8 +40,11 @@ def test_the_facts_are_the_librarys_reads_and_nothing_else(monkeypatch):
     def no_tool(*a, **k):
         raise AssertionError(f"the engine queried a tool of its own: {a}")
     monkeypatch.setattr(subprocess, "run", no_tool)
-    monkeypatch.setattr(A._nbx_memory, "device_total_bytes", lambda i: 16151 << 20)
-    monkeypatch.setattr(PM, "process_device_bytes", lambda i: 306 << 20)
+    monkeypatch.setattr(PM, "measure_runtime_context", lambda i: (16151 << 20, 306 << 20))
     assert A.runtime_card_facts(0) == {"runtime_total_mb": 16151, "runtime_context_mb": 306}
-    monkeypatch.setattr(PM, "process_device_bytes", lambda i: None)      # no per-process accounting: no reading
+    monkeypatch.setattr(PM, "measure_runtime_context", lambda i: None)              # no reading: {}
+    assert A.runtime_card_facts(0) == {}
+    monkeypatch.setattr(PM, "measure_runtime_context", lambda i: (16151 << 20, 0))  # 0 MB is never a valid reading
+    assert A.runtime_card_facts(0) == {}
+    monkeypatch.setattr(PM, "measure_runtime_context", lambda i: (16151 << 20, -1)) # negative is never a valid reading
     assert A.runtime_card_facts(0) == {}
