@@ -104,11 +104,12 @@ def test_prism_plans_a_small_model_on_a_detected_card_of_each_added_architecture
     assert {c.device for c in plan.components.values()} == {"cuda:0"}, (plan.strategy, plan.selection_reason)
 
 
-def test_a_triton_plan_on_a_documentation_sourced_profile_is_refused_by_name(monkeypatch):
-    """The Triton branch's dead-tensor queue is measured on a card, never read from a document: absent from the
-    profile, the plan names it instead of guessing it."""
-    with pytest.raises(PlanNotComputable, match="deferred_drain_cliff_bytes"):
-        _plan(monkeypatch, "ada", "triton", False)
+def test_a_triton_plan_on_a_documentation_sourced_profile_is_planned_not_refused(monkeypatch):
+    """The Triton branch's dead-tensor queue is not stated in ada.yml: never refused; planned on the
+    uncertified path with 0 deferred-drain cliff assumed."""
+    plan = _plan(monkeypatch, "ada", "triton", False)
+    assert {c.device for c in plan.components.values()} == {"cuda:0"}, (plan.strategy, plan.selection_reason)
+    assert all(c.deferred_drain_cliff_bytes == 0 for c in plan.components.values())
 
 
 @pytest.mark.parametrize("cc,card", [("8.6", "NVIDIA A10 / RTX 3090"), ("8.7", "Jetson Orin")])

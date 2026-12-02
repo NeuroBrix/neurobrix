@@ -110,7 +110,7 @@ def test_a_state_enters_as_the_seam_its_producer_made():
 
 
 def test_a_conv3d_is_priced_with_the_workspace_its_vendor_states():
-    """MPS's conv3d takes about its input's size beside input and output (the Mac's measurement, 2026-10-17: VACE's
+    """MPS's conv3d takes about its input's size beside input and output (the Apple Silicon measurement, 2026-10-17: VACE's
     encoder chunk 19.3 GB on Metal against 10.9 GB priced); the vendor file states the fraction
     (`memory.compiled_conv3d_workspace_input_fraction`), the profile adds it on the input as the conv reads it (at its
     cast width). Red if the workspace is not added, or added on the wrong tensor or width."""
@@ -171,5 +171,6 @@ def test_a_vendor_that_states_no_conv3d_workspace_is_refused_by_name():
     big = 10 << 30                                                       # above the M4 Pro's floor: the fraction decides
     assert conv3d_workspace_bytes(vendor_memory_of("nvidia", "volta"), big) == 0
     assert conv3d_workspace_bytes(vendor_memory_of("apple", "apple_m4_pro"), big) == int(big * 1.6)     # re-measured 2026-11-05 (run 37b)
-    with pytest.raises(KeyError, match="compiled_conv3d_workspace_input_fraction"):
+    with pytest.raises(KeyError, match="half-stated"):
         conv3d_workspace_bytes({"compiled_conv3d_workspace_floor_bytes": 0}, 1)
+    assert conv3d_workspace_bytes({}, 1) == 0

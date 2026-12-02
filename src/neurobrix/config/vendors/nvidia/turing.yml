@@ -17,8 +17,9 @@
 #     PyTorch is installed (--compiled) reads none of them.
 #   * memory.compiled_conv3d_workspace_*: absent, a compiled plan holding a 3-D convolution is refused by
 #     name (pytorch/prism/op_workspace.conv3d_workspace_bytes).
-#   * the autotune bucket ladders (autotune.buckets): absent, a Triton launch key on this profile is refused by
-#     name (nbxtensor ops/autotune_bucket.ladder_for).
+#   * the autotune bucket ladders (autotune.buckets): provided by the library half
+#     (nbxtensor/backend/devices/nvidia/turing.yml) and merged by core/config/loader.py; uncertified keys
+#     run on this architecture rather than being refused.
 #   * measured: (bandwidths, rates): measured at a machine's first launch, never written here.
 
 # The engine's device string for the CUDA platform (the PyTorch branch's `cuda`, the Triton launcher's CUDA backend).

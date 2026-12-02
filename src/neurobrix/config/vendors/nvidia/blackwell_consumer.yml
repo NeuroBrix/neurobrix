@@ -14,7 +14,7 @@
 #   blackwell.yml (10.x, B200: 227 KB of shared memory per block where 12.x documents 99 KB).
 #
 # What this file does NOT state, and what the engine does without it (as nvidia/ada.yml):
-#   * The Triton branch's tuning values (block_sizes, sdpa_thresholds, autotune buckets and screen,
+#   * The Triton branch's tuning values (block_sizes, sdpa_thresholds, autotune screen (autotune.buckets is provided by nbxtensor/backend/devices/nvidia/blackwell_consumer.yml),
 #     tiling.extent_lattice, pipelining.max_num_stages) and its dead-tensor queue
 #     (memory.deferred_drain_*): no vendor document gives them; they are measured on a card. Absent,
 #     a --triton plan on this architecture is refused by name (pytorch/prism/memory_budget.py
