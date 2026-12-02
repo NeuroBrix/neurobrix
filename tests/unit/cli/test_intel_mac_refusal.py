@@ -31,7 +31,7 @@ def test_setup_resolver_refuses_intel_mac_by_name(machine: str, branch):
     assert "Intel Mac" in plan.refusal_reason
 
 
-def test_cmd_setup_refuses_intel_mac_cleanly_without_traceback(monkeypatch, capsys, tmp_path):
+def test_cmd_setup_refuses_intel_mac_cleanly_without_stack_dump(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path))
@@ -64,7 +64,7 @@ def test_cmd_setup_json_refuses_intel_mac_cleanly(monkeypatch, capsys, tmp_path)
     assert "Intel Mac" in payload["refusal_reason"]
 
 
-def test_cmd_doctor_refuses_intel_mac_cleanly_without_traceback(monkeypatch, capsys):
+def test_cmd_doctor_refuses_intel_mac_cleanly_without_stack_dump(monkeypatch, capsys):
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
 
