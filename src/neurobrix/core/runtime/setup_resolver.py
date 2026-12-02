@@ -121,6 +121,34 @@ def is_intel_mac(os_name: Optional[str] = None, machine: Optional[str] = None) -
     return sys_os == "macos" and mach in _INTEL_MAC_MACHINES
 
 
+WINDOWS_VCREDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+
+
+def is_windows_vcredist_error(
+    detail: str,
+    *,
+    winerror: Optional[int] = None,
+    platform_name: Optional[str] = None,
+) -> bool:
+    """Return True when a Windows PyTorch load failure indicates a missing VC++ Redistributable."""
+    plat = (platform_name if platform_name is not None else sys.platform).lower()
+    if not plat.startswith("win"):
+        return False
+    if winerror == 126:
+        return True
+    low = (detail or "").lower()
+    return ("winerror 126" in low) or ("c10.dll" in low) or ("dll load failed" in low)
+
+
+def windows_vcredist_remedy() -> str:
+    """Actionable Windows remediation for missing Microsoft Visual C++ Redistributable (x64)."""
+    return (
+        "PyTorch failed to load its native runtime DLLs (c10.dll / WinError 126). "
+        "Install the Microsoft Visual C++ Redistributable (x64) from "
+        f"{WINDOWS_VCREDIST_URL}, then re-run this command."
+    )
+
+
 def _probe_nvidia_nvml() -> List[DetectedDevice]:
     lib_names = ("nvml.dll",) if os.name == "nt" else ("libnvidia-ml.so.1", "libnvidia-ml.so")
     nvml = None

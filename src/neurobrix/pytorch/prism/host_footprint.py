@@ -317,9 +317,17 @@ def process_footprint_now() -> int:
                         ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
         c = _Counters()
         c.cb = ctypes.sizeof(_Counters)
-        process = ctypes.windll.kernel32.GetCurrentProcess()
-        if not ctypes.windll.psapi.GetProcessMemoryInfo(process, ctypes.byref(c), c.cb):
-            raise RuntimeError(f"ZERO FALLBACK: GetProcessMemoryInfo failed ({ctypes.windll.kernel32.GetLastError()})")
+        kernel32 = ctypes.windll.kernel32
+        psapi = ctypes.windll.psapi
+        kernel32.GetCurrentProcess.argtypes = []
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.GetLastError.argtypes = []
+        kernel32.GetLastError.restype = wintypes.DWORD
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        process = kernel32.GetCurrentProcess()
+        if not psapi.GetProcessMemoryInfo(process, ctypes.byref(c), c.cb):
+            raise RuntimeError(f"ZERO FALLBACK: GetProcessMemoryInfo failed ({kernel32.GetLastError()})")
         return int(c.WorkingSetSize)
     raise RuntimeError(f"ZERO FALLBACK: no reader of a process's footprint on {sys.platform}")
 

@@ -11,6 +11,8 @@ from neurobrix.core.runtime.setup_resolver import (
     cuda_arch_compat_note,
     cuda_arch_runnable,
     is_intel_mac,
+    is_windows_vcredist_error,
+    windows_vcredist_remedy,
 )
 
 import logging
@@ -157,6 +159,21 @@ def _intel_mac_refusal() -> list[str] | None:
     return [INTEL_MAC_REFUSAL_REASON]
 
 
+def _handle_torch_load_error(exc: OSError, triton_ready: bool, triton_says: str) -> list[str]:
+    winerror = getattr(exc, "winerror", None)
+    if is_windows_vcredist_error(str(exc), winerror=winerror):
+        remedy = windows_vcredist_remedy()
+        print(f"  PyTorch engine: installed, but failed to load ({exc})")
+        print(f"    {remedy}")
+        detail = remedy
+    else:
+        print(f"  PyTorch engine: installed, but failed to load ({exc})")
+        detail = f"PyTorch is installed, but importing torch failed: {exc}"
+    if triton_ready:
+        return []
+    return [f"Neither engine can run: the Triton engine is {triton_says}; {detail}"]
+
+
 def _report_gpu_drivers() -> None:
     if _apple_silicon():
         # an Apple GPU sits on no PCI bus nbxtensor reads: said as what it is, never "no GPU found"
@@ -191,7 +208,10 @@ def check_compute_environment() -> list[str]:
         if not triton_ready:
             problems.append(f"Neither engine can run: the Triton engine is {triton_says}; PyTorch is not installed")
         return problems
-    import torch
+    try:
+        import torch
+    except OSError as exc:
+        return _handle_torch_load_error(exc, triton_ready, triton_says)
 
     cuda_build = getattr(torch.version, "cuda", None)
     hip_build = getattr(torch.version, "hip", None)

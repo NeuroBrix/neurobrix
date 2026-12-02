@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.10] - 2026-12-02
+### Fixed
+- **64-bit Windows `ctypes` handle truncation (`{pytorch,triton}/prism/host_footprint.py`, `serving/client.py`, `nbx/atomic_install.py`)**: set explicit `argtypes` and `restype` (`wintypes.HANDLE`, `wintypes.DWORD`, `wintypes.BOOL`) on `GetCurrentProcess`, `GetProcessMemoryInfo`, `OpenProcess`, `CloseHandle`, and `GetLastError` so 64-bit process handles are never truncated to 32-bit `c_int` (`WinError 6: ERROR_INVALID_HANDLE`) on Windows x64.
+- **`neurobrix setup` exit code propagation & Windows VC++ Redistributable guidance (`cli/__init__.py`, `cli/commands/setup.py`, `core/runtime/setup_resolver.py`)**: propagate non-zero return codes from `neurobrix setup` (never silently exit `0` when post-install verification fails), and print an actionable remediation link to the Microsoft Visual C++ Redistributable (x64) (`https://aka.ms/vs/17/release/vc_redist.x64.exe`) when PyTorch fails to load `c10.dll` (`WinError 126`).
+- **`neurobrix doctor` clean handling of missing Windows runtime DLLs (`cli/commands/doctor.py`)**: catch `OSError` / `WinError 126` when importing `torch` instead of crashing with an unhandled exception, report the missing Microsoft Visual C++ Redistributable (x64) with its download link in both human and `--json` modes, and exit non-zero when no engine is runnable; documented the `vc_redist.x64.exe` prerequisite in `README.md` and `docs/getting-started/installation.md`.
+
 ## [0.7.9] - 2026-12-02
 ### Fixed
 - Pinned `nbxtensor==0.1.16` (Windows WDDM device-level NVML context memory delta and Triton-free imports on the `--compiled` / PyTorch path).

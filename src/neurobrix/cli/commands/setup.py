@@ -12,8 +12,10 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 from neurobrix.core.runtime.setup_resolver import (
     SetupPlan,
     detect_hardware_fast,
+    is_windows_vcredist_error,
     load_runtime_matrix,
     resolve_runtime_plan,
+    windows_vcredist_remedy,
 )
 
 _ARCH_RE = re.compile(r"^(sm|compute)_(\d+)(\d)(?:\+ptx)?$", re.IGNORECASE)
@@ -152,7 +154,10 @@ def cmd_setup(args) -> int:
     ok, detail = _verify_installed(plan)
     print(f"Verification: {detail}")
     if not ok:
-        print("Verification failed: installed build does not match this hardware.", file=sys.stderr)
+        if is_windows_vcredist_error(detail):
+            print(f"Verification failed: {windows_vcredist_remedy()}", file=sys.stderr)
+        else:
+            print("Verification failed: installed build does not match this hardware.", file=sys.stderr)
         return 1
     print("Setup complete and verified.")
     return 0

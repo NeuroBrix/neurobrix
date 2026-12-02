@@ -128,6 +128,8 @@ neurobrix setup --branch pytorch
 neurobrix doctor
 ```
 
+On Windows, PyTorch requires the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) (`vc_redist.x64.exe`).
+
 If you prefer to install PyTorch manually from a specific index (see the selector on
 [pytorch.org](https://pytorch.org/get-started/locally/)):
 

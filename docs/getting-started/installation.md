@@ -80,9 +80,10 @@ The PyTorch engine also runs on the Apple GPU, through MPS: `pip install torch "
 ## Windows
 
 Windows: support is on main and comes with the next release. On main it runs the PyTorch engine (`--compiled`,
-`--sequential`); PyPI publishes no triton for Windows, so `--triton` is refused by name. After
-`pip install "neurobrix[pytorch]"`, run `neurobrix setup` (it picks the PyTorch build for your GPU)
-and `neurobrix doctor`.
+`--sequential`); PyPI publishes no triton for Windows, so `--triton` is refused by name. On a fresh Windows
+installation, install the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe)
+(`vc_redist.x64.exe`) required by PyTorch (`c10.dll`), then after `pip install "neurobrix[pytorch]"`, run
+`neurobrix setup` (it picks the PyTorch build for your GPU) and `neurobrix doctor`.
 
 ## CPU only
 

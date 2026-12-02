@@ -127,7 +127,14 @@ def _is_our_dead_lock(owner: dict) -> bool:
     if os.name == "nt":
         # os.kill(pid, 0) sends CTRL_C_EVENT on Windows: the process is asked of the kernel instead
         import ctypes
+        from ctypes import wintypes
         kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.GetLastError.argtypes = []
+        kernel32.GetLastError.restype = wintypes.DWORD
         handle = kernel32.OpenProcess(0x1000, False, pid)      # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             return kernel32.GetLastError() == 87               # ERROR_INVALID_PARAMETER: no such process
