@@ -1274,7 +1274,7 @@ class PrismSolver:
                         # the decode cache's card(s): what the components held there AND the card's share of the cache
                         # leave it, as the cache was sized (`_kv_card_left`)
                         room_mb = min(room_mb, left[key] / mib)
-                    cliffs[key] = planned_drain_cliff_bytes(memory, room_mb * mib)
+                    cliffs[key] = planned_drain_cliff_bytes(memory, room_mb * mib, profile_label=str(getattr(getattr(dev, "spec", None), "architecture", "") or ""))
                 own.append(cliffs[key])
             # A component spread over several cards runs one queue per card's sequence; it
             # carries the smallest of their cliffs, so no card it touches is drained above its own.
@@ -1758,7 +1758,7 @@ class PrismSolver:
         memory = vendor_memory(min(profile.devices, key=lambda d: d.memory_mb))
 
         def cudnn(x_shape, w_shape, attrs, x_width, out_width):
-            return conv3d_workspace_bytes(memory, math.prod(int(d) for d in x_shape) * int(x_width))
+            return conv3d_workspace_bytes(memory, math.prod(int(d) for d in x_shape) * int(x_width), profile_label=str(getattr(min(profile.devices, key=lambda d: d.memory_mb), "architecture", "") or ""))
         return cudnn
 
     def _assign_attention_budgets(self, plan, profile) -> None:
@@ -1981,7 +1981,7 @@ class PrismSolver:
         if memory is None:
             return 0.0
         try:
-            return reading(memory) / (1024 * 1024)
+            return reading(memory, profile_label=str(getattr(getattr(dev, "spec", None), "architecture", "") or "")) / (1024 * 1024)
         except KeyError as exc:
             spec = dev.spec
             raise PlanNotComputable(f"{dev.device_string} ({spec.architecture}): {exc.args[0]}") from exc

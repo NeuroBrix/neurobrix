@@ -35,6 +35,7 @@ census enumerating rungs; a measurement), said in clear.
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from typing import List, Optional
@@ -224,7 +225,24 @@ def refused_card(memory: dict) -> None:
         raise KeyError(str(memory["triton_refused"]))
 
 
-def deferred_drain_policy_of(memory: dict) -> tuple:
+_log = logging.getLogger(__name__)
+_UNCERTIFIED_DRAIN_LOGGED: set = set()
+
+
+def _log_uncertified_drain_once(profile_label: str, key: str) -> None:
+    token = (profile_label or "unknown", key)
+    if token in _UNCERTIFIED_DRAIN_LOGGED:
+        return
+    _UNCERTIFIED_DRAIN_LOGGED.add(token)
+    who = f" ({profile_label})" if profile_label else ""
+    _log.warning(
+        "Uncertified hardware profile%s: memory.%s is absent; running on the uncertified Triton "
+        "path with no deferred-drain cliff assumed (0 bytes retained, immediate drain).",
+        who, key,
+    )
+
+
+def deferred_drain_policy_of(memory: dict, *, profile_label: str = "") -> tuple:
     """The Triton engine's deferred-free drain policy from ONE vendor profile's `memory:` section,
     as `(cliff_bytes, floor_bytes, pressure_reserve_bytes, freecheck_interval)` — the pure reading
     shared by the runtime (`deferred_drain_policy` below, which the hot loops drain by) and the
@@ -234,19 +252,25 @@ def deferred_drain_policy_of(memory: dict) -> tuple:
     The hot loops retire every dead or overwritten tensor onto a queue and free it only after a
     device sync, when the queue reaches `cliff` bytes (or, with the pressure branch armed and the
     allocator pool off, earlier). Between two drains the queue's bytes are dead to the program and
-    alive to the card. A profile that does not state its cliff is refused by name: the figure is
-    both a runtime knob and a planned price, and neither may be guessed."""
+    alive to the card. When an uncertified profile omits `deferred_drain_cliff_bytes` (or sets it
+    to null), no figure is guessed and the card is not refused: `(0, 0, 0, 1 << 30)` is returned
+    (immediate drain, 0 bytes retained) and logged once per profile/key."""
     refused_card(memory)
-    if "deferred_drain_cliff_bytes" not in (memory or {}):
-        raise KeyError("ZERO FALLBACK: the vendor profile's memory section declares no "
-                       "deferred_drain_cliff_bytes — the Triton engine's dead-tensor queue has "
-                       "no stated ceiling, so neither the run nor the plan can size it")
-    cliff = int(memory["deferred_drain_cliff_bytes"])
-    reserve = int(memory.get("deferred_drain_pressure_reserve_bytes", 0))
+    mem = memory or {}
+    cliff_raw = mem.get("deferred_drain_cliff_bytes")
+    if cliff_raw is None:
+        _log_uncertified_drain_once(profile_label, "deferred_drain_cliff_bytes")
+        return (0, 0, 0, 1 << 30)
+    cliff = int(cliff_raw)
+    reserve = int(mem.get("deferred_drain_pressure_reserve_bytes") or 0)
     if reserve <= 0:
         return (cliff, cliff, 0, 1 << 30)
-    floor = min(int(memory["deferred_drain_floor_bytes"]), cliff)
-    interval = max(1, int(memory.get("deferred_drain_freecheck_interval", 8)))
+    floor_raw = mem.get("deferred_drain_floor_bytes")
+    if floor_raw is None:
+        _log_uncertified_drain_once(profile_label, "deferred_drain_floor_bytes")
+        return (cliff, cliff, 0, 1 << 30)
+    floor = min(int(floor_raw), cliff)
+    interval = max(1, int(mem.get("deferred_drain_freecheck_interval") or 8))
     return (cliff, floor, reserve, interval)
 
 
@@ -264,12 +288,15 @@ def deferred_drain_policy() -> tuple:
         raise RuntimeError("ZERO FALLBACK: the Triton hot loop sizes its dead-tensor queue from the hardware profile's "
                            "vendor file, and no profile with a device was declared for this run "
                            "(triton.dtype.declare_hardware_profile)")
-    brand = devices[0].brand
-    return deferred_drain_policy_of(get_vendor_config(getattr(brand, "value", brand), devices[0].architecture)
-                                    .get("memory", {}))
+    brand = getattr(devices[0].brand, "value", devices[0].brand)
+    arch = devices[0].architecture
+    return deferred_drain_policy_of(
+        get_vendor_config(brand, arch).get("memory", {}),
+        profile_label=f"{brand}/{arch}",
+    )
 
 
-def deferred_drain_retained_bytes(memory: dict) -> int:
+def deferred_drain_retained_bytes(memory: dict, *, profile_label: str = "") -> int:
     """The most dead bytes a Triton hot loop's queue holds at any allocation: its CLIFF.
 
     Why the cliff bounds it exactly: the loop appends an op's evicted tensors AFTER the op ran and
@@ -278,7 +305,7 @@ def deferred_drain_retained_bytes(memory: dict) -> int:
     the cliff, not the floor, is what a card must hold room for. The door pins it as it pins the
     run's cliff."""
     door = _drain_door_bytes()
-    return door if door > 0 else deferred_drain_policy_of(memory)[0]
+    return door if door > 0 else deferred_drain_policy_of(memory, profile_label=profile_label)[0]
 
 
 def _drain_door_bytes() -> int:
@@ -292,25 +319,28 @@ def _drain_door_bytes() -> int:
         return 0
 
 
-def deferred_drain_floor_of(memory: dict) -> int:
+def deferred_drain_floor_of(memory: dict, *, profile_label: str = "") -> int:
     """The SMALLEST queue a plan may leave the Triton hot loop: the profile's
     `deferred_drain_floor_bytes`, clamped to the cliff.
 
     Source: the same key the runtime's pressure branch drains early at (`deferred_drain_policy_of`)
     — the profile's statement of the queue size below which draining costs more than it frees
-    (each drain is a device sync, then a free per dead tensor). A plan leaving less room than this
-    beside a component held whole would make the hot loop drain after nearly every op; such a
-    component is not held whole. A profile that does not state it is refused by name."""
+    (each drain is a device sync, then a free per dead tensor). On an uncertified profile that
+    omits `deferred_drain_cliff_bytes` or `deferred_drain_floor_bytes`, no figure is guessed and
+    the card is not refused: 0 is returned and logged once per profile/key."""
     refused_card(memory)
-    if "deferred_drain_floor_bytes" not in (memory or {}):
-        raise KeyError("ZERO FALLBACK: the vendor profile's memory section declares no "
-                       "deferred_drain_floor_bytes — the smallest drain cliff a plan may leave the "
-                       "Triton engine's dead-tensor queue is not stated, so no component can be "
-                       "judged whole beside it")
-    return min(int(memory["deferred_drain_floor_bytes"]), deferred_drain_policy_of(memory)[0])
+    mem = memory or {}
+    if mem.get("deferred_drain_cliff_bytes") is None:
+        _log_uncertified_drain_once(profile_label, "deferred_drain_cliff_bytes")
+        return 0
+    floor_raw = mem.get("deferred_drain_floor_bytes")
+    if floor_raw is None:
+        _log_uncertified_drain_once(profile_label, "deferred_drain_floor_bytes")
+        return 0
+    return min(int(floor_raw), deferred_drain_policy_of(mem, profile_label=profile_label)[0])
 
 
-def planned_drain_cliff_bytes(memory: dict, room_bytes: float) -> int:
+def planned_drain_cliff_bytes(memory: dict, room_bytes: float, *, profile_label: str = "") -> int:
     """THE drain cliff a plan gives one device, read by Prism (which plans and prices it) and, through
     the plan, by the Triton hot loop (which drains at it):
 
@@ -323,10 +353,10 @@ def planned_drain_cliff_bytes(memory: dict, room_bytes: float) -> int:
     door = _drain_door_bytes()
     if door > 0:
         return door
-    return max(0, min(deferred_drain_policy_of(memory)[0], int(room_bytes)))
+    return max(0, min(deferred_drain_policy_of(memory, profile_label=profile_label)[0], int(room_bytes)))
 
 
-def planned_drain_floor_bytes(memory: dict) -> int:
+def planned_drain_floor_bytes(memory: dict, *, profile_label: str = "") -> int:
     """The room a component held whole must leave the queue: the floor, or the door's pinned cliff."""
     door = _drain_door_bytes()
-    return door if door > 0 else deferred_drain_floor_of(memory)
+    return door if door > 0 else deferred_drain_floor_of(memory, profile_label=profile_label)

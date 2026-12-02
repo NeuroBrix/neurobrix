@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Windows default engine (`core/runtime/engines.py`)**: default to `--compiled` (PyTorch) on Windows (`win32`) to match Windows packaging while keeping `--triton` as the default on Linux and macOS; explicit engine flags always win.
-- **`neurobrix doctor` PTX compatibility clarity (`cli/commands/doctor.py`, `core/runtime/setup_resolver.py`)**: explicitly report `ok (runs via sm_XX+PTX)` when a GPU such as Ada (`sm_89`) runs on a PyTorch build (e.g. `2.14.0+cu126`) via PTX/binary compatibility, while keeping exact install remedies for truly unsupported architectures.
+- **Uncertified profiles never refused on `--triton` or `--compiled` conv3d (`{triton,pytorch}/prism/memory_budget.py`, `{triton,pytorch}/prism/op_workspace.py`)**: when an uncertified NVIDIA profile (`ada`, `turing`, `blackwell`, `blackwell_consumer`) omits `memory.deferred_drain_cliff_bytes` or `memory.compiled_conv3d_workspace_*`, Prism runs on the uncertified path (0 retained drain cliff / 0 extra conv3d workspace, logged once per profile) instead of refusing the card.
+- **`neurobrix doctor` CUDA compatibility clarity (`cli/commands/doctor.py`, `core/runtime/setup_resolver.py`)**: accurately distinguish PTX compatibility (`runs via sm_XX+PTX` for `+PTX`/`compute_XX` tokens) from same-major binary compatibility (`runs via sm_XX binary`), treat architecture-specific `a`-suffix tokens (`sm_90a`, `sm_100a`) as exact-arch only, and keep exact install remedies for truly unsupported architectures.
 - **NVIDIA vendor profile docs (`config/vendors/nvidia/{ada,turing,blackwell,blackwell_consumer}.yml`)**: updated header notes to reflect that `autotune.buckets` is supplied by the merged `nbxtensor` library half and uncertified keys run.
 
 ## [0.7.6] - 2026-12-01

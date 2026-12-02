@@ -8,23 +8,43 @@ max(floor, fraction x input)); 0 on cuDNN. A vendor file that does not state eit
 conv3d priced on it — no default. Torch-free: Prism reads it, the Triton branch may import it (R33)."""
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict
 
+_log = logging.getLogger(__name__)
+_UNCERTIFIED_CONV3D_LOGGED: set = set()
 
-def _stated(memory: Dict[str, Any], key: str, what: str) -> float:
-    if key not in memory:
-        raise KeyError(f"ZERO FALLBACK: the vendor file states no memory.{key} — {what}; a plan holding a 3-D "
-                       "convolution cannot be priced on it")
-    v = float(memory[key])
+
+def _log_uncertified_conv3d_once(profile_label: str) -> None:
+    token = profile_label or "unknown"
+    if token in _UNCERTIFIED_CONV3D_LOGGED:
+        return
+    _UNCERTIFIED_CONV3D_LOGGED.add(token)
+    who = f" ({profile_label})" if profile_label else ""
+    _log.warning(
+        "Uncertified hardware profile%s: memory.compiled_conv3d_workspace_* is absent; returning 0 "
+        "extra conv3d workspace on the uncertified path.",
+        who,
+    )
+
+
+def _nonneg(value: Any, key: str) -> float:
+    v = float(value)
     if v < 0:
         raise ValueError(f"ZERO FALLBACK: memory.{key} is {v}; a workspace is >= 0")
     return v
 
 
-def conv3d_workspace_bytes(memory: Dict[str, Any], input_bytes: int) -> int:
-    floor = _stated(memory, "compiled_conv3d_workspace_floor_bytes", "what its compiled conv3d takes whatever its size")
-    return int(max(floor, input_bytes * _stated(memory, "compiled_conv3d_workspace_input_fraction", "the workspace its "
-                                                 "compiled conv3d takes beside its input and output, a fraction of it")))
+def conv3d_workspace_bytes(memory: Dict[str, Any], input_bytes: int, *, profile_label: str = "") -> int:
+    mem = memory or {}
+    floor_raw = mem.get("compiled_conv3d_workspace_floor_bytes")
+    frac_raw = mem.get("compiled_conv3d_workspace_input_fraction")
+    if floor_raw is None or frac_raw is None:
+        _log_uncertified_conv3d_once(profile_label)
+        return 0
+    floor = _nonneg(floor_raw, "compiled_conv3d_workspace_floor_bytes")
+    frac = _nonneg(frac_raw, "compiled_conv3d_workspace_input_fraction")
+    return int(max(floor, input_bytes * frac))
 
 
 def op_workspace_fractions(memory: Dict[str, Any]) -> Dict[str, Any]:

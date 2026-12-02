@@ -1,7 +1,7 @@
 """A compiled conv3d is priced at max(floor, fraction x input) — the floor being what the device's conv3d takes whatever
 its size (`memory.compiled_conv3d_workspace_floor_bytes`, pytorch/prism/op_workspace.py).
 
-The Mac's law (RUN 37b, 2026-11-05, M4 Pro, MPS watermark bisection of one conv3d per process, 36 shapes): under the MPS
+The Apple Silicon law (RUN 37b, 2026-11-05, M4 Pro, MPS watermark bisection of one conv3d per process, 36 shapes): under the MPS
 heap, ~1 GiB, no conv3d runs; above ~800 MB of input the workspace is 1.08-1.60 x the input. Before this the floor sat
 in the vendor file and no code read it (rule 1: a field no code reads is a defect): a small conv3d was priced at
 1.6 x a few MB on a device that cannot start it under 1 GiB.
@@ -60,7 +60,6 @@ def test_every_vendor_file_that_prices_a_conv3d_states_its_floor():
     assert not missing, missing
 
 
-def test_a_vendor_without_the_floor_is_refused_by_name():
+def test_a_vendor_without_the_floor_runs_on_uncertified_path_with_zero_extra_workspace():
     mem = dict(vendor_memory_of("apple", "apple_m4_pro")); mem.pop("compiled_conv3d_workspace_floor_bytes")
-    with pytest.raises(KeyError, match="compiled_conv3d_workspace_floor_bytes"):
-        conv3d_workspace_bytes(mem, 1000)
+    assert conv3d_workspace_bytes(mem, 1000) == 0

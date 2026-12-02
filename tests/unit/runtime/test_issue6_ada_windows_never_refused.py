@@ -133,3 +133,123 @@ def test_pytorch_modes_never_touch_triton_only_profile_keys_on_bucketless_profil
 
     added = autodetect.ensure_measured_facts(hw_id, engine=host_footprint.engine_of(chosen))
     assert "measured" in added
+
+
+def test_triton_plan_on_ada_is_planned_not_refused_and_logs_uncertified_once(caplog):
+    """A1 E2E: a --triton plan on ada.yml (bucket-full, drain-less Ada profile) is PLANNED, not refused,
+    and logs the uncertified deferred-drain cliff warning ONCE per profile."""
+    from types import SimpleNamespace
+    from neurobrix.core.config.loader import get_vendor_config
+    from neurobrix.pytorch.prism import memory_budget as pt_mb
+    from neurobrix.triton.prism import memory_budget as tr_mb
+    from neurobrix.triton.prism.solver import ComponentAllocation, DeviceState, ExecutionPlan, PrismSolver
+
+    tr_mb._UNCERTIFIED_DRAIN_LOGGED.clear()
+    pt_mb._UNCERTIFIED_DRAIN_LOGGED.clear()
+
+    solver = PrismSolver()
+    solver._mode = "triton"
+    spec = SimpleNamespace(
+        index=0,
+        name="NVIDIA GeForce RTX 4070",
+        brand="nvidia",
+        architecture="ada",
+        memory_mb=12288,
+        has_unified_memory=False,
+        supports_dtypes=["float32", "float16", "bfloat16"],
+    )
+    dev = DeviceState(device_string="cuda:0", capacity_mb=12288.0, used_mb=0.0, components=[], spec=spec)
+    solver._rung_part_mb = lambda d: 11000.0
+    solver._held_component_mb = lambda container, name, cm, d, alloc: 2048.0
+
+    alloc = ComponentAllocation(
+        name="model",
+        devices=["cuda:0"],
+        strategy="whole",
+        dtype="float16",
+        memory_mb=2304.0,
+        architecture="ada",
+        vendor="nvidia",
+        deferred_drain_cliff_bytes=None,
+    )
+    plan = ExecutionPlan(
+        strategy="whole",
+        target_dtype="float16",
+        total_memory_mb=2304.0,
+        components={"model": alloc},
+        component_memory={"model": SimpleNamespace(weight_bytes=2048 << 20, activation_bytes=256 << 20, total_mb=2304.0)},
+    )
+
+    with caplog.at_level(logging.WARNING, logger="neurobrix.triton.prism.memory_budget"):
+        assert solver._deferred_drain_mb(dev) == 0.0
+        assert solver._deferred_drain_floor_mb(dev) == 0.0
+        solver._assign_drain_cliffs(None, plan, [dev])
+        # Second pass verifies once-per-profile deduplication
+        solver._assign_drain_cliffs(None, plan, [dev])
+
+    assert alloc.deferred_drain_cliff_bytes == 0
+    assert plan.deferred_drain_cliffs == {"cuda:0": 0}
+    drain_warnings = [r for r in caplog.records if "deferred_drain_cliff_bytes" in r.getMessage()]
+    assert len(drain_warnings) == 1, [r.getMessage() for r in drain_warnings]
+
+    # Both twins agree on all uncertified NVIDIA profiles (no refusal, 0 cliff)
+    for arch in ("ada", "turing", "blackwell", "blackwell_consumer"):
+        mem = get_vendor_config("nvidia", arch)["memory"]
+        assert tr_mb.deferred_drain_policy_of(mem, profile_label=f"nvidia/{arch}") == (0, 0, 0, 1 << 30)
+        assert pt_mb.deferred_drain_policy_of(mem, profile_label=f"nvidia/{arch}") == (0, 0, 0, 1 << 30)
+
+
+def test_compiled_conv3d_on_ada_is_priced_not_refused_and_logs_uncertified_once(caplog):
+    """A2 E2E: a conv3d --compiled plan on ada.yml (no compiled_conv3d_workspace_*) returns 0 extra
+    workspace without refusal and logs the uncertified conv3d warning ONCE per profile."""
+    from types import SimpleNamespace
+    from neurobrix.pytorch.prism import PrismSolver, op_workspace as pt_ow
+    from neurobrix.triton.prism import op_workspace as tr_ow
+    from neurobrix.core.config.loader import get_vendor_config
+
+    pt_ow._UNCERTIFIED_CONV3D_LOGGED.clear()
+    tr_ow._UNCERTIFIED_CONV3D_LOGGED.clear()
+
+    solver = PrismSolver()
+    solver._mode = "compiled"
+    prof = SimpleNamespace(
+        devices=[SimpleNamespace(memory_mb=12288, architecture="ada", brand="nvidia", index=0)]
+    )
+    hook = solver._conv3d_workspace(prof)
+
+    with caplog.at_level(logging.WARNING, logger="neurobrix.pytorch.prism.op_workspace"):
+        ws1 = hook((1, 96, 3, 64, 64), (96, 96, 3, 3, 3), {}, 2, 2)
+        ws2 = hook((1, 128, 8, 128, 128), (128, 128, 3, 3, 3), {}, 2, 2)
+
+    assert ws1 == 0 and ws2 == 0
+    conv3d_warnings = [r for r in caplog.records if "compiled_conv3d_workspace" in r.getMessage()]
+    assert len(conv3d_warnings) == 1, [r.getMessage() for r in conv3d_warnings]
+
+    # Both twins agree on all uncertified NVIDIA profiles
+    for arch in ("ada", "turing", "blackwell", "blackwell_consumer", "pascal", "maxwell"):
+        mem = get_vendor_config("nvidia", arch)["memory"]
+        assert pt_ow.conv3d_workspace_bytes(mem, 1024 * 1024, profile_label=f"nvidia/{arch}") == 0
+        assert tr_ow.conv3d_workspace_bytes(mem, 1024 * 1024, profile_label=f"nvidia/{arch}") == 0
+
+
+def test_cuda_arch_sm90a_exact_match_only_and_compat_note_ptx_vs_binary():
+    """m1 & m2: architecture-specific tokens ending in `a` (sm_90a, sm_100a) match ONLY their exact
+    target arch, and cuda_arch_compat_note accurately distinguishes PTX vs same-major binary compat."""
+    from neurobrix.core.runtime.setup_resolver import cuda_arch_compat_note, cuda_arch_runnable
+
+    # m2: sm_90a is NOT forward-compatible with sm_91, sm_100, sm_120
+    assert cuda_arch_runnable("sm_90", ["sm_90a"]) is True
+    assert cuda_arch_runnable("sm_91", ["sm_90a"]) is False
+    assert cuda_arch_runnable("sm_100", ["sm_90a"]) is False
+    assert cuda_arch_runnable("sm_120", ["sm_90a"]) is False
+    assert cuda_arch_runnable("sm_100", ["sm_100a"]) is True
+    assert cuda_arch_runnable("sm_120", ["sm_100a"]) is False
+    assert cuda_arch_compat_note("sm_90", ["sm_90a"]) is None
+    assert cuda_arch_compat_note("sm_100", ["sm_90a"]) is None
+
+    # m1: PTX vs binary compatibility notes
+    assert cuda_arch_compat_note("sm_89", ["sm_80", "sm_86", "sm_90"]) == "runs via sm_86 binary"
+    assert cuda_arch_compat_note("sm_89", ["sm_80", "sm_86+PTX", "sm_90"]) == "runs via sm_86+PTX"
+    assert cuda_arch_compat_note("sm_89", ["sm_80", "compute_86"]) == "runs via sm_86+PTX"
+    assert cuda_arch_compat_note("sm_120", ["sm_80", "sm_90+PTX"]) == "runs via sm_90+PTX"
+    assert cuda_arch_compat_note("sm_89", ["sm_89"]) is None

@@ -116,14 +116,13 @@ def test_a_hardware_profile_is_built_from_the_detected_card(monkeypatch, tmp_pat
         with pytest.raises(KeyError, match=r"the PyTorch branch runs on this card \(--compiled\)"):
             deferred_drain_policy_of(memory)
     elif arch == "blackwell_consumer":
-        with pytest.raises(KeyError, match="declares no deferred_drain_cliff_bytes"):
-            deferred_drain_policy_of(memory)
+        assert deferred_drain_policy_of(memory) == (0, 0, 0, 1 << 30)
     else:
         assert deferred_drain_policy_of(memory)[0] > 0
 
 
 # ── the Triton branch on these classes (the project lead's rulings, 2026-11-24) ─────────────────────────────────────
-# No card of these classes is on any NeuroBrix machine (the Dell holds V100s): card-less, the detection patched.
+# No card of these classes is on any NeuroBrix machine (the CI host holds V100s): card-less, the detection patched.
 
 def _triton_profile(monkeypatch, tmp_path, cc):
     """The card's profile as the engine's own loader reads it (the Triton twin), from a patched detection."""
@@ -165,15 +164,15 @@ def test_an_rtx30_triton_plan_reads_amperes_values(monkeypatch, tmp_path):
         declared_arena_factor("nvidia", "ampere", "8.6")[0])
 
 
-def test_an_rtx50_triton_plan_is_refused_by_name_as_ada_is(monkeypatch, tmp_path):
-    """12.x states no Triton dead-tensor queue (as nvidia/ada.yml): the plan names the missing key, and the vendor file
-    names the remedy, the PyTorch branch (--compiled), in the words ada's file uses."""
+def test_an_rtx50_triton_plan_runs_on_uncertified_path_without_refusal(monkeypatch, tmp_path):
+    """12.x states no Triton dead-tensor queue (as nvidia/ada.yml): never refused; runs on the uncertified
+    path with 0 MB retained drain cliff."""
     import types
-    from neurobrix.triton.prism.solver import PlanNotComputable
     (spec,) = _triton_profile(monkeypatch, tmp_path, "12.0").devices
     assert spec.architecture == "blackwell_consumer"
-    with pytest.raises(PlanNotComputable, match="deferred_drain_cliff_bytes"):
-        _triton_solver()._deferred_drain_mb(types.SimpleNamespace(device_string="cuda:0", spec=spec))
+    dev = types.SimpleNamespace(device_string="cuda:0", spec=spec)
+    assert _triton_solver()._deferred_drain_mb(dev) == 0.0
+    assert _triton_solver()._deferred_drain_floor_mb(dev) == 0.0
     remedy = "The default branch where\n#     PyTorch is installed (--compiled) reads none of them."
     for arch in ("ada", "blackwell_consumer"):
         assert remedy in (ENGINE / f"{arch}.yml").read_text(), arch
@@ -190,7 +189,7 @@ def test_a_maxwell_or_pascal_triton_plan_is_refused_with_the_remedy(monkeypatch,
 
 
 def test_no_first_launch_probe_is_added_for_the_new_classes():
-    """The new classes read the family's arena factor; the first launch measures none (the supervisor's 2026-11-07 rule,
+    """The new classes read the family's arena factor; the first launch measures none (the 2026-11-07 rule,
     held by tests/unit/prism/test_the_arena_factor_is_measured_where_no_vendor_declares_it.py)."""
     from neurobrix.core.config.loader import declared_arena_factor
     for cc, (_card, arch, _d, _p) in CARDS.items():

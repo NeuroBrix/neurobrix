@@ -308,6 +308,20 @@ def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
     )
 
 
+def _parse_cuda_arch_token(entry: Any) -> Optional[Tuple[int, bool, bool]]:
+    """Return `(cc, is_ptx, is_arch_specific)` for a build arch token, or None if unparsable.
+    Architecture-specific tokens ending in `a` (e.g. `sm_90a`, `sm_100a`) are NOT forward-compatible
+    and match only their exact target architecture."""
+    tok = str(entry).strip()
+    is_ptx = tok.startswith("compute_") or tok.endswith("+PTX")
+    base = tok[:-4] if tok.endswith("+PTX") else tok
+    is_arch_specific = base.endswith("a")
+    digits = base.replace("compute_", "").replace("sm_", "").rstrip("af")
+    if not digits.isdigit():
+        return None
+    return int(digits), is_ptx, is_arch_specific
+
+
 def cuda_arch_runnable(target_arch: str, build_archs: Any) -> bool:
     if not target_arch or not build_archs:
         return False
@@ -318,12 +332,14 @@ def cuda_arch_runnable(target_arch: str, build_archs: Any) -> bool:
     t_cc = int(target_arch[3:])
     t_maj, t_min = t_cc // 10, t_cc % 10
     for entry in build_archs:
-        tok = str(entry).strip()
-        is_ptx = tok.startswith("compute_") or tok.endswith("+PTX")
-        digits = tok.replace("compute_", "").replace("sm_", "").replace("+PTX", "").rstrip("af")
-        if not digits.isdigit():
+        parsed = _parse_cuda_arch_token(entry)
+        if parsed is None:
             continue
-        cc = int(digits)
+        cc, is_ptx, is_arch_specific = parsed
+        if is_arch_specific:
+            if t_cc == cc:
+                return True
+            continue
         maj, mn = cc // 10, cc % 10
         if is_ptx and t_cc >= cc:
             return True
@@ -333,8 +349,10 @@ def cuda_arch_runnable(target_arch: str, build_archs: Any) -> bool:
 
 
 def cuda_arch_compat_note(target_arch: str, build_archs: Any) -> Optional[str]:
-    """When `target_arch` is not natively listed in `build_archs` but is runnable via PTX / same-major
-    compatibility, return a short human-readable note (e.g. `runs via sm_86+PTX`); else None."""
+    """When `target_arch` is not natively listed in `build_archs` but is runnable via PTX or same-major
+    binary compatibility, return a short human-readable note (`runs via sm_XX+PTX` when matched by a
+    `+PTX`/`compute_XX` token, or `runs via sm_XX binary` when matched by a non-PTX same-major token);
+    else None."""
     if not target_arch or not build_archs or target_arch in build_archs:
         return None
     if not target_arch.startswith("sm_") or not target_arch[3:].isdigit():
@@ -342,18 +360,26 @@ def cuda_arch_compat_note(target_arch: str, build_archs: Any) -> Optional[str]:
     t_cc = int(target_arch[3:])
     t_maj, t_min = t_cc // 10, t_cc % 10
     best_cc: Optional[int] = None
+    best_ptx: bool = False
     for entry in build_archs:
-        tok = str(entry).strip()
-        is_ptx = tok.startswith("compute_") or tok.endswith("+PTX")
-        digits = tok.replace("compute_", "").replace("sm_", "").replace("+PTX", "").rstrip("af")
-        if not digits.isdigit():
+        parsed = _parse_cuda_arch_token(entry)
+        if parsed is None:
             continue
-        cc = int(digits)
+        cc, is_ptx, is_arch_specific = parsed
+        if is_arch_specific:
+            if t_cc == cc:
+                return None
+            continue
         maj, mn = cc // 10, cc % 10
-        if (is_ptx and t_cc >= cc) or (maj == t_maj and t_min >= mn):
-            if best_cc is None or cc > best_cc:
+        matched_ptx = is_ptx and t_cc >= cc
+        matched_bin = (not is_ptx) and maj == t_maj and t_min >= mn
+        if matched_ptx or matched_bin:
+            if best_cc is None or cc > best_cc or (cc == best_cc and matched_ptx and not best_ptx):
                 best_cc = cc
-    return f"runs via sm_{best_cc}+PTX" if best_cc is not None else None
+                best_ptx = matched_ptx
+    if best_cc is None:
+        return None
+    return f"runs via sm_{best_cc}+PTX" if best_ptx else f"runs via sm_{best_cc} binary"
 
 
 def _filter_pytorch_candidates(probe: HardwareProbe, primary: DetectedDevice, desired_backend: str, mat: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Tuple[str, str]], bool, bool]:
