@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Windows default engine (`core/runtime/engines.py`)**: default to `--compiled` (PyTorch) on Windows (`win32`) to match Windows packaging while keeping `--triton` as the default on Linux and macOS; explicit engine flags always win.
+- **`neurobrix doctor` PTX compatibility clarity (`cli/commands/doctor.py`, `core/runtime/setup_resolver.py`)**: explicitly report `ok (runs via sm_XX+PTX)` when a GPU such as Ada (`sm_89`) runs on a PyTorch build (e.g. `2.14.0+cu126`) via PTX/binary compatibility, while keeping exact install remedies for truly unsupported architectures.
+- **NVIDIA vendor profile docs (`config/vendors/nvidia/{ada,turing,blackwell,blackwell_consumer}.yml`)**: updated header notes to reflect that `autotune.buckets` is supplied by the merged `nbxtensor` library half and uncertified keys run.
+
 ## [0.7.6] - 2026-12-01
 ### Fixed
 - Pinned `nbxtensor==0.1.14` (Ada/Turing/Blackwell `autotune.buckets`, NVML + AMD iGPU backend detection, single-source Triton >= 3.5.0 floor, and Red Line 16 wheel hygiene).

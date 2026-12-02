@@ -332,6 +332,30 @@ def cuda_arch_runnable(target_arch: str, build_archs: Any) -> bool:
     return False
 
 
+def cuda_arch_compat_note(target_arch: str, build_archs: Any) -> Optional[str]:
+    """When `target_arch` is not natively listed in `build_archs` but is runnable via PTX / same-major
+    compatibility, return a short human-readable note (e.g. `runs via sm_86+PTX`); else None."""
+    if not target_arch or not build_archs or target_arch in build_archs:
+        return None
+    if not target_arch.startswith("sm_") or not target_arch[3:].isdigit():
+        return None
+    t_cc = int(target_arch[3:])
+    t_maj, t_min = t_cc // 10, t_cc % 10
+    best_cc: Optional[int] = None
+    for entry in build_archs:
+        tok = str(entry).strip()
+        is_ptx = tok.startswith("compute_") or tok.endswith("+PTX")
+        digits = tok.replace("compute_", "").replace("sm_", "").replace("+PTX", "").rstrip("af")
+        if not digits.isdigit():
+            continue
+        cc = int(digits)
+        maj, mn = cc // 10, cc % 10
+        if (is_ptx and t_cc >= cc) or (maj == t_maj and t_min >= mn):
+            if best_cc is None or cc > best_cc:
+                best_cc = cc
+    return f"runs via sm_{best_cc}+PTX" if best_cc is not None else None
+
+
 def _filter_pytorch_candidates(probe: HardwareProbe, primary: DetectedDevice, desired_backend: str, mat: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Tuple[str, str]], bool, bool]:
     candidates: List[Dict[str, Any]] = []
     driver_floors: List[Tuple[str, str]] = []

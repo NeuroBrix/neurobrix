@@ -88,8 +88,9 @@ def triton_missing_message(what: str) -> str:
 
 
 def default_mode() -> tuple:
-    """The mode of a run that names none, and the launch line that says it: `triton`, ALWAYS, whether torch is
-    installed or not — the Triton engine is the default, the PyTorch branch is optional and runs only when its flag
-    asks for it (`--compiled`, `--sequential`; the owner via the maintainer, 23/11/2026 16:00, orders row 251; until
-    then the default was `compiled` where torch was installed). A mode asked for by its flag is never changed."""
+    """The mode of a run that names none, and the launch line that says it: `compiled` on Windows
+    (matching Windows packaging, where PyPI publishes no Triton wheel) and `triton` on Linux/macOS,
+    whether torch is installed or not. A mode asked for by its flag is never changed."""
+    if sys.platform == "win32":
+        return "compiled", "engine: compiled (the default on Windows; --sequential runs eager PyTorch, --triton runs the Triton branch)"
     return "triton", "engine: triton (the default; --compiled or --sequential runs the PyTorch branch)"

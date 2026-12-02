@@ -5,7 +5,7 @@ not see the card); it exits non-zero when nothing can run, so it is usable in a 
 
 from __future__ import annotations
 
-from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable
+from neurobrix.core.runtime.setup_resolver import cuda_arch_compat_note, cuda_arch_runnable
 
 import logging
 import shutil
@@ -133,6 +133,14 @@ def _torch_present() -> bool:
     return "torch" in sys.modules or importlib.util.find_spec("torch") is not None
 
 
+def _cuda_arch_mark(sm: str, arch_list, hip_build) -> tuple[bool, str]:
+    supported = cuda_arch_runnable(sm, arch_list) or hip_build is not None
+    if not supported:
+        return False, "NOT SUPPORTED by this PyTorch build"
+    compat = None if hip_build is not None else cuda_arch_compat_note(sm, arch_list)
+    return True, f"ok ({compat})" if compat else "ok"
+
+
 def check_compute_environment() -> list[str]:
     """Return the blocking problems, printing the diagnosis as it goes. Two engines: the Triton engine (`--triton`,
     nbxtensor, no PyTorch) and the PyTorch engine (`neurobrix[pytorch]`). Blocking only when neither can run; what the
@@ -182,8 +190,7 @@ def check_compute_environment() -> list[str]:
         for i in range(torch.cuda.device_count()):
             major, minor = torch.cuda.get_device_capability(i)
             sm = f"sm_{major}{minor}"
-            supported = cuda_arch_runnable(sm, arch_list) or hip_build is not None
-            mark = "ok" if supported else "NOT SUPPORTED by this PyTorch build"
+            supported, mark = _cuda_arch_mark(sm, arch_list, hip_build)
             print(f"    [{i}] {torch.cuda.get_device_name(i)}  ({sm})  {mark}")
             if not supported:
                 problems.append(f"GPU {i} is {sm}, which this PyTorch build does not include (it has: "
