@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.7.7] - 2026-12-02
 ### Fixed
 - **Prism `block_scatter` activation budget double-counting**: `PrismSolver._try_block_scatter` no longer adds `act_per_block` permanently into each packed device's `used_mb` on top of the per-device `act_reserve_mb` headroom check (both Triton and PyTorch twins). Multi-GPU models near total VRAM capacity (such as `GLM-4.7-Flash` on 4x V100) now stay resident in `block_scatter` instead of falling back to `zero3` streaming, while preserving each block-holding card's activation reserve when placing regular components afterwards.
 

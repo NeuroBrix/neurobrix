@@ -3,8 +3,8 @@ message: "If you use this software, please cite it using the metadata from this 
 type: software
 title: "NeuroBrix"
 abstract: "Universal inference engine and CLI that runs language, speech, image, and video models from one open .nbx container format across NVIDIA and Apple GPUs without requiring PyTorch."
-version: "0.7.6"
-date-released: "2026-12-01"
+version: "0.7.7"
+date-released: "2026-12-02"
 license: Apache-2.0
 repository-code: "https://github.com/NeuroBrix/neurobrix"
 url: "https://neurobrix.org"
