@@ -237,7 +237,7 @@ def _log_uncertified_drain_once(profile_label: str, key: str) -> None:
     who = f" ({profile_label})" if profile_label else ""
     _log.warning(
         "Uncertified hardware profile%s: memory.%s is absent; running on the uncertified Triton "
-        "path with no deferred-drain cliff assumed (0 bytes retained, immediate drain).",
+        "path with no deferred-drain cliff assumed (0 bytes retained, immediate drain; slower until measured).",
         who, key,
     )
 

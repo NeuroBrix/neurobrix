@@ -60,6 +60,9 @@ def test_every_vendor_file_that_prices_a_conv3d_states_its_floor():
     assert not missing, missing
 
 
-def test_a_vendor_without_the_floor_runs_on_uncertified_path_with_zero_extra_workspace():
-    mem = dict(vendor_memory_of("apple", "apple_m4_pro")); mem.pop("compiled_conv3d_workspace_floor_bytes")
-    assert conv3d_workspace_bytes(mem, 1000) == 0
+def test_a_half_stated_conv3d_profile_is_refused_and_both_absent_takes_uncertified_path():
+    mem_no_floor = dict(vendor_memory_of("apple", "apple_m4_pro")); mem_no_floor.pop("compiled_conv3d_workspace_floor_bytes")
+    with pytest.raises(KeyError, match="half-stated"):
+        conv3d_workspace_bytes(mem_no_floor, 1000)
+    mem_both_absent = dict(mem_no_floor); mem_both_absent.pop("compiled_conv3d_workspace_input_fraction")
+    assert conv3d_workspace_bytes(mem_both_absent, 1000) == 0

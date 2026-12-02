@@ -39,9 +39,17 @@ def conv3d_workspace_bytes(memory: Dict[str, Any], input_bytes: int, *, profile_
     mem = memory or {}
     floor_raw = mem.get("compiled_conv3d_workspace_floor_bytes")
     frac_raw = mem.get("compiled_conv3d_workspace_input_fraction")
-    if floor_raw is None or frac_raw is None:
+    if floor_raw is None and frac_raw is None:
         _log_uncertified_conv3d_once(profile_label)
         return 0
+    if floor_raw is None:
+        raise KeyError("ZERO FALLBACK: the vendor file states memory.compiled_conv3d_workspace_input_fraction "
+                       "without memory.compiled_conv3d_workspace_floor_bytes; a half-stated conv3d workspace "
+                       "profile is refused")
+    if frac_raw is None:
+        raise KeyError("ZERO FALLBACK: the vendor file states memory.compiled_conv3d_workspace_floor_bytes "
+                       "without memory.compiled_conv3d_workspace_input_fraction; a half-stated conv3d workspace "
+                       "profile is refused")
     floor = _nonneg(floor_raw, "compiled_conv3d_workspace_floor_bytes")
     frac = _nonneg(frac_raw, "compiled_conv3d_workspace_input_fraction")
     return int(max(floor, input_bytes * frac))

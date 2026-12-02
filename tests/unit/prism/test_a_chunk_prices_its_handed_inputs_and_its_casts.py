@@ -171,4 +171,6 @@ def test_a_vendor_that_states_no_conv3d_workspace_is_refused_by_name():
     big = 10 << 30                                                       # above the M4 Pro's floor: the fraction decides
     assert conv3d_workspace_bytes(vendor_memory_of("nvidia", "volta"), big) == 0
     assert conv3d_workspace_bytes(vendor_memory_of("apple", "apple_m4_pro"), big) == int(big * 1.6)     # re-measured 2026-11-05 (run 37b)
-    assert conv3d_workspace_bytes({"compiled_conv3d_workspace_floor_bytes": 0}, 1) == 0
+    with pytest.raises(KeyError, match="half-stated"):
+        conv3d_workspace_bytes({"compiled_conv3d_workspace_floor_bytes": 0}, 1)
+    assert conv3d_workspace_bytes({}, 1) == 0

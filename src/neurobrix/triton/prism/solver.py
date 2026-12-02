@@ -2163,7 +2163,7 @@ class PrismSolver:
             total_mb = min(total_mb, float(door))
         return {"parked_cap": _nbx_memory.pool_parked_cap_bytes(*_vendor_arch(spec), total_mb * (1 << 20)),
                 # the hot loop's deferred queue: dead tensors freed together at the cliff or the count (`DeferredFrees`)
-                "drain_cliff": int(deferred_drain_retained_bytes(memory)),
+                "drain_cliff": int(deferred_drain_retained_bytes(memory, profile_label=str(getattr(spec, "architecture", "") or ""))),
                 "drain_count": DEFERRED_DRAIN_COUNT}
 
     def _triton_arena_factor(self, on: Optional["DeviceState"] = None) -> float:

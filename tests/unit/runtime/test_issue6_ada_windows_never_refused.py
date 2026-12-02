@@ -191,6 +191,7 @@ def test_triton_plan_on_ada_is_planned_not_refused_and_logs_uncertified_once(cap
     assert plan.deferred_drain_cliffs == {"cuda:0": 0}
     drain_warnings = [r for r in caplog.records if "deferred_drain_cliff_bytes" in r.getMessage()]
     assert len(drain_warnings) == 1, [r.getMessage() for r in drain_warnings]
+    assert "slower until measured" in drain_warnings[0].getMessage()
 
     # Both twins agree on all uncertified NVIDIA profiles (no refusal, 0 cliff)
     for arch in ("ada", "turing", "blackwell", "blackwell_consumer"):
@@ -253,3 +254,325 @@ def test_cuda_arch_sm90a_exact_match_only_and_compat_note_ptx_vs_binary():
     assert cuda_arch_compat_note("sm_89", ["sm_80", "compute_86"]) == "runs via sm_86+PTX"
     assert cuda_arch_compat_note("sm_120", ["sm_80", "sm_90+PTX"]) == "runs via sm_90+PTX"
     assert cuda_arch_compat_note("sm_89", ["sm_89"]) is None
+
+
+def _ada_12gb_profile_spec():
+    return {
+        "id": "scenario-rtx4070-ada-12gb",
+        "vendor": "generic",
+        "preferred_dtype": "bfloat16",
+        "cpu": {
+            "model": "Synthetic x86_64",
+            "cores": 8,
+            "threads": 16,
+            "ram_mb": 32768,
+            "architecture": "x86_64",
+            "features": ["avx2"],
+        },
+        "devices": [{
+            "index": 0,
+            "brand": "nvidia",
+            "model": "NVIDIA GeForce RTX 4070",
+            "memory_mb": 12288,
+            "runtime_total_mb": 12000,
+            "runtime_context_mb": 306,
+            "compute_capability": "8.9",
+            "supports_dtypes": ["float32", "float16", "bfloat16"],
+            "architecture": "ada",
+            "pcie_version": "4.0",
+        }],
+        "interconnect": {"groups": []},
+        "pcie_fallback": {"version": "4.0", "lanes": 16, "bandwidth_gbps": 32},
+    }
+
+
+def _build_synthetic_llm_container(root):
+    import json
+    from neurobrix.nbx import NBXContainer
+
+    cdir = root / "synth_ada_llm"
+    comp = cdir / "components" / "model"
+    (comp / "weights").mkdir(parents=True)
+    H, V = 2048, 32000
+    tensors = {
+        "input_ids": {"shape": [1, 128], "dtype": "int64", "is_input": True},
+        "param::embed.weight": {"shape": [V, H], "dtype": "bfloat16", "is_parameter": True, "weight_name": "embed.weight"},
+        "param::layers.0.q_proj.weight": {"shape": [H, H], "dtype": "bfloat16", "is_parameter": True, "weight_name": "layers.0.q_proj.weight"},
+        "param::layers.0.k_proj.weight": {"shape": [H, H], "dtype": "bfloat16", "is_parameter": True, "weight_name": "layers.0.k_proj.weight"},
+        "param::layers.0.v_proj.weight": {"shape": [H, H], "dtype": "bfloat16", "is_parameter": True, "weight_name": "layers.0.v_proj.weight"},
+        "param::layers.0.o_proj.weight": {"shape": [H, H], "dtype": "bfloat16", "is_parameter": True, "weight_name": "layers.0.o_proj.weight"},
+        "param::lm_head.weight": {"shape": [V, H], "dtype": "bfloat16", "is_parameter": True, "weight_name": "lm_head.weight"},
+        "t_emb": {"shape": [1, 128, H], "dtype": "bfloat16"},
+        "t_q": {"shape": [1, 128, H], "dtype": "bfloat16"},
+        "t_k": {"shape": [1, 128, H], "dtype": "bfloat16"},
+        "t_v": {"shape": [1, 128, H], "dtype": "bfloat16"},
+        "t_attn": {"shape": [1, 128, H], "dtype": "bfloat16"},
+        "t_out": {"shape": [1, 128, H], "dtype": "bfloat16"},
+        "logits": {"shape": [1, 128, V], "dtype": "bfloat16", "is_output": True},
+    }
+
+    def _op(op_type, ins, out):
+        return {
+            "op_type": op_type,
+            "input_tensor_ids": ins,
+            "output_tensor_ids": [out],
+            "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins]},
+        }
+
+    ops = {
+        "op_emb": _op("aten::embedding", ["param::embed.weight", "input_ids"], "t_emb"),
+        "op_q": _op("aten::linear", ["t_emb", "param::layers.0.q_proj.weight"], "t_q"),
+        "op_k": _op("aten::linear", ["t_emb", "param::layers.0.k_proj.weight"], "t_k"),
+        "op_v": _op("aten::linear", ["t_emb", "param::layers.0.v_proj.weight"], "t_v"),
+        "op_sdpa": _op("aten::scaled_dot_product_attention", ["t_q", "t_k", "t_v"], "t_attn"),
+        "op_o": _op("aten::linear", ["t_attn", "param::layers.0.o_proj.weight"], "t_out"),
+        "op_head": _op("aten::linear", ["t_out", "param::lm_head.weight"], "logits"),
+    }
+    graph = {
+        "tensors": tensors,
+        "ops": ops,
+        "execution_order": list(ops.keys()),
+        "inputs": ["input_ids"],
+        "outputs": ["logits"],
+    }
+    (comp / "graph.json").write_text(json.dumps(graph))
+    manifest = {
+        "nbx_container_version": "0.2",
+        "model_name": "synth_ada_llm",
+        "model_id": "synth/synth_ada_llm",
+        "family": "llm",
+        "flow": {"type": "autoregressive_generation", "components": ["model"]},
+        "components": {"model": {"dtype": "bfloat16"}},
+        "architecture_config": {
+            "num_hidden_layers": 16,
+            "num_attention_heads": 16,
+            "num_key_value_heads": 8,
+            "head_dim": 128,
+            "hidden_size": H,
+            "max_position_embeddings": 4096,
+        },
+    }
+    (cdir / "manifest.json").write_text(json.dumps(manifest))
+    return NBXContainer.load(str(cdir))
+
+
+def _build_synthetic_conv3d_video_container(root):
+    import json
+    from neurobrix.nbx import NBXContainer
+
+    cdir = root / "synth_ada_video"
+    comp = cdir / "components" / "vae_decoder"
+    (comp / "weights").mkdir(parents=True)
+    tensors = {
+        "latent": {"shape": [1, 16, 8, 64, 64], "dtype": "bfloat16", "is_input": True},
+        "param::conv_in.weight": {"shape": [96, 16, 3, 3, 3], "dtype": "bfloat16", "is_parameter": True, "weight_name": "conv_in.weight"},
+        "param::conv_mid.weight": {"shape": [96, 96, 3, 3, 3], "dtype": "bfloat16", "is_parameter": True, "weight_name": "conv_mid.weight"},
+        "t_h1": {"shape": [1, 96, 8, 64, 64], "dtype": "bfloat16"},
+        "t_out": {"shape": [1, 96, 8, 64, 64], "dtype": "bfloat16", "is_output": True},
+    }
+
+    def _conv_op(ins, out):
+        return {
+            "op_type": "aten::convolution",
+            "input_tensor_ids": ins,
+            "output_tensor_ids": [out],
+            "attributes": {
+                "args": [
+                    {"type": "tensor", "tensor_id": ins[0]},
+                    {"type": "tensor", "tensor_id": ins[1]},
+                    None, [1, 1, 1], [1, 1, 1], [1, 1, 1], False, [0, 0, 0], 1,
+                ],
+                "stride": [1, 1, 1],
+                "padding": [1, 1, 1],
+                "dilation": [1, 1, 1],
+                "groups": 1,
+            },
+        }
+
+    ops = {
+        "conv_in": _conv_op(["latent", "param::conv_in.weight"], "t_h1"),
+        "conv_mid": _conv_op(["t_h1", "param::conv_mid.weight"], "t_out"),
+    }
+    graph = {
+        "tensors": tensors,
+        "ops": ops,
+        "execution_order": list(ops.keys()),
+        "inputs": ["latent"],
+        "outputs": ["t_out"],
+    }
+    (comp / "graph.json").write_text(json.dumps(graph))
+    manifest = {
+        "nbx_container_version": "0.2",
+        "model_name": "synth_ada_video",
+        "model_id": "synth/synth_ada_video",
+        "family": "video",
+        "flow": {"type": "forward_pass", "components": ["vae_decoder"]},
+        "components": {"vae_decoder": {"dtype": "bfloat16"}},
+    }
+    (cdir / "manifest.json").write_text(json.dumps(manifest))
+    return NBXContainer.load(str(cdir))
+
+
+def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_path, monkeypatch, caplog):
+    """C1a: card-less FULL PrismSolver.solve(--triton) for a realistic LLM on a synthetic 12 GB Ada
+    (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan with 0 drain cliff
+    and logs the uncertified drain warning (including 'slower until measured') strictly once."""
+    import nbxtensor.backend.host_memory as hm
+    from nbxtensor.backend.host_memory import MemoryState
+    from nbxtensor.memory.allocator import DeviceAllocator
+    from neurobrix.core.config.loader import get_vendor_config
+    import neurobrix.triton.prism.host_footprint as tr_hf
+    import neurobrix.triton.prism.loader as tr_loader
+    from neurobrix.triton.prism import memory_budget as tr_mb
+    import neurobrix.triton.prism.solver as tr_solver
+
+    ada_mem = get_vendor_config("nvidia", "ada")["memory"]
+    assert ada_mem.get("deferred_drain_cliff_bytes") is None
+
+    tr_mb._UNCERTIFIED_DRAIN_LOGGED.clear()
+    monkeypatch.delenv("NBX_PRISM_BUDGET_MB", raising=False)
+    monkeypatch.delenv("NBX_DEFERRED_DRAIN_BYTES", raising=False)
+
+    spec = _ada_12gb_profile_spec()
+    (tmp_path / f"{spec['id']}.yml").write_text(yaml.safe_dump(spec))
+    monkeypatch.setattr(tr_loader, "HARDWARE_DIR", tmp_path)
+    prof = tr_loader.load_profile(spec["id"])
+
+    st = MemoryState(total_mb=32768, available_mb=24576, source="injected: synthetic host")
+    dr = tr_mb.DeviceReading(
+        kind="device", capacity_mb=12000, free_mb=11694, own_context_mb=306,
+        measured=True, source="injected: synthetic 12GB Ada",
+    )
+    monkeypatch.setattr(tr_solver, "memory_state", lambda: st)
+    monkeypatch.setattr(hm, "memory_state", lambda: st)
+    monkeypatch.setattr(tr_hf, "process_footprint_now", lambda: 0)
+    monkeypatch.setattr(tr_solver, "read_device_sharing", lambda _i: dr)
+    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _i: 11694))
+
+    container = _build_synthetic_llm_container(tmp_path)
+    with caplog.at_level(logging.WARNING, logger="neurobrix.triton.prism.memory_budget"):
+        plan = tr_solver.PrismSolver().solve(
+            container,
+            prof,
+            tr_solver.InputConfig(batch_size=1, seq_len=128, decode_tokens=64),
+            mode="triton",
+        )
+
+    assert plan.strategy == "single_gpu", (plan.strategy, plan.selection_reason)
+    assert plan.execution_door is None
+    assert plan.deferred_drain_cliffs == {"cuda:0": 0}
+    assert plan.components["model"].deferred_drain_cliff_bytes == 0
+    assert plan.component_memory["model"].weight_bytes > 0
+    assert plan.component_memory["model"].activation_profiled is True
+    drain_warnings = [r.getMessage() for r in caplog.records if "deferred_drain_cliff_bytes" in r.getMessage()]
+    assert len(drain_warnings) == 1, drain_warnings
+    assert "slower until measured" in drain_warnings[0]
+
+
+def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_refusal(tmp_path, monkeypatch, caplog):
+    """C1b: card-less FULL PrismSolver.solve(--compiled) for a realistic conv3d video model on a
+    synthetic 12 GB Ada (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan
+    and logs the uncertified conv3d workspace warning strictly once."""
+    import nbxtensor.backend.host_memory as hm
+    from nbxtensor.backend.host_memory import MemoryState
+    from nbxtensor.memory.allocator import DeviceAllocator
+    from neurobrix.core.config.loader import get_vendor_config
+    import neurobrix.pytorch.prism.host_footprint as pt_hf
+    import neurobrix.pytorch.prism.loader as pt_loader
+    from neurobrix.pytorch.prism import memory_budget as pt_mb, op_workspace as pt_ow
+    import neurobrix.pytorch.prism.solver as pt_solver
+
+    ada_mem = get_vendor_config("nvidia", "ada")["memory"]
+    assert ada_mem.get("compiled_conv3d_workspace_floor_bytes") is None
+    assert ada_mem.get("compiled_conv3d_workspace_input_fraction") is None
+
+    pt_ow._UNCERTIFIED_CONV3D_LOGGED.clear()
+    monkeypatch.delenv("NBX_PRISM_BUDGET_MB", raising=False)
+
+    spec = _ada_12gb_profile_spec()
+    (tmp_path / f"{spec['id']}.yml").write_text(yaml.safe_dump(spec))
+    monkeypatch.setattr(pt_loader, "HARDWARE_DIR", tmp_path)
+    prof = pt_loader.load_profile(spec["id"])
+
+    st = MemoryState(total_mb=32768, available_mb=24576, source="injected: synthetic host")
+    dr = pt_mb.DeviceReading(
+        kind="device", capacity_mb=12000, free_mb=11694, own_context_mb=306,
+        measured=True, source="injected: synthetic 12GB Ada",
+    )
+    monkeypatch.setattr(pt_solver, "memory_state", lambda: st)
+    monkeypatch.setattr(hm, "memory_state", lambda: st)
+    monkeypatch.setattr(pt_hf, "process_footprint_now", lambda: 0)
+    monkeypatch.setattr(pt_solver, "read_device_sharing", lambda _i: dr)
+    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _i: 11694))
+
+    container = _build_synthetic_conv3d_video_container(tmp_path)
+    with caplog.at_level(logging.WARNING, logger="neurobrix.pytorch.prism.op_workspace"):
+        plan = pt_solver.PrismSolver().solve(
+            container,
+            prof,
+            pt_solver.InputConfig(batch_size=1, num_frames=8, height=512, width=512),
+            mode="compiled",
+        )
+
+    assert plan.strategy == "single_gpu", (plan.strategy, plan.selection_reason)
+    assert plan.execution_door is None
+    assert plan.component_memory["vae_decoder"].activation_profiled is True
+    assert plan.component_memory["vae_decoder"].peak_op_uid in ("conv_in", "conv_mid")
+    conv3d_warnings = [r.getMessage() for r in caplog.records if "compiled_conv3d_workspace" in r.getMessage()]
+    assert len(conv3d_warnings) == 1, conv3d_warnings
+
+
+def test_conv3d_workspace_half_stated_profile_is_still_refused():
+    """n2: conv3d_workspace_bytes takes the uncertified 0-workspace path ONLY when BOTH
+    compiled_conv3d_workspace_floor_bytes and compiled_conv3d_workspace_input_fraction are absent/None;
+    a half-stated profile (exactly one set) is refused with KeyError in both twins."""
+    from neurobrix.pytorch.prism import op_workspace as pt_ow
+    from neurobrix.triton.prism import op_workspace as tr_ow
+
+    for ow in (pt_ow, tr_ow):
+        ow._UNCERTIFIED_CONV3D_LOGGED.clear()
+        # Both absent or both None -> uncertified 0-workspace path
+        assert ow.conv3d_workspace_bytes({}, 4096, profile_label="synth/empty") == 0
+        assert ow.conv3d_workspace_bytes(
+            {"compiled_conv3d_workspace_floor_bytes": None, "compiled_conv3d_workspace_input_fraction": None},
+            4096,
+            profile_label="synth/nulls",
+        ) == 0
+
+        # Half-stated profiles -> refused with KeyError
+        for broken in (
+            {"compiled_conv3d_workspace_floor_bytes": 1024},
+            {"compiled_conv3d_workspace_floor_bytes": 1024, "compiled_conv3d_workspace_input_fraction": None},
+            {"compiled_conv3d_workspace_input_fraction": 1.6},
+            {"compiled_conv3d_workspace_floor_bytes": None, "compiled_conv3d_workspace_input_fraction": 1.6},
+        ):
+            with pytest.raises(KeyError, match="half-stated"):
+                ow.conv3d_workspace_bytes(broken, 4096, profile_label="synth/broken")
+
+
+@pytest.mark.parametrize("quiet_default", [False, True])
+def test_uncertified_warnings_are_emitted_at_default_cli_verbosity(quiet_default, monkeypatch):
+    """n3: verify default CLI logging (nbxtensor.terminal.configure with verbose=0, both normal
+    INFO and --json WARNING) emits both uncertified WARNINGs from memory_budget and op_workspace."""
+    import io
+    from nbxtensor import terminal
+    from neurobrix.cli import LOGGERS
+    from neurobrix.core.config.loader import get_vendor_config
+    from neurobrix.pytorch.prism import op_workspace as pt_ow
+    from neurobrix.triton.prism import memory_budget as tr_mb
+
+    buf = io.StringIO()
+    monkeypatch.setattr(terminal, "_HANDLER", None)
+    handler = terminal.configure(*terminal.resolve(0, quiet_default=quiet_default), roots=LOGGERS, stream=buf)
+    try:
+        tr_mb._UNCERTIFIED_DRAIN_LOGGED.clear()
+        pt_ow._UNCERTIFIED_CONV3D_LOGGED.clear()
+        ada_mem = get_vendor_config("nvidia", "ada")["memory"]
+        tr_mb.deferred_drain_policy_of(ada_mem, profile_label="nvidia/ada")
+        pt_ow.conv3d_workspace_bytes(ada_mem, 1024 * 1024, profile_label="nvidia/ada")
+    finally:
+        logging.getLogger().removeHandler(handler)
+
+    emitted = buf.getvalue()
+    assert "deferred_drain_cliff_bytes" in emitted and "slower until measured" in emitted, emitted
+    assert "compiled_conv3d_workspace" in emitted, emitted
