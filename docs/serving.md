@@ -589,7 +589,7 @@ work.close(); control.close()
 
 ## Slow-plan consent gate (HTTP `409 Conflict`)
 
-When `neurobrix serve --http` is started without `--accept-slow` and Prism selects a last-resort slow plan (CPU offload, layer streaming, full CPU execution, or an estimated duration of at least 1 hour):
+When `neurobrix serve --http` is started without `--accept-slow` and Prism selects a last-resort slow plan (Prism strategies `zero3`, `layer_streaming`, or on an accelerator machine `cpu_execution` / `cpu_streaming`, or any plan with an estimated duration of at least 1 hour):
 
 - Read-only endpoints **`GET /v1/models`** and **`GET /health`** **never** return `409`.
 - Generation / inference endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/embeddings`, `/v1/videos/*`) return **`409 Conflict`** (`Content-Type: application/json`) with a flat JSON object:

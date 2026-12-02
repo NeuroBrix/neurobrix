@@ -5,6 +5,7 @@ to enforce the v1 Slow-Plan Consent Contract without duplicating wire formats.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 EXIT_SLOW_PLAN_CONSENT_REQUIRED: int = 75
@@ -13,6 +14,18 @@ SLOW_CONSENT_HEADER: str = "X-NeuroBrix-Accept-Slow"
 SLOW_CONSENT_WARNING: str = "This may take a very long time."
 
 _TRUTHY_HEADER_VALUES = frozenset({"1", "true", "yes"})
+
+
+@dataclass(frozen=True)
+class SlowPlanSummary:
+    """Wire-safe summary of a slow-plan assessment propagated across daemon launch."""
+
+    strategy: str
+    strategy_label: str
+    estimate_s: Optional[float]
+    estimate_rate: Optional[Dict[str, Any]]
+    estimate_display: str
+    requires_slow_consent: bool = True
 
 
 def header_grants_slow_consent(value: Optional[str]) -> bool:
@@ -84,3 +97,26 @@ class SlowPlanConsentRequired(RuntimeError):
 
     def payload(self) -> Dict[str, Any]:
         return build_slow_consent_payload(self.model, self.assessment)
+
+    def to_record(self) -> Dict[str, Any]:
+        """Serialize consent metadata for the daemon ready pipe/file."""
+        return {
+            "model": self.model,
+            "strategy": str(self.assessment.strategy),
+            "strategy_label": str(self.assessment.strategy_label),
+            "estimate_s": self.assessment.estimate_s,
+            "estimate_rate": self.assessment.estimate_rate,
+            "estimate_display": str(self.assessment.estimate_display),
+        }
+
+    @classmethod
+    def from_record(cls, record: Dict[str, Any]) -> "SlowPlanConsentRequired":
+        """Reconstruct `SlowPlanConsentRequired` from a daemon ready record."""
+        summary = SlowPlanSummary(
+            strategy=str(record.get("strategy") or "unknown"),
+            strategy_label=str(record.get("strategy_label") or "Slow execution plan"),
+            estimate_s=record.get("estimate_s"),
+            estimate_rate=record.get("estimate_rate"),
+            estimate_display=str(record.get("estimate_display") or "unknown"),
+        )
+        return cls(str(record.get("model") or "model"), summary)

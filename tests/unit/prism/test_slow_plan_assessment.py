@@ -1,4 +1,4 @@
-"""Red-first tests for Prism slow-plan detection and honest duration/rate estimates (both twins)."""
+"""Tests for Prism slow-plan detection and honest duration/rate estimates (both twins)."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -18,7 +18,7 @@ def _plan(strategy: str, *, estimated_s=None, total_memory_mb: float = 0.0, comp
     )
 
 
-def _profile(*, memory_gbps=None, h2d_gbps=None, host_memory_gbps=None):
+def _gpu_profile(*, memory_gbps=None, h2d_gbps=None, host_memory_gbps=None):
     dev_measured = {}
     if memory_gbps is not None:
         dev_measured["memory_gbps"] = memory_gbps
@@ -28,14 +28,19 @@ def _profile(*, memory_gbps=None, h2d_gbps=None, host_memory_gbps=None):
     if host_memory_gbps is not None:
         host_measured["host_memory_gbps"] = host_memory_gbps
     return SimpleNamespace(
-        devices=[SimpleNamespace(measured=dev_measured)] if dev_measured else [],
+        devices=[SimpleNamespace(measured=dev_measured)],
         host_measured=host_measured or None,
     )
 
 
+def _cpu_only_profile(*, host_memory_gbps=None):
+    host_measured = {"host_memory_gbps": host_memory_gbps} if host_memory_gbps is not None else None
+    return SimpleNamespace(devices=[], host_measured=host_measured)
+
+
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
 def test_fast_gpu_plan_under_one_hour_requires_no_consent(mod):
-    res = mod.assess_slow_plan(_plan("single_gpu", estimated_s=45.0), tokens=100)
+    res = mod.assess_slow_plan(_plan("single_gpu", estimated_s=45.0), hw_profile=_gpu_profile(), tokens=100)
     assert res.requires_slow_consent is False
     assert res.strategy == "single_gpu"
     assert res.estimate_s == pytest.approx(45.0)
@@ -45,17 +50,49 @@ def test_fast_gpu_plan_under_one_hour_requires_no_consent(mod):
 
 
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
-@pytest.mark.parametrize("strategy", ["cpu_offload", "zero3", "layer_streaming", "full_cpu", "cpu_only", "cpu_execution"])
-def test_last_resort_slow_strategies_always_require_consent(mod, strategy):
-    res = mod.assess_slow_plan(_plan(strategy, estimated_s=120.0))
+@pytest.mark.parametrize("strategy", ["cpu_offload", "zero3", "layer_streaming"])
+def test_offload_strategies_always_require_consent(mod, strategy):
+    res = mod.assess_slow_plan(_plan(strategy, estimated_s=120.0), hw_profile=_gpu_profile())
     assert res.requires_slow_consent is True
     assert res.strategy_label
     assert res.estimate_s == pytest.approx(120.0)
 
 
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
+@pytest.mark.parametrize("strategy", ["full_cpu", "cpu_only", "cpu_execution", "cpu_streaming"])
+def test_gpu_machine_falling_back_to_cpu_requires_consent(mod, strategy):
+    res = mod.assess_slow_plan(_plan(strategy, estimated_s=120.0), hw_profile=_gpu_profile())
+    assert res.requires_slow_consent is True
+    assert res.strategy_label
+    assert res.estimate_s == pytest.approx(120.0)
+
+
+@pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
+@pytest.mark.parametrize("strategy", ["cpu_execution", "full_cpu", "cpu_only"])
+def test_cpu_only_machine_under_one_hour_requires_no_consent(mod, strategy):
+    res = mod.assess_slow_plan(_plan(strategy, estimated_s=120.0), hw_profile=_cpu_only_profile(), tokens=100)
+    assert res.requires_slow_consent is False
+    assert res.estimate_s == pytest.approx(120.0)
+
+
+@pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
+def test_cpu_only_machine_component_on_cpu_under_one_hour_requires_no_consent(mod):
+    comp = {"model": SimpleNamespace(strategy="cpu_execution", device="cpu")}
+    res = mod.assess_slow_plan(_plan("component_placement", estimated_s=60.0, components=comp), hw_profile=_cpu_only_profile())
+    assert res.requires_slow_consent is False
+
+
+@pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
+def test_cpu_only_machine_at_or_above_one_hour_requires_consent(mod):
+    res = mod.assess_slow_plan(_plan("cpu_execution", estimated_s=3600.0), hw_profile=_cpu_only_profile(), tokens=100)
+    assert res.requires_slow_consent is True
+    assert res.estimate_s == pytest.approx(3600.0)
+    assert "1h 00m" in res.estimate_display
+
+
+@pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
 def test_gpu_plan_at_or_above_one_hour_requires_consent(mod):
-    res = mod.assess_slow_plan(_plan("single_gpu", estimated_s=3600.0), steps=200)
+    res = mod.assess_slow_plan(_plan("single_gpu", estimated_s=3600.0), hw_profile=_gpu_profile(), steps=200)
     assert res.requires_slow_consent is True
     assert res.estimate_s == pytest.approx(3600.0)
     assert res.estimate_rate == {"value": 18.0, "unit": "s/step"}
@@ -64,23 +101,13 @@ def test_gpu_plan_at_or_above_one_hour_requires_consent(mod):
 
 
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
-def test_missing_hardware_facts_never_fabricates_estimate(mod):
-    res = mod.assess_slow_plan(_plan("cpu_offload", estimated_s=None, total_memory_mb=32000.0), hw_profile=_profile())
+def test_missing_prism_estimate_reports_unknown_without_fallback_estimator(mod):
+    res = mod.assess_slow_plan(
+        _plan("cpu_offload", estimated_s=None, total_memory_mb=20000.0),
+        hw_profile=_gpu_profile(h2d_gbps=10.0, host_memory_gbps=50.0),
+        tokens=100,
+    )
     assert res.requires_slow_consent is True
     assert res.estimate_s is None
     assert res.estimate_rate is None
     assert res.estimate_display == "unknown"
-
-
-@pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
-def test_hardware_facts_compute_honest_offload_estimate(mod):
-    # 20 GB weights streamed at 10 GB/s h2d across 100 tokens -> 200 s (0.5 tok/s)
-    res = mod.assess_slow_plan(
-        _plan("cpu_offload", estimated_s=None, total_memory_mb=20000.0),
-        hw_profile=_profile(h2d_gbps=10.0),
-        tokens=100,
-    )
-    assert res.requires_slow_consent is True
-    assert res.estimate_s == pytest.approx(200.0)
-    assert res.estimate_rate == {"value": 0.5, "unit": "tok/s"}
-    assert "tok/s" in res.estimate_display

@@ -283,8 +283,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif form is not None and "accept_slow" in form:
             body_ok = header_grants_slow_consent(str(form.pop("accept_slow")))
         header_ok = header_grants_slow_consent(self.headers.get(SLOW_CONSENT_HEADER))
-        pending_fn = getattr(self.door.daemon, "slow_plan_consent_pending", None)
-        pending = pending_fn() if callable(pending_fn) else None
+        pending = self.door.daemon.slow_plan_consent_pending()
         if pending is None:
             return
         if header_ok or body_ok:

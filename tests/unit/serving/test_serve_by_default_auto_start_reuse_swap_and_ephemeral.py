@@ -81,16 +81,19 @@ class _FakeDaemonState:
                 pass
 
         class _FakeServingDaemon:
-            def __init__(self, model_name, hardware_id=None, mode="triton", idle_timeout=1800.0, http=None):
+            def __init__(self, model_name, hardware_id=None, mode="triton", idle_timeout=1800.0, http=None,
+                         accept_slow=False):
                 self.model_name = model_name
                 self.hardware_id = hardware_id
                 self.mode = mode
                 self.idle_timeout = idle_timeout
                 self.http = http
+                self.accept_slow = bool(accept_slow)
 
             def start(self, foreground=False, ready_fd=None, ready_file=None, exit_parent=True):
                 assert not state.running, "previous daemon must be cleanly stopped before starting a new one"
                 state.events.append(("start", self.model_name, self.mode, foreground, exit_parent))
+                state.last_accept_slow = self.accept_slow
                 state.running = True
                 state.model = self.model_name
                 state.mode = self.mode
@@ -370,3 +373,14 @@ def test_cli_parser_exposes_ephemeral_on_run_and_model_on_chat():
     assert chat_with_model.triton is True
     chat_no_model = parser.parse_args(["chat"])
     assert chat_no_model.model is None
+
+
+def test_ensure_serving_forwards_accept_slow_to_daemon(monkeypatch):
+    from neurobrix.cli.commands.serve import ensure_serving
+
+    state = _FakeDaemonState(initial_model=None)
+    state.install(monkeypatch)
+
+    action = ensure_serving("Qwen/Qwen2.5-32B-Instruct", accept_slow=True)
+    assert action == "started"
+    assert state.last_accept_slow is True

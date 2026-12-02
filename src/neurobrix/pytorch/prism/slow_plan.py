@@ -1,9 +1,13 @@
 """Slow-plan detection and honest duration/rate estimation for Prism plans (PyTorch twin).
 
 A plan requires explicit user consent (`requires_slow_consent = True`) when Prism
-selects a last-resort slow path (CPU offload, layer streaming, or full CPU execution)
-or when the estimated wall-clock duration reaches at least 3600 seconds (1 hour).
-Estimates come only from measured hardware profile facts and never fabricate numbers.
+selects a last-resort offload strategy (`cpu_offload`, `zero3`, `layer_streaming`),
+when a machine with an accelerator falls back to CPU execution (`cpu_execution`,
+`full_cpu`, `cpu_only`, `cpu_streaming`, or a component placed on `"cpu"`), or when
+Prism's estimated wall-clock duration reaches at least 3600 seconds (1 hour).
+On a CPU-only machine (no accelerator devices), only the 1-hour threshold triggers
+consent. Estimates come strictly from Prism's own `plan.estimated_s` and report
+`"unknown"` whenever Prism has no estimate.
 """
 from __future__ import annotations
 
@@ -115,8 +119,8 @@ def estimate_rate_from_duration(
     tokens: Optional[int] = None,
     steps: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Derive tok/s or s/step from an honest duration estimate when request counts are known."""
-    if estimate_s is None or not math.isfinite(estimate_s) or estimate_s <= 0.0:
+    """Derive tok/s or s/step when a finite positive duration and work count exist."""
+    if estimate_s is None or estimate_s <= 0.0:
         return None
     if tokens is not None and int(tokens) > 0:
         return {"value": round(float(tokens) / float(estimate_s), 3), "unit": "tok/s"}
@@ -125,52 +129,9 @@ def estimate_rate_from_duration(
     return None
 
 
-def _plan_weight_bytes(plan: Any) -> float:
-    """Total weight bytes carried by the plan, or 0.0 when unavailable."""
-    comp_mem = getattr(plan, "component_memory", None) or {}
-    total = sum(float(getattr(m, "weight_bytes", 0.0) or 0.0) for m in comp_mem.values())
-    if total > 0.0:
-        return total
-    total_mb = float(getattr(plan, "total_memory_mb", 0.0) or 0.0)
-    return total_mb * 1e6 if total_mb > 0.0 else 0.0
-
-
-def _measured_gbps(strategy: str, hw_profile: Any) -> Optional[float]:
-    """Read the relevant measured bandwidth (GB/s) from `hw_profile`, or None if absent."""
-    if hw_profile is None:
-        return None
-    devices = list(getattr(hw_profile, "devices", None) or [])
-    dev_measured = (getattr(devices[0], "measured", None) or {}) if devices else {}
-    host_measured = getattr(hw_profile, "host_measured", None) or {}
-    if strategy in OFFLOAD_STRATEGIES:
-        raw = dev_measured.get("h2d_gbps") or host_measured.get("host_memory_gbps")
-    elif strategy in CPU_STRATEGIES:
-        raw = host_measured.get("host_memory_gbps")
-    else:
-        raw = dev_measured.get("memory_gbps")
-    if raw is None:
-        return None
-    val = float(raw)
-    return val if math.isfinite(val) and val > 0.0 else None
-
-
-def _estimate_from_hardware_facts(
-    plan: Any,
-    strategy: str,
-    hw_profile: Any,
-    *,
-    tokens: Optional[int] = None,
-    steps: Optional[int] = None,
-) -> Optional[float]:
-    """Compute a lower-bound duration from measured hardware facts; returns None if facts are absent."""
-    weight_bytes = _plan_weight_bytes(plan)
-    gbps = _measured_gbps(strategy, hw_profile)
-    if weight_bytes <= 0.0 or gbps is None:
-        return None
-    passes = int(tokens) if (tokens is not None and int(tokens) > 0) else (
-        int(steps) if (steps is not None and int(steps) > 0) else 1
-    )
-    return (weight_bytes * float(passes)) / (gbps * 1e9)
+def _has_accelerator(hw_profile: Any) -> bool:
+    """Return True when `hw_profile` exposes at least one accelerator device."""
+    return bool(getattr(hw_profile, "devices", None))
 
 
 def _slow_component_strategy(plan: Any) -> Optional[str]:
@@ -189,7 +150,7 @@ def _slow_component_strategy(plan: Any) -> Optional[str]:
 
 
 def _plan_estimated_seconds(plan: Any) -> Optional[float]:
-    """Read an existing finite non-negative duration estimate from `plan`, if present."""
+    """Read Prism's own finite non-negative duration estimate from `plan`, if present."""
     for attr in ("estimated_s", "estimate_s"):
         val = getattr(plan, attr, None)
         if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val >= 0.0:
@@ -208,11 +169,12 @@ def assess_slow_plan(
     strat = str(getattr(plan, "strategy", "") or "")
     effective = strat if strat in SLOW_STRATEGIES else (_slow_component_strategy(plan) or strat)
     estimate_s = _plan_estimated_seconds(plan)
-    if estimate_s is None and hw_profile is not None:
-        estimate_s = _estimate_from_hardware_facts(plan, effective, hw_profile, tokens=tokens, steps=steps)
     rate = estimate_rate_from_duration(estimate_s, tokens=tokens, steps=steps)
     display = format_estimate_display(estimate_s, rate)
-    requires = (effective in SLOW_STRATEGIES) or (
+    strategy_is_slow = (effective in OFFLOAD_STRATEGIES) or (
+        effective in CPU_STRATEGIES and _has_accelerator(hw_profile)
+    )
+    requires = strategy_is_slow or (
         estimate_s is not None and estimate_s >= SLOW_ESTIMATE_THRESHOLD_S
     )
     return SlowPlanAssessment(

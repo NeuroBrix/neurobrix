@@ -93,6 +93,17 @@ def _query_running_daemon() -> dict:
         return {}
 
 
+def _start_with_slow_consent(build_daemon, start_daemon, *, accept_slow: bool) -> None:
+    """Start a daemon, prompting on an interactive TTY or exiting 75 if slow consent is needed."""
+    from neurobrix.cli.slow_consent import SlowPlanConsentRequired, enforce_cli_slow_consent
+
+    try:
+        start_daemon(build_daemon(accept_slow))
+    except SlowPlanConsentRequired as exc:
+        enforce_cli_slow_consent(exc.model, exc.assessment, accept_slow=False)
+        start_daemon(build_daemon(True))
+
+
 def cmd_serve(args):
     """Start the serving daemon."""
     from neurobrix.serving.client import DaemonClient
@@ -139,26 +150,18 @@ def cmd_serve(args):
         log.error(f"Error: {', '.join(_http_flags)} configure the HTTP API: add --http to open it.")
         sys.exit(1)
 
-    daemon = ServingDaemon(
-        model_name=args.model,
-        hardware_id=hardware_id,
-        mode=mode,
-        idle_timeout=float(timeout),
-        http=http,
-        max_context=max_context,
-        keep_alive=keep_alive,
+    _start_with_slow_consent(
+        lambda allow_slow: ServingDaemon(
+            model_name=args.model, hardware_id=hardware_id, mode=mode,
+            idle_timeout=float(timeout), http=http, max_context=max_context,
+            keep_alive=keep_alive, accept_slow=allow_slow,
+        ),
+        lambda daemon: daemon.start(
+            foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
+            ready_file=getattr(args, 'ready_file', None),
+        ),
         accept_slow=bool(getattr(args, 'accept_slow', False)),
     )
-
-    try:
-        daemon.start(foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
-                     ready_file=getattr(args, 'ready_file', None))
-    except Exception as exc:
-        from neurobrix.cli.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired
-        if isinstance(exc, SlowPlanConsentRequired):
-            sys.stderr.write(f"Warning: {exc}\nRe-run with --accept-slow to proceed.\n")
-            sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
-        raise
 
 
 
@@ -299,15 +302,15 @@ def ensure_serving(
 
     log.info(f"[Serve] Auto-starting daemon for {model_name} (mode={resolved_mode})...")
     daemon_kwargs = {"max_context": max_context} if max_context is not None else {}
-    daemon = ServingDaemon(
-        model_name=model_name,
-        hardware_id=hardware_id,
-        mode=resolved_mode,
-        idle_timeout=float(timeout),
+
+    _start_with_slow_consent(
+        lambda allow_slow: ServingDaemon(
+            model_name=model_name, hardware_id=hardware_id, mode=resolved_mode,
+            idle_timeout=float(timeout), accept_slow=allow_slow, **daemon_kwargs,
+        ),
+        lambda daemon: daemon.start(foreground=False, exit_parent=False),
         accept_slow=bool(accept_slow),
-        **daemon_kwargs,
     )
-    daemon.start(foreground=False, exit_parent=False)
     return action
 
 

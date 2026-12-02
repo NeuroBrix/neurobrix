@@ -291,6 +291,7 @@ class ServingDaemon:
         record = wait_ready(proc, read_fd=read_fd,
                             ready_file=None if read_fd is not None else INSTANCE.ready_path,
                             poll_s=self._settings["ready_poll_s"])
+        _raise_if_slow_consent(record)
         if not _announce(record):
             if exit_parent:
                 sys.exit(1)
@@ -363,13 +364,10 @@ class ServingDaemon:
         return said
 
     def slow_plan_consent_pending(self):
-        fn = getattr(self._engine, "slow_plan_consent_pending", None)
-        return fn() if callable(fn) else None
+        return self._engine.slow_plan_consent_pending()
 
     def grant_slow_consent(self) -> None:
-        fn = getattr(self._engine, "grant_slow_consent", None)
-        if callable(fn):
-            self._worker.call(fn, "grant_slow_consent")
+        self._worker.call(self._engine.grant_slow_consent, "grant_slow_consent")
 
     def served_name(self) -> str:
         """The one name of the model this daemon serves (the API's model id): the hub name `import` recorded
@@ -407,6 +405,7 @@ class ServingDaemon:
             _log.debug(f"[Serve] Log: {LOG_PATH}")
 
             record = wait_ready(_ForkedChild(pid), read_fd=read_fd)
+            _raise_if_slow_consent(record)
             ok = _announce(record)
             if exit_parent:
                 sys.exit(0 if ok else 1)
@@ -447,7 +446,11 @@ class ServingDaemon:
         rec = {"state": "failed" if error is not None else "ready", "pid": os.getpid(),
                "model": self._engine.model_name, **daemon_identity()}
         if error is not None:
+            from neurobrix.core.slow_consent import SLOW_CONSENT_ERROR_CODE, SlowPlanConsentRequired
             rec["error"] = f"{type(error).__name__}: {error}"
+            if isinstance(error, SlowPlanConsentRequired):
+                rec["error_code"] = SLOW_CONSENT_ERROR_CODE
+                rec["slow_consent"] = error.to_record()
         else:
             from neurobrix.core.paths import cache_dir
             from neurobrix.nbx.names import name_of
@@ -1136,8 +1139,23 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
                     continue   # written just before the exit: read it
                 break
             time.sleep(poll_s)
-    return {"state": "failed", "pid": proc.pid,
-            "error": f"the daemon process exited with code {code} before it was ready; see {LOG_PATH}"}
+    from neurobrix.core.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SLOW_CONSENT_ERROR_CODE
+    rec = {"state": "failed", "pid": proc.pid, "exit_code": code,
+           "error": f"the daemon process exited with code {code} before it was ready; see {LOG_PATH}"}
+    if code == EXIT_SLOW_PLAN_CONSENT_REQUIRED:
+        rec["error_code"] = SLOW_CONSENT_ERROR_CODE
+    return rec
+
+
+def _raise_if_slow_consent(record: Dict[str, Any]) -> None:
+    """Propagate a child daemon slow-plan consent refusal to the parent CLI process."""
+    from neurobrix.core.slow_consent import SLOW_CONSENT_ERROR_CODE, SlowPlanConsentRequired
+    if record.get("error_code") != SLOW_CONSENT_ERROR_CODE:
+        return
+    payload = record.get("slow_consent")
+    if isinstance(payload, dict):
+        raise SlowPlanConsentRequired.from_record(payload)
+    raise SlowPlanConsentRequired.from_record({"model": record.get("model") or "model"})
 
 
 def _announce(record: Dict[str, Any]) -> bool:
