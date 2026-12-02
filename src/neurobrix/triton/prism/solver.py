@@ -5965,7 +5965,7 @@ class PrismSolver:
         # from the same profiles the packing already consumes — no
         # constant.
 
-        allocations = {}
+        allocations, reserve_by_dev = {}, {}
         current_dev_idx = 0
 
         for comp_name, mem in needs_fgp:
@@ -5988,8 +5988,10 @@ class PrismSolver:
                 while current_dev_idx < len(fresh):
                     dev = fresh[current_dev_idx]
                     real_size = dev.get_real_block_size(blocks['non_block_mb'], model_dtype) * packing_overhead
-                    if dev.can_fit(real_size + act_reserve_mb):
+                    eff_res = max(reserve_by_dev.get(dev.device_string, 0.0), act_reserve_mb)
+                    if dev.can_fit(real_size + eff_res):
                         dev.used_mb += real_size
+                        reserve_by_dev[dev.device_string] = eff_res
                         dev.components.append(f"{comp_name}.non_block")
                         for key in blocks['non_block_keys']:
                             shard_map[key] = dev.device_string
@@ -6013,7 +6015,7 @@ class PrismSolver:
                     return d.get_real_block_size(base_block, model_dtype) * packing_overhead
 
                 fit_devs = [d for d in fresh
-                            if d.can_fit(_block_cost(d) + act_reserve_mb)]
+                            if d.can_fit(_block_cost(d) + max(reserve_by_dev.get(d.device_string, 0.0), act_reserve_mb))]
                 if not fit_devs:
                     return self._decline("block_scatter", f"{comp_name}: block {block_num} ({_block_cost(fresh[0]):.0f} MB) beside the component's activation ({act_reserve_mb:.0f} MB) fits no card" + " — free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
 
@@ -6039,6 +6041,7 @@ class PrismSolver:
                     target = max(fit_devs, key=lambda d: d.free_mb)
 
                 target.used_mb += _block_cost(target)
+                reserve_by_dev[target.device_string] = max(reserve_by_dev.get(target.device_string, 0.0), act_reserve_mb)
                 target.components.append(f"{comp_name}.block.{block_num}")
                 for key in block_keys:
                     shard_map[key] = target.device_string
@@ -6059,7 +6062,7 @@ class PrismSolver:
             # also execute OTHER components' forwards (the reserve is
             # model-wide, not per-component).
             target = next(
-                (d for d in fresh if d.can_fit(required)),          # `required` holds the component's own activation
+                (d for d in fresh if d.can_fit(required + reserve_by_dev.get(d.device_string, 0.0))),
                 None)
             if target is None:
                 return self._decline("block_scatter", f"{comp_name} whole ({required:.0f} MB with its activation) fits no card beside the scattered blocks" + " — free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
