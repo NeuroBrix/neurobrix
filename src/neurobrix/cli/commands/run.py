@@ -95,8 +95,13 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 hardware_id=getattr(args, "hardware", None),
                 mode=explicit_engine_mode(args),
                 max_context=getattr(args, "max_context", None),
+                accept_slow=bool(getattr(args, "accept_slow", False)),
             )
         except Exception as exc:
+            from neurobrix.cli.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired
+            if isinstance(exc, SlowPlanConsentRequired):
+                sys.stderr.write(f"Warning: {exc}\nRe-run with --accept-slow to proceed.\n")
+                sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
             log.error(f"Error: {exc}")
             sys.exit(1)
         if _try_warm_path(args):
@@ -894,10 +899,10 @@ def cmd_run(args):
             print(explain_plan(execution_plan))
         return 0
 
-    # 3. Load RuntimePackage
-    log.debug("[3/4] Loading runtime...")
-    loader = NBXRuntimeLoader()
-    pkg = loader.load(str(nbx_path))
+    # 3. Slow-plan consent gate + Load RuntimePackage
+    from neurobrix.cli.slow_consent import gate_run_plan
+    gate_run_plan(args, execution_plan, hw_profile, tokens=getattr(args, "max_tokens", None), steps=args.steps)
+    pkg = NBXRuntimeLoader().load(str(nbx_path))
 
     # 4. Build Universal Inputs Dictionary
     log.debug("[4/4] Preparing inputs...")

@@ -60,6 +60,8 @@ def _add_run_engine_and_context_flags(p):
                    help='Maximum number of tokens to generate (LLM only)')
     p.add_argument('--max-context', type=int, default=None, dest='max_context',
                    help='Cap the serving KV cache context window in tokens (e.g. 4096)')
+    from neurobrix.cli.slow_consent import add_accept_slow_argument
+    add_accept_slow_argument(p)
 
 
 def _add_serve_tuning_flags(serve_parser):
@@ -69,6 +71,8 @@ def _add_serve_tuning_flags(serve_parser):
                                    '-1 = stay resident until --timeout/stop)')
     serve_parser.add_argument('--max-context', type=int, default=None, dest='max_context',
                               help='Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings)')
+    from neurobrix.cli.slow_consent import add_accept_slow_argument
+    add_accept_slow_argument(serve_parser)
 
 
 def _add_chat_serving_flags(chat_parser):
@@ -83,6 +87,8 @@ def _add_chat_serving_flags(chat_parser):
                              help='Max tokens per response (default: from model config)')
     chat_parser.add_argument('--max-context', type=int, default=None, dest='max_context',
                              help='Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096)')
+    from neurobrix.cli.slow_consent import add_accept_slow_argument
+    add_accept_slow_argument(chat_parser)
 
 
 def _add_run_arguments(p):

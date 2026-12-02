@@ -41,8 +41,13 @@ def _ensure_chat_daemon(args) -> None:
                 hardware_id=getattr(args, "hardware", None),
                 mode=explicit_engine_mode(args),
                 max_context=getattr(args, "max_context", None),
+                accept_slow=bool(getattr(args, "accept_slow", False)),
             )
         except Exception as exc:
+            from neurobrix.cli.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired
+            if isinstance(exc, SlowPlanConsentRequired):
+                sys.stderr.write(f"Warning: {exc}\nRe-run with --accept-slow to proceed.\n")
+                sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
             log.error(f"Error: {exc}")
             sys.exit(1)
     elif not DaemonClient.is_running():

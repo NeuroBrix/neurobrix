@@ -147,10 +147,18 @@ def cmd_serve(args):
         http=http,
         max_context=max_context,
         keep_alive=keep_alive,
+        accept_slow=bool(getattr(args, 'accept_slow', False)),
     )
 
-    daemon.start(foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
-                 ready_file=getattr(args, 'ready_file', None))
+    try:
+        daemon.start(foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
+                     ready_file=getattr(args, 'ready_file', None))
+    except Exception as exc:
+        from neurobrix.cli.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired
+        if isinstance(exc, SlowPlanConsentRequired):
+            sys.stderr.write(f"Warning: {exc}\nRe-run with --accept-slow to proceed.\n")
+            sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
+        raise
 
 
 
@@ -236,6 +244,7 @@ def ensure_serving(
     mode=None,
     timeout: float = 1800.0,
     max_context=None,
+    accept_slow: bool = False,
 ) -> str:
     """Ensure a serving daemon is running with `model_name` (and `mode`/`hardware_id` if explicitly requested).
 
@@ -295,6 +304,7 @@ def ensure_serving(
         hardware_id=hardware_id,
         mode=resolved_mode,
         idle_timeout=float(timeout),
+        accept_slow=bool(accept_slow),
         **daemon_kwargs,
     )
     daemon.start(foreground=False, exit_parent=False)

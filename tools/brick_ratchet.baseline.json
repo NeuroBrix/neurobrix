@@ -838,7 +838,7 @@
     1
    ],
    "src/neurobrix/serving/engine.py::InferenceEngine.load": [
-    75,
+    73,
     1
    ],
    "src/neurobrix/serving/openai_api/door.py::port_owner": [
@@ -1393,6 +1393,7 @@
    "src/neurobrix/triton/prism/request_config.py": "src/neurobrix/pytorch/prism/request_config.py",
    "src/neurobrix/triton/prism/runtime_widths.py": "src/neurobrix/pytorch/prism/runtime_widths.py",
    "src/neurobrix/triton/prism/served_prefill.py": "src/neurobrix/pytorch/prism/served_prefill.py",
+   "src/neurobrix/triton/prism/slow_plan.py": "src/neurobrix/pytorch/prism/slow_plan.py",
    "src/neurobrix/triton/prism/solver.py": "src/neurobrix/pytorch/prism/solver.py",
    "src/neurobrix/triton/prism/structure.py": "src/neurobrix/pytorch/prism/structure.py",
    "src/neurobrix/triton/prism/temporal_stream.py": "src/neurobrix/pytorch/prism/temporal_stream.py",

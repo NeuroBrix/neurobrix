@@ -172,6 +172,7 @@ class ServingDaemon:
         max_context: Optional[int] = None,
         keep_alive: Optional[float] = None,
         watchdog_exit_fn=None,
+        accept_slow: bool = False,
     ):
         from neurobrix.core.state.price import validate_max_context
         max_context = validate_max_context(max_context)
@@ -179,8 +180,10 @@ class ServingDaemon:
         self._watchdog_exit_fn = watchdog_exit_fn or os._exit
         # `engine` is injected only by a test (a fake engine that yields tokens
         # without a model); the daemon builds its InferenceEngine.
+        self._accept_slow = bool(accept_slow)
         self._engine = (engine if engine is not None
-                        else InferenceEngine(model_name, hardware_id, mode, max_context=max_context))
+                        else InferenceEngine(model_name, hardware_id, mode, max_context=max_context,
+                                             accept_slow=self._accept_slow, defer_slow_consent=(http is not None)))
         # an Intel GPU refused at run time (pytorch/prism/intel_refusal.py): the daemon reloads once on the CPU plan — only
         # when it resolved the machine's profile itself (an explicit --hardware is the user's: it is not replaced)
         self._auto_hardware, self._intel_refused = not hardware_id, False
@@ -307,6 +310,7 @@ class ServingDaemon:
                  if getattr(self._engine, "max_context", None) is not None else []),
                *(["--keep-alive", str(self._keep_alive)]
                  if self._keep_alive is not None else []),
+               *(["--accept-slow"] if getattr(self, "_accept_slow", False) else []),
                "--foreground"]
         if self._http is not None:
             cmd.append("--http")
@@ -357,6 +361,15 @@ class ServingDaemon:
             _log.warning(f"[Daemon] releasing the refused device's engine: {e}")
         _log.warning(f"[Daemon] reloaded on {new.hardware_id} after the Intel GPU's refusal")
         return said
+
+    def slow_plan_consent_pending(self):
+        fn = getattr(self._engine, "slow_plan_consent_pending", None)
+        return fn() if callable(fn) else None
+
+    def grant_slow_consent(self) -> None:
+        fn = getattr(self._engine, "grant_slow_consent", None)
+        if callable(fn):
+            self._worker.call(fn, "grant_slow_consent")
 
     def served_name(self) -> str:
         """The one name of the model this daemon serves (the API's model id): the hub name `import` recorded

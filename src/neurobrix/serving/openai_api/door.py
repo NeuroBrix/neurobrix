@@ -267,6 +267,60 @@ class _Handler(BaseHTTPRequestHandler):
             form[name] = (filename, payload) if filename is not None else payload.decode("utf-8")
         return form
 
+    def _require_slow_consent(self, body: Optional[Dict[str, Any]] = None,
+                              form: Optional[Dict[str, Any]] = None) -> None:
+        from neurobrix.core.slow_consent import (
+            SLOW_CONSENT_HEADER,
+            extract_body_slow_consent,
+            header_grants_slow_consent,
+        )
+        body_ok = False
+        if body is not None:
+            try:
+                body_ok = extract_body_slow_consent(body)
+            except ValueError as exc:
+                raise errors.ApiError(400, str(exc), param="accept_slow") from exc
+        elif form is not None and "accept_slow" in form:
+            body_ok = header_grants_slow_consent(str(form.pop("accept_slow")))
+        header_ok = header_grants_slow_consent(self.headers.get(SLOW_CONSENT_HEADER))
+        pending_fn = getattr(self.door.daemon, "slow_plan_consent_pending", None)
+        pending = pending_fn() if callable(pending_fn) else None
+        if pending is None:
+            return
+        if header_ok or body_ok:
+            self.door.daemon.grant_slow_consent()
+            return
+        raise errors.SlowConsentApiError(self.door.daemon.served_name(), pending)
+
+    def _dispatch_post(self, door: "HttpDoor", path: str) -> Any:
+        if path == "/v1/audio/transcriptions":
+            form = self._form()
+            self._require_slow_consent(form=form)
+            out = routes.audio_transcriptions(door, self, form)
+            if isinstance(out, str):
+                self._send_bytes(200, out.encode("utf-8"), "text/plain; charset=utf-8")
+                return None
+            return out
+        json_routes = {
+            "/v1/chat/completions": routes.chat_completions,
+            "/v1/completions": routes.completions,
+            "/v1/images/generations": routes.images_generations,
+            "/v1/embeddings": routes.embeddings,
+        }
+        if path in json_routes:
+            body = self._json()
+            self._require_slow_consent(body=body)
+            return json_routes[path](door, self, body)
+        if path == "/v1/audio/speech":
+            body = self._json()
+            self._require_slow_consent(body=body)
+            self._send_bytes(200, routes.audio_speech(door, self, body), "audio/wav")
+            return None
+        if path.startswith("/v1/videos/"):
+            body = self._json()
+            self._require_slow_consent(body=body)
+        raise errors.ApiError(404, f"no route POST {path}", "invalid_request_error", None, "unknown_route")
+
     # -- verbs --------------------------------------------------------------------
     def _serve(self) -> None:
         verb = self.command                     # the request's method, as http.server parsed it
@@ -278,6 +332,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._authorized():
                 raise errors.ApiError(401, "Missing or wrong API key: send `Authorization: Bearer <key>`.", code="invalid_api_key")
             path = self.path.split("?", 1)[0].rstrip("/")
+            if verb == "GET" and path == "/health":
+                return self._send_json(200, {"status": "ok", "model": door.daemon.served_name()})
             if verb == "GET" and path == "/v1/models":
                 return self._send_json(200, routes.models(door))
             if verb == "GET" and path.startswith("/v1/models/"):
@@ -285,20 +341,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if asked != door.daemon.served_name():
                     raise errors.model_not_found(asked, door.daemon.served_name())
                 return self._send_json(200, routes.model_record(door))
-            if verb == "POST" and path == "/v1/chat/completions":
-                out = routes.chat_completions(door, self, self._json())
-            elif verb == "POST" and path == "/v1/completions":
-                out = routes.completions(door, self, self._json())
-            elif verb == "POST" and path == "/v1/images/generations":
-                out = routes.images_generations(door, self, self._json())
-            elif verb == "POST" and path == "/v1/audio/speech":
-                return self._send_bytes(200, routes.audio_speech(door, self, self._json()), "audio/wav")
-            elif verb == "POST" and path == "/v1/audio/transcriptions":
-                out = routes.audio_transcriptions(door, self, self._form())
-                if isinstance(out, str):
-                    return self._send_bytes(200, out.encode("utf-8"), "text/plain; charset=utf-8")
-            elif verb == "POST" and path == "/v1/embeddings":
-                out = routes.embeddings(door, self, self._json())
+            if verb == "POST":
+                out = self._dispatch_post(door, path)
             else:
                 raise errors.ApiError(404, f"no route {verb} {path}", "invalid_request_error", None,
                                       "unknown_route")
