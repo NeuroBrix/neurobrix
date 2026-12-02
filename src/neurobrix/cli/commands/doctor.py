@@ -5,9 +5,16 @@ not see the card); it exits non-zero when nothing can run, so it is usable in a 
 
 from __future__ import annotations
 
-from neurobrix.core.runtime.setup_resolver import cuda_arch_compat_note, cuda_arch_runnable
+from neurobrix.core.runtime.setup_resolver import (
+    INTEL_MAC_REFUSAL_REASON,
+    INTEL_MAC_REMEDY,
+    cuda_arch_compat_note,
+    cuda_arch_runnable,
+    is_intel_mac,
+)
 
 import logging
+import platform
 import shutil
 import subprocess
 from nbxtensor import device as _nbx_device
@@ -141,22 +148,38 @@ def _cuda_arch_mark(sm: str, arch_list, hip_build) -> tuple[bool, str]:
     return True, f"ok ({compat})" if compat else "ok"
 
 
-def check_compute_environment() -> list[str]:
-    """Return the blocking problems, printing the diagnosis as it goes. Two engines: the Triton engine (`--triton`,
-    nbxtensor, no PyTorch) and the PyTorch engine (`neurobrix[pytorch]`). Blocking only when neither can run; what the
-    other lacks is said, with how to add it."""
-    problems: list[str] = []
-    triton_ready, triton_says = _triton_engine()
-    print(f"  Triton engine:  {triton_says}")
+def _intel_mac_refusal() -> list[str] | None:
+    if not is_intel_mac():
+        return None
+    print(f"  Platform:       Intel Mac ({platform.machine()}) — unsupported for local engine")
+    print(f"  {INTEL_MAC_REFUSAL_REASON}")
+    print(f"  {INTEL_MAC_REMEDY}")
+    return [INTEL_MAC_REFUSAL_REASON]
+
+
+def _report_gpu_drivers() -> None:
     if _apple_silicon():
         # an Apple GPU sits on no PCI bus nbxtensor reads: said as what it is, never "no GPU found"
         print("  GPU drivers:    Apple GPU (Metal), part of macOS")
         from nbxtensor.backend.cpu import blas         # macOS 14's Accelerate: its threads are not controlled, said
         if blas.blas()[0] == blas.ACCELERATE_UNCONTROLLED:
             print("  " + blas.uncontrolled_note().replace("BLAS: ", "BLAS:           ", 1))
-    else:
-        from nbxtensor.backend.install_help import report
-        log.debug("  GPU drivers:    " + report().replace("\n", "\n                  "))
+        return
+    from nbxtensor.backend.install_help import report
+    log.debug("  GPU drivers:    " + report().replace("\n", "\n                  "))
+
+
+def check_compute_environment() -> list[str]:
+    """Return the blocking problems, printing the diagnosis as it goes. Two engines: the Triton engine (`--triton`,
+    nbxtensor, no PyTorch) and the PyTorch engine (`neurobrix[pytorch]`). Blocking only when neither can run; what the
+    other lacks is said, with how to add it."""
+    intel_mac = _intel_mac_refusal()
+    if intel_mac is not None:
+        return intel_mac
+    problems: list[str] = []
+    triton_ready, triton_says = _triton_engine()
+    print(f"  Triton engine:  {triton_says}")
+    _report_gpu_drivers()
     intel_refusal = _branch_door.names("prism", "", "intel_refusal")[0]
     for line in intel_refusal.doctor_lines():        # the experimental Intel backend: its label, its run-time refusals
         print(f"  {line}")

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.9] - 2026-12-02
+### Fixed
+- Pinned `nbxtensor==0.1.16` (Windows WDDM device-level NVML context memory delta and Triton-free imports on the `--compiled` / PyTorch path).
+- **Windows WDDM `ProfileFactMissing: runtime_context_mb` (`{pytorch,triton}/prism/autodetect.py`)**: `runtime_card_facts()` now delegates to `nbxtensor.backend.process_memory.measure_runtime_context()`, populating both `runtime_total_mb` and `runtime_context_mb` on Windows WDDM GPUs (such as GeForce RTX 4070) where NVML reports per-process `usedGpuMemory` as `N/A`, while preserving exact per-process NVML on Linux/TCC.
+- **`neurobrix serve --compiled` without `triton` / `triton-windows` installed**: hardware profiling (`launch_profile` / `chunk_rule` / `DeviceAllocator`) and serving daemon / KV host tier (`KVTier` / `HostPages`) now run cleanly on `--compiled` without requiring `triton`.
+- **Intel Mac refusal by name (`neurobrix setup`, `neurobrix doctor`)**: running on macOS `x86_64`/`i386`/`amd64` now exits non-zero cleanly without a traceback, stating plainly that running the local NeuroBrix engine on macOS requires Apple Silicon (while NeuroBrix Studio UI runs on Intel Macs); updated `README.md` and `docs/getting-started/installation.md` with `neurobrix setup` and macOS Apple Silicon notes.
+
 ## [0.7.8] - 2026-12-02
 ### Fixed
 - Pinned `nbxtensor==0.1.15` (explicit Windows `triton-windows>=3.5.0` error hints on floor and `PTXASError` import failures).
