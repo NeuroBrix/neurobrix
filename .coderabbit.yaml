@@ -66,10 +66,3 @@ chat:
   auto_reply: true
 
 # No docstring or style gate: this is disabled at its own switch, not implied.
-pre_merge_checks:
-  docstrings:
-    mode: "off"
-  title:
-    mode: "off"
-  description:
-    mode: "off"
