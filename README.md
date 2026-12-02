@@ -118,11 +118,18 @@ neurobrix doctor
 and run; without PyTorch the run takes the Triton engine (`engine: triton (torch not installed)`).
 The CUDA runtime library comes with nbxtensor; nothing else is needed.
 
-**PyTorch engine, NVIDIA GPU (Linux).** Install the PyTorch CUDA build that your driver
-supports (see the selector on [pytorch.org](https://pytorch.org/get-started/locally/)), then
-NeuroBrix with its `pytorch` extra. `pip install torch` on its own pulls the default PyTorch
-wheel from PyPI, which may be built for a CUDA version your driver or GPU cannot use; you would
-then get an engine that silently runs on CPU.
+**PyTorch engine (Linux / Windows).** Install NeuroBrix with its `pytorch` extra, then run
+`neurobrix setup` — it detects your GPU and driver and picks the matching PyTorch build for
+your GPU (avoiding the default PyPI wheel mismatch where PyTorch cannot see your GPU):
+
+```bash
+pip install "neurobrix[pytorch]"
+neurobrix setup
+neurobrix doctor
+```
+
+If you prefer to install PyTorch manually from a specific index (see the selector on
+[pytorch.org](https://pytorch.org/get-started/locally/)):
 
 ```bash
 pip install typing-extensions      # from PyPI first: the PyTorch index carries only its source
@@ -135,7 +142,8 @@ neurobrix doctor
 `cu126` build. On `main` the PyTorch engine needs torch 2.14.0 exactly (the release it is validated
 with) and refuses any other by name before any weight loads; 0.6.16 accepts torch 2.1.0 or newer.
 
-**Apple Silicon (macOS).** The Triton engine runs on the Apple GPU through Metal. PyPI publishes
+**Apple Silicon (macOS).** Running the local NeuroBrix engine on macOS requires Apple Silicon
+(NeuroBrix Studio UI runs on Intel Macs). The Triton engine runs on the Apple GPU through Metal. PyPI publishes
 no Triton for macOS: `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext); upstream:
 [triton-lang/triton-ext#126](https://github.com/triton-lang/triton-ext/pull/126)), each wheel
@@ -302,8 +310,8 @@ component needed, re-plans it and goes on, once, keeping the components already 
 
 **Platform notes:**
 
-- On an Intel Mac the integrated GPU is named from system_profiler without its platform; it is not driven, and the
-  engine runs on the CPU.
+- Running the local NeuroBrix engine on macOS requires Apple Silicon (`neurobrix setup` and `neurobrix doctor`
+  refuse Intel Macs by name; NeuroBrix Studio UI runs on Intel Macs).
 - On `main`, `pip install "neurobrix[pytorch]"` asks for torch 2.14.0 exactly, on every platform (0.6.16 asks
   for torch 2.1.0 or newer): it is the release the PyTorch engine is validated with, and the engine refuses any other
   torch by name before any weight loads. PyPI's torch 2.14.0 wheel for macOS needs an Apple-silicon Mac on macOS 14 or newer;

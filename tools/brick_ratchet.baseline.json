@@ -57,10 +57,6 @@
     66,
     3
    ],
-   "src/neurobrix/cli/commands/doctor.py::check_compute_environment": [
-    63,
-    3
-   ],
    "src/neurobrix/cli/commands/registry.py::_cmd_hub": [
     73,
     3

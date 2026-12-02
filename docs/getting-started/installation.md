@@ -25,13 +25,19 @@ neurobrix doctor
 Without PyTorch the run takes the Triton engine (`engine: triton (torch not installed)`). The
 CUDA runtime library comes with nbxtensor; nothing else is needed.
 
-## NVIDIA GPU (Linux), PyTorch engine
+## NVIDIA GPU (Linux / Windows), PyTorch engine
 
-Install the PyTorch CUDA build your driver supports (see the selector on
-[pytorch.org](https://pytorch.org/get-started/locally/)), then NeuroBrix with its `pytorch`
-extra. `pip install torch` on its own pulls the default PyTorch wheel from PyPI, which may be
-built for a CUDA version your driver or GPU cannot use. PyTorch then reports no GPU and the
-engine runs on CPU.
+After `pip install "neurobrix[pytorch]"`, run `neurobrix setup` — it detects your hardware and
+picks the PyTorch build for your GPU:
+
+```bash
+pip install "neurobrix[pytorch]"
+neurobrix setup
+neurobrix doctor
+```
+
+If you prefer to install PyTorch manually (see the selector on
+[pytorch.org](https://pytorch.org/get-started/locally/)):
 
 ```bash
 pip install typing-extensions      # from PyPI first: the PyTorch index carries only its source
@@ -54,6 +60,9 @@ pip install torch --index-url https://download.pytorch.org/whl/cu126
 
 ## Apple Silicon (macOS)
 
+Running the local NeuroBrix engine on macOS requires Apple Silicon (NeuroBrix Studio UI runs on
+Intel Macs).
+
 The Triton engine runs on the Apple GPU through Metal. PyPI publishes no Triton for macOS:
 `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext)), each wheel checked against
@@ -71,7 +80,9 @@ The PyTorch engine also runs on the Apple GPU, through MPS: `pip install torch "
 ## Windows
 
 Windows: support is on main and comes with the next release. On main it runs the PyTorch engine (`--compiled`,
-`--sequential`); PyPI publishes no triton for Windows, so `--triton` is refused by name.
+`--sequential`); PyPI publishes no triton for Windows, so `--triton` is refused by name. After
+`pip install "neurobrix[pytorch]"`, run `neurobrix setup` (it picks the PyTorch build for your GPU)
+and `neurobrix doctor`.
 
 ## CPU only
 

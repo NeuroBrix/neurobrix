@@ -96,11 +96,29 @@ def _parse_ver(v: str) -> Tuple[int, ...]:
     return tuple(parts) or (0,)
 
 
+_INTEL_MAC_MACHINES = ("x86_64", "i386", "amd64")
+INTEL_MAC_REFUSAL_REASON = (
+    "Running the local NeuroBrix engine on macOS requires Apple Silicon; "
+    "Intel Mac (x86_64) support is not yet available."
+)
+INTEL_MAC_REMEDY = (
+    "Use an Apple Silicon Mac (M1 or newer), Linux, or Windows to run the local engine "
+    "(NeuroBrix Studio UI runs on Intel Macs)."
+)
+
+
 def _normalize_os(sys_name: Optional[str] = None) -> str:
     raw = (sys_name or platform.system()).lower()
     if raw in ("darwin", "macos"):
         return "macos"
     return "windows" if raw.startswith("win") else "linux"
+
+
+def is_intel_mac(os_name: Optional[str] = None, machine: Optional[str] = None) -> bool:
+    """Return True when running on an Intel-based Mac (Darwin + x86_64/i386/amd64)."""
+    sys_os = _normalize_os(os_name) if os_name is not None else _normalize_os(platform.system())
+    mach = (machine if machine is not None else platform.machine()).lower()
+    return sys_os == "macos" and mach in _INTEL_MAC_MACHINES
 
 
 def _probe_nvidia_nvml() -> List[DetectedDevice]:
@@ -251,6 +269,8 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
             return cached
     if os_name == "macos" and machine.lower() in ("arm64", "aarch64"):
         devices: List[DetectedDevice] = [DetectedDevice(vendor="apple", name="Apple Silicon", arch="apple_silicon")]
+    elif is_intel_mac(os_name, machine):
+        devices = [DetectedDevice(vendor="cpu", name="Intel Mac", arch="x86_64")]
     else:
         devices = _probe_nvidia_nvml() or (_probe_amd_kfd_sysfs() if os_name == "linux" else []) or (_probe_intel_sysfs() if os_name == "linux" else [])
         if not devices:
@@ -445,6 +465,13 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
     mat = matrix if matrix is not None else load_runtime_matrix()
     default_branch = mat["policy"]["default_branch_by_os"].get(probe.os_name, "triton")
     target_branch = default_branch if (requested_branch or default_branch).lower() == "auto" else (requested_branch or default_branch).lower()
+    if is_intel_mac(probe.os_name, probe.machine):
+        hw_label = f"Intel Mac ({probe.machine})"
+        return SetupPlan(
+            default_branch=default_branch, target_branch=target_branch, action="refused",
+            hardware_summary=hw_label, summary_line=f"{hw_label} -> refused ({INTEL_MAC_REFUSAL_REASON})",
+            refusal_reason=INTEL_MAC_REFUSAL_REASON, remedy=INTEL_MAC_REMEDY,
+        )
     primary = _select_primary_device(probe.devices)
     hw_summary = f"{primary.name} ({primary.arch}), driver {primary.driver_version}" if primary.driver_version else f"{primary.name} ({primary.arch})"
     if target_branch == "triton":
