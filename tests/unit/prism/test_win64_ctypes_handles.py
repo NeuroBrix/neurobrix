@@ -204,3 +204,24 @@ def test_host_footprint_reuses_module_level_win_counters_type(monkeypatch, modul
 
     assert first_ptr is second_ptr
     assert first_ptr is mod._WinProcessMemoryCountersPtr
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_cached_windows_amd64_cpu_profile_canonicalizes_on_load(branch):
+    mod = importlib.import_module(f"neurobrix.{branch}.prism.cpu_config")
+    cfg = mod.CPUConfig.from_yaml_dict({
+        "model": "Intel Xeon",
+        "cores": 8,
+        "threads": 8,
+        "ram_mb": 16384,
+        "architecture": "AMD64",
+    })
+    assert cfg.architecture == "x86_64"
+    cfg_arm = mod.CPUConfig.from_yaml_dict({
+        "model": "ARM CPU",
+        "cores": 8,
+        "threads": 8,
+        "ram_mb": 16384,
+        "architecture": "aarch64",
+    })
+    assert cfg_arm.architecture == "arm64"

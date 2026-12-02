@@ -63,7 +63,7 @@ class CPUConfig:
             cores=cpu_dict["cores"],
             threads=cpu_dict["threads"],
             ram_mb=cpu_dict["ram_mb"],
-            architecture=cpu_dict["architecture"],
+            architecture={"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}.get(str(cpu_dict["architecture"]).strip().lower(), str(cpu_dict["architecture"]).strip()),
             features=cpu_dict.get("features", []),
             runtime_base_mb=dict(cpu_dict.get("runtime_base_mb") or {}),
             performance_cores=cpu_dict.get("performance_cores"),
