@@ -155,7 +155,7 @@ def cmd_setup(args) -> int:
     print(f"Verification: {detail}")
     if not ok:
         if is_windows_vcredist_error(detail):
-            print(f"Verification failed: {windows_vcredist_remedy()}", file=sys.stderr)
+            print(f"Verification failed: {detail}. {windows_vcredist_remedy()}", file=sys.stderr)
         else:
             print("Verification failed: installed build does not match this hardware.", file=sys.stderr)
         return 1

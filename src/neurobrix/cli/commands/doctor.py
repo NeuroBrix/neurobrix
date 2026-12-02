@@ -165,7 +165,7 @@ def _handle_torch_load_error(exc: OSError, triton_ready: bool, triton_says: str)
         remedy = windows_vcredist_remedy()
         print(f"  PyTorch engine: installed, but failed to load ({exc})")
         print(f"    {remedy}")
-        detail = remedy
+        detail = f"PyTorch is installed, but importing torch failed: {exc}. {remedy}"
     else:
         print(f"  PyTorch engine: installed, but failed to load ({exc})")
         detail = f"PyTorch is installed, but importing torch failed: {exc}"

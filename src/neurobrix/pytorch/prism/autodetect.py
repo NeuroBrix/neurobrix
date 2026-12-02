@@ -648,21 +648,25 @@ def _hybrid_cores_windows() -> Dict[str, int]:
     return {"performance_cores": classes.count(top), "efficiency_cores": len(classes) - classes.count(top)}
 
 
+
+def _canonical_cpu_arch(machine: str) -> str:
+    """Normalize platform.machine() to canonical hardware profile architecture names."""
+    m = (machine or "").strip().lower()
+    return {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}.get(m, m)
+
+
 def _detect_cpu(os_type: str) -> Dict[str, Any]:
     """Detect CPU info. Always succeeds — every machine has a CPU."""
-    if os_type == "Linux":
-        return _detect_cpu_linux()
-    elif os_type == "Darwin":
-        return _detect_cpu_darwin()
-    elif os_type == "Windows":
-        return _detect_cpu_windows()
+    fn = {"Linux": _detect_cpu_linux, "Darwin": _detect_cpu_darwin, "Windows": _detect_cpu_windows}.get(os_type)
+    if fn is not None:
+        return fn()
     # Unknown OS — minimal info
     return {
         "model": platform.processor() or "Unknown CPU",
         "cores": 1,
         "threads": 1,
         "ram_mb": 4096,
-        "architecture": platform.machine(),
+        "architecture": _canonical_cpu_arch(platform.machine()),
         "features": [],
     }
 
@@ -674,7 +678,7 @@ def _detect_cpu_linux() -> Dict[str, Any]:
     cores = 1
     threads = 1
     ram_mb = 4096
-    arch = platform.machine()  # x86_64, aarch64, riscv64
+    arch = _canonical_cpu_arch(platform.machine())  # x86_64, aarch64, riscv64
 
     # --- /proc/cpuinfo ---
     try:
@@ -773,7 +777,7 @@ def _detect_cpu_darwin() -> Dict[str, Any]:
     cores = 1
     threads = 1
     ram_mb = 8192
-    arch = platform.machine()  # arm64 or x86_64
+    arch = _canonical_cpu_arch(platform.machine())  # arm64 or x86_64
     features: List[str] = []
 
     # Model name
@@ -827,7 +831,7 @@ def _detect_cpu_windows() -> Dict[str, Any]:
     model = "Unknown CPU"
     cores = 1
     threads = 1
-    arch = platform.machine()
+    arch = _canonical_cpu_arch(platform.machine())
     features: List[str] = []
 
     # --- wmic CPU ---

@@ -63,18 +63,17 @@ def test_a_stale_install_lock_is_asked_of_the_kernel_on_windows(monkeypatch):
     import socket
     calls = []
 
-    class K32:
-        def OpenProcess(self, access, inherit, pid):
-            calls.append(pid)
-            return 0
+    def _open_process(access, inherit, pid):
+        calls.append(pid)
+        return 0
 
-        def GetLastError(self):
-            return 87
-
-        def CloseHandle(self, h):
-            pass
+    k32 = types.SimpleNamespace(
+        OpenProcess=_open_process,
+        GetLastError=lambda: 87,
+        CloseHandle=lambda h: None,
+    )
     import ctypes
-    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(kernel32=K32()), raising=False)
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(kernel32=k32), raising=False)
     # the module's own view of os, not the process's (pytest builds paths from os.name)
     fake_os = types.SimpleNamespace(**{k: getattr(os, k) for k in dir(os) if not k.startswith("__")})
     fake_os.name = "nt"

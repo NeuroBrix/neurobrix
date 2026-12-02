@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -130,22 +131,24 @@ def is_windows_vcredist_error(
     winerror: Optional[int] = None,
     platform_name: Optional[str] = None,
 ) -> bool:
-    """Return True when a Windows PyTorch load failure indicates a missing VC++ Redistributable."""
+    """Return True when a Windows PyTorch load failure may indicate a missing VC++ Redistributable."""
     plat = (platform_name if platform_name is not None else sys.platform).lower()
     if not plat.startswith("win"):
         return False
-    if winerror == 126:
-        return True
+    if winerror is not None:
+        return winerror == 126
     low = (detail or "").lower()
-    return ("winerror 126" in low) or ("c10.dll" in low) or ("dll load failed" in low)
+    m = re.search(r"winerror\s+(\d+)", low)
+    if m is not None:
+        return m.group(1) == "126"
+    return ("c10.dll" in low) or ("dll load failed" in low)
 
 
 def windows_vcredist_remedy() -> str:
-    """Actionable Windows remediation for missing Microsoft Visual C++ Redistributable (x64)."""
+    """Actionable Windows remediation for a likely missing Microsoft Visual C++ Redistributable (x64)."""
     return (
-        "PyTorch failed to load its native runtime DLLs (c10.dll / WinError 126). "
-        "Install the Microsoft Visual C++ Redistributable (x64) from "
-        f"{WINDOWS_VCREDIST_URL}, then re-run this command."
+        "A likely cause is a missing Microsoft Visual C++ Redistributable (x64). "
+        f"Install it from {WINDOWS_VCREDIST_URL}, then re-run this command."
     )
 
 

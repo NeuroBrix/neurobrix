@@ -147,3 +147,60 @@ def test_atomic_install_is_our_dead_lock_sets_win64_open_and_close_handle_types(
     assert kernel32.GetLastError.argtypes == []
     assert kernel32.GetLastError.restype is wintypes.DWORD
     assert kernel32.CloseHandle.calls == [(_OPEN_HANDLE_64,)]
+
+
+@pytest.mark.parametrize(
+    "module_path",
+    [
+        "neurobrix.pytorch.prism.autodetect",
+        "neurobrix.triton.prism.autodetect",
+    ],
+)
+def test_autodetect_canonicalizes_windows_and_arm_cpu_arch(monkeypatch, module_path):
+    import importlib
+    import platform
+    import subprocess
+
+    mod = importlib.import_module(module_path)
+    def _fake_run(cmd, *a, **kw):
+        if any("TotalVisibleMemorySize" in str(arg) for arg in cmd):
+            return types.SimpleNamespace(returncode=0, stdout="16777216\n", stderr="")
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    monkeypatch.setattr(platform, "machine", lambda: "AMD64")
+    assert mod._detect_cpu("Windows")["architecture"] == "x86_64"
+    assert mod._detect_cpu("UnknownOS")["architecture"] == "x86_64"
+
+    monkeypatch.setattr(platform, "machine", lambda: "ARM64")
+    assert mod._detect_cpu("Windows")["architecture"] == "arm64"
+
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    assert mod._detect_cpu("UnknownOS")["architecture"] == "arm64"
+
+    monkeypatch.setattr(platform, "machine", lambda: "RISCV64")
+    assert mod._detect_cpu("UnknownOS")["architecture"] == "riscv64"
+
+
+@pytest.mark.parametrize(
+    "module_path",
+    [
+        "neurobrix.pytorch.prism.host_footprint",
+        "neurobrix.triton.prism.host_footprint",
+    ],
+)
+def test_host_footprint_reuses_module_level_win_counters_type(monkeypatch, module_path):
+    import importlib
+
+    mod = importlib.import_module(module_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    _, psapi = _install_fake_windll(monkeypatch)
+
+    mod.process_footprint_now()
+    first_ptr = psapi.GetProcessMemoryInfo.argtypes[1]
+    mod.process_footprint_now()
+    second_ptr = psapi.GetProcessMemoryInfo.argtypes[1]
+
+    assert first_ptr is second_ptr
+    assert first_ptr is mod._WinProcessMemoryCountersPtr
