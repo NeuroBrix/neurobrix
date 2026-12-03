@@ -60,7 +60,7 @@ inputs:
     - flag: "--repetition-penalty"
     - flag: "--max-tokens"
 
-# The end of a kept conversation (owner 03/12/2026): before a turn passes the session's ceiling, its oldest turns are
+# The end of a kept conversation: before a turn passes the session's ceiling, its oldest turns are
 # replaced by the model's own summary, announced in the reply, never cut in silence (serving/session.py, the one brick
 # for the served chat, `neurobrix chat`, `run --turns` and the OpenAI door). A container overrides any key in its
 # runtime/defaults.json `context.compaction`. Read by serving/session.compaction_policy.
