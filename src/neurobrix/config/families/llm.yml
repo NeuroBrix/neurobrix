@@ -79,8 +79,13 @@ context:
 # forced only (tool_choice required or a named function): the decode follows the dialect's grammar envelope and the
 # reply is read back by the dialect's parser (serving/tool_calls), into an OpenAI tool_call. Without a format of its
 # own the model's text cannot be told from a call, so tool_choice auto is not served for such a template.
-# `dialect`: a parser's format name; in `system`, {tools} is the request's tools as JSON (one per line), {open} and
-# {close} the dialect's call markers. Read by serving/tool_calls/parsers.select_parser.
+# A conversation's history is written in the same format: a past assistant turn's calls as `call` (the text the model
+# was asked to emit, one per call, `between_calls` between two, as the dialect's grammar envelope writes them), a tool
+# result as a user turn worded by `result` (the template has no tool role).
+# `dialect`: a parser's format name. {open} and {close}: the dialect's call markers. In `system`, {tools} is the
+# request's tools as JSON (one per line); in `call`, {name} the function's name and {arguments} its arguments, as JSON;
+# in `result`, {name} the function the result answers (by its call id) and {content} the result.
+# Read by serving/tool_calls/parsers.select_parser.
 tools:
   declared_format:
     dialect: "json"
@@ -92,6 +97,9 @@ tools:
       {open}
       {"name": <the function's name>, "arguments": <a JSON object of its arguments>}
       {close}
+    call: "{open}\n{\"name\": {name}, \"arguments\": {arguments}}\n{close}"
+    between_calls: "\n"
+    result: "Result of {name}:\n{content}"
 
 modes:
   supported: ["text", "chat", "agent"]

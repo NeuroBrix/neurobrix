@@ -518,19 +518,20 @@ class InferenceEngine:
 
     def _rendered(self, messages: list, tools: Optional[list], chat_template_kwargs: Optional[Dict[str, Any]] = None) -> list:
         """`messages` as a completion prefills them: the embedded chat template's ids, its tools contract when given —
-        the template's own, or for a template that declares no tool-call format the one its family declares, written
-        into the system message (serving/tool_calls/parsers.select_parser)."""
+        the template's own, or for a template that declares no tool-call format the one its family declares: the tools
+        written into the system message, past calls and their results written in that format, given or not
+        (serving/tool_calls/parsers.select_parser)."""
         tokenizer = self._executor.modules.get("tokenizer")
         if tokenizer is None:
             raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
         from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output
         tpl_kwargs: Dict[str, Any] = dict(chat_template_kwargs or {})
-        if tools:
+        if tools or any(m.get("tool_calls") or m.get("role") == "tool" for m in messages):
             from neurobrix.serving.tool_calls.parsers import select_parser
             parser = select_parser(self.chat_template_text(), self._family)
-            if parser is not None and parser.declared_system is not None:
+            if parser is not None and parser.declared is not None:
                 messages = parser.with_declared_tools(messages, tools)
-            else:
+            elif tools:
                 tpl_kwargs["tools"] = tools
         return [int(t) for t in _flatten_tokenizer_output(tokenizer.apply_chat_template(
             messages, tokenize=True, add_generation_prompt=True, **tpl_kwargs))]

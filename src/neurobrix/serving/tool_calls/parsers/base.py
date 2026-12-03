@@ -7,6 +7,7 @@ is data-driven from that template text (see parsers.__init__).
 """
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -48,22 +49,52 @@ class ToolCallParser:
     #: The markers inside a block (a dialect that separates a name from its arguments with a marker: Mistral's
     #: `[ARGS]`, a special token in its tokenizer). A decode that skipped them would join the name to its arguments.
     inner_markers: tuple = ()
-    #: The system text the engine writes the request's tools with, when this dialect is the one the model's family
-    #: declares for a chat template that declares no tool-call format (parsers.select_parser); None: the template's
-    #: own dialect, whose template writes the tools itself.
-    declared_system: Optional[str] = None
+    #: The format the model's family declares for a chat template that declares no tool-call format, when this dialect
+    #: is the one it names (parsers.select_parser: config/families/<family>.yml `tools.declared_format`, its `system`,
+    #: `call`, `between_calls` and `result` texts); None: the template's own dialect, whose template writes the tools
+    #: and the calls itself.
+    declared: Optional[Dict[str, str]] = None
 
-    def with_declared_tools(self, messages: list, tools: list) -> list:
-        """`messages` with the tools written into the system message in the family's declared format: its text, with
-        `{tools}` the request's tools as JSON (one per line) and `{open}`/`{close}` this dialect's call markers."""
-        text = (self.declared_system.replace("{tools}", "\n".join(json.dumps(t, ensure_ascii=False) for t in tools))
-                .replace("{open}", self.start_marker).replace("{close}", self.end_marker or ""))
-        if messages and messages[0].get("role") == "system":
-            head, content = messages[0], messages[0].get("content")
+    def _declared_text(self, key: str, **values: str) -> str:
+        """The declared `key` text, its {open}/{close} this dialect's call markers and its other {placeholders}
+        `values`, filled in one pass (a value is never read again as a placeholder)."""
+        values = {"open": self.start_marker, "close": self.end_marker or "", **values}
+        return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), self.declared[key])
+
+    def with_declared_tools(self, messages: list, tools: Optional[list]) -> list:
+        """`messages` written in the family's declared format: the tools (when given) into the system message, a past
+        assistant turn's calls as the call text the model was asked to emit, after its prose, and a tool's result as
+        a user turn naming the function it answers (by its call id; the template has no tool role)."""
+        names: Dict[Any, Any] = {}
+        out = []
+        for m in messages:
+            if m.get("tool_calls"):
+                calls = []
+                for c in m["tool_calls"]:
+                    fn = c.get("function") or {}
+                    names[c.get("id")] = fn.get("name")
+                    args = fn.get("arguments")
+                    calls.append(self._declared_text("call", name=json.dumps(fn.get("name"), ensure_ascii=False),
+                                                     arguments=args if isinstance(args, str)
+                                                     else json.dumps(args or {}, ensure_ascii=False)))
+                text = self.declared["between_calls"].join([*([m["content"]] if m.get("content") else []), *calls])
+                m = {k: v for k, v in m.items() if k != "tool_calls"} | {"content": text}
+            elif m.get("role") == "tool":
+                name = names.get(m.get("tool_call_id"), m.get("name"))
+                if name is None:
+                    raise ValueError(f"a tool message answers the call id {m.get('tool_call_id')!r}, which no earlier "
+                                     "assistant turn made")
+                m = {"role": "user", "content": self._declared_text("result", name=name, content=m.get("content") or "")}
+            out.append(m)
+        if not tools:
+            return out
+        text = self._declared_text("system", tools="\n".join(json.dumps(t, ensure_ascii=False) for t in tools))
+        if out and out[0].get("role") == "system":
+            head, content = out[0], out[0].get("content")
             content = (f"{content}\n\n{text}" if isinstance(content, str)
                        else [*(content or []), {"type": "text", "text": text}])
-            return [{**head, "content": content}, *messages[1:]]
-        return [{"role": "system", "content": text}, *messages]
+            return [{**head, "content": content}, *out[1:]]
+        return [{"role": "system", "content": text}, *out]
 
     def openings(self) -> tuple:
         return tuple(self.start_markers) or (self.start_marker,)

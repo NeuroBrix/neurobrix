@@ -35,8 +35,8 @@ _DIALECTS = {cls.format_name: cls for cls in (GlmToolCallParser, XmlToolCallPars
 
 def select_parser(template_text: str, family: Optional[str] = None) -> Optional[ToolCallParser]:
     """Pick the dialect the embedded template declares; for a template that declares none, the format the model's
-    `family` declares for it (config/families/<family>.yml `tools.declared_format`: its dialect, and the system text
-    the engine writes the tools with, `declared_system` on the parser); else None.
+    `family` declares for it (config/families/<family>.yml `tools.declared_format`: its dialect, and the texts the
+    engine writes the tools, the past calls and their results with, `declared` on the parser); else None.
 
     None means no tool contract: no chat template at all, or neither the template nor the family declares one —
     tools are refused upstream by name (ZERO FALLBACK, no guessing).
@@ -59,9 +59,10 @@ def select_parser(template_text: str, family: Optional[str] = None) -> Optional[
     declared = (get_family_config(family).get("tools") or {}).get("declared_format")
     if not declared:
         return None
-    if declared.get("dialect") not in _DIALECTS or not isinstance(declared.get("system"), str):
+    texts = ("system", "call", "between_calls", "result")
+    if declared.get("dialect") not in _DIALECTS or not all(isinstance(declared.get(k), str) for k in texts):
         raise ValueError(f"config/families/{family}.yml tools.declared_format: `dialect` is one of {sorted(_DIALECTS)} "
-                         f"and `system` its text, got {declared!r}")
+                         f"and {texts} its texts, got {declared!r}")
     parser = _DIALECTS[declared["dialect"]]()
-    parser.declared_system = declared["system"]
+    parser.declared = {k: declared[k] for k in texts}
     return parser

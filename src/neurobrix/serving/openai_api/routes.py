@@ -413,7 +413,7 @@ def held_tool_choices(engine, template: str) -> List[str]:
     parser = select_parser(template, served.family) if "agent" in served.supported else None
     if parser is None:
         return []
-    return [*(["auto"] if parser.declared_system is None else []), "none",
+    return [*(["auto"] if parser.declared is None else []), "none",
             *(["required"] if grammar_engine_installed() else [])]
 
 
@@ -550,7 +550,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
                 raise errors.not_served("/v1/chat/completions with tools", model, served.family,
                                         "no chat template, nor a tool-call format declared for it")
             if choice == "none":     # a format the engine declares is written only for the call it forces
-                tools, parser = (tools if parser.declared_system is None else None), None
+                tools, parser = (tools if parser.declared is None else None), None
         reasoning = select_reasoning(template)
         opens = False
         if reasoning is not None:
