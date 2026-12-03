@@ -125,16 +125,13 @@ def is_intel_mac(os_name: Optional[str] = None, machine: Optional[str] = None) -
     return sys_os == "macos" and mach in _INTEL_MAC_MACHINES
 
 
-WINDOWS_VCREDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
-
-
 def is_windows_vcredist_error(
     detail: str,
     *,
     winerror: Optional[int] = None,
     platform_name: Optional[str] = None,
 ) -> bool:
-    """Return True when a Windows PyTorch load failure may indicate a missing VC++ Redistributable."""
+    """Return True when a Windows PyTorch load failure may indicate a missing Microsoft C++ runtime."""
     plat = (platform_name if platform_name is not None else sys.platform).lower()
     if not plat.startswith("win"):
         return False
@@ -147,11 +144,18 @@ def is_windows_vcredist_error(
     return ("c10.dll" in low) or ("dll load failed" in low)
 
 
-def windows_vcredist_remedy() -> str:
-    """Actionable Windows remediation for a likely missing Microsoft Visual C++ Redistributable (x64)."""
+def windows_vcredist_remedy(missing_dlls: Optional[Sequence[str]] = None) -> str:
+    """Actionable Windows remediation naming missing Microsoft C++ runtime DLLs."""
+    names = [str(n) for n in (missing_dlls or ()) if n]
+    if names:
+        joined = ", ".join(names)
+        return (
+            f"the Microsoft C++ runtime DLLs torch needs are missing: {joined}; "
+            "neurobrix setup -y installs them for this environment"
+        )
     return (
-        "A likely cause is a missing Microsoft Visual C++ Redistributable (x64). "
-        f"Install it from {WINDOWS_VCREDIST_URL}, then re-run this command."
+        "the Microsoft C++ runtime DLLs torch needs are missing; "
+        "neurobrix setup -y installs them for this environment"
     )
 
 

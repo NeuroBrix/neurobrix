@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- **Windows app-local Microsoft C++ runtime in `neurobrix setup` (`config/runtime_matrix.yml`, `core/runtime/win_vc_runtime.py`, `cli/commands/setup.py`, `cli/commands/doctor.py`)**: when a clean Windows installation lacks the Microsoft Visual C++ runtime (`WinError 126` loading `c10.dll`), `neurobrix setup` now downloads the pinned official Microsoft redistributable, verifies its SHA-256 digest and Microsoft Authenticode signature, extracts the runtime DLLs without executing the installer or requesting elevation (zero UAC, zero system install), verifies every extracted DLL's Microsoft Authenticode signature, copies them app-locally into `torch\lib`, and re-verifies PyTorch. `neurobrix doctor` lists the missing DLLs by name and points to `neurobrix setup -y`.
 
 ## [0.7.11] - 2026-12-03
 ### Fixed

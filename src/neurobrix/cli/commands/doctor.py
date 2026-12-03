@@ -11,8 +11,10 @@ from neurobrix.core.runtime.setup_resolver import (
     cuda_arch_runnable,
     is_intel_mac,
     is_windows_vcredist_error,
+    load_runtime_matrix,
     windows_vcredist_remedy,
 )
+from neurobrix.core.runtime.win_vc_runtime import missing_vc_runtime_dlls
 
 import logging
 import shutil
@@ -155,10 +157,20 @@ def _intel_mac_refusal() -> list[str] | None:
     return [INTEL_MAC_REFUSAL_REASON]
 
 
+def _missing_windows_vc_dlls() -> list[str]:
+    import platform
+    mach = platform.machine().lower()
+    os_arch = "windows_arm64" if mach in ("arm64", "aarch64") else "windows_x86_64"
+    try:
+        return missing_vc_runtime_dlls(load_runtime_matrix(), os_arch=os_arch)
+    except Exception:
+        return []
+
+
 def _handle_torch_load_error(exc: OSError, triton_ready: bool, triton_says: str) -> list[str]:
     winerror = getattr(exc, "winerror", None)
     if is_windows_vcredist_error(str(exc), winerror=winerror):
-        remedy = windows_vcredist_remedy()
+        remedy = windows_vcredist_remedy(_missing_windows_vc_dlls())
         print(f"  PyTorch engine: installed, but failed to load ({exc})")
         print(f"    {remedy}")
         detail = f"PyTorch is installed, but importing torch failed: {exc}. {remedy}"
