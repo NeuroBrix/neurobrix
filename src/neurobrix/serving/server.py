@@ -497,8 +497,10 @@ class ServingDaemon:
         if hasattr(signal, 'SIGTERM'):
             signal.signal(signal.SIGTERM, self._handle_signal)
 
-        # Ensure daemon directory exists
+        # Ensure daemon and socket directories exist (0700 when relocated for AF_UNIX)
         DAEMON_DIR.mkdir(parents=True, exist_ok=True)
+        PID_PATH.parent.mkdir(parents=True, exist_ok=True)
+        INSTANCE.ensure_socket_dir()
 
         # Clean stale socket (Unix only — TCP has no file)
         if SOCKET_PATH is not None and SOCKET_PATH.exists():
