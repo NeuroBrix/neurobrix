@@ -139,7 +139,7 @@ IDENTS = {0: ("GPU-aaaa0000-1111-2222-3333-444444444444",),
     ("GPU-bbbb0000-1111-2222-3333-444444444444", (B,)),
     ("GPU-bbbb", (B,)),                                   # a unique prefix, as CUDA accepts
     ("MIG-cccc0000-1111-2222-3333-444444444444", (B,)),   # a MIG instance: the card that holds it
-    ("GPU-bbbb,0", (B, A)),                               # UUIDs and indices mixed, in the mask's order
+    ("GPU-bbbb,0", (B,)),                                 # mixed forms: CUDA ends the list at the change (measured)
 ])
 def test_a_card_named_by_uuid_is_the_one_setup_sees(monkeypatch, tmp_path, mask, seen):
     # a UUID mask once read as "no restriction": setup installed for every card while the run saw one
