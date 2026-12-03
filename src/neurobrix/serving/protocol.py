@@ -13,11 +13,14 @@ ZERO HARDCODE: No HTTP, no REST, no gRPC.
 Same-machine IPC only — minimal overhead for GPU-bound workloads.
 """
 
+import hashlib
+import os
+import stat
 import sys
 import json
 import struct
 import socket
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Mapping, Optional
 from pathlib import Path
 
 # Platform detection
@@ -33,6 +36,122 @@ DAEMON_DIR = _engine_home()
 DEFAULT_WINDOWS_PORT = 19384
 
 
+def af_unix_max_bytes(platform: str) -> int:
+    """Maximum usable UTF-8 byte length for an AF_UNIX socket path on `platform`
+    (sizeof(sockaddr_un.sun_path) - 1 for the trailing NUL byte: 107 on Linux,
+    103 on macOS and BSD)."""
+    return 107 if platform.startswith("linux") else 103
+
+
+def _darwin_user_temp_dir(platform: str) -> Optional[str]:
+    """Per-user macOS temp directory from confstr(CS_DARWIN_USER_TEMP_DIR), or None."""
+    if platform != "darwin" or sys.platform != "darwin" or not hasattr(os, "confstr"):
+        return None
+    try:
+        return os.confstr("CS_DARWIN_USER_TEMP_DIR") or None
+    except (ValueError, OSError):
+        return None
+
+
+def _usable_runtime_base(raw: Optional[str], uid: int, *, require_owner: bool) -> Optional[Path]:
+    """Return Path(raw) when it is an existing writable absolute directory
+    (and owned by `uid` when `require_owner` is set), else None."""
+    if not raw:
+        return None
+    base = Path(raw)
+    if not base.is_absolute():
+        return None
+    try:
+        st = os.stat(base)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode):
+        return None
+    if require_owner and st.st_uid != uid:
+        return None
+    if not os.access(base, os.W_OK | os.X_OK):
+        return None
+    return base
+
+
+def _runtime_base_candidates(
+    platform: str,
+    env: Mapping[str, str],
+    uid: int,
+    darwin_user_temp_dir: Optional[str] = None,
+) -> List[Path]:
+    """Ordered runtime base directories for relocated Unix sockets, ending with /tmp."""
+    candidates: List[Path] = []
+    if platform == "darwin":
+        user_tmp = (_darwin_user_temp_dir(platform) if darwin_user_temp_dir is None
+                    else (darwin_user_temp_dir or None))
+        for raw in (user_tmp, env.get("TMPDIR")):
+            base = _usable_runtime_base(raw, uid, require_owner=False)
+            if base is not None:
+                candidates.append(base)
+    else:
+        base = _usable_runtime_base(env.get("XDG_RUNTIME_DIR"), uid, require_owner=True)
+        if base is not None:
+            candidates.append(base)
+    candidates.append(Path("/tmp"))
+    return candidates
+
+
+def resolve_unix_socket_path(
+    preferred: Path,
+    *,
+    platform: str,
+    env: Mapping[str, str],
+    uid: Optional[int] = None,
+    darwin_user_temp_dir: Optional[str] = None,
+) -> Path:
+    """Single resolver for Unix daemon socket paths.
+
+    Keeps `preferred` unchanged when its UTF-8 byte length fits within the
+    platform AF_UNIX sun_path limit. Otherwise places the socket in a short,
+    deterministic per-user/per-home subdirectory (`nbx-<uid>-<sha256[:12]>/d.sock`)
+    under the first short-enough platform runtime directory (XDG_RUNTIME_DIR on
+    Linux, CS_DARWIN_USER_TEMP_DIR / TMPDIR on macOS), falling back to /tmp so
+    the daemon never refuses to start under a long HOME."""
+    max_bytes = af_unix_max_bytes(platform)
+    if len(str(preferred).encode("utf-8")) <= max_bytes:
+        return preferred
+    owner_uid = os.getuid() if uid is None else uid
+    canonical = os.path.realpath(str(preferred))
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+    subdir = f"nbx-{owner_uid}-{digest}"
+    for base in _runtime_base_candidates(platform, env, owner_uid, darwin_user_temp_dir):
+        candidate = base / subdir / "d.sock"
+        if len(str(candidate).encode("utf-8")) <= max_bytes:
+            return candidate
+    return Path("/tmp") / subdir / "d.sock"
+
+
+def ensure_private_socket_dir(socket_path: Path, *, uid: Optional[int] = None) -> Path:
+    """Create and verify the 0700 private runtime directory holding `socket_path`.
+
+    Refuses symlinks, non-directories, and directories owned by another user;
+    tightens looser permissions on an existing user-owned directory to 0700."""
+    parent = socket_path.parent
+    try:
+        os.mkdir(parent, 0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(parent)
+    if stat.S_ISLNK(st.st_mode):
+        raise PermissionError(f"Refusing to use symlinked socket directory: {parent}")
+    if not stat.S_ISDIR(st.st_mode):
+        raise PermissionError(f"Socket directory path is not a directory: {parent}")
+    owner_uid = os.getuid() if uid is None else uid
+    if st.st_uid != owner_uid:
+        raise PermissionError(
+            f"Socket directory {parent} is owned by uid {st.st_uid}, expected {owner_uid}"
+        )
+    if stat.S_IMODE(st.st_mode) != 0o700:
+        os.chmod(parent, 0o700)
+    return parent
+
+
 class Instance:
     """One daemon instance's identity: where it listens and which files carry
     its pid, log and (on Windows) its port. `NBX_SOCKET_PATH` names an
@@ -46,10 +165,19 @@ class Instance:
     Built once at import for this process (`_configure`), and again in a
     test for a platform that is not this one."""
 
-    def __init__(self, platform: str, env: Dict[str, str]) -> None:
+    def __init__(
+        self,
+        platform: str,
+        env: Dict[str, str],
+        daemon_dir: Optional[Path] = None,
+        *,
+        darwin_user_temp_dir: Optional[str] = None,
+    ) -> None:
         self.is_windows = platform == "win32"
+        base_dir = daemon_dir if daemon_dir is not None else DAEMON_DIR
         named = env.get("NBX_SOCKET_PATH")
         stem = Path(named) if named else None
+        self._private_socket_dir = False
         if self.is_windows:
             self.socket_path = None
             self.family = socket.AF_INET
@@ -59,29 +187,43 @@ class Instance:
                 self.port_path = stem.with_suffix(".port")
                 self._fixed_port = None
             else:
-                self.pid_path = DAEMON_DIR / "daemon.pid"
-                self.log_path = DAEMON_DIR / "daemon.log"
+                self.pid_path = base_dir / "daemon.pid"
+                self.log_path = base_dir / "daemon.log"
                 self.port_path = None
                 self._fixed_port = DEFAULT_WINDOWS_PORT
         else:
             # NBX_SOCKET_PATH: per-instance socket override so independent
             # daemons can coexist (harness finding 2026-08-13: parallel pinned
             # runners collided on the single default socket). Both the server
-            # AND every client read the same env. Default (env absent) is
-            # byte-for-byte the historical path; a named instance's pid file
-            # (the "already running" guard) and log follow the socket stem so
-            # two instances never adjudicate each other's liveness.
-            self.socket_path = stem if stem is not None else DAEMON_DIR / "daemon.sock"
+            # AND every client read the same env through resolve_unix_socket_path.
+            # Metadata files (pid/log/ready) stay with the home or stem dir.
+            preferred = stem if stem is not None else base_dir / "daemon.sock"
+            self.socket_path = resolve_unix_socket_path(
+                preferred,
+                platform=platform,
+                env=env,
+                darwin_user_temp_dir=darwin_user_temp_dir,
+            )
+            self._private_socket_dir = self.socket_path != preferred
             self.family = socket.AF_UNIX
-            self.pid_path = (self.socket_path.with_suffix(".pid") if stem is not None
-                             else DAEMON_DIR / "daemon.pid")
-            self.log_path = (self.socket_path.with_suffix(".log") if stem is not None
-                             else DAEMON_DIR / "daemon.log")
+            self.pid_path = (stem.with_suffix(".pid") if stem is not None
+                             else base_dir / "daemon.pid")
+            self.log_path = (stem.with_suffix(".log") if stem is not None
+                             else base_dir / "daemon.log")
             self.port_path = None
             self._fixed_port = None
         # Where a launcher that cannot hand the daemon a pipe (Windows) reads
         # its ready record: the instance's own, never shared between two.
-        self.ready_path = stem.with_suffix(".ready") if stem is not None else DAEMON_DIR / "daemon.ready"
+        self.ready_path = stem.with_suffix(".ready") if stem is not None else base_dir / "daemon.ready"
+
+    def ensure_socket_dir(self) -> None:
+        """Ensure the Unix socket parent directory exists (0700 when relocated)."""
+        if self.is_windows or self.socket_path is None:
+            return
+        if self._private_socket_dir:
+            ensure_private_socket_dir(self.socket_path)
+        else:
+            self.socket_path.parent.mkdir(parents=True, exist_ok=True)
 
     # -- addresses --------------------------------------------------------
     def bind_address(self):
@@ -132,12 +274,17 @@ class Instance:
         return [p for p in (self.socket_path, self.pid_path, self.port_path) if p is not None]
 
 
-def _configure(platform: str, env) -> Instance:
-    return Instance(platform, dict(env))
+def _configure(
+    platform: str,
+    env,
+    daemon_dir: Optional[Path] = None,
+    *,
+    darwin_user_temp_dir: Optional[str] = None,
+) -> Instance:
+    return Instance(platform, dict(env), daemon_dir=daemon_dir, darwin_user_temp_dir=darwin_user_temp_dir)
 
 
-import os as _os
-INSTANCE = _configure(sys.platform, _os.environ)
+INSTANCE = _configure(sys.platform, os.environ)
 SOCKET_PATH = INSTANCE.socket_path
 PID_PATH = INSTANCE.pid_path
 LOG_PATH = INSTANCE.log_path
