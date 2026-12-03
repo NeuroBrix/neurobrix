@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from functools import partial
+from functools import lru_cache, partial
 
 # The reference's filter: json.dumps with ensure_ascii False unless the template asks; keys in their given order
 _tojson = partial(json.dumps, ensure_ascii=False)
@@ -57,24 +57,30 @@ _BUILTIN_TEMPLATE_VARS = frozenset({
     "sep_token", "cls_token", "mask_token",
     "strftime_now", "raise_exception",
     "namespace", "loop", "range", "dict", "cycler", "joiner", "lipsum",
-    "true", "false", "none", "tojson",
+    "true", "false", "none",
     "tokenize", "return_dict", "return_tensors",
 })
+BUILTIN_TEMPLATE_VARS = _BUILTIN_TEMPLATE_VARS
+
+
+@lru_cache(maxsize=64)
+def _declared_kwargs_cached(template_text: str) -> tuple[str, ...]:
+    try:
+        from jinja2 import exceptions, meta
+        env = environment()
+    except (ImportError, RuntimeError):
+        return ()
+    try:
+        ast = env.parse(template_text)
+    except exceptions.TemplateError:
+        return ()
+    undeclared = meta.find_undeclared_variables(ast)
+    excluded = _BUILTIN_TEMPLATE_VARS | set(env.globals)
+    return tuple(sorted(name for name in undeclared - excluded if isinstance(name, str) and name))
 
 
 def declared_kwargs(template_text: str | None) -> list[str]:
     """Return the sorted extra `chat_template_kwargs` keys referenced by a chat template."""
     if not isinstance(template_text, str) or not template_text.strip():
         return []
-    try:
-        from jinja2 import exceptions, meta
-        env = environment()
-    except (ImportError, RuntimeError):
-        return []
-    try:
-        ast = env.parse(template_text)
-    except exceptions.TemplateError:
-        return []
-    undeclared = meta.find_undeclared_variables(ast)
-    excluded = _BUILTIN_TEMPLATE_VARS | set(env.globals)
-    return sorted(name for name in undeclared - excluded if isinstance(name, str) and name)
+    return list(_declared_kwargs_cached(template_text))

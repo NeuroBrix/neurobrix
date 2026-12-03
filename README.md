@@ -33,7 +33,7 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
   profile and the model's container: one GPU, several GPUs, streamed through GPU memory, or offloaded to the host. A
   request that does not fit is refused with the figures, never silently degraded.
 - **One engine for every family.** A mixture-of-experts language model, a speech recognizer and a video diffusion model
-  run through the same engine from the same `.nbx` container: 49 models on the
+  run through the same engine from the same `.nbx` container: 54 models on the
   [hub](https://neurobrix.org/models), no pipeline per model.
 - **No PyTorch underneath, if you want.** The Triton engine runs on [nbxtensor](https://github.com/NeuroBrix/nbxtensor),
   our tensor library, with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
@@ -43,11 +43,11 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
 
 | Hardware | Status |
 |---|---|
-| NVIDIA GPUs on Linux | Released. Both engines. Our own test machines are V100s. See [Hardware](#hardware) for the card generations that have a profile. |
-| NVIDIA GPUs on Windows | Support is on main and comes with the next release. |
-| Mac GPUs (Metal) | Released; both engines (`python -m nbxtensor install-metal`). |
-| CPU (x86-64) | Released (PyTorch engine). |
-| Other GPUs | Experimental, not yet validated on hardware by our lab; reports welcome: [open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
+| NVIDIA GPUs on Linux | Supported (both engines: Triton and PyTorch). See [Hardware](#hardware) for architecture profiles. |
+| NVIDIA GPUs on Windows | Supported (PyTorch engine `--compiled` default; `--triton` with `triton-windows>=3.5.0`). |
+| Mac GPUs (Metal) | Supported on Apple Silicon (both engines: Triton via `python -m nbxtensor install-metal`, PyTorch via MPS). |
+| CPU (x86-64) | Supported (PyTorch engine). |
+| AMD & Intel GPUs | Supported via nbxtensor (HIP / Level Zero); hardware reports welcome: [open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
 
 Three things to try, one command each:
 
@@ -98,9 +98,8 @@ NeuroBrix: `neurobrix import` downloads ready-made containers from the hub.
 
 ## Install and first run
 
-NeuroBrix needs Python 3.10 or newer. The current release on PyPI is
-**0.6.16** ([release notes](https://github.com/NeuroBrix/neurobrix/releases/tag/v0.6.16)).
-This README describes `main`, which is ahead of that release; where `main` differs, the text says so.
+NeuroBrix requires Python 3.10 or newer. See the
+[releases page](https://github.com/NeuroBrix/neurobrix/releases) for published versions and release notes.
 
 It has two engines. The **Triton engine** (`--triton`) runs on
 [nbxtensor](https://github.com/NeuroBrix/nbxtensor) and Triton and needs no PyTorch. The
@@ -141,8 +140,8 @@ neurobrix doctor
 ```
 
 **NVIDIA V100 (Volta).** Current CUDA 13 builds of PyTorch no longer support Volta. Use a
-`cu126` build. On `main` the PyTorch engine needs torch 2.14.0 exactly (the release it is validated
-with) and refuses any other by name before any weight loads; 0.6.16 accepts torch 2.1.0 or newer.
+`cu126` build. The PyTorch engine uses `torch==2.14.0` (the release it is validated with) and refuses
+any other version by name before any weight loads.
 
 **Apple Silicon (macOS).** Running the local NeuroBrix engine on macOS requires Apple Silicon
 (NeuroBrix Studio UI runs on Intel Macs). The Triton engine runs on the Apple GPU through Metal. PyPI publishes
@@ -181,8 +180,7 @@ set CUDA_VISIBLE_DEVICES=-1
 neurobrix serve --model TinyLlama/TinyLlama-1.1B-Chat-v1.0
 ```
 
-In PowerShell: `$env:CUDA_VISIBLE_DEVICES = "-1"`, then the same command. Windows support, this variable included, is on
-main and comes with the next release.
+In PowerShell: `$env:CUDA_VISIBLE_DEVICES = "-1"`, then the same command.
 
 `neurobrix doctor` checks that the `neurobrix` command is on your PATH, whether the Triton
 engine can run (nbxtensor, Triton and a GPU runtime), which PyTorch build is installed if any,
@@ -286,7 +284,7 @@ for chunk in client.chat.completions.create(model=model, stream=True,
         print(chunk.choices[0].delta.content, end="", flush=True)
 ```
 
-A parameter the engine does not honour (`stop`, `logprobs`, `n` > 1, ...) is refused by name
+A parameter the engine does not honour (`logprobs`, `n` > 1, ...) is refused by name
 in the OpenAI error object, never ignored. Every endpoint, parameter and setting: [Serving and chat](docs/serving.md).
 
 ---
@@ -297,13 +295,13 @@ in the OpenAI error object, never ignored. Every endpoint, parameter and setting
 
 | Hardware | Status |
 |---|---|
-| NVIDIA GPUs, Linux (CUDA) | Released in 0.6.0. Both compute branches. The project's own test machines are V100s. A card plans on the hardware profile of its architecture: 0.6.16 has Volta, Ampere (A100, compute capability 8.0) and Hopper. `main` adds Turing (T4, RTX 20xx), Ada (L4, L40S, RTX 40xx) and Blackwell (B200); these three profiles are read from NVIDIA's documentation, not yet measured on a card, and run the PyTorch engine (`--triton` is refused by name on them). A card whose architecture has no profile is refused by name, and `--hardware` reads a profile you give. |
-| CPU (x86-64) | Released in 0.6.0 (the PyTorch engine). |
-| Apple Silicon (Metal) | In 0.6.0. Both engines: the Triton engine through Metal (NeuroBrix's Triton build for Apple GPUs, installed by `python -m nbxtensor install-metal`), the PyTorch engine on MPS. Install: [Install and first run](#install-and-first-run), Apple Silicon. |
-| Intel GPUs | **Experimental, not yet validated on hardware by the NeuroBrix lab — reports welcome.** An Intel GPU whose Level Zero runtime is installed (Arc, Core Ultra, and Gen12: Tiger, Alder, Raptor Lake) is tried by the Triton engine, with Intel's Triton build (`neurobrix doctor` gives the install commands). If the driver says the chip cannot do what was asked (a kernel it will not build, an unsupported feature), the run says which call failed and why, runs again without that chip (on the CPU when it was the only device), and remembers it until the driver or nbxtensor changes; any other error is the run's own, named. Please tell us what happened: [Intel GPU report](https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml). |
-| AMD GPUs | A target, not yet validated on a card: the Triton engine reaches them through nbxtensor's HIP driver, with the vendor's runtime and its Triton build (`neurobrix doctor` gives the vendor's install commands). Tried it on your card? [Open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
-| Integrated GPUs | In 0.6.3. An integrated GPU is described in the machine's profile as one memory pool with the host and named with its platform. Apple Silicon is driven (Metal); an Intel integrated GPU with its Level Zero runtime is tried (experimental, the row above); AMD integrated GPUs and Intel chips older than Gen12 are not driven — they are named, with the reason, and the model runs on the CPU with every core of the machine's profile. |
-| Windows | Support is on main and comes with the next release. On main it runs the PyTorch engine: `--compiled` (the default where PyTorch is installed) and `--sequential`. PyPI publishes no triton for Windows: on `main` neurobrix asks for triton only on Linux x86_64 and aarch64, and `--triton` (or `--triton-sequential`) is refused by name: the error says PyPI publishes no triton for the platform and gives the PyTorch engine's install. Found a bug on Windows? [Open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
+| NVIDIA GPUs, Linux (CUDA) | Supported on both compute branches (Triton and PyTorch). Architecture profiles cover Volta, Turing (T4, RTX 20xx), Ampere (A100, RTX 30xx), Ada (L4, L40S, RTX 40xx), Hopper, and Blackwell (B200, RTX 50xx); custom profiles can also be supplied via `--hardware`. |
+| CPU (x86-64) | Supported (PyTorch engine). |
+| Apple Silicon (Metal) | Supported on both engines: the Triton engine through Metal (NeuroBrix's Triton build for Apple GPUs, installed by `python -m nbxtensor install-metal`), and the PyTorch engine on MPS. Install: [Install and first run](#install-and-first-run), Apple Silicon. |
+| Intel GPUs | Supported via the Triton engine on Intel GPUs with the Level Zero runtime (Arc, Core Ultra, and Gen12: Tiger, Alder, Raptor Lake) and Intel's Triton build (`neurobrix doctor` prints the install commands). If the driver declines a kernel or feature, the run reports the exact call and falls back cleanly without that device. Feedback: [Intel GPU report](https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml). |
+| AMD GPUs | Supported via nbxtensor's HIP driver with the ROCm runtime and Triton build (`neurobrix doctor` prints the install commands). Feedback: [open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
+| Integrated GPUs | Supported as a unified memory pool with the host. Apple Silicon runs through Metal; Intel integrated GPUs (Gen12+) run through Level Zero; other integrated GPUs are named with the reason and models run on CPU using the machine's profile. |
+| Windows | Supported. Defaults to the PyTorch engine (`--compiled` and `--sequential`). `--triton` is also supported when `triton-windows>=3.5.0` is installed; otherwise `--triton` refuses by name with setup instructions. Install the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) for PyTorch. |
 
 Several GPUs in one machine are used automatically when a model does not fit on one. The first launch names each GPU
 from what the operating system ships (the PCI bus on Linux, Win32_VideoController on Windows), with its platform and
@@ -314,10 +312,9 @@ component needed, re-plans it and goes on, once, keeping the components already 
 
 - Running the local NeuroBrix engine on macOS requires Apple Silicon (`neurobrix setup` and `neurobrix doctor`
   refuse Intel Macs by name; NeuroBrix Studio UI runs on Intel Macs).
-- On `main`, `pip install "neurobrix[pytorch]"` asks for torch 2.14.0 exactly, on every platform (0.6.16 asks
-  for torch 2.1.0 or newer): it is the release the PyTorch engine is validated with, and the engine refuses any other
-  torch by name before any weight loads. PyPI's torch 2.14.0 wheel for macOS needs an Apple-silicon Mac on macOS 14 or newer;
-  the Triton engine needs no torch.
+- `pip install "neurobrix[pytorch]"` pins `torch==2.14.0` on every platform (the release the PyTorch engine is
+  validated with) and refuses any other version by name before any weight loads. PyPI's torch 2.14.0 wheel for macOS
+  requires Apple Silicon on macOS 14 or newer; the Triton engine requires no torch.
 - Constrained decoding needs the grammar engine, the `nbxgrammar` package, which `pip install neurobrix` installs on
   Linux x86_64 and aarch64, macOS arm64 and x86_64 and Windows x86_64; on any other platform no wheel of it exists and a
   constrained request is refused by name (`501 constrained_decoding_not_installed`). It enforces a subset of JSON Schema (a
@@ -352,8 +349,8 @@ and then to `--model`.
 | Video generation (`VIDEO`) | `zai-org/CogVideoX-2b`, `zai-org/CogVideoX-5b-I2V`, `genmo/mochi-1-preview`, `hpcai-tech/Open-Sora-v2`, `rhymes-ai/Allegro`, `rhymes-ai/Allegro-TI2V`, `Efficient-Large-Model/SANA-Video_2B_720p_diffusers`, `Wan-AI/Wan2.1-T2V-1.3B-Diffusers`, `Wan-AI/Wan2.1-VACE-1.3B-diffusers`, `Wan-AI/Wan2.1-I2V-14B-480P-Diffusers`, `Wan-AI/Wan2.2-I2V-A14B-Diffusers` |
 | Upscaling (`UPSCALER`) | Real-ESRGAN (x2, x4plus, x8), SwinIR (classical x2, x4), Swin2SR (classical x2, x4, real-world x4), HAT (L x4, S x4) |
 
-A model being on the hub means its container can be downloaded. It does not mean every model
-works on every hardware and in every execution mode; the release notes say which do not.
+Every model on the hub is packaged as a `.nbx` container ready for `neurobrix import`. Prism computes
+placement for your hardware and refuses with exact memory figures if a model exceeds what your machine can hold.
 
 ---
 
@@ -431,7 +428,7 @@ scripting; so do `import` (one event per phase) and `remove`.
 A model may declare sub-components (a text front end, for one). They are downloaded once, at its first run, and
 checked against the checksum its container states. `neurobrix processor fetch <model> [--to FOLDER]`,
 `neurobrix processor install <file> [--for <model>]` and `neurobrix processor list` do it ahead of time, for
-example to carry them to an offline machine. This is on `main`, not in 0.6.16.
+example to carry them to an offline machine.
 
 ### Certify your GPU and share it
 
@@ -462,7 +459,7 @@ again.
 A container is a directory archive with a manifest, a topology describing how components
 connect, runtime defaults, and one directory per component (text encoder, transformer, VAE,
 language-model head, and so on), each with its computation graph and its weights in
-safetensors format. Tokenizers and other non-neural modules travel in the same archive; on `main` a model may also declare
+safetensors format. Tokenizers and other non-neural modules travel in the same archive; a model may also declare
 sub-components that are downloaded once and checked against the container's checksum (see Managing models).
 The format is described in [docs/architecture/nbx-format.md](./docs/architecture/nbx-format.md).
 

@@ -225,15 +225,12 @@ def _parse_stop(body: Dict[str, Any]) -> List[str]:
     raise errors.ApiError(400, "`stop` must be a string or a list of strings", param="stop")
 
 
-_RESERVED_CHAT_TEMPLATE_KWARGS = frozenset({
-    "messages", "tools", "bos_token", "eos_token", "add_generation_prompt",
-    "continue_final_message", "documents", "tokenize", "return_dict", "return_tensors",
-})
 _MAX_CHAT_TEMPLATE_KWARGS_KEYS = 16
 _MAX_CHAT_TEMPLATE_KWARGS_BYTES = 4096
 
 
 def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[str]) -> Dict[str, Any]:
+    from neurobrix.core.module.tokenizer.chat_template import BUILTIN_TEMPLATE_VARS, declared_kwargs
     raw = body.get("chat_template_kwargs")
     if raw is None:
         return {}
@@ -246,15 +243,14 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
             raise errors.ApiError(400, f"`chat_template_kwargs` exceeds {_MAX_CHAT_TEMPLATE_KWARGS_BYTES} bytes", param="chat_template_kwargs")
     except (TypeError, ValueError):
         raise errors.ApiError(400, "`chat_template_kwargs` values must be JSON-serializable", param="chat_template_kwargs")
-    import re as _re
-    tpl = template_text or ""
+    allowed = frozenset(declared_kwargs(template_text))
     cleaned: Dict[str, Any] = {}
     for k, v in raw.items():
         if not isinstance(k, str) or not k:
             raise errors.ApiError(400, "`chat_template_kwargs` keys must be non-empty strings", param="chat_template_kwargs")
-        if k in _RESERVED_CHAT_TEMPLATE_KWARGS:
+        if k in BUILTIN_TEMPLATE_VARS:
             raise errors.ApiError(400, f"`chat_template_kwargs` cannot override reserved template parameter '{k}'", param="chat_template_kwargs")
-        if not tpl or not _re.search(rf"\b{_re.escape(k)}\b", tpl):
+        if k not in allowed:
             raise errors.unsupported(
                 "chat_template_kwargs",
                 f"this model's chat template does not declare '{k}'",
@@ -389,16 +385,31 @@ def models(door) -> Dict[str, Any]:
     return {"object": "list", "data": [model_record(door)]}
 
 
+def _engine_template_loaded(engine) -> bool:
+    loaded = getattr(engine, "is_loaded", True)
+    if callable(loaded):
+        loaded = loaded()
+    if not loaded:
+        return False
+    if hasattr(engine, "_executor") and getattr(engine, "_executor") is None:
+        return False
+    return True
+
+
 def model_record(door) -> Dict[str, Any]:
     from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
     engine = door.daemon._engine
-    template = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else ""
+    if _engine_template_loaded(engine):
+        template = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else ""
+        ctk: Optional[List[str]] = declared_kwargs(template)
+    else:
+        ctk = None
     return {
         "id": door.daemon.served_name(),
         "object": "model",
         "created": door.started,
         "owned_by": "neurobrix",
-        "chat_template_kwargs": declared_kwargs(template),
+        "chat_template_kwargs": ctk,
         "neurobrix": {"family": engine.family, "warm_serving": bool(getattr(engine, "_warm_serving", False))},
     }
 
