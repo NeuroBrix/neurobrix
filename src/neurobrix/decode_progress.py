@@ -61,6 +61,23 @@ def clear_listener() -> None:
     _local.listener = None
 
 
+class withheld:
+    """`with withheld():` a decode the request's listener must not see (a serving turn's own summary request, written
+    before the reply): its tokens reach no listener and leave the run's tally untouched; the listener and the tally are
+    back as they were on exit, whatever the decode raised."""
+
+    def __enter__(self):
+        self._listener = getattr(_local, "listener", None)
+        self._tally = dict(_tally)
+        _local.listener = None
+        return self
+
+    def __exit__(self, *exc):
+        _local.listener = self._listener
+        _tally.update(self._tally)
+        return False
+
+
 def emit(step_idx: int, n_generated: int, token_id: int, is_done: bool) -> None:
     """Emit one per-token event to the current thread's listener, if any, and
     count it in the run's tally (the first one marks `flow.first_token`)."""

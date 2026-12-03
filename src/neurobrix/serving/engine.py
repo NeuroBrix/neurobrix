@@ -654,6 +654,17 @@ class InferenceEngine:
         """
         return self.complete_turn(messages, tools=tools, **kwargs)["text"]
 
+    def _summary_text(self, request: list, bound: int, decode: Dict[str, Any],
+                      chat_template_kwargs: Optional[Dict[str, Any]]) -> str:
+        """A compaction's summary, written on the agent path's own cache without the tools contract (plain text). Its
+        tokens are the engine's own, never the reply: withheld from the request's listener (a stream never carries
+        them, nor opens on them) and from the run's tally (its first token is not the reply's)."""
+        from neurobrix.decode_progress import withheld
+        with withheld():
+            return self._generate_from_token_ids(
+                self._rendered(request, None, chat_template_kwargs=chat_template_kwargs),
+                {**decode, "global.max_tokens": bound}, kv_session=self._agent_kv).get("text", "")
+
     def complete_turn(self, messages: list, tools: Optional[list] = None, grammar=None, chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs) -> Dict[str, Any]:
         """`complete`, with what a caller that reads the turn itself needs: `text` (decoded with the special
         tokens skipped except the template's dialect markers), `token_ids` (the generated ids) and
@@ -689,9 +700,7 @@ class InferenceEngine:
         messages, compaction = fit_conversation(
             messages, lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
             self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode),
-            lambda request, bound: self._generate_from_token_ids(
-                self._rendered(request, None, chat_template_kwargs=chat_template_kwargs),
-                {**decode, "global.max_tokens": bound}, kv_session=self._agent_kv).get("text", ""),
+            lambda request, bound: self._summary_text(request, bound, decode, chat_template_kwargs),
             lambda: compaction_policy(self._pkg.defaults, self._family))
         if compaction is not None:
             folds.append(compaction)
