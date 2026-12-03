@@ -846,7 +846,7 @@
     5
    ],
    "src/neurobrix/serving/openai_api/routes.py::chat_completions": [
-    74,
+    71,
     3
    ],
    "src/neurobrix/triton/cfg/engine.py::TritonCFGEngine._execute_batched_cfg": [

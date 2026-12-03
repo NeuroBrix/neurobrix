@@ -330,6 +330,28 @@ def test_a_template_without_a_tool_format_answers_a_forced_call_in_the_format_it
     assert sent_tools is None and kw.get("grammar") is None
 
 
+def test_a_tool_that_is_not_a_function_object_is_the_client_s_error_named_by_its_index(make):
+    """A `tools` entry that is not an object with type "function" and a function name (a bare string, an object of
+    another type, a function without a name) answers 400 naming its index, never a 500 from the server; a valid list
+    is served as before."""
+    pieces = ["<|end|>", "<|tool_call|>", '[{"name": "get_weather", "arguments": {"city": "Paris"}}]']
+    engine = FakeEngine(pieces=pieces, special=[0, 1], answer=[1, 2, 0],
+                        template="... respond with <|tool_call|> followed by a JSON list of tools used ...")
+    _, base = make(engine)
+    good = {"type": "function", "function": {"name": "get_weather", "parameters": {
+        "type": "object", "properties": {"city": {"type": "string"}}}}}
+    msg = [{"role": "user", "content": "weather?"}]
+    for tools, index in ((["shell"], 0), ([good, {"type": "code"}], 1), ([good, {"type": "function", "function": {}}], 1),
+                         ([{"type": "function", "function": "shell"}], 0)):
+        status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": tools})
+        _assert_error(status, body, 400, param=f"tools[{index}]")
+        assert body["error"]["type"] == "invalid_request_error" and f"tools[{index}]" in body["error"]["message"], body
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": "shell"})
+    _assert_error(status, body, 400, param="tools")
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": [good]})
+    assert status == 200 and body["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "get_weather", body
+
+
 def test_tools_on_a_model_without_a_chat_template_are_refused_by_name(make):
     _, base = make(FakeEngine(template=""))
     status, body, _ = _post(base + "/v1/chat/completions", {

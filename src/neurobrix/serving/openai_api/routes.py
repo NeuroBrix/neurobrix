@@ -496,6 +496,21 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
     return spool, reader, work, None
 
 
+def _tools(body) -> Optional[list]:
+    """The request's `tools` (None: none), each an object with type "function" and a function name: anything else is
+    the client's error, answered 400 naming the field (its index for an entry)."""
+    tools = body.get("tools") or None
+    if tools is not None and not isinstance(tools, list):
+        raise errors.ApiError(400, "`tools` is a list of {type: function, function: {name, ...}}", param="tools")
+    for i, t in enumerate(tools or []):
+        fn = t.get("function") if isinstance(t, dict) else None
+        if not isinstance(t, dict) or t.get("type") != "function" or not isinstance(fn, dict) or \
+                not isinstance(fn.get("name"), str) or not fn["name"]:
+            raise errors.ApiError(400, f'tools[{i}] must be an object with type "function" and a function name',
+                                  param=f"tools[{i}]")
+    return tools
+
+
 def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     _check_keys(body, _CHAT_KEYS, "/v1/chat/completions")
     model = _model(door, body)
@@ -509,11 +524,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     decode = _sampling(body)
     if max_tokens is not None:
         decode["max_tokens"] = max_tokens
-    tools = body.get("tools") or None
+    tools = _tools(body)
     choice = body.get("tool_choice")
-    if tools is not None:
-        if not isinstance(tools, list) or any((t or {}).get("type") != "function" for t in tools):
-            raise errors.ApiError(400, "`tools` is a list of {type: function, function: {...}}", param="tools")
     named = (choice.get("function") or {}).get("name") if isinstance(choice, dict) else None
     if isinstance(choice, dict) and (choice.get("type") != "function" or not isinstance(named, str)):
         raise errors.ApiError(400, "tool_choice names a function as {type: function, function: {name}}", param="tool_choice")
