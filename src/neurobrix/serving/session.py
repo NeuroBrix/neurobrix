@@ -70,12 +70,6 @@ class ConversationSession:
             raise RuntimeError("ZERO FALLBACK: the chat template rendered the conversation as no token at all")
         return [int(t) for t in ids]
 
-    def check_fits(self, token_ids: List[int], max_tokens: int) -> None:
-        """Refuse by name a turn whose conversation and generation budget pass the session's ceiling."""
-        from neurobrix.core.runtime.prompt_length import refuse_past_reach
-        refuse_past_reach("this conversation needs", len(token_ids), int(max_tokens), "the session", self.kv.ceiling,
-                          self.kv.source + ". Start a new conversation (/new), or ask for fewer tokens")
-
     def clear(self) -> None:
         """Reset the conversation; the cache's positions are no longer the session's."""
         self.messages.clear()
@@ -98,21 +92,29 @@ class ConversationSession:
 
 
 def play_turn(session: ConversationSession, message: str, max_tokens: Optional[int],
-              generate: Callable[[List[int], KVSession], Dict[str, Any]]) -> Dict[str, Any]:
-    """One chat turn: the user message joins the conversation, the template renders it, the ceiling is checked, and
-    `generate(token_ids, kv_session)` runs it on the session's cache (it returns the engine's result with its "text").
-    A refused or failed turn leaves the conversation as it was. Returns the result, with the turn's ledger."""
+              generate: Callable[[List[int], KVSession, int], Dict[str, Any]]) -> Dict[str, Any]:
+    """One chat turn: the user message joins the conversation, the template renders it, its decode bound is held to
+    the session's ceiling, and `generate(token_ids, kv_session, bound)` runs it on the session's cache (it returns the
+    engine's result with its "text"). A `max_tokens` past what the conversation leaves is trimmed to the context end
+    (the result's "note" says so), never refused; a conversation that alone fills the ceiling is refused by name. A
+    refused or failed turn leaves the conversation as it was. Returns the result, with its bound and the turn's ledger."""
     session.add_user_message(message)
     try:
         token_ids = session.build_token_ids()
-        from neurobrix.core.runtime.prompt_length import decode_bound      # None: the reach left after the prompt
-        max_tokens = decode_bound(len(token_ids), session.kv.ceiling, session.kv.source, max_tokens)
-        session.check_fits(token_ids, max_tokens)
-        result = generate(token_ids, session.kv)
+        from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, bound_note, decode_bound
+        try:                                                                # None: the reach left after the prompt
+            bound = decode_bound(len(token_ids), session.kv.ceiling, session.kv.source, max_tokens)
+        except ContextLengthExceeded as e:
+            raise ContextLengthExceeded(f"{e}. Start a new conversation (/new)") from e
+        result = generate(token_ids, session.kv, bound)
     except BaseException:
         session.messages.pop()
         raise
     session.add_assistant_message(result.get("text", ""))
     result = dict(result)
+    result["max_tokens"] = bound
+    note = bound_note(len(token_ids), session.kv.ceiling, session.kv.source, max_tokens, bound)
+    if note:
+        result["note"] = note
     result["kv"] = dict(session.kv.last_turn or {})
     return result

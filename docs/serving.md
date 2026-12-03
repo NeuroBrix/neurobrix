@@ -377,11 +377,14 @@ For comparison, a single `run` caps the cache at that request's `max_tokens + pr
 The session's ceiling is stated when `serve` starts ("served context: up to N positions a session"): the plan's
 `session_reach` (the positions a serving session holds in the room the cache was sized from, within the declared
 window; its `max_cache_len` when the decoder declares no window) plus, past them, the positions the KV host tier's
-share of host memory holds — the oldest pages move there and decoding goes on, exactly. Over HTTP a request past it is
-refused before it runs with `400 context_length_exceeded`. A turn whose
-rendered conversation plus `max_tokens` (the request's, else the container's) passes it is **refused by name**, with
-the ceiling and the plan fact it comes from; the conversation is left as it was. Nothing is summarised or dropped:
-start a new conversation (`/new`). The reply's `summarized` field stays in the protocol and is always `false`.
+share of host memory holds — the oldest pages move there and decoding goes on, exactly. The budget of a request or a
+turn is counted on its real rendered prompt (the chat template's tokens): a `max_tokens` (the request's, else the
+container's) past what that prompt leaves is **never refused**: the answer is generated up to the end of the context,
+ends with `finish_reason: "length"` when it gets there, and says so (over HTTP the header `X-NeuroBrix-Note`, on a JSON
+answer and a stream alike; in `chat` and `run --turns`, one line). Only a prompt that alone fills the ceiling is
+**refused by name** (over HTTP `400 context_length_exceeded`, before it runs), with the ceiling and the plan fact it
+comes from; the conversation is left as it was. Nothing is summarised or dropped: start a new conversation (`/new`).
+The reply's `summarized` field stays in the protocol and is always `false`.
 
 ### The `/context` figure
 
@@ -421,7 +424,7 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 
 | endpoint | served for | what runs |
 |---|---|---|
-| `GET /v1/models`, `GET /v1/models/{id}` | every model | the one loaded model, including `chat_template_kwargs` (sorted list of extra kwargs declared by its embedded chat template, e.g. `["enable_thinking"]`, or `[]`) and `tool_choice`: the values the server holds for that model (`["auto", "none", "required"]` when its chat template declares a tool-call format and the grammar engine is installed, so a forced call is shaped by the grammar; without the grammar engine `["auto", "none"]`; `[]` when it takes no tools; `null` before it is loaded) |
+| `GET /v1/models`, `GET /v1/models/{id}` | every model | the one loaded model, including `chat_template_kwargs` (sorted list of extra kwargs declared by its embedded chat template, e.g. `["enable_thinking"]`, or `[]`) and `context_length` (the positions a served session holds, for display; `null` before the model is loaded); `tool_choice`: the values the server holds for that model (`["auto", "none", "required"]` when its chat template declares a tool-call format and the grammar engine is installed, so a forced call is shaped by the grammar; without the grammar engine `["auto", "none"]`; `[]` when it takes no tools; `null` before it is loaded) |
 | `POST /v1/chat/completions` | a family declaring the `agent` mode (`llm`) | your messages through the model's chat template (the daemon keeps no history for them); `tools` too |
 | | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | ONE user message: its text and the one `image_url` (a `data:` URL) or `input_audio` part the family needs |
 | `POST /v1/completions` | `llm` | the raw prompt, no chat template |

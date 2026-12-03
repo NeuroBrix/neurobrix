@@ -24,6 +24,5 @@ def require_validated_torch() -> None:
     if have != VALIDATED_TORCH:
         raise RuntimeError(
             f"ZERO FALLBACK: this engine is validated with torch {VALIDATED_TORCH}, no other; this environment has "
-            f"torch {torch.__version__}: install the validated version (pip install 'neurobrix[pytorch]', which asks "
-            f"for torch=={VALIDATED_TORCH}; for a CUDA build install torch=={VALIDATED_TORCH} from the PyTorch index "
-            f"first: pip install torch=={VALIDATED_TORCH} --index-url https://download.pytorch.org/whl/<cuda-build>)")
+            f"torch {torch.__version__}: run `neurobrix setup --branch pytorch` to install the validated "
+            f"torch=={VALIDATED_TORCH} build matched to your OS, GPU, and driver")

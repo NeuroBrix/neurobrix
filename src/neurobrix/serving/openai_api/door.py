@@ -136,6 +136,7 @@ class _SSE:
         h.send_header("Content-Type", "text/event-stream")
         h.send_header("Cache-Control", "no-cache")
         h.send_header("Connection", "close")
+        h.send_note()
         h.end_headers()
         h.wfile.flush()
 
@@ -192,6 +193,14 @@ class _Handler(BaseHTTPRequestHandler):
     def requested_op_id(self) -> Optional[str]:
         return self.headers.get("X-NeuroBrix-Op-Id") or None
 
+    def send_note(self) -> None:
+        """The request's informational note (a max_tokens trimmed to the context end: routes.chat_completions) as the
+        header X-NeuroBrix-Note of its 200, JSON or stream alike; logged once. An HTTP header is latin-1: the note is
+        sent in ASCII."""
+        if self.note:
+            _log.info(f"[HTTP] {self.note}")
+            self.send_header("X-NeuroBrix-Note", self.note.encode("ascii", "replace").decode("ascii"))
+
     def _send_json(self, status: int, obj: Any) -> None:
         payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -199,6 +208,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         if self.op_id is not None:
             self.send_header("X-NeuroBrix-Op-Id", self.op_id)
+        if status == 200:
+            self.send_note()
         self.end_headers()
         self.wfile.write(payload)
 
@@ -324,6 +335,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _serve(self) -> None:
         verb = self.command                     # the request's method, as http.server parsed it
         self.op_id = None
+        self.note = None                        # the request's informational note, sent as a header (send_note)
         self._sse = None
         door = self.door
         door.activity(+1)

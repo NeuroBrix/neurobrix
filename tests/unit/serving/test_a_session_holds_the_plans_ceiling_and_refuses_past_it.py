@@ -51,7 +51,7 @@ def test_past_the_ceiling_the_turn_is_refused_by_name_and_nothing_is_summarised(
     s = ConversationSession(_Tokenizer(), 40, "the plan's session reach (KVCachePlan.session_reach)")
     asked = []
 
-    def generate(ids, kv):
+    def generate(ids, kv, bound):
         asked.append(list(ids))
         return {"text": "ok"}
 
@@ -60,7 +60,7 @@ def test_past_the_ceiling_the_turn_is_refused_by_name_and_nothing_is_summarised(
     with pytest.raises(ContextLengthExceeded) as refused:
         play_turn(s, "y" * 30, 8, generate)
     msg = str(refused.value)
-    assert "at most 40" in msg and "session_reach" in msg, msg
+    assert "of the 40 positions" in msg and "session_reach" in msg and "/new" in msg, msg
     assert s.messages == before, "a refused turn left the conversation changed"
     assert len(asked) == 1, "a generation ran for the refused turn (a summary, a truncated retry)"
 
@@ -102,3 +102,21 @@ def test_a_cache_another_request_cleared_holds_nothing_for_the_session():
     assert kv.held(owner) is None
     kv.bind(owner, cache, cache)
     assert kv.token_ids == [], "positions another request may have rewritten were kept"
+
+
+def test_a_turn_asking_past_the_ceiling_runs_to_the_context_end_with_a_note():
+    """The served chat session: a max_tokens past what the conversation leaves is trimmed to the context end (the
+    turn runs, its result says so), never refused; only a conversation that alone fills the ceiling is."""
+    s = ConversationSession(_Tokenizer(), 40, "the plan's session reach (KVCachePlan.session_reach)")
+    ran = []
+
+    def generate(ids, kv, bound):
+        ran.append(bound)
+        return {"text": "ok"}
+
+    result = play_turn(s, "x" * 10, 500, generate)
+    assert ran == [40 - 11], "the generation decodes the trimmed bound, never the asked one"
+    assert result["max_tokens"] == 40 - 11, "the bound is the positions the conversation leaves"
+    assert "500" in result["note"] and str(40 - 11) in result["note"], result
+    fits = play_turn(s, "y", 4, generate)
+    assert "note" not in fits and fits["max_tokens"] == 4

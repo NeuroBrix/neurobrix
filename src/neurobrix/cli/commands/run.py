@@ -278,10 +278,10 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     base = {k: v for k, v in inputs.items() if k not in ("global.prompt", "global.chat_mode")}
     print(f"\n[Turns] {len(turns)} turns, one session; ceiling {ceiling} positions ({source})")
 
-    def generate(token_ids, kv_session):
+    def generate(token_ids, kv_session, bound):
         run_timings.begin_request()
-        outputs = executor.execute({**base, "global.input_token_ids": token_ids, "global.chat_mode": False},
-                                   kv_session=kv_session)
+        outputs = executor.execute({**base, "global.input_token_ids": token_ids, "global.chat_mode": False,
+                                    "global.max_tokens": bound}, kv_session=kv_session)
         drain()
         run_timings.end_request()
         text = _extract_text(outputs, executor)
@@ -300,6 +300,8 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
             traceback.print_exc()
             sys.exit(1)
         dt = time.time() - t0
+        if result.get("note"):
+            print(f"\n[NeuroBrix] {result['note']}")
         kv = result["kv"]
         print(f"\n[Turn {i}] {kv['prompt']} tokens: {kv['matched']} held by the session's cache, {kv['prefilled']} "
               f"prefilled ({kv['padded']} padding a planned chunk), {kv['held']} held after; {dt:.2f}s")
