@@ -66,3 +66,29 @@ def test_the_summary_complete_turn_asks_for_is_never_seen_by_the_requests_listen
     finally:
         decode_progress.clear_listener()
     assert seen == [], f"the summary's tokens reached the request's listener: {seen}"
+
+
+def test_the_summary_play_turn_asks_for_is_never_seen_by_the_requests_listener_either():
+    """The session path (play_turn: `neurobrix chat` and the daemon's own chat) writes its compaction summary with the
+    same generate as the reply: only the reply's tokens may reach the listener."""
+    from neurobrix.serving.session import play_turn
+    from tests.unit.serving.test_a_conversation_past_its_ceiling_is_compacted_and_said import POLICY, _session
+
+    def generate(ids, kv, bound):
+        text = "".join(chr(i) for i in ids if i > 1)
+        summary = text.endswith(POLICY["ask"])
+        for i, t in enumerate((201, 202) if summary else (301,)):
+            decode_progress.emit(i, i + 1, t, False)
+        return {"text": "S" * 3 if summary else "ok"}
+
+    s = _session(50, system="SYS")                # the sizes of the session test's own compacting turn
+    for msg in ("a" * 10, "b" * 10, "c" * 10):
+        play_turn(s, msg, 4, generate)
+    seen = []
+    decode_progress.set_listener(lambda *a: seen.append(a[2]))
+    try:
+        result = play_turn(s, "d" * 10, 4, generate)
+    finally:
+        decode_progress.clear_listener()
+    assert result.get("compaction"), "the turn compacted (the test drives it past the ceiling)"
+    assert seen == [301], f"only the reply's token reaches the listener, got {seen}"
