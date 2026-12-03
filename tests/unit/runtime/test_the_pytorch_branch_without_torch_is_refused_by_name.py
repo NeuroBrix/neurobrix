@@ -41,6 +41,10 @@ sys.modules["torch"] = None
 from nbxtensor import terminal
 from neurobrix.cli import LOGGERS, create_parser
 from neurobrix.cli.commands import run as R
+import neurobrix.core.runtime.engines as engines            # the child describes a GPU machine too: the
+import neurobrix.cli.engine_choice as engine_choice          # parent's autouse fixture does not reach it
+engines._has_accelerator = lambda: True
+engine_choice.triton_backend_refusal = lambda: None
 terminal.configure(*terminal.resolve(0), roots=LOGGERS)     # the terminal the entry point installs
 import neurobrix.nbx as N
 R.find_model = lambda name: "/nonexistent/" + name

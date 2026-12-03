@@ -14,7 +14,7 @@ import os
 import platform
 import re
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -300,7 +300,7 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
     if not force:
         cached = _read_cached_probe(cache_path, os_name, machine, py_ver, live_stamp)
         if cached is not None:
-            return cached
+            return visible_probe(cached)
     if os_name == "macos" and machine.lower() in ("arm64", "aarch64"):
         devices: List[DetectedDevice] = [DetectedDevice(vendor="apple", name="Apple Silicon", arch="apple_silicon")]
     elif is_intel_mac(os_name, machine):
@@ -315,7 +315,29 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
         cache_path.write_text(json.dumps({"fingerprint": probe.fingerprint, "live_stamp": live_stamp, "probe": asdict(probe)}, indent=2), encoding="utf-8")
     except Exception:
         pass
-    return probe
+    return visible_probe(probe)
+
+
+def visible_probe(probe: HardwareProbe) -> HardwareProbe:
+    """`probe` as this process sees it: its NVIDIA cards restricted to `CUDA_VISIBLE_DEVICES` by the engine's one rule
+    (core/runtime/device_visibility.py, the rule both Prism twins apply), in the order the variable lists them; empty
+    (or no index the machine has) leaves none, and a machine whose cards are all hidden reads as CPU only. NVML, which
+    the probe asks, ignores the variable; the cache keeps the machine's raw probe and this is applied at each read."""
+    from neurobrix.core.runtime.device_visibility import cuda_visible_indices
+    visible = cuda_visible_indices()
+    if visible is None:
+        return probe
+    nvidia = [d for d in probe.devices if d.vendor == "nvidia"]
+    if not nvidia:
+        return probe
+    kept: List[DetectedDevice] = []
+    for index in visible:
+        if not 0 <= index < len(nvidia):
+            break                                   # CUDA stops at the first index it cannot address, and so do we
+        kept.append(nvidia[index])
+    others = [d for d in probe.devices if d.vendor not in ("nvidia", "cpu")]
+    devices = kept + others or [DetectedDevice(vendor="cpu", name="CPU", arch="cpu")]
+    return replace(probe, devices=tuple(devices))
 
 
 #: what an explicit Triton request reads on a machine with no GPU: the Triton branch computes on a device
@@ -325,8 +347,14 @@ TRITON_NEEDS_A_DEVICE_REMEDY = "Run `neurobrix setup --branch pytorch`, then use
 
 
 def accelerators(probe: HardwareProbe) -> List[DetectedDevice]:
-    """The probe's devices that compute (every vendor but the CPU): the machine `neurobrix setup` installs for."""
+    """The probe's devices that compute (every vendor but the CPU)."""
     return [d for d in probe.devices if d.vendor != "cpu"]
+
+
+def has_accelerator() -> bool:
+    """Whether this process has a GPU in sight: setup's probe as this process sees it (`detect_hardware_fast`: NVML and
+    sysfs, no GPU runtime initialised, so a launcher that asks it still forks a daemon that drives the GPU)."""
+    return bool(accelerators(detect_hardware_fast()))
 
 
 def _select_primary_device(devices: Tuple[DetectedDevice, ...]) -> DetectedDevice:

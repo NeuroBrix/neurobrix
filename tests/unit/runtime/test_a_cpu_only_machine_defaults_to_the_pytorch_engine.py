@@ -4,7 +4,8 @@ stops by name: the Triton branch computes on a device (its CPU backend, triton-c
 Found by the Linux RC (Studio 0.1.3 on Ubuntu 22.04, CPU only, 2026-12-03): `neurobrix setup` resolved "CPU (cpu) ->
 Triton zero-Torch branch ready (no PyTorch install needed)" and installed nothing, the serve defaulted to the Triton
 engine, and the first model start ended "ZERO FALLBACK: no hardware profile with a device": no answer at all. A GPU
-machine keeps the Triton default. "A GPU in sight" is the library's answer, asked as `neurobrix doctor` asks it."""
+machine keeps the Triton default. "A GPU in sight" is setup's probe as this process sees it (CUDA_VISIBLE_DEVICES by
+the engine's one rule), so setup and the default engine agree, and no GPU runtime is initialised to answer it."""
 import types
 
 import pytest
@@ -73,38 +74,54 @@ def test_the_default_engine_with_a_gpu_stays_triton(linux, monkeypatch):
     assert engines.default_mode()[0] == "triton"
 
 
-def _library(monkeypatch, *, backend_raises=False, count=None, count_raises=False):
-    """The library's answer `_has_accelerator` reads: the devices its GPU runtime counts (no runtime raises too)."""
-    import nbxtensor
-
-    def counted():
-        if backend_raises:
-            raise RuntimeError("No GPU runtime found (tried CUDA, ROCm/HIP, Level Zero and Metal).")
-        if count_raises:
-            raise RuntimeError("cudaGetDeviceCount failed rc=100 (no CUDA-capable device)")
-        return count
-
-    monkeypatch.setattr(nbxtensor, "device", types.SimpleNamespace(count=counted))
-
-
-def test_no_gpu_runtime_is_no_gpu(linux, monkeypatch):
-    _library(monkeypatch, backend_raises=True)
+def test_a_gpu_in_sight_is_setups_probe_as_this_process_sees_it(linux, monkeypatch):
+    # the same answer `neurobrix setup` installs for, and no GPU runtime initialised in the launcher (it forks the
+    # serving daemon, which must be able to drive the GPU)
+    import neurobrix.core.runtime.setup_resolver as sr
+    monkeypatch.setattr(sr, "detect_hardware_fast", lambda *a, **k: _probe(CPU))
     assert REAL_HAS_ACCELERATOR() is False
-
-
-def test_a_runtime_that_refuses_to_count_hidden_cards_is_no_gpu(linux, monkeypatch):
-    _library(monkeypatch, count_raises=True)
-    assert REAL_HAS_ACCELERATOR() is False
-
-
-def test_a_runtime_that_counts_no_device_is_no_gpu(linux, monkeypatch):
-    _library(monkeypatch, count=0)
-    assert REAL_HAS_ACCELERATOR() is False
-
-
-def test_a_counted_device_is_a_gpu(linux, monkeypatch):
-    _library(monkeypatch, count=2)
+    REAL_HAS_ACCELERATOR.cache_clear()
+    monkeypatch.setattr(sr, "detect_hardware_fast", lambda *a, **k: _probe(V100))
     assert REAL_HAS_ACCELERATOR() is True
+
+
+def _probed(monkeypatch, tmp_path, cards, mask):
+    """setup's probe on a Linux machine whose NVML lists `cards`, read under CUDA_VISIBLE_DEVICES=`mask` (None: unset)."""
+    import neurobrix.core.runtime.setup_resolver as sr
+    monkeypatch.setattr(sr, "_normalize_os", lambda *a: "linux")
+    monkeypatch.setattr(sr.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(sr, "_probe_nvidia_nvml", lambda: list(cards))
+    monkeypatch.setattr(sr, "_live_hw_stamp", lambda *a: "stamp")
+    if mask is None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    else:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", mask)
+    return sr.detect_hardware_fast(force=True, cache_path=tmp_path / "probe.json")
+
+
+@pytest.mark.parametrize("mask", ["", "-1", "5"])
+def test_cards_hidden_by_cuda_visible_devices_leave_a_cpu_only_probe(monkeypatch, tmp_path, mask):
+    # NVML ignores the variable; the probe applies the engine's one rule (core/runtime/device_visibility.py), so setup
+    # plans the PyTorch CPU build where the runtime default is the PyTorch engine: both agree
+    probe = _probed(monkeypatch, tmp_path, [V100], mask)
+    assert probe.devices == (CPU,)
+    plan = resolve_runtime_plan(probe)
+    assert plan.target_branch == "pytorch" and plan.build_tag == "cpu", plan
+
+
+def test_visible_cards_are_kept_in_the_order_the_variable_lists_them(monkeypatch, tmp_path):
+    a = DetectedDevice(vendor="nvidia", name="A", arch="sm_70", memory_mb=16384)
+    b = DetectedDevice(vendor="nvidia", name="B", arch="sm_70", memory_mb=32768)
+    assert _probed(monkeypatch, tmp_path, [a, b], "1").devices == (b,)
+    assert _probed(monkeypatch, tmp_path, [a, b], "1,0").devices == (b, a)
+    assert _probed(monkeypatch, tmp_path, [a, b], None).devices == (a, b)
+
+
+def test_the_cache_keeps_the_machine_and_each_read_applies_the_variable(monkeypatch, tmp_path):
+    import neurobrix.core.runtime.setup_resolver as sr
+    assert _probed(monkeypatch, tmp_path, [V100], "").devices == (CPU,)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+    assert sr.detect_hardware_fast(cache_path=tmp_path / "probe.json").devices == (V100,)    # read from the cache
 
 
 def test_serve_with_an_explicit_triton_mode_stops_with_the_backend_refusal(monkeypatch, capsys):

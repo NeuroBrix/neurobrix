@@ -31,6 +31,7 @@ import json
 import platform
 import re
 import os
+from neurobrix.core.runtime.device_visibility import cuda_visible_indices as _visible_device_filter
 import subprocess
 import yaml
 from pathlib import Path
@@ -1023,34 +1024,6 @@ def _detect_gpus_windows() -> Tuple[List[Dict[str, Any]], str]:
 # ============================================================================
 # GPU VENDOR PARSERS (shared by Linux + Windows where CLI is identical)
 # ============================================================================
-
-def _visible_device_filter() -> "Optional[List[int]]":
-    """Physical indices the process may actually use, per CUDA_VISIBLE_DEVICES.
-
-    `nvidia-smi` reports every card in the machine and ignores the variable
-    entirely. Prism planning on that raw list places components on devices
-    the process cannot address — the CUDA runtime then refuses with
-    "invalid device ordinal", or, worse, the user who deliberately pinned a
-    card watches work land on one they excluded.
-
-    Returns None when there is nothing to filter (variable unset, or set to
-    a form we will not guess at, such as GPU-UUID entries). CUDA itself
-    stops at the first entry it cannot parse, and so do we.
-    """
-    raw = os.environ.get("CUDA_VISIBLE_DEVICES")
-    if raw is None:
-        return None
-    entries = [e.strip() for e in raw.split(",") if e.strip()]
-    if not entries:
-        return []                      # explicitly set to empty: no GPU visible
-    visible: List[int] = []
-    for entry in entries:
-        try:
-            visible.append(int(entry))
-        except ValueError:
-            return None                # UUID form — do not guess
-    return visible
-
 
 def _apply_visible_filter(devices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Restrict a detected device list to CUDA_VISIBLE_DEVICES and RE-INDEX.

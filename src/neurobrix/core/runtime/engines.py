@@ -92,14 +92,12 @@ def triton_missing_message(what: str) -> str:
 
 @functools.lru_cache(maxsize=1)
 def _has_accelerator() -> bool:
-    """Whether this process has a GPU in sight, asked of the library (`nbxtensor.device.count`, as `neurobrix doctor`
-    counts): at least one device counted. No GPU runtime, or one that refuses to count (devices hidden by
-    CUDA_VISIBLE_DEVICES=, none on the bus), raises and is no GPU. Read once per process."""
-    from nbxtensor import device as nbx_device
-    try:
-        return nbx_device.count() > 0
-    except RuntimeError:
-        return False
+    """Whether this process has a GPU in sight, from setup's hardware probe as this process sees it
+    (setup_resolver.has_accelerator: NVML and sysfs with CUDA_VISIBLE_DEVICES applied by the engine's one rule): the
+    same answer `neurobrix setup` installs for, and no GPU runtime is initialised here, so a launcher still forks a
+    daemon that drives the GPU. Read once per process."""
+    from neurobrix.core.runtime.setup_resolver import has_accelerator
+    return has_accelerator()
 
 
 def default_mode() -> tuple:
