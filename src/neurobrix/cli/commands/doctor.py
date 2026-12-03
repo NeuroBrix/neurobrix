@@ -14,7 +14,7 @@ from neurobrix.core.runtime.setup_resolver import (
     load_runtime_matrix,
     windows_vcredist_remedy,
 )
-from neurobrix.core.runtime.win_vc_runtime import missing_vc_runtime_dlls
+from neurobrix.core.runtime.win_vc_runtime import WinVCRuntimeError, missing_vc_runtime_dlls
 
 import logging
 import shutil
@@ -163,7 +163,7 @@ def _missing_windows_vc_dlls() -> list[str]:
     os_arch = "windows_arm64" if mach in ("arm64", "aarch64") else "windows_x86_64"
     try:
         return missing_vc_runtime_dlls(load_runtime_matrix(), os_arch=os_arch)
-    except Exception:
+    except (WinVCRuntimeError, OSError):
         return []
 
 

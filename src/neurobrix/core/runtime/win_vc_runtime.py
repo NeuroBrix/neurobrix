@@ -38,9 +38,16 @@ def vc_runtime_spec(matrix: Mapping[str, Any], os_arch: str) -> Dict[str, Any]:
         raise WinVCRuntimeError(f"No pinned Microsoft VC++ runtime entry for architecture {os_arch!r}.")
     entry = dict(arches[os_arch])
     entry["signer_organization"] = str(section.get("signer_organization") or "Microsoft Corporation")
-    for field in ("url", "sha256", "cab_path_match", "dll_suffix", "dlls"):
+    for field in ("url", "sha256", "cab_path_match", "dll_members"):
         if not entry.get(field):
             raise WinVCRuntimeError(f"windows_vc_runtime.{os_arch} is missing required field {field!r}.")
+    raw_members = entry["dll_members"]
+    if not isinstance(raw_members, Mapping) or not all(
+        isinstance(k, str) and k and isinstance(v, str) and v for k, v in raw_members.items()
+    ):
+        raise WinVCRuntimeError(f"windows_vc_runtime.{os_arch}.dll_members must map DLL names to cabinet members.")
+    entry["dll_members"] = {str(k): str(v) for k, v in raw_members.items()}
+    entry["dlls"] = list(entry["dll_members"].keys())
     return entry
 
 
@@ -66,9 +73,20 @@ def find_torch_lib_dir() -> Optional[Path]:
     return None
 
 
+def _windows_system_root() -> Path:
+    return Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows")
+
+
+def _powershell_exe() -> str:
+    return str(_windows_system_root() / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+
+
+def _expand_exe() -> str:
+    return str(_windows_system_root() / "System32" / "expand.exe")
+
+
 def _default_system_dirs() -> List[Path]:
-    sys_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
-    return [sys_root / "System32"]
+    return [_windows_system_root() / "System32"]
 
 
 def missing_vc_runtime_dlls(
@@ -144,7 +162,7 @@ def verify_authenticode_signatures(
         "$res | ConvertTo-Json -Compress"
     )
     proc = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps_script],
+        [_powershell_exe(), "-NoProfile", "-Command", ps_script],
         capture_output=True,
         text=True,
         timeout=60,
@@ -192,7 +210,7 @@ def _find_embedded_cabs(data: bytes) -> List[Tuple[int, int]]:
 def _run_expand(cab_path: Path, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
-        ["expand.exe", str(cab_path), "-F:*", str(out_dir)],
+        [_expand_exe(), str(cab_path), "-F:*", str(out_dir)],
         capture_output=True,
         text=True,
         timeout=120,
@@ -221,8 +239,7 @@ def extract_vc_runtime_dlls(
     work_dir: Path,
     *,
     cab_path_match: str,
-    dll_suffix: str,
-    dlls: Sequence[str],
+    dll_members: Mapping[str, str],
 ) -> List[Path]:
     """Extract required VC++ DLLs from the official Microsoft Burn executable without executing it."""
     data = bundle_path.read_bytes()
@@ -256,12 +273,12 @@ def extract_vc_runtime_dlls(
     staged_dir = work_dir / "staged"
     staged_dir.mkdir(parents=True, exist_ok=True)
     staged: List[Path] = []
-    for dll in dlls:
-        src = inner_dir / f"{dll}{dll_suffix}"
+    for dll, member in dll_members.items():
+        src = inner_dir / member
         if not src.is_file():
-            src = inner_dir / dll
-        if not src.is_file():
-            raise WinVCRuntimeError(f"Expected Microsoft runtime DLL {dll!r} was not found in cabinet.")
+            raise WinVCRuntimeError(
+                f"Expected Microsoft runtime DLL {dll!r} (cabinet member {member!r}) was not found in cabinet."
+            )
         dst = staged_dir / dll
         shutil.copy2(src, dst)
         staged.append(dst)
@@ -306,8 +323,7 @@ def install_applocal_vc_runtime(
             installer_path,
             work_dir,
             cab_path_match=spec["cab_path_match"],
-            dll_suffix=spec["dll_suffix"],
-            dlls=spec["dlls"],
+            dll_members=spec["dll_members"],
         )
         vsig(staged_dlls, expected_org=expected_org)
 

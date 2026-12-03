@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import hashlib
 import json
+import struct
 import sys
 import types
 from pathlib import Path
@@ -53,12 +54,22 @@ def test_runtime_matrix_pins_official_microsoft_vc_runtime():
     assert vc.get("signer_organization") == "Microsoft Corporation"
     arches = vc.get("architectures")
     assert isinstance(arches, dict)
-    x64 = arches["windows_x86_64"]
-    assert x64["url"].startswith("https://download.visualstudio.microsoft.com/")
-    assert len(x64["sha256"]) == 64
-    assert x64["sha256"].lower() in x64["url"].lower()
-    for required in ("msvcp140.dll", "msvcp140_1.dll", "concrt140.dll", "vcomp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
-        assert required in x64["dlls"]
+    for arch_name in ("windows_x86_64", "windows_arm64"):
+        entry = arches[arch_name]
+        assert entry["url"].startswith("https://download.visualstudio.microsoft.com/")
+        assert len(entry["sha256"]) == 64
+        assert entry["sha256"].lower() in entry["url"].lower()
+        members = entry["dll_members"]
+        assert isinstance(members, dict) and len(members) == 10
+        for required in ("msvcp140.dll", "msvcp140_1.dll", "concrt140.dll", "vcomp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+            assert required in members
+    for dll, member in arches["windows_x86_64"]["dll_members"].items():
+        assert member == f"{dll}_amd64"
+    arm64_members = arches["windows_arm64"]["dll_members"]
+    assert arm64_members["vcomp140.dll"] == "vcomp140.dll_system_arm64"
+    for dll, member in arm64_members.items():
+        if dll != "vcomp140.dll":
+            assert member == f"{dll}_arm64"
 
 
 def test_is_microsoft_subject_accepts_official_and_rejects_spoofed():
@@ -110,8 +121,7 @@ def test_applocal_install_refuses_bad_installer_signature_and_copies_nothing(tmp
                     "url": f"https://download.visualstudio.microsoft.com/download/pr/test/{sha.upper()}/VC_redist.x64.exe",
                     "sha256": sha,
                     "cab_path_match": "vcRuntimeMinimum_amd64/cab1.cab",
-                    "dll_suffix": "_amd64",
-                    "dlls": ["msvcp140.dll"],
+                    "dll_members": {"msvcp140.dll": "msvcp140.dll_amd64"},
                 }
             },
         }
@@ -149,8 +159,7 @@ def test_applocal_install_refuses_bad_dll_signature_and_copies_nothing(tmp_path)
                     "url": f"https://download.visualstudio.microsoft.com/download/pr/test/{sha.upper()}/VC_redist.x64.exe",
                     "sha256": sha,
                     "cab_path_match": "vcRuntimeMinimum_amd64/cab1.cab",
-                    "dll_suffix": "_amd64",
-                    "dlls": ["msvcp140.dll", "vcomp140.dll"],
+                    "dll_members": {"msvcp140.dll": "msvcp140.dll_amd64", "vcomp140.dll": "vcomp140.dll_amd64"},
                 }
             },
         }
@@ -160,11 +169,11 @@ def test_applocal_install_refuses_bad_dll_signature_and_copies_nothing(tmp_path)
     def _fake_download(url: str, dest: Path) -> None:
         dest.write_bytes(payload)
 
-    def _fake_extract(bundle_path: Path, work_dir: Path, *, cab_path_match: str, dll_suffix: str, dlls):
+    def _fake_extract(bundle_path: Path, work_dir: Path, *, cab_path_match: str, dll_members):
         staged = work_dir / "staged"
         staged.mkdir(parents=True, exist_ok=True)
         out = []
-        for name in dlls:
+        for name in dll_members:
             p = staged / name
             p.write_bytes(b"dll-bytes")
             out.append(p)
@@ -203,8 +212,7 @@ def test_applocal_install_happy_path_copies_verified_dlls_and_cleans_temp(tmp_pa
                     "url": f"https://download.visualstudio.microsoft.com/download/pr/test/{sha.upper()}/VC_redist.x64.exe",
                     "sha256": sha,
                     "cab_path_match": "vcRuntimeMinimum_amd64/cab1.cab",
-                    "dll_suffix": "_amd64",
-                    "dlls": ["msvcp140.dll", "vcomp140.dll"],
+                    "dll_members": {"msvcp140.dll": "msvcp140.dll_amd64", "vcomp140.dll": "vcomp140.dll_amd64"},
                 }
             },
         }
@@ -215,12 +223,12 @@ def test_applocal_install_happy_path_copies_verified_dlls_and_cleans_temp(tmp_pa
     def _fake_download(url: str, dest: Path) -> None:
         dest.write_bytes(payload)
 
-    def _fake_extract(bundle_path: Path, work_dir: Path, *, cab_path_match: str, dll_suffix: str, dlls):
+    def _fake_extract(bundle_path: Path, work_dir: Path, *, cab_path_match: str, dll_members):
         seen_work_dirs.append(work_dir)
         staged = work_dir / "staged"
         staged.mkdir(parents=True, exist_ok=True)
         out = []
-        for name in dlls:
+        for name in dll_members:
             p = staged / name
             p.write_bytes(f"signed:{name}".encode())
             out.append(p)
@@ -420,3 +428,141 @@ def test_doctor_json_names_missing_vc_dlls_and_points_to_setup(monkeypatch, caps
     assert "msvcp140.dll, vcomp140.dll" in joined
     assert "neurobrix setup -y installs them for this environment" in joined
     assert "vc_redist.x64.exe" not in joined
+
+
+
+def _make_fake_cab(payload_len: int = 64) -> bytes:
+    total = 36 + payload_len
+    header = b"MSCF\x00\x00\x00\x00" + struct.pack("<IIIIBB", total, 0, 36, 0, 3, 1)
+    return header.ljust(total, b"\x00")
+
+
+@pytest.mark.parametrize(
+    ("os_arch", "inner_cab_name"),
+    [
+        ("windows_x86_64", "a12"),
+        ("windows_arm64", "a1"),
+    ],
+)
+def test_extract_vc_runtime_dlls_real_pinned_cabinet_layouts(monkeypatch, tmp_path, os_arch, inner_cab_name):
+    from neurobrix.core.runtime import win_vc_runtime as wvr
+
+    spec = wvr.vc_runtime_spec(load_runtime_matrix(), os_arch)
+    bundle = tmp_path / f"VC_redist.{os_arch}.exe"
+    bundle.write_bytes(b"MZ" + b"\x00" * 62 + _make_fake_cab(32) + b"PAD" + _make_fake_cab(48))
+
+    manifest_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<BurnManifest xmlns="http://wixtoolset.org/schemas/v4/wxs/burn">'
+        f'<Payload Id="cab" FilePath="packages\\{spec["cab_path_match"]}" SourcePath="{inner_cab_name}" />'
+        '</BurnManifest>'
+    )
+
+    real_members = (
+        {dll: f"{dll}_amd64" for dll in spec["dlls"]}
+        if os_arch == "windows_x86_64"
+        else {dll: ("vcomp140.dll_system_arm64" if dll == "vcomp140.dll" else f"{dll}_arm64") for dll in spec["dlls"]}
+    )
+
+    def _fake_run_expand(cab_path: Path, out_dir: Path) -> None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if cab_path.name == "ux.cab":
+            (out_dir / "0").write_text(manifest_xml, encoding="utf-8")
+        elif cab_path.name == "attached.cab":
+            (out_dir / inner_cab_name).write_bytes(_make_fake_cab(16))
+        elif cab_path.name == inner_cab_name:
+            for member in real_members.values():
+                (out_dir / member).write_bytes(f"bytes:{member}".encode())
+        else:
+            raise AssertionError(f"Unexpected cabinet expanded: {cab_path}")
+
+    monkeypatch.setattr(wvr, "_run_expand", _fake_run_expand)
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    staged = wvr.extract_vc_runtime_dlls(
+        bundle,
+        work_dir,
+        cab_path_match=spec["cab_path_match"],
+        dll_members=spec["dll_members"],
+    )
+
+    assert len(staged) == 10
+    assert [p.name for p in staged] == list(spec["dlls"])
+    for p in staged:
+        expected_member = real_members[p.name]
+        assert p.read_bytes() == f"bytes:{expected_member}".encode()
+
+
+def test_extract_vc_runtime_dlls_fails_when_pinned_cabinet_member_missing(monkeypatch, tmp_path):
+    from neurobrix.core.runtime import win_vc_runtime as wvr
+
+    spec = wvr.vc_runtime_spec(load_runtime_matrix(), "windows_arm64")
+    bundle = tmp_path / "VC_redist.arm64.exe"
+    bundle.write_bytes(b"MZ" + b"\x00" * 62 + _make_fake_cab(32) + _make_fake_cab(48))
+    manifest_xml = (
+        '<BurnManifest>'
+        f'<Payload FilePath="{spec["cab_path_match"]}" SourcePath="a1" />'
+        '</BurnManifest>'
+    )
+
+    def _fake_run_expand(cab_path: Path, out_dir: Path) -> None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if cab_path.name == "ux.cab":
+            (out_dir / "0").write_text(manifest_xml, encoding="utf-8")
+        elif cab_path.name == "attached.cab":
+            (out_dir / "a1").write_bytes(_make_fake_cab(16))
+        elif cab_path.name == "a1":
+            # Deliberately place wrong member name vcomp140.dll_arm64 instead of vcomp140.dll_system_arm64
+            for dll in spec["dlls"]:
+                (out_dir / f"{dll}_arm64").write_bytes(b"dll")
+
+    monkeypatch.setattr(wvr, "_run_expand", _fake_run_expand)
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    with pytest.raises(wvr.WinVCRuntimeError, match="vcomp140.dll_system_arm64"):
+        wvr.extract_vc_runtime_dlls(
+            bundle,
+            work_dir,
+            cab_path_match=spec["cab_path_match"],
+            dll_members=spec["dll_members"],
+        )
+
+
+def test_system_tools_use_absolute_systemroot_paths(monkeypatch, tmp_path):
+    from neurobrix.core.runtime import win_vc_runtime as wvr
+
+    custom_root = str(tmp_path / "WinRoot")
+    monkeypatch.setenv("SystemRoot", custom_root)
+    monkeypatch.delenv("WINDIR", raising=False)
+
+    seen_cmds = []
+
+    def _fake_run(cmd, **kwargs):
+        seen_cmds.append(list(cmd))
+        if "powershell.exe" in cmd[0]:
+            out = json.dumps({
+                "Path": str(tmp_path / "sample.dll"),
+                "Status": "Valid",
+                "Subject": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+            })
+            return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(wvr.subprocess, "run", _fake_run)
+
+    wvr.verify_authenticode_signatures([tmp_path / "sample.dll"])
+    wvr._run_expand(tmp_path / "ux.cab", tmp_path / "ux")
+
+    expected_ps = str(Path(custom_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+    expected_expand = str(Path(custom_root) / "System32" / "expand.exe")
+    assert seen_cmds[0][0] == expected_ps
+    assert seen_cmds[1][0] == expected_expand
+
+    # Fallback to WINDIR when SystemRoot is unset, then C:\Windows when both are unset
+    monkeypatch.delenv("SystemRoot", raising=False)
+    monkeypatch.setenv("WINDIR", str(tmp_path / "WinDirFallback"))
+    assert wvr._expand_exe() == str(Path(tmp_path / "WinDirFallback") / "System32" / "expand.exe")
+    monkeypatch.delenv("WINDIR", raising=False)
+    assert wvr._expand_exe() == str(Path(r"C:\Windows") / "System32" / "expand.exe")
+    assert wvr._powershell_exe() == str(Path(r"C:\Windows") / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
