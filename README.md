@@ -224,8 +224,9 @@ prefilled together.
 
 A conversation has a ceiling, stated when `serve` starts ("served context: up to N positions a session"): the
 positions the card's cache holds (`session_reach` in `run --explain-plan`) plus, past them, those the KV host tier's
-share of host memory holds, within the model's window. A turn that would pass it is refused with that ceiling (over
-HTTP: `400 context_length_exceeded`);
+share of host memory holds, within the model's window. A `max_tokens` past what the prompt leaves is generated up to
+the end of the context (`finish_reason: "length"`, and a note: over HTTP the header `X-NeuroBrix-Note`); only a prompt
+that alone fills the ceiling is refused with it (over HTTP: `400 context_length_exceeded`);
 older turns are never summarised or dropped. `/context` in `chat` shows the conversation's exact token count, the
 ceiling and the tokens the cache holds; `/new` starts again.
 
