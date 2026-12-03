@@ -164,8 +164,9 @@ def test_torch_is_the_pytorch_extra_not_a_base_dependency():
     except ImportError:                       # Python 3.10
         import tomli as T
     project = T.loads((REPO / "pyproject.toml").read_text())["project"]
-    base = [d.split(";")[0].replace(" ", "") for d in project["dependencies"]]
-    names = {d.split("@")[0].split(">")[0].split("=")[0].split("<")[0] for d in base}
+    from packaging.requirements import Requirement
+    base = project["dependencies"]
+    names = {Requirement(d).name for d in base}
     assert "torch" not in names, base
     assert {"nbxtensor", "triton", "numpy"} <= names, base
     assert any(d.startswith("torch") for d in project["optional-dependencies"]["pytorch"])

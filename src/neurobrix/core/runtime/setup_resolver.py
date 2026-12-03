@@ -42,6 +42,15 @@ class HardwareProbe:
     machine: str
     python_version: str
     devices: Tuple[DetectedDevice, ...] = field(default_factory=tuple)
+    #: the interpreter's full version: "3.11.4", or "3.11.0rc1" for a pre-release build; "" when not read (a probe
+    #: written by hand), which reads as a released build
+    python_release: str = ""
+
+    @property
+    def python_prerelease(self) -> str:
+        """The pre-release tag of the interpreter ("rc1", "b2", "a1"), or "" for a released build."""
+        m = re.fullmatch(r"\d+\.\d+\.\d+([a-z]+\d*)", self.python_release)
+        return m.group(1) if m else ""
 
     @property
     def os_arch(self) -> str:
@@ -258,7 +267,15 @@ def _live_hw_stamp(os_name: str, machine: str) -> str:
     return ";".join(parts) if parts else f"{os_name}:{machine}"
 
 
-def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str, live_stamp: str = "") -> Optional[HardwareProbe]:
+def _python_release(info: Any = None) -> str:
+    """The interpreter's full version: "3.11.4" for a released build (releaselevel "final"), "3.11.0rc1" otherwise."""
+    v = info or sys.version_info
+    tag = "" if v.releaselevel == "final" else {"alpha": "a", "beta": "b", "candidate": "rc"}[v.releaselevel] + str(v.serial)
+    return f"{v.major}.{v.minor}.{v.micro}{tag}"
+
+
+def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str, live_stamp: str = "",
+                       py_release: str = "") -> Optional[HardwareProbe]:
     if not cache_path.is_file():
         return None
     try:
@@ -268,10 +285,13 @@ def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str
             return None
         if pdata.get("os_name") != os_name or pdata.get("machine") != machine or pdata.get("python_version") != py_ver:
             return None
+        if pdata.get("python_release", "") != py_release:   # another build of the same minor (a pre-release one)
+            return None
         if live_stamp and raw.get("live_stamp") != live_stamp:
             return None
         devs = tuple(DetectedDevice(**d) for d in pdata.get("devices", []))
-        return HardwareProbe(os_name=os_name, machine=machine, python_version=py_ver, devices=devs)
+        return HardwareProbe(os_name=os_name, machine=machine, python_version=py_ver, devices=devs,
+                             python_release=py_release)
     except Exception:
         return None
 
@@ -280,12 +300,13 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
     os_name = _normalize_os()
     machine = platform.machine() or "x86_64"
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+    py_release = _python_release()
     if cache_path is None:
         from neurobrix.core.paths import engine_home
         cache_path = engine_home() / "setup_probe_cache.json"
     live_stamp = _live_hw_stamp(os_name, machine)
     if not force:
-        cached = _read_cached_probe(cache_path, os_name, machine, py_ver, live_stamp)
+        cached = _read_cached_probe(cache_path, os_name, machine, py_ver, live_stamp, py_release)
         if cached is not None:
             return visible_probe(cached)
     if os_name == "macos" and machine.lower() in ("arm64", "aarch64"):
@@ -296,7 +317,8 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
         devices = _probe_nvidia_nvml() or (_probe_amd_kfd_sysfs() if os_name == "linux" else []) or (_probe_intel_sysfs() if os_name == "linux" else [])
         if not devices:
             devices = [DetectedDevice(vendor="cpu", name="CPU", arch="cpu")]
-    probe = HardwareProbe(os_name=os_name, machine=machine, python_version=py_ver, devices=tuple(devices))
+    probe = HardwareProbe(os_name=os_name, machine=machine, python_version=py_ver, devices=tuple(devices),
+                          python_release=py_release)
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text(json.dumps({"fingerprint": probe.fingerprint, "live_stamp": live_stamp, "probe": asdict(probe)}, indent=2), encoding="utf-8")
@@ -396,6 +418,42 @@ def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary:
         refusal_scope="python", covered_python=tuple(covered),
     )
 
+
+def _prerelease_python_refusal(probe: HardwareProbe, target_branch: str, default_branch: str, hw_summary: str,
+                               covered: Sequence[str]) -> Optional[SetupPlan]:
+    """The plan's refusal when the running interpreter is a pre-release build (alpha, beta, release candidate): GPU
+    components are built and validated on released CPython, and Triton's compiled module crashes on a pre-release one.
+    Scope "python": setup provisions the newest released patch of a minor in `covered` with uv (the running minor
+    when it is covered, see `_prerelease_targets`). None when released, or when no minor is covered here (the
+    branch's own planner then says why, by machine)."""
+    tag = probe.python_prerelease
+    if not tag or not covered:
+        return None
+    reason = (f"Python {probe.python_release} is a pre-release build ({tag}); "
+              f"Triton's compiled module crashes on it.")
+    covered = list(covered)
+    return SetupPlan(
+        default_branch=default_branch, target_branch=target_branch, action="refused",
+        hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused ({reason})",
+        refusal_reason=reason, remedy=provision_remedy(covered),
+        refusal_scope="python", covered_python=tuple(covered),
+    )
+
+
+
+
+def _desired_backend(primary: DetectedDevice) -> str:
+    """The torch backend of the machine's primary device."""
+    return {"nvidia": "cuda", "amd": "rocm", "intel": "xpu", "apple": "mps", "cpu": "cpu"}.get(primary.vendor, "cpu")
+
+def _prerelease_targets(probe: HardwareProbe, primary: DetectedDevice, target_branch: str, mat: Dict[str, Any]) -> List[str]:
+    """The minors a pre-release interpreter is replaced by: its own minor on the Triton branch; on the PyTorch branch
+    the minors a validated torch build covers on this machine (`_covering_pythons`), narrowed to the running minor
+    when it is one of them."""
+    if target_branch == "triton":
+        return [probe.python_version]
+    covering = _covering_pythons(probe, primary, _desired_backend(primary), mat)
+    return [probe.python_version] if probe.python_version in covering else covering
 
 def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summary: str, default_branch: str, mat: Dict[str, Any]) -> SetupPlan:
     if probe.os_name == "windows":
@@ -604,9 +662,13 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
             target_branch = "pytorch"
     primary = _select_primary_device(tuple(devices)) if devices else DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
     hw_summary = f"{primary.name} ({primary.arch}), driver {primary.driver_version}" if primary.driver_version else f"{primary.name} ({primary.arch})"
+    prerelease = _prerelease_python_refusal(probe, target_branch, default_branch, hw_summary,
+                                            _prerelease_targets(probe, primary, target_branch, mat))
+    if prerelease is not None:
+        return prerelease
     if target_branch == "triton":
         return _resolve_triton_plan(probe, primary, hw_summary, default_branch, mat)
-    desired_backend = {"nvidia": "cuda", "amd": "rocm", "intel": "xpu", "apple": "mps", "cpu": "cpu"}.get(primary.vendor, "cpu")
+    desired_backend = _desired_backend(primary)
     candidates, driver_floors, arch_seen, os_seen = _filter_pytorch_candidates(probe, primary, desired_backend, mat)
     if not candidates:
         return _refuse_pytorch_plan(probe, primary, hw_summary, default_branch, desired_backend, driver_floors, arch_seen, os_seen, mat)

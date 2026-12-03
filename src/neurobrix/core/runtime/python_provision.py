@@ -5,13 +5,15 @@ component's own coverage). Never a refusal: the engine gets the machine a suitab
 The steps, each a standard tool, each refused by name when it fails:
   1. uv: the one on PATH, else installed into the running environment with its pip and run as `python -m uv`;
   2. `uv python install <target>`: a managed CPython of the target version;
-  3. `uv venv --seed --python <target> <env>`: the engine environment on it, with pip (seeded). An environment already
-     there whose Python is the target is reused (setup run again: after a step that failed, after an engine update);
+  3. `uv venv --seed --python-preference only-managed --python <target> <env>`: the engine environment on the
+     CPython of step 2 (never another interpreter of that minor found on the machine), with pip (seeded). An
+     environment already there whose Python is the target, a released build, is reused (setup run again: after a step that failed, after an engine update);
      any other directory there is recreated, said explicitly (UV_VENV_CLEAR=1: current uv refuses an existing
      directory without it);
   4. that environment's pip installs this engine's own version (`neurobrix==<version>`): the standard pip settings of
      the machine (PIP_INDEX_URL, PIP_FIND_LINKS, PIP_PRE, ...) apply as in a terminal;
-  5. that environment's `neurobrix setup -y`: the GPU component for the covered Python. It runs with PROVISIONED_ENV
+  5. that environment's `neurobrix setup -y --branch <branch>`: the GPU component for the covered Python, for the
+     branch the provisioning setup was resolving (an explicit `--branch pytorch` stays pytorch). It runs with PROVISIONED_ENV
      set to the target, so that setup never provisions again (a plan still refused on Python there stops by name).
 The runner is injected (`run`, `which`) so the steps are tested without a network or a Python download."""
 from __future__ import annotations
@@ -26,6 +28,10 @@ from typing import Callable, List, Optional, Sequence
 
 #: set (to the target version) in the provisioned environment's own setup: that setup never provisions again
 PROVISIONED_ENV = "NEUROBRIX_PROVISIONED_PYTHON"
+
+#: the environment is built on the CPython uv just installed, never on another interpreter of the same minor found on
+#: the machine (a distribution's pre-release build of it, for one)
+MANAGED = ("--python-preference", "only-managed")
 
 
 class ProvisionFailed(RuntimeError):
@@ -58,11 +64,18 @@ def _in_env(env_dir: Path, program: str) -> Path:
     return scripts / (program + (".exe" if sys.platform == "win32" else ""))
 
 
+#: what an environment's Python answers: its "major.minor", with the pre-release tag appended ("3.11rc1") for a
+#: pre-release build, so that such an environment is never reused as the released target
+PYTHON_OF = ("import sys; v = sys.version_info; "
+             "print('%d.%d' % v[:2] + ('' if v.releaselevel == 'final' else v.releaselevel[0].replace('c', 'rc') + str(v.serial)))")
+
+
 def _python_of(python: Path, run: Callable) -> Optional[str]:
-    """The "major.minor" of an environment's Python, or None when there is none (or it does not start)."""
+    """The "major.minor" of an environment's Python ("3.11rc1" for a pre-release build), or None when there is none
+    (or it does not start)."""
     if not python.exists():
         return None
-    res = run([str(python), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], capture_output=True, text=True)
+    res = run([str(python), "-c", PYTHON_OF], capture_output=True, text=True)
     return (res.stdout or "").strip() if res.returncode == 0 else None
 
 
@@ -71,10 +84,11 @@ def _engine_version() -> str:
     return importlib.metadata.version("neurobrix")
 
 
-def provision(target: str, *, env_dir: Optional[Path] = None, engine_version: Optional[str] = None,
+def provision(target: str, *, branch: str = "auto", env_dir: Optional[Path] = None, engine_version: Optional[str] = None,
               run: Callable = subprocess.run, which: Optional[Callable[[str], Optional[str]]] = None,
               say: Callable[[str], None] = print) -> Provisioned:
-    """Steps 1-5 above for CPython `target`; returns where the engine now lives, or raises ProvisionFailed."""
+    """Steps 1-5 above for CPython `target`; returns where the engine now lives, or raises ProvisionFailed. `branch` is
+    the engine branch the setup that provisions was resolving: the provisioned environment's setup is asked for it."""
     import shutil
     which = which or shutil.which
     env_dir = env_dir or env_dir_for(target)
@@ -97,12 +111,12 @@ def provision(target: str, *, env_dir: Optional[Path] = None, engine_version: Op
     if _python_of(python, run) == target:
         say(f"[setup] reuse the engine environment on CPython {target}: {env_dir}")
     elif env_dir.exists():
-        step("recreate the engine environment", uv + ["venv", "--seed", "--python", target, str(env_dir)],
+        step("recreate the engine environment", uv + ["venv", "--seed", *MANAGED, "--python", target, str(env_dir)],
              UV_VENV_CLEAR="1")
     else:
-        step("create the engine environment", uv + ["venv", "--seed", "--python", target, str(env_dir)])
+        step("create the engine environment", uv + ["venv", "--seed", *MANAGED, "--python", target, str(env_dir)])
     step(f"install neurobrix {engine_version}", [str(python), "-m", "pip", "install", "--disable-pip-version-check",
                                                  f"neurobrix=={engine_version}"])
     engine = _in_env(env_dir, "neurobrix")
-    step("set up the engine on it", [str(engine), "setup", "-y"], **{PROVISIONED_ENV: target})
+    step("set up the engine on it", [str(engine), "setup", "-y", "--branch", branch], **{PROVISIONED_ENV: target})
     return Provisioned(env_dir=env_dir, python=python, engine=engine)

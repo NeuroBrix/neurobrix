@@ -144,7 +144,7 @@ def _provision_python(plan: SetupPlan, args) -> int:
             print("Cancelled.")
             return 0
     try:
-        done = python_provision.provision(target)
+        done = python_provision.provision(target, branch=plan.target_branch or "auto")
     except python_provision.ProvisionFailed as exc:
         print(f"Setup could not provision CPython {target}: {exc}", file=sys.stderr)
         return 1
