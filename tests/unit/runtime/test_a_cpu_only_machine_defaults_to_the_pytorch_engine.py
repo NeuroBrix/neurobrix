@@ -85,12 +85,17 @@ def test_a_gpu_in_sight_is_setups_probe_as_this_process_sees_it(linux, monkeypat
     assert REAL_HAS_ACCELERATOR() is True
 
 
-def _probed(monkeypatch, tmp_path, cards, mask):
-    """setup's probe on a Linux machine whose NVML lists `cards`, read under CUDA_VISIBLE_DEVICES=`mask` (None: unset)."""
+def _probed(monkeypatch, tmp_path, cards, mask, amd=(), idents=None):
+    """setup's probe on a Linux machine whose NVML lists `cards` (and its AMD sysfs `amd`), read under
+    CUDA_VISIBLE_DEVICES=`mask` (None: unset); `idents` what NVML says of each card's UUIDs, asked only for a UUID."""
     import neurobrix.core.runtime.setup_resolver as sr
     monkeypatch.setattr(sr, "_normalize_os", lambda *a: "linux")
     monkeypatch.setattr(sr.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(sr, "_probe_nvidia_nvml", lambda: list(cards))
+    monkeypatch.setattr(sr, "_probe_amd_kfd_sysfs", lambda: list(amd))
+    monkeypatch.setattr(sr, "nvidia_identifiers",
+                        lambda: dict(idents) if idents is not None else pytest.fail("identifiers read for no UUID"),
+                        raising=False)
     monkeypatch.setattr(sr, "_live_hw_stamp", lambda *a: "stamp")
     if mask is None:
         monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
@@ -122,6 +127,56 @@ def test_the_cache_keeps_the_machine_and_each_read_applies_the_variable(monkeypa
     assert _probed(monkeypatch, tmp_path, [V100], "").devices == (CPU,)
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
     assert sr.detect_hardware_fast(cache_path=tmp_path / "probe.json").devices == (V100,)    # read from the cache
+
+
+A = DetectedDevice(vendor="nvidia", name="A", arch="sm_70", memory_mb=16384)
+B = DetectedDevice(vendor="nvidia", name="B", arch="sm_70", memory_mb=32768)
+IDENTS = {0: ("GPU-aaaa0000-1111-2222-3333-444444444444",),
+          1: ("GPU-bbbb0000-1111-2222-3333-444444444444", "MIG-cccc0000-1111-2222-3333-444444444444")}
+
+
+@pytest.mark.parametrize("mask,seen", [
+    ("GPU-bbbb0000-1111-2222-3333-444444444444", (B,)),
+    ("GPU-bbbb", (B,)),                                   # a unique prefix, as CUDA accepts
+    ("MIG-cccc0000-1111-2222-3333-444444444444", (B,)),   # a MIG instance: the card that holds it
+    ("GPU-bbbb,0", (B, A)),                               # UUIDs and indices mixed, in the mask's order
+])
+def test_a_card_named_by_uuid_is_the_one_setup_sees(monkeypatch, tmp_path, mask, seen):
+    # a UUID mask once read as "no restriction": setup installed for every card while the run saw one
+    assert _probed(monkeypatch, tmp_path, [A, B], mask, idents=IDENTS).devices == seen
+
+
+@pytest.mark.parametrize("mask", ["GPU-ffff0000-0000-0000-0000-000000000000", "GPU-", "MIG-ffff"])
+def test_a_uuid_naming_no_card_leaves_a_cpu_only_probe(monkeypatch, tmp_path, mask):
+    # CUDA resolves nothing for it ("GPU-" alone is a prefix of both: ambiguous), so the PyTorch CPU build, as the run
+    probe = _probed(monkeypatch, tmp_path, [A, B], mask, idents=IDENTS)
+    assert probe.devices == (CPU,)
+    assert resolve_runtime_plan(probe).build_tag == "cpu"
+
+
+MI = DetectedDevice(vendor="amd", name="MI210", arch="gfx90a", memory_mb=65536)
+MJ = DetectedDevice(vendor="amd", name="MI250", arch="gfx90a", memory_mb=65536)
+
+
+@pytest.mark.parametrize("mask,seen", [("", (CPU,)), ("1", (MJ,)), ("1,0", (MJ, MI)), (None, (MI, MJ))])
+def test_the_mask_applies_to_every_vendors_gpus_as_in_the_prism_cascade(monkeypatch, tmp_path, mask, seen):
+    # the Prism cascades return no device for an empty mask before any vendor detector, and re-index the list of
+    # whichever vendor they keep: setup applies the same rule to an AMD machine
+    assert _probed(monkeypatch, tmp_path, [], mask, amd=[MI, MJ]).devices == seen
+
+
+@pytest.mark.parametrize("twin", ["pytorch", "triton"])
+@pytest.mark.parametrize("mask", ["GPU-bbbb", "MIG-cccc", "GPU-ffff", "", "1,0"])
+def test_setup_and_each_prism_twin_see_the_same_cards(monkeypatch, tmp_path, twin, mask):
+    import importlib
+    ad = importlib.import_module(f"neurobrix.{twin}.prism.autodetect")
+    monkeypatch.setattr(ad, "_nvidia_identifiers", lambda: dict(IDENTS))      # the one reader (nvidia_nvml), as setup's
+    monkeypatch.setattr(ad, "_parse_nvidia_smi", lambda: [{"index": 0, "brand": "nvidia", "model": "A"},
+                                                          {"index": 1, "brand": "nvidia", "model": "B"}])
+    monkeypatch.setattr(ad, "_parse_listed", lambda: ([], "none"))
+    probe = _probed(monkeypatch, tmp_path, [A, B], mask, idents=IDENTS)
+    prism = [d["model"] for d in ad._detect_gpus_linux()[0]]
+    assert prism == [d.name for d in probe.devices if d.vendor == "nvidia"]
 
 
 def test_serve_with_an_explicit_triton_mode_stops_with_the_backend_refusal(monkeypatch, capsys):

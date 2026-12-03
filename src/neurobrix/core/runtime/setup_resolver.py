@@ -10,7 +10,6 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
-import os
 import platform
 import re
 import sys
@@ -20,6 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from neurobrix.core.runtime.nvidia_nvml import (  # noqa: F401  (NvidiaProbeFailed, NVML_ERROR_DRIVER_NOT_LOADED: said here)
+    NVML_ERROR_DRIVER_NOT_LOADED, NvidiaProbeFailed, nvidia_identifiers, nvml_handles, with_nvml)
 from neurobrix.pytorch.torch_version import VALIDATED_TORCH
 
 MATRIX_PATH = Path(__file__).resolve().parents[2] / "config" / "runtime_matrix.yml"
@@ -156,46 +157,14 @@ def windows_vcredist_remedy() -> str:
 
 
 #: NVML's documented status when its library is installed but no NVIDIA kernel driver runs: no NVIDIA GPU here
-NVML_ERROR_DRIVER_NOT_LOADED = 9
-
-
-class NvidiaProbeFailed(RuntimeError):
-    """NVML is installed and its driver loaded, but it could not say which GPUs this machine has (a status other than
-    success): a failed probe, never read as "no GPU" (that would choose the CPU path in silence)."""
-
-
 def _probe_nvidia_nvml() -> List[DetectedDevice]:
     """The NVIDIA GPUs NVML lists. No NVML library, or NVML's NVML_ERROR_DRIVER_NOT_LOADED: none (a machine without an
     NVIDIA driver). Any other failure to initialise, count or read a device raises NvidiaProbeFailed by name."""
-    lib_names = ("nvml.dll",) if os.name == "nt" else ("libnvidia-ml.so.1", "libnvidia-ml.so")
-    nvml = None
-    for lib in lib_names:
-        try:
-            nvml = ctypes.CDLL(lib)
-            break
-        except OSError:
-            continue
-    if nvml is None:
-        return []
-    status = nvml.nvmlInit_v2()
-    if status == NVML_ERROR_DRIVER_NOT_LOADED:
-        return []
-    if status != 0:
-        raise NvidiaProbeFailed(f"NVML could not start (nvmlInit_v2 status {status}): which NVIDIA GPUs this machine "
-                                f"has is unknown; check the NVIDIA driver (nvidia-smi)")
-    devices: List[DetectedDevice] = []
-    try:
+    def read(nvml: Any) -> List[DetectedDevice]:
         drv_buf = (ctypes.c_ubyte * 80)()
         drv = bytes(drv_buf).split(b"\x00", 1)[0].decode("ascii", "ignore") if nvml.nvmlSystemGetDriverVersion(drv_buf, 80) == 0 else None
-        count = ctypes.c_uint(0)
-        status = nvml.nvmlDeviceGetCount_v2(ctypes.byref(count))
-        if status != 0:
-            raise NvidiaProbeFailed(f"NVML could not count the NVIDIA GPUs (nvmlDeviceGetCount_v2 status {status})")
-        for idx in range(count.value):
-            handle = ctypes.c_ssize_t(0)
-            status = nvml.nvmlDeviceGetHandleByIndex_v2(idx, ctypes.byref(handle))
-            if status != 0:
-                raise NvidiaProbeFailed(f"NVML could not open NVIDIA GPU {idx} (nvmlDeviceGetHandleByIndex_v2 status {status})")
+        devices: List[DetectedDevice] = []
+        for idx, handle in enumerate(nvml_handles(nvml)):
             name_buf = (ctypes.c_ubyte * 96)()
             name = bytes(name_buf).split(b"\x00", 1)[0].decode("utf-8", "ignore") if nvml.nvmlDeviceGetName(handle, name_buf, 96) == 0 else f"NVIDIA GPU {idx}"
             maj, mn = ctypes.c_int(0), ctypes.c_int(0)
@@ -203,9 +172,8 @@ def _probe_nvidia_nvml() -> List[DetectedDevice]:
             if status != 0:
                 raise NvidiaProbeFailed(f"NVML could not read NVIDIA GPU {idx}'s compute capability (status {status})")
             devices.append(DetectedDevice(vendor="nvidia", name=name, arch=f"sm_{maj.value}{mn.value}", driver_version=drv))
-    finally:
-        nvml.nvmlShutdown()
-    return devices
+        return devices
+    return with_nvml(read, [])
 
 
 def _numeric_node_key(p: Path) -> Tuple[int, str]:
@@ -334,24 +302,20 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
 
 
 def visible_probe(probe: HardwareProbe) -> HardwareProbe:
-    """`probe` as this process sees it: its NVIDIA cards restricted to `CUDA_VISIBLE_DEVICES` by the engine's one rule
-    (core/runtime/device_visibility.py, the rule both Prism twins apply), in the order the variable lists them; empty
-    (or no index the machine has) leaves none, and a machine whose cards are all hidden reads as CPU only. NVML, which
-    the probe asks, ignores the variable; the cache keeps the machine's raw probe and this is applied at each read."""
-    from neurobrix.core.runtime.device_visibility import cuda_visible_indices
-    visible = cuda_visible_indices()
-    if visible is None:
+    """`probe` as this process sees it: its GPUs restricted by the device mask (`CUDA_VISIBLE_DEVICES`) by the engine's
+    one rule (core/runtime/device_visibility.py), the rule both Prism twins apply to the list their cascade keeps, of
+    whichever vendor: in the order the mask lists them, an entry being an index or a GPU-/MIG- UUID (or a unique
+    prefix); an empty mask, or one whose first entry names no device, leaves none, and a machine whose GPUs are all
+    hidden reads as CPU only. NVML and sysfs, which the probe asks, ignore the variable; the cache keeps the machine's
+    raw probe and this is applied at each read. macOS (the Apple GPU, no such mask) is the probe as it stands."""
+    from neurobrix.core.runtime.device_visibility import mask_entries, names_a_uuid, visible_devices
+    entries = mask_entries()
+    gpus = accelerators(probe)
+    if entries is None or not gpus or probe.os_name not in ("linux", "windows"):
         return probe
-    nvidia = [d for d in probe.devices if d.vendor == "nvidia"]
-    if not nvidia:
-        return probe
-    kept: List[DetectedDevice] = []
-    for index in visible:
-        if not 0 <= index < len(nvidia):
-            break                                   # CUDA stops at the first index it cannot address, and so do we
-        kept.append(nvidia[index])
-    others = [d for d in probe.devices if d.vendor not in ("nvidia", "cpu")]
-    devices = kept + others or [DetectedDevice(vendor="cpu", name="CPU", arch="cpu")]
+    idents = nvidia_identifiers() if gpus[0].vendor == "nvidia" and names_a_uuid(entries) else {}
+    picked = visible_devices(entries, {i: idents.get(i, ()) for i in range(len(gpus))})
+    devices = [gpus[i] for i in picked] or [DetectedDevice(vendor="cpu", name="CPU", arch="cpu")]
     return replace(probe, devices=tuple(devices))
 
 

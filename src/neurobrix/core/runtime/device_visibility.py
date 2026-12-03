@@ -1,35 +1,62 @@
-"""Which CUDA devices this process may address: the one reading of `CUDA_VISIBLE_DEVICES`, shared by both Prism
-twins' hardware detection and by setup's probe (setup_resolver.detect_hardware_fast), so the devices `neurobrix setup`
-installs for, the devices the default engine is chosen for and the devices a plan counts are the same."""
+"""Which accelerators this process may address: the one reading of the device mask (`CUDA_VISIBLE_DEVICES`), shared by
+both Prism twins' hardware detection and by setup's probe (setup_resolver.visible_probe), so the devices `neurobrix
+setup` installs for, the devices the default engine is chosen for and the devices a plan counts are the same.
+
+The rule is the CUDA runtime's own, applied to whichever vendor's list the detection cascade kept (HIP reads the same
+variable). It holds no vendor knowledge: a device's identifiers (an NVIDIA card's `GPU-` UUID and the `MIG-` UUIDs of
+its instances) are read by the vendor seam that lists the devices and handed in, and only when the mask names one.
+
+  * unset: no restriction (None);
+  * set and empty: no device visible;
+  * otherwise its entries, in order: a device index, or a `GPU-`/`MIG-` UUID or a unique prefix of one. CUDA stops at
+    the first entry it cannot resolve (not an index the machine has, a UUID naming no device, an ambiguous prefix, a
+    repeated device, anything else), and so does this: a mask whose first entry names no device leaves none visible.
+"""
 from __future__ import annotations
 
 import os
-from typing import List, Optional
+import re
+from typing import List, Mapping, Optional, Sequence
+
+_INDEX = re.compile(r"\d+")
+_UUID_FORMS = ("GPU-", "MIG-")
 
 
-def cuda_visible_indices() -> Optional[List[int]]:
-    """Physical indices the process may actually use, per CUDA_VISIBLE_DEVICES.
-
-    `nvidia-smi` reports every card in the machine and ignores the variable
-    entirely. Prism planning on that raw list places components on devices
-    the process cannot address — the CUDA runtime then refuses with
-    "invalid device ordinal", or, worse, the user who deliberately pinned a
-    card watches work land on one they excluded.
-
-    Returns None when there is nothing to filter (variable unset, or set to
-    a form we will not guess at, such as GPU-UUID entries). CUDA itself
-    stops at the first entry it cannot parse, and so do we.
-    """
+def mask_entries() -> Optional[List[str]]:
+    """The mask's entries as set (None: the variable is unset; []: set and empty, no device visible)."""
     raw = os.environ.get("CUDA_VISIBLE_DEVICES")
     if raw is None:
         return None
-    entries = [e.strip() for e in raw.split(",") if e.strip()]
-    if not entries:
-        return []                      # explicitly set to empty: no GPU visible
-    visible: List[int] = []
+    return [e.strip() for e in raw.split(",") if e.strip()]
+
+
+def names_a_uuid(entries: Optional[Sequence[str]]) -> bool:
+    """Whether the mask selects a device by UUID: the vendor seam then reads the devices' identifiers."""
+    return any(e.startswith(_UUID_FORMS) for e in entries or ())
+
+
+def visible_devices(entries: Sequence[str], devices: Mapping[int, Sequence[str]]) -> List[int]:
+    """The devices `entries` makes visible, in the order the mask lists them, as keys of `devices` (each device's
+    index mapped to its identifiers: its UUID and its instances' UUIDs; none for a vendor that has none)."""
+    picked: List[int] = []
+    seen: set = set()
     for entry in entries:
-        try:
-            visible.append(int(entry))
-        except ValueError:
-            return None                # UUID form — do not guess
-    return visible
+        if _INDEX.fullmatch(entry):
+            index = int(entry)
+            if index not in devices or ("index", index) in seen:
+                break
+            key = ("index", index)
+        elif entry.startswith(_UUID_FORMS):
+            hits = {(index, ident) for index, idents in devices.items() for ident in idents
+                    if ident.startswith(entry)}
+            if len(hits) != 1:
+                break                       # names no device, or a prefix of several
+            index, ident = hits.pop()
+            key = ("uuid", ident)
+            if key in seen:
+                break
+        else:
+            break
+        seen.add(key)
+        picked.append(index)
+    return picked

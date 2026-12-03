@@ -27,7 +27,7 @@ _EMPTY_LIST = lambda: []                     # noqa: E731
 _EMPTY_PAIR = lambda: ([], None)             # noqa: E731
 
 _OS_PROBES = {
-    "Linux": {"_visible_device_filter": lambda: None, "_parse_nvidia_smi": _EMPTY_LIST, "_parse_rocm": _EMPTY_LIST,
+    "Linux": {"_device_mask": lambda: None, "_parse_nvidia_smi": _EMPTY_LIST, "_parse_rocm": _EMPTY_LIST,
               "_parse_xpu": _EMPTY_LIST, "_parse_tenstorrent": _EMPTY_LIST, "_parse_moore_threads": _EMPTY_LIST,
               "_parse_biren": _EMPTY_LIST, "_parse_iluvatar": _EMPTY_LIST, "_parse_cambricon": _EMPTY_LIST,
               "_parse_listed": _EMPTY_PAIR},
