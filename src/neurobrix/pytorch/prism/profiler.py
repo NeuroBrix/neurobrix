@@ -896,8 +896,15 @@ class ActivationProfiler:
         return out
 
 
-    def _attention_scratch_of(self, op, symbol_map, attention_scratch) -> int:
-        """The scores an attention op writes, from its query [B, H, Tq, D] (or [B, Tq, D]) and value at the request."""
+    def _attention_scratch_of(self, op, symbol_map, attention_scratch, cached_keys: Optional[int] = None) -> int:
+        """The scores an attention op writes, from its query [B, H, Tq, D] (or [B, Tq, D]) and value at the request.
+
+        `cached_keys`: the keys a serving session's prefill chunk attends beside its own rows (`InputConfig.
+        prefill_keys`, the cache's reach; the flow's decoder only). Such a chunk reads the cache's keys gathered as whole
+        pages under the chunk's explicit mask, at every key length from its own rows up to that reach as the session
+        grows, and the attention is priced at the dearest of them (`attention_scratch(..., keys_upto=)`), never at its
+        own rows: priced so, Qwen3-Coder-30B-A3B's 1 024-row chunk on a V100-32GB wrote 256 MB scores at 2 048 cached
+        keys where the plan held room for those of 1 024."""
         ins = op.get("input_tensor_ids") or []
         q = self._resolve_shape(self.tensors.get(ins[0], {}), symbol_map) if len(ins) >= 3 else []
         v = self._resolve_shape(self.tensors.get(ins[2], {}), symbol_map) if len(ins) >= 3 else []
@@ -911,6 +918,9 @@ class ActivationProfiler:
             batch *= int(d)
         kv_heads = int(v[-3]) if len(v) >= 4 else heads   # the key/value heads (fewer under grouped-query attention)
         has_mask = len(ins) >= 4 and bool(ins[3])          # an explicit additive mask, made dense beside the scores
+        if cached_keys:
+            return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]),
+                                         Hk=kv_heads, mask=True, keys_upto=int(cached_keys)))
         return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]), Hk=kv_heads,
                                      mask=has_mask))
 
@@ -955,7 +965,7 @@ class ActivationProfiler:
         source_holding_uids: Optional[set] = None,
         placement_floor: bool = False,
         in_place_weight_reads: bool = False,
-        attention_scratch=None,
+        attention_scratch=None, cached_keys: Optional[int] = None,
         handed_inputs: bool = False,
         deferred_inputs: Optional[frozenset] = None,
         parked_outputs: Optional[frozenset] = None,
@@ -993,7 +1003,9 @@ class ActivationProfiler:
 
         `attention_scratch(batch, heads, Tq, Tk) -> bytes`: the scores an attention op writes WHILE it runs on a device
         whose compiled attention writes them (pytorch/prism/attention_scratch.py; None elsewhere — the memory-efficient
-        kernels write none), added to that op's in-op figure.
+        kernels write none), added to that op's in-op figure. `cached_keys`: the keys this graph's attention reads beside
+        its own rows — a serving session's prefill chunk over the cache's reach, on the flow's decoder only
+        (`_attention_scratch_of`); None: a pass attends its own rows.
 
         Args:
             input_config: Runtime input configuration (batch, height, width)
@@ -1377,7 +1389,7 @@ class ActivationProfiler:
                     n_cast *= dim
                 in_op += n_cast * cast_width
             if attention_scratch is not None and _is_attention(op.get("op_type")):
-                in_op += self._attention_scratch_of(op, symbol_map, attention_scratch)
+                in_op += self._attention_scratch_of(op, symbol_map, attention_scratch, cached_keys)
             if events is not None and in_op > current_bytes:
                 events.insert(events_at, ("alloc", ("in_op", op_uid), in_op - current_bytes))
                 events.append(("free", ("in_op", op_uid), 0))
