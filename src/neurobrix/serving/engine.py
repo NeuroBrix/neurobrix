@@ -20,7 +20,7 @@ from neurobrix.core.device_utils import device_empty_cache, device_sync, device_
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from neurobrix.serving.session import ConversationSession, play_turn
+from neurobrix.serving.session import ConversationSession, compaction_policy, fit_conversation, play_turn
 import logging
 from neurobrix import branch_door as _branch_door
 _log = logging.getLogger(__name__)
@@ -495,14 +495,23 @@ class InferenceEngine:
         return served_reach(getattr(self._plan, "kv_cache_plan", None), self._executor.kv_tier, self._window())
 
     def check_context(self, messages: list, tools: Optional[list] = None, chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs) -> Optional[str]:
-        """Before a completion over `messages` runs: the note of a decode bound trimmed to the context end (the real
-        rendered prompt against the session's reach; None when it fits). A prompt that alone fills the reach is refused
-        (ContextLengthExceeded: the OpenAI door's 400 context_length_exceeded); a max_tokens past it never is."""
+        """Before a completion over `messages` runs. A history past the session's reach is compacted by the turn itself
+        (`complete_turn`, serving/session.fit_conversation): its note, if any, comes with the turn's result, and only
+        what no compaction makes room for is refused here (the system messages and the last message alone). Otherwise
+        the note of a decode bound trimmed to the context end (the real rendered prompt against the session's reach;
+        None when it fits). A prompt that alone fills the reach is refused (ContextLengthExceeded: the OpenAI door's 400
+        context_length_exceeded); a max_tokens past it never is."""
         decode = self._decode_inputs(kwargs)
         from neurobrix.core.runtime.prompt_length import bound_note, declared_context_keeps
         if sum(m.get("role") != "system" for m in messages) > 1:     # the request carries its history: before it runs
             declared_context_keeps(self._pkg.defaults, "a request with its history")
-        rendered, (reach, source) = len(self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs)), self.session_reach()
+        reach, source = self.session_reach()
+        render = lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs)   # noqa: E731
+        _, pending = fit_conversation(list(messages), render, reach, source, self._max_tokens(decode), None,
+                                      compaction_policy(self._pkg.defaults, self._family))
+        if pending is not None:                   # the turn compacts first: its note comes with its result
+            return None
+        rendered = len(render(messages))
         return bound_note(rendered, reach, source, self._max_tokens(decode), self._decode_bound(decode, rendered, reach, source))
 
     def _rendered(self, messages: list, tools: Optional[list], chat_template_kwargs: Optional[Dict[str, Any]] = None) -> list:
@@ -595,8 +604,8 @@ class InferenceEngine:
     def chat(self, message: str, **kwargs) -> str:
         """
         Multi-turn chat for LLM models. The session owns the KV cache: turn n prefills only
-        the tokens its cache does not already hold (serving/session.play_turn). Past the
-        plan's ceiling the turn is refused by name.
+        the tokens its cache does not already hold (serving/session.play_turn). Before the
+        plan's ceiling the conversation is compacted, announced (`self._session.last_compaction`).
         """
         if self._family != "llm":
             raise RuntimeError(
@@ -611,7 +620,8 @@ class InferenceEngine:
             if tokenizer is None:
                 raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
             ceiling, source = self.session_reach()
-            self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source)
+            self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
+                                                policy=compaction_policy(self._pkg.defaults, self._family))
 
         result = play_turn(self._session, message, self._max_tokens(decode),
                            lambda ids, kv, bound: self._generate_from_token_ids(ids, {**decode, "global.max_tokens": bound},
@@ -654,12 +664,22 @@ class InferenceEngine:
             from neurobrix.core.runtime.prompt_length import declared_context_keeps
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         decode = self._decode_inputs(kwargs)
-        token_ids, tokenizer = self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs), self._executor.modules["tokenizer"]
+        tokenizer = self._executor.modules["tokenizer"]
         from neurobrix.core.runtime.prompt_length import bound_note
         if self._agent_kv is None:
             from nbxtensor.memory.kv_session import KVSession
             ceiling, source = self.session_reach()
             self._agent_kv = KVSession(ceiling, source)
+        # a history past the session's reach is compacted first (serving/session.fit_conversation), announced in the
+        # result; the summary is written on the agent path's own cache, without the tools contract (plain text)
+        messages, compaction = fit_conversation(
+            list(messages), lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
+            self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode),
+            lambda request, bound: self._generate_from_token_ids(
+                self._rendered(request, None, chat_template_kwargs=chat_template_kwargs),
+                {**decode, "global.max_tokens": bound}, kv_session=self._agent_kv).get("text", ""),
+            compaction_policy(self._pkg.defaults, self._family))
+        token_ids = self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs)
         max_tokens = self._decode_bound(decode, len(token_ids), self._agent_kv.ceiling, self._agent_kv.source)
         note = bound_note(len(token_ids), self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode), max_tokens)
         from neurobrix.core.state.constraint import constraint_for      # the request's grammar, its vocabulary kept
@@ -675,7 +695,8 @@ class InferenceEngine:
                 else result.get("text", ""))
         turn = self._agent_kv.last_turn or {}
         return {"text": text, "token_ids": list(generated), "prompt_tokens": len(token_ids),
-                "cached_tokens": int(turn.get("matched", 0)), "max_tokens": max_tokens, **({"note": note} if note else {})}
+                "cached_tokens": int(turn.get("matched", 0)), "max_tokens": max_tokens, **({"note": note} if note else {}),
+                "compaction": compaction.as_reply() if compaction else None}
 
     def reply_gap(self, chat_mode=None) -> str:
         """The template's gap before a reply (core/runtime/reply_boundary) for a request that runs in chat mode: the

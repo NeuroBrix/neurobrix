@@ -1,5 +1,6 @@
-"""The chat session's ceiling is the plan's, and past it the turn is refused by name (docs/design/prism_kv.md §5bis,
-§7; the owner's option C, 2026-11-08).
+"""The chat session's ceiling is the plan's (docs/design/prism_kv.md §5bis, §7; the owner's option C, 2026-11-08); what a
+turn does before it is in test_a_conversation_past_its_ceiling_is_compacted_and_said.py (owner 03/12/2026: compacted,
+announced, never refused).
 
 Before: `ConversationSession` reported a context of `defaults.get("max_length", 4096)` that nothing in the plan
 supported; it summarised old turns with the loaded model behind an `except Exception: pass`, truncated the history
@@ -7,8 +8,7 @@ when the summary came back empty, and counted tokens as characters / 4 when the 
 changed the conversation, or its reported size, without saying so.
 
 What is read here is the module's behaviour, not its text: the ceiling reported against a container that declares
-no `max_length`, the refusal naming the ceiling and its plan fact, the conversation left as it was, no generation
-asked for a summary, and a template that cannot render surfacing as the error it is.
+no `max_length`, and a template that cannot render surfacing as the error it is.
 """
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ from types import SimpleNamespace
 import pytest
 
 from nbxtensor.memory.kv_session import KVSession, held_ids
-from neurobrix.core.runtime.prompt_length import ContextLengthExceeded
-from neurobrix.serving.session import ConversationSession, play_turn, session_ceiling
+from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
+
+POLICY = compaction_policy({}, "llm")
 
 
 class _Tokenizer:
@@ -40,29 +41,11 @@ def test_the_ceiling_is_the_plans_session_reach_and_never_a_default():
     assert n == 640 and "max_cache_len" in source
     with pytest.raises(RuntimeError, match="no KV cache"):
         session_ceiling(None)
-    s = ConversationSession(_Tokenizer(), *session_ceiling(_plan(reach=777)))
+    s = ConversationSession(_Tokenizer(), *session_ceiling(_plan(reach=777)), POLICY)
     s.add_user_message("hello")
     info = s.get_context_info()
     assert info["max_context"] == 777, "the context reported is the plan's ceiling"
     assert info["tokens"] == len("hello") + 1, "the count is the template's, exactly"
-
-
-def test_past_the_ceiling_the_turn_is_refused_by_name_and_nothing_is_summarised():
-    s = ConversationSession(_Tokenizer(), 40, "the plan's session reach (KVCachePlan.session_reach)")
-    asked = []
-
-    def generate(ids, kv, bound):
-        asked.append(list(ids))
-        return {"text": "ok"}
-
-    play_turn(s, "x" * 10, 8, generate)
-    before = [dict(m) for m in s.messages]
-    with pytest.raises(ContextLengthExceeded) as refused:
-        play_turn(s, "y" * 30, 8, generate)
-    msg = str(refused.value)
-    assert "of the 40 positions" in msg and "session_reach" in msg and "/new" in msg, msg
-    assert s.messages == before, "a refused turn left the conversation changed"
-    assert len(asked) == 1, "a generation ran for the refused turn (a summary, a truncated retry)"
 
 
 def test_a_template_that_cannot_render_is_the_error_never_an_estimate():
@@ -70,12 +53,12 @@ def test_a_template_that_cannot_render_is_the_error_never_an_estimate():
         def apply_chat_template(self, *a, **k):
             raise ValueError("template error")
 
-    s = ConversationSession(_Broken(), 100, "src")
+    s = ConversationSession(_Broken(), 100, "src", POLICY)
     s.add_user_message("hello")
     with pytest.raises(ValueError, match="template error"):
         s.get_context_info()
     with pytest.raises(RuntimeError, match="apply_chat_template"):
-        ConversationSession(object(), 100, "src")
+        ConversationSession(object(), 100, "src", POLICY)
 
 
 def test_the_session_matches_held_ids_and_always_prefills_the_last_position():
@@ -107,7 +90,7 @@ def test_a_cache_another_request_cleared_holds_nothing_for_the_session():
 def test_a_turn_asking_past_the_ceiling_runs_to_the_context_end_with_a_note():
     """The served chat session: a max_tokens past what the conversation leaves is trimmed to the context end (the
     turn runs, its result says so), never refused; only a conversation that alone fills the ceiling is."""
-    s = ConversationSession(_Tokenizer(), 40, "the plan's session reach (KVCachePlan.session_reach)")
+    s = ConversationSession(_Tokenizer(), 40, "the plan's session reach (KVCachePlan.session_reach)", POLICY)
     ran = []
 
     def generate(ids, kv, bound):

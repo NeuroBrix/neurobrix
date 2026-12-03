@@ -580,6 +580,8 @@ def _finalize_nonstream_chat(op, result, reader, stop_deliver, stopper, tools, c
     usage = _usage(result, ids)
     if usage is not None:
         out["usage"] = usage
+    if result.get("compaction"):            # the history was compacted before the ceiling (serving/session.py): said
+        out["compaction"] = result["compaction"]
     return out
 
 
@@ -664,7 +666,10 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         if text:
             sse.send(chunk({"content": text}))
         calls = []
-    sse.send(chunk({}, "stop" if stopper.stopped else _finish(result, calls, ids)))
+    final = chunk({}, "stop" if stopper.stopped else _finish(result, calls, ids))
+    if result.get("compaction"):            # the history was compacted before the ceiling: announced on the last chunk
+        final["compaction"] = result["compaction"]
+    sse.send(final)
     if include_usage:
         sse.send({"id": state["id"], "object": "chat.completion.chunk", "created": created, "model": model, "choices": [], "usage": _usage(result, ids)})
     sse.done()

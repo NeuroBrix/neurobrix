@@ -56,6 +56,17 @@ def _ensure_chat_daemon(args) -> None:
         sys.exit(1)
 
 
+def _say_reply(result) -> None:
+    """A chat reply as the terminal shows it: the compaction this turn made first (announced, never silent:
+    serving/session.py), then the answer."""
+    compaction = result.get("compaction")
+    if result.get("summarized") and compaction:
+        print(f"[Context] {compaction['compacted_messages']} earlier messages compacted into the model's own summary "
+              f"to stay within the context")
+    text = result.get("text", "")
+    print(f"Assistant: {text}" if text else "[No response generated]")
+
+
 def cmd_chat(args):
     """Interactive chat REPL connected to serving daemon."""
     from neurobrix.serving.client import DaemonClient
@@ -156,12 +167,7 @@ def cmd_chat(args):
 
             # Send chat message
             try:
-                result = client.chat(user_input, **gen_kwargs)
-                text = result.get("text", "")
-                if text:
-                    print(f"Assistant: {text}")
-                else:
-                    print("[No response generated]")
+                _say_reply(client.chat(user_input, **gen_kwargs))
             except RuntimeError as e:
                 log.error(f"Error: {(str(e).strip().splitlines() or [''])[0]}")
 

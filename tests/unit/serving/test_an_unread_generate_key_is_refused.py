@@ -68,9 +68,14 @@ def test_every_key_the_engine_reads_is_served():
 class _Session:
     def __init__(self):
         from nbxtensor.memory.kv_session import KVSession
+        from neurobrix.serving.session import compaction_policy
         self.user_messages = []
         self.messages = self.user_messages
         self.kv = KVSession(4096, "the stand-in plan")
+        self.policy, self.last_compaction = compaction_policy({}, "llm"), None   # ConversationSession's own fields
+
+    def render(self, messages):
+        return [1, 2, 3]
 
     def add_user_message(self, message):
         self.user_messages.append(message)

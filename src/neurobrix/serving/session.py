@@ -7,15 +7,146 @@ model's own chat template at every turn and matched against the held ids by the 
 nothing assumes the rendering of earlier turns is stable.
 
 The ceiling is the plan's: the positions a session may hold on this device (`session_ceiling`). A turn whose rendered
-conversation and generation budget pass it is refused by name — the conversation is never summarised or truncated
-behind the user's back (project decision, 2026-11-08).
+conversation and reply room pass it is COMPACTED first (owner 03/12/2026): its oldest turns are replaced by the model's
+own summary, the system messages and the latest turns kept verbatim, and the reply announces it (`Compaction`) — never
+cut in silence. `fit_conversation` is that one brick: the served chat and `neurobrix run --turns` reach it through
+`play_turn`, the OpenAI door (a request carrying its history: NeuroBrix Studio) through `InferenceEngine.complete_turn`.
+A turn is refused by name only where nothing can be done: the system messages and the current message alone do not fit.
+Its policy (how many recent turns are kept, the reply's room, the summary's bound and wording) is data: the family's
+`context.compaction` (config/families/llm.yml), any key overridden by the container's runtime/defaults.json.
 
 `play_turn` is the one turn both the daemon (`InferenceEngine.chat`) and `neurobrix run --turns` play.
 """
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from nbxtensor.memory.kv_session import KVSession
+
+Messages = List[Dict[str, Any]]
+#: the keys of a compaction policy (the family's `context.compaction`, a container's own overriding any of them)
+_POLICY_KEYS = ("keep_recent_turns", "reply_room_tokens", "summary_tokens", "ask", "header")
+
+
+@dataclass(frozen=True)
+class Compaction:
+    """What a compaction did, as the reply announces it (ORCH 03/12 17:33: a client composes nothing): how many
+    earlier messages the model's summary replaced, the summary and its header (to show), and the compacted
+    conversation's head ready to send: `head`, which stands for the first `replaces` non-system messages the request
+    carried (the folded ones, and the first kept user message when the summary opens it). A client keeping its own
+    history sends its system messages, the head, then what followed those `replaces` messages."""
+    messages: int
+    summary: str
+    header: str = ""
+    replaces: int = 0
+    head: Tuple[Dict[str, Any], ...] = ()
+
+    def as_reply(self) -> Dict[str, Any]:
+        return {"compacted_messages": self.messages, "summary": self.summary, "header": self.header,
+                "replaces": self.replaces, "messages": [dict(m) for m in self.head]}
+
+
+#: what `fit_conversation(..., summarize=None)` answers when the turn will compact (the door's check before the work)
+COMPACTS_PENDING = Compaction(messages=0, summary="")
+
+
+def compaction_policy(defaults: Optional[Dict[str, Any]], family: str) -> Dict[str, Any]:
+    """The compaction policy of a container: its family's `context.compaction`, any key overridden by the container's
+    runtime/defaults.json `context.compaction`. A key neither declares is refused by name (the engine has no number)."""
+    from neurobrix.core.config import get_family_config
+    policy = {**(((get_family_config(family) or {}).get("context") or {}).get("compaction") or {}),
+              **((((defaults or {}).get("context") or {}).get("compaction")) or {})}
+    missing = [k for k in _POLICY_KEYS if k not in policy]
+    if missing:
+        raise RuntimeError(f"ZERO FALLBACK: a kept conversation compacts before its ceiling, and neither the {family} "
+                           f"family (config/families/{family}.yml context.compaction) nor the container declares "
+                           f"{missing}")
+    return policy
+
+
+def _leading_system(messages: Sequence[Dict[str, Any]]) -> int:
+    n = 0
+    while n < len(messages) and messages[n].get("role") == "system":
+        n += 1
+    return n
+
+
+def _with_summary(kept: Messages, summary: str, policy: Dict[str, Any]) -> Messages:
+    """`kept` after a compaction: the summary opens its first user message (the header, the summary, then that message's
+    own words verbatim), so the roles still alternate as every chat template expects; a user message of its own when
+    nothing is kept."""
+    block = f"{policy['header']}\n{summary.strip()}"
+    if kept and kept[0].get("role") == "user":
+        return [dict(kept[0], content=f"{block}\n\n{kept[0].get('content') or ''}")] + list(kept[1:])
+    return [{"role": "user", "content": block}] + list(kept)
+
+
+def _asking(messages: Messages, ask: str) -> Messages:
+    """`messages` followed by the summary request (joined to a last user message, so the roles alternate)."""
+    if messages and messages[-1].get("role") == "user":
+        return list(messages[:-1]) + [dict(messages[-1], content=f"{messages[-1].get('content') or ''}\n\n{ask}")]
+    return list(messages) + [{"role": "user", "content": ask}]
+
+
+def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]], reach: int, source: str,
+                     asked: Optional[int], summarize: Optional[Callable[[Messages, int], str]],
+                     policy: Dict[str, Any]) -> Tuple[Messages, Optional[Compaction]]:
+    """`messages` (its last one the current user message) as the next turn may run them within `reach` positions: as
+    they are when the rendered conversation and the reply's room fit (the room: the policy's `reply_room_tokens`, or
+    `asked`, the request's or the container's decode bound, when it is smaller); else COMPACTED: the oldest messages are folded into
+    the model's own summary (`summarize(request_messages, bound)`, the request ending with the policy's `ask`), the
+    leading system messages and the latest `keep_recent_turns` exchanges kept verbatim (fewer when they alone leave the
+    summary no room), the summary opening the first kept user message. A history too long for one summary request is
+    folded in order, chunk after chunk, each summary carried into the next.
+    With nothing older than the current message there is nothing to compact: the messages come back as they are and
+    the caller's own check refuses them by name. Refused here, by name, only what no compaction makes room for: the
+    system messages and the current message alone. `summarize=None` (the serving door's check before the work) runs
+    nothing: it answers (messages, COMPACTS_PENDING) when the turn will compact."""
+    from neurobrix.core.runtime.prompt_length import refuse_past_reach
+    # the room a turn keeps for its reply: the policy's, or less when the bound asked is smaller; a bound asked past what
+    # the conversation leaves is the trim's (prompt_length.decode_bound, after this), never a reason to compact or refuse
+    room = min(int(asked), int(policy["reply_room_tokens"])) if asked is not None else int(policy["reply_room_tokens"])
+    if len(render(messages)) + room <= reach:
+        return messages, None
+    lead_n = _leading_system(messages)
+    lead, body = list(messages[:lead_n]), list(messages[lead_n:])
+    users = [i for i, m in enumerate(body) if m.get("role") == "user"]
+    if len(users) < 2 and (not users or users[-1] == 0):
+        return messages, None                          # nothing before the current message: the caller refuses it
+    refuse_past_reach("even compacted, the system messages and this message need", len(render(lead + body[users[-1]:])),
+                      room, "the session", reach, source + ". Shorten the message or the system prompt, or ask for "
+                      "fewer tokens")
+    if summarize is None:
+        return messages, COMPACTS_PENDING
+    cut, bound = users[-1], 0
+    for k in range(min(int(policy["keep_recent_turns"]), len(users) - 1), -1, -1):
+        cut = users[-1 - k]
+        bound = min(int(policy["summary_tokens"]), reach - room - len(render(lead + _with_summary(body[cut:], "", policy))))
+        if bound >= 1:
+            break
+    if bound < 1:
+        refuse_past_reach("with the summary's header, the system messages and this message need",
+                          len(render(lead + _with_summary(body[cut:], "", policy))), room + 1, "the session", reach,
+                          source + ". Shorten the message or the system prompt, or ask for fewer tokens")
+    old, kept = body[:cut], body[cut:]
+    summary, folded = "", 0
+    while folded < len(old):                   # the oldest messages first, as many per request as the session holds
+        def request(end: int) -> Messages:
+            chunk = old[folded:end]
+            return lead + _asking(_with_summary(chunk, summary, policy) if summary else chunk, policy["ask"])
+        end = len(old)
+        while end > folded + 1 and len(render(request(end))) + bound > reach:
+            end -= 1
+        refuse_past_reach("the summary request needs", len(render(request(end))), bound, "the session", reach, source)
+        summary = summarize(request(end), bound).strip()
+        if not summary:
+            raise RuntimeError("ZERO FALLBACK: asked to summarise the conversation before its ceiling, the model wrote "
+                               "nothing: the conversation is not compacted into an empty summary")
+        folded = end
+    head = _with_summary(kept, summary, policy)[:1]          # the summary, opening the first kept user message
+    merged = bool(kept) and kept[0].get("role") == "user"
+    return lead + head + kept[1 if merged else 0:], Compaction(
+        messages=len(old), summary=summary, header=policy["header"], replaces=len(old) + int(merged), head=tuple(head))
 
 
 def session_ceiling(kv_plan) -> Tuple[int, str]:
@@ -41,13 +172,15 @@ class ConversationSession:
     ZERO HARDCODE: the ceiling is the plan's (`session_ceiling`), passed in; nothing here knows a model.
     """
 
-    def __init__(self, tokenizer: Any, ceiling: int, ceiling_source: str):
+    def __init__(self, tokenizer: Any, ceiling: int, ceiling_source: str, policy: Dict[str, Any]):
         if not callable(getattr(tokenizer, "apply_chat_template", None)):
             raise RuntimeError("ZERO FALLBACK: a chat session renders the conversation with the model's chat "
                                "template, and this tokenizer has no apply_chat_template()")
         self.messages: List[Dict[str, str]] = []
         self._tokenizer = tokenizer
         self.kv = KVSession(ceiling, ceiling_source)
+        self.policy = policy                          # compaction_policy(...): the container's, read by its owner
+        self.last_compaction: Optional[Dict[str, Any]] = None
 
     @property
     def ceiling(self) -> int:
@@ -61,18 +194,23 @@ class ConversationSession:
         """Add an assistant response to the conversation."""
         self.messages.append({"role": "assistant", "content": content})
 
-    def build_token_ids(self) -> List[int]:
-        """The conversation rendered by the model's chat template, with the generation prompt: the ids of the turn."""
+    def render(self, messages: Messages) -> List[int]:
+        """`messages` rendered by the model's chat template, with the generation prompt."""
         from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output   # the flows' one rule
         ids = _flatten_tokenizer_output(
-            self._tokenizer.apply_chat_template(self.messages, tokenize=True, add_generation_prompt=True))
+            self._tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True))
         if not ids:
             raise RuntimeError("ZERO FALLBACK: the chat template rendered the conversation as no token at all")
         return [int(t) for t in ids]
 
+    def build_token_ids(self) -> List[int]:
+        """The conversation rendered by the model's chat template, with the generation prompt: the ids of the turn."""
+        return self.render(self.messages)
+
     def clear(self) -> None:
         """Reset the conversation; the cache's positions are no longer the session's."""
         self.messages.clear()
+        self.last_compaction = None
         self.kv.forget()
 
     def get_context_info(self) -> Dict[str, Any]:
@@ -93,13 +231,22 @@ class ConversationSession:
 
 def play_turn(session: ConversationSession, message: str, max_tokens: Optional[int],
               generate: Callable[[List[int], KVSession, int], Dict[str, Any]]) -> Dict[str, Any]:
-    """One chat turn: the user message joins the conversation, the template renders it, its decode bound is held to
-    the session's ceiling, and `generate(token_ids, kv_session, bound)` runs it on the session's cache (it returns the
-    engine's result with its "text"). A `max_tokens` past what the conversation leaves is trimmed to the context end
-    (the result's "note" says so), never refused; a conversation that alone fills the ceiling is refused by name. A
-    refused or failed turn leaves the conversation as it was. Returns the result, with its bound and the turn's ledger."""
+    """One chat turn: the user message joins the conversation, which is compacted first when the turn would pass the
+    session's ceiling (`fit_conversation`: the model writes its summary on the session's own cache, so what the cache
+    holds stays true), the template renders it, its decode bound is held to the session's ceiling, and
+    `generate(token_ids, kv_session, bound)` runs it on the session's cache (it returns the engine's result with its
+    "text"). A `max_tokens` past what the (compacted) conversation leaves is trimmed to the context end (the result's
+    "note" says so), never refused; a conversation that alone fills the ceiling is refused by name. A refused or failed
+    turn leaves the conversation as it was. Returns the result, with its bound, the turn's ledger and its compaction
+    (None when there was none)."""
+    before = list(session.messages)
     session.add_user_message(message)
     try:
+        fitted, compaction = fit_conversation(
+            session.messages, session.render, session.kv.ceiling, session.kv.source, max_tokens,
+            lambda request, bound: generate(session.render(request), session.kv, bound).get("text", ""),
+            session.policy)
+        session.messages[:] = fitted
         token_ids = session.build_token_ids()
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, bound_note, decode_bound
         try:                                                                # None: the reach left after the prompt
@@ -108,7 +255,7 @@ def play_turn(session: ConversationSession, message: str, max_tokens: Optional[i
             raise ContextLengthExceeded(f"{e}. Start a new conversation (/new)") from e
         result = generate(token_ids, session.kv, bound)
     except BaseException:
-        session.messages.pop()
+        session.messages[:] = before
         raise
     session.add_assistant_message(result.get("text", ""))
     result = dict(result)
@@ -117,4 +264,5 @@ def play_turn(session: ConversationSession, message: str, max_tokens: Optional[i
     if note:
         result["note"] = note
     result["kv"] = dict(session.kv.last_turn or {})
+    result["compaction"] = session.last_compaction = compaction.as_reply() if compaction else None
     return result

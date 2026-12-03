@@ -73,14 +73,16 @@ def test_the_run_and_the_serving_door_refuse_by_the_one_check(tmp_path, monkeypa
     engine.max_context = None                                   # no --max-context: the container's window
     engine._executor = SimpleNamespace(modules={"tokenizer": _Tokenizer()}, kv_tier=None)
     engine._pkg = SimpleNamespace(defaults={"max_tokens": ASKED, "lm_config": {"max_position_embeddings": WINDOW}})
+    engine._family = "llm"                            # its compaction policy is the family's (serving/session.py)
     engine._plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(session_reach=WINDOW, max_cache_len=WINDOW))
     # serving (a served request, a served chat turn, `run --turns`): a prompt that alone fills the reach is refused by
     # the one bound (prompt_length.decode_bound); a max_tokens past it is trimmed to the context end, never refused
     with pytest.raises(prompt_length.ContextLengthExceeded, match="of the 64 positions"):
         engine.check_context([{"role": "user", "content": "x" * 100}])
-    from neurobrix.serving.session import ConversationSession, play_turn
+    from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn
     with pytest.raises(prompt_length.ContextLengthExceeded, match=r"/new"):
-        play_turn(ConversationSession(_Tokenizer(), WINDOW, "the plan"), "x" * 100, ASKED, lambda ids, kv, bound: {})
+        play_turn(ConversationSession(_Tokenizer(), WINDOW, "the plan", compaction_policy({}, "llm")), "x" * 100, ASKED,
+                  lambda ids, kv, bound: {})
     assert [(c[1], c[2], c[4]) for c in calls] == [(101, ASKED, WINDOW)], "the run's own check, once"
     note = engine.check_context([{"role": "user", "content": "x" * 50}], max_tokens=1000)
     assert "1000" in note and "13 tokens" in note, note
