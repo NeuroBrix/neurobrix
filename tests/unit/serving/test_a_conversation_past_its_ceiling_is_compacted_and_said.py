@@ -233,3 +233,20 @@ def test_a_summary_request_is_written_within_what_it_leaves_never_refused_while_
 def test_only_an_oldest_message_that_alone_fills_the_session_refuses_its_summary():
     with pytest.raises(ContextLengthExceeded, match="the summary request needs"):
         fit_conversation(_long_oldest(34), _render, 44, "src", 4, lambda req, bound: "S", POLICY)
+
+
+def test_a_request_resent_as_it_was_is_folded_with_the_same_summary_when_only_its_own_message_was_kept():
+    # the fold kept nothing older than the current message, so its originals END with that message: the same request
+    # re-sent holds exactly the originals and nothing after them; it must get the same head, never a new summary
+    from neurobrix.serving.session import reuse_folds
+    policy = dict(POLICY, keep_recent_turns=0)
+    sent = [{"role": "user", "content": "a" * 10}, {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": "b" * 10}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "c" * 10}]
+    asked = []
+    ran, fold = fit_conversation(sent, _render, 36, "src", 4, lambda req, bound: asked.append(1) or "S" * 4, policy)
+    assert fold is not None and len(fold.originals) == len(sent), "the fold replaced the whole request, its own message merged"
+    again, applied = reuse_folds(list(sent), [fold])
+    assert applied is fold and again == ran, "the identical request gets the same head"
+    written = len(asked)                                    # the first fold may take several summary requests
+    assert fit_conversation(again, _render, 36, "src", 4, lambda req, bound: asked.append(1) or "X", policy)[1] is None
+    assert len(asked) == written, "no summary written again for the same request"

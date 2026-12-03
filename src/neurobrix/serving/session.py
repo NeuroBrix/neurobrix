@@ -76,7 +76,9 @@ def reuse_folds(messages: Messages, folds: Sequence[Compaction]) -> Tuple[Messag
     for fold in folds:
         lead_n = _leading_system(messages)
         body, n = messages[lead_n:], len(fold.originals)
-        if n and len(body) > n and [dict(m) for m in body[:n]] == [dict(m) for m in fold.originals]:
+        # `>=`: a fold's originals end with the user message its summary was merged into, the current one when nothing
+        # older is kept, so a request re-sent as it was holds exactly the fold's originals and nothing after them
+        if n and len(body) >= n and [dict(m) for m in body[:n]] == [dict(m) for m in fold.originals]:
             messages, applied = list(messages[:lead_n]) + [dict(m) for m in fold.head] + list(body[n:]), fold
     return messages, applied
 
