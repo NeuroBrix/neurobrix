@@ -1,4 +1,5 @@
-"""neurobrix's triton dependency (pyproject.toml, unpinned) holds on EXACTLY the platforms PyPI publishes a triton
+"""neurobrix's triton dependency (pyproject.toml; its version is the one the validated torch pins, read by
+test_the_engine_asks_for_the_triton_its_validated_torch_pins.py) holds on EXACTLY the platforms PyPI publishes a triton
 wheel for: a platform the marker names without a wheel has no solution, and the whole install of neurobrix fails
 there (native Windows, 0.6.16: GitHub issue 6; triton ships no sdist that builds there); a platform with a wheel the
 marker misses loses the Triton engine for nothing. Darwin has none on PyPI: a Mac's triton is the Metal backend's.

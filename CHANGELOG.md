@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`--triton` no longer crashes on a pre-release Python, and setting up the PyTorch engine no longer changes the Triton engine's triton**: on a pre-release interpreter (for example the `python3.11` that is 3.11.0rc1), `neurobrix setup` now says so by name and installs that minor's latest released Python with uv for the engine, as it does for an unsupported Python, instead of leaving `--triton` to crash at its first kernel compile. `pip install neurobrix` now installs the triton the validated torch requires (`triton~=3.8.0`, Linux x86_64 and aarch64), so `neurobrix setup --branch pytorch` keeps it instead of replacing it, and `--triton` runs with the kernel settings shipped for it instead of tuning every kernel at its first run.
+
 ## [0.7.11] - 2026-12-03
 ### Fixed
 - **A conversation that reaches the end of its context goes on**: a served chat, `neurobrix chat`, `run --turns` and a request that carries its history over HTTP (NeuroBrix Studio) were refused once the conversation passed the session's ceiling. The conversation is now compacted before it: the model's own summary replaces the oldest turns, the system prompt and the latest turns are kept word for word, and the reply says so (`chat` prints one line, the `chat` reply's `summarized` is `true` with its `compaction`, an HTTP reply carries `compaction` with the summary and the compacted conversation's first messages ready to send, so a client keeping its own history adopts it as is; a client that re-sends the full history anyway gets the same summary again, not a new one per request). Only a system prompt and a message that alone do not fit are still refused. How many turns are kept and the summary's size are the model family's settings, which a model may override.

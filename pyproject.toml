@@ -61,7 +61,10 @@ dependencies = [
     # Core compute: triton only where PyPI publishes a triton wheel, manylinux x86_64 and aarch64 (recorded and checked
     # by tests/unit/packaging). Elsewhere pip installs none and --triton is refused by name: Windows runs the PyTorch
     # engine, Apple Metal a triton with its Metal backend (the macOS install), which this line must not try to resolve.
-    "triton>=3.5.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    # The version is the one the PyTorch branch's torch pins (pytorch/torch_version.py, VALIDATED_TORCH_TRITON; a test
+    # reads both): both engines then share one triton, installing torch never replaces it, and it is the version the
+    # certified kernel settings shipped with the engine were measured on (another triton tunes every kernel at runtime).
+    "triton~=3.8.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "numpy>=1.24.0",
     # .nbx container + config + schema
     "safetensors>=0.4.0",
