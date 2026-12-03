@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.7.11] - 2026-12-03
 ### Fixed
 - **A CPU-only machine serves a second conversation**: when a new request took the KV cache, the first conversation was parked in page-locked host memory, which only a GPU runtime provides; on a host with no GPU the request answered HTTP 500 "No GPU runtime found". The host tier's pages are now page-locked only beside a discrete card, and ordinary memory on unified memory or with no card.
 - **Unified `chat_template_kwargs` discovery & validation (`core/module/tokenizer/chat_template.py`, `serving/openai_api/routes.py`)**: removed `"tojson"` from `_BUILTIN_TEMPLATE_VARS` (it is a Jinja filter, not a context global), cached `declared_kwargs()` with `@lru_cache(maxsize=64)`, unified POST `/v1/chat/completions` validation on the same AST-based `declared_kwargs()` + `BUILTIN_TEMPLATE_VARS` source of truth (rejecting words in string literals/comments and built-in globals), and returned `null` for `chat_template_kwargs` in `/v1/models` when the engine/executor is not loaded yet versus `[]` when loaded without a template.

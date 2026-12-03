@@ -143,7 +143,7 @@ neurobrix doctor
 `cu126` build. The PyTorch engine uses `torch==2.14.0` (the release it is validated with) and refuses
 any other version by name before any weight loads.
 
-**macOS (Metal).** The Triton engine runs on the Mac GPU through Metal. PyPI publishes
+**macOS (Metal).** The Triton engine runs on a Mac's GPU through Metal. PyPI publishes
 no Triton for macOS: `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext); upstream:
 [triton-lang/triton-ext#126](https://github.com/triton-lang/triton-ext/pull/126)), each wheel
