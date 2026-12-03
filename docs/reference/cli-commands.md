@@ -26,6 +26,7 @@ Every command the engine offers is named here. The full options of each are in t
 | `stop` | Stop the serving daemon and free VRAM |
 | `doctor` | Diagnose installation problems (PATH, PyTorch/CUDA, |
 | `validate` | Validate NBX file integrity |
+| `setup` | Install the runtime build this machine needs |
 | `upscale` | Upscale an image using a super-resolution model |
 
 ## `coverage` — the command that says whether a test can prove anything

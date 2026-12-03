@@ -82,8 +82,10 @@ def _is_pinned_tensor(tensor: Any) -> bool:
 
 
 def _transfer_sync(tensor: Any, device_str: str, device_idx: int) -> Any:
-    """Transfer a host tensor synchronously onto `device_str`."""
-    if device_str.startswith("cuda") and hasattr(tensor, "to_cuda"):
+    """Transfer a host tensor synchronously onto `device_str`: for any target but the host, the library's host-to-device
+    copy (`to_cuda`, which its DeviceAllocator runs on the active backend: CUDA, HIP or Metal alike), never a branch on
+    one vendor's device name (an NBXTensor's synchronous `.to(device)` moves nothing)."""
+    if device_str.split(":", 1)[0] != "cpu" and hasattr(tensor, "to_cuda"):
         return tensor.to_cuda(device_idx)
     if hasattr(tensor, "to"):
         return tensor.to(device_str)

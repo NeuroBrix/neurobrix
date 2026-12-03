@@ -88,12 +88,20 @@ def _triton_line():
     return found[0]
 
 
+def _asked() -> str:
+    """The install command for the requirement pyproject.toml declares (its name and its version floor): what the
+    refusal names, read from the same line, never a copy of the pin."""
+    from packaging.requirements import Requirement
+    req = Requirement(_triton_line())
+    return f'pip install "{req.name}{req.specifier}"'
+
+
 @pytest.mark.parametrize("platform_, machine, expect", [
     ("win32", "AMD64", "PyPI publishes no triton for win32 AMD64"),
     ("darwin", "x86_64", "PyPI publishes no triton for darwin x86_64"),
     ("linux", "ppc64le", "PyPI publishes no triton for linux ppc64le"),
-    ("linux", "x86_64", 'neurobrix asks for it on linux x86_64: pip install "triton"'),
-    ("linux", "aarch64", 'neurobrix asks for it on linux aarch64: pip install "triton"'),
+    ("linux", "x86_64", "neurobrix asks for it on linux x86_64: {asked}"),
+    ("linux", "aarch64", "neurobrix asks for it on linux aarch64: {asked}"),
 ])
 def test_the_refusal_says_where_a_triton_comes_from_or_that_none_exists(monkeypatch, platform_, machine, expect):
     """The message reads neurobrix's own triton requirement (its marker, pyproject.toml) on the platform simulated."""
@@ -104,7 +112,7 @@ def test_the_refusal_says_where_a_triton_comes_from_or_that_none_exists(monkeypa
     monkeypatch.setattr(sys, "platform", platform_)
     monkeypatch.setattr(platform, "machine", lambda: machine)
     text = engines.triton_missing_message("execution mode 'triton'")
-    assert expect in text, text
+    assert expect.format(asked=_asked()) in text, text
     if "PyPI publishes no triton" in text:
         assert "neurobrix setup --branch pytorch" in text and "--compiled" in text, text
 
@@ -127,7 +135,7 @@ def test_where_neurobrix_asks_for_triton_the_pytorch_engine_is_offered_by_its_fl
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     text = engines.triton_missing_message("execution mode 'triton'")
-    assert 'neurobrix asks for it on linux x86_64: pip install "triton"' in text, text
+    assert f"neurobrix asks for it on linux x86_64: {_asked()}" in text, text
     if torch_installed:
         assert text.endswith("Or run the PyTorch engine, which needs no triton: --compiled (or --sequential)."), text
     else:

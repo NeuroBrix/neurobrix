@@ -23,7 +23,6 @@ Examples:
   neurobrix import TinyLlama/TinyLlama-1.1B-Chat-v1.0  # download one
   neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "What is the capital of France?"
 
--v shows the engine's developer lines, -vv an error's traceback too (NBX_LOG=debug: both).
 Daily update check on stderr (NEUROBRIX_NO_UPDATE_CHECK=1: off). More: https://neurobrix.org"""
 
 
@@ -217,7 +216,7 @@ def _add_setup_subparser(subparsers):
     """Register `neurobrix setup` (hardware-aware PyTorch / Triton Metal runtime installer)."""
     p = subparsers.add_parser(
         'setup',
-        help='Detect hardware and install the exact PyTorch or Triton Metal runtime build',
+        help='Install the runtime build this machine needs',
         description='Resolve the right PyTorch or Triton Metal build from config/runtime_matrix.yml, '
                     'show the one-line plan, ask [y/N], install it, and verify it.'
     )
