@@ -4,14 +4,17 @@ The Triton branch (`triton`, `triton_sequential`) runs on nbxtensor, triton and 
 dependencies (R33). The PyTorch branch (`compiled`, `sequential`) is torch itself, an optional dependency
 (`pip install "neurobrix[pytorch]"`). A PyTorch-branch mode asked for where torch is not installed is refused here,
 by name, before anything is loaded — never a ModuleNotFoundError from deep inside a run, never a silent switch to the
-other branch (ZERO FALLBACK). With no mode asked for, the run takes the Triton engine, whether torch is installed or not
-(the default engine, orders row 251), and says so on its launch line.
+other branch (ZERO FALLBACK). With no mode asked for, the run takes the Triton engine where a GPU is in sight, whether
+torch is installed or not (the default engine, orders row 251), the PyTorch engine on Windows and on a machine with no
+GPU in sight (the Triton branch computes on a device, and its CPU backend is a separate package), and says so on its
+launch line.
 
 Whether torch is installed is read from the import system's finder, which locates a package without importing it:
 the Triton branch asks the question and stays torch-free.
 """
 from __future__ import annotations
 
+import functools
 import importlib.util
 import sys
 
@@ -87,10 +90,24 @@ def triton_missing_message(what: str) -> str:
             f"engine does not run on this platform.\n  The PyTorch engine runs here: {install} (or --sequential).")
 
 
+@functools.lru_cache(maxsize=1)
+def _has_accelerator() -> bool:
+    """Whether this process has a GPU in sight, asked of the library (`nbxtensor.device.count`, as `neurobrix doctor`
+    counts): at least one device counted. No GPU runtime, or one that refuses to count (devices hidden by
+    CUDA_VISIBLE_DEVICES=, none on the bus), raises and is no GPU. Read once per process."""
+    from nbxtensor import device as nbx_device
+    try:
+        return nbx_device.count() > 0
+    except RuntimeError:
+        return False
+
+
 def default_mode() -> tuple:
     """The mode of a run that names none, and the launch line that says it: `compiled` on Windows
-    (matching Windows packaging) and `triton` on Linux/macOS, whether torch is installed or not.
-    A mode asked for by its flag is never changed."""
+    (matching Windows packaging) and on a machine with no GPU in sight (the Triton branch computes on a device only),
+    `triton` on Linux/macOS with a GPU, whether torch is installed or not. A mode asked for by its flag is never changed."""
     if sys.platform == "win32":
         return "compiled", "engine: compiled (the default on Windows; --sequential runs eager PyTorch, --triton runs the Triton branch)"
+    if not _has_accelerator():
+        return "compiled", "engine: compiled (the default on a machine without a GPU: the Triton branch needs one; --sequential runs eager PyTorch)"
     return "triton", "engine: triton (the default; --compiled or --sequential runs the PyTorch branch)"

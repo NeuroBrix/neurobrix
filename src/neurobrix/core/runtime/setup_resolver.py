@@ -318,6 +318,17 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
     return probe
 
 
+#: what an explicit Triton request reads on a machine with no GPU: the Triton branch computes on a device
+TRITON_NEEDS_A_DEVICE = ("The Triton engine runs on a GPU, and this machine has none (CPU only). "
+                         "The PyTorch engine runs on the CPU.")
+TRITON_NEEDS_A_DEVICE_REMEDY = "Run `neurobrix setup --branch pytorch`, then use the PyTorch engine (--compiled)."
+
+
+def accelerators(probe: HardwareProbe) -> List[DetectedDevice]:
+    """The probe's devices that compute (every vendor but the CPU): the machine `neurobrix setup` installs for."""
+    return [d for d in probe.devices if d.vendor != "cpu"]
+
+
 def _select_primary_device(devices: Tuple[DetectedDevice, ...]) -> DetectedDevice:
     if not devices:
         return DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
@@ -544,7 +555,21 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
             hardware_summary=hw_label, summary_line=hw_label,
             refusal_reason=INTEL_MAC_REFUSAL_REASON,
         )
-    primary = _select_primary_device(probe.devices)
+    devices = accelerators(probe)
+    requested = (requested_branch or "auto").lower()
+    if not devices:
+        # CPU only: the Triton branch computes on a device, so the default is the PyTorch branch with the matrix's CPU
+        # build (setup installs it) and an explicit Triton request stops by name
+        cpu_label = "CPU (cpu)"
+        if requested == "triton":
+            return SetupPlan(
+                default_branch=default_branch, target_branch="triton", action="refused",
+                hardware_summary=cpu_label, summary_line=f"{cpu_label} -> Triton engine unavailable without a GPU",
+                refusal_reason=TRITON_NEEDS_A_DEVICE, remedy=TRITON_NEEDS_A_DEVICE_REMEDY,
+            )
+        if requested == "auto":
+            target_branch = "pytorch"
+    primary = _select_primary_device(tuple(devices)) if devices else DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
     hw_summary = f"{primary.name} ({primary.arch}), driver {primary.driver_version}" if primary.driver_version else f"{primary.name} ({primary.arch})"
     if target_branch == "triton":
         return _resolve_triton_plan(probe, primary, hw_summary, default_branch, mat)
