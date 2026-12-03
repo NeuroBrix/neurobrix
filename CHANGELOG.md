@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- **A GPU named twice in `CUDA_VISIBLE_DEVICES` is not counted twice**: `0,GPU-<uuid of card 0>` was read as two cards by setup and by the placement. The variable is now read as the CUDA runtime reads it (measured): the first entry sets the form (index or UUID) and the list ends where the form changes, and a card named twice leaves no GPU at all.
 - **Remove duplicate `config/torch_wheels.yml` and manual PyTorch `pip` hints (`cli/commands/doctor.py`, `core/runtime/torch_allocator.py`, `README.md`, `docs/getting-started/installation.md`)**: deleted the redundant `torch_wheels.yml` table and replaced every remaining manual PyTorch wheel install or source-install remedy with `neurobrix setup --branch pytorch` (or `neurobrix setup` on Windows), enforced by `tests/unit/docs/test_no_pytorch_extra_in_public_text.py`.
 - **Daemon `AF_UNIX` socket path under long `HOME` (`serving/protocol.py`, `serving/server.py`)**: when `<home>/.neurobrix/daemon.sock` (or `NBX_SOCKET_PATH`) exceeds the platform `AF_UNIX` `sun_path` limit (104 bytes on macOS/BSD, 108 on Linux), a single deterministic resolver now places the socket in a private `0700` per-user/per-home runtime subdirectory (`XDG_RUNTIME_DIR` on Linux, `CS_DARWIN_USER_TEMP_DIR`/`TMPDIR` on macOS, falling back to `/tmp`) while keeping metadata files in the home directory, so the daemon never refuses to start and server/client always agree on the same socket path.
 
