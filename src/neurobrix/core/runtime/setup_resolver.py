@@ -396,6 +396,14 @@ def provision_remedy(covered: List[str]) -> str:
             f"engine there (covered: {', '.join(covered)}).")
 
 
+def python_not_used_line(hw_summary: str, why: str, covered: Sequence[str]) -> str:
+    """The summary line of every Python-scope plan: never a stop, the running Python is simply not used and setup
+    installs the newest covered released CPython with uv (provision_remedy says the rest). Machine-scope refusals,
+    a real stop, keep saying "refused"."""
+    return (f"{hw_summary} -> this Python is not used ({why}): setup installs the released CPython "
+            f"{provision_target(covered)} with uv")
+
+
 def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary: str) -> Optional[SetupPlan]:
     """The plan's refusal when the probe's Python has no Metal wheels in the library's own table
     (`nbxtensor.backend.install_metal.METAL_WHEELS`, keyed by CPython tag), the refusal `install-metal` itself gives;
@@ -410,7 +418,8 @@ def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary:
     return SetupPlan(
         default_branch=default_branch, target_branch="triton", action="refused",
         hardware_summary=hw_summary,
-        summary_line=f"{hw_summary} -> Triton Metal unavailable for Python {probe.python_version}",
+        summary_line=python_not_used_line(hw_summary, f"Triton Metal unavailable for Python {probe.python_version}",
+                                          covered),
         backend="metal", expected_arch="apple_silicon",
         refusal_reason=(f"The Apple GPU wheels of nbxtensor cover Python {said}; this Python is "
                         f"{probe.python_version} ({tag})."),
@@ -434,7 +443,7 @@ def _prerelease_python_refusal(probe: HardwareProbe, target_branch: str, default
     covered = list(covered)
     return SetupPlan(
         default_branch=default_branch, target_branch=target_branch, action="refused",
-        hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused ({reason})",
+        hardware_summary=hw_summary, summary_line=python_not_used_line(hw_summary, reason, covered),
         refusal_reason=reason, remedy=provision_remedy(covered),
         refusal_scope="python", covered_python=tuple(covered),
     )
@@ -622,8 +631,9 @@ def _refuse_pytorch_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
         remedy = (provision_remedy(covered) if covered else
                   "No Python has a validated torch build for this machine: check runtime_matrix.yml.")
         return SetupPlan(
-            default_branch=default_branch, target_branch="pytorch", action="refused",
-            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused ({reason})",
+            default_branch=default_branch, target_branch="pytorch", action="refused", hardware_summary=hw_summary,
+            summary_line=(python_not_used_line(hw_summary, reason, covered) if covered
+                          else f"{hw_summary} -> refused ({reason})"),
             backend=desired_backend, expected_arch=primary.arch, refusal_reason=reason, remedy=remedy,
             refusal_scope="python" if covered else "machine", covered_python=tuple(covered),
         )

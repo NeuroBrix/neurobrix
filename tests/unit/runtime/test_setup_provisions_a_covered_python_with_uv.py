@@ -34,7 +34,8 @@ def test_the_steps_with_uv_on_path(tmp_path):
                             str(tmp_path / "env")]
     assert run.calls[2][1:] == ["-m", "pip", "install", "--disable-pip-version-check", "neurobrix==0.7.11"]
     assert Path(run.calls[2][0]).parent.parent == tmp_path / "env"          # the new environment's own pip
-    assert run.calls[3][1:] == ["setup", "-y", "--branch", "auto"] and Path(run.calls[3][0]) == done.engine
+    assert run.calls[3] == [str(done.python), "-c", pp.RELEASE_OF]           # the release uv installed, asked
+    assert run.calls[4][1:] == ["setup", "-y", "--branch", "auto"] and Path(run.calls[4][0]) == done.engine
     assert done.env_dir == tmp_path / "env" and done.engine.parent.parent == tmp_path / "env"
 
 
@@ -142,8 +143,8 @@ class FakeUv:
     """uv and the environment's Python as they behave: `uv venv` makes <env>/bin/python and refuses (exit 2) a
     directory that exists unless UV_VENV_CLEAR is set; the environment's Python answers its version."""
 
-    def __init__(self, version="3.13"):
-        self.calls, self.envs, self.version = [], [], version
+    def __init__(self, version="3.13", release="3.13.9"):
+        self.calls, self.envs, self.version, self.release = [], [], version, release
 
     def __call__(self, cmd, env=None, **kw):
         self.calls.append(list(cmd))
@@ -157,6 +158,8 @@ class FakeUv:
             (target / "bin" / "python").write_text("")
         if cmd[1:3] == ["-c", pp.PYTHON_OF]:
             return types.SimpleNamespace(returncode=0, stdout=self.version + "\n", stderr="")
+        if cmd[1:3] == ["-c", pp.RELEASE_OF]:
+            return types.SimpleNamespace(returncode=0, stdout=self.release + "\n", stderr="")
         return ok
 
 
@@ -252,3 +255,41 @@ def test_what_an_environments_python_answers_is_its_minor_and_any_pre_release_ta
     tag = "" if v.releaselevel == "final" else {"alpha": "a", "beta": "b", "candidate": "rc"}[v.releaselevel] + str(v.serial)
     out = subprocess.run([sys.executable, "-c", pp.PYTHON_OF], capture_output=True, text=True, check=True).stdout
     assert out.strip() == f"{v.major}.{v.minor}{tag}"
+
+
+# The patch version uv installs is only known once it is there: the provisioned interpreter is asked, and setup says
+# the exact release the engine now runs on.
+def test_the_provisioned_release_is_read_from_the_environments_python(tmp_path, posix):
+    run = FakeUv(version="3.11", release="3.11.18")
+    done = _provision(run, tmp_path / "env", target="3.11")
+    assert done.release == "3.11.18"
+    assert [str(done.python), "-c", pp.RELEASE_OF] in run.calls
+
+
+def test_a_release_that_cannot_be_read_is_empty(tmp_path):
+    done = pp.provision("3.13", env_dir=tmp_path / "env", engine_version="0.7.11", run=FakeRunner(),
+                        which=lambda n: "/usr/bin/uv", say=lambda s: None)
+    assert done.release == ""
+
+
+def test_what_the_release_query_answers_is_the_full_version():
+    import platform
+    import subprocess
+    out = subprocess.run([sys.executable, "-c", pp.RELEASE_OF], capture_output=True, text=True, check=True).stdout
+    assert out.strip() == platform.python_version()
+
+
+@pytest.mark.parametrize("release, said", [("3.11.18", "CPython 3.11.18"), ("", "CPython 3.11")])
+def test_setup_says_the_exact_release_the_engine_now_runs_on(monkeypatch, capsys, tmp_path, release, said):
+    probe = HardwareProbe(os_name="linux", machine="x86_64", python_version="3.11", python_release="3.11.0rc1",
+                          devices=(DetectedDevice(vendor="nvidia", name="Tesla V100", arch="sm_70",
+                                                  driver_version="580.65.06"),))
+    S = _machine(monkeypatch, probe)
+    monkeypatch.delenv(pp.PROVISIONED_ENV, raising=False)
+    monkeypatch.setattr(pp, "provision", lambda target, **kw: pp.Provisioned(
+        env_dir=tmp_path / "env", python=tmp_path / "env/bin/python", engine=tmp_path / "env/bin/neurobrix",
+        release=release))
+    assert S.cmd_setup(_setup_args(branch="triton")) == 0
+    out = capsys.readouterr().out
+    assert f"The engine now runs on {said} in {tmp_path / 'env'}: {tmp_path / 'env/bin/neurobrix'}\n" in out
+    assert f"{S.ENGINE_PATH_LINE} {tmp_path / 'env/bin/neurobrix'}" in out

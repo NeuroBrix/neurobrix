@@ -45,10 +45,12 @@ class ProvisionFailed(RuntimeError):
 
 @dataclass(frozen=True)
 class Provisioned:
-    """Where the engine now lives: its environment and its program."""
+    """Where the engine now lives: its environment, its program, and the full release of its CPython ("3.11.18",
+    read from the environment's Python once uv installed it; "" when it could not be read)."""
     env_dir: Path
     python: Path
     engine: Path
+    release: str = ""
 
 
 def env_dir_for(target: str, home: Optional[Path] = None) -> Path:
@@ -77,6 +79,19 @@ def _python_of(python: Path, run: Callable) -> Optional[str]:
         return None
     res = run([str(python), "-c", PYTHON_OF], capture_output=True, text=True)
     return (res.stdout or "").strip() if res.returncode == 0 else None
+
+
+#: what an environment's Python answers for its full release ("3.11.18"): the patch uv installed is known only then
+RELEASE_OF = "import platform; print(platform.python_version())"
+
+
+def _release_of(python: Path, run: Callable) -> str:
+    """The full release of an environment's Python, "" when it cannot be read."""
+    try:
+        res = run([str(python), "-c", RELEASE_OF], capture_output=True, text=True)
+    except OSError:
+        return ""
+    return (res.stdout or "").strip() if res.returncode == 0 else ""
 
 
 def _engine_version() -> str:
@@ -118,5 +133,6 @@ def provision(target: str, *, branch: str = "auto", env_dir: Optional[Path] = No
     step(f"install neurobrix {engine_version}", [str(python), "-m", "pip", "install", "--disable-pip-version-check",
                                                  f"neurobrix=={engine_version}"])
     engine = _in_env(env_dir, "neurobrix")
+    release = _release_of(python, run)
     step("set up the engine on it", [str(engine), "setup", "-y", "--branch", branch], **{PROVISIONED_ENV: target})
-    return Provisioned(env_dir=env_dir, python=python, engine=engine)
+    return Provisioned(env_dir=env_dir, python=python, engine=engine, release=release)
