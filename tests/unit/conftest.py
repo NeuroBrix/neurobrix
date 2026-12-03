@@ -33,19 +33,17 @@ class MetalRelease:
     def unpublished(self, *tags):
         im = self._im
         held = {url for tag in tags for url, _ in im.METAL_WHEELS.get(tag, ())}
-        self._mp.setattr(im, "_RELEASE_ASSETS", {})
-        self._mp.setattr(im, "_read_release_assets", lambda release: frozenset(
-            url for entries in im.METAL_WHEELS.values() for url, _ in entries
-            if url not in held and im._release_of(url) == release))
+        self._mp.setattr(im, "_PUBLISHED", {})
+        self._mp.setattr(im, "_read_published", lambda url: url not in held)
 
     def unreadable(self):
         im = self._im
 
-        def fail(release):
-            raise im.MetalReleaseUnreadable(f"the asset list of release {release} of github.com/NeuroBrix/triton-ext "
-                                            f"could not be read (URLError: no network in a unit test)")
-        self._mp.setattr(im, "_RELEASE_ASSETS", {})
-        self._mp.setattr(im, "_read_release_assets", fail)
+        def fail(url):
+            raise im.MetalReleaseUnreadable(f"whether {url} is published could not be read "
+                                            f"(URLError: no network in a unit test)")
+        self._mp.setattr(im, "_PUBLISHED", {})
+        self._mp.setattr(im, "_read_published", fail)
 
 
 @pytest.fixture
