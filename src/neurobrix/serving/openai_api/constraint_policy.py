@@ -64,7 +64,14 @@ def with_tools(answer: Optional[Constrain], forced: bool, tools: Optional[list],
                parallel_tool_calls: Any, reasoning_end: Optional[str] = None,
                reasoning_gap: Optional[str] = None) -> Optional[Constrain]:
     """The answer's constraint weighed against the tools: a forced call replaces nothing — a schema with it, or with
-    tools the turn may call, is refused (the grammar would bind the calls too); a forced call alone is the constraint."""
+    tools the turn may call, is refused (the grammar would bind the calls too); a forced call alone is the constraint.
+    Tools in the format the model's family declares (a chat template that declares none: `parser.declared_system`)
+    are served forced only: without the template's own format a call cannot be told from text."""
+    if tools and not forced and parser is not None and parser.declared_system is not None:
+        raise ConstraintRefused("unsupported", "tool_choice",
+                                "this model's chat template declares no tool-call format: its tools are served in the "
+                                "format the engine declares, as a forced call only (tool_choice required or a named "
+                                "function); with auto a call cannot be told from text")
     if forced:
         if answer is not None:
             raise ConstraintRefused("unsupported", "response_format",

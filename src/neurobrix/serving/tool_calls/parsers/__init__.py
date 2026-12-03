@@ -28,11 +28,18 @@ __all__ = [
 ]
 
 
-def select_parser(template_text: str) -> Optional[ToolCallParser]:
-    """Pick the dialect the embedded template declares, or None.
+#: the dialects by their format name (a family's declared format names one: config/families/<family>.yml)
+_DIALECTS = {cls.format_name: cls for cls in (GlmToolCallParser, XmlToolCallParser, JsonToolCallParser,
+                                              MistralArgsToolCallParser, JsonListToolCallParser)}
 
-    None means the template declares no tool contract — agent mode is
-    refused upstream by the mode gate (ZERO FALLBACK, no guessing).
+
+def select_parser(template_text: str, family: Optional[str] = None) -> Optional[ToolCallParser]:
+    """Pick the dialect the embedded template declares; for a template that declares none, the format the model's
+    `family` declares for it (config/families/<family>.yml `tools.declared_format`: its dialect, and the system text
+    the engine writes the tools with, `declared_system` on the parser); else None.
+
+    None means no tool contract: no chat template at all, or neither the template nor the family declares one —
+    tools are refused upstream by name (ZERO FALLBACK, no guessing).
     """
     if not template_text:
         return None
@@ -46,4 +53,15 @@ def select_parser(template_text: str) -> Optional[ToolCallParser]:
         return MistralArgsToolCallParser()
     if JsonListToolCallParser.start_marker in template_text:
         return JsonListToolCallParser()
-    return None
+    if family is None:
+        return None
+    from neurobrix.core.config import get_family_config
+    declared = (get_family_config(family).get("tools") or {}).get("declared_format")
+    if not declared:
+        return None
+    if declared.get("dialect") not in _DIALECTS or not isinstance(declared.get("system"), str):
+        raise ValueError(f"config/families/{family}.yml tools.declared_format: `dialect` is one of {sorted(_DIALECTS)} "
+                         f"and `system` its text, got {declared!r}")
+    parser = _DIALECTS[declared["dialect"]]()
+    parser.declared_system = declared["system"]
+    return parser

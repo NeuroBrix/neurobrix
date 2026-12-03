@@ -517,14 +517,21 @@ class InferenceEngine:
         return bound_note(rendered, reach, source, self._max_tokens(decode), self._decode_bound(decode, rendered, reach, source))
 
     def _rendered(self, messages: list, tools: Optional[list], chat_template_kwargs: Optional[Dict[str, Any]] = None) -> list:
-        """`messages` as a completion prefills them: the embedded chat template's ids, its tools contract when given."""
+        """`messages` as a completion prefills them: the embedded chat template's ids, its tools contract when given —
+        the template's own, or for a template that declares no tool-call format the one its family declares, written
+        into the system message (serving/tool_calls/parsers.select_parser)."""
         tokenizer = self._executor.modules.get("tokenizer")
         if tokenizer is None:
             raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
         from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output
         tpl_kwargs: Dict[str, Any] = dict(chat_template_kwargs or {})
         if tools:
-            tpl_kwargs["tools"] = tools
+            from neurobrix.serving.tool_calls.parsers import select_parser
+            parser = select_parser(self.chat_template_text(), self._family)
+            if parser is not None and parser.declared_system is not None:
+                messages = parser.with_declared_tools(messages, tools)
+            else:
+                tpl_kwargs["tools"] = tools
         return [int(t) for t in _flatten_tokenizer_output(tokenizer.apply_chat_template(
             messages, tokenize=True, add_generation_prompt=True, **tpl_kwargs))]
 
@@ -697,7 +704,7 @@ class InferenceEngine:
         generated = result.get("token_ids") or []
         from neurobrix.serving.tool_calls.parsers import select_parser
         from neurobrix.serving.text_stream import MarkerDecoder
-        parser = select_parser(self.chat_template_text())
+        parser = select_parser(self.chat_template_text(), self._family if tools else None)   # the family's: tools given
         keep = list(parser.kept_markers()) if parser is not None else []
         from neurobrix.core.runtime.reply_boundary import reply_gap
         text = (MarkerDecoder(tokenizer, keep, gap=reply_gap(tokenizer)).decode(generated) if keep

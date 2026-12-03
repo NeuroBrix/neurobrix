@@ -403,13 +403,18 @@ def _engine_template_loaded(engine) -> bool:
 
 def held_tool_choices(engine, template: str) -> List[str]:
     """The `tool_choice` values chat_completions holds for the loaded model, read from what it checks: tools need the
-    family's agent mode and a tool-call dialect in the chat template (else refused by name); a forced call (`required`
-    or a named function) also needs the grammar engine on this machine (else 501). `[]`: tools are refused."""
+    family's agent mode and a tool-call dialect, the chat template's own or, for a template that declares none, the
+    one its family declares (else refused by name); a forced call (`required` or a named function) also needs the
+    grammar engine on this machine (else 501). `auto` needs the template's own dialect: in the family's declared
+    format the engine cannot tell a call from text, so a call is only forced. `[]`: tools are refused."""
     from neurobrix.core.state.constraint import grammar_engine_installed
     from neurobrix.serving.tool_calls.parsers import select_parser
-    if "agent" not in Served(engine).supported or select_parser(template) is None:
+    served = Served(engine)
+    parser = select_parser(template, served.family) if "agent" in served.supported else None
+    if parser is None:
         return []
-    return ["auto", "none", *(["required"] if grammar_engine_installed() else [])]
+    return [*(["auto"] if parser.declared_system is None else []), "none",
+            *(["required"] if grammar_engine_installed() else [])]
 
 
 def model_record(door) -> Dict[str, Any]:
@@ -528,12 +533,12 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         parser = None
         if tools:
             from neurobrix.serving.tool_calls.parsers import select_parser
-            parser = select_parser(template)
+            parser = select_parser(template, served.family)
             if parser is None:
                 raise errors.not_served("/v1/chat/completions with tools", model, served.family,
-                                        "its chat template declares no tool-call format")
-            if choice == "none":
-                parser = None
+                                        "no chat template, nor a tool-call format declared for it")
+            if choice == "none":     # a format the engine declares is written only for the call it forces
+                tools, parser = (tools if parser.declared_system is None else None), None
         reasoning = select_reasoning(template)
         opens = False
         if reasoning is not None:

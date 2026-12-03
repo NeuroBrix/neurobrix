@@ -74,6 +74,25 @@ context:
       answered or decided, and what remains open. Plain text only: it will replace the conversation above.
     header: "[The conversation up to here was compacted. Your own summary of it:]"
 
+# The tool-call format the engine declares for a chat template that declares none (no tools variable, no tool role,
+# no call markers in it). The request's tools are written into the system message with `system`, and a call is served
+# forced only (tool_choice required or a named function): the decode follows the dialect's grammar envelope and the
+# reply is read back by the dialect's parser (serving/tool_calls), into an OpenAI tool_call. Without a format of its
+# own the model's text cannot be told from a call, so tool_choice auto is not served for such a template.
+# `dialect`: a parser's format name; in `system`, {tools} is the request's tools as JSON (one per line), {open} and
+# {close} the dialect's call markers. Read by serving/tool_calls/parsers.select_parser.
+tools:
+  declared_format:
+    dialect: "json"
+    system: |-
+      You can call the following functions. Each is given as JSON, with its parameters as a JSON Schema:
+      {tools}
+
+      To call a function, reply with only the call, written as:
+      {open}
+      {"name": <the function's name>, "arguments": <a JSON object of its arguments>}
+      {close}
+
 modes:
   supported: ["text", "chat", "agent"]
   default: "text"
