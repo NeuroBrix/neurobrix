@@ -202,7 +202,7 @@ def smi_l(monkeypatch):
 @pytest.mark.parametrize("mask,physical", [
     ("GPU-cccc0000-1111-2222-3333-444444444444", [2]),
     ("GPU-cccc", [2]),                                         # a unique prefix, as CUDA accepts
-    ("GPU-eeee,1", [3, 1]),                                    # UUIDs and indices mixed, in the mask's order
+    ("GPU-eeee,1", [3]),                                       # mixed forms: CUDA ends the list at the change
     ("MIG-dddd0000-1111-2222-3333-444444444444", [2]),         # a MIG instance: on the board that holds it
 ])
 def test_a_card_named_by_uuid_is_the_one_visible(four_gpus, smi_l, monkeypatch, mask, physical):

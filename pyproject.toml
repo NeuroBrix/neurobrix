@@ -84,8 +84,8 @@ dependencies = [
 # The PyTorch branch is frozen on the torch it is validated with: 2.14.0 exactly (pytorch/torch_version.py
 # VALIDATED_TORCH, the one place the version is written; a test reads this pin against it). Any other torch is refused
 # there by name before any weight loads. A bare == matches a local label, so a CUDA build (2.14.0+cu126) satisfies it,
-# but pip cannot select that build from PyPI: install it from the PyTorch index first, as the README gives:
-# pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/cu126, then pip install "neurobrix[pytorch]".
+# but pip cannot select that build from PyPI: run `pip install neurobrix` then `neurobrix setup --branch pytorch`
+# so setup selects and installs the matching torch==2.14.0 build for the machine.
 # The macOS wheel of 2.14.0 comes from PyPI (Apple silicon, macOS 14 or newer).
 pytorch = ["torch==2.14.0"]
 # psutil: the gate harness (tools/regression_matrix.py) reads a cell's process tree with it, and its tests

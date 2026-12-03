@@ -115,31 +115,23 @@ neurobrix doctor
 and run; without PyTorch the run takes the Triton engine (`engine: triton (torch not installed)`).
 The CUDA runtime library comes with nbxtensor; nothing else is needed.
 
-**PyTorch engine (Linux / Windows).** Install NeuroBrix with its `pytorch` extra, then run
-`neurobrix setup` — it detects your GPU and driver and picks the matching PyTorch build for
-your GPU (avoiding the default PyPI wheel mismatch where PyTorch cannot see your GPU):
+**PyTorch engine (Linux / Windows).** Install NeuroBrix, then run `neurobrix setup --branch pytorch`
+(or `neurobrix setup` on Windows, where PyTorch is the default branch) — it detects your OS,
+GPU, and driver and installs the matching PyTorch build automatically (avoiding the default PyPI
+wheel mismatch where PyTorch cannot see your GPU):
 
 ```bash
-pip install "neurobrix[pytorch]"
+pip install neurobrix
 neurobrix setup --branch pytorch
 neurobrix doctor
 ```
 
-On Windows, PyTorch requires the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) (`vc_redist.x64.exe`).
+On Windows, `neurobrix setup` also deploys the Microsoft Visual C++ runtime app-locally if `c10.dll` cannot load (no administrator prompt).
 
-If you prefer to install PyTorch manually from a specific index (see the selector on
-[pytorch.org](https://pytorch.org/get-started/locally/)):
-
-```bash
-pip install typing-extensions      # from PyPI first: the PyTorch index carries only its source
-pip install torch --index-url https://download.pytorch.org/whl/<cuda-build>   # e.g. cu126
-pip install "neurobrix[pytorch]"
-neurobrix doctor
-```
-
-**NVIDIA V100 (Volta).** Current CUDA 13 builds of PyTorch no longer support Volta. Use a
-`cu126` build. The PyTorch engine uses `torch==2.14.0` (the release it is validated with) and refuses
-any other version by name before any weight loads.
+**NVIDIA V100 (Volta).** Current CUDA 13 builds of PyTorch no longer support Volta.
+`neurobrix setup --branch pytorch` automatically selects the validated `cu126` build
+(`torch==2.14.0+cu126`) for Volta GPUs. The PyTorch engine uses `torch==2.14.0` (the release it is
+validated with) and refuses any other version by name before any weight loads.
 
 **macOS (Metal).** The Triton engine runs on a Mac's GPU through Metal. PyPI publishes
 no Triton for macOS: `install-metal` installs NeuroBrix's Triton build for Apple GPUs
@@ -155,13 +147,13 @@ neurobrix doctor
 ```
 
 Xcode's Metal toolchain is the other requirement.
-The PyTorch engine also runs on the Apple GPU, through MPS: `pip install torch "neurobrix[pytorch]"`.
+The PyTorch engine also runs on the Apple GPU, through MPS: `pip install neurobrix` then `neurobrix setup --branch pytorch`.
 
-**CPU only** (the PyTorch engine).
+**CPU only** (the PyTorch engine). `neurobrix setup --branch pytorch` detects a CPU-only machine and installs the validated CPU build (`torch==2.14.0+cpu` from the PyTorch CPU index):
 
 ```bash
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install "neurobrix[pytorch]"
+pip install neurobrix
+neurobrix setup --branch pytorch
 ```
 
 **On the CPU of a machine that has an NVIDIA GPU.** Hide the GPU from NeuroBrix with `CUDA_VISIBLE_DEVICES=-1`:
@@ -310,8 +302,9 @@ component needed, re-plans it and goes on, once, keeping the components already 
 
 **Platform notes:**
 
-- `pip install "neurobrix[pytorch]"` pins `torch==2.14.0` on every platform (the release the PyTorch engine is
-  validated with) and refuses any other version by name before any weight loads; the Triton engine requires no torch.
+- `pip install neurobrix` followed by `neurobrix setup` (or `neurobrix setup --branch pytorch`) installs the validated
+  `torch==2.14.0` build for your OS, GPU, and driver (and refuses any other version by name before any weight loads);
+  the Triton engine requires no torch.
 - Constrained decoding needs the grammar engine, the `nbxgrammar` package, which `pip install neurobrix` installs on
   Linux x86_64 and aarch64, macOS arm64 and x86_64 and Windows x86_64; on any other platform no wheel of it exists and a
   constrained request is refused by name (`501 constrained_decoding_not_installed`). It enforces a subset of JSON Schema (a

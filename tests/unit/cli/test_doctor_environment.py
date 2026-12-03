@@ -80,8 +80,8 @@ def test_gpu_present_but_torch_blind_is_a_blocking_problem(monkeypatch, capsys):
     assert len(problems) == 1
     text = problems[0]
     assert "PyTorch reports no CUDA" in text
-    assert "index-url" in text, "a diagnosis without the fix command is half a diagnosis"
-    assert "cu126" in text, "Volta must be sent to the build measured on sm_70"
+    assert "neurobrix setup --branch pytorch" in text, "a diagnosis without the fix command is half a diagnosis"
+    assert "--index-url" not in text and "pip install" not in text
 
 
 def test_gpu_architecture_missing_from_the_wheel_is_caught(monkeypatch):
@@ -115,7 +115,7 @@ def test_missing_torch_is_no_problem_where_the_triton_engine_runs(monkeypatch, c
     monkeypatch.setattr(doctor, "_nvidia_smi_gpus", lambda: [("Tesla V100-SXM2-16GB", "7.0")])
     assert doctor.check_compute_environment() == []
     out = capsys.readouterr().out
-    assert "Triton engine:  ready on cuda" in out and "PyTorch engine: not installed" in out and "neurobrix[pytorch]" in out
+    assert "Triton engine:  ready on cuda" in out and "PyTorch engine: not installed" in out and "neurobrix setup --branch pytorch" in out
 
 
 def test_no_engine_that_can_run_is_a_blocking_problem(monkeypatch):
@@ -139,46 +139,14 @@ def test_a_gpu_without_its_runtime_library_is_named(monkeypatch):
     assert not ready and says == "GPU runtime not usable: No GPU runtime found", says
 
 
-def test_volta_is_sent_to_the_served_stack():
-    """The V100 build is the one the engine is served on (torch 2.14.0+cu126).
-    Until 2026-10-12 doctor named cu121, a literal in the code that had
-    outlived the stack it described."""
-    hint = doctor._torch_install_hint("7.0")
-    assert hint.endswith("--index-url https://download.pytorch.org/whl/cu126"), hint
-
-
-def test_the_hint_is_read_from_the_wheel_table(monkeypatch):
-    """Change the table and the hint follows: the build is data, not code."""
-    table = doctor._torch_wheels()
-    table["builds"]["volta"]["build"] = "cu999"
-    monkeypatch.setattr(doctor, "_torch_wheels", lambda: table)
-    assert doctor._torch_install_hint("7.0").endswith("whl/cu999")
-
-
-def test_every_table_entry_names_its_source():
-    table = doctor._torch_wheels()
-    assert table["builds"], "an empty table would turn every hint into the selector"
-    for arch, entry in table["builds"].items():
-        assert entry.get("source", "").strip(), f"{arch}: a build without its source"
-    assert table["cpu_only"]["source"].strip()
-
-
-@pytest.mark.parametrize("cap", ["8.6", "9.0", None])
-def test_an_unmeasured_gpu_is_told_so_not_given_a_guess(cap):
-    hint = doctor._torch_install_hint(cap)
-    assert "no PyTorch build has been measured" in hint
-    assert "pytorch.org/get-started/locally" in hint
-    assert "<cuda-build>" in hint
-
-
 def test_doctor_carries_no_build_literal():
-    """A CUDA build or a wheel URL written in doctor.py is the defect this
-    table replaced."""
+    """A CUDA build, wheel URL, or manual pip install torch hint must never appear in doctor.py;
+    wheel resolution belongs in config/runtime_matrix.yml via `neurobrix setup`."""
     import re
     from pathlib import Path
     src = Path(doctor.__file__).read_text()
-    found = re.findall(r"\bcu\d{3}\b|download\.pytorch\.org", src)
-    assert not found, f"doctor.py carries {found}; it belongs in config/torch_wheels.yml"
+    found = re.findall(r"\bcu\d{3}\b|download\.pytorch\.org|--index-url", src)
+    assert not found, f"doctor.py carries {found}; it belongs in config/runtime_matrix.yml via neurobrix setup"
 
 
 # ---- a Mac (the M4 Pro, 2026-11-07 00:13: doctor read the user-site scripts dir from inside a venv, sent a Mac to
@@ -231,7 +199,7 @@ def test_on_a_mac_without_torch_the_pytorch_engine_is_added_with_pytorchs_own_wh
     monkeypatch.setattr(doctor, "_nvidia_smi_gpus", lambda: [])
     doctor.check_compute_environment()
     out = capsys.readouterr().out
-    assert "To add it: pip install torch, then pip install 'neurobrix[pytorch]'" in out, out
+    assert "To add it: run `neurobrix setup --branch pytorch`" in out, out
     assert "CUDA" not in out and "cuda-build" not in out, out
 
 
@@ -270,7 +238,9 @@ def test_a_blind_torch_is_advice_when_the_triton_engine_runs(monkeypatch, capsys
     monkeypatch.setattr(install_help, "hidden_gpus", lambda *a: None)
     monkeypatch.setattr(doctor, "_triton_engine", lambda: (True, "ready on cuda"))
     assert doctor.check_compute_environment() == []
-    assert "index-url" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "neurobrix setup --branch pytorch" in out
+    assert "--index-url" not in out
 
 
 def test_neurobrix_doctor_names_macos_14_s_uncontrolled_accelerate(monkeypatch, capsys):

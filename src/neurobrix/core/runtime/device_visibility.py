@@ -8,9 +8,12 @@ its instances) are read by the vendor seam that lists the devices and handed in,
 
   * unset: no restriction (None);
   * set and empty: no device visible;
-  * otherwise its entries, in order: a device index, or a `GPU-`/`MIG-` UUID or a unique prefix of one. CUDA stops at
-    the first entry it cannot resolve (not an index the machine has, a UUID naming no device, an ambiguous prefix, a
-    repeated device, anything else), and so does this: a mask whose first entry names no device leaves none visible.
+  * otherwise its entries, in order: a device index, or a `GPU-`/`MIG-` UUID or a unique prefix of one, read as the
+    CUDA runtime reads them (measured on the Dell, 03/12/2026: tests/unit/runtime/
+    test_a_card_named_twice_is_read_as_cuda_reads_it.py): the first entry sets the form (index or UUID) and the list
+    ends at the first entry of the other form, or the first it cannot resolve (not an index the machine has, a UUID
+    naming no device, an ambiguous prefix, anything else): a mask whose first entry names no device leaves none
+    visible; a device named twice (a card, or one MIG instance) leaves NO device at all.
 """
 from __future__ import annotations
 
@@ -37,26 +40,30 @@ def names_a_uuid(entries: Optional[Sequence[str]]) -> bool:
 
 def visible_devices(entries: Sequence[str], devices: Mapping[int, Sequence[str]]) -> List[int]:
     """The devices `entries` makes visible, in the order the mask lists them, as keys of `devices` (each device's
-    index mapped to its identifiers: its UUID and its instances' UUIDs; none for a vendor that has none)."""
+    index mapped to its identifiers: its GPU UUID, then its MIG instances' UUIDs; none for a vendor that has none),
+    by the CUDA runtime's reading (module docstring): one form per mask, a device named twice voids it."""
     picked: List[int] = []
     seen: set = set()
+    form = None
     for entry in entries:
         if _INDEX.fullmatch(entry):
-            index = int(entry)
-            if index not in devices or ("index", index) in seen:
+            if int(entry) not in devices:
                 break
-            key = ("index", index)
+            kind, index, device = "index", int(entry), ("card", int(entry))
         elif entry.startswith(_UUID_FORMS):
-            hits = {(index, ident) for index, idents in devices.items() for ident in idents
-                    if ident.startswith(entry)}
+            hits = {(index, ident) for index, idents in devices.items() for ident in idents if ident.startswith(entry)}
             if len(hits) != 1:
                 break                       # names no device, or a prefix of several
             index, ident = hits.pop()
-            key = ("uuid", ident)
-            if key in seen:
-                break
+            # a GPU- UUID names the card itself; a MIG- UUID one instance on it (two instances: two devices)
+            kind, device = "uuid", (("instance", ident) if ident.startswith("MIG-") else ("card", index))
         else:
             break
-        seen.add(key)
+        if form is not None and kind != form:
+            break                           # the list ends where the form changes
+        if device in seen:
+            return []                       # a device named twice: CUDA sees none
+        form = kind
+        seen.add(device)
         picked.append(index)
     return picked
