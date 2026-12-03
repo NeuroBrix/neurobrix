@@ -259,6 +259,15 @@ class ConversationSession:
         return info
 
 
+def _summary(generate: Callable[[List[int], "KVSession", int], Dict[str, Any]], session: "ConversationSession",
+             request: Messages, bound: int) -> str:
+    """A compaction's summary on the session's own cache: the engine's text, never the reply, so withheld from the
+    request's token listener and the run's tally (decode_progress.withheld), as the agent path's summary is."""
+    from neurobrix.decode_progress import withheld
+    with withheld():
+        return generate(session.render(request), session.kv, bound).get("text", "")
+
+
 def play_turn(session: ConversationSession, message: str, max_tokens: Optional[int],
               generate: Callable[[List[int], KVSession, int], Dict[str, Any]]) -> Dict[str, Any]:
     """One chat turn: the user message joins the conversation, which is compacted first when the turn would pass the
@@ -274,8 +283,7 @@ def play_turn(session: ConversationSession, message: str, max_tokens: Optional[i
     try:
         fitted, compaction = fit_conversation(
             session.messages, session.render, session.kv.ceiling, session.kv.source, max_tokens,
-            lambda request, bound: generate(session.render(request), session.kv, bound).get("text", ""),
-            session.policy)
+            lambda request, bound: _summary(generate, session, request, bound), session.policy)
         session.messages[:] = fitted
         token_ids = session.build_token_ids()
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, bound_note, decode_bound
