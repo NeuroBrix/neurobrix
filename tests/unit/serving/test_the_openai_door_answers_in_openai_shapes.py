@@ -104,18 +104,26 @@ class FakeEngine:
 
     reach = 1 << 30                       # the positions a served session holds (InferenceEngine.session_reach)
 
+    def session_reach(self):
+        return self.reach, "the fake card"
+
+    def _rendered_len(self, messages):
+        return sum(len(str(m.get("content", ""))) for m in messages)
+
     def check_context(self, messages, tools=None, **kw):
-        from neurobrix.core.runtime.prompt_length import ContextLengthExceeded
-        need = sum(len(str(m.get("content", ""))) for m in messages) + (kw.get("max_tokens") or 64)
-        if need > self.reach:
-            raise ContextLengthExceeded(f"these messages need {need} positions and a session holds at most {self.reach}")
-        return need
+        """InferenceEngine.check_context's contract: the note of a max_tokens trimmed to the context end, None when
+        it fits; a prompt that alone fills the reach refused by name (prompt_length.decode_bound)."""
+        from neurobrix.core.runtime.prompt_length import bound_note, decode_bound
+        rendered, asked = self._rendered_len(messages), kw.get("max_tokens") or 64
+        return bound_note(rendered, self.reach, "the fake card", asked, decode_bound(rendered, self.reach, "the fake card", asked))
 
     def complete_turn(self, messages, tools=None, **kw):
+        from neurobrix.core.runtime.prompt_length import decode_bound
         self.calls.append(("complete", messages, tools, kw))
-        ids = self._decode(kw.get("max_tokens"))
+        bound = decode_bound(self._rendered_len(messages), self.reach, "the fake card", kw.get("max_tokens") or 64)
+        ids = self._decode(bound)
         return {"text": self.tokenizer.decode(ids), "token_ids": ids, "prompt_tokens": 7, "cached_tokens": 4,
-                "max_tokens": kw.get("max_tokens") or 64}
+                "max_tokens": bound}
 
     def complete(self, messages, tools=None, **kw):
         return self.complete_turn(messages, tools, **kw)["text"]
@@ -253,7 +261,8 @@ def test_a_chat_completion_carries_the_answer_its_usage_and_the_op_id(make):
     op_id = headers["X-NeuroBrix-Op-Id"]
     assert body["id"] == f"chatcmpl-{op_id}"
     _, messages, _, decode = srv._engine.calls[-1]
-    assert messages == [{"role": "user", "content": "hi"}] and decode == {"temperature": 0.5, "max_tokens": 16}
+    assert messages == [{"role": "user", "content": "hi"}] and decode == {"temperature": 0.5, "max_tokens": 16,
+                                                                         "chat_template_kwargs": None}
 
 
 def test_tool_calls_are_parsed_server_side_from_the_template_s_dialect(make):
@@ -315,7 +324,7 @@ def test_a_streamed_chat_sends_role_then_stable_deltas_reasoning_apart_then_done
 def test_an_unread_parameter_is_refused_by_name_and_a_neutral_one_is_accepted(make):
     _, base = make(FakeEngine())
     msg = [{"role": "user", "content": "x"}]
-    for key, value in (("stop", ["\n"]), ("logprobs", True), ("n", 2), ("frequency_penalty", 0.5),
+    for key, value in (("logprobs", True), ("n", 2), ("frequency_penalty", 0.5),
                        ("tool_choice", "required"), ("parallel_tool_calls", False), ("made_up", 1)):
         status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, key: value})
         _assert_error(status, body, 400, param=key)
@@ -613,9 +622,39 @@ def test_a_json_schema_answer_on_a_reasoning_prompt_follows_the_reasoning_s_end(
 
 
 
-def test_a_request_past_the_served_reach_is_a_named_400_before_it_runs(make):
-    """A prompt and its decode bound past what a served session holds (InferenceEngine.session_reach: the card, then the
-    host spill's reach): 400 context_length_exceeded, OpenAI's code, before any work runs — never a 500."""
+def test_a_max_tokens_past_the_served_reach_generates_to_the_context_end_and_says_so(make):
+    """A max_tokens past what the prompt leaves of the session's reach is never a 400 (the flag
+    wins, the engine informs): the answer runs up to the context end, finish_reason 'length', and the header X-NeuroBrix-Note names
+    the asked and the granted bound — on a JSON answer and on a stream alike."""
+    eng = FakeEngine(pieces=tuple(f"t{i}" for i in range(40)))
+    eng.reach = 50
+    srv, base = make(eng)
+    asked = {"model": "fake-model", "messages": [{"role": "user", "content": "x" * 45}], "max_tokens": 4096}
+    status, body, headers = _post(base + "/v1/chat/completions", asked)
+    assert status == 200, body
+    assert body["choices"][0]["finish_reason"] == "length"
+    assert body["usage"]["completion_tokens"] == 5, "generated up to the context end: 50 - 45"
+    note = headers.get("X-NeuroBrix-Note", "")
+    assert "4096" in note and "5" in note, headers
+    req = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps({**asked, "stream": True}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        assert "4096" in (r.headers.get("X-NeuroBrix-Note") or ""), dict(r.headers)
+        events = [json.loads(line[6:]) for line in r.read().decode().splitlines()
+                  if line.startswith("data: ") and line != "data: [DONE]"]
+    assert [e["choices"][0]["finish_reason"] for e in events if e.get("choices")][-1] == "length"
+
+
+def test_a_request_that_fits_carries_no_note(make):
+    _, base = make(FakeEngine())
+    status, body, headers = _post(base + "/v1/chat/completions", {
+        "model": "fake-model", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 8})
+    assert status == 200 and "X-NeuroBrix-Note" not in headers, headers
+
+
+def test_a_prompt_that_alone_fills_the_served_reach_is_a_named_400_before_it_runs(make):
+    """Only a prompt that leaves no position to generate is refused: 400 context_length_exceeded, OpenAI's code,
+    before any work runs — never a 500."""
     eng = FakeEngine()
     eng.reach = 50
     srv, base = make(eng)
@@ -624,6 +663,16 @@ def test_a_request_past_the_served_reach_is_a_named_400_before_it_runs(make):
     _assert_error(status, body, 400, param="messages")
     assert body["error"]["code"] == "context_length_exceeded" and "50" in body["error"]["message"]
     assert not [c for c in eng.calls if c[0] == "complete"]                 # nothing ran
+
+
+def test_models_carries_the_served_context_length_for_display(make):
+    """/v1/models gives each model's context length, the positions a served session holds (one field, for a client
+    to display; the server trims, no client clamps)."""
+    eng = FakeEngine()
+    eng.reach = 2048
+    _, base = make(eng)
+    status, body = _get(base + "/v1/models")
+    assert status == 200 and body["data"][0]["context_length"] == 2048, body
 
 
 def test_a_history_its_container_keeps_none_of_is_a_named_400_before_it_runs(make, monkeypatch):

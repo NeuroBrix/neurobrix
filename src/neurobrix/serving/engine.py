@@ -494,16 +494,16 @@ class InferenceEngine:
         from neurobrix.core.state.kv_tier import served_reach
         return served_reach(getattr(self._plan, "kv_cache_plan", None), self._executor.kv_tier, self._window())
 
-    def check_context(self, messages: list, tools: Optional[list] = None, chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs) -> int:
-        """The positions a completion over `messages` needs (rendered prompt + its decode bound), refused BEFORE it runs
-        when past the session's reach (ContextLengthExceeded: the OpenAI door's 400 context_length_exceeded)."""
+    def check_context(self, messages: list, tools: Optional[list] = None, chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs) -> Optional[str]:
+        """Before a completion over `messages` runs: the note of a decode bound trimmed to the context end (the real
+        rendered prompt against the session's reach; None when it fits). A prompt that alone fills the reach is refused
+        (ContextLengthExceeded: the OpenAI door's 400 context_length_exceeded); a max_tokens past it never is."""
         decode = self._decode_inputs(kwargs)
-        from neurobrix.core.runtime.prompt_length import declared_context_keeps, refuse_past_reach
+        from neurobrix.core.runtime.prompt_length import bound_note, declared_context_keeps
         if sum(m.get("role") != "system" for m in messages) > 1:     # the request carries its history: before it runs
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         rendered, (reach, source) = len(self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs)), self.session_reach()
-        return refuse_past_reach("these messages need", rendered, self._decode_bound(decode, rendered, reach, source),
-                                 "a session", reach, source)
+        return bound_note(rendered, reach, source, self._max_tokens(decode), self._decode_bound(decode, rendered, reach, source))
 
     def _rendered(self, messages: list, tools: Optional[list], chat_template_kwargs: Optional[Dict[str, Any]] = None) -> list:
         """`messages` as a completion prefills them: the embedded chat template's ids, its tools contract when given."""
@@ -614,7 +614,8 @@ class InferenceEngine:
             self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source)
 
         result = play_turn(self._session, message, self._max_tokens(decode),
-                           lambda ids, kv: self._generate_from_token_ids(ids, decode, kv_session=kv))
+                           lambda ids, kv, bound: self._generate_from_token_ids(ids, {**decode, "global.max_tokens": bound},
+                                                                                kv_session=kv))
         return result.get("text", "")
 
     def complete(self, messages: list, tools: Optional[list] = None, **kwargs) -> str:
@@ -654,14 +655,13 @@ class InferenceEngine:
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         decode = self._decode_inputs(kwargs)
         token_ids, tokenizer = self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs), self._executor.modules["tokenizer"]
-        from neurobrix.core.runtime.prompt_length import refuse_past_reach
+        from neurobrix.core.runtime.prompt_length import bound_note
         if self._agent_kv is None:
             from nbxtensor.memory.kv_session import KVSession
             ceiling, source = self.session_reach()
             self._agent_kv = KVSession(ceiling, source)
         max_tokens = self._decode_bound(decode, len(token_ids), self._agent_kv.ceiling, self._agent_kv.source)
-        refuse_past_reach("these messages need", len(token_ids), max_tokens, "a session", self._agent_kv.ceiling,
-                          self._agent_kv.source)
+        note = bound_note(len(token_ids), self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode), max_tokens)
         from neurobrix.core.state.constraint import constraint_for      # the request's grammar, its vocabulary kept
         constraint = constraint_for(grammar, tokenizer, self._pkg.defaults, self.__dict__.setdefault("_grammar_vocabs", {}))
         result = self._generate_from_token_ids(token_ids, decode, kv_session=self._agent_kv, constraint=constraint)
@@ -675,7 +675,7 @@ class InferenceEngine:
                 else result.get("text", ""))
         turn = self._agent_kv.last_turn or {}
         return {"text": text, "token_ids": list(generated), "prompt_tokens": len(token_ids),
-                "cached_tokens": int(turn.get("matched", 0)), "max_tokens": max_tokens}
+                "cached_tokens": int(turn.get("matched", 0)), "max_tokens": max_tokens, **({"note": note} if note else {})}
 
     def reply_gap(self, chat_mode=None) -> str:
         """The template's gap before a reply (core/runtime/reply_boundary) for a request that runs in chat mode: the

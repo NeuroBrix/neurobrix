@@ -49,16 +49,24 @@ def declared_chat_mode(defaults: Optional[Dict[str, Any]], asked: Any = None) ->
 
 
 def decode_bound(rendered: int, reach: int, source: str, asked: Optional[int] = None) -> int:
-    """The tokens a served generation may decode: the bound the request or the container declares (`asked`), else
-    the positions the session still holds after the `rendered` prompt — a container that declares no max_tokens
-    (Devstral, Qwen3.8) is bounded by its own window, neither refused nor given an engine number (coordinator
-    23/11 09:19). A prompt that leaves no position is refused by name."""
-    if asked is not None:
-        return int(asked)
+    """The tokens a served generation may decode: the bound the request or the container declares (`asked`), up to
+    the positions the session still holds after the `rendered` prompt — the user's value wins up to the context end
+    and is never refused for being larger (red line 9; `bound_note` says what was trimmed). A container that declares
+    no max_tokens (Devstral, Qwen3.8) is bounded by its own window, neither refused nor given an engine number
+    (coordinator 23/11 09:19). Only a prompt that leaves no position is refused by name."""
     if (left := reach - rendered) < 1:
         raise ContextLengthExceeded(f"the prompt fills {rendered} of the {reach} positions a session holds "
                                     f"({source}) and leaves none to generate")
-    return left
+    return left if asked is None else min(int(asked), left)
+
+
+def bound_note(rendered: int, reach: int, source: str, asked: Optional[int], bound: int) -> Optional[str]:
+    """The informational note of a decode bound trimmed to the context end (the OpenAI door's X-NeuroBrix-Note), None
+    when the asked bound fits."""
+    if asked is None or int(asked) <= bound:
+        return None
+    return (f"max_tokens {int(asked)} is past the context: the prompt holds {rendered} of the {reach} positions "
+            f"({source}); generating up to the context end ({bound} tokens, finish_reason length when reached)")
 
 
 class ConversationNotKept(RuntimeError):

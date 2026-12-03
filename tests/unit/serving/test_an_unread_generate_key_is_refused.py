@@ -37,6 +37,7 @@ def _engine() -> InferenceEngine:
     # executor shares with the daemon
     from types import SimpleNamespace
     e.mode, e.model_name, e._hw_profile, e._input_config, e._growth = "triton", "org/m", None, None, None
+    e.max_context = None       # no --max-context: the session holds the plan's whole reach
     e._container = SimpleNamespace(_cache_path=None)
     e._plan = e._executor.plan = SimpleNamespace(strategy="single_gpu", primary_device="cpu", loading_mode="eager")
     return e
