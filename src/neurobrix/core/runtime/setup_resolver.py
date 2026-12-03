@@ -419,16 +419,19 @@ def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary:
     )
 
 
-def _prerelease_python_refusal(probe: HardwareProbe, target_branch: str, default_branch: str, hw_summary: str) -> Optional[SetupPlan]:
+def _prerelease_python_refusal(probe: HardwareProbe, target_branch: str, default_branch: str, hw_summary: str,
+                               covered: Sequence[str]) -> Optional[SetupPlan]:
     """The plan's refusal when the running interpreter is a pre-release build (alpha, beta, release candidate): GPU
     components are built and validated on released CPython, and Triton's compiled module crashes on a pre-release one.
-    Scope "python", covering the same minor: setup provisions its newest released patch with uv. None when released."""
+    Scope "python": setup provisions the newest released patch of a minor in `covered` with uv (the running minor
+    when it is covered, see `_prerelease_targets`). None when released, or when no minor is covered here (the
+    branch's own planner then says why, by machine)."""
     tag = probe.python_prerelease
-    if not tag:
+    if not tag or not covered:
         return None
     reason = (f"Python {probe.python_release} is a pre-release build ({tag}); "
               f"Triton's compiled module crashes on it.")
-    covered = [probe.python_version]
+    covered = list(covered)
     return SetupPlan(
         default_branch=default_branch, target_branch=target_branch, action="refused",
         hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused ({reason})",
@@ -436,6 +439,21 @@ def _prerelease_python_refusal(probe: HardwareProbe, target_branch: str, default
         refusal_scope="python", covered_python=tuple(covered),
     )
 
+
+
+
+def _desired_backend(primary: DetectedDevice) -> str:
+    """The torch backend of the machine's primary device."""
+    return {"nvidia": "cuda", "amd": "rocm", "intel": "xpu", "apple": "mps", "cpu": "cpu"}.get(primary.vendor, "cpu")
+
+def _prerelease_targets(probe: HardwareProbe, primary: DetectedDevice, target_branch: str, mat: Dict[str, Any]) -> List[str]:
+    """The minors a pre-release interpreter is replaced by: its own minor on the Triton branch; on the PyTorch branch
+    the minors a validated torch build covers on this machine (`_covering_pythons`), narrowed to the running minor
+    when it is one of them."""
+    if target_branch == "triton":
+        return [probe.python_version]
+    covering = _covering_pythons(probe, primary, _desired_backend(primary), mat)
+    return [probe.python_version] if probe.python_version in covering else covering
 
 def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summary: str, default_branch: str, mat: Dict[str, Any]) -> SetupPlan:
     if probe.os_name == "windows":
@@ -644,12 +662,13 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
             target_branch = "pytorch"
     primary = _select_primary_device(tuple(devices)) if devices else DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
     hw_summary = f"{primary.name} ({primary.arch}), driver {primary.driver_version}" if primary.driver_version else f"{primary.name} ({primary.arch})"
-    prerelease = _prerelease_python_refusal(probe, target_branch, default_branch, hw_summary)
+    prerelease = _prerelease_python_refusal(probe, target_branch, default_branch, hw_summary,
+                                            _prerelease_targets(probe, primary, target_branch, mat))
     if prerelease is not None:
         return prerelease
     if target_branch == "triton":
         return _resolve_triton_plan(probe, primary, hw_summary, default_branch, mat)
-    desired_backend = {"nvidia": "cuda", "amd": "rocm", "intel": "xpu", "apple": "mps", "cpu": "cpu"}.get(primary.vendor, "cpu")
+    desired_backend = _desired_backend(primary)
     candidates, driver_floors, arch_seen, os_seen = _filter_pytorch_candidates(probe, primary, desired_backend, mat)
     if not candidates:
         return _refuse_pytorch_plan(probe, primary, hw_summary, default_branch, desired_backend, driver_floors, arch_seen, os_seen, mat)

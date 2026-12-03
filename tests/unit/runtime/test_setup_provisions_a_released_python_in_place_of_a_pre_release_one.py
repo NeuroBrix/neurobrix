@@ -30,6 +30,21 @@ def test_a_pre_release_python_is_a_python_scope_refusal_covering_the_same_minor(
     assert plan.remedy == provision_remedy(["3.11"])
 
 
+
+@pytest.mark.parametrize("covering, covered", [(["3.12", "3.13"], ("3.12", "3.13")), (["3.11", "3.12"], ("3.11",))])
+def test_on_the_pytorch_branch_a_pre_release_is_replaced_by_a_minor_torch_covers_here(monkeypatch, covering, covered):
+    # the running minor when a validated torch build covers it on this machine, else the minors that are covered
+    monkeypatch.setattr(sr, "_covering_pythons", lambda probe, primary, backend, mat: list(covering))
+    plan = resolve_runtime_plan(RC, requested_branch="pytorch")
+    assert plan.refusal_scope == "python" and plan.covered_python == covered
+    assert plan.remedy == provision_remedy(list(covered))
+
+
+def test_on_the_pytorch_branch_with_no_covered_minor_the_planner_says_why_by_machine(monkeypatch):
+    monkeypatch.setattr(sr, "_covering_pythons", lambda probe, primary, backend, mat: [])
+    plan = resolve_runtime_plan(RC, requested_branch="pytorch")
+    assert "pre-release" not in (plan.refusal_reason or "")        # no provisioning of a Python nothing covers
+
 @pytest.mark.parametrize("release,tag", [("3.12.0a7", "a7"), ("3.13.0b2", "b2"), ("3.11.0rc1", "rc1")])
 def test_every_pre_release_level_is_said_by_its_tag(release, tag):
     probe = _probe(release, minor=release[:4])
@@ -59,13 +74,14 @@ def test_a_cached_probe_from_another_build_of_the_same_minor_is_not_reused(tmp_p
     monkeypatch.setattr(sr, "_live_hw_stamp", lambda os_name, machine: "stamp")
     monkeypatch.setattr(sr, "_probe_nvidia_nvml", lambda: [V100])
     cache = tmp_path / "probe.json"
-    monkeypatch.setattr(sr, "_python_release", lambda info=None: "3.11.0rc1")
-    assert sr.detect_hardware_fast(cache_path=cache).python_release == "3.11.0rc1"
-    monkeypatch.setattr(sr, "_python_release", lambda info=None: "3.11.4")
-    monkeypatch.setattr(sr, "_probe_nvidia_nvml", lambda: pytest.fail("re-probed") or [])
-    assert sr._read_cached_probe(cache, "linux", sr.platform.machine() or "x86_64", "3.11", "stamp", "3.11.4") is None
-    monkeypatch.setattr(sr, "_probe_nvidia_nvml", lambda: [V100])
-    assert sr.detect_hardware_fast(cache_path=cache).python_release == "3.11.4"
+    minor = "%d.%d" % sr.sys.version_info[:2]          # the minor detection records: only the release differs below
+    monkeypatch.setattr(sr, "_python_release", lambda info=None: f"{minor}.0rc1")
+    assert sr.detect_hardware_fast(cache_path=cache).python_release == f"{minor}.0rc1"
+    machine = sr.platform.machine() or "x86_64"
+    assert sr._read_cached_probe(cache, "linux", machine, minor, "stamp", f"{minor}.0rc1") is not None   # same build
+    assert sr._read_cached_probe(cache, "linux", machine, minor, "stamp", f"{minor}.4") is None          # another one
+    monkeypatch.setattr(sr, "_python_release", lambda info=None: f"{minor}.4")
+    assert sr.detect_hardware_fast(cache_path=cache).python_release == f"{minor}.4"
 
 
 def _setup(monkeypatch, probe):

@@ -2,6 +2,7 @@
 builds the engine environment on it, installs this engine there and sets it up, and says where it lives; never a
 stop (owner order 2026-12-03 12:5x). Setup decides from the plan's contract (refusal_scope "python" and covered_python,
 the field NeuroBrix Studio reads too). The steps are tested with a fake runner: no network, no Python download."""
+import sys
 import types
 from pathlib import Path
 
@@ -29,10 +30,11 @@ def test_the_steps_with_uv_on_path(tmp_path):
                         which=lambda name: "/usr/local/bin/uv" if name == "uv" else None, say=lambda s: None)
     uv = "/usr/local/bin/uv"
     assert run.calls[0] == [uv, "python", "install", "3.13"]
-    assert run.calls[1] == [uv, "venv", "--seed", "--python", "3.13", str(tmp_path / "env")]
+    assert run.calls[1] == [uv, "venv", "--seed", "--python-preference", "only-managed", "--python", "3.13",
+                            str(tmp_path / "env")]
     assert run.calls[2][1:] == ["-m", "pip", "install", "--disable-pip-version-check", "neurobrix==0.7.11"]
     assert Path(run.calls[2][0]).parent.parent == tmp_path / "env"          # the new environment's own pip
-    assert run.calls[3][1:] == ["setup", "-y"] and Path(run.calls[3][0]) == done.engine
+    assert run.calls[3][1:] == ["setup", "-y", "--branch", "auto"] and Path(run.calls[3][0]) == done.engine
     assert done.env_dir == tmp_path / "env" and done.engine.parent.parent == tmp_path / "env"
 
 
@@ -153,14 +155,14 @@ class FakeUv:
                 return types.SimpleNamespace(returncode=2, stdout="", stderr="error: A virtual environment already exists")
             (target / "bin").mkdir(parents=True, exist_ok=True)
             (target / "bin" / "python").write_text("")
-        if cmd[1:3] == ["-c", "import sys; print('%d.%d' % sys.version_info[:2])"]:
+        if cmd[1:3] == ["-c", pp.PYTHON_OF]:
             return types.SimpleNamespace(returncode=0, stdout=self.version + "\n", stderr="")
         return ok
 
 
-def _provision(run, env_dir, target="3.13"):
+def _provision(run, env_dir, target="3.13", **kw):
     return pp.provision(target, env_dir=env_dir, engine_version="0.7.11", run=run, which=lambda n: "/usr/bin/uv",
-                        say=lambda s: None)
+                        say=lambda s: None, **kw)
 
 
 @pytest.fixture
@@ -175,7 +177,7 @@ def test_provisioning_twice_into_the_same_environment_reuses_it(tmp_path, posix)
     _provision(run, tmp_path / "env")                       # the second run: no venv step, the engine upgraded in place
     again = run.calls[first:]
     assert not any(c[1:2] == ["venv"] for c in again), again
-    assert any("neurobrix==0.7.11" in c for c in again) and again[-1][1:] == ["setup", "-y"]
+    assert any("neurobrix==0.7.11" in c for c in again) and again[-1][1:] == ["setup", "-y", "--branch", "auto"]
 
 
 @pytest.mark.parametrize("left", ["another-python", "empty-dir"])
@@ -194,7 +196,7 @@ def test_an_environment_there_that_is_not_the_target_is_recreated_explicitly(tmp
 def test_the_provisioned_environments_setup_carries_the_marker(tmp_path, posix):
     run = FakeUv()
     _provision(run, tmp_path / "env")
-    assert run.calls[-1][1:] == ["setup", "-y"] and run.envs[-1][pp.PROVISIONED_ENV] == "3.13"
+    assert run.calls[-1][1:] == ["setup", "-y", "--branch", "auto"] and run.envs[-1][pp.PROVISIONED_ENV] == "3.13"
 
 
 def test_the_provisioned_environments_setup_never_provisions_again(monkeypatch, capsys):
@@ -216,3 +218,37 @@ def test_covered_python_is_what_a_build_covers_on_this_machine(monkeypatch):
     plan = sr.resolve_runtime_plan(UNCOVERED_WINDOWS, matrix=mat)
     assert plan.refusal_scope == "python" and "3.98" not in plan.covered_python and plan.covered_python
     assert "3.98" in sr._supported_pythons(mat, "cpu")       # the union over every build would have named it
+
+
+def test_the_provisioned_environments_setup_is_asked_for_the_branch_being_set_up(tmp_path, posix):
+    # `neurobrix setup --branch pytorch` on an uncovered Python: the provisioned setup installs the PyTorch engine,
+    # never the platform's default branch
+    run = FakeUv()
+    _provision(run, tmp_path / "env", branch="pytorch")
+    assert run.calls[-1][1:] == ["setup", "-y", "--branch", "pytorch"]
+
+
+def test_the_environment_is_built_on_the_cpython_uv_installed_never_another_of_that_minor(tmp_path, posix):
+    run = FakeUv()
+    _provision(run, tmp_path / "env")
+    (venv,) = [c for c in run.calls if c[1:2] == ["venv"]]
+    assert venv[venv.index("--python-preference") + 1] == "only-managed", venv
+
+
+def test_an_environment_on_a_pre_release_of_the_target_minor_is_recreated_not_reused(tmp_path, posix):
+    env = tmp_path / "env"
+    (env / "bin").mkdir(parents=True)
+    (env / "bin" / "python").write_text("")
+    run = FakeUv(version="3.13rc1")                       # what PYTHON_OF answers on a 3.13.0rc1 interpreter
+    _provision(run, env)
+    venv = [i for i, c in enumerate(run.calls) if c[1:2] == ["venv"]]
+    assert len(venv) == 1 and run.envs[venv[0]].get("UV_VENV_CLEAR") == "1"
+
+
+
+def test_what_an_environments_python_answers_is_its_minor_and_any_pre_release_tag():
+    import subprocess
+    v = sys.version_info
+    tag = "" if v.releaselevel == "final" else {"alpha": "a", "beta": "b", "candidate": "rc"}[v.releaselevel] + str(v.serial)
+    out = subprocess.run([sys.executable, "-c", pp.PYTHON_OF], capture_output=True, text=True, check=True).stdout
+    assert out.strip() == f"{v.major}.{v.minor}{tag}"

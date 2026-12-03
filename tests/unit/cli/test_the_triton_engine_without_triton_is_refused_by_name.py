@@ -81,18 +81,20 @@ def test_a_triton_mode_without_triton_is_refused_before_anything_loads(command, 
     assert f"execution mode '{flag[2:].replace('-', '_')}' runs on the Triton engine" in out, out[-3000:]
 
 
-def _triton_line():
+def _triton_lines():
+    """pyproject.toml's triton requirements (one per Python range)."""
     text = (REPO / "pyproject.toml").read_text()
-    found = [m for m in re.findall(r'^\s*"(triton[^"]*)",', text, re.M)]
-    assert len(found) == 1, found
-    return found[0]
+    found = re.findall(r'^\s*"(triton[^"]*)",', text, re.M)
+    assert found, "no triton requirement in pyproject.toml"
+    return found
 
 
-def _asked() -> str:
-    """The install command for the requirement pyproject.toml declares (its name and its version floor): what the
-    refusal names, read from the same line, never a copy of the pin."""
+def _asked(machine: str = "x86_64") -> str:
+    """The install command for the requirement pyproject.toml declares for this Python on linux `machine` (its name
+    and its specifier): what the refusal names, read from the same lines, never a copy of the pin."""
     from packaging.requirements import Requirement
-    req = Requirement(_triton_line())
+    env = {"sys_platform": "linux", "platform_machine": machine}
+    (req,) = [r for r in map(Requirement, _triton_lines()) if r.marker.evaluate(env)]
     return f'pip install "{req.name}{req.specifier}"'
 
 
@@ -108,11 +110,11 @@ def test_the_refusal_says_where_a_triton_comes_from_or_that_none_exists(monkeypa
     import importlib.metadata
     import platform
     from neurobrix.core.runtime import engines
-    monkeypatch.setattr(importlib.metadata, "requires", lambda name: [_triton_line(), "numpy>=1.24.0"])
+    monkeypatch.setattr(importlib.metadata, "requires", lambda name: [*_triton_lines(), "numpy>=1.24.0"])
     monkeypatch.setattr(sys, "platform", platform_)
     monkeypatch.setattr(platform, "machine", lambda: machine)
     text = engines.triton_missing_message("execution mode 'triton'")
-    assert expect.format(asked=_asked()) in text, text
+    assert (expect.format(asked=_asked(machine)) if "{asked}" in expect else expect) in text, text
     if "PyPI publishes no triton" in text:
         assert "neurobrix setup --branch pytorch" in text and "--compiled" in text, text
 
@@ -129,7 +131,7 @@ def test_where_neurobrix_asks_for_triton_the_pytorch_engine_is_offered_by_its_fl
     import platform
     from neurobrix.core.runtime import engines
     real = importlib.util.find_spec
-    monkeypatch.setattr(importlib.metadata, "requires", lambda name: [_triton_line(), "numpy>=1.24.0"])
+    monkeypatch.setattr(importlib.metadata, "requires", lambda name: [*_triton_lines(), "numpy>=1.24.0"])
     monkeypatch.setattr(importlib.util, "find_spec",
                         lambda name, *a: None if name == "torch" and not torch_installed else real(name, *a))
     monkeypatch.setattr(sys, "platform", "linux")
