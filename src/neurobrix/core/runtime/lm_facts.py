@@ -165,6 +165,14 @@ def decoder_cache_facts(dag: Optional[Mapping[str, Any]]) -> Optional[Dict[str, 
             "v_head_dim": int(plan["v_head_dim"]), "plan": plan}
 
 
+def cross_attention_uids(dag: Mapping[str, Any]) -> frozenset:
+    """The attentions of a decoder graph that read no KV cache — its cross-attentions over the encoder's states, by the
+    flows' own reader (`core.flow.decoder_kv.attention_kinds`): Prism prices a served chunk's cached keys at every other
+    attention, never at these."""
+    from neurobrix.core.flow.decoder_kv import attention_kinds
+    return frozenset(attention_kinds(dag)[1])
+
+
 def decoder_cache_from_plan(kv_plan, facts: Mapping[str, Any], max_tokens: int, decoder: str):
     """The plan's cache for a decoder the flow opens (encoder-decoder, audio_llm, tts_llm, dual_ar,
     vlm), checked against the graph's geometry: refused
