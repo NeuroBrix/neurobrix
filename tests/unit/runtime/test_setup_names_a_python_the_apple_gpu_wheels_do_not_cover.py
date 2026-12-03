@@ -42,3 +42,37 @@ def test_the_plan_follows_the_librarys_table_not_a_list_of_its_own(monkeypatch):
     assert resolve_runtime_plan(_mac("3.15")).action == "install_triton_metal"
     refused = resolve_runtime_plan(_mac("3.12"))
     assert refused.action == "refused" and "3.15" in refused.refusal_reason
+
+
+# The plan says WHETHER a refusal depends on the Python (contract read by NeuroBrix Studio, Orchestrator 03/12 13:0x):
+# refusal_scope "python" with covered_python (the versions, "major.minor", ascending) when another Python would be
+# planned; "machine" for every other refusal; null when the plan is not refused. One field, the engine its one owner.
+CPU = DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
+
+
+def test_an_uncovered_python_on_the_apple_gpu_is_a_python_scope_refusal():
+    d = resolve_runtime_plan(_mac("3.15")).to_dict()
+    assert d["refusal_scope"] == "python"
+    assert d["covered_python"] == sorted((_version(t) for t in METAL_WHEELS), key=lambda v: tuple(map(int, v.split("."))))
+
+
+def test_a_python_no_torch_build_covers_is_a_python_scope_refusal():
+    from neurobrix.core.runtime.setup_resolver import _supported_pythons, load_runtime_matrix
+    d = resolve_runtime_plan(HardwareProbe(os_name="windows", machine="AMD64", python_version="3.99",
+                                           devices=(CPU,))).to_dict()
+    assert d["action"] == "refused" and d["refusal_scope"] == "python"
+    assert d["covered_python"] == _supported_pythons(load_runtime_matrix(), "cpu") and d["covered_python"]
+
+
+@pytest.mark.parametrize("probe,branch", [
+    (HardwareProbe(os_name="macos", machine="x86_64", python_version="3.12", devices=(CPU,)), None),       # the machine
+    (HardwareProbe(os_name="windows", machine="AMD64", python_version="3.12", devices=(CPU,)), "triton"),  # the branch
+])
+def test_a_refusal_another_python_would_not_lift_is_a_machine_scope_refusal(probe, branch):
+    d = resolve_runtime_plan(probe, requested_branch=branch).to_dict()
+    assert d["action"] == "refused" and d["refusal_scope"] == "machine" and d["covered_python"] == []
+
+
+def test_a_plan_that_is_not_refused_has_no_scope():
+    d = resolve_runtime_plan(_mac(_version(sorted(METAL_WHEELS)[0]))).to_dict()
+    assert d["refusal_scope"] is None and d["covered_python"] == []
