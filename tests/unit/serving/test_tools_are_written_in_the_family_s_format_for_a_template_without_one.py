@@ -50,7 +50,7 @@ def _expected_system():
 
 def test_the_family_declares_a_dialect_and_its_text_for_a_template_without_a_format():
     parser = select_parser(_NO_FORMAT, "llm")
-    assert parser.format_name == _declared()["dialect"] and all(parser.declared[k] == _declared()[k] for k in ("system", "call", "between_calls", "result"))
+    assert parser.format_name == _declared()["dialect"] and all(parser.declared[k] == _declared()[k] for k in ("system", "call", "result"))
     assert select_parser(_NO_FORMAT) is None          # without a family: the template's own declaration only
 
 
@@ -114,3 +114,24 @@ def test_a_history_on_a_template_with_its_own_format_is_handed_to_it_unchanged()
     engine._rendered(_HISTORY, TOOLS)
     (messages, kw), = engine._executor.modules["tokenizer"].seen
     assert messages == _HISTORY and kw["tools"] == TOOLS
+
+
+def test_two_past_calls_are_written_apart_as_the_envelope_separates_them_and_read_back_as_two():
+    """The text between two calls is the dialect's own (`call_separator`, the one its grammar envelope writes), read
+    back by its parser as the two calls."""
+    from neurobrix.serving.tool_calls.parsers import ToolCall
+    two = [{"role": "user", "content": "weather?"},
+           {"role": "assistant", "content": "", "tool_calls": [
+               {"id": "a", "type": "function", "function": {"name": "get_weather", "arguments": {"city": "Paris"}}},
+               {"id": "b", "type": "function", "function": {"name": "get_weather", "arguments": {"city": "Rome"}}}]}]
+    parser = select_parser(_NO_FORMAT, "llm")
+    text = parser.with_declared_tools(two, None)[1]["content"]
+    calls = [_filled("call", name=json.dumps("get_weather"), arguments=json.dumps({"city": c})) for c in ("Paris", "Rome")]
+    assert text == parser.call_separator.join(calls)
+    assert parser.parse(text).calls == [ToolCall("get_weather", {"city": "Paris"}), ToolCall("get_weather", {"city": "Rome"})]
+
+
+def test_the_envelope_separates_calls_with_the_dialect_s_own_separator():
+    from neurobrix.serving.tool_calls.envelope import envelope
+    parser = select_parser(_NO_FORMAT, "llm")
+    assert envelope(parser, TOOLS, lambda text: list(text.encode()))["sep"] == parser.call_separator

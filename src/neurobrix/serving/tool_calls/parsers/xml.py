@@ -39,6 +39,7 @@ class XmlToolCallParser(ToolCallParser):
     format_name = "xml"
     start_marker = "<tool_call>"
     end_marker = "</tool_call>"
+    call_separator = "\n"
     inner_markers = _INNER
 
     def parse(self, text: str) -> ParseResult:

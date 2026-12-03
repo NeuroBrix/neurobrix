@@ -8,7 +8,7 @@ the DIALECT MARKERS in the template decide (R15).
 
 from typing import Optional
 
-from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser
+from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser, UnansweredToolResult
 from neurobrix.serving.tool_calls.parsers.glm import GlmToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonfmt import JsonToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonlist import JsonListToolCallParser
@@ -19,6 +19,7 @@ __all__ = [
     "ParseResult",
     "ToolCall",
     "ToolCallParser",
+    "UnansweredToolResult",
     "GlmToolCallParser",
     "XmlToolCallParser",
     "JsonToolCallParser",
@@ -59,7 +60,7 @@ def select_parser(template_text: str, family: Optional[str] = None) -> Optional[
     declared = (get_family_config(family).get("tools") or {}).get("declared_format")
     if not declared:
         return None
-    texts = ("system", "call", "between_calls", "result")
+    texts = ("system", "call", "result")
     if declared.get("dialect") not in _DIALECTS or not all(isinstance(declared.get(k), str) for k in texts):
         raise ValueError(f"config/families/{family}.yml tools.declared_format: `dialect` is one of {sorted(_DIALECTS)} "
                          f"and {texts} its texts, got {declared!r}")

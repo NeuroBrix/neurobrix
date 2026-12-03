@@ -352,6 +352,24 @@ def test_a_tool_that_is_not_a_function_object_is_the_client_s_error_named_by_its
     assert status == 200 and body["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "get_weather", body
 
 
+def test_a_tool_result_answering_no_earlier_call_is_the_client_s_error_on_a_template_without_a_format(make):
+    """A template without a tool-call format writes a tool's result naming the function it answers, found by its call
+    id: a result whose tool_call_id matches no earlier call (and which names none) answers 400 naming that field,
+    never a 500. A result that matches its call is served."""
+    _, base = make(FakeEngine(template="{% for m in messages %}{{ m.content }}{% endfor %}"))
+    call = {"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{}"}}
+    for answered, want in (("call_9", 400), ("call_1", 200)):
+        status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "tool_choice": "none",
+            "tools": [{"type": "function", "function": {"name": "get_weather"}}], "messages": [
+                {"role": "user", "content": "weather?"}, {"role": "assistant", "content": None, "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": answered, "content": "sunny"}]})
+        if want == 400:
+            _assert_error(status, body, 400, param="messages[2].tool_call_id")
+            assert body["error"]["type"] == "invalid_request_error" and "call_9" in body["error"]["message"], body
+        else:
+            assert status == 200, body
+
+
 def test_tools_on_a_model_without_a_chat_template_are_refused_by_name(make):
     _, base = make(FakeEngine(template=""))
     status, body, _ = _post(base + "/v1/chat/completions", {

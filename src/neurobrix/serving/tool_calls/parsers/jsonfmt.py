@@ -21,6 +21,7 @@ class JsonToolCallParser(ToolCallParser):
     format_name = "json"
     start_marker = "<tool_call>"
     end_marker = "</tool_call>"
+    call_separator = "\n"
 
     def parse(self, text: str) -> ParseResult:
         result = ParseResult()

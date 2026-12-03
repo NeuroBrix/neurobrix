@@ -345,9 +345,10 @@ def _text_of(content) -> Tuple[str, List[Dict[str, Any]]]:
     return "".join(texts), media
 
 
-def _template_messages(messages) -> List[Dict[str, Any]]:
+def _template_messages(messages, template: str, family: str) -> List[Dict[str, Any]]:
     """The caller's OpenAI messages as the chat template reads them (the transformers convention): text content,
-    an assistant's tool calls with their arguments as an object."""
+    an assistant's tool calls with their arguments as an object, each tool result answering an earlier call where
+    the template has no tool-call format of its own (_results_answered)."""
     if not isinstance(messages, list) or not messages:
         raise errors.ApiError(400, "`messages` must be a non-empty list", param="messages")
     out = []
@@ -376,7 +377,21 @@ def _template_messages(messages) -> List[Dict[str, Any]]:
             if key in m:
                 msg[key] = m[key]
         out.append(msg)
-    return out
+    return _results_answered(out, template, family)
+
+
+def _results_answered(messages, template: str, family: str) -> List[Dict[str, Any]]:
+    """`messages`, once the history the family's declared format writes for a template without a tool-call format
+    (parsers.select_parser) holds: a tool result that answers no earlier call is the request's fault, a 400 naming
+    its tool_call_id. A template with its own format writes its history itself."""
+    from neurobrix.serving.tool_calls.parsers import UnansweredToolResult, select_parser
+    parser = select_parser(template, family) if any(m["role"] == "tool" for m in messages) else None
+    if parser is not None and parser.declared is not None:
+        try:
+            parser.with_declared_tools(messages, None)
+        except UnansweredToolResult as e:
+            raise errors.ApiError(400, str(e), param=f"messages[{e.index}].tool_call_id") from e
+    return messages
 
 
 def _call_record(op_id: str, index: int, call, tools) -> Dict[str, Any]:
@@ -541,7 +556,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     template = engine.chat_template_text()
     ctk = _parse_chat_template_kwargs(body, template)
     if "agent" in served.supported:
-        messages = _template_messages(body.get("messages"))
+        messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
         if tools:
             from neurobrix.serving.tool_calls.parsers import select_parser
