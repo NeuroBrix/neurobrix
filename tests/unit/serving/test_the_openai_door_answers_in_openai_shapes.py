@@ -850,3 +850,23 @@ def test_a_history_compacted_before_the_ceiling_is_announced_in_the_reply(make):
     _, base2 = make(FakeEngine())
     _, none, _ = _post(base2 + "/v1/chat/completions", {"model": "fake-model", "messages": msgs})
     assert "compaction" not in none
+
+
+def test_an_engine_failure_after_a_request_refusal_is_a_500_not_the_requests_400(make, monkeypatch):
+    """A refusal for the request's own fault followed by an engine failure (the device sync) is an engine failure:
+    the 500, never the request's 400 (the refusal's code does not survive a second, engine-side failure)."""
+    from neurobrix.core.runtime.prompt_length import ContextLengthExceeded
+    engine = FakeEngine()
+
+    def refuse(*a, **k):
+        raise ContextLengthExceeded("the summary request needs 396 positions")
+    engine.complete_turn = refuse
+
+    def sync_fails():
+        raise RuntimeError("device sync failed on cuda:0")
+    engine.sync_devices = sync_fails
+    _, base = make(engine)
+    status, body, _ = _post(base + "/v1/chat/completions",
+                            {"model": "fake-model", "messages": [{"role": "user", "content": "x"}]})
+    _assert_error(status, body, 500, code="engine_error")
+    assert "device sync failed" in body["error"]["message"], body

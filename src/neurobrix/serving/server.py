@@ -828,6 +828,7 @@ class ServingDaemon:
                         traceback.print_exc()
                         self._check_sticky_fault(e2)
                         error = f"{e}; and the reload after the Intel GPU's refusal failed: {e2}"
+                        api_code = None                            # an engine failure too: no longer the request's alone
                 finally:
                     honoured = decode_stop.honoured_at()
                     decode_stop.unbind()
@@ -840,6 +841,7 @@ class ServingDaemon:
                     traceback.print_exc()
                     self._check_sticky_fault(e)
                     error = f"{error}; device sync failed: {e}" if error else f"device sync failed: {e}"
+                    api_code = None                                # an engine failure: never answered as the request's 400
                     honoured = None   # an unsynced device is never an acknowledged stop
                 self._last_activity = time.monotonic()
                 if self._keep_alive == 0.0:
