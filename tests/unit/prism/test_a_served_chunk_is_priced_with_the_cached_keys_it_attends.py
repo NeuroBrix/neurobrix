@@ -10,8 +10,10 @@ memory twice: the 15th chunk's 480 MiB mask (4 096 x 61 440 keys, fp16), then a 
 
 What this file does if the code is wrong:
 1. the reserve is not rows x keys x the mask's item size per engine, or a non-positive extent is taken — red;
-2. TinyLlama's served plan with the keys stated prices its decoder exactly that reserve more than without them — fp16
-   on the compiled engine, float32 on the Triton engine — red on a tree that prices nothing (difference 0);
+2. TinyLlama's served plan with the keys stated prices its decoder that reserve more than without them — exactly on the
+   compiled engine (fp16; a V100's compiled attention writes no scores), and beside the scores its attention writes over
+   the cached keys on the Triton engine (float32 mask; test_a_served_chunk_s_attention_is_priced_at_the_dearest_key_
+   length_it_meets.py proves that figure) — red on a tree that prices nothing (difference 0);
 3. the plan `solve_served` returns was not solved with the cached keys and their dtype stated — red;
 4. a run's plan (no cached keys) moves — red.
 
@@ -53,7 +55,10 @@ def test_the_decoder_is_priced_the_mask_more_when_the_keys_are_stated(monkeypatc
                                    dataclasses.replace(at, prefill_keys=2048, prefill_key_dtype="float16"), serve_mode=True,
                                    mode=mode)
     more = with_keys.component_memory["model"].activation_bytes - without.component_memory["model"].activation_bytes
-    assert more == 512 * 2048 * itemsize, (more, 512 * 2048 * itemsize)
+    if mode == "compiled":
+        assert more == 512 * 2048 * itemsize, (more, 512 * 2048 * itemsize)
+    else:
+        assert more > 512 * 2048 * itemsize, (more, 512 * 2048 * itemsize)
     assert with_keys.component_memory["lm_head"].activation_bytes == without.component_memory["lm_head"].activation_bytes
 
 

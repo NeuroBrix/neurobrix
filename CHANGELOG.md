@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- **A long served conversation no longer fails with an out-of-memory error on a plan that should fit**: on the Triton engine, a turn whose prompt continued a growing conversation could stop with HTTP 500 "GPU malloc failed" at an attention layer once the cached context passed the prompt size the plan was sized for. The plan now reserves what each prompt chunk's attention needs over every context length the session can reach, so a served model that starts keeps answering as its conversation grows.
 
 ## [0.7.11] - 2026-12-03
 ### Fixed

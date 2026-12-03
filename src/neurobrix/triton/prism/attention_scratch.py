@@ -11,7 +11,9 @@ memory (exact: each query row's softmax is its own), and Prism prices exactly wh
 ONE budget: Prism computes it from the profile (`PrismSolver._attention_budget`), prices with it and states it on every
 component it places on such a device (`ComponentAllocation.attention_scores_budget_bytes`); the engine cuts with the
 figure the plan states, never with a reading of its own. The chunk sizes are the TilingEngine's (`tiling_sizes.
-sdpa_chunk_plan`), the row block the vendor's `memory.sdpa_math_min_chunk_rows`. Torch-free (Prism imports it).
+sdpa_chunk_plan`), the row block the vendor's `memory.sdpa_math_min_chunk_rows`. The Triton engines run their own
+attention: what their route holds is `triton_scratch`; a serving session's chunk meets every key length `keys_met`.
+Torch-free (Prism imports it).
 """
 from __future__ import annotations
 
@@ -90,3 +92,67 @@ def scratch_bytes(memory: Dict[str, Any], budget: Optional[int], batch: int, hea
         return sdpa_scores_bytes(batch, heads, tq, tk)
     group, rows = plan
     return chunks_in_flight(memory) * sdpa_scores_bytes(1, group, rows, tk)
+
+
+def keys_met(tk: int, keys_upto: Optional[int]) -> range:
+    """The key lengths an attention meets: its own `tk` alone, or — a serving session's prefill chunk, which attends over
+    the cache's keys gathered as whole pages (`nbxtensor.memory.paged_kv.chunk_attention`) — every length from its own
+    rows up to the cache's reach `keys_upto` as the session grows. Prism prices the dearest of them: priced at its own
+    rows, Qwen3-Coder-30B-A3B's 1 024-row chunk wrote 256 MB of scores over 2 048 cached keys on a V100-32GB where the
+    plan held room for those of 1 024."""
+    return range(int(tk), max(int(tk), int(keys_upto or 0)) + 1)
+
+
+def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
+    """(batch, heads, Tq, Tk, D=, Dv=, Hk=, mask=, keys_upto=) -> what the Triton engines' attention holds while it runs
+    beside its inputs and its output: what THEIR route writes — the wrappers' own `launch_keys.sdpa_route` over each
+    device's facts — the deterministic math route's fp32 scores and their softmax at the value's width, a chunked route
+    one chunk of them, the flash route none; priced at the dearest device the plan may run on. Unpriced, Wan2.2-I2V-A14B's
+    cross-attention (q 2 x 40 x 4 680, k 512, under the V100's math budget) wrote its 731 MB of scores beside a piece cut
+    to the card's edge and ran out of memory (2026-10-28).
+
+    `routes`: per device, (its math scores budget, row block, chunk ceiling, matrix unit); `unit_dtype` the run dtype's
+    NBXDtype, `native_bf16` per device the run's flag, `dtype` its name. `keys_upto`: a serving session's prefill chunk
+    over the cached keys (`keys_met`): its explicit mask made dense, the keys and values gathered from the pages as
+    buffers of their own, at the dearest key length. Its route is a step function of the key length and, within one
+    step, what it holds only grows with the keys: the dearest is the last length of a step, computed once per shape."""
+    from nbxtensor.ops import attention_wrappers as _aw
+    from nbxtensor.ops import launch_keys as _lk
+    from nbxtensor.ops.operand import Spec
+    takes, dearest = {}, {}                          # (device route, head dim) -> the unit runs its flash; chunk prices
+
+    def way(i, b, h, tq, tk, D, Dv):
+        budget, min_rows, max_chunks, unit = routes[i]
+        if (i, D) not in takes:
+            takes[(i, D)] = _lk.unit_flash_takes(D, unit_dtype, unit_dtype, unit_dtype, unit)
+        return _lk.sdpa_route(b, h, tq, tk, D, Dv, budget, min_rows, max_chunks, unit_flash=takes[(i, D)])
+
+    def at(b, h, tq, tk, D, Dv, hk, mask, gathered):
+        # the math route's buffers as the wrapper takes them (`attention_wrappers.math_attention_cost` /
+        # `chunked_math_attention_cost`: the scores' product, its scale, a mask made dense, the softmax, the casts, the
+        # output's product), less the output the walk already counts
+        q = Spec.contiguous((b, h, tq, D), dtype)
+        k = Spec.contiguous((b, hk, tk, D), dtype)
+        v = Spec.contiguous((b, hk, tk, Dv), dtype)
+        m = Spec.contiguous((b, 1, tq, tk), dtype) if mask else None
+        worst = 0
+        for i in range(len(routes)):
+            route, rows = way(i, b, h, tq, tk, D, Dv)
+            if route == "flash":
+                continue
+            facts = dict(native_bf16=native_bf16[i], force_accum=False, contract_half=False, unit=routes[i][3])
+            cost = (_aw.math_attention_cost(q, k, v, m, False, **facts) if route == "math"
+                    else _aw.chunked_math_attention_cost(q, k, v, rows, m, False, **facts))
+            worst = max(worst, cost.peak_bytes - sum(x.nbytes for x in cost.outputs))
+        return worst + (k.nbytes + v.nbytes if gathered else 0)
+
+    def scratch(b, h, tq, tk, D, Dv, Hk=None, mask=False, keys_upto=None):
+        hk = int(Hk or h)
+        if not keys_upto:
+            return at(b, h, tq, tk, D, Dv, hk, mask, False)
+        key = (b, h, tq, tk, D, Dv, hk, int(keys_upto))
+        if key not in dearest:
+            last = {tuple(way(i, b, h, tq, n, D, Dv) for i in range(len(routes))): n for n in keys_met(tk, keys_upto)}
+            dearest[key] = max(at(b, h, tq, n, D, Dv, hk, True, True) for n in last.values())
+        return dearest[key]
+    return scratch

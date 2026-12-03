@@ -14,7 +14,9 @@ Contract.
   solved with the chunk's rows AND the cached keys it attends (`InputConfig.seq_len`, `prefill_keys` = the first
   plan's reach, `prefill_key_dtype`), so the reserve its attention over the whole cache spends — one figure,
   `price.session_chunk_attention_bytes`, which both engines' wrappers read from the plan's own chunk, reach and dtype
-  — is in the price (`chunk_mask_bytes`); the plan the raise holds is the first one priced so.
+  — is in the price (`chunk_mask_bytes`), and the scores its attention writes over those keys, at the dearest key
+  length up to the reach, are in the decoder's walk (`ActivationProfiler._attention_scratch_of`, `cached_keys`); the
+  plan the raise holds is the first one priced so.
 - Unchanged, the first plan and the caller's config, when the plan has no KV cache, no chunk, or a chunk chosen from
   certified times (triton/prism/prefill_chunk.py): that choice is not this module's.
 - Refuses nothing: a size no plan fits (the solve's RuntimeError) or that moves a resident ends the raise at the size

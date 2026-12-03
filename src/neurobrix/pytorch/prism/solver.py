@@ -1636,16 +1636,16 @@ class PrismSolver:
         found = self._attention_budget(profile)
         if found is None:
             return None
-        from neurobrix.pytorch.prism.attention_scratch import scratch_bytes
+        from neurobrix.pytorch.prism.attention_scratch import keys_met, scratch_bytes
         memory, budget = found
-        return lambda b, h, tq, tk, **_: scratch_bytes(memory, budget, b, h, tq, tk)
+        # `keys_upto`: a serving session's chunk over the cached keys, priced at the dearest key length it meets
+        return lambda b, h, tq, tk, keys_upto=None, **_: max(scratch_bytes(memory, budget, b, h, tq, n) for n in keys_met(tk, keys_upto))
 
     def _triton_attention_scratch(self, profile, dtype: str):
         if profile is None or not profile.devices:
             return None
         from neurobrix.pytorch.prism.attention_scratch import vendor_memory
         from nbxtensor.ops import tiling_sizes as _ts
-        from nbxtensor.ops import launch_keys as _lk
         from nbxtensor.dtype.nbx_dtype import NBXDtype
         # the route the wrappers take on EACH card the plan may run on (`wrappers._sdpa_math_scores_budget_bytes_for`:
         # the executing device's budget, `tiling_sizes.sdpa_math_scores_budget`), priced at the dearest of them: on a
@@ -1665,36 +1665,10 @@ class PrismSolver:
                                                        device.memory_mb),
                            int(memory.get("sdpa_math_min_chunk_rows") or 0), int(memory.get("sdpa_math_max_chunks") or 0),
                            unit))
-        # `dtype`: the dtype the component runs at (`_run_dtype`, the DtypeEngine's resolution the executor receives)
-        unit_dtype = NBXDtype[dtype]                    # an unknown dtype is refused by name
-        native_bf16 = [bool(profile.has_native_bf16)] * len(profile.devices)   # the run's flag is the profile's (`set_hardware_profile`)
-        takes = {}                                      # (device route, head dim) -> the unit runs its flash
-
-        def scratch(b, h, tq, tk, D, Dv, Hk=None, mask=False):
-            # the math route's buffers as the wrapper takes them (`attention_wrappers.math_attention_cost` /
-            # `chunked_math_attention_cost`: the scores' product, its scale, a mask made dense, the softmax, the casts,
-            # the output's product), less the output the walk already counts; the flash route writes no scores
-            from nbxtensor.ops import attention_wrappers as _aw
-            from nbxtensor.ops.operand import Spec
-            hk = int(Hk or h)
-            q = Spec.contiguous((b, h, tq, D), dtype)
-            k = Spec.contiguous((b, hk, tk, D), dtype)
-            v = Spec.contiguous((b, hk, tk, Dv), dtype)
-            m = Spec.contiguous((b, 1, tq, tk), dtype) if mask else None
-            worst = 0
-            for i, (budget, min_rows, max_chunks, unit) in enumerate(routes):
-                if (i, D) not in takes:
-                    takes[(i, D)] = _lk.unit_flash_takes(D, unit_dtype, unit_dtype, unit_dtype, unit)
-                route, rows = _lk.sdpa_route(b, h, tq, tk, D, Dv, budget, min_rows, max_chunks,
-                                             unit_flash=takes[(i, D)])
-                if route == "flash":
-                    continue
-                facts = dict(native_bf16=native_bf16[i], force_accum=False, contract_half=False, unit=unit)
-                cost = (_aw.math_attention_cost(q, k, v, m, False, **facts) if route == "math"
-                        else _aw.chunked_math_attention_cost(q, k, v, rows, m, False, **facts))
-                worst = max(worst, cost.peak_bytes - sum(x.nbytes for x in cost.outputs))
-            return worst
-        return scratch
+        # `dtype`: the dtype the component runs at (`_run_dtype`, the DtypeEngine's resolution the executor receives); the
+        # run's bf16 flag is the profile's (`set_hardware_profile`)
+        from neurobrix.pytorch.prism.attention_scratch import triton_scratch
+        return triton_scratch(routes, NBXDtype[dtype], [bool(profile.has_native_bf16)] * len(profile.devices), dtype)
 
     def _op_workspace(self, profile):
         """(op_type, x_shape, x_width, out_width) -> the bytes the compiled engine's implementation of an op holds beside
@@ -4458,7 +4432,7 @@ class PrismSolver:
                         # unfloored map.
                         placement_floor=True,
                         in_place_weight_reads=_in_place,
-                        attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules,
+                        attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                     )
                     self.__dict__.setdefault("_output_elements", {})[comp.name] = int(ap.output_elements)
                     # The request's symbols, compute width AND each activation's runtime width, for
@@ -4535,7 +4509,7 @@ class PrismSolver:
                                 # The residual-chain sentinels carry nothing.
                                 source_holding_uids=fusion_uids | f2a_uids,
                                 in_place_weight_reads=_in_place,
-                        attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules,
+                        attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                                 tiled_convs=conv_tiles,
                             )
                             activation_bytes = ap_tiled.peak_bytes
@@ -4561,7 +4535,7 @@ class PrismSolver:
                                 inplace_adds=inplace_adds,
                                 widths=widths,
                                 in_place_weight_reads=_in_place,
-                        attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules,
+                        attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                                 tiled_convs=conv_tiles,
                             )
                             activation_bytes = ap_tiled.peak_bytes
@@ -4844,6 +4818,16 @@ class PrismSolver:
         manifest = container.get_manifest() or {}
         return decode_sequences(self._flow_topology(container), self._read_defaults(container) or {},
                                 family=manifest.get("family"))
+
+    def _cached_keys(self, container, comp_name: str, input_config) -> Optional[int]:
+        """The cached keys `comp_name`'s attention reads beside its own rows: a serving session's prefill chunk over the
+        cache's reach (`InputConfig.prefill_keys`, `pytorch/prism/served_prefill.py`), on the flow's decoder only
+        (`_kv_declared`); None for every other component and for a run."""
+        keys = getattr(input_config, "prefill_keys", None)
+        if not keys:
+            return None
+        declared = self._kv_declared(container)
+        return int(keys) if declared is not None and declared[0] == comp_name else None
 
     def _kv_declared(self, container):
         """(decoder, its declared KV state) — the container's `state` section (core/state/price.py) — or None when the
@@ -8796,7 +8780,7 @@ class PrismSolver:
             inplace_adds=inplace, widths=widths, source_holding_uids=fusion | f2a,
             in_place_weight_reads=profiler.weight_transposes_free(engine, input_config, comp.name), attention_scratch=self._attention_scratch(profile, comp_dtype),
             conv3d_workspace=self._conv3d_workspace(profile, comp_dtype), op_workspace=self._op_workspace(profile),
-            tiled_convs=tiled)
+            tiled_convs=tiled, cached_keys=self._cached_keys(container, comp.name, input_config))
         return int(self._scale_activations_to_request(comp, ap.peak_bytes, input_config)), str(ap.peak_op_uid or "")
 
     def _try_layer_streaming(
@@ -9216,7 +9200,7 @@ class PrismSolver:
                     _ap = ActivationProfiler(graph)
                     for _uid, _op in (graph.get("ops") or {}).items():
                         if _is_attention(_op.get("op_type")):
-                            _b = _ap._attention_scratch_of(_op, _sizing[0], _scr)
+                            _b = _ap._attention_scratch_of(_op, _sizing[0], _scr, self._cached_keys(container, comp_name, getattr(self, "_input_config", None)))
                             if _b:
                                 _extra[_uid] = _extra.get(_uid, 0) + int(_b)
                 _cutter = LayerPartitioner(graph, _piece_sizes, symbol_map=_sizing[0],
