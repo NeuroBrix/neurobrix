@@ -20,15 +20,37 @@ PACKAGE_ROOT = Path(__file__).parent.parent
 # `core.paths` now, which resolves environment -> ~/.neurobrix/paths.json ->
 # default and REFUSES a configured location that does not exist.
 #
-# Resolved at import, as they always were, so every `from .utils import CACHE_DIR`
-# keeps working. `core.paths.cache_dir()` is the live call.
+# Resolved lazily on demand via helpers and PEP 562 `__getattr__`, so importing
+# `neurobrix.cli.utils` (or running `--help`, `--version`, `setup`, `doctor`)
+# never touches the filesystem or fails on an invalid store/cache path.
 from neurobrix.core.paths import cache_dir as _cache_dir
 from neurobrix.core.paths import neurobrix_home as _home
 from neurobrix.core.paths import store_dir as _store_dir
 
-NEUROBRIX_HOME = _home()
-STORE_DIR = _store_dir()               # Downloaded .nbx files
-CACHE_DIR = _cache_dir()               # Extracted models (runtime)
+
+def get_neurobrix_home() -> Path:
+    override = globals().get("NEUROBRIX_HOME")
+    return override if override is not None else _home()
+
+
+def get_store_dir() -> Path:
+    override = globals().get("STORE_DIR")
+    return override if override is not None else _store_dir()
+
+
+def get_cache_dir() -> Path:
+    override = globals().get("CACHE_DIR")
+    return override if override is not None else _cache_dir()
+
+
+def __getattr__(name: str):
+    if name == "NEUROBRIX_HOME":
+        return _home()
+    if name == "STORE_DIR":
+        return _store_dir()
+    if name == "CACHE_DIR":
+        return _cache_dir()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Registry.
 #
@@ -68,7 +90,7 @@ def resolve_model_arg(asked: str) -> str:
     import sys
     from neurobrix.nbx.names import NameRefused, resolve
     try:
-        entry, note = resolve(CACHE_DIR, asked)
+        entry, note = resolve(get_cache_dir(), asked)
     except NameRefused as e:
         logging.getLogger("neurobrix.cli").error(f"Error: {e}")
         sys.exit(1)
@@ -95,7 +117,8 @@ def find_model(model_name: str) -> Path:
     Raises:
         FileNotFoundError: If model not found
     """
-    cache_model = CACHE_DIR / model_name
+    cache_dir = get_cache_dir()
+    cache_model = cache_dir / model_name
     if cache_model.exists() and (cache_model / "manifest.json").exists():
         nbx_in_cache = cache_model / "model.nbx"
         if nbx_in_cache.exists():
@@ -105,7 +128,7 @@ def find_model(model_name: str) -> Path:
 
     # Not found — provide helpful error
     from neurobrix.nbx.names import accepted_names
-    available = [f"  - {name}" for name in accepted_names(CACHE_DIR)]     # the names --model accepts, never folders
+    available = [f"  - {name}" for name in accepted_names(cache_dir)]     # the names --model accepts, never folders
 
     error_msg = f"Model '{model_name}' not found.\n"
     if available:
@@ -117,7 +140,7 @@ def find_model(model_name: str) -> Path:
         # that has them — someone reaching for sudo over a permissions hunch
         # then has no way to see why (hub walkthrough, 2026-09-03).
         error_msg += (
-            f"No models installed in {CACHE_DIR}\n"
+            f"No models installed in {cache_dir}\n"
             "  Install from registry: neurobrix import <org>/<model>\n"
             "  Note: models live under the invoking user's home directory, so "
             "`sudo neurobrix ...`\n"
