@@ -13,6 +13,7 @@ component it places on such a device (`ComponentAllocation.attention_scores_budg
 figure the plan states, never with a reading of its own. The chunk sizes are the TilingEngine's (`tiling_sizes.
 sdpa_chunk_plan`), the row block the vendor's `memory.sdpa_math_min_chunk_rows`. The Triton engines run their own
 attention: what their route holds is `triton_scratch`; a serving session's chunk meets every key length `keys_met`.
+What the compiled engine's attention holds, its scores and a served chunk's gathered keys, is `compiled_scratch`.
 Torch-free (Prism imports it).
 """
 from __future__ import annotations
@@ -103,6 +104,32 @@ def keys_met(tk: int, keys_upto: Optional[int]) -> range:
     return range(int(tk), max(int(tk), int(keys_upto or 0)) + 1)
 
 
+def compiled_scratch(memory: Optional[Dict[str, Any]], budget: Optional[int]):
+    """(batch, heads, Tq, Tk, D=, Dv=, Hk=, keys_upto=, key_dtype=) -> what the compiled engine's attention holds while
+    it runs beside its inputs and its output, on every device: the scores it writes (`scratch_bytes`; none where the
+    device writes none, `budget` None) and, for a serving session's prefill chunk over the cached keys (`keys_upto`),
+    the keys and values it gathers from the pages at the cache's dtype `key_dtype` (`paged_kv_cache.whole_pages`):
+    each sequence's pages indexed, laid out as [heads, keys, dim], then stacked — at the stack the sequences' copies
+    and the stacked ones are held together, twice the gathered keys and values; once stacked, the attention runs beside
+    them. Priced at the dearest key length the chunk meets (`keys_met`). The chunk's dense mask is its own reserve
+    (`served_prefill.chunk_mask_bytes`), never here; the Triton engines price their own gather (`triton_scratch`)."""
+    from nbxtensor.dtype import itemsize as _itemsize
+
+    def scratch(b, h, tq, tk, D=None, Dv=None, Hk=None, keys_upto=None, key_dtype=None, **_):
+        if not keys_upto:
+            return scratch_bytes(memory, budget, b, h, tq, tk)
+        if key_dtype is None:
+            raise ValueError("ZERO FALLBACK: a served prefill chunk over the cached keys states no cache dtype "
+                             "(InputConfig.prefill_key_dtype): the keys and values it gathers are priced at it")
+        per_key = int(b) * int(Hk or h) * (int(D) + int(Dv)) * _itemsize.itemsize(key_dtype)
+        lengths = keys_met(tk, keys_upto)
+        # beside the scores at each key length it meets; a device that writes none holds the gathered keys alone
+        beside = (max(per_key * n + scratch_bytes(memory, budget, b, h, tq, n) for n in lengths)
+                  if budget is not None else per_key * lengths[-1])
+        return max(beside, 2 * per_key * lengths[-1])
+    return scratch
+
+
 def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
     """(batch, heads, Tq, Tk, D=, Dv=, Hk=, mask=, keys_upto=) -> what the Triton engines' attention holds while it runs
     beside its inputs and its output: what THEIR route writes — the wrappers' own `launch_keys.sdpa_route` over each
@@ -146,7 +173,9 @@ def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
             worst = max(worst, cost.peak_bytes - sum(x.nbytes for x in cost.outputs))
         return worst + (k.nbytes + v.nbytes if gathered else 0)
 
-    def scratch(b, h, tq, tk, D, Dv, Hk=None, mask=False, keys_upto=None):
+    def scratch(b, h, tq, tk, D, Dv, Hk=None, mask=False, keys_upto=None, key_dtype=None):
+        # `key_dtype`, the cache's: the Triton engine widens the pages to the query's (`paged_kv.chunk_attention`), so
+        # its gathered keys are priced at `dtype`, never at it
         hk = int(Hk or h)
         if not keys_upto:
             return at(b, h, tq, tk, D, Dv, hk, mask, False)
