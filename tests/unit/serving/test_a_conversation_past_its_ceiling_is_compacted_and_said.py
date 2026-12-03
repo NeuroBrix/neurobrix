@@ -181,3 +181,32 @@ def test_a_bound_asked_past_the_reach_compacts_for_the_policys_room_then_is_trim
     result = play_turn(s, "d" * 10, 500, model)
     assert result["compaction"] is not None and result["text"] == "ok"
     assert result["max_tokens"] == 50 - len(s.render(s.messages[:-1])) < 500 and "500" in result["note"]
+
+
+def test_the_policy_is_read_only_when_a_turn_needs_it():
+    # qa 1664 m2: a family that ever lacks the block fails no request that needs no compaction; the one that does is
+    # refused by name
+    def missing():
+        raise RuntimeError("ZERO FALLBACK: no context.compaction")
+    msgs = [{"role": "user", "content": "a" * 10}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "b"}]
+    assert fit_conversation(msgs, _render, 100, "src", 8, None, missing) == (msgs, None)      # fits: never read
+    with pytest.raises(RuntimeError, match="context.compaction"):
+        fit_conversation(msgs, _render, 18, "src", 8, lambda r, b: "S", missing)             # must compact: read
+
+
+def test_a_history_the_door_already_folded_is_folded_again_with_the_same_summary_at_no_generation():
+    # qa 1664 m1: a client that ignores `compaction.messages` re-sends the history it was told to replace; the door
+    # recognises it (the folds it made) and puts the same head in its place, no new summary written
+    from neurobrix.serving.session import reuse_folds
+    sent = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "a" * 10}, {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": "b" * 10}, {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": "c" * 10}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "d" * 10}]
+    asked = []
+    ran, fold = fit_conversation(sent, _render, 50, "src", 4, lambda req, bound: asked.append(1) or "S" * 6, POLICY)
+    resent = sent + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "e" * 4}]   # the full history again
+    again, applied = reuse_folds(resent, [fold])
+    assert applied is fold and again == ran + resent[len(sent):], "the folded part is the same head, the rest as sent"
+    assert fit_conversation(again, _render, 50, "src", 4, lambda req, bound: asked.append(1) or "X", POLICY)[1] is None
+    assert asked == [1], "one summary for the whole conversation, not one per request"
+    assert reuse_folds(sent[:3] + [{"role": "user", "content": "other"}], [fold]) == (
+        sent[:3] + [{"role": "user", "content": "other"}], None), "another history is not folded"

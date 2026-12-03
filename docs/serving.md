@@ -386,7 +386,10 @@ kept message. `chat` prints one line, the `chat` reply's `summarized` is `true` 
 messages, the summary, its header, and the head ready to send), and over HTTP the reply (and a stream's last chunk)
 carries `compaction`, so a client that sends its own history (NeuroBrix Studio) keeps the compacted one without
 composing anything: its system messages, then `compaction.messages` (the head), then what followed the first
-`compaction.replaces` non-system messages it sent. The policy is the model family's data (`config/families/llm.yml`
+`compaction.replaces` non-system messages it sent. A client that keeps re-sending the full history instead is not made to
+pay a summary per request: the door recognises a history it already folded (the messages it told the client to replace)
+and puts the same head in their place, without writing a new summary, and the reply carries the same `compaction`
+again; a new summary is written only when the conversation reaches the ceiling again. The policy is the model family's data (`config/families/llm.yml`
 `context.compaction`), a container may override any of it. Then a `max_tokens` past what the (compacted) prompt leaves
 is **never refused**: the answer is generated up to the end of the context, ends with `finish_reason: "length"` when it
 gets there, and says so (over HTTP the header `X-NeuroBrix-Note`, on a JSON answer and a stream alike; in `chat` and

@@ -19,11 +19,13 @@ Its policy (how many recent turns are kept, the reply's room, the summary's boun
 """
 
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from nbxtensor.memory.kv_session import KVSession
 
 Messages = List[Dict[str, Any]]
+#: a compaction policy, or what resolves it when a turn first needs it (`compaction_policy` bound to its container)
+PolicySource = Union[Dict[str, Any], Callable[[], Dict[str, Any]]]
 #: the keys of a compaction policy (the family's `context.compaction`, a container's own overriding any of them)
 _POLICY_KEYS = ("keep_recent_turns", "reply_room_tokens", "summary_tokens", "ask", "header")
 
@@ -40,6 +42,7 @@ class Compaction:
     header: str = ""
     replaces: int = 0
     head: Tuple[Dict[str, Any], ...] = ()
+    originals: Tuple[Dict[str, Any], ...] = ()      # the `replaces` messages the head stands for (not in the reply)
 
     def as_reply(self) -> Dict[str, Any]:
         return {"compacted_messages": self.messages, "summary": self.summary, "header": self.header,
@@ -62,6 +65,20 @@ def compaction_policy(defaults: Optional[Dict[str, Any]], family: str) -> Dict[s
                            f"family (config/families/{family}.yml context.compaction) nor the container declares "
                            f"{missing}")
     return policy
+
+
+def reuse_folds(messages: Messages, folds: Sequence[Compaction]) -> Tuple[Messages, Optional[Compaction]]:
+    """`messages` with the history a door already folded replaced by its head, fold after fold in the order they were
+    made: a client that keeps its own history and re-sends what a reply told it to replace (any OpenAI client that
+    ignores `compaction`) is folded again at no generation, the same summary. Returns the messages and the last fold
+    applied (None when the history holds none of them)."""
+    applied = None
+    for fold in folds:
+        lead_n = _leading_system(messages)
+        body, n = messages[lead_n:], len(fold.originals)
+        if n and len(body) > n and [dict(m) for m in body[:n]] == [dict(m) for m in fold.originals]:
+            messages, applied = list(messages[:lead_n]) + [dict(m) for m in fold.head] + list(body[n:]), fold
+    return messages, applied
 
 
 def _leading_system(messages: Sequence[Dict[str, Any]]) -> int:
@@ -90,7 +107,7 @@ def _asking(messages: Messages, ask: str) -> Messages:
 
 def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]], reach: int, source: str,
                      asked: Optional[int], summarize: Optional[Callable[[Messages, int], str]],
-                     policy: Dict[str, Any]) -> Tuple[Messages, Optional[Compaction]]:
+                     policy: PolicySource) -> Tuple[Messages, Optional[Compaction]]:
     """`messages` (its last one the current user message) as the next turn may run them within `reach` positions: as
     they are when the rendered conversation and the reply's room fit (the room: the policy's `reply_room_tokens`, or
     `asked`, the request's or the container's decode bound, when it is smaller); else COMPACTED: the oldest messages are folded into
@@ -101,12 +118,19 @@ def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]]
     With nothing older than the current message there is nothing to compact: the messages come back as they are and
     the caller's own check refuses them by name. Refused here, by name, only what no compaction makes room for: the
     system messages and the current message alone. `summarize=None` (the serving door's check before the work) runs
-    nothing: it answers (messages, COMPACTS_PENDING) when the turn will compact."""
+    nothing: it answers (messages, COMPACTS_PENDING) when the turn will compact.
+    `policy` may be what resolves it: it is read only when the decision needs it (a turn whose rendered conversation
+    and whole asked bound fit never reads it), so a family without the block fails no request that needs no
+    compaction (qa 1664 m2)."""
     from neurobrix.core.runtime.prompt_length import refuse_past_reach
+    rendered = len(render(messages))
+    if asked is not None and rendered + int(asked) <= reach:
+        return messages, None
+    policy = policy() if callable(policy) else policy
     # the room a turn keeps for its reply: the policy's, or less when the bound asked is smaller; a bound asked past what
     # the conversation leaves is the trim's (prompt_length.decode_bound, after this), never a reason to compact or refuse
     room = min(int(asked), int(policy["reply_room_tokens"])) if asked is not None else int(policy["reply_room_tokens"])
-    if len(render(messages)) + room <= reach:
+    if rendered + room <= reach:
         return messages, None
     lead_n = _leading_system(messages)
     lead, body = list(messages[:lead_n]), list(messages[lead_n:])
@@ -146,7 +170,8 @@ def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]]
     head = _with_summary(kept, summary, policy)[:1]          # the summary, opening the first kept user message
     merged = bool(kept) and kept[0].get("role") == "user"
     return lead + head + kept[1 if merged else 0:], Compaction(
-        messages=len(old), summary=summary, header=policy["header"], replaces=len(old) + int(merged), head=tuple(head))
+        messages=len(old), summary=summary, header=policy["header"], replaces=len(old) + int(merged), head=tuple(head),
+        originals=tuple(dict(m) for m in body[:len(old) + int(merged)]))
 
 
 def session_ceiling(kv_plan) -> Tuple[int, str]:
@@ -172,14 +197,14 @@ class ConversationSession:
     ZERO HARDCODE: the ceiling is the plan's (`session_ceiling`), passed in; nothing here knows a model.
     """
 
-    def __init__(self, tokenizer: Any, ceiling: int, ceiling_source: str, policy: Dict[str, Any]):
+    def __init__(self, tokenizer: Any, ceiling: int, ceiling_source: str, policy: PolicySource):
         if not callable(getattr(tokenizer, "apply_chat_template", None)):
             raise RuntimeError("ZERO FALLBACK: a chat session renders the conversation with the model's chat "
                                "template, and this tokenizer has no apply_chat_template()")
         self.messages: List[Dict[str, str]] = []
         self._tokenizer = tokenizer
         self.kv = KVSession(ceiling, ceiling_source)
-        self.policy = policy                          # compaction_policy(...): the container's, read by its owner
+        self.policy = policy                          # compaction_policy(...), or what resolves it when first needed
         self.last_compaction: Optional[Dict[str, Any]] = None
 
     @property

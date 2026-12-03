@@ -20,7 +20,7 @@ from neurobrix.core.device_utils import device_empty_cache, device_sync, device_
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from neurobrix.serving.session import ConversationSession, compaction_policy, fit_conversation, play_turn
+from neurobrix.serving.session import ConversationSession, compaction_policy, fit_conversation, play_turn, reuse_folds
 import logging
 from neurobrix import branch_door as _branch_door
 _log = logging.getLogger(__name__)
@@ -134,6 +134,7 @@ class InferenceEngine:
         self._family = None        # "llm", "image", "audio", "video"
         self._session = None       # ConversationSession (LLM only)
         self._agent_kv = None      # the agent path's KV cache record (complete: one per engine)
+        self._agent_folds = []     # the histories the agent path compacted (serving/session.reuse_folds)
         self._is_loaded = False
         self._warm_serving = False  # True if strategy supports persistent weights
         self._device = None        # Primary device string (set during load)
@@ -507,8 +508,9 @@ class InferenceEngine:
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         reach, source = self.session_reach()
         render = lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs)   # noqa: E731
-        _, pending = fit_conversation(list(messages), render, reach, source, self._max_tokens(decode), None,
-                                      compaction_policy(self._pkg.defaults, self._family))
+        messages, _ = reuse_folds(list(messages), self.__dict__.get("_agent_folds", []))
+        _, pending = fit_conversation(messages, render, reach, source, self._max_tokens(decode), None,
+                                      lambda: compaction_policy(self._pkg.defaults, self._family))
         if pending is not None:                   # the turn compacts first: its note comes with its result
             return None
         rendered = len(render(messages))
@@ -621,7 +623,7 @@ class InferenceEngine:
                 raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
             ceiling, source = self.session_reach()
             self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
-                                                policy=compaction_policy(self._pkg.defaults, self._family))
+                                                policy=lambda: compaction_policy(self._pkg.defaults, self._family))
 
         result = play_turn(self._session, message, self._max_tokens(decode),
                            lambda ids, kv, bound: self._generate_from_token_ids(ids, {**decode, "global.max_tokens": bound},
@@ -670,15 +672,22 @@ class InferenceEngine:
             from nbxtensor.memory.kv_session import KVSession
             ceiling, source = self.session_reach()
             self._agent_kv = KVSession(ceiling, source)
-        # a history past the session's reach is compacted first (serving/session.fit_conversation), announced in the
-        # result; the summary is written on the agent path's own cache, without the tools contract (plain text)
+        # a history this door already folded is folded again with the same summary (a client that re-sends what it was
+        # told to replace: reuse_folds, no generation); a history past the session's reach is compacted first
+        # (serving/session.fit_conversation), announced in the result; the summary is written on the agent path's own
+        # cache, without the tools contract (plain text)
+        folds = self.__dict__.setdefault("_agent_folds", [])
+        messages, reused = reuse_folds(list(messages), folds)
         messages, compaction = fit_conversation(
-            list(messages), lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
+            messages, lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
             self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode),
             lambda request, bound: self._generate_from_token_ids(
                 self._rendered(request, None, chat_template_kwargs=chat_template_kwargs),
                 {**decode, "global.max_tokens": bound}, kv_session=self._agent_kv).get("text", ""),
-            compaction_policy(self._pkg.defaults, self._family))
+            lambda: compaction_policy(self._pkg.defaults, self._family))
+        if compaction is not None:
+            folds.append(compaction)
+        compaction = compaction or reused
         token_ids = self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs)
         max_tokens = self._decode_bound(decode, len(token_ids), self._agent_kv.ceiling, self._agent_kv.source)
         note = bound_note(len(token_ids), self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode), max_tokens)

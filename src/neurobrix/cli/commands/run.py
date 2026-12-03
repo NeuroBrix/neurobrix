@@ -270,7 +270,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
         raise SystemExit("ERROR: --turns renders the conversation with the model's tokenizer; the run loaded none")
     ceiling, source = session_ceiling(getattr(execution_plan, "kv_cache_plan", None))
     session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
-                                  policy=compaction_policy(pkg.defaults, pkg.manifest.get("family")))
+                                  policy=lambda: compaction_policy(pkg.defaults, pkg.manifest.get("family")))
     if getattr(args, "system", None):
         session.messages.append({"role": "system", "content": args.system})
     max_tokens = int(_resolve_runtime("max_tokens", container=pkg.defaults,

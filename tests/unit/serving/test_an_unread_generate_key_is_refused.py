@@ -103,7 +103,14 @@ def _llm_engine(monkeypatch) -> InferenceEngine:
     e._plan = e._executor.plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(session_reach=4096, max_cache_len=4096),
                                                  strategy="single_gpu", primary_device="cpu", loading_mode="eager")
     e._agent_kv = None
-    monkeypatch.setattr(config, "get_family_config", lambda family: {"modes": {"supported": ["agent"]}})
+    # the stand-in family declares the agent mode, and the real llm family's context block (its compaction policy),
+    # read from config/families/llm.yml, never a copy of it
+    import yaml
+    from pathlib import Path
+    import neurobrix
+    llm = yaml.safe_load((Path(neurobrix.__file__).parent / "config" / "families" / "llm.yml").read_text())
+    monkeypatch.setattr(config, "get_family_config",
+                        lambda family: {"modes": {"supported": ["agent"]}, "context": llm["context"]})
     return e
 
 
