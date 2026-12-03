@@ -3517,6 +3517,1530 @@
   "param": null,
   "status": 200
  },
+ "formatless|json_object|none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_object|none|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|required-without-tools|false": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|json_object|required-without-tools|unset": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|json_object|tools+auto|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_object|tools+auto|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|tools+named-unknown|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|tools+named-unknown|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|tools+named|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|tools+named|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|tools+none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_object|tools+none|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|tools+required|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|tools+required|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_object|tools|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_object|tools|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|none|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|json_schema-unenforceable|required-without-tools|false": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|required-without-tools|unset": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+auto|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+auto|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+named-unknown|false": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+named-unknown|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+named|false": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+named|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+none|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|json_schema-unenforceable|tools+required|false": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools+required|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_schema-unenforceable|tools|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "pattern": "a+",
+     "type": "string"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema|none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_schema|none|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|json_schema|required-without-tools|false": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|json_schema|required-without-tools|unset": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|json_schema|tools+auto|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_schema|tools+auto|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema|tools+named-unknown|false": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema|tools+named-unknown|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema|tools+named|false": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema|tools+named|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema|tools+none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_schema|tools+none|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|json_schema|tools+required|false": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema|tools+required|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|json_schema|tools|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|json_schema|tools|unset": {
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "schema",
+    {
+     "properties": {
+      "city": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "city"
+     ],
+     "type": "object"
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
+  "status": 400
+ },
+ "formatless|none|none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|none|none|unset": {
+  "code": null,
+  "compiled": [],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|none|required-without-tools|false": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|none|required-without-tools|unset": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|none|tools+auto|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|none|tools+auto|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         },
+         {
+          "lit": "\"reply\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|none|tools+named-unknown|false": {
+  "code": null,
+  "compiled": [],
+  "message": "tools: tool_choice names 'nope', which is not among the request's tools",
+  "param": "tools",
+  "status": 400
+ },
+ "formatless|none|tools+named-unknown|unset": {
+  "code": null,
+  "compiled": [],
+  "message": "tools: tool_choice names 'nope', which is not among the request's tools",
+  "param": "tools",
+  "status": 400
+ },
+ "formatless|none|tools+named|false": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "max": 1,
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|none|tools+named|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "max": 1,
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|none|tools+none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|none|tools+none|unset": {
+  "code": null,
+  "compiled": [],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|none|tools+required|false": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "max": 1,
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|none|tools+required|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|none|tools|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|none|tools|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         },
+         {
+          "lit": "\"reply\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|text|none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|text|none|unset": {
+  "code": null,
+  "compiled": [],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|text|required-without-tools|false": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|text|required-without-tools|unset": {
+  "code": null,
+  "compiled": [],
+  "message": "tool_choice forces a call and the request declares no tools",
+  "param": "tool_choice",
+  "status": 400
+ },
+ "formatless|text|tools+auto|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|text|tools+auto|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         },
+         {
+          "lit": "\"reply\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|text|tools+named-unknown|false": {
+  "code": null,
+  "compiled": [],
+  "message": "tools: tool_choice names 'nope', which is not among the request's tools",
+  "param": "tools",
+  "status": 400
+ },
+ "formatless|text|tools+named-unknown|unset": {
+  "code": null,
+  "compiled": [],
+  "message": "tools: tool_choice names 'nope', which is not among the request's tools",
+  "param": "tools",
+  "status": 400
+ },
+ "formatless|text|tools+named|false": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "max": 1,
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|text|tools+named|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "max": 1,
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|text|tools+none|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|text|tools+none|unset": {
+  "code": null,
+  "compiled": [],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|text|tools+required|false": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "max": 1,
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|text|tools+required|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
+ "formatless|text|tools|false": {
+  "code": "unsupported_parameter",
+  "compiled": [],
+  "message": "`parallel_tool_calls` is not supported by this server: one call at most is enforced only with tool_choice required or a named function (with auto the turn may also answer in prose)",
+  "param": "parallel_tool_calls",
+  "status": 400
+ },
+ "formatless|text|tools|unset": {
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         },
+         {
+          "lit": "\"reply\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
+ },
  "plain|json_object|none|false": {
   "code": "unsupported_parameter",
   "compiled": [],
@@ -3555,35 +5079,35 @@
  "plain|json_object|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_object|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_object|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_object|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_object|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3597,21 +5121,21 @@
  "plain|json_object|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_object|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_object|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3625,7 +5149,7 @@
  "plain|json_object|tools|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3675,35 +5199,35 @@
  "plain|json_schema-unenforceable|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema-unenforceable|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema-unenforceable|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema-unenforceable|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema-unenforceable|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3717,21 +5241,21 @@
  "plain|json_schema-unenforceable|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema-unenforceable|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema-unenforceable|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3745,7 +5269,7 @@
  "plain|json_schema-unenforceable|tools|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3802,35 +5326,35 @@
  "plain|json_schema|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3844,21 +5368,21 @@
  "plain|json_schema|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|json_schema|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3872,7 +5396,7 @@
  "plain|json_schema|tools|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3914,35 +5438,35 @@
  "plain|none|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|none|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|none|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|none|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|none|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3956,21 +5480,21 @@
  "plain|none|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|none|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|none|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -3984,7 +5508,7 @@
  "plain|none|tools|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -4026,35 +5550,35 @@
  "plain|text|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|text|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|text|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|text|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|text|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -4068,21 +5592,21 @@
  "plain|text|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|text|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
  "plain|text|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -4096,7 +5620,7 @@
  "plain|text|tools|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: no chat template, nor a tool-call format declared for it",
   "param": null,
   "status": 409
  },
@@ -4136,39 +5660,39 @@
   "status": 400
  },
  "reasoning|json_object|tools+auto|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_object|tools+named-unknown|false": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_object|tools+named-unknown|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_object|tools+named|false": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_object|tools+named|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_object|tools+none|false": {
   "code": "unsupported_parameter",
@@ -4178,25 +5702,25 @@
   "status": 400
  },
  "reasoning|json_object|tools+none|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_object|tools+required|false": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_object|tools+required|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_object|tools|false": {
   "code": "unsupported_parameter",
@@ -4206,11 +5730,11 @@
   "status": 400
  },
  "reasoning|json_object|tools|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": "unsupported_parameter",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema-unenforceable|none|false": {
   "code": "unsupported_parameter",
@@ -4269,39 +5793,144 @@
   "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+auto|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+named-unknown|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+named-unknown|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+named|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+named|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+none|false": {
   "code": "unsupported_parameter",
@@ -4311,25 +5940,88 @@
   "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+none|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|json_schema-unenforceable|tools+required|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+required|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema-unenforceable|tools|false": {
   "code": "unsupported_parameter",
@@ -4339,11 +6031,32 @@
   "status": 400
  },
  "reasoning|json_schema-unenforceable|tools|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "pattern": "a+",
+        "type": "string"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema|none|false": {
   "code": "unsupported_parameter",
@@ -4409,39 +6122,179 @@
   "status": 400
  },
  "reasoning|json_schema|tools+auto|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema|tools+named-unknown|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema|tools+named-unknown|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema|tools+named|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema|tools+named|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema|tools+none|false": {
   "code": "unsupported_parameter",
@@ -4451,25 +6304,109 @@
   "status": 400
  },
  "reasoning|json_schema|tools+none|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|json_schema|tools+required|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema|tools+required|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and a forced tool call in one request",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|json_schema|tools|false": {
   "code": "unsupported_parameter",
@@ -4479,11 +6416,39 @@
   "status": 400
  },
  "reasoning|json_schema|tools|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "code": "unsupported_parameter",
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "schema": {
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ],
+        "type": "object"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
+  "status": 400
  },
  "reasoning|none|none|false": {
   "code": "unsupported_parameter",
@@ -4521,39 +6486,256 @@
   "status": 400
  },
  "reasoning|none|tools+auto|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           },
+           {
+            "lit": "\"reply\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "text"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|none|tools+named-unknown|false": {
-  "code": "model_does_not_serve_endpoint",
+  "code": null,
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "tools: tool_choice names 'nope', which is not among the request's tools",
+  "param": "tools",
+  "status": 400
  },
  "reasoning|none|tools+named-unknown|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": null,
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "tools: tool_choice names 'nope', which is not among the request's tools",
+  "param": "tools",
+  "status": 400
  },
  "reasoning|none|tools+named|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "max": 1,
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|none|tools+named|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "max": 1,
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|none|tools+none|false": {
   "code": "unsupported_parameter",
@@ -4563,25 +6745,150 @@
   "status": 400
  },
  "reasoning|none|tools+none|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": null,
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|none|tools+required|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "max": 1,
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|none|tools+required|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|none|tools|false": {
   "code": "unsupported_parameter",
@@ -4591,11 +6898,102 @@
   "status": 400
  },
  "reasoning|none|tools|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           },
+           {
+            "lit": "\"reply\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "text"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|text|none|false": {
   "code": "unsupported_parameter",
@@ -4633,39 +7031,256 @@
   "status": 400
  },
  "reasoning|text|tools+auto|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           },
+           {
+            "lit": "\"reply\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "text"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|text|tools+named-unknown|false": {
-  "code": "model_does_not_serve_endpoint",
+  "code": null,
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "tools: tool_choice names 'nope', which is not among the request's tools",
+  "param": "tools",
+  "status": 400
  },
  "reasoning|text|tools+named-unknown|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": null,
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
-  "param": null,
-  "status": 409
+  "message": "tools: tool_choice names 'nope', which is not among the request's tools",
+  "param": "tools",
+  "status": 400
  },
  "reasoning|text|tools+named|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "max": 1,
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|text|tools+named|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "max": 1,
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|text|tools+none|false": {
   "code": "unsupported_parameter",
@@ -4675,25 +7290,150 @@
   "status": 400
  },
  "reasoning|text|tools+none|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": null,
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|text|tools+required|false": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "max": 1,
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|text|tools+required|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "reasoning|text|tools|false": {
   "code": "unsupported_parameter",
@@ -4703,10 +7443,101 @@
   "status": 400
  },
  "reasoning|text|tools|unset": {
-  "code": "model_does_not_serve_endpoint",
-  "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family llm) does not serve it: its chat template declares no tool-call format",
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           },
+           {
+            "lit": "\"reply\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "text"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  }
 }

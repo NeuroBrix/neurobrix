@@ -28,6 +28,7 @@ class JsonListToolCallParser(ToolCallParser):
     start_marker = _MARKER
     start_markers = _MARKERS
     end_marker = None
+    call_separator = ", "
 
     def parse(self, text: str) -> ParseResult:
         result = ParseResult()

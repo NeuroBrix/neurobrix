@@ -33,6 +33,7 @@ TOOLS = [{"type": "function", "function": {"name": "get_time", "parameters": {
 ENGINES = {
     "plain": dict(),
     "dialect": dict(template="{% for t in tools %}{{ t }}{% endfor %} <tool_call> </tool_call>"),
+    "formatless": dict(template="{% for m in messages %}{{ m.content }}{% endfor %}"),   # its family's format serves
     "reasoning": dict(pieces=["The user", "</think>", "\n\n", "{}"], template="<think> ... </think>", opening="<think>\n"),
     "dialect+reasoning": dict(pieces=["The user", "</think>", "\n\n", "{}"], opening="<think>\n",
                               template="{% for t in tools %}{{ t }}{% endfor %} <tool_call> </tool_call> <think> ... </think>"),

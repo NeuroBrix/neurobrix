@@ -8,7 +8,7 @@ the DIALECT MARKERS in the template decide (R15).
 
 from typing import Optional
 
-from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser
+from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser, UnansweredToolResult
 from neurobrix.serving.tool_calls.parsers.glm import GlmToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonfmt import JsonToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonlist import JsonListToolCallParser
@@ -19,6 +19,7 @@ __all__ = [
     "ParseResult",
     "ToolCall",
     "ToolCallParser",
+    "UnansweredToolResult",
     "GlmToolCallParser",
     "XmlToolCallParser",
     "JsonToolCallParser",
@@ -28,11 +29,18 @@ __all__ = [
 ]
 
 
-def select_parser(template_text: str) -> Optional[ToolCallParser]:
-    """Pick the dialect the embedded template declares, or None.
+#: the dialects by their format name (a family's declared format names one: config/families/<family>.yml)
+_DIALECTS = {cls.format_name: cls for cls in (GlmToolCallParser, XmlToolCallParser, JsonToolCallParser,
+                                              MistralArgsToolCallParser, JsonListToolCallParser)}
 
-    None means the template declares no tool contract — agent mode is
-    refused upstream by the mode gate (ZERO FALLBACK, no guessing).
+
+def select_parser(template_text: str, family: Optional[str] = None) -> Optional[ToolCallParser]:
+    """Pick the dialect the embedded template declares; for a template that declares none, the format the model's
+    `family` declares for it (config/families/<family>.yml `tools.declared_format`: its dialect, the texts the engine
+    writes the tools, the past calls and their results with, and its reply form, `declared` on the parser); else None.
+
+    None means no tool contract: no chat template at all, or neither the template nor the family declares one —
+    tools are refused upstream by name (ZERO FALLBACK, no guessing).
     """
     if not template_text:
         return None
@@ -46,4 +54,17 @@ def select_parser(template_text: str) -> Optional[ToolCallParser]:
         return MistralArgsToolCallParser()
     if JsonListToolCallParser.start_marker in template_text:
         return JsonListToolCallParser()
-    return None
+    if family is None:
+        return None
+    from neurobrix.core.config import get_family_config
+    declared = (get_family_config(family).get("tools") or {}).get("declared_format")
+    if not declared:
+        return None
+    texts, reply = ("system", "call", "result"), declared.get("reply") or {}
+    if declared.get("dialect") not in _DIALECTS or not all(isinstance(declared.get(k), str) for k in texts) or \
+            not all(isinstance(reply.get(k), str) and reply[k] for k in ("name", "argument")):
+        raise ValueError(f"config/families/{family}.yml tools.declared_format: `dialect` is one of {sorted(_DIALECTS)}, "
+                         f"{texts} its texts and `reply` its reply form's name and argument, got {declared!r}")
+    parser = _DIALECTS[declared["dialect"]]()
+    parser.declared = {**{k: declared[k] for k in texts}, "reply": dict(reply)}
+    return parser

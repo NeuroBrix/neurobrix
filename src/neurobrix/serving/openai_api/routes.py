@@ -345,9 +345,10 @@ def _text_of(content) -> Tuple[str, List[Dict[str, Any]]]:
     return "".join(texts), media
 
 
-def _template_messages(messages) -> List[Dict[str, Any]]:
+def _template_messages(messages, template: str, family: str) -> List[Dict[str, Any]]:
     """The caller's OpenAI messages as the chat template reads them (the transformers convention): text content,
-    an assistant's tool calls with their arguments as an object."""
+    an assistant's tool calls with their arguments as an object, each tool result answering an earlier call where
+    the template has no tool-call format of its own (_results_answered)."""
     if not isinstance(messages, list) or not messages:
         raise errors.ApiError(400, "`messages` must be a non-empty list", param="messages")
     out = []
@@ -376,7 +377,21 @@ def _template_messages(messages) -> List[Dict[str, Any]]:
             if key in m:
                 msg[key] = m[key]
         out.append(msg)
-    return out
+    return _results_answered(out, template, family)
+
+
+def _results_answered(messages, template: str, family: str) -> List[Dict[str, Any]]:
+    """`messages`, once the history the family's declared format writes for a template without a tool-call format
+    (parsers.select_parser) holds: a tool result that answers no earlier call is the request's fault, a 400 naming
+    its tool_call_id. A template with its own format writes its history itself."""
+    from neurobrix.serving.tool_calls.parsers import UnansweredToolResult, select_parser
+    parser = select_parser(template, family) if any(m["role"] == "tool" for m in messages) else None
+    if parser is not None and parser.declared is not None:
+        try:
+            parser.with_declared_tools(messages, None)
+        except UnansweredToolResult as e:
+            raise errors.ApiError(400, str(e), param=f"messages[{e.index}].tool_call_id") from e
+    return messages
 
 
 def _call_record(op_id: str, index: int, call, tools) -> Dict[str, Any]:
@@ -403,13 +418,18 @@ def _engine_template_loaded(engine) -> bool:
 
 def held_tool_choices(engine, template: str) -> List[str]:
     """The `tool_choice` values chat_completions holds for the loaded model, read from what it checks: tools need the
-    family's agent mode and a tool-call dialect in the chat template (else refused by name); a forced call (`required`
-    or a named function) also needs the grammar engine on this machine (else 501). `[]`: tools are refused."""
+    family's agent mode and a tool-call dialect, the chat template's own or, for a template that declares none, the
+    one its family declares (else refused by name); a forced call (`required` or a named function) also needs the
+    grammar engine on this machine (else 501), and so does `auto` in the family's declared format (a call or its
+    reply form, both shaped by the grammar). `[]`: tools are refused."""
     from neurobrix.core.state.constraint import grammar_engine_installed
     from neurobrix.serving.tool_calls.parsers import select_parser
-    if "agent" not in Served(engine).supported or select_parser(template) is None:
+    served = Served(engine)
+    parser = select_parser(template, served.family) if "agent" in served.supported else None
+    if parser is None:
         return []
-    return ["auto", "none", *(["required"] if grammar_engine_installed() else [])]
+    grammar = grammar_engine_installed()
+    return [*(["auto"] if parser.declared is None or grammar else []), "none", *(["required"] if grammar else [])]
 
 
 def model_record(door) -> Dict[str, Any]:
@@ -491,6 +511,21 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
     return spool, reader, work, None
 
 
+def _tools(body) -> Optional[list]:
+    """The request's `tools` (None: none), each an object with type "function" and a function name: anything else is
+    the client's error, answered 400 naming the field (its index for an entry)."""
+    tools = body.get("tools") or None
+    if tools is not None and not isinstance(tools, list):
+        raise errors.ApiError(400, "`tools` is a list of {type: function, function: {name, ...}}", param="tools")
+    for i, t in enumerate(tools or []):
+        fn = t.get("function") if isinstance(t, dict) else None
+        if not isinstance(t, dict) or t.get("type") != "function" or not isinstance(fn, dict) or \
+                not isinstance(fn.get("name"), str) or not fn["name"]:
+            raise errors.ApiError(400, f'tools[{i}] must be an object with type "function" and a function name',
+                                  param=f"tools[{i}]")
+    return tools
+
+
 def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     _check_keys(body, _CHAT_KEYS, "/v1/chat/completions")
     model = _model(door, body)
@@ -504,11 +539,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     decode = _sampling(body)
     if max_tokens is not None:
         decode["max_tokens"] = max_tokens
-    tools = body.get("tools") or None
+    tools = _tools(body)
     choice = body.get("tool_choice")
-    if tools is not None:
-        if not isinstance(tools, list) or any((t or {}).get("type") != "function" for t in tools):
-            raise errors.ApiError(400, "`tools` is a list of {type: function, function: {...}}", param="tools")
     named = (choice.get("function") or {}).get("name") if isinstance(choice, dict) else None
     if isinstance(choice, dict) and (choice.get("type") != "function" or not isinstance(named, str)):
         raise errors.ApiError(400, "tool_choice names a function as {type: function, function: {name}}", param="tool_choice")
@@ -524,16 +556,16 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     template = engine.chat_template_text()
     ctk = _parse_chat_template_kwargs(body, template)
     if "agent" in served.supported:
-        messages = _template_messages(body.get("messages"))
+        messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
         if tools:
             from neurobrix.serving.tool_calls.parsers import select_parser
-            parser = select_parser(template)
+            parser = select_parser(template, served.family)
             if parser is None:
                 raise errors.not_served("/v1/chat/completions with tools", model, served.family,
-                                        "its chat template declares no tool-call format")
-            if choice == "none":
-                parser = None
+                                        "no chat template, nor a tool-call format declared for it")
+            if choice == "none":     # a format the engine declares is written only for the call it forces
+                tools, parser = (tools if parser.declared is None else None), None
         reasoning = select_reasoning(template)
         opens = False
         if reasoning is not None:

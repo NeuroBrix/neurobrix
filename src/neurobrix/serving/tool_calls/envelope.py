@@ -144,8 +144,11 @@ _BARE_NAME_DIALECTS = {"glm": _glm, "mistral_args": _mistral_args}
 
 
 def envelope(parser, tools: List[Dict[str, Any]], encode: Callable[[str], List[int]],
-             only: Optional[str] = None, parallel: bool = True) -> Dict[str, Any]:
-    """The grammar description of the tool calls a turn must make (`only`: the one function named by tool_choice)."""
+             only: Optional[str] = None, parallel: bool = True, answers: bool = False) -> Dict[str, Any]:
+    """The grammar description of the tool calls a turn must make (`only`: the one function named by tool_choice;
+    `answers`: the turn may answer instead, through the reply form of the format the family declares for a template
+    without one, parser.reply_tool, one more choice beside the tools)."""
+    tools = [*tools, parser.reply_tool()] if answers else tools
     chosen = [t for t in tools if only is None or (t.get("function") or {}).get("name") == only]
     if not chosen:
         raise ValueError(f"tool_choice names {only!r}, which is not among the request's tools")
@@ -161,15 +164,16 @@ def envelope(parser, tools: List[Dict[str, Any]], encode: Callable[[str], List[i
         open_, close = marker(parser.start_marker, encode), marker(parser.end_marker, encode)
         choice = [{"lit": json.dumps(n) + ", ", "then": {"seq": [
             {"lit": "\"arguments\": "}, {"schema": _params(t)}, {"lit": "}\n"}, close]}} for n, t in zip(names, chosen)]
-        return {"repeat": {"seq": [open_, {"lit": "\n{\"name\": "}, {"choice": choice}]}, **rep, "sep": "\n"}
+        return {"repeat": {"seq": [open_, {"lit": "\n{\"name\": "}, {"choice": choice}]}, **rep,
+                "sep": parser.call_separator}
     if dialect == "xml":
         inner, close = parser.inner_markers, marker(parser.end_marker, encode)
         choice = [{"lit": f"{n}>", "then": {"seq": [_xml_call(t, inner), close]}} for n, t in zip(names, chosen)]
         head = [marker(parser.start_marker, encode), {"lit": "\n" + inner[0]}]
-        return {"repeat": {"seq": [*head, {"choice": choice}]}, **rep, "sep": "\n"}
+        return {"repeat": {"seq": [*head, {"choice": choice}]}, **rep, "sep": parser.call_separator}
     if dialect == "json_list":
         choice = [{"lit": "{\"name\": " + json.dumps(n) + ", ", "then": {"seq": [
             {"lit": "\"arguments\": "}, {"schema": _params(t)}, {"lit": "}"}]}} for n, t in zip(names, chosen)]
         return {"seq": [marker(parser.start_marker, encode), {"lit": "["},
-                        {"repeat": {"choice": choice}, **rep, "sep": ", "}, {"lit": "]"}]}
+                        {"repeat": {"choice": choice}, **rep, "sep": parser.call_separator}, {"lit": "]"}]}
     raise ValueError(f"no tool-call envelope for the dialect {dialect!r}")

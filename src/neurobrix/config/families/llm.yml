@@ -74,6 +74,40 @@ context:
       answered or decided, and what remains open. Plain text only: it will replace the conversation above.
     header: "[The conversation up to here was compacted. Your own summary of it:]"
 
+# The tool-call format the engine declares for a chat template that declares none (no tools variable, no tool role,
+# no call markers in it). The request's tools are written into the system message with `system`, and the decode
+# always follows the dialect's grammar envelope, read back by the dialect's parser (serving/tool_calls): a call
+# becomes an OpenAI tool_call. Without a format of its own the model's prose could not be told from a call, so under
+# tool_choice auto (the default) the envelope holds one more form, `reply`: the reserved function `name` whose one
+# string `argument` is the answer, returned as the assistant's content (finish_reason stop), never as a tool call. A
+# request tool with the reserved name is refused by name. tool_choice required, or a named function: a call only.
+# A conversation's history is written in the same format: a past assistant turn's calls as `call` (the text the model
+# was asked to emit, one per call, apart as the dialect's grammar envelope writes them), a tool result as a user turn
+# worded by `result` (the template has no tool role).
+# `dialect`: a parser's format name. {open} and {close}: the dialect's call markers. In `system`, {tools} is the
+# request's tools as JSON (one per line), {reply} and {reply_argument} the reply form's name and argument; in `call`, {name} the function's name and {arguments} its arguments, as JSON;
+# in `result`, {name} the function the result answers (by its call id) and {content} the result.
+# Read by serving/tool_calls/parsers.select_parser.
+tools:
+  declared_format:
+    dialect: "json"
+    system: |-
+      You can call the following functions. Each is given as JSON, with its parameters as a JSON Schema:
+      {tools}
+
+      To call a function, reply with only the call, written as:
+      {open}
+      {"name": <the function's name>, "arguments": <a JSON object of its arguments>}
+      {close}
+
+      To answer without calling a function, write your answer in the same form, as the call of "{reply}" with your
+      whole answer as its "{reply_argument}" argument (a JSON string).
+    call: "{open}\n{\"name\": {name}, \"arguments\": {arguments}}\n{close}"
+    result: "Result of {name}:\n{content}"
+    reply:
+      name: "reply"
+      argument: "text"
+
 modes:
   supported: ["text", "chat", "agent"]
   default: "text"

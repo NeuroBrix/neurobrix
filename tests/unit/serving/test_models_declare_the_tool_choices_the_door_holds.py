@@ -1,7 +1,8 @@
 """`/v1/models` says, for each model, which `tool_choice` values the door holds: read from the engine (the family's
-agent mode, the dialect the model's chat template declares, the grammar engine on this machine), never typed per
-model. A client picks a forced call (`required`) where the server declares it: a model that writes its call outside
-its template's format under `auto` (Qwen2.5-Coder-7B-Instruct writes a fenced JSON block) still calls."""
+agent mode, the dialect the model's chat template declares or, for a template that declares none, the one its family
+declares, the grammar engine on this machine), never typed per model. A client picks a forced call (`required`) where
+the server declares it: a model that writes its call outside its template's format under `auto`
+(Qwen2.5-Coder-7B-Instruct writes a fenced JSON block) still calls."""
 from __future__ import annotations
 
 import pytest
@@ -60,9 +61,11 @@ def test_without_the_grammar_engine_a_forced_call_is_not_declared(grammar):
     assert routes.model_record(_door(_QWEN25_TOOLS))["tool_choice"] == ["auto", "none"]
 
 
-def test_a_template_without_a_tool_format_declares_no_tool_choice(grammar):
-    grammar(True)        # tools are refused for it by name (its chat template declares no tool-call format)
-    assert routes.model_record(_door(_NO_TOOLS))["tool_choice"] == []
+def test_a_template_without_a_tool_format_declares_every_choice_with_the_grammar_engine(grammar):
+    grammar(True)        # its family's declared format: auto is a call or the reserved reply, both under the grammar
+    assert routes.model_record(_door(_NO_TOOLS))["tool_choice"] == ["auto", "none", "required"]
+    grammar(False)       # no grammar engine: neither auto nor a call can be shaped, so only none is held
+    assert routes.model_record(_door(_NO_TOOLS))["tool_choice"] == ["none"]
 
 
 def test_a_family_without_the_agent_mode_declares_no_tool_choice(grammar):

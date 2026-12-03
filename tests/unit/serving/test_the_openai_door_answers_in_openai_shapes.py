@@ -293,8 +293,123 @@ def test_tool_calls_are_parsed_server_side_from_the_template_s_dialect(make):
     assert sent[2] == {"role": "tool", "content": "sunny", "tool_call_id": call["id"]}
 
 
-def test_tools_on_a_template_without_a_tool_format_are_refused_by_name(make):
-    _, base = make(FakeEngine(template="{{ messages }}"))
+def test_a_template_without_a_tool_format_answers_a_forced_call_in_the_format_its_family_declares(make):
+    """A chat template that declares no tool-call format (DeepSeek-Coder-V2-Lite-Instruct's writes plain "User: ...
+    Assistant:") is served tools under a forced call: the decode follows the grammar envelope of the dialect its family
+    declares (config/families/llm.yml tools.declared_format), and the reply is read back into an OpenAI tool_call.
+    tool_choice none answers in prose, the tools not written. (tool_choice auto: the next test.)"""
+    from tests.unit.grammar_engine import load
+    load()
+    pieces = ["<tool_call>", '\n{"name": "get_weather", "arguments": {"city": "Paris"}}\n', "</tool_call>"]
+    eng = FakeEngine(pieces=pieces, template="{% for m in messages %}{{ m.content }}{% endfor %}")
+    _, base = make(eng)
+    tools = [{"type": "function", "function": {"name": "get_weather", "parameters": {
+        "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+    msg = [{"role": "user", "content": "weather in Paris?"}]
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": tools,
+                                                            "tool_choice": "required"})
+    assert status == 200, body
+    choice = body["choices"][0]
+    assert choice["finish_reason"] == "tool_calls" and choice["message"]["content"] is None, choice
+    (call,) = choice["message"]["tool_calls"]
+    assert call["type"] == "function" and call["function"]["name"] == "get_weather"
+    assert json.loads(call["function"]["arguments"]) == {"city": "Paris"}
+    _, _, sent_tools, kw = [c for c in eng.calls if c[0] == "complete"][-1]
+    assert sent_tools == tools and kw.get("grammar") is not None
+    eng.answer = [1]
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": tools,
+                                                            "tool_choice": "none"})
+    assert status == 200 and "tool_calls" not in body["choices"][0]["message"], body
+    _, _, sent_tools, kw = [c for c in eng.calls if c[0] == "complete"][-1]
+    assert sent_tools is None and kw.get("grammar") is None
+
+
+def test_a_tool_that_is_not_a_function_object_is_the_client_s_error_named_by_its_index(make):
+    """A `tools` entry that is not an object with type "function" and a function name (a bare string, an object of
+    another type, a function without a name) answers 400 naming its index, never a 500 from the server; a valid list
+    is served as before."""
+    pieces = ["<|end|>", "<|tool_call|>", '[{"name": "get_weather", "arguments": {"city": "Paris"}}]']
+    engine = FakeEngine(pieces=pieces, special=[0, 1], answer=[1, 2, 0],
+                        template="... respond with <|tool_call|> followed by a JSON list of tools used ...")
+    _, base = make(engine)
+    good = {"type": "function", "function": {"name": "get_weather", "parameters": {
+        "type": "object", "properties": {"city": {"type": "string"}}}}}
+    msg = [{"role": "user", "content": "weather?"}]
+    for tools, index in ((["shell"], 0), ([good, {"type": "code"}], 1), ([good, {"type": "function", "function": {}}], 1),
+                         ([{"type": "function", "function": "shell"}], 0)):
+        status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": tools})
+        _assert_error(status, body, 400, param=f"tools[{index}]")
+        assert body["error"]["type"] == "invalid_request_error" and f"tools[{index}]" in body["error"]["message"], body
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": "shell"})
+    _assert_error(status, body, 400, param="tools")
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": [good]})
+    assert status == 200 and body["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "get_weather", body
+
+
+def test_a_default_tool_request_on_a_template_without_a_format_is_answered_as_a_call_or_as_content(make):
+    """tools with no tool_choice (auto) on a template that declares no tool-call format is never refused: the decode
+    follows the declared format's envelope with one more form, the reserved reply (config/families/llm.yml
+    tools.declared_format.reply). A call comes back as tool_calls; the reply as ordinary content, never as a call
+    named after it. A user tool named like the reserved reply is refused by name."""
+    from tests.unit.grammar_engine import load
+    from neurobrix.core.config import get_family_config
+    load()
+    reply = get_family_config("llm")["tools"]["declared_format"]["reply"]
+    said = "<tool_call>\n" + json.dumps({"name": reply["name"], "arguments": {reply["argument"]: "It is sunny."}}) \
+        + "\n</tool_call>"
+    pieces = ["<tool_call>", '\n{"name": "get_weather", "arguments": {"city": "Paris"}}\n', "</tool_call>", said]
+    eng = FakeEngine(pieces=pieces, template="{% for m in messages %}{{ m.content }}{% endfor %}")
+    _, base = make(eng)
+    tools = [{"type": "function", "function": {"name": "get_weather", "parameters": {
+        "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+    msg = [{"role": "user", "content": "weather in Paris?"}]
+    for extra in ({}, {"tool_choice": "auto"}):
+        eng.answer = [0, 1, 2]
+        status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": tools,
+                                                                **extra})
+        assert status == 200, (extra, body)
+        choice = body["choices"][0]
+        assert choice["finish_reason"] == "tool_calls" and choice["message"]["tool_calls"][0]["function"]["name"] == \
+            "get_weather", choice
+        assert [c for c in eng.calls if c[0] == "complete"][-1][3].get("grammar") is not None
+        eng.answer = [3]
+        status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": tools,
+                                                                **extra})
+        assert status == 200, (extra, body)
+        choice = body["choices"][0]
+        assert choice["finish_reason"] == "stop" and choice["message"] == {"role": "assistant",
+                                                                          "content": "It is sunny."}, choice
+    eng.answer = [3]
+    chunks = _sse(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": tools, "stream": True})
+    deltas = [c["choices"][0]["delta"] for c in chunks if c.get("choices")]
+    assert "".join(d.get("content") or "" for d in deltas) == "It is sunny."
+    assert not any("tool_calls" in d for d in deltas), deltas
+    clash = [*tools, {"type": "function", "function": {"name": reply["name"]}}]
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msg, "tools": clash})
+    _assert_error(status, body, 400, param="tools[1]")
+    assert reply["name"] in body["error"]["message"], body
+
+
+def test_a_tool_result_answering_no_earlier_call_is_the_client_s_error_on_a_template_without_a_format(make):
+    """A template without a tool-call format writes a tool's result naming the function it answers, found by its call
+    id: a result whose tool_call_id matches no earlier call (and which names none) answers 400 naming that field,
+    never a 500. A result that matches its call is served."""
+    _, base = make(FakeEngine(template="{% for m in messages %}{{ m.content }}{% endfor %}"))
+    call = {"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{}"}}
+    for answered, want in (("call_9", 400), ("call_1", 200)):
+        status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "tool_choice": "none",
+            "tools": [{"type": "function", "function": {"name": "get_weather"}}], "messages": [
+                {"role": "user", "content": "weather?"}, {"role": "assistant", "content": None, "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": answered, "content": "sunny"}]})
+        if want == 400:
+            _assert_error(status, body, 400, param="messages[2].tool_call_id")
+            assert body["error"]["type"] == "invalid_request_error" and "call_9" in body["error"]["message"], body
+        else:
+            assert status == 200, body
+
+
+def test_tools_on_a_model_without_a_chat_template_are_refused_by_name(make):
+    _, base = make(FakeEngine(template=""))
     status, body, _ = _post(base + "/v1/chat/completions", {
         "model": "fake-model", "messages": [{"role": "user", "content": "x"}],
         "tools": [{"type": "function", "function": {"name": "f"}}]})
