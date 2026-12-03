@@ -493,10 +493,6 @@
     90,
     3
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._mark_sdpa_k_layout": [
-    98,
-    4
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._normalize_sdpa_scaling": [
     68,
     4
@@ -1272,7 +1268,7 @@
   },
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2496,
-   "src/neurobrix/core/runtime/graph_executor.py": 3383,
+   "src/neurobrix/core/runtime/graph_executor.py": 3289,
    "src/neurobrix/pytorch/prism/autodetect.py": 1853,
    "src/neurobrix/pytorch/prism/solver.py": 6221,
    "src/neurobrix/triton/prism/autodetect.py": 1832,
