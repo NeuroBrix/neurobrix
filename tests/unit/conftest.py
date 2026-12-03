@@ -17,6 +17,42 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 
+class MetalRelease:
+    """The Apple GPU wheel releases as the library reads them, with no network: every asset of the library's table
+    (`nbxtensor.backend.install_metal.METAL_WHEELS`) uploaded except those of the tags given to `unpublished`;
+    `unreadable` makes the read fail as a network error does."""
+
+    #: the release as it reads on 2026-12-03: the cp314 and cp315 wheels named in the table, not uploaded yet
+    TODAY_UNPUBLISHED = ("cp314", "cp315")
+
+    def __init__(self, monkeypatch):
+        from nbxtensor.backend import install_metal as im
+        self._im, self._mp = im, monkeypatch
+        self.unpublished(*self.TODAY_UNPUBLISHED)
+
+    def unpublished(self, *tags):
+        im = self._im
+        held = {url for tag in tags for url, _ in im.METAL_WHEELS.get(tag, ())}
+        self._mp.setattr(im, "_PUBLISHED", {})
+        self._mp.setattr(im, "_read_published", lambda url: url not in held)
+
+    def unreadable(self):
+        im = self._im
+
+        def fail(url):
+            raise im.MetalReleaseUnreadable(f"whether {url} is published could not be read "
+                                            f"(URLError: no network in a unit test)")
+        self._mp.setattr(im, "_PUBLISHED", {})
+        self._mp.setattr(im, "_read_published", fail)
+
+
+@pytest.fixture
+def metal_release(monkeypatch):
+    """`MetalRelease`: a test that plans for an Apple GPU says which wheels are published (no network). Not autouse —
+    only the setup tests read the releases."""
+    return MetalRelease(monkeypatch)
+
+
 @pytest.fixture
 def declared_profile(monkeypatch):
     """This machine's hardware profile declared to the Triton surface as a run declares it
