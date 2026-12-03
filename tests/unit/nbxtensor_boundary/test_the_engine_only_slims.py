@@ -102,7 +102,7 @@ def test_the_list_was_scanned_against_the_installed_pinned_release():
     lp = importlib.util.module_from_spec(importlib.util.spec_from_file_location("library_pin", REPO / "tools" / "library_pin.py"))
     lp.__spec__.loader.exec_module(lp)
     pin = lp.pin_of(deps)
-    pinned = pin.commit or pin.release
-    assert lp.installed_matches(pin) and S.library_stamp(lib) == pinned == _list()[0].get("nbxtensor"), (
+    pinned = pin.commit or ">=" + pin.release
+    assert lp.installed_matches(pin) and S.library_stamp(lib) == _list()[0].get("nbxtensor"), (
         f"the scan read nbxtensor {S.library_stamp(lib)} at {lib}, pyproject pins {pinned}, the list was scanned "
-        f"against {_list()[0].get('nbxtensor')}: install the pinned library, then run --write-list")
+        f"against {_list()[0].get('nbxtensor')}: install a library the pin admits, then run --write-list")

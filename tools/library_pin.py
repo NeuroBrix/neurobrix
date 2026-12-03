@@ -4,8 +4,9 @@ python actually imports.
 Between two releases the engine pins the library by its git commit (`nbxtensor @ git+<repository>@<sha40>`): a version
 string does not move between the library's commits (0.1.11 named both the release and def527d, which carries
 `host_measure` and `chunk_rule` the release does not), so engine main could import a name its pin lacked (2026-11-23,
-`one_device_env`). At a release the pin becomes the published version (`nbxtensor==X.Y.Z`) in the tag's commit
-(docs/reference/RELEASING.md). Both forms are read here; any other is refused by name.
+`one_device_env`). At a release the pin becomes a floor on the published version (`nbxtensor>=X.Y.Z`, the oldest
+release the engine is proven with) in the tag's commit, so pip pulls the latest library (owner 03/12). Both forms are
+read here; any other, an exact `==` pin included, is refused by name.
 """
 from __future__ import annotations
 
@@ -18,12 +19,12 @@ from typing import Iterable, NamedTuple, Optional
 
 REPOSITORY = "https://github.com/NeuroBrix/nbxtensor.git"
 _BY_COMMIT = re.compile(r"nbxtensor@git\+" + re.escape(REPOSITORY) + r"@([0-9a-f]{40})")
-_BY_RELEASE = re.compile(r"nbxtensor==(\d+\.\d+\.\d+)")
+_BY_RELEASE = re.compile(r"nbxtensor>=(\d+\.\d+\.\d+)")
 
 
 class Pin(NamedTuple):
     commit: Optional[str]      # the library commit, between releases
-    release: Optional[str]     # the published version, at a release
+    release: Optional[str]     # the oldest published version allowed (the floor), at a release
 
 
 def pin_of(dependencies: Iterable[str]) -> Pin:
@@ -37,8 +38,8 @@ def pin_of(dependencies: Iterable[str]) -> Pin:
     m = _BY_RELEASE.fullmatch(found[0])
     if m:
         return Pin(None, m.group(1))
-    raise ValueError(f"the nbxtensor pin {found[0]!r} is neither a commit of {REPOSITORY} (40 hex) nor an exact "
-                     f"release (==X.Y.Z)")
+    raise ValueError(f"the nbxtensor pin {found[0]!r} is neither a commit of {REPOSITORY} (40 hex) nor a release "
+                     f"floor (>=X.Y.Z)")
 
 
 def installed_commit() -> Optional[str]:
@@ -58,8 +59,19 @@ def installed_commit() -> Optional[str]:
 
 
 def installed_matches(pin: Pin) -> bool:
-    """Whether the imported nbxtensor is the pinned one: the same commit, or the same published version."""
+    """Whether the imported nbxtensor satisfies the pin: the same commit, or a published version at or above the
+    floor."""
     if pin.commit is not None:
         return installed_commit() == pin.commit
     import nbxtensor
-    return str(getattr(nbxtensor, "__version__", "")) == pin.release
+    return at_least(str(getattr(nbxtensor, "__version__", "")), pin.release)
+
+
+def at_least(version: str, floor: str) -> bool:
+    """Whether `version` is `floor` or newer, compared as whole PEP 440 versions: a pre-release of the floor
+    (0.1.16rc1) sorts BELOW it and is refused; an unparsable version is refused."""
+    from packaging.version import InvalidVersion, Version
+    try:
+        return Version(version) >= Version(floor)
+    except InvalidVersion:
+        return False

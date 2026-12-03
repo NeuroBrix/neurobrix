@@ -1,14 +1,15 @@
-"""The grammar engine's dependency (pyproject.toml: nbxgrammar, pinned exactly, with platform markers) holds on EXACTLY
-the platforms the pinned release has a wheel for on PyPI: a platform the markers name without a wheel would get a pin
-pip cannot satisfy (the sdist needs Rust) — the whole install of neurobrix would fail there; a platform with a wheel
+"""The grammar engine's dependency (pyproject.toml: nbxgrammar, a floor on its oldest proven release, with platform
+markers) holds on EXACTLY the platforms the floor release has a wheel for on PyPI: a platform the markers name without
+a wheel would get a pin pip cannot satisfy (the sdist needs Rust) — the whole install of neurobrix would fail there; a platform with a wheel
 the markers miss would lose constrained decoding for nothing (decided between the Dell and the Mac, 2026-11-10 10:30).
 The wheels of each release are recorded below as published (github.com/NeuroBrix/nbxgrammar, its wheels workflow; read
-on PyPI at the upload): raising the pin means adding the new release's line. What this test would do on a drift: red."""
+on PyPI at the upload): raising the floor means adding the new release's line. What this test would do on a drift: red."""
 import re
 from pathlib import Path
 
 from packaging.markers import Marker
 from packaging.requirements import Requirement
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[3]
 # release -> the (sys_platform, platform_machine) of every wheel PyPI holds for it
@@ -31,7 +32,7 @@ def _requirement():
 
 def _pinned():
     spec = str(_requirement().specifier)
-    assert spec.startswith("=="), spec
+    assert spec.startswith(">=") and "," not in spec, f"nbxgrammar {spec}: one floor (>=X.Y.Z), never an exact pin"
     return spec[2:]
 
 
@@ -49,11 +50,14 @@ def test_the_markers_name_exactly_the_platforms_with_a_wheel():
     assert held == wheels, (sorted(held - wheels), sorted(wheels - held))
 
 
-def test_the_installed_grammar_engine_is_the_pinned_one():
-    import importlib.metadata as md
-    import pytest
-    try:
-        installed = md.version("nbxgrammar")
-    except md.PackageNotFoundError:
-        pytest.skip("nbxgrammar is not installed here")
-    assert installed == _pinned()
+def test_the_requirement_admits_the_floor_and_later_releases_only():
+    # the dependency policy, on controlled versions (not on whatever this python has installed): the floor and every
+    # later release are admitted, an older release and a pre-release of the floor are not
+    spec = _requirement().specifier
+    floor = Version(_pinned())
+    later = [str(floor), f"{floor.major}.{floor.minor}.{floor.micro + 1}", f"{floor.major}.{floor.minor + 1}.0",
+             f"{floor.major + 1}.0.0"]
+    older = [f"{floor.major}.{floor.minor}.{floor.micro}rc1"] + (
+        [f"{floor.major}.{floor.minor}.{floor.micro - 1}"] if floor.micro else [])
+    assert all(spec.contains(v) for v in later), (str(spec), later)
+    assert not any(spec.contains(v) for v in older), (str(spec), older)

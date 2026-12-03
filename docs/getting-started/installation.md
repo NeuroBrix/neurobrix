@@ -1,7 +1,7 @@
 # Installation
 
-NeuroBrix needs Python 3.10 or newer. The current release on PyPI is **0.6.16**. This page
-describes `main`; where `main` differs from 0.6.16, it says so.
+NeuroBrix requires Python 3.10 or newer. See the
+[releases page](https://github.com/NeuroBrix/neurobrix/releases) for published versions and release notes.
 
 NeuroBrix has two engines:
 
@@ -46,9 +46,8 @@ pip install "neurobrix[pytorch]"
 neurobrix doctor
 ```
 
-On `main`, the PyTorch engine needs torch 2.14.0 exactly (the release it is validated with; a CUDA build
-such as 2.14.0+cu126 qualifies) and refuses any other, older or newer, by name before any weight loads.
-0.6.16 accepts torch 2.1.0 or newer.
+The PyTorch engine uses `torch==2.14.0` (a CUDA build such as `2.14.0+cu126` qualifies) and refuses
+any other version, older or newer, by name before any weight loads.
 
 ### NVIDIA V100 (Volta)
 
@@ -58,12 +57,9 @@ Current CUDA 13 builds of PyTorch no longer support Volta. Use a `cu126` build:
 pip install torch --index-url https://download.pytorch.org/whl/cu126
 ```
 
-## Apple Silicon (macOS)
+## macOS (Metal)
 
-Running the local NeuroBrix engine on macOS requires Apple Silicon (NeuroBrix Studio UI runs on
-Intel Macs).
-
-The Triton engine runs on the Apple GPU through Metal. PyPI publishes no Triton for macOS:
+The Triton engine runs on the Mac GPU through Metal. PyPI publishes no Triton for macOS:
 `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext)), each wheel checked against
 the sha256 written in nbxtensor. Wheels exist for macOS 14 or newer, CPython 3.10 to 3.13.
@@ -79,11 +75,11 @@ The PyTorch engine also runs on the Apple GPU, through MPS: `pip install torch "
 
 ## Windows
 
-Windows: support is on main and comes with the next release. On main it runs the PyTorch engine (`--compiled`,
-`--sequential`); PyPI publishes no triton for Windows, so `--triton` is refused by name. On a fresh Windows
-installation, install the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe)
-(`vc_redist.x64.exe`) required by PyTorch (`c10.dll`), then after `pip install "neurobrix[pytorch]"`, run
-`neurobrix setup` (it picks the PyTorch build for your GPU) and `neurobrix doctor`.
+Windows defaults to the PyTorch engine (`--compiled`, `--sequential`), and also supports `--triton`
+when `triton-windows>=3.5.0` is installed. On a fresh Windows installation, install the
+[Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) (`vc_redist.x64.exe`)
+required by PyTorch (`c10.dll`), then run `pip install "neurobrix[pytorch]"`, `neurobrix setup` (which picks the
+matching PyTorch build for your GPU), and `neurobrix doctor`.
 
 ## CPU only
 
@@ -93,13 +89,11 @@ pip install "neurobrix[pytorch]"
 ```
 
 To run on the CPU of a machine that has an NVIDIA GPU, set `CUDA_VISIBLE_DEVICES=-1` in the
-shell that starts `neurobrix run` or `neurobrix serve`. On Windows this is read on `main`, not
-by 0.6.16.
+shell that starts `neurobrix run` or `neurobrix serve` (works on Linux, macOS, and Windows).
 
 ## What gets installed
 
-`pip install neurobrix` installs nbxtensor, Triton (on `main`: on Linux x86_64 and aarch64;
-0.6.16 asks for it on every platform but macOS), numpy,
+`pip install neurobrix` installs nbxtensor, Triton (on Linux x86_64 and aarch64), numpy,
 safetensors, PyYAML, pydantic, packaging, Jinja2, Pillow, soundfile, imageio-ffmpeg, requests
 and tqdm, and the grammar engine `nbxgrammar` where a wheel of it exists (Linux x86_64 and
 aarch64, macOS arm64 and x86_64, Windows x86_64). PyTorch is not among them: it is the

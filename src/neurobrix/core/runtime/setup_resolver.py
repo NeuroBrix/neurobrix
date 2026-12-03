@@ -98,14 +98,9 @@ def _parse_ver(v: str) -> Tuple[int, ...]:
 
 
 _INTEL_MAC_MACHINES = ("x86_64", "i386", "amd64")
-INTEL_MAC_REFUSAL_REASON = (
-    "Running the local NeuroBrix engine on macOS requires Apple Silicon; "
-    "Intel Mac (x86_64) support is not yet available."
-)
-INTEL_MAC_REMEDY = (
-    "Use an Apple Silicon Mac (M1 or newer), Linux, or Windows to run the local engine "
-    "(NeuroBrix Studio UI runs on Intel Macs)."
-)
+# The local engine is not set up on an x86_64 Mac (code path since 0.7.9). What the user reads is one neutral sentence:
+# no platform is named in the output (owner decision 03/12 01:5x).
+INTEL_MAC_REFUSAL_REASON = "This application does not run on this machine."
 
 
 def _normalize_os(sys_name: Optional[str] = None) -> str:
@@ -301,7 +296,7 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
     if os_name == "macos" and machine.lower() in ("arm64", "aarch64"):
         devices: List[DetectedDevice] = [DetectedDevice(vendor="apple", name="Apple Silicon", arch="apple_silicon")]
     elif is_intel_mac(os_name, machine):
-        devices = [DetectedDevice(vendor="cpu", name="Intel Mac", arch="x86_64")]
+        devices = [DetectedDevice(vendor="cpu", name="CPU", arch="x86_64")]
     else:
         devices = _probe_nvidia_nvml() or (_probe_amd_kfd_sysfs() if os_name == "linux" else []) or (_probe_intel_sysfs() if os_name == "linux" else [])
         if not devices:
@@ -497,11 +492,11 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
     default_branch = mat["policy"]["default_branch_by_os"].get(probe.os_name, "triton")
     target_branch = default_branch if (requested_branch or default_branch).lower() == "auto" else (requested_branch or default_branch).lower()
     if is_intel_mac(probe.os_name, probe.machine):
-        hw_label = f"Intel Mac ({probe.machine})"
+        hw_label = f"CPU ({probe.machine})"
         return SetupPlan(
             default_branch=default_branch, target_branch=target_branch, action="refused",
-            hardware_summary=hw_label, summary_line=f"{hw_label} -> refused ({INTEL_MAC_REFUSAL_REASON})",
-            refusal_reason=INTEL_MAC_REFUSAL_REASON, remedy=INTEL_MAC_REMEDY,
+            hardware_summary=hw_label, summary_line=hw_label,
+            refusal_reason=INTEL_MAC_REFUSAL_REASON,
         )
     primary = _select_primary_device(probe.devices)
     hw_summary = f"{primary.name} ({primary.arch}), driver {primary.driver_version}" if primary.driver_version else f"{primary.name} ({primary.arch})"

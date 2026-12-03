@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- **Unified `chat_template_kwargs` discovery & validation (`core/module/tokenizer/chat_template.py`, `serving/openai_api/routes.py`)**: removed `"tojson"` from `_BUILTIN_TEMPLATE_VARS` (it is a Jinja filter, not a context global), cached `declared_kwargs()` with `@lru_cache(maxsize=64)`, unified POST `/v1/chat/completions` validation on the same AST-based `declared_kwargs()` + `BUILTIN_TEMPLATE_VARS` source of truth (rejecting words in string literals/comments and built-in globals), and returned `null` for `chat_template_kwargs` in `/v1/models` when the engine/executor is not loaded yet versus `[]` when loaded without a template.
+- **Documentation & hardware matrix (`README.md`, `docs/getting-started/installation.md`)**: removed stale `0.6.16` / `on main` caveats and every platform caveat; a model larger than the GPU memory is described as it runs: a slower plan, stated, and asked before it runs.
+- **The library and the grammar engine are floors, not exact pins (`pyproject.toml`)**: `nbxtensor>=0.1.16` and `nbxgrammar>=0.1.1` (platform markers kept), so pip installs their latest release; `torch==2.14.0` stays. `tools/library_pin.py` reads the floor and refuses an exact `==` pin by name.
+- **A chat template that cannot be parsed is named**: a request naming `chat_template_kwargs` on it answers 500 saying the template cannot be analysed, instead of reporting the key as undeclared; `GET /v1/models` still lists the model.
+- **One neutral message from `neurobrix setup` and `neurobrix doctor`** on a machine the local engine does not run on: "This application does not run on this machine." (no platform named).
+
 ### Added
 - **`/v1/models` `chat_template_kwargs` discovery (`core/module/tokenizer/chat_template.py`, `serving/openai_api/routes.py`)**: each model record returned by `GET /v1/models` and `GET /v1/models/{id}` now includes a sorted `chat_template_kwargs` list of extra variables referenced by the model's embedded chat template (e.g. `["enable_thinking"]`, or `[]` when absent or declaring no extra keys), so clients can discover supported template toggles without probing.
 - **Slow-plan consent gate (`{pytorch,triton}/prism/slow_plan.py`, `core/slow_consent.py`, `cli/slow_consent.py`, `serving/`)**: Prism now flags last-resort slow plans (CPU offload, layer streaming, full CPU execution, or estimated duration >= 1 hour) with honest hardware-measured duration/rate estimates (`"unknown"` when hardware facts are absent). Added `--accept-slow` to `neurobrix run`, `neurobrix chat`, and `neurobrix serve` with named exit code `EXIT_SLOW_PLAN_CONSENT_REQUIRED = 75`, plus the HTTP `409 Conflict` (`slow_plan_consent_required`) contract on inference routes with `X-NeuroBrix-Accept-Slow` header and `"accept_slow": true` body consent retry while keeping `/v1/models` and `/health` exempt.
@@ -21,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pinned `nbxtensor==0.1.16` (Windows WDDM device-level NVML context memory delta and Triton-free imports on the `--compiled` / PyTorch path).
 - **Windows WDDM `ProfileFactMissing: runtime_context_mb` (`{pytorch,triton}/prism/autodetect.py`)**: `runtime_card_facts()` now delegates to `nbxtensor.backend.process_memory.measure_runtime_context()`, populating both `runtime_total_mb` and `runtime_context_mb` on Windows WDDM GPUs (such as GeForce RTX 4070) where NVML reports per-process `usedGpuMemory` as `N/A`, while preserving exact per-process NVML on Linux/TCC.
 - **`neurobrix serve --compiled` without `triton` / `triton-windows` installed**: hardware profiling (`launch_profile` / `chunk_rule` / `DeviceAllocator`) and serving daemon / KV host tier (`KVTier` / `HostPages`) now run cleanly on `--compiled` without requiring `triton`.
-- **Intel Mac refusal by name (`neurobrix setup`, `neurobrix doctor`)**: running on macOS `x86_64`/`i386`/`amd64` now exits non-zero cleanly without a traceback, stating plainly that running the local NeuroBrix engine on macOS requires Apple Silicon (while NeuroBrix Studio UI runs on Intel Macs); updated `README.md` and `docs/getting-started/installation.md` with `neurobrix setup` and macOS Apple Silicon notes.
+- **Clean platform check (`neurobrix setup`, `neurobrix doctor`)**: on a machine the local engine does not run on, both commands now exit non-zero cleanly without a traceback, with one plain message; updated `README.md` and `docs/getting-started/installation.md` with `neurobrix setup` and macOS notes.
 
 ## [0.7.8] - 2026-12-02
 ### Fixed
@@ -112,8 +119,8 @@ out without slowing any command.
     `the compiled engine calls torch.accelerator.empty_host_cache, which the installed torch <installed version>
     lacks; neurobrix's pytorch extra asks for torch>=2.12.0: upgrade it, pip install --upgrade "torch>=2.12.0"`.
     `pip install "neurobrix[pytorch]"` asks for torch 2.12.0 or newer on Linux and Windows. On macOS it asks for
-    torch 2.1.0 or newer, as 0.6.16 did: a Mac reaches neither call (the Apple GPU runs through MPS, an Intel Mac on
-    its CPU), and PyPI's newest torch for an Intel Mac is 2.2.2, for an Apple-silicon Mac on macOS 11 to 13 2.11.0.
+    torch 2.1.0 or newer, as 0.6.16 did: a Mac reaches neither call (its GPU runs through MPS), and PyPI's newest
+    torch for a Mac on macOS 11 to 13 is older than 2.12.0.
   - On Windows, `CUDA_VISIBLE_DEVICES` is read when NeuroBrix detects the GPUs, as on Linux: `-1` hides every GPU.
   - The README says how to run on the CPU of a machine that has an NVIDIA GPU (Linux, macOS, cmd.exe, PowerShell).
   - Kepler, Maxwell, Pascal and the capabilities of major 11 and 12 are still refused by name.
@@ -704,8 +711,8 @@ tables on the card it names.
   any GPU whose driver is not installed) is refused by name with its reason, and the plan says so and runs on the CPU
   with every core of the profile (a Tiger Lake laptop with Iris Xe graphics runs this way); nbxtensor's Level Zero
   runtime counts only the GPUs it drives. On Windows the machine's memory is read through PowerShell when `wmic` is
-  absent (Windows 11 24H2). On an Intel Mac the integrated GPU is named from system_profiler and the engine runs on the
-  CPU (Apple silicon's discrete GPU is refused by name the same way). A hybrid CPU's performance and efficiency cores are told
+  absent (Windows 11 24H2). On a Mac a GPU the engine does not drive is named from system_profiler and the engine runs
+  on the CPU. A hybrid CPU's performance and efficiency cores are told
   apart on macOS (on Linux and Windows from 0.6.5), and on a laptop with an NVIDIA card the integrated GPU beside it is
   named from 0.6.5.
 - **Every AMD GPU is planned with its real memory**, read from rocminfo's memory pools (stated in KB), from a 24 GB

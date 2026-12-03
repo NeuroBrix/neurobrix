@@ -181,3 +181,35 @@ def test_b2_completions_nonstream_and_stream_honor_stop():
     routes.completions(door, h, {"model": "demo-llm", "prompt": "hi", "stop": " STOP", "stream": True})
     streamed = "".join(ev["choices"][0]["text"] for ev in h.sse.events if ev.get("choices"))
     assert streamed == "alpha beta", f"B2 stream leaked stop: {streamed!r}"
+def test_parse_chat_template_kwargs_rejects_string_literals_comments_and_jinja_builtins():
+    tpl = '{# hidden_comment #}{{ "literal_word" }}{% if enable_thinking %}<think>{% endif %}'
+    assert routes._parse_chat_template_kwargs(
+        {"chat_template_kwargs": {"enable_thinking": True}}, tpl
+    ) == {"enable_thinking": True}
+
+    for non_var in ("literal_word", "hidden_comment"):
+        with pytest.raises(errors.ApiError) as exc:
+            routes._parse_chat_template_kwargs({"chat_template_kwargs": {non_var: True}}, tpl)
+        assert exc.value.status == 400
+        assert exc.value.param == "chat_template_kwargs"
+
+    for builtin in ("loop", "pad_token", "raise_exception"):
+        with pytest.raises(errors.ApiError) as exc:
+            routes._parse_chat_template_kwargs({"chat_template_kwargs": {builtin: "x"}}, tpl)
+        assert exc.value.status == 400
+        assert exc.value.param == "chat_template_kwargs"
+
+
+def test_a_broken_template_is_named_not_reported_as_an_undeclared_key():
+    # CodeRabbit on PR #39: a template that cannot be parsed declares nothing, and the request naming a key it uses
+    # was answered "this model's chat template does not declare 'enable_thinking'" — the server's broken template
+    # hidden behind a client error. Validation now names the template; discovery still lists the model with [].
+    from neurobrix.core.module.tokenizer.chat_template import TemplateNotAnalysable, declared_kwargs
+    broken = "{% if enable_thinking %}<think>"
+    assert declared_kwargs(broken) == []
+    with pytest.raises(TemplateNotAnalysable):
+        declared_kwargs(broken, strict=True)
+    with pytest.raises(errors.ApiError) as raised:
+        routes._parse_chat_template_kwargs({"chat_template_kwargs": {"enable_thinking": False}}, broken)
+    assert raised.value.status == 500
+    assert "cannot be analysed" in raised.value.message and "does not declare" not in raised.value.message

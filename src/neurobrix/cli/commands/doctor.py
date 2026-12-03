@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from neurobrix.core.runtime.setup_resolver import (
     INTEL_MAC_REFUSAL_REASON,
-    INTEL_MAC_REMEDY,
     cuda_arch_compat_note,
     cuda_arch_runnable,
     is_intel_mac,
@@ -16,7 +15,6 @@ from neurobrix.core.runtime.setup_resolver import (
 )
 
 import logging
-import platform
 import shutil
 import subprocess
 from nbxtensor import device as _nbx_device
@@ -153,9 +151,7 @@ def _cuda_arch_mark(sm: str, arch_list, hip_build) -> tuple[bool, str]:
 def _intel_mac_refusal() -> list[str] | None:
     if not is_intel_mac():
         return None
-    print(f"  Platform:       Intel Mac ({platform.machine()}) — unsupported for local engine")
     print(f"  {INTEL_MAC_REFUSAL_REASON}")
-    print(f"  {INTEL_MAC_REMEDY}")
     return [INTEL_MAC_REFUSAL_REASON]
 
 
