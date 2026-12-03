@@ -73,10 +73,18 @@ class SetupPlan:
     expected_arch: Optional[str] = None
     refusal_reason: Optional[str] = None
     remedy: Optional[str] = None
+    #: what a refusal depends on: "python" when another Python (one of `covered_python`) would be planned, "machine"
+    #: for everything else; None when the plan is not refused (a refusal that sets none reads "machine", to_dict)
+    refusal_scope: Optional[str] = None
+    #: the Python versions ("major.minor", ascending) the GPU component or torch build covers, with scope "python"
+    covered_python: Tuple[str, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
         d["install_command"] = list(self.install_command)
+        d["covered_python"] = list(self.covered_python)
+        if self.action == "refused" and self.refusal_scope is None:
+            d["refusal_scope"] = "machine"
         return d
 
 
@@ -331,6 +339,29 @@ def _cuda_driver_floor(matrix: Dict[str, Any], cuda_version: str, os_name: str) 
     return _parse_ver(drv_cfg["toolkit_ga_drivers"].get(cuda_version, {}).get(os_name, "999.0"))
 
 
+def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary: str) -> Optional[SetupPlan]:
+    """The plan's refusal when the probe's Python has no Metal wheels in the library's own table
+    (`nbxtensor.backend.install_metal.METAL_WHEELS`, keyed by CPython tag), the refusal `install-metal` itself gives;
+    None when it is covered. The covered versions are read from that table, never written here."""
+    from nbxtensor.backend.install_metal import METAL_WHEELS
+    major, _, minor = probe.python_version.partition(".")
+    tag = f"cp{major}{minor}"
+    if tag in METAL_WHEELS:
+        return None
+    covered = [f"{t[2]}.{t[3:]}" for t in sorted(METAL_WHEELS, key=lambda t: (int(t[2]), int(t[3:])))]
+    said = ", ".join(covered) or "none yet"
+    return SetupPlan(
+        default_branch=default_branch, target_branch="triton", action="refused",
+        hardware_summary=hw_summary,
+        summary_line=f"{hw_summary} -> Triton Metal unavailable for Python {probe.python_version}",
+        backend="metal", expected_arch="apple_silicon",
+        refusal_reason=(f"The Apple GPU wheels of nbxtensor cover Python {said}; this Python is "
+                        f"{probe.python_version} ({tag})."),
+        remedy=f"Create the engine's environment with a covered Python ({said}), then run neurobrix setup again.",
+        refusal_scope="python", covered_python=tuple(covered),
+    )
+
+
 def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summary: str, default_branch: str, mat: Dict[str, Any]) -> SetupPlan:
     if probe.os_name == "windows":
         return SetupPlan(
@@ -340,6 +371,9 @@ def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
             remedy="Run `neurobrix setup --branch pytorch` (the default on Windows).",
         )
     if probe.os_name == "macos" and primary.vendor == "apple":
+        uncovered = _metal_python_refusal(probe, default_branch, hw_summary)
+        if uncovered is not None:
+            return uncovered
         metal = mat["policy"]["triton_macos_metal"]
         cmd = (sys.executable, "-I", "-m", metal["install_module"], *metal["install_args"])
         return SetupPlan(
@@ -454,11 +488,16 @@ def _filter_pytorch_candidates(probe: HardwareProbe, primary: DetectedDevice, de
     return candidates, driver_floors, arch_seen, os_seen
 
 
-def _supported_python_summary(mat: Dict[str, Any], desired_backend: str) -> str:
-    vers = sorted(
+def _supported_pythons(mat: Dict[str, Any], desired_backend: str) -> List[str]:
+    """The Python versions the validated torch builds of `desired_backend` cover (the runtime matrix), ascending."""
+    return sorted(
         {v for b in mat["pytorch_builds"] if b["release"] == VALIDATED_TORCH and b["backend"] == desired_backend for v in b.get("python_versions", [])},
         key=_parse_ver,
     )
+
+
+def _supported_python_summary(mat: Dict[str, Any], desired_backend: str) -> str:
+    vers = _supported_pythons(mat, desired_backend)
     return ", ".join(vers) if vers else "a supported Python version"
 
 
@@ -480,10 +519,17 @@ def _refuse_pytorch_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
         py_list = _supported_python_summary(mat, desired_backend)
         reason = f"No torch {VALIDATED_TORCH} {desired_backend} wheel matches {primary.arch} on {probe.os_arch} with Python {probe.python_version}."
         remedy = f"Use Python {py_list} or check driver/architecture requirements."
+        return SetupPlan(
+            default_branch=default_branch, target_branch="pytorch", action="refused",
+            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused ({reason})",
+            backend=desired_backend, expected_arch=primary.arch, refusal_reason=reason, remedy=remedy,
+            refusal_scope="python", covered_python=tuple(_supported_pythons(mat, desired_backend)),
+        )
     return SetupPlan(
         default_branch=default_branch, target_branch="pytorch", action="refused",
         hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused ({reason})",
         backend=desired_backend, expected_arch=primary.arch, refusal_reason=reason, remedy=remedy,
+        refusal_scope="machine",
     )
 
 
