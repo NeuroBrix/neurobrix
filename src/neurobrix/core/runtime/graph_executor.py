@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 
 from .graph.execution_context import ExecutionContext
 from .graph.tensor_resolver import TensorResolver
+from .graph.sdpa_layout import mark_sdpa_layout
 from neurobrix.core.memory import MemoryManager
 import logging
 from neurobrix import branch_door as _branch_door
@@ -1529,116 +1530,12 @@ class GraphExecutor:
         last two axes; an odd count means K is pre-transposed. The built
         shapes cross-check the walk whenever the build itself is
         unambiguous, and a disagreement raises rather than picks a side.
+        On a graph cut for layer_streaming, a seam ends the chain inside the
+        piece: the walk then takes the layout the whole graph recorded
+        (`core/runtime/graph/sdpa_layout.py`).
         """
         assert self._dag is not None
-        ops = self._dag.get("ops", {})
-        tensors = self._dag.get("tensors", {})
-
-        producer: Dict[str, str] = {}
-        for uid, op in ops.items():
-            for tid in op.get("output_tensor_ids", []):
-                producer[tid] = uid
-
-        def _shape_of(tid: str):
-            shape = (tensors.get(tid) or {}).get("shape")
-            return list(shape) if isinstance(shape, (list, tuple)) else None
-
-        def _swaps_last_two(op: Dict[str, Any], in_tid: str) -> bool:
-            in_shape = _shape_of(in_tid)
-            if not in_shape:
-                return False
-            rank = len(in_shape)
-            dims = []
-            for arg in op.get("attributes", {}).get("args", []):
-                if isinstance(arg, dict) and arg.get("type") == "scalar" \
-                        and isinstance(arg.get("value"), int):
-                    dims.append(arg["value"])
-            if len(dims) != 2:
-                return False
-            norm = {d + rank if d < 0 else d for d in dims}
-            return norm == {rank - 2, rank - 1}
-
-        def _walk(tid: str) -> Optional[bool]:
-            """True/False when the chain is understood, None when it is not."""
-            swaps = 0
-            for _ in range(16):
-                uid = producer.get(tid)
-                if uid is None:
-                    return swaps % 2 == 1          # reached a weight or an input
-                op = ops[uid]
-                op_type = op.get("op_type", "")
-                ins = op.get("input_tensor_ids", [])
-                if op_type == "aten::transpose":
-                    if not ins:
-                        return None
-                    if _swaps_last_two(op, ins[0]):
-                        swaps += 1
-                elif op_type not in self._SDPA_LAYOUT_PASSTHROUGH:
-                    return swaps % 2 == 1          # an op that ends the chain
-                if not ins:
-                    return swaps % 2 == 1
-                tid = ins[0]
-            return None
-
-        for uid, op in ops.items():
-            if op.get("op_type") not in self._SDPA_OP_TYPES:
-                continue
-            ins = op.get("input_tensor_ids", [])
-            if len(ins) < 2:
-                continue
-            walked = _walk(ins[1])
-            q_shape, k_shape = _shape_of(ins[0]), _shape_of(ins[1])
-            witness = None
-            if (q_shape and k_shape and len(q_shape) == 4 and len(k_shape) == 4
-                    and q_shape[-1] != q_shape[-2]):
-                # The build is unambiguous: a K in (b, h, head_dim, seq) has
-                # Q's head_dim where its own seq belongs.
-                if k_shape[-2] == q_shape[-1] and k_shape[-1] != q_shape[-1]:
-                    witness = True
-                elif k_shape[-1] == q_shape[-1]:
-                    witness = False
-            if walked is None and witness is None:
-                raise RuntimeError(
-                    f"SDPA {uid}: cannot tell whether K is pre-transposed. "
-                    f"The producer chain of {ins[1]!r} is not one this pass "
-                    f"understands and the recorded shapes {q_shape} / {k_shape} "
-                    f"do not settle it. Refusing to guess: guessing here is "
-                    f"what silently transposed attention at seq_len == head_dim.")
-            if walked is not None and witness is not None and walked != witness:
-                raise RuntimeError(
-                    f"SDPA {uid}: the graph's transpose chain says K is "
-                    f"{'' if walked else 'not '}pre-transposed while the recorded "
-                    f"shapes {q_shape} / {k_shape} say the opposite. One of the "
-                    f"two is wrong and neither may be preferred silently.")
-            op.setdefault("attributes", {})["nbx_k_pre_transposed"] = bool(
-                walked if walked is not None else witness)
-
-            # V travels the same decomposition and the same ambiguity: the
-            # ATen KV wrapper un-transposes it by the identical shape test.
-            # Recorded here so that one need not guess either.
-            if len(ins) >= 3:
-                v_walked = _walk(ins[2])
-                v_shape = _shape_of(ins[2])
-                v_witness = None
-                if (q_shape and v_shape and len(q_shape) == 4 and len(v_shape) == 4
-                        and q_shape[-1] != q_shape[-2]):
-                    if v_shape[-2] == q_shape[-1] and v_shape[-1] != q_shape[-1]:
-                        v_witness = True
-                    elif v_shape[-1] == q_shape[-1]:
-                        v_witness = False
-                if v_walked is None and v_witness is None:
-                    raise RuntimeError(
-                        f"SDPA {uid}: cannot tell whether V is pre-transposed "
-                        f"from {ins[2]!r} or from the recorded shapes "
-                        f"{q_shape} / {v_shape}. Refusing to guess.")
-                if (v_walked is not None and v_witness is not None
-                        and v_walked != v_witness):
-                    raise RuntimeError(
-                        f"SDPA {uid}: the graph's transpose chain and the "
-                        f"recorded shapes disagree about V's layout "
-                        f"({q_shape} / {v_shape}).")
-                op["attributes"]["nbx_v_pre_transposed"] = bool(
-                    v_walked if v_walked is not None else v_witness)
+        mark_sdpa_layout(self._dag, self._SDPA_OP_TYPES, self._SDPA_LAYOUT_PASSTHROUGH)
 
     def _normalize_sdpa_scaling(self) -> None:
         """
