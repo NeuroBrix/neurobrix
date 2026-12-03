@@ -63,9 +63,9 @@ class ToolCallParser:
     call_separator: str = ""
     #: The format the model's family declares for a chat template that declares no tool-call format, when this dialect
     #: is the one it names (parsers.select_parser: config/families/<family>.yml `tools.declared_format`, its `system`,
-    #: `call` and `result` texts); None: the template's own dialect, whose template writes the tools
+    #: `call` and `result` texts, and its `reply` form: the reserved function whose one string argument is an answer); None: the template's own dialect, whose template writes the tools
     #: and the calls itself.
-    declared: Optional[Dict[str, str]] = None
+    declared: Optional[Dict[str, Any]] = None
 
     def _declared_text(self, key: str, **values: str) -> str:
         """The declared `key` text, its {open}/{close} this dialect's call markers and its other {placeholders}
@@ -101,13 +101,29 @@ class ToolCallParser:
             out.append(m)
         if not tools:
             return out
-        text = self._declared_text("system", tools="\n".join(json.dumps(t, ensure_ascii=False) for t in tools))
+        reply = self.declared["reply"]
+        text = self._declared_text("system", tools="\n".join(json.dumps(t, ensure_ascii=False) for t in tools),
+                                   reply=reply["name"], reply_argument=reply["argument"])
         if out and out[0].get("role") == "system":
             head, content = out[0], out[0].get("content")
             content = (f"{content}\n\n{text}" if isinstance(content, str)
                        else [*(content or []), {"type": "text", "text": text}])
             return [{**head, "content": content}, *out[1:]]
         return [{"role": "system", "content": text}, *out]
+
+    def reply_tool(self) -> Dict[str, Any]:
+        """The declared format's reply form as a tool: the reserved function whose one string argument is the answer
+        (a turn under tool_choice auto calls a tool or answers through it: envelope.envelope `answers`)."""
+        reply = self.declared["reply"]
+        return {"type": "function", "function": {"name": reply["name"], "parameters": {
+            "type": "object", "properties": {reply["argument"]: {"type": "string"}}, "required": [reply["argument"]]}}}
+
+    def reply_text(self, call: ToolCall) -> Optional[str]:
+        """The answer `call` carries when it is the declared format's reply form, else None (a call of a tool)."""
+        reply = (self.declared or {}).get("reply")
+        if reply is None or call.name != reply["name"] or not isinstance(call.arguments.get(reply["argument"]), str):
+            return None
+        return call.arguments[reply["argument"]]
 
     def openings(self) -> tuple:
         return tuple(self.start_markers) or (self.start_marker,)

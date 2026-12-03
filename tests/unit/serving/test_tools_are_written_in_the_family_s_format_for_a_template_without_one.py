@@ -43,14 +43,13 @@ def _declared():
 
 
 def _expected_system():
-    parser = JsonToolCallParser()
-    return (_declared()["system"].replace("{tools}", json.dumps(TOOLS[0]))
-            .replace("{open}", parser.start_marker).replace("{close}", parser.end_marker))
+    reply = _declared()["reply"]
+    return _filled("system", tools=json.dumps(TOOLS[0]), reply=reply["name"], reply_argument=reply["argument"])
 
 
 def test_the_family_declares_a_dialect_and_its_text_for_a_template_without_a_format():
     parser = select_parser(_NO_FORMAT, "llm")
-    assert parser.format_name == _declared()["dialect"] and all(parser.declared[k] == _declared()[k] for k in ("system", "call", "result"))
+    assert parser.format_name == _declared()["dialect"] and all(parser.declared[k] == _declared()[k] for k in ("system", "call", "result", "reply"))
     assert select_parser(_NO_FORMAT) is None          # without a family: the template's own declaration only
 
 
@@ -107,6 +106,16 @@ def test_a_past_call_and_its_result_are_written_in_the_declared_format():
         assert turns == [{"role": "user", "content": "weather?"}, {"role": "assistant", "content": call_text},
                          {"role": "user", "content": _filled("result", name="get_weather", content="sunny")}]
         assert JsonToolCallParser().parse(call_text).calls == [ToolCall("get_weather", {"city": "Paris"})]
+
+
+def test_the_reply_form_is_a_tool_from_the_config_and_reads_back_as_an_answer_not_a_call():
+    from neurobrix.serving.tool_calls.parsers import ToolCall
+    reply, parser = _declared()["reply"], select_parser(_NO_FORMAT, "llm")
+    assert parser.reply_tool()["function"]["name"] == reply["name"]
+    assert parser.reply_tool()["function"]["parameters"]["required"] == [reply["argument"]]
+    assert parser.reply_text(ToolCall(reply["name"], {reply["argument"]: "It is sunny."})) == "It is sunny."
+    assert parser.reply_text(ToolCall("get_weather", {"city": "Paris"})) is None
+    assert select_parser(_WITH_FORMAT, "llm").reply_text(ToolCall(reply["name"], {reply["argument"]: "x"})) is None
 
 
 def test_a_history_on_a_template_with_its_own_format_is_handed_to_it_unchanged():

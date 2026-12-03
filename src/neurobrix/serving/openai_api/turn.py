@@ -211,6 +211,10 @@ class TurnReader:
         self._state = "content"
         if parsed.calls and not parsed.malformed:
             for call in parsed.calls:
+                answer = self._parser.reply_text(call)      # the declared format's reply form: the answer, not a call
+                if answer is not None:
+                    self._emit(out, "content", answer)
+                    continue
                 self.turn.calls.append(call)
                 out.append(Delta("tool_call", call=call))
             self._after_block = True

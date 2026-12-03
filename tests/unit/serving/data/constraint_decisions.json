@@ -3683,8 +3683,8 @@
     }
    ]
   ],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
   "status": 400
  },
  "formatless|json_schema-unenforceable|tools+named-unknown|false": {
@@ -3817,8 +3817,8 @@
     }
    ]
   ],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
   "status": 400
  },
  "formatless|json_schema|none|false": {
@@ -3889,8 +3889,8 @@
     }
    ]
   ],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
   "status": 400
  },
  "formatless|json_schema|tools+named-unknown|false": {
@@ -4079,8 +4079,8 @@
     }
    ]
   ],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
   "status": 400
  },
  "formatless|none|none|false": {
@@ -4119,11 +4119,91 @@
   "status": 400
  },
  "formatless|none|tools+auto|unset": {
-  "code": "unsupported_parameter",
-  "compiled": [],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
-  "status": 400
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         },
+         {
+          "lit": "\"reply\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
  },
  "formatless|none|tools+named-unknown|false": {
   "code": null,
@@ -4396,11 +4476,91 @@
   "status": 400
  },
  "formatless|none|tools|unset": {
-  "code": "unsupported_parameter",
-  "compiled": [],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
-  "status": 400
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         },
+         {
+          "lit": "\"reply\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
  },
  "formatless|text|none|false": {
   "code": "unsupported_parameter",
@@ -4438,11 +4598,91 @@
   "status": 400
  },
  "formatless|text|tools+auto|unset": {
-  "code": "unsupported_parameter",
-  "compiled": [],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
-  "status": 400
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         },
+         {
+          "lit": "\"reply\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
  },
  "formatless|text|tools+named-unknown|false": {
   "code": null,
@@ -4715,11 +4955,91 @@
   "status": 400
  },
  "formatless|text|tools|unset": {
-  "code": "unsupported_parameter",
-  "compiled": [],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
-  "status": 400
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "min": 1,
+     "repeat": {
+      "seq": [
+       {
+        "lit": "<tool_call>"
+       },
+       {
+        "lit": "\n{\"name\": "
+       },
+       {
+        "choice": [
+         {
+          "lit": "\"get_time\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "tz": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "tz"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         },
+         {
+          "lit": "\"reply\", ",
+          "then": {
+           "seq": [
+            {
+             "lit": "\"arguments\": "
+            },
+            {
+             "schema": {
+              "properties": {
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text"
+              ],
+              "type": "object"
+             }
+            },
+            {
+             "lit": "}\n"
+            },
+            {
+             "lit": "</tool_call>"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sep": "\n"
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
  },
  "plain|json_object|none|false": {
   "code": "unsupported_parameter",
@@ -5496,8 +5816,8 @@
     }
    ]
   ],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
   "status": 400
  },
  "reasoning|json_schema-unenforceable|tools+named-unknown|false": {
@@ -5734,8 +6054,8 @@
     }
    ]
   ],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
   "status": 400
  },
  "reasoning|json_schema|none|false": {
@@ -5832,8 +6152,8 @@
     }
    ]
   ],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
   "status": 400
  },
  "reasoning|json_schema|tools+named-unknown|false": {
@@ -6126,8 +6446,8 @@
     }
    ]
   ],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
+  "message": "`response_format` is not supported by this server: a json_schema answer and tools in one request: the grammar would also bind the tool calls",
+  "param": "response_format",
   "status": 400
  },
  "reasoning|none|none|false": {
@@ -6166,11 +6486,102 @@
   "status": 400
  },
  "reasoning|none|tools+auto|unset": {
-  "code": "unsupported_parameter",
-  "compiled": [],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
-  "status": 400
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           },
+           {
+            "lit": "\"reply\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "text"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
  },
  "reasoning|none|tools+named-unknown|false": {
   "code": null,
@@ -6487,11 +6898,102 @@
   "status": 400
  },
  "reasoning|none|tools|unset": {
-  "code": "unsupported_parameter",
-  "compiled": [],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
-  "status": 400
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           },
+           {
+            "lit": "\"reply\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "text"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
  },
  "reasoning|text|none|false": {
   "code": "unsupported_parameter",
@@ -6529,11 +7031,102 @@
   "status": 400
  },
  "reasoning|text|tools+auto|unset": {
-  "code": "unsupported_parameter",
-  "compiled": [],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
-  "status": 400
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           },
+           {
+            "lit": "\"reply\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "text"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
  },
  "reasoning|text|tools+named-unknown|false": {
   "code": null,
@@ -6850,10 +7443,101 @@
   "status": 400
  },
  "reasoning|text|tools|unset": {
-  "code": "unsupported_parameter",
-  "compiled": [],
-  "message": "`tool_choice` is not supported by this server: this model's chat template declares no tool-call format: its tools are served in the format the engine declares, as a forced call only (tool_choice required or a named function); with auto a call cannot be told from text",
-  "param": "tool_choice",
-  "status": 400
+  "code": null,
+  "compiled": [
+   [
+    "description",
+    {
+     "seq": [
+      {
+       "end_token": 1,
+       "until": "</think>"
+      },
+      {
+       "lit": "\n\n"
+      },
+      {
+       "min": 1,
+       "repeat": {
+        "seq": [
+         {
+          "lit": "<tool_call>"
+         },
+         {
+          "lit": "\n{\"name\": "
+         },
+         {
+          "choice": [
+           {
+            "lit": "\"get_time\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "tz": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "tz"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           },
+           {
+            "lit": "\"reply\", ",
+            "then": {
+             "seq": [
+              {
+               "lit": "\"arguments\": "
+              },
+              {
+               "schema": {
+                "properties": {
+                 "text": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "text"
+                ],
+                "type": "object"
+               }
+              },
+              {
+               "lit": "}\n"
+              },
+              {
+               "lit": "</tool_call>"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        ]
+       },
+       "sep": "\n"
+      }
+     ]
+    }
+   ]
+  ],
+  "message": null,
+  "param": null,
+  "status": 200
  }
 }

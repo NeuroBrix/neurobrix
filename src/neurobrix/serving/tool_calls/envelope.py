@@ -144,8 +144,11 @@ _BARE_NAME_DIALECTS = {"glm": _glm, "mistral_args": _mistral_args}
 
 
 def envelope(parser, tools: List[Dict[str, Any]], encode: Callable[[str], List[int]],
-             only: Optional[str] = None, parallel: bool = True) -> Dict[str, Any]:
-    """The grammar description of the tool calls a turn must make (`only`: the one function named by tool_choice)."""
+             only: Optional[str] = None, parallel: bool = True, answers: bool = False) -> Dict[str, Any]:
+    """The grammar description of the tool calls a turn must make (`only`: the one function named by tool_choice;
+    `answers`: the turn may answer instead, through the reply form of the format the family declares for a template
+    without one, parser.reply_tool, one more choice beside the tools)."""
+    tools = [*tools, parser.reply_tool()] if answers else tools
     chosen = [t for t in tools if only is None or (t.get("function") or {}).get("name") == only]
     if not chosen:
         raise ValueError(f"tool_choice names {only!r}, which is not among the request's tools")

@@ -420,16 +420,16 @@ def held_tool_choices(engine, template: str) -> List[str]:
     """The `tool_choice` values chat_completions holds for the loaded model, read from what it checks: tools need the
     family's agent mode and a tool-call dialect, the chat template's own or, for a template that declares none, the
     one its family declares (else refused by name); a forced call (`required` or a named function) also needs the
-    grammar engine on this machine (else 501). `auto` needs the template's own dialect: in the family's declared
-    format the engine cannot tell a call from text, so a call is only forced. `[]`: tools are refused."""
+    grammar engine on this machine (else 501), and so does `auto` in the family's declared format (a call or its
+    reply form, both shaped by the grammar). `[]`: tools are refused."""
     from neurobrix.core.state.constraint import grammar_engine_installed
     from neurobrix.serving.tool_calls.parsers import select_parser
     served = Served(engine)
     parser = select_parser(template, served.family) if "agent" in served.supported else None
     if parser is None:
         return []
-    return [*(["auto"] if parser.declared is None else []), "none",
-            *(["required"] if grammar_engine_installed() else [])]
+    grammar = grammar_engine_installed()
+    return [*(["auto"] if parser.declared is None or grammar else []), "none", *(["required"] if grammar else [])]
 
 
 def model_record(door) -> Dict[str, Any]:

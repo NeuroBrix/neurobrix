@@ -65,13 +65,16 @@ def with_tools(answer: Optional[Constrain], forced: bool, tools: Optional[list],
                reasoning_gap: Optional[str] = None) -> Optional[Constrain]:
     """The answer's constraint weighed against the tools: a forced call replaces nothing — a schema with it, or with
     tools the turn may call, is refused (the grammar would bind the calls too); a forced call alone is the constraint.
-    Tools in the format the model's family declares (a chat template that declares none: `parser.declared`)
-    are served forced only: without the template's own format a call cannot be told from text."""
-    if tools and not forced and parser is not None and parser.declared is not None:
-        raise ConstraintRefused("unsupported", "tool_choice",
-                                "this model's chat template declares no tool-call format: its tools are served in the "
-                                "format the engine declares, as a forced call only (tool_choice required or a named "
-                                "function); with auto a call cannot be told from text")
+    Tools in the format the model's family declares (a chat template that declares none: `parser.declared`) are
+    always shaped by its envelope: without a forced call, a call of a tool or the format's reply form (an answer); a
+    request tool named like that reply form is refused by name, as it could not be told from an answer."""
+    declared = parser is not None and parser.declared is not None
+    if declared and tools:
+        reserved = parser.declared["reply"]["name"]
+        clash = next((i for i, t in enumerate(tools) if (t.get("function") or {}).get("name") == reserved), None)
+        if clash is not None:
+            raise ConstraintRefused("invalid", f"tools[{clash}]", f"tools[{clash}] is named {reserved!r}, the name this "
+                                    "model's tool-call format reserves for an answer without a call: rename the tool")
     if forced:
         if answer is not None:
             raise ConstraintRefused("unsupported", "response_format",
@@ -82,17 +85,24 @@ def with_tools(answer: Optional[Constrain], forced: bool, tools: Optional[list],
         raise ConstraintRefused("unsupported", "response_format",
                                 "a json_schema answer and tools in one request: the grammar would "
                                 "also bind the tool calls")
+    if declared and tools:
+        return Constrain(call=ForcedCall(parser, tools, None, parallel_tool_calls is not False, answers=True),
+                         after_reasoning=reasoning_end or None, reasoning_gap=reasoning_gap)
     return answer
 
 
 @dataclass(frozen=True)
 class ForcedCall:
     """A tool call the turn must make: the template's dialect parser, the declared tools, the one function
-    `tool_choice` names (None: any of them), several calls allowed or one."""
+    `tool_choice` names (None: any of them), several calls allowed or one, and whether its reply form may answer
+    instead (`answers`)."""
     parser: Any
     tools: List[Any]
     named: Optional[str]
     parallel: bool
+    #: the turn may answer instead of calling (tool_choice auto in the format a family declares for a template without
+    #: one): the format's reply form is one more choice of the envelope
+    answers: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,7 +129,8 @@ def compile_constraint(want, tokenizer):
     from neurobrix.serving.tool_calls.envelope import encoder, envelope, reasoning_close
     encode = encoder(tokenizer)
     body = ({"schema": want.schema} if want.call is None
-            else envelope(want.call.parser, want.call.tools, encode, want.call.named, want.call.parallel))
+            else envelope(want.call.parser, want.call.tools, encode, want.call.named, want.call.parallel,
+                         want.call.answers))
     if want.after_reasoning:               # a prompt that opens in the reasoning: it closes first, then the answer
         if want.reasoning_gap is None:
             raise ValueError(f"the prompt opens inside a reasoning that ends at {want.after_reasoning!r}, and the chat "

@@ -61,10 +61,10 @@ def test_without_the_grammar_engine_a_forced_call_is_not_declared(grammar):
     assert routes.model_record(_door(_QWEN25_TOOLS))["tool_choice"] == ["auto", "none"]
 
 
-def test_a_template_without_a_tool_format_declares_a_forced_call_and_none_only(grammar):
-    grammar(True)        # its tools are written in the format its family declares, the call forced: auto is not held
-    assert routes.model_record(_door(_NO_TOOLS))["tool_choice"] == ["none", "required"]
-    grammar(False)       # no grammar engine: the call cannot be forced, so only none is held
+def test_a_template_without_a_tool_format_declares_every_choice_with_the_grammar_engine(grammar):
+    grammar(True)        # its family's declared format: auto is a call or the reserved reply, both under the grammar
+    assert routes.model_record(_door(_NO_TOOLS))["tool_choice"] == ["auto", "none", "required"]
+    grammar(False)       # no grammar engine: neither auto nor a call can be shaped, so only none is held
     assert routes.model_record(_door(_NO_TOOLS))["tool_choice"] == ["none"]
 
 
