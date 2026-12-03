@@ -125,8 +125,10 @@ def _size_cache_path(seq) -> str:
 
 
 # the rule a stored slab size was computed by: a size from another rule is not this one's (2026-11-04: sizes measured as
-# the live peak, then grown by a shortfall retry to 31.7 GB, survived every process and kept a 32 GB card full)
-_SIZE_RULE = "first-fit-extent/1"
+# the live peak, then grown by a shortfall retry to 31.7 GB, survived every process and kept a 32 GB card full). /2: a
+# runtime sweep inside the measured run is not counted (`nbxtensor.memory.slab.unmeasured`); /1 counted its 256 MiB
+# bench scratch, and a 1 MB plan stored as 269 MB held it for the plan's life in every later process
+_SIZE_RULE = "first-fit-extent/2"
 
 
 def _sig_hash(sig: tuple) -> str:
