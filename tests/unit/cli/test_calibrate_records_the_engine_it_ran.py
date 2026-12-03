@@ -16,6 +16,15 @@ from neurobrix.cli import create_parser
 from neurobrix.cli.commands import calibrate as C
 
 
+@pytest.fixture(autouse=True)
+def _a_gpu_machine(monkeypatch):
+    """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
+    default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
+    tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
+    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
+
+
 @pytest.fixture
 def census(tmp_path, monkeypatch):
     from neurobrix.core.dtype import calibration as cal
@@ -27,7 +36,7 @@ def census(tmp_path, monkeypatch):
     monkeypatch.setattr(cal, "STORE_ROOT", tmp_path)
     monkeypatch.setattr("neurobrix.core.runtime.output_dispatch.resolve_output_path", lambda *a: str(tmp_path / "o"))
     monkeypatch.setattr("neurobrix.core.runtime.engines.require_engine", lambda mode: None)
-    monkeypatch.setattr("neurobrix.cli.engine_choice._triton_backend_present", lambda log: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
 
     def run(args):
         from neurobrix.cli.engine_choice import choose_engine

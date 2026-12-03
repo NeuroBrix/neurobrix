@@ -17,9 +17,7 @@
   <a href="https://www.pythonweekly.com/p/python-weekly-issue-771-november-12-2026"><img src="https://img.shields.io/badge/featured%20in-Python%20Weekly%20%23771-3776AB?logo=python&logoColor=white" alt="Featured in Python Weekly #771"/></a>
 </p>
 
-<p align="center">
-  <img src="./assets/demo.gif" alt="pip install neurobrix, import TinyLlama, run it: the answer in the terminal" width="760"/>
-</p>
+<p align="center"><img src="https://raw.githubusercontent.com/NeuroBrix/neurobrix/main/docs/assets/neurobrix-demo.gif" alt="A terminal: neurobrix serve loads TinyLlama, then neurobrix chat answers a question about GPUs, streamed token by token" width="720"></p>
 
 ```bash
 pip install neurobrix                      # the Triton engine: no PyTorch

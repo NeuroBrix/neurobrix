@@ -301,6 +301,7 @@ def test_n3_resolver_accepts_runnable_cuda_arches_not_listed_verbatim():
 
 def test_n4_cache_invalidates_when_live_hardware_stamp_changes(tmp_path, monkeypatch):
     import neurobrix.core.runtime.setup_resolver as sr
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)   # the cache is tested here, not the visibility rule
     cache = tmp_path / "probe.json"
     stamps = iter(["drv=535.104;gpus=1", "drv=580.65;gpus=1"])
     monkeypatch.setattr(sr, "_live_hw_stamp", lambda os_name, machine: next(stamps))

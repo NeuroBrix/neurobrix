@@ -22,6 +22,15 @@ import pytest
 
 from tests.unit.child_env import child_env
 
+
+@pytest.fixture(autouse=True)
+def _a_gpu_machine(monkeypatch):
+    """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
+    default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
+    tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
+    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
+
 REPO = Path(__file__).resolve().parents[3]
 
 #: the entry point's own run command, torch made absent, the model lookup and the container load replaced by sentinels:
@@ -32,6 +41,10 @@ sys.modules["torch"] = None
 from nbxtensor import terminal
 from neurobrix.cli import LOGGERS, create_parser
 from neurobrix.cli.commands import run as R
+import neurobrix.core.runtime.engines as engines            # the child describes a GPU machine too: the
+import neurobrix.cli.engine_choice as engine_choice          # parent's autouse fixture does not reach it
+engines._has_accelerator = lambda: True
+engine_choice.triton_backend_refusal = lambda: None
 terminal.configure(*terminal.resolve(0), roots=LOGGERS)     # the terminal the entry point installs
 import neurobrix.nbx as N
 R.find_model = lambda name: "/nonexistent/" + name
@@ -78,8 +91,10 @@ def test_with_no_mode_flag_and_no_torch_the_run_takes_the_triton_engine_and_says
 
 
 def test_with_no_mode_flag_the_run_takes_the_triton_engine_whether_torch_is_installed_or_not(monkeypatch):
-    """The default engine is Triton, ALWAYS (owner via the supervisor, 23/11/2026 16:00, orders row 251): torch
-    installed or not, a run that names no mode takes `triton` and says so; the PyTorch branch runs on its flag."""
+    """On a machine with a GPU in sight the default engine is Triton (owner via the supervisor, 23/11/2026 16:00, orders
+    row 251): torch installed or not, a run that names no mode takes `triton` and says so; the PyTorch branch runs on
+    its flag. With no GPU the default is the PyTorch engine (Orchestrator 03/12 11:4x, task 1597: the Triton branch
+    computes on a device), tested in test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py."""
     from neurobrix.core.runtime import engines
     import importlib.util as U
     real = U.find_spec
@@ -96,7 +111,7 @@ def test_a_mode_asked_by_its_flag_is_never_changed(monkeypatch):
     import logging
     from neurobrix.cli.engine_choice import choose_engine
     monkeypatch.setattr("neurobrix.core.runtime.engines.require_engine", lambda mode: None)
-    monkeypatch.setattr("neurobrix.cli.engine_choice._triton_backend_present", lambda log: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
     from neurobrix import branch_door
     for flag in ("compiled", "sequential", "triton", "triton_sequential"):
         branch_door._CHOSEN[0] = None                   # each flag as a new process: one process runs one branch
