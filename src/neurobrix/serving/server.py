@@ -813,12 +813,13 @@ class ServingDaemon:
 
                 decode_progress.set_listener(_on_token)
                 decode_stop.bind(op.stop_event)
-                result, error = None, None
+                result, error, api_code = None, None, None
                 try:
                     self._ensure_loaded()
                     result = work()
                 except Exception as e:
                     traceback.print_exc()
+                    api_code = getattr(e, "api_code", None)        # the request's fault, said as such to the door
                     self._check_sticky_fault(e)
                     try:                                           # on the worker: the daemon's engine thread
                         said = self._reload_after_intel_refusal(e)
@@ -843,7 +844,7 @@ class ServingDaemon:
                 self._last_activity = time.monotonic()
                 if self._keep_alive == 0.0:
                     self._unload_weights("keep-alive=0")
-                state = self._ops.finish(op, honoured, error)
+                state = self._ops.finish(op, honoured, error, api_code)
                 return state, result
             finally:
                 events.put(end)

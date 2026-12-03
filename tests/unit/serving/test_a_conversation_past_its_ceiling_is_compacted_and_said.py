@@ -210,3 +210,26 @@ def test_a_history_the_door_already_folded_is_folded_again_with_the_same_summary
     assert asked == [1], "one summary for the whole conversation, not one per request"
     assert reuse_folds(sent[:3] + [{"role": "user", "content": "other"}], [fold]) == (
         sent[:3] + [{"role": "user", "content": "other"}], None), "another history is not folded"
+
+
+def _long_oldest(zl):
+    return [{"role": "user", "content": "z" * zl}, {"role": "assistant", "content": "y" * 4},
+            {"role": "user", "content": "a" * 5}, {"role": "assistant", "content": "b" * 5},
+            {"role": "user", "content": "c" * 5}]
+
+
+def test_a_summary_request_is_written_within_what_it_leaves_never_refused_while_room_remains():
+    # the oldest message alone renders 42 of the 48 positions: the summary is asked within the 6 left, where it was
+    # refused for asking the summary's whole bound (12): the engine's own compaction request ended in a 500
+    asked = []
+    ran, compaction = fit_conversation(_long_oldest(30), _render, 48, "src", 4,
+                                       lambda req, bound: asked.append((len(_render(req)), bound)) or "S" * min(bound, 3),
+                                       POLICY)
+    assert compaction is not None and asked, (ran, asked)
+    assert all(rendered + bound <= 48 and bound >= 1 for rendered, bound in asked), asked
+    assert asked[0] == (42, 6), asked
+
+
+def test_only_an_oldest_message_that_alone_fills_the_session_refuses_its_summary():
+    with pytest.raises(ContextLengthExceeded, match="the summary request needs"):
+        fit_conversation(_long_oldest(34), _render, 44, "src", 4, lambda req, bound: "S", POLICY)

@@ -624,6 +624,26 @@ def test_an_engine_failure_is_a_500_with_its_named_refusal_and_the_daemon_serves
     assert _get(base + "/v1/models")[0] == 200
 
 
+
+def test_a_context_refusal_raised_during_the_work_is_the_requests_400_never_a_500(make):
+    """A refusal the work itself raises for the request's own fault (a compaction whose summary request cannot fit:
+    ContextLengthExceeded, OpenAI's context_length_exceeded) reaches the client as the same 400 the check before the
+    work gives, streamed or not; an engine defect stays a 500 (the test above)."""
+    from neurobrix.core.runtime.prompt_length import ContextLengthExceeded
+    engine = FakeEngine()
+
+    def refuse(*a, **k):
+        raise ContextLengthExceeded("the summary request needs 396 positions (260 rendered + 136 to generate) and the "
+                                    "session holds at most 384")
+    engine.complete_turn = refuse
+    _, base = make(engine)
+    for stream in (False, True):
+        status, body, _ = _post(base + "/v1/chat/completions",
+                                {"model": "fake-model", "messages": [{"role": "user", "content": "x"}], "stream": stream})
+        _assert_error(status, body, 400, code="context_length_exceeded")
+        assert "396 positions" in body["error"]["message"], body
+    assert _get(base + "/v1/models")[0] == 200
+
 def test_a_streamed_request_failing_before_its_first_token_answers_with_its_status_not_200(make):
     """A stream opens with its first event: an engine failure before any token is a 500 with its named refusal, never
     an error event inside a 200 (the served Qwen3-Coder's out-of-memory reached an agent as "refused (200)",

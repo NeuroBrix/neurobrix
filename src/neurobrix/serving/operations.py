@@ -90,6 +90,7 @@ class Operation:
         self.done = threading.Event()
         self.started_at = time.time()
         self.detail: Optional[str] = None
+        self.api_code: Optional[str] = None   # a failure that is the request's fault (its exception's api_code)
 
     def record(self) -> Dict[str, Any]:
         rec = {"op_id": self.op_id, "method": self.method, "state": self.state,
@@ -98,6 +99,8 @@ class Operation:
             rec["stop_reason"] = self.stop_reason
         if self.detail is not None:
             rec["detail"] = self.detail
+        if self.api_code is not None:
+            rec["api_code"] = self.api_code
         return rec
 
 
@@ -157,7 +160,8 @@ class OperationTable:
         with self._lock:
             op.steps = int(n_generated)
 
-    def finish(self, op: Operation, honoured_at: Optional[int], error: Optional[str]) -> str:
+    def finish(self, op: Operation, honoured_at: Optional[int], error: Optional[str],
+               api_code: Optional[str] = None) -> str:
         """Called AFTER the generation returned (or raised) and the devices
         were synced. `honoured_at` is the decode loop's own record that it read
         the stop flag (decode_stop); a stop flag set after the last token was
@@ -168,6 +172,7 @@ class OperationTable:
                 state = STOP_REASONS[op.stop_reason]
             elif error is not None:
                 state = "failed"
+                op.api_code = api_code
             else:
                 state = "completed"
             self._finish_locked(op, state, error)

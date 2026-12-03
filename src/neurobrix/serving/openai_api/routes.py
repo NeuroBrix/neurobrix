@@ -282,6 +282,9 @@ def _run(door, handler, method: str, work, deliver=None, on_op=None) -> Tuple[An
     state, result = daemon.run_operation(op, work, deliver)
     snap = daemon._ops.snapshot(op)
     if snap["state"] == "failed":
+        if snap.get("api_code"):        # refused during the work for the request's own fault: the same 400 as before it
+            raise errors.ApiError(400, snap.get("detail") or "the request was refused", param="messages",
+                                  code=snap["api_code"])
         raise errors.ApiError(500, snap.get("detail") or "the request failed", "server_error", code="engine_error")
     if snap["state"] in ("stopped",):
         raise errors.ApiError(503, "the daemon is shutting down; the request was stopped", "server_error",
