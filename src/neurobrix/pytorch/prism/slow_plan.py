@@ -60,7 +60,7 @@ class SlowPlanAssessment:
     strategy_label: str
     estimate_s: Optional[float]
     estimate_rate: Optional[Dict[str, Any]]
-    estimate_display: str
+    estimate_display: Optional[str]     # None: the plan holds no estimate (said as "no estimate", never a placeholder)
 
 
 def strategy_label(strategy: str) -> str:
@@ -102,10 +102,10 @@ def format_rate(rate: Dict[str, Any]) -> str:
 def format_estimate_display(
     estimate_s: Optional[float],
     estimate_rate: Optional[Dict[str, Any]],
-) -> str:
-    """Combine duration and optional rate into the contract `estimate_display` string."""
+) -> Optional[str]:
+    """Combine duration and optional rate into the contract `estimate_display` string; None when there is neither."""
     if estimate_s is None and estimate_rate is None:
-        return "unknown"
+        return None
     if estimate_s is not None and estimate_rate is not None:
         return f"{format_duration(estimate_s)} ({format_rate(estimate_rate)})"
     if estimate_s is not None:

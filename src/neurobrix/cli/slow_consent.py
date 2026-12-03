@@ -59,7 +59,7 @@ def enforce_cli_slow_consent(
     warning = build_slow_consent_message(
         str(model),
         str(assessment.strategy_label),
-        str(assessment.estimate_display),
+        assessment.estimate_display,
         for_http=False,
     )
     if accept_slow:
