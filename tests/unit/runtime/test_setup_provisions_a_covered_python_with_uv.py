@@ -74,6 +74,12 @@ def _machine(monkeypatch, probe):
     return S
 
 
+@pytest.fixture(autouse=True)
+def _metal_wheels_as_published_today(metal_release):
+    """An Apple-GPU plan reads which Metal wheels are published: here the release as it reads today, no network."""
+    return metal_release
+
+
 APPLE = DetectedDevice(vendor="apple", name="Apple Silicon", arch="apple_silicon")
 CPU = DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
 UNCOVERED_MAC = HardwareProbe(os_name="macos", machine="arm64", python_version="3.15", devices=(APPLE,))

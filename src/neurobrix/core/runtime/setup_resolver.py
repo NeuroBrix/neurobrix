@@ -405,26 +405,35 @@ def python_not_used_line(hw_summary: str, why: str, covered: Sequence[str]) -> s
 
 
 def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary: str) -> Optional[SetupPlan]:
-    """The plan's refusal when the probe's Python has no Metal wheels in the library's own table
-    (`nbxtensor.backend.install_metal.METAL_WHEELS`, keyed by CPython tag), the refusal `install-metal` itself gives;
-    None when it is covered. The covered versions are read from that table, never written here."""
-    from nbxtensor.backend.install_metal import METAL_WHEELS
+    """The plan's refusal when the probe's Python has no PUBLISHED Metal wheels, the refusal `install-metal` itself
+    gives; None when it is covered. The covered tags are read through the library
+    (`nbxtensor.backend.install_metal.published_tags`: its table AND each wheel's download address, asked live),
+    never written here. A publication the library cannot read is a machine-scope refusal: no Python can be judged,
+    so none is provisioned."""
+    from nbxtensor.backend.install_metal import MetalReleaseUnreadable, published_tags
     major, _, minor = probe.python_version.partition(".")
     tag = f"cp{major}{minor}"
-    if tag in METAL_WHEELS:
+    common = dict(default_branch=default_branch, target_branch="triton", action="refused", hardware_summary=hw_summary,
+                  backend="metal", expected_arch="apple_silicon")
+    try:
+        published = published_tags()
+    except MetalReleaseUnreadable as exc:
+        return SetupPlan(**common, summary_line=f"{hw_summary} -> Triton Metal coverage unreadable",
+                         refusal_reason=str(exc), refusal_scope="machine",
+                         remedy="Check this machine's access to github.com and run `neurobrix setup` again.")
+    if tag in published:
         return None
-    covered = [f"{t[2]}.{t[3:]}" for t in sorted(METAL_WHEELS, key=lambda t: (int(t[2]), int(t[3:])))]
+    covered = [f"{t[2]}.{t[3:]}" for t in published]
     said = ", ".join(covered) or "none yet"
     return SetupPlan(
-        default_branch=default_branch, target_branch="triton", action="refused",
-        hardware_summary=hw_summary,
-        summary_line=python_not_used_line(hw_summary, f"Triton Metal unavailable for Python {probe.python_version}",
-                                          covered),
-        backend="metal", expected_arch="apple_silicon",
-        refusal_reason=(f"The Apple GPU wheels of nbxtensor cover Python {said}; this Python is "
+        **common,
+        summary_line=(python_not_used_line(hw_summary, f"Triton Metal unavailable for Python {probe.python_version}",
+                                           covered) if covered
+                      else f"{hw_summary} -> refused: no Apple GPU wheels of nbxtensor are published yet"),
+        refusal_reason=(f"The published Apple GPU wheels of nbxtensor cover Python {said}; this Python is "
                         f"{probe.python_version} ({tag})."),
-        remedy=provision_remedy(covered),
-        refusal_scope="python", covered_python=tuple(covered),
+        remedy=provision_remedy(covered) if covered else None,
+        refusal_scope="python" if covered else "machine", covered_python=tuple(covered),
     )
 
 

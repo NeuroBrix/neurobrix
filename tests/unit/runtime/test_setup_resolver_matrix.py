@@ -150,6 +150,12 @@ def test_intel_arc_b580_selects_xpu():
     assert plan.index_url == "https://download.pytorch.org/whl/xpu"
 
 
+@pytest.fixture(autouse=True)
+def _metal_wheels_as_published_today(metal_release):
+    """An Apple-GPU plan reads which Metal wheels are published: here the release as it reads today, no network."""
+    return metal_release
+
+
 def test_apple_m4_default_triton_metal_and_pytorch_mps():
     probe = HardwareProbe(
         os_name="macos",
