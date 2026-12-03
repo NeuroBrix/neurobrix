@@ -258,7 +258,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` — the turn the
     daemon's `chat` plays — on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
-    from neurobrix.serving.session import ConversationSession, play_turn, session_ceiling
+    from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
     from neurobrix.core.runtime.output_dispatch import _extract_text
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
     from neurobrix.core.runtime import run_timings
@@ -269,7 +269,8 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     if tokenizer is None:
         raise SystemExit("ERROR: --turns renders the conversation with the model's tokenizer; the run loaded none")
     ceiling, source = session_ceiling(getattr(execution_plan, "kv_cache_plan", None))
-    session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source)
+    session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
+                                  policy=lambda: compaction_policy(pkg.defaults, pkg.manifest.get("family")))
     if getattr(args, "system", None):
         session.messages.append({"role": "system", "content": args.system})
     max_tokens = int(_resolve_runtime("max_tokens", container=pkg.defaults,
@@ -306,6 +307,9 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
         print(f"\n[Turn {i}] {kv['prompt']} tokens: {kv['matched']} held by the session's cache, {kv['prefilled']} "
               f"prefilled ({kv['padded']} padding a planned chunk), {kv['held']} held after; {dt:.2f}s")
         print(run_timings.format_line(run_timings.measured()), flush=True)
+        if result.get("compaction"):       # compacted before the ceiling: announced (serving/session.py)
+            print(f"[Turn {i}] {result['compaction']['compacted_messages']} earlier messages compacted into the "
+                  f"model's own summary to stay within {ceiling} positions")
         print(f"[User {i}] {message}")
         print(f"[Assistant {i}] {result['text']}", flush=True)
     sys.exit(0)

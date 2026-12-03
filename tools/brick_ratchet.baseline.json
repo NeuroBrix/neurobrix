@@ -46,7 +46,7 @@
     2
    ],
    "src/neurobrix/cli/commands/chat.py::cmd_chat": [
-    91,
+    86,
     6
    ],
    "src/neurobrix/cli/commands/coverage.py::_fields_of": [
@@ -1348,7 +1348,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 507,
+  "reach": 506,
   "tensor_logic": {},
   "twins": {
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",

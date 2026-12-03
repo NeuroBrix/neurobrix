@@ -91,8 +91,8 @@ user message, and the full answer is printed when it is complete (chat answers a
 | `/status` | model, family, engine mode and the device memory in use |
 | `/quit`, `/exit`, `/q` | leave chat (the daemon keeps running) |
 
-End-of-file or Ctrl-C also leaves chat. A turn past the session's ceiling is refused by name (see
-[When the conversation outgrows the cache](#when-the-conversation-outgrows-the-cache)).
+End-of-file or Ctrl-C also leaves chat. Before a turn passes the session's ceiling the conversation is compacted, and
+chat says so in one line (see [When the conversation outgrows the cache](#when-the-conversation-outgrows-the-cache)).
 
 A coding agent that works in a project with tools is not part of the engine. NBX Code, a local coding agent, is
 coming soon: it will run against `neurobrix serve`, on your machine.
@@ -378,13 +378,24 @@ The session's ceiling is stated when `serve` starts ("served context: up to N po
 `session_reach` (the positions a serving session holds in the room the cache was sized from, within the declared
 window; its `max_cache_len` when the decoder declares no window) plus, past them, the positions the KV host tier's
 share of host memory holds — the oldest pages move there and decoding goes on, exactly. The budget of a request or a
-turn is counted on its real rendered prompt (the chat template's tokens): a `max_tokens` (the request's, else the
-container's) past what that prompt leaves is **never refused**: the answer is generated up to the end of the context,
-ends with `finish_reason: "length"` when it gets there, and says so (over HTTP the header `X-NeuroBrix-Note`, on a JSON
-answer and a stream alike; in `chat` and `run --turns`, one line). Only a prompt that alone fills the ceiling is
-**refused by name** (over HTTP `400 context_length_exceeded`, before it runs), with the ceiling and the plan fact it
-comes from; the conversation is left as it was. Nothing is summarised or dropped: start a new conversation (`/new`).
-The reply's `summarized` field stays in the protocol and is always `false`.
+turn is counted on its real rendered prompt (the chat template's tokens). A turn whose rendered conversation plus its
+reply's room (the model family's `reply_room_tokens`, or the request's or the container's `max_tokens` when smaller)
+would pass it is **compacted first, and said**: the model writes its own summary of the oldest turns, which replaces
+them; the system prompt and the latest turns (`keep_recent_turns`) are kept word for word, the summary opening the first
+kept message. `chat` prints one line, the `chat` reply's `summarized` is `true` with its `compaction` (how many
+messages, the summary, its header, and the head ready to send), and over HTTP the reply (and a stream's last chunk)
+carries `compaction`, so a client that sends its own history (NeuroBrix Studio) keeps the compacted one without
+composing anything: its system messages, then `compaction.messages` (the head), then what followed the first
+`compaction.replaces` non-system messages it sent. A client that keeps re-sending the full history instead is not made to
+pay a summary per request: the door recognises a history it already folded (the messages it told the client to replace)
+and puts the same head in their place, without writing a new summary, and the reply carries the same `compaction`
+again; a new summary is written only when the conversation reaches the ceiling again. The policy is the model family's data (`config/families/llm.yml`
+`context.compaction`), a container may override any of it. Then a `max_tokens` past what the (compacted) prompt leaves
+is **never refused**: the answer is generated up to the end of the context, ends with `finish_reason: "length"` when it
+gets there, and says so (over HTTP the header `X-NeuroBrix-Note`, on a JSON answer and a stream alike; in `chat` and
+`run --turns`, one line). Only a system prompt and a message that alone do not fit are **refused by name** (over HTTP
+`400 context_length_exceeded`, before it runs), with the ceiling and the plan fact it comes from; the conversation is
+left as it was.
 
 ### The `/context` figure
 

@@ -224,11 +224,13 @@ prefilled together.
 
 A conversation has a ceiling, stated when `serve` starts ("served context: up to N positions a session"): the
 positions the card's cache holds (`session_reach` in `run --explain-plan`) plus, past them, those the KV host tier's
-share of host memory holds, within the model's window. A `max_tokens` past what the prompt leaves is generated up to
-the end of the context (`finish_reason: "length"`, and a note: over HTTP the header `X-NeuroBrix-Note`); only a prompt
-that alone fills the ceiling is refused with it (over HTTP: `400 context_length_exceeded`);
-older turns are never summarised or dropped. `/context` in `chat` shows the conversation's exact token count, the
-ceiling and the tokens the cache holds; `/new` starts again.
+share of host memory holds, within the model's window. Before a turn would pass it, the conversation is compacted:
+its oldest turns are replaced by the model's own summary, the system prompt and the latest turns kept word for word,
+and the reply says so (`chat` prints one line; over HTTP the reply carries `compaction`). A `max_tokens` past what the
+prompt leaves is generated up to the end of the context (`finish_reason: "length"`, and a note: over HTTP the header
+`X-NeuroBrix-Note`). Only a system prompt and a message that alone do not fit are refused (over HTTP:
+`400 context_length_exceeded`). `/context` in `chat` shows the conversation's exact token count, the ceiling and the
+tokens the cache holds; `/new` starts again.
 
 `run --turns` plays a JSON list of user messages as one session, through the same code the daemon runs, and prints
 each answer with the tokens its turn matched and prefilled:

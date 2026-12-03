@@ -68,9 +68,14 @@ def test_every_key_the_engine_reads_is_served():
 class _Session:
     def __init__(self):
         from nbxtensor.memory.kv_session import KVSession
+        from neurobrix.serving.session import compaction_policy
         self.user_messages = []
         self.messages = self.user_messages
         self.kv = KVSession(4096, "the stand-in plan")
+        self.policy, self.last_compaction = compaction_policy({}, "llm"), None   # ConversationSession's own fields
+
+    def render(self, messages):
+        return [1, 2, 3]
 
     def add_user_message(self, message):
         self.user_messages.append(message)
@@ -98,7 +103,14 @@ def _llm_engine(monkeypatch) -> InferenceEngine:
     e._plan = e._executor.plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(session_reach=4096, max_cache_len=4096),
                                                  strategy="single_gpu", primary_device="cpu", loading_mode="eager")
     e._agent_kv = None
-    monkeypatch.setattr(config, "get_family_config", lambda family: {"modes": {"supported": ["agent"]}})
+    # the stand-in family declares the agent mode, and the real llm family's context block (its compaction policy),
+    # read from config/families/llm.yml, never a copy of it
+    import yaml
+    from pathlib import Path
+    import neurobrix
+    llm = yaml.safe_load((Path(neurobrix.__file__).parent / "config" / "families" / "llm.yml").read_text())
+    monkeypatch.setattr(config, "get_family_config",
+                        lambda family: {"modes": {"supported": ["agent"]}, "context": llm["context"]})
     return e
 
 

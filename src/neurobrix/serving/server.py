@@ -913,12 +913,12 @@ class ServingDaemon:
             message = params.get("message", "")
             kwargs = {k: v for k, v in params.items() if k != "message"}
             text = self._engine.chat(message, **kwargs)
-            context = {}
-            if self._engine._session is not None:
-                context = self._engine._session.get_context_info()
-            # `summarized` stays in the reply for the wire protocol's clients: a conversation is never summarised
-            # (past the session's ceiling the turn is refused by name, serving/session.py), so it is always false
-            return {"text": text, "context": context, "summarized": False}
+            session = self._engine._session
+            # `summarized`: whether this turn compacted the conversation before the ceiling (serving/session.py), and
+            # `compaction` what it did (the messages the model's summary replaced, the summary): announced, never silent
+            compaction = session.last_compaction if session is not None else None
+            return {"text": text, "context": session.get_context_info() if session is not None else {},
+                    "summarized": compaction is not None, "compaction": compaction}
 
         # complete
         messages = params.get("messages") or []

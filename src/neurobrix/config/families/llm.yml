@@ -60,6 +60,20 @@ inputs:
     - flag: "--repetition-penalty"
     - flag: "--max-tokens"
 
+# The end of a kept conversation (owner 03/12/2026): before a turn passes the session's ceiling, its oldest turns are
+# replaced by the model's own summary, announced in the reply, never cut in silence (serving/session.py, the one brick
+# for the served chat, `neurobrix chat`, `run --turns` and the OpenAI door). A container overrides any key in its
+# runtime/defaults.json `context.compaction`. Read by serving/session.compaction_policy.
+context:
+  compaction:
+    keep_recent_turns: 2         # user/assistant exchanges kept verbatim before the current message
+    reply_room_tokens: 256       # the positions a reply keeps at least when neither the request nor the container bounds it
+    summary_tokens: 512          # the summary's own decode bound, lowered to what the session leaves for it
+    ask: >-
+      The conversation is about to exceed the context. Write a summary of it for yourself: what was asked, what was
+      answered or decided, and what remains open. Plain text only: it will replace the conversation above.
+    header: "[The conversation up to here was compacted. Your own summary of it:]"
+
 modes:
   supported: ["text", "chat", "agent"]
   default: "text"

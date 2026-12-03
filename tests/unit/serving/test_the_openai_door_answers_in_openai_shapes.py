@@ -695,3 +695,23 @@ def test_a_history_its_container_keeps_none_of_is_a_named_400_before_it_runs(mak
     assert body["error"]["code"] == "conversation_not_kept"
     assert "install the corrected container" in body["error"]["message"]
     assert not any(c[0] == "complete" for c in eng.calls)
+
+
+def test_a_history_compacted_before_the_ceiling_is_announced_in_the_reply(make):
+    # nbxq 1664 (owner 03/12): a request carrying its history (NeuroBrix Studio) past the session's ceiling is
+    # compacted by the turn (serving/session.fit_conversation) and the reply says it, with the summary the client can
+    # adopt: the non-streamed body and the last streamed chunk carry `compaction`; a reply without one carries none
+    said = {"compacted_messages": 4, "summary": "the earlier conversation, summarised"}
+
+    class Compacting(FakeEngine):
+        def complete_turn(self, messages, tools=None, **kw):
+            return dict(super().complete_turn(messages, tools, **kw), compaction=said)
+    _, base = make(Compacting())
+    msgs = [{"role": "user", "content": "hi"}]
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": msgs})
+    assert status == 200 and body["compaction"] == said, body
+    chunks = _sse(base + "/v1/chat/completions", {"model": "fake-model", "messages": msgs, "stream": True})
+    assert chunks[-1]["compaction"] == said and all("compaction" not in c for c in chunks[:-1]), chunks
+    _, base2 = make(FakeEngine())
+    _, none, _ = _post(base2 + "/v1/chat/completions", {"model": "fake-model", "messages": msgs})
+    assert "compaction" not in none
