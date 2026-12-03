@@ -928,3 +928,37 @@ vendor_profiles:
     vendor: cpu
     compute_ids:
     - cpu
+windows_vc_runtime:
+  verified_date: '2026-12-03'
+  signer_organization: Microsoft Corporation
+  architectures:
+    windows_x86_64:
+      url: https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe
+      sha256: cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b
+      cab_path_match: vcRuntimeMinimum_amd64/cab1.cab
+      dll_members:
+        msvcp140.dll: msvcp140.dll_amd64
+        msvcp140_1.dll: msvcp140_1.dll_amd64
+        msvcp140_2.dll: msvcp140_2.dll_amd64
+        msvcp140_atomic_wait.dll: msvcp140_atomic_wait.dll_amd64
+        msvcp140_codecvt_ids.dll: msvcp140_codecvt_ids.dll_amd64
+        concrt140.dll: concrt140.dll_amd64
+        vcomp140.dll: vcomp140.dll_amd64
+        vcruntime140.dll: vcruntime140.dll_amd64
+        vcruntime140_1.dll: vcruntime140_1.dll_amd64
+        vcruntime140_threads.dll: vcruntime140_threads.dll_amd64
+    windows_arm64:
+      url: https://download.visualstudio.microsoft.com/download/pr/d7450eb5-03e1-436d-9e7e-deb5fe4759b3/5139E1440C3A20B92153A4DB561C069A0175AAF76C276C3E5B6F56099EDCF4B0/VC_redist.arm64.exe
+      sha256: 5139e1440c3a20b92153a4db561c069a0175aaf76c276c3e5b6f56099edcf4b0
+      cab_path_match: VC_Runtime_arm64/cab1.cab
+      dll_members:
+        msvcp140.dll: msvcp140.dll_arm64
+        msvcp140_1.dll: msvcp140_1.dll_arm64
+        msvcp140_2.dll: msvcp140_2.dll_arm64
+        msvcp140_atomic_wait.dll: msvcp140_atomic_wait.dll_arm64
+        msvcp140_codecvt_ids.dll: msvcp140_codecvt_ids.dll_arm64
+        concrt140.dll: concrt140.dll_arm64
+        vcomp140.dll: vcomp140.dll_system_arm64
+        vcruntime140.dll: vcruntime140.dll_arm64
+        vcruntime140_1.dll: vcruntime140_1.dll_arm64
+        vcruntime140_threads.dll: vcruntime140_threads.dll_arm64
