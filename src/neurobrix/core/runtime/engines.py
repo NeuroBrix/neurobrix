@@ -1,8 +1,8 @@
 """The two engines and what each needs installed.
 
 The Triton branch (`triton`, `triton_sequential`) runs on nbxtensor, triton and numpy; torch is not among its
-dependencies (R33). The PyTorch branch (`compiled`, `sequential`) is torch itself, an optional dependency
-(`pip install "neurobrix[pytorch]"`). A PyTorch-branch mode asked for where torch is not installed is refused here,
+dependencies (R33). The PyTorch branch (`compiled`, `sequential`) is torch itself, installed for the host's OS, GPU,
+and driver by `neurobrix setup --branch pytorch` (or `neurobrix setup`). A PyTorch-branch mode asked for where torch is not installed is refused here,
 by name, before anything is loaded — never a ModuleNotFoundError from deep inside a run, never a silent switch to the
 other branch (ZERO FALLBACK). With no mode asked for, the run takes the Triton engine, whether torch is installed or not
 (the default engine, orders row 251), and says so on its launch line.
@@ -52,11 +52,10 @@ def require_engine(mode: str) -> None:
 
 def torch_missing_message(what: str) -> str:
     """The one message a user without torch reads when `what` (a mode, a command) needs the PyTorch branch: what it
-    needs, the install line, where the wheel for their hardware is chosen, and that the Triton branch needs none."""
+    needs, the setup command that installs the matched PyTorch build, and that the Triton branch needs none."""
     return (f"{what} runs on the PyTorch engine, and PyTorch is not installed in this environment ({sys.executable}).\n"
-            f"  To use it, install the PyTorch build for your hardware (choose the wheel for your GPU and driver at "
-            f"https://pytorch.org/get-started/locally/), then:\n"
-            f"      pip install \"neurobrix[pytorch]\"\n"
+            f"  To install the PyTorch build matched to your OS, GPU, and driver, run:\n"
+            f"      neurobrix setup --branch pytorch\n"
             f"  Or run the Triton engine, which needs no PyTorch: add --triton (or --triton-sequential).")
 
 
@@ -76,8 +75,7 @@ def triton_missing_message(what: str) -> str:
     here = {"sys_platform": sys.platform, "platform_machine": platform.machine()}     # what the message names
     req = next((r for r in reqs if r.name == "triton" and (r.marker is None or r.marker.evaluate(here))), None)
     here = " ".join(here.values())
-    install = ("install the PyTorch build for your hardware (https://pytorch.org/get-started/locally/), then pip "
-               "install \"neurobrix[pytorch]\", and run with --compiled")
+    install = "run `neurobrix setup --branch pytorch` (installs the matched PyTorch build), and run with --compiled"
     if req is not None:     # the PyTorch engine as it stands here: its flag with torch installed, else its install
         return (f"{what} runs on the Triton engine, and triton is not installed in this environment "
                 f"({sys.executable}).\n  neurobrix asks for it on {here}: pip install \"{req.name}{req.specifier}\"\n"

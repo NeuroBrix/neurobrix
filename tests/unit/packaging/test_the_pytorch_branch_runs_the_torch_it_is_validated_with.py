@@ -35,7 +35,7 @@ def test_another_torch_is_refused_by_name_with_the_validated_version(version, mo
         _tv().require_validated_torch()
     msg = str(err.value)
     assert "ZERO FALLBACK" in msg and "validated with torch 2.14.0" in msg and f"torch {version}" in msg
-    assert "neurobrix[pytorch]" in msg
+    assert "neurobrix setup --branch pytorch" in msg
 
 
 @pytest.mark.parametrize("version", ["2.14.0", "2.14.0+cu126", "2.14.0+cpu"])

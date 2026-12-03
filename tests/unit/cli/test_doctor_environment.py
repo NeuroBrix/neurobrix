@@ -115,7 +115,7 @@ def test_missing_torch_is_no_problem_where_the_triton_engine_runs(monkeypatch, c
     monkeypatch.setattr(doctor, "_nvidia_smi_gpus", lambda: [("Tesla V100-SXM2-16GB", "7.0")])
     assert doctor.check_compute_environment() == []
     out = capsys.readouterr().out
-    assert "Triton engine:  ready on cuda" in out and "PyTorch engine: not installed" in out and "neurobrix[pytorch]" in out
+    assert "Triton engine:  ready on cuda" in out and "PyTorch engine: not installed" in out and "neurobrix setup --branch pytorch" in out
 
 
 def test_no_engine_that_can_run_is_a_blocking_problem(monkeypatch):
@@ -231,7 +231,7 @@ def test_on_a_mac_without_torch_the_pytorch_engine_is_added_with_pytorchs_own_wh
     monkeypatch.setattr(doctor, "_nvidia_smi_gpus", lambda: [])
     doctor.check_compute_environment()
     out = capsys.readouterr().out
-    assert "To add it: pip install torch, then pip install 'neurobrix[pytorch]'" in out, out
+    assert "To add it: run `neurobrix setup --branch pytorch`" in out, out
     assert "CUDA" not in out and "cuda-build" not in out, out
 
 

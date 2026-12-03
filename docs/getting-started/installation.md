@@ -27,11 +27,11 @@ CUDA runtime library comes with nbxtensor; nothing else is needed.
 
 ## NVIDIA GPU (Linux / Windows), PyTorch engine
 
-After `pip install "neurobrix[pytorch]"`, run `neurobrix setup` — it detects your hardware and
-picks the PyTorch build for your GPU:
+Install NeuroBrix, then run `neurobrix setup --branch pytorch` (or `neurobrix setup` on Windows)
+— it detects your OS, GPU, and driver and installs the matching PyTorch build automatically:
 
 ```bash
-pip install "neurobrix[pytorch]"
+pip install neurobrix
 neurobrix setup --branch pytorch
 neurobrix doctor
 ```
@@ -41,8 +41,8 @@ If you prefer to install PyTorch manually (see the selector on
 
 ```bash
 pip install typing-extensions      # from PyPI first: the PyTorch index carries only its source
-pip install torch --index-url https://download.pytorch.org/whl/<cuda-build>   # e.g. cu126
-pip install "neurobrix[pytorch]"
+pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/<cuda-build>   # e.g. cu126
+pip install neurobrix
 neurobrix doctor
 ```
 
@@ -71,21 +71,20 @@ neurobrix doctor
 ```
 
 Xcode's Metal toolchain is the other requirement.
-The PyTorch engine also runs on the Apple GPU, through MPS: `pip install torch "neurobrix[pytorch]"`.
+The PyTorch engine also runs on the Apple GPU, through MPS: `pip install neurobrix` then `neurobrix setup --branch pytorch`.
 
 ## Windows
 
 Windows defaults to the PyTorch engine (`--compiled`, `--sequential`), and also supports `--triton`
-when `triton-windows>=3.5.0` is installed. On a fresh Windows installation, install the
-[Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) (`vc_redist.x64.exe`)
-required by PyTorch (`c10.dll`), then run `pip install "neurobrix[pytorch]"`, `neurobrix setup` (which picks the
-matching PyTorch build for your GPU), and `neurobrix doctor`.
+when `triton-windows>=3.5.0` is installed. On Windows, run `pip install neurobrix`, then
+`neurobrix setup` (which detects your GPU and driver, installs the matching PyTorch build, and
+deploys the Microsoft Visual C++ runtime app-locally if `c10.dll` cannot load), and `neurobrix doctor`.
 
 ## CPU only
 
 ```bash
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install "neurobrix[pytorch]"
+pip install neurobrix
+neurobrix setup --branch pytorch
 ```
 
 To run on the CPU of a machine that has an NVIDIA GPU, set `CUDA_VISIBLE_DEVICES=-1` in the
@@ -96,8 +95,8 @@ shell that starts `neurobrix run` or `neurobrix serve` (works on Linux, macOS, a
 `pip install neurobrix` installs nbxtensor, Triton (on Linux x86_64 and aarch64), numpy,
 safetensors, PyYAML, pydantic, packaging, Jinja2, Pillow, soundfile, imageio-ffmpeg, requests
 and tqdm, and the grammar engine `nbxgrammar` where a wheel of it exists (Linux x86_64 and
-aarch64, macOS arm64 and x86_64, Windows x86_64). PyTorch is not among them: it is the
-`pytorch` extra. Tokenizers and audio front-ends are read from the model's container, so no
+aarch64, macOS arm64 and x86_64, Windows x86_64). PyTorch is not among them: `neurobrix setup`
+installs the PyTorch build matched to your hardware when you need the PyTorch engine. Tokenizers and audio front-ends are read from the model's container, so no
 vendor model library is needed to run a model.
 
 ## Check the installation

@@ -196,7 +196,7 @@ def _report_gpu_drivers() -> None:
 
 def check_compute_environment() -> list[str]:
     """Return the blocking problems, printing the diagnosis as it goes. Two engines: the Triton engine (`--triton`,
-    nbxtensor, no PyTorch) and the PyTorch engine (`neurobrix[pytorch]`). Blocking only when neither can run; what the
+    nbxtensor, no PyTorch) and the PyTorch engine (`neurobrix setup --branch pytorch`). Blocking only when neither can run; what the
     other lacks is said, with how to add it."""
     intel_mac = _intel_mac_refusal()
     if intel_mac is not None:
@@ -210,9 +210,8 @@ def check_compute_environment() -> list[str]:
         print(f"  {line}")
 
     if not _torch_present():
-        print("  PyTorch engine: not installed (optional; the Triton engine runs without it: --triton). To add it: "
-              f"{'pip install torch' if _apple_silicon() else _torch_install_hint(_nvidia_smi_gpus()[0][1] if _nvidia_smi_gpus() else None)}, then "
-              "pip install 'neurobrix[pytorch]'")
+        print("  PyTorch engine: not installed (optional; the Triton engine runs without it: --triton). "
+              "To add it: run `neurobrix setup --branch pytorch`")
         if not triton_ready:
             problems.append(f"Neither engine can run: the Triton engine is {triton_says}; PyTorch is not installed")
         return problems

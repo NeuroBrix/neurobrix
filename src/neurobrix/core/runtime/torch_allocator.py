@@ -176,8 +176,8 @@ def pytorch_extra_torch() -> "Requirement":
         requires = importlib.metadata.requires("neurobrix") or []
     except importlib.metadata.PackageNotFoundError:
         raise RuntimeError("this python has no package metadata for neurobrix (a source tree on the path, not installed), "
-                           "so the torch its `pytorch` extra asks for cannot be read: install it, pip install -e "
-                           "\".[pytorch]\" from the source tree") from None
+                           "so the torch its `pytorch` extra asks for cannot be read: install it, pip install -e . "
+                           "from the source tree") from None
     for line in requires:
         req = Requirement(line)
         if req.name == "torch" and req.marker is not None and req.marker.evaluate({"extra": "pytorch"}):
