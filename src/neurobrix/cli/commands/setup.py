@@ -148,7 +148,7 @@ def _provision_python(plan: SetupPlan, args) -> int:
     except python_provision.ProvisionFailed as exc:
         print(f"Setup could not provision CPython {target}: {exc}", file=sys.stderr)
         return 1
-    print(f"The engine now runs on CPython {target} in {done.env_dir}: {done.engine}")
+    print(f"The engine now runs on CPython {done.release or target} in {done.env_dir}: {done.engine}")
     print(f"{ENGINE_PATH_LINE} {done.engine}")
     return 0
 
