@@ -155,7 +155,18 @@ def windows_vcredist_remedy() -> str:
     )
 
 
+#: NVML's documented status when its library is installed but no NVIDIA kernel driver runs: no NVIDIA GPU here
+NVML_ERROR_DRIVER_NOT_LOADED = 9
+
+
+class NvidiaProbeFailed(RuntimeError):
+    """NVML is installed and its driver loaded, but it could not say which GPUs this machine has (a status other than
+    success): a failed probe, never read as "no GPU" (that would choose the CPU path in silence)."""
+
+
 def _probe_nvidia_nvml() -> List[DetectedDevice]:
+    """The NVIDIA GPUs NVML lists. No NVML library, or NVML's NVML_ERROR_DRIVER_NOT_LOADED: none (a machine without an
+    NVIDIA driver). Any other failure to initialise, count or read a device raises NvidiaProbeFailed by name."""
     lib_names = ("nvml.dll",) if os.name == "nt" else ("libnvidia-ml.so.1", "libnvidia-ml.so")
     nvml = None
     for lib in lib_names:
@@ -166,30 +177,34 @@ def _probe_nvidia_nvml() -> List[DetectedDevice]:
             continue
     if nvml is None:
         return []
+    status = nvml.nvmlInit_v2()
+    if status == NVML_ERROR_DRIVER_NOT_LOADED:
+        return []
+    if status != 0:
+        raise NvidiaProbeFailed(f"NVML could not start (nvmlInit_v2 status {status}): which NVIDIA GPUs this machine "
+                                f"has is unknown; check the NVIDIA driver (nvidia-smi)")
     devices: List[DetectedDevice] = []
     try:
-        if nvml.nvmlInit_v2() != 0:
-            return []
-        try:
-            drv_buf = (ctypes.c_ubyte * 80)()
-            drv = bytes(drv_buf).split(b"\x00", 1)[0].decode("ascii", "ignore") if nvml.nvmlSystemGetDriverVersion(drv_buf, 80) == 0 else None
-            count = ctypes.c_uint(0)
-            if nvml.nvmlDeviceGetCount_v2(ctypes.byref(count)) != 0:
-                return []
-            for idx in range(count.value):
-                handle = ctypes.c_ssize_t(0)
-                if nvml.nvmlDeviceGetHandleByIndex_v2(idx, ctypes.byref(handle)) != 0:
-                    continue
-                name_buf = (ctypes.c_ubyte * 96)()
-                name = bytes(name_buf).split(b"\x00", 1)[0].decode("utf-8", "ignore") if nvml.nvmlDeviceGetName(handle, name_buf, 96) == 0 else f"NVIDIA GPU {idx}"
-                maj, mn = ctypes.c_int(0), ctypes.c_int(0)
-                if nvml.nvmlDeviceGetCudaComputeCapability(handle, ctypes.byref(maj), ctypes.byref(mn)) != 0:
-                    continue
-                devices.append(DetectedDevice(vendor="nvidia", name=name, arch=f"sm_{maj.value}{mn.value}", driver_version=drv))
-        finally:
-            nvml.nvmlShutdown()
-    except Exception:
-        return []
+        drv_buf = (ctypes.c_ubyte * 80)()
+        drv = bytes(drv_buf).split(b"\x00", 1)[0].decode("ascii", "ignore") if nvml.nvmlSystemGetDriverVersion(drv_buf, 80) == 0 else None
+        count = ctypes.c_uint(0)
+        status = nvml.nvmlDeviceGetCount_v2(ctypes.byref(count))
+        if status != 0:
+            raise NvidiaProbeFailed(f"NVML could not count the NVIDIA GPUs (nvmlDeviceGetCount_v2 status {status})")
+        for idx in range(count.value):
+            handle = ctypes.c_ssize_t(0)
+            status = nvml.nvmlDeviceGetHandleByIndex_v2(idx, ctypes.byref(handle))
+            if status != 0:
+                raise NvidiaProbeFailed(f"NVML could not open NVIDIA GPU {idx} (nvmlDeviceGetHandleByIndex_v2 status {status})")
+            name_buf = (ctypes.c_ubyte * 96)()
+            name = bytes(name_buf).split(b"\x00", 1)[0].decode("utf-8", "ignore") if nvml.nvmlDeviceGetName(handle, name_buf, 96) == 0 else f"NVIDIA GPU {idx}"
+            maj, mn = ctypes.c_int(0), ctypes.c_int(0)
+            status = nvml.nvmlDeviceGetCudaComputeCapability(handle, ctypes.byref(maj), ctypes.byref(mn))
+            if status != 0:
+                raise NvidiaProbeFailed(f"NVML could not read NVIDIA GPU {idx}'s compute capability (status {status})")
+            devices.append(DetectedDevice(vendor="nvidia", name=name, arch=f"sm_{maj.value}{mn.value}", driver_version=drv))
+    finally:
+        nvml.nvmlShutdown()
     return devices
 
 

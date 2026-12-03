@@ -41,7 +41,8 @@ def _resolve_serve_mode(args) -> str:
     else:
         mode, said = engines.default_mode()
         log.info(f"[Serve] {said}")
-    if mode in engines.TRITON_MODES:
+    if mode in engines.TRITON_MODES and not engines.gpu_in_sight():
+        # the CPU-only case the gate exists for; with a GPU in sight nothing touches a GPU runtime before the daemon's fork
         from neurobrix.cli.engine_choice import triton_backend_refusal
         refusal = triton_backend_refusal()
         if refusal is not None:
@@ -291,7 +292,7 @@ def ensure_serving(
         resolved_mode = mode
 
     # Validate engine availability BEFORE stopping any healthy running daemon.
-    if resolved_mode in engines.TRITON_MODES:
+    if resolved_mode in engines.TRITON_MODES and not engines.gpu_in_sight():
         from neurobrix.cli.engine_choice import triton_backend_refusal
         refusal = triton_backend_refusal()
         if refusal is not None:

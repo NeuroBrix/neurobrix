@@ -128,9 +128,86 @@ def test_serve_with_an_explicit_triton_mode_stops_with_the_backend_refusal(monke
     # the same gate `run` takes (engine_choice.triton_backend_refusal): on a CPU-only machine without triton-cpu, the
     # library's refusal by name, before anything is loaded
     from neurobrix.cli.commands import serve
+    monkeypatch.setattr(engines, "_has_accelerator", lambda: False)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal",
                         lambda: "neurobrix run --triton (or --triton-sequential) on a CPU-only device requires ...")
     args = types.SimpleNamespace(triton=True, compiled=False, sequential=False, triton_sequential=False)
     with pytest.raises(SystemExit) as stopped:
         serve._resolve_serve_mode(args)
     assert stopped.value.code == 1
+
+
+def test_serve_with_a_gpu_in_sight_touches_no_gpu_runtime_before_the_daemon_fork(monkeypatch):
+    # the backend gate (the library's CPU guard) exists for the CPU-only case; with a GPU in sight serve never calls it,
+    # so nothing touches a GPU runtime in the launcher before it forks the serving daemon
+    from neurobrix.cli.commands import serve
+    monkeypatch.setattr(engines, "_has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal",
+                        lambda: pytest.fail("the backend gate was called with a GPU in sight"))
+    monkeypatch.setattr(engines, "require_engine", lambda mode: None)
+    args = types.SimpleNamespace(triton=True, compiled=False, sequential=False, triton_sequential=False)
+    assert serve._resolve_serve_mode(args) == "triton"
+
+
+class _FakeNvml:
+    """libnvidia-ml as a probe meets it: `init` and `count` are the statuses its calls return; `bad` a device index whose
+    handle cannot be opened."""
+
+    def __init__(self, init=0, count=0, devices=1, bad=None):
+        self.init, self.count, self.devices, self.bad, self.shut = init, count, devices, bad, False
+
+    def nvmlInit_v2(self):
+        return self.init
+
+    def nvmlShutdown(self):
+        self.shut = True
+
+    def nvmlSystemGetDriverVersion(self, buf, n):
+        return 1
+
+    def nvmlDeviceGetCount_v2(self, ref):
+        ref._obj.value = self.devices
+        return self.count
+
+    def nvmlDeviceGetHandleByIndex_v2(self, idx, ref):
+        return 3 if idx == self.bad else 0
+
+    def nvmlDeviceGetName(self, handle, buf, n):
+        return 1
+
+    def nvmlDeviceGetCudaComputeCapability(self, handle, maj, mn):
+        maj._obj.value, mn._obj.value = 7, 0
+        return 0
+
+
+def _nvml(monkeypatch, fake):
+    import neurobrix.core.runtime.setup_resolver as sr
+
+    def cdll(name):
+        if fake is None:
+            raise OSError(name)
+        return fake
+    monkeypatch.setattr(sr.ctypes, "CDLL", cdll)
+    return sr
+
+
+def test_no_nvml_library_or_no_nvidia_driver_is_no_nvidia_gpu(monkeypatch):
+    sr = _nvml(monkeypatch, None)
+    assert sr._probe_nvidia_nvml() == []
+    sr = _nvml(monkeypatch, _FakeNvml(init=sr.NVML_ERROR_DRIVER_NOT_LOADED))
+    assert sr._probe_nvidia_nvml() == []
+
+
+@pytest.mark.parametrize("fake", [_FakeNvml(init=3), _FakeNvml(count=999), _FakeNvml(devices=2, bad=1)],
+                         ids=["init-fails", "count-fails", "a-device-cannot-be-opened"])
+def test_a_failed_nvml_probe_is_said_by_name_never_read_as_no_gpu(monkeypatch, fake):
+    sr = _nvml(monkeypatch, fake)
+    with pytest.raises(sr.NvidiaProbeFailed):
+        sr._probe_nvidia_nvml()
+    assert fake.shut or fake.init != 0                    # NVML shut down whenever it was started
+
+
+def test_a_working_nvml_lists_its_gpus(monkeypatch):
+    sr = _nvml(monkeypatch, _FakeNvml(devices=2))
+    found = sr._probe_nvidia_nvml()
+    assert [d.arch for d in found] == ["sm_70", "sm_70"] and all(d.vendor == "nvidia" for d in found)

@@ -100,6 +100,11 @@ def _has_accelerator() -> bool:
     return has_accelerator()
 
 
+def gpu_in_sight() -> bool:
+    """Whether this process has a GPU in sight (`_has_accelerator`): no GPU runtime is initialised to answer it."""
+    return _has_accelerator()
+
+
 def default_mode() -> tuple:
     """The mode of a run that names none, and the launch line that says it: `compiled` on Windows
     (matching Windows packaging) and on a machine with no GPU in sight (the Triton branch computes on a device only),
