@@ -49,6 +49,68 @@ class PathNotConfigured(RuntimeError):
     from an ordinary missing directory it may create."""
 
 
+class InvalidPath(PathNotConfigured):
+    """A path cannot be used as a directory (broken symlink, non-directory, or
+    unwritable parent). Carries its own actionable remedy."""
+
+
+def _env_hint(key: str) -> str:
+    return "NEUROBRIX_HOME" if key == "home" else f"NEUROBRIX_HOME or {_ENV[key]}"
+
+
+def _readlink_safe(path: Path) -> str:
+    try:
+        return os.readlink(path)
+    except OSError:
+        return "<unreadable symlink target>"
+
+
+def _ensure_default_dir(default: Path, key: str) -> Path:
+    hint = _env_hint(key)
+    if default.is_symlink() and not default.exists():
+        target = _readlink_safe(default)
+        raise InvalidPath(
+            f"{default} is a broken symlink pointing to {target}, which does not exist. "
+            f"Recreate {target}, remove the broken symlink ({default}), or set {hint}."
+        )
+    if default.exists() and not default.is_dir():
+        if default.is_symlink():
+            target = _readlink_safe(default)
+            raise InvalidPath(
+                f"{default} is a symlink pointing to {target}, which is not a directory. "
+                f"Remove or replace the symlink ({default}), or set {hint}."
+            )
+        raise InvalidPath(
+            f"{default} exists and is not a directory. "
+            f"Remove or rename {default}, or set {hint}."
+        )
+    if default.is_dir():
+        return default
+    try:
+        default.mkdir(parents=True, exist_ok=True)
+    except PermissionError as exc:
+        raise InvalidPath(
+            f"Cannot create {default}: permission denied ({exc.strerror or exc}). "
+            f"Fix permissions on {default.parent} or set {hint}."
+        ) from exc
+    except NotADirectoryError as exc:
+        raise InvalidPath(
+            f"Cannot create {default}: a parent path is not a directory ({exc.strerror or exc}). "
+            f"Fix the path or set {hint}."
+        ) from exc
+    except FileExistsError as exc:
+        raise InvalidPath(
+            f"Cannot create {default}: path already exists and is not a directory. "
+            f"Remove or rename {default}, or set {hint}."
+        ) from exc
+    except OSError as exc:
+        raise InvalidPath(
+            f"Cannot create {default}: {exc.strerror or exc}. "
+            f"Fix the path or set {hint}."
+        ) from exc
+    return default
+
+
 def _configured() -> dict:
     try:
         text = CONFIG_FILE.read_text()
@@ -78,11 +140,17 @@ def _resolve(key: str, default: Path, *, create: bool) -> Path:
     if cfg:
         return _checked(Path(str(cfg)).expanduser(), f"{CONFIG_FILE}:{key}")
     if create:
-        default.mkdir(parents=True, exist_ok=True)
+        return _ensure_default_dir(default, key)
     return default
 
 
 def _checked(path: Path, said_by: str) -> Path:
+    if path.is_symlink() and not path.exists():
+        target = _readlink_safe(path)
+        raise InvalidPath(
+            f"{said_by} says {path}, which is a broken symlink pointing to {target} (does not exist). "
+            f"Recreate {target}, remove the broken symlink ({path}), or change {said_by}."
+        )
     if not path.exists():
         raise PathNotConfigured(
             f"{said_by} says {path}, which does not exist. If that is a mount, "
@@ -90,12 +158,18 @@ def _checked(path: Path, said_by: str) -> Path:
             f"~/.neurobrix — a fallback here re-extracts every model onto the "
             f"local disk and calls it normal.")
     if not path.is_dir():
+        if path.is_symlink():
+            target = _readlink_safe(path)
+            raise InvalidPath(
+                f"{said_by} says {path}, which is a symlink pointing to {target} (not a directory). "
+                f"Remove or replace the symlink ({path}), or change {said_by}."
+            )
         raise PathNotConfigured(f"{said_by} says {path}, which is not a directory")
     return path
 
 
-def neurobrix_home() -> Path:
-    return _resolve("home", Path.home() / ".neurobrix", create=True)
+def neurobrix_home(*, create: bool = True) -> Path:
+    return _resolve("home", Path.home() / ".neurobrix", create=create)
 
 
 def engine_home() -> Path:

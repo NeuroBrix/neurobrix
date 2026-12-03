@@ -707,6 +707,12 @@ def _run_called(command: str, args) -> None:
         sys.exit(_rc)
 
 
+def _build_parser(show_dev: bool):
+    from neurobrix.core.paths import neurobrix_home
+    neurobrix_home(create=False)
+    return create_parser(show_dev=show_dev)
+
+
 def main():
     """Main entry point."""
     _utf8_streams(sys.stdout, sys.stderr)
@@ -723,7 +729,7 @@ def main():
 
     _configure(terminal.verbosity(sys.argv[1:]), "--json" in sys.argv[1:])   # building the parser reads the paths
     try:
-        parser = create_parser(show_dev=terminal.verbosity(sys.argv[1:]) > 0)
+        parser = _build_parser(terminal.verbosity(sys.argv[1:]) > 0)
     except PathNotConfigured as e:
         _fail_path(e)
     args = parser.parse_args()
@@ -800,7 +806,9 @@ def main():
 
 def _fail_path(e) -> None:
     """A configured location that does not exist (`core.paths.PathNotConfigured`): one line and its remedy."""
-    _fail(f"{e} Create or mount that directory, or change the setting that names it.", trace=False, exc=e)
+    from neurobrix.core.paths import InvalidPath
+    msg = str(e) if isinstance(e, InvalidPath) else f"{e} Create or mount that directory, or change the setting that names it."
+    _fail(msg, trace=False, exc=e)
 
 
 def _fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = "", drain=None) -> None:

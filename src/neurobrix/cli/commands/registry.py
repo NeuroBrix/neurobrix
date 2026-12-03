@@ -12,8 +12,21 @@ import re
 
 from neurobrix import __version__
 from neurobrix.cli.utils import (
-    STORE_DIR, CACHE_DIR, REGISTRY_URL, IMPORT_EXAMPLES, format_size,
+    REGISTRY_URL, IMPORT_EXAMPLES, format_size, get_cache_dir, get_store_dir,
 )
+
+# Optional test overrides (monkeypatch.setattr(reg, "STORE_DIR", ...)); resolved
+# lazily on demand when None so importing this module performs zero fs writes.
+STORE_DIR = None
+CACHE_DIR = None
+
+
+def _store_dir():
+    return STORE_DIR if STORE_DIR is not None else get_store_dir()
+
+
+def _cache_dir():
+    return CACHE_DIR if CACHE_DIR is not None else get_cache_dir()
 
 
 log = logging.getLogger(__name__)      # status and developer lines; results and tables are printed on stdout
@@ -369,7 +382,7 @@ def _import_body(args):
     # Check if already cached. An entry whose name is recorded answers here, with no network; one installed
     # before 0.6.3 (no record) goes on to the hub record, which gives the name to record (nbx/names.py).
     from neurobrix.nbx.names import entry_of_container, recorded_name, record_name
-    cache_path = CACHE_DIR / name
+    cache_path = _cache_dir() / name
     given = Path(args.container).expanduser() if getattr(args, "container", None) else None
     if cache_path.exists() and (cache_path / "manifest.json").exists() and not args.force and given is None \
             and recorded_name(cache_path) is not None:
@@ -418,9 +431,9 @@ def _import_body(args):
         # the file's stem without its build stamp: the cache entry never carries one (`_strip_build_stamp`)
         _file_stem = _strip_build_stamp(Path(str(model_data.get("fileUrl") or "")).stem)
         # and the entry whose record names the hub's container sha256 (installed under its manifest's own name)
-        _by_sha = entry_of_container(CACHE_DIR, hub_sha) if hub_sha else None
+        _by_sha = entry_of_container(_cache_dir(), hub_sha) if hub_sha else None
         for _as in dict.fromkeys(n for n in (name, model_data.get("name"), _file_stem, _by_sha and _by_sha.name) if n):
-            _there = CACHE_DIR / _as
+            _there = _cache_dir() / _as
             if _there.exists() and (_there / "manifest.json").exists():
                 log.debug(f"Model already installed under its own name: {_there}")
                 _had = recorded_name(_there)
@@ -458,7 +471,7 @@ def _import_body(args):
         _need = file_size if given else import_peak_bytes(file_size, keep=not getattr(args, "no_keep", False))
         _free = min(
             _shutil.disk_usage(_p).free
-            for _p in {_nearest_existing(STORE_DIR), _nearest_existing(CACHE_DIR)})
+            for _p in {_nearest_existing(_store_dir()), _nearest_existing(_cache_dir())})
         _refusal = disk_refusal(_need, _free)
         if _refusal:
             _die(args, f"ERROR: not enough disk for this import — {_refusal}.",
@@ -558,8 +571,8 @@ def _import_body(args):
 
         # 3. Download .nbx to store/
         log.debug(f"[3/4] Downloading {file_name}...")
-        STORE_DIR.mkdir(parents=True, exist_ok=True)
-        store_path = STORE_DIR / file_name
+        _store_dir().mkdir(parents=True, exist_ok=True)
+        store_path = _store_dir() / file_name
 
         try:
             actual_size = download_resumable(download_url, store_path, total_hint=file_size,
@@ -583,7 +596,7 @@ def _import_body(args):
     # `run`, to a client) only after its extraction succeeded, never as a
     # half-written directory that already carries a manifest (Studio request 6).
     log.debug("[4/4] Extracting to cache...")
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _cache_dir().mkdir(parents=True, exist_ok=True)
     _ev(args, "extracting", store=str(store_path), cache=str(cache_path))
 
     import zipfile
@@ -602,7 +615,7 @@ def _import_body(args):
     if _declared != cache_path.name:
         log.debug(f"   The container declares model_name {_declared!r}; the hub record is named "
                   f"{cache_path.name!r}. Installing under the container's own name.")
-        cache_path = CACHE_DIR / _declared
+        cache_path = _cache_dir() / _declared
         # The "already installed" answer, asked again on the name that will be written — the
         # pre-check above could only ask on the slug, before the archive existed. `--force`
         # keeps its contract: without it nothing installed is swapped over.
@@ -736,13 +749,13 @@ def _named_entries(model_dirs) -> list:
 def list_record(args) -> dict:
     """The installed models and the store, as one record (the same walk `list` prints)."""
     store_files = {}
-    if STORE_DIR.exists():
-        for nbx_file in STORE_DIR.glob("*.nbx"):
+    if _store_dir().exists():
+        for nbx_file in _store_dir().glob("*.nbx"):
             store_files[nbx_file.stem] = nbx_file.stat().st_size
     models = []
-    if CACHE_DIR.exists():
+    if _cache_dir().exists():
         for model_dir, one_name, note in _named_entries(
-                [d for d in sorted(CACHE_DIR.iterdir()) if is_installed_model_dir(d)]):
+                [d for d in sorted(_cache_dir().iterdir()) if is_installed_model_dir(d)]):
             try:
                 manifest = json.loads((model_dir / "manifest.json").read_text())
             except (json.JSONDecodeError, OSError):
@@ -756,7 +769,7 @@ def list_record(args) -> dict:
     store_only = [{"name": stem, "size_bytes": size} for stem, size in sorted(store_files.items())
                   if not any(name in stem for name in installed)]
     return {"models": models, "store_only": store_only,
-            "store": {"path": str(STORE_DIR), "files": [{"name": k + ".nbx", "size_bytes": v} for k, v in sorted(store_files.items())],
+            "store": {"path": str(_store_dir()), "files": [{"name": k + ".nbx", "size_bytes": v} for k, v in sorted(store_files.items())],
                       "bytes": sum(store_files.values())}}
 
 
@@ -769,28 +782,28 @@ def cmd_list(args):
 
     # --store: show store contents only
     if args.store:
-        if not STORE_DIR.exists() or not any(STORE_DIR.glob("*.nbx")):
+        if not _store_dir().exists() or not any(_store_dir().glob("*.nbx")):
             print("The store is empty (.nbx files are kept here after import; --no-keep skips it).")
             return
-        files = sorted(STORE_DIR.glob("*.nbx"))
+        files = sorted(_store_dir().glob("*.nbx"))
         sizes = [f.stat().st_size for f in files]
         print_table(["FILE", "SIZE"], [[f.name, format_size(z)] for f, z in zip(files, sizes)])
-        print(f"{len(files)} file(s) · {format_size(sum(sizes))} in {STORE_DIR} (neurobrix clean --store frees it)")
+        print(f"{len(files)} file(s) · {format_size(sum(sizes))} in {_store_dir()} (neurobrix clean --store frees it)")
         return
 
     # Default: show cache (installed models) with store indicator
 
     # Index store .nbx files for cross-reference
     store_files = {}
-    if STORE_DIR.exists():
-        for nbx_file in STORE_DIR.glob("*.nbx"):
+    if _store_dir().exists():
+        for nbx_file in _store_dir().glob("*.nbx"):
             store_files[nbx_file.stem] = nbx_file.stat().st_size
 
     models = []
 
-    if CACHE_DIR.exists():
+    if _cache_dir().exists():
         for model_dir, one_name, note in _named_entries(
-                [d for d in sorted(CACHE_DIR.iterdir()) if is_installed_model_dir(d)]):
+                [d for d in sorted(_cache_dir().iterdir()) if is_installed_model_dir(d)]):
             manifest_path = model_dir / "manifest.json"
             if manifest_path.exists():
                 try:
@@ -865,8 +878,8 @@ def cmd_list(args):
 def _find_store_files(model_name):
     """Find .nbx files in store matching a model name."""
     matches = []
-    if STORE_DIR.exists():
-        for nbx_file in STORE_DIR.glob("*.nbx"):
+    if _store_dir().exists():
+        for nbx_file in _store_dir().glob("*.nbx"):
             if model_name in nbx_file.stem:
                 matches.append(nbx_file)
     return matches
@@ -891,7 +904,7 @@ def _remove_body(args, record):
 
     from neurobrix.cli.utils import resolve_model_arg
     model_name = resolve_model_arg(args.model_name)   # the one name -> its cache entry
-    cache_path = CACHE_DIR / model_name
+    cache_path = _cache_dir() / model_name
     do_store = args.store or getattr(args, 'all', False)
     do_cache = not args.store or getattr(args, 'all', False)
 
@@ -932,10 +945,10 @@ def _remove_body(args, record):
     if not removed:
         # Show what's available
         available = []
-        if CACHE_DIR.exists():
+        if _cache_dir().exists():
             from neurobrix.nbx.names import accepted_names
-            available += [f"{n} (cache)" for n in accepted_names(CACHE_DIR)]
-        for nbx_file in (STORE_DIR.glob("*.nbx") if STORE_DIR.exists() else []):
+            available += [f"{n} (cache)" for n in accepted_names(_cache_dir())]
+        for nbx_file in (_store_dir().glob("*.nbx") if _store_dir().exists() else []):
             available.append(f"{nbx_file.stem} (store)")
         log.error(f"Error: model '{model_name}' not found."
                   + (f" Installed: {', '.join(available)}" if available else ""))
@@ -958,20 +971,20 @@ def cmd_clean(args):
     cache_size = 0
     cache_count = 0
 
-    if do_store and STORE_DIR.exists():
-        for f in STORE_DIR.glob("*.nbx"):
+    if do_store and _store_dir().exists():
+        for f in _store_dir().glob("*.nbx"):
             store_size += f.stat().st_size
             store_count += 1
         if store_count:
-            print(f"  Store: {store_count} file(s), {format_size(store_size)}  ({STORE_DIR})")
+            print(f"  Store: {store_count} file(s), {format_size(store_size)}  ({_store_dir()})")
 
-    if do_cache and CACHE_DIR.exists():
-        for d in CACHE_DIR.iterdir():
+    if do_cache and _cache_dir().exists():
+        for d in _cache_dir().iterdir():
             if is_installed_model_dir(d):
                 cache_size += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
                 cache_count += 1
         if cache_count:
-            print(f"  Cache: {cache_count} model(s), {format_size(cache_size)}  ({CACHE_DIR})")
+            print(f"  Cache: {cache_count} model(s), {format_size(cache_size)}  ({_cache_dir()})")
 
     total = store_count + cache_count
     if total == 0:
@@ -988,14 +1001,14 @@ def cmd_clean(args):
             return
 
     freed = 0
-    if do_store and STORE_DIR.exists():
-        for f in STORE_DIR.glob("*.nbx"):
+    if do_store and _store_dir().exists():
+        for f in _store_dir().glob("*.nbx"):
             freed += f.stat().st_size
             f.unlink()
         print(f"Wiped store: {store_count} file(s) removed")
 
-    if do_cache and CACHE_DIR.exists():
-        for d in list(CACHE_DIR.iterdir()):
+    if do_cache and _cache_dir().exists():
+        for d in list(_cache_dir().iterdir()):
             if d.is_dir():
                 shutil.rmtree(d)
         print(f"Wiped cache: {cache_count} model(s) removed")
@@ -1078,8 +1091,8 @@ def _cmd_hub(args):
     from neurobrix.cli.json_out import wants_json as _wj, emit as _emit
     if _wj(args):
         installed_now = set()
-        if CACHE_DIR.exists():
-            installed_now = {d.name for d in CACHE_DIR.iterdir() if d.is_dir() and (d / "manifest.json").exists()}
+        if _cache_dir().exists():
+            installed_now = {d.name for d in _cache_dir().iterdir() if d.is_dir() and (d / "manifest.json").exists()}
         rows = []
         for rm in remote_models:
             slug = rm.get("slug", f"{rm.get('org', '?')}/{rm.get('name', '?')}")
@@ -1097,8 +1110,8 @@ def _cmd_hub(args):
 
     # Check which are already installed locally
     installed = set()
-    if CACHE_DIR.exists():
-        for d in CACHE_DIR.iterdir():
+    if _cache_dir().exists():
+        for d in _cache_dir().iterdir():
             if is_installed_model_dir(d):
                 installed.add(d.name)
 

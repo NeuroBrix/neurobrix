@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from neurobrix import __version__
-from neurobrix.cli.utils import PACKAGE_ROOT, CACHE_DIR, STORE_DIR, format_size
+from neurobrix.cli.utils import PACKAGE_ROOT, format_size, get_cache_dir, get_store_dir
 from neurobrix import branch_door as _branch_door
 
 
@@ -44,11 +44,11 @@ def info_record(args) -> dict:
     on disk, the installed models, the hardware profiles, the compute stack —
     read from the same sources the human listing reads (Studio request 1:
     machine-readable discovery without loading a model)."""
-    rec = {"version": __version__, "package": str(PACKAGE_ROOT), "cache": str(CACHE_DIR), "store": str(STORE_DIR),
+    rec = {"version": __version__, "package": str(PACKAGE_ROOT), "cache": str(get_cache_dir()), "store": str(get_store_dir()),
            "python": sys.version.split()[0], "models": [], "hardware_profiles": [], "gpus": _devices(),
            "branches": _branches()}
-    if CACHE_DIR.exists():
-        for model_dir in sorted(CACHE_DIR.iterdir()):
+    if get_cache_dir().exists():
+        for model_dir in sorted(get_cache_dir().iterdir()):
             if model_dir.is_dir() and (model_dir / "manifest.json").exists():
                 rec["models"].append({"name": model_dir.name,
                                       "size_bytes": sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file())})
@@ -76,9 +76,9 @@ def cmd_info(args):
         print("\nModels:")
         has_models = False
 
-        if CACHE_DIR.exists():
+        if get_cache_dir().exists():
             registry_models = [
-                d for d in sorted(CACHE_DIR.iterdir())
+                d for d in sorted(get_cache_dir().iterdir())
                 if d.is_dir() and (d / "manifest.json").exists()
             ]
             if registry_models:
@@ -102,8 +102,8 @@ def cmd_info(args):
     if args.system or show_all:
         print("\nSystem:")
         print(f"  Package: {PACKAGE_ROOT}")
-        print(f"  Cache: {CACHE_DIR}")
-        print(f"  Store: {STORE_DIR}")
+        print(f"  Cache: {get_cache_dir()}")
+        print(f"  Store: {get_store_dir()}")
         print(f"  Python: {sys.version.split()[0]}")
 
         for dist, ver in _branches().items():
