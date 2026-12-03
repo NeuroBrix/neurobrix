@@ -8,7 +8,7 @@ prefix, those pages are copied back into the sequence's own pages and the sessio
 then prefills only what follows. A page enters whole and its bytes are copied: a restored prefix is exactly a held one.
 
 The budget is the machine's (`budget_mb`, the serving layer's from the profile and the user's optional cap); below one
-page the tier is off and said. Host pages are page-locked on a discrete card and pageable on unified memory (`pinned`).
+page the tier is off and said. Host pages are page-locked on a discrete card and pageable on unified memory or with no card (`pinned`).
 """
 from __future__ import annotations
 
@@ -182,12 +182,22 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
             f"bytes each, the tier's share of {tier.budget_bytes / 2 ** 20:.0f} MB), the model's window {window}")
 
 
+def host_pages_page_locked(profile) -> bool:
+    """Whether the tier's host pages are page-locked: only when the profile holds a DISCRETE card, the one memory a
+    page-locked buffer speeds the copies to and from. Pageable on unified memory (the host IS the card's memory) and on
+    a host with no card at all (`devices: []`): page-locking is the GPU runtime's service, and a CPU-only host has no
+    GPU runtime to ask (Windows ARM64, 2026-12-03: the second served request parked the first conversation, asked for
+    page-locked memory and answered HTTP 500 "No GPU runtime found")."""
+    return any(not getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or []))
+
+
 def kv_tier_for(plan, profile) -> "tuple[Optional[KVTier], str]":
     """The serving daemon's tier for `plan` on `profile`, and the sentence that says it. The budget is the host law
     Prism plans by: the installed RAM less the system's measured share (PrismSolver._less_the_system_share), less the
     plan's whole host side (its host footprint, which on unified memory holds the device plan too); the user's
     `serving.kv_host_tier_mb` (system.yml) caps it when set (absent or null: the computed budget; 0: off). Page-locked
-    host pages on a discrete card, pageable on unified memory. None (said) for a plan without a KV cache."""
+    host pages on a discrete card, pageable on unified memory and on a host with no card (`host_pages_page_locked`).
+    None (said) for a plan without a KV cache."""
     import yaml
     PrismSolver = _branch_door.names("prism", "solver", "PrismSolver")[0]
     from neurobrix.core.workspace import SYSTEM_YML
@@ -207,7 +217,7 @@ def kv_tier_for(plan, profile) -> "tuple[Optional[KVTier], str]":
               + (f", capped by serving.kv_host_tier_mb = {cap}" if cap is not None else ""))
     if cap is not None:
         budget = min(budget, float(cap))
-    pinned = not any(getattr(d, "has_unified_memory", False) for d in getattr(profile, "devices", []))
+    pinned = host_pages_page_locked(profile)
     if budget <= 0:
         return None, f"KV host tier: off ({source})"
     return KVTier(budget, pinned, source, plan.kv_cache_plan.max_cache_len), (f"KV host tier: {budget:.0f} MB of {'page-locked' if pinned else 'pageable'}"

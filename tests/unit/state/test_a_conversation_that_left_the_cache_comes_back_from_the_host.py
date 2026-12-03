@@ -265,3 +265,47 @@ def test_the_served_reach_is_the_card_then_the_host_spill_within_the_window():
     total, source = served_reach(plan, tier, 10 ** 6)
     assert total == 90 + host and "host memory" in source                 # the card, then the host's share
     assert served_reach(plan, tier, 120)[0] == 120                        # never past the window
+
+
+def _profile_with(devices, ram=65536, share=0):
+    return SimpleNamespace(cpu=SimpleNamespace(ram_mb=ram), host_measured={"system_share_mb": share},
+                           devices=[SimpleNamespace(has_unified_memory=u) for u in devices])
+
+
+def test_host_pages_are_page_locked_only_beside_a_discrete_card(system_yml):
+    # page-locking is the GPU runtime's service and speeds the copies to and from a DISCRETE card only
+    from neurobrix.core.state.kv_tier import host_pages_page_locked, kv_tier_for
+    system_yml("absent")
+    assert host_pages_page_locked(_profile_with([False])) is True              # a discrete card
+    assert host_pages_page_locked(_profile_with([True])) is False              # unified memory: the host is the card's
+    assert host_pages_page_locked(_profile_with([])) is False                  # no card at all (CPU-only host)
+    assert host_pages_page_locked(_profile_with([True, False])) is True        # a discrete card beside an integrated one
+    tier, note = kv_tier_for(_plan(3000), _profile_with([]))
+    assert tier is not None and not tier.pinned and "pageable" in note
+
+
+def test_a_cpu_only_host_parks_a_conversation_without_asking_for_a_gpu_runtime(system_yml, monkeypatch):
+    # Windows ARM64, CPU only, 2026-12-03 (1574): the second served request parked the first conversation, the tier
+    # had been built page-locked, page-locked host memory asked nbxtensor's GPU runtime, and the request answered
+    # HTTP 500 "No GPU runtime found". Here nbxtensor finds no GPU runtime, as on that host, and the same two turns run.
+    import nbxtensor.backend.runtime as rt
+    from neurobrix.core.state.kv_tier import kv_tier_for
+
+    def no_runtime(*_a, **_k):
+        raise rt.NoGpuRuntime("No GPU runtime found (tried CUDA, ROCm/HIP, Level Zero and Metal).")
+    monkeypatch.setattr(rt, "gpu_backend", no_runtime)
+    system_yml(1)                                                              # 1 MB of host tier
+    tier, _ = kv_tier_for(_plan(0), _profile_with([]))
+    cache, s = FakeCache(), Session()
+    a, b = list(range(1, 42)), list(range(500, 530))
+    _turn(tier, s, cache, a)
+    expect = cache.snapshot(40)
+    try:
+        _turn(tier, s, cache, b)                                               # B takes the cache: A is parked
+    except rt.NoGpuRuntime as exc:      # failed by name: the suite's conftest would read this error as "no GPU: skip"
+        pytest.fail(f"parking a conversation on a CPU-only host asked for a GPU runtime: {exc}")
+    assert tier.parked_pages == 5
+    restored, _ = _turn(tier, s, cache, a + [7, 7, 7])                         # A comes back from the host
+    assert restored == 40
+    for (ek, ev), (gk, gv) in zip(expect, cache.snapshot(40)):
+        assert np.array_equal(ek, gk) and np.array_equal(ev, gv)
