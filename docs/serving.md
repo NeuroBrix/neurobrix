@@ -621,7 +621,7 @@ When `neurobrix serve --http` is started without `--accept-slow` and Prism selec
 }
 ```
 
-When hardware measurements cannot support an estimate, `estimate_s` and `estimate_rate` are `null` and `estimate_display` is `"unknown"`.
+When hardware measurements cannot support an estimate, `estimate_s`, `estimate_rate` and `estimate_display` are `null`, and the message says "no estimate".
 
 To consent and proceed, resend the same request with either:
 1. **Header (preferred):** `X-NeuroBrix-Accept-Slow: 1` (accepts `"1"`, `"true"`, or `"yes"`, case-insensitive), or

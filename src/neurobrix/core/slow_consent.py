@@ -24,7 +24,7 @@ class SlowPlanSummary:
     strategy_label: str
     estimate_s: Optional[float]
     estimate_rate: Optional[Dict[str, Any]]
-    estimate_display: str
+    estimate_display: Optional[str]     # None: no estimate (null on the wire)
     requires_slow_consent: bool = True
 
 
@@ -50,15 +50,13 @@ def extract_body_slow_consent(body: Dict[str, Any]) -> bool:
 def build_slow_consent_message(
     model: str,
     strategy_label: str,
-    estimate_display: str,
+    estimate_display: Optional[str],
     *,
     for_http: bool = False,
 ) -> str:
-    """Build the human-readable slow-plan warning sentence."""
-    base = (
-        f"Loading {model} requires {strategy_label} "
-        f"(estimated: {estimate_display}). {SLOW_CONSENT_WARNING}"
-    )
+    """Build the human-readable slow-plan warning sentence (a plan without an estimate says "no estimate")."""
+    estimate = f"estimated: {estimate_display}" if estimate_display else "no estimate"
+    base = f"Loading {model} requires {strategy_label} ({estimate}). {SLOW_CONSENT_WARNING}"
     if for_http:
         return f"{base} Resend with {SLOW_CONSENT_HEADER}: 1 to proceed."
     return base
@@ -67,7 +65,7 @@ def build_slow_consent_message(
 def build_slow_consent_payload(model: str, assessment: Any) -> Dict[str, Any]:
     """Build the flat JSON response body required for HTTP 409 Conflict."""
     label = str(assessment.strategy_label)
-    display = str(assessment.estimate_display)
+    display = assessment.estimate_display
     return {
         "error": SLOW_CONSENT_ERROR_CODE,
         "model": str(model),
@@ -90,7 +88,7 @@ class SlowPlanConsentRequired(RuntimeError):
             build_slow_consent_message(
                 self.model,
                 str(assessment.strategy_label),
-                str(assessment.estimate_display),
+                assessment.estimate_display,
                 for_http=False,
             )
         )
@@ -106,7 +104,7 @@ class SlowPlanConsentRequired(RuntimeError):
             "strategy_label": str(self.assessment.strategy_label),
             "estimate_s": self.assessment.estimate_s,
             "estimate_rate": self.assessment.estimate_rate,
-            "estimate_display": str(self.assessment.estimate_display),
+            "estimate_display": self.assessment.estimate_display,
         }
 
     @classmethod
@@ -117,6 +115,6 @@ class SlowPlanConsentRequired(RuntimeError):
             strategy_label=str(record.get("strategy_label") or "Slow execution plan"),
             estimate_s=record.get("estimate_s"),
             estimate_rate=record.get("estimate_rate"),
-            estimate_display=str(record.get("estimate_display") or "unknown"),
+            estimate_display=record.get("estimate_display") or None,
         )
         return cls(str(record.get("model") or "model"), summary)

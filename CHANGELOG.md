@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **`--triton` no longer crashes on a pre-release Python, and setting up the PyTorch engine no longer changes the Triton engine's triton**: on a pre-release interpreter (for example the `python3.11` that is 3.11.0rc1), `neurobrix setup` now says so by name and installs that minor's latest released Python with uv for the engine, as it does for an unsupported Python, instead of leaving `--triton` to crash at its first kernel compile. `pip install neurobrix` now installs the triton the validated torch requires (`triton~=3.8.0`, Linux x86_64 and aarch64, Python 3.10 to 3.14), so `neurobrix setup --branch pytorch` keeps it instead of replacing it, and `--triton` runs with the kernel settings shipped for it instead of tuning every kernel at its first run; on Python 3.15, where that triton has no wheel, it installs triton 3.9 or later (kernels tuned at their first run). `neurobrix setup --branch pytorch` on an unsupported or pre-release Python now sets up the PyTorch engine in the environment it provisions, instead of the platform's default engine.
+- A slow plan with no time estimate now says "no estimate" instead of "(estimated: unknown)", and the HTTP 409 body and `neurobrix serve` report its `estimate_display` as `null` rather than the string `"unknown"`.
 
 ## [0.7.11] - 2026-12-03
 ### Fixed

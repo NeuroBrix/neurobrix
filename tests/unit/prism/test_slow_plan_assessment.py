@@ -46,7 +46,7 @@ def test_fast_gpu_plan_under_one_hour_requires_no_consent(mod):
     assert res.estimate_s == pytest.approx(45.0)
     assert res.estimate_rate is not None
     assert res.estimate_rate["unit"] == "tok/s"
-    assert res.estimate_display != "unknown"
+    assert res.estimate_display
 
 
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
@@ -101,7 +101,7 @@ def test_gpu_plan_at_or_above_one_hour_requires_consent(mod):
 
 
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
-def test_missing_prism_estimate_reports_unknown_without_fallback_estimator(mod):
+def test_missing_prism_estimate_is_absent_without_fallback_estimator(mod):
     res = mod.assess_slow_plan(
         _plan("cpu_offload", estimated_s=None, total_memory_mb=20000.0),
         hw_profile=_gpu_profile(h2d_gbps=10.0, host_memory_gbps=50.0),
@@ -110,4 +110,4 @@ def test_missing_prism_estimate_reports_unknown_without_fallback_estimator(mod):
     assert res.requires_slow_consent is True
     assert res.estimate_s is None
     assert res.estimate_rate is None
-    assert res.estimate_display == "unknown"
+    assert res.estimate_display is None
