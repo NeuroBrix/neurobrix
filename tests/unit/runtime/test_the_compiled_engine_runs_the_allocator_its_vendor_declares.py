@@ -237,7 +237,7 @@ def test_without_package_metadata_the_refusal_names_what_is_missing_never_a_gues
     monkeypatch.setattr(importlib.metadata, "requires", absent)
     _torch_at(monkeypatch, "2.11.0", host_cache=False)
     with pytest.raises(RuntimeError, match=r"2\.11\.0 lacks; this python has no package metadata for neurobrix .*"
-                       r"pip install -e \"\.\[pytorch\]\""):
+                       r"neurobrix setup --branch pytorch"):
         TA.configure_torch_allocator(_plan(V100))
 
 

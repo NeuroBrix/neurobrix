@@ -106,7 +106,7 @@ def test_the_refusal_says_where_a_triton_comes_from_or_that_none_exists(monkeypa
     text = engines.triton_missing_message("execution mode 'triton'")
     assert expect in text, text
     if "PyPI publishes no triton" in text:
-        assert 'pip install "neurobrix[pytorch]"' in text and "--compiled" in text, text
+        assert "neurobrix setup --branch pytorch" in text and "--compiled" in text, text
 
 
 @pytest.mark.parametrize("torch_installed", [True, False])
@@ -132,5 +132,5 @@ def test_where_neurobrix_asks_for_triton_the_pytorch_engine_is_offered_by_its_fl
         assert text.endswith("Or run the PyTorch engine, which needs no triton: --compiled (or --sequential)."), text
     else:
         assert "needs no triton: --compiled" not in text, text
-        assert 'pip install "neurobrix[pytorch]", and run with --compiled (or --sequential).' in text, text
-        assert "https://pytorch.org/get-started/locally/" in text, text
+        assert "neurobrix setup --branch pytorch" in text, text
+        assert "--compiled (or --sequential)." in text, text

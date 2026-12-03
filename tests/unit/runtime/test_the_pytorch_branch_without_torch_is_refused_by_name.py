@@ -76,8 +76,7 @@ def test_the_pytorch_branch_without_torch_stops_before_the_load(flags):
     text = _run(*flags)
     assert "RC 1" in text, text[-3000:]
     assert "REACHED" not in text, "the run went on to load the container without torch"
-    assert "PyTorch engine" in text and 'neurobrix[pytorch]' in text and "--triton" in text, text[-3000:]
-    assert "https://pytorch.org/get-started/locally/" in text, "the message does not say where the wheel is chosen"
+    assert "PyTorch engine" in text and "neurobrix setup --branch pytorch" in text and "--triton" in text, text[-3000:]
     assert "Traceback" not in text, text[-3000:]
 
 
@@ -87,7 +86,7 @@ def test_with_no_mode_flag_and_no_torch_the_run_takes_the_triton_engine_and_says
     text = _run()
     assert "[Engine] engine: triton (the default; --compiled or --sequential runs the PyTorch branch)" in text, text[-3000:]
     # the Triton branch's own gates then answer for this card-less child (triton-cpu, else the container load)
-    assert "neurobrix[pytorch]" not in text and "Traceback" not in text, text[-3000:]
+    assert "neurobrix setup --branch pytorch" not in text and "Traceback" not in text, text[-3000:]
     assert "REACHED" in text or "triton-cpu" in text, text[-3000:]
 
 
@@ -134,7 +133,7 @@ def test_through_the_entry_point_main_the_refusal_is_a_message_and_rc_1():
                          text=True, timeout=300)
     text = out.stdout + out.stderr
     assert out.returncode == 1 and "REACHED" not in text and "Traceback" not in text, text[-3000:]
-    assert "pip install \"neurobrix[pytorch]\"" in text and "pytorch.org" in text, text[-3000:]
+    assert "neurobrix setup --branch pytorch" in text, text[-3000:]
 
 
 def test_the_triton_branch_is_not_asked_for_torch():
@@ -147,7 +146,7 @@ def test_without_torch_every_pytorch_mode_is_refused(monkeypatch):
     from neurobrix.core.runtime import engines
     monkeypatch.setitem(sys.modules, "torch", None)
     for mode in engines.PYTORCH_MODES:
-        with pytest.raises(engines.PyTorchBranchNotInstalledError, match="neurobrix\\[pytorch\\]"):
+        with pytest.raises(engines.PyTorchBranchNotInstalledError, match="neurobrix setup --branch pytorch"):
             engines.require_engine(mode)
     for mode in engines.TRITON_MODES:
         engines.require_engine(mode)
