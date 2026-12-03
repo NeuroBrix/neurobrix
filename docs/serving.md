@@ -421,7 +421,7 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 
 | endpoint | served for | what runs |
 |---|---|---|
-| `GET /v1/models`, `GET /v1/models/{id}` | every model | the one loaded model, including `chat_template_kwargs` (sorted list of extra kwargs declared by its embedded chat template, e.g. `["enable_thinking"]`, or `[]`) |
+| `GET /v1/models`, `GET /v1/models/{id}` | every model | the one loaded model, including `chat_template_kwargs` (sorted list of extra kwargs declared by its embedded chat template, e.g. `["enable_thinking"]`, or `[]`) and `tool_choice`: the values the server holds for that model (`["auto", "none", "required"]` when its chat template declares a tool-call format and the grammar engine is installed, so a forced call is shaped by the grammar; without the grammar engine `["auto", "none"]`; `[]` when it takes no tools; `null` before it is loaded) |
 | `POST /v1/chat/completions` | a family declaring the `agent` mode (`llm`) | your messages through the model's chat template (the daemon keeps no history for them); `tools` too |
 | | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | ONE user message: its text and the one `image_url` (a `data:` URL) or `input_audio` part the family needs |
 | `POST /v1/completions` | `llm` | the raw prompt, no chat template |
