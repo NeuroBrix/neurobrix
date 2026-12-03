@@ -68,6 +68,10 @@ def installed_matches(pin: Pin) -> bool:
 
 
 def at_least(version: str, floor: str) -> bool:
-    """Whether release `version` (X.Y.Z, any suffix after it ignored) is `floor` or newer; False when it names none."""
-    m = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
-    return bool(m) and tuple(map(int, m.groups())) >= tuple(map(int, floor.split(".")))
+    """Whether `version` is `floor` or newer, compared as whole PEP 440 versions: a pre-release of the floor
+    (0.1.16rc1) sorts BELOW it and is refused; an unparsable version is refused."""
+    from packaging.version import InvalidVersion, Version
+    try:
+        return Version(version) >= Version(floor)
+    except InvalidVersion:
+        return False

@@ -65,22 +65,40 @@ BUILTIN_TEMPLATE_VARS = _BUILTIN_TEMPLATE_VARS
 
 @lru_cache(maxsize=64)
 def _declared_kwargs_cached(template_text: str) -> tuple[str, ...]:
-    try:
-        from jinja2 import exceptions, meta
-        env = environment()
-    except (ImportError, RuntimeError):
-        return ()
-    try:
-        ast = env.parse(template_text)
-    except exceptions.TemplateError:
-        return ()
-    undeclared = meta.find_undeclared_variables(ast)
+    """The extra keys the template references; raises when the template cannot be analysed (jinja2 absent, a parse
+    error): an exception is never cached, so a broken template is reported at every ask."""
+    from jinja2 import meta
+    env = environment()
+    undeclared = meta.find_undeclared_variables(env.parse(template_text))
     excluded = _BUILTIN_TEMPLATE_VARS | set(env.globals)
     return tuple(sorted(name for name in undeclared - excluded if isinstance(name, str) and name))
 
 
-def declared_kwargs(template_text: str | None) -> list[str]:
-    """Return the sorted extra `chat_template_kwargs` keys referenced by a chat template."""
+def _analysis_errors() -> tuple:
+    """What analysing a template can raise: jinja2 absent (ImportError), the environment refusing (RuntimeError), and
+    jinja2's own TemplateError (a parse error) when jinja2 is installed."""
+    try:
+        from jinja2 import exceptions
+    except ImportError:
+        return (ImportError, RuntimeError)
+    return (ImportError, RuntimeError, exceptions.TemplateError)
+
+
+class TemplateNotAnalysable(RuntimeError):
+    """The chat template could not be parsed or analysed, so which keys it declares is unknown."""
+
+
+def declared_kwargs(template_text: str | None, *, strict: bool = False) -> list[str]:
+    """Return the sorted extra `chat_template_kwargs` keys referenced by a chat template.
+
+    A template that cannot be analysed declares no key it can be proven to take. `strict=False` (model discovery,
+    GET /v1/models) answers [] so the model stays listed; `strict=True` (validating a request that names keys) raises
+    TemplateNotAnalysable, so the failure is not reported as a client's undeclared key."""
     if not isinstance(template_text, str) or not template_text.strip():
         return []
-    return list(_declared_kwargs_cached(template_text))
+    try:
+        return list(_declared_kwargs_cached(template_text))
+    except _analysis_errors() as exc:
+        if strict:
+            raise TemplateNotAnalysable(f"{type(exc).__name__}: {exc}") from exc
+        return []

@@ -230,7 +230,8 @@ _MAX_CHAT_TEMPLATE_KWARGS_BYTES = 4096
 
 
 def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[str]) -> Dict[str, Any]:
-    from neurobrix.core.module.tokenizer.chat_template import BUILTIN_TEMPLATE_VARS, declared_kwargs
+    from neurobrix.core.module.tokenizer.chat_template import (BUILTIN_TEMPLATE_VARS, TemplateNotAnalysable,
+                                                               declared_kwargs)
     raw = body.get("chat_template_kwargs")
     if raw is None:
         return {}
@@ -243,7 +244,11 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
             raise errors.ApiError(400, f"`chat_template_kwargs` exceeds {_MAX_CHAT_TEMPLATE_KWARGS_BYTES} bytes", param="chat_template_kwargs")
     except (TypeError, ValueError):
         raise errors.ApiError(400, "`chat_template_kwargs` values must be JSON-serializable", param="chat_template_kwargs")
-    allowed = frozenset(declared_kwargs(template_text))
+    try:
+        allowed = frozenset(declared_kwargs(template_text, strict=True))
+    except TemplateNotAnalysable as exc:
+        raise errors.ApiError(500, f"this model's chat template cannot be analysed, so `chat_template_kwargs` cannot "
+                                   f"be checked against it ({exc})", param="chat_template_kwargs")
     cleaned: Dict[str, Any] = {}
     for k, v in raw.items():
         if not isinstance(k, str) or not k:

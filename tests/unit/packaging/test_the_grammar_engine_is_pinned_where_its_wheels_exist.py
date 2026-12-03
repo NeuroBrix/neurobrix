@@ -50,11 +50,14 @@ def test_the_markers_name_exactly_the_platforms_with_a_wheel():
     assert held == wheels, (sorted(held - wheels), sorted(wheels - held))
 
 
-def test_the_installed_grammar_engine_is_at_or_above_the_floor():
-    import importlib.metadata as md
-    import pytest
-    try:
-        installed = md.version("nbxgrammar")
-    except md.PackageNotFoundError:
-        pytest.skip("nbxgrammar is not installed here")
-    assert Version(installed) >= Version(_pinned()), (installed, _pinned())
+def test_the_requirement_admits_the_floor_and_later_releases_only():
+    # the dependency policy, on controlled versions (not on whatever this python has installed): the floor and every
+    # later release are admitted, an older release and a pre-release of the floor are not
+    spec = _requirement().specifier
+    floor = Version(_pinned())
+    later = [str(floor), f"{floor.major}.{floor.minor}.{floor.micro + 1}", f"{floor.major}.{floor.minor + 1}.0",
+             f"{floor.major + 1}.0.0"]
+    older = [f"{floor.major}.{floor.minor}.{floor.micro}rc1"] + (
+        [f"{floor.major}.{floor.minor}.{floor.micro - 1}"] if floor.micro else [])
+    assert all(spec.contains(v) for v in later), (str(spec), later)
+    assert not any(spec.contains(v) for v in older), (str(spec), older)
