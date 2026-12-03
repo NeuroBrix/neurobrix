@@ -130,3 +130,89 @@ def test_a_failed_provisioning_is_said_and_exits_non_zero(monkeypatch, capsys):
     assert S.cmd_setup(_setup_args()) == 1
     err = capsys.readouterr().err
     assert "could not provision" in err and "no network" in err
+
+
+# Setup run again (qa 1608 B1, 2026-12-03): after a step that failed, or at every engine update (NeuroBrix Studio runs
+# setup then), the engine environment is already there. uv 0.13 refuses `uv venv` on an existing directory (exit 2,
+# "A virtual environment already exists ... Use the `--clear` flag or set `UV_VENV_CLEAR=1`"): the environment is
+# reused when its Python is the target, recreated explicitly otherwise.
+class FakeUv:
+    """uv and the environment's Python as they behave: `uv venv` makes <env>/bin/python and refuses (exit 2) a
+    directory that exists unless UV_VENV_CLEAR is set; the environment's Python answers its version."""
+
+    def __init__(self, version="3.13"):
+        self.calls, self.envs, self.version = [], [], version
+
+    def __call__(self, cmd, env=None, **kw):
+        self.calls.append(list(cmd))
+        self.envs.append(dict(env or {}))
+        ok = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if cmd[1:3] == ["venv", "--seed"]:
+            target = Path(cmd[-1])
+            if target.exists() and (env or {}).get("UV_VENV_CLEAR") != "1":
+                return types.SimpleNamespace(returncode=2, stdout="", stderr="error: A virtual environment already exists")
+            (target / "bin").mkdir(parents=True, exist_ok=True)
+            (target / "bin" / "python").write_text("")
+        if cmd[1:3] == ["-c", "import sys; print('%d.%d' % sys.version_info[:2])"]:
+            return types.SimpleNamespace(returncode=0, stdout=self.version + "\n", stderr="")
+        return ok
+
+
+def _provision(run, env_dir, target="3.13"):
+    return pp.provision(target, env_dir=env_dir, engine_version="0.7.11", run=run, which=lambda n: "/usr/bin/uv",
+                        say=lambda s: None)
+
+
+@pytest.fixture
+def posix(monkeypatch):
+    monkeypatch.setattr(pp.sys, "platform", "linux")
+
+
+def test_provisioning_twice_into_the_same_environment_reuses_it(tmp_path, posix):
+    run = FakeUv()
+    _provision(run, tmp_path / "env")
+    first = len(run.calls)
+    _provision(run, tmp_path / "env")                       # the second run: no venv step, the engine upgraded in place
+    again = run.calls[first:]
+    assert not any(c[1:2] == ["venv"] for c in again), again
+    assert any("neurobrix==0.7.11" in c for c in again) and again[-1][1:] == ["setup", "-y"]
+
+
+@pytest.mark.parametrize("left", ["another-python", "empty-dir"])
+def test_an_environment_there_that_is_not_the_target_is_recreated_explicitly(tmp_path, posix, left):
+    env = tmp_path / "env"
+    env.mkdir()
+    if left == "another-python":
+        (env / "bin").mkdir()
+        (env / "bin" / "python").write_text("")
+    run = FakeUv(version="3.12")
+    _provision(run, env)
+    venv = [i for i, c in enumerate(run.calls) if c[1:2] == ["venv"]]
+    assert len(venv) == 1 and run.envs[venv[0]].get("UV_VENV_CLEAR") == "1"
+
+
+def test_the_provisioned_environments_setup_carries_the_marker(tmp_path, posix):
+    run = FakeUv()
+    _provision(run, tmp_path / "env")
+    assert run.calls[-1][1:] == ["setup", "-y"] and run.envs[-1][pp.PROVISIONED_ENV] == "3.13"
+
+
+def test_the_provisioned_environments_setup_never_provisions_again(monkeypatch, capsys):
+    # qa 1608 m1: a plan still refused on Python inside the provisioned environment stops by name, no second round
+    S = _machine(monkeypatch, UNCOVERED_MAC)
+    monkeypatch.setenv(pp.PROVISIONED_ENV, "3.13")
+    monkeypatch.setattr(pp, "provision", lambda *a, **k: pytest.fail("provisioned from a provisioned environment"))
+    assert S.cmd_setup(_setup_args()) == 1
+    assert "does not provision a second time" in capsys.readouterr().err
+
+
+def test_covered_python_is_what_a_build_covers_on_this_machine(monkeypatch):
+    # qa 1608 m1: a build for another OS or architecture never names a Python setup would provision here
+    import copy
+    import neurobrix.core.runtime.setup_resolver as sr
+    mat = copy.deepcopy(sr.load_runtime_matrix())
+    cpu = next(b for b in mat["pytorch_builds"] if b["backend"] == "cpu" and b["release"] == sr.VALIDATED_TORCH)
+    mat["pytorch_builds"].append(dict(cpu, os_arches=["linux_aarch64"], python_versions=["3.98"]))
+    plan = sr.resolve_runtime_plan(UNCOVERED_WINDOWS, matrix=mat)
+    assert plan.refusal_scope == "python" and "3.98" not in plan.covered_python and plan.covered_python
+    assert "3.98" in sr._supported_pythons(mat, "cpu")       # the union over every build would have named it

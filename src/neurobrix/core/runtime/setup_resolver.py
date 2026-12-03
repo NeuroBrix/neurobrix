@@ -14,7 +14,7 @@ import os
 import platform
 import re
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -509,6 +509,14 @@ def _supported_pythons(mat: Dict[str, Any], desired_backend: str) -> List[str]:
     )
 
 
+def _covering_pythons(probe: HardwareProbe, primary: DetectedDevice, desired_backend: str, mat: Dict[str, Any]) -> List[str]:
+    """The Python versions a validated torch build covers on THIS machine (its device, OS and architecture, its
+    driver): `_filter_pytorch_candidates` with every condition but the Python, ascending. What setup provisions from,
+    so the provisioned Python always plans an install here."""
+    return [v for v in _supported_pythons(mat, desired_backend)
+            if _filter_pytorch_candidates(replace(probe, python_version=v), primary, desired_backend, mat)[0]]
+
+
 def _supported_python_summary(mat: Dict[str, Any], desired_backend: str) -> str:
     vers = _supported_pythons(mat, desired_backend)
     return ", ".join(vers) if vers else "a supported Python version"
@@ -529,14 +537,15 @@ def _refuse_pytorch_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
         reason = f"No official torch {VALIDATED_TORCH} {desired_backend} wheel exists for platform {probe.os_arch} ({primary.arch})."
         remedy = "Check supported OS/architecture combinations in runtime_matrix.yml."
     else:
-        py_list = _supported_python_summary(mat, desired_backend)
         reason = f"No torch {VALIDATED_TORCH} {desired_backend} wheel matches {primary.arch} on {probe.os_arch} with Python {probe.python_version}."
-        remedy = provision_remedy(_supported_pythons(mat, desired_backend))
+        covered = _covering_pythons(probe, primary, desired_backend, mat)
+        remedy = (provision_remedy(covered) if covered else
+                  "No Python has a validated torch build for this machine: check runtime_matrix.yml.")
         return SetupPlan(
             default_branch=default_branch, target_branch="pytorch", action="refused",
             hardware_summary=hw_summary, summary_line=f"{hw_summary} -> refused ({reason})",
             backend=desired_backend, expected_arch=primary.arch, refusal_reason=reason, remedy=remedy,
-            refusal_scope="python", covered_python=tuple(_supported_pythons(mat, desired_backend)),
+            refusal_scope="python" if covered else "machine", covered_python=tuple(covered),
         )
     return SetupPlan(
         default_branch=default_branch, target_branch="pytorch", action="refused",

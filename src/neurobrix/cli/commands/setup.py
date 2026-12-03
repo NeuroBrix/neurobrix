@@ -121,6 +121,12 @@ def _provision_python(plan: SetupPlan, args) -> int:
     from neurobrix.core.runtime import python_provision
     from neurobrix.core.runtime.setup_resolver import provision_target
     target = provision_target(plan.covered_python)
+    provisioned = os.environ.get(python_provision.PROVISIONED_ENV)
+    if provisioned:                                  # the provisioned environment's own setup: never provisions again
+        print(f"Refused: {plan.refusal_reason}", file=sys.stderr)
+        print(f"This engine environment was provisioned on CPython {provisioned} for this machine, and its Python is "
+              f"still not covered: setup does not provision a second time.", file=sys.stderr)
+        return 1
     print(plan.refusal_reason)
     print(plan.remedy)
     if getattr(args, "plan_only", False):

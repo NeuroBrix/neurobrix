@@ -5,10 +5,14 @@ component's own coverage). Never a refusal: the engine gets the machine a suitab
 The steps, each a standard tool, each refused by name when it fails:
   1. uv: the one on PATH, else installed into the running environment with its pip and run as `python -m uv`;
   2. `uv python install <target>`: a managed CPython of the target version;
-  3. `uv venv --seed --python <target> <env>`: the engine environment on it, with pip (seeded);
+  3. `uv venv --seed --python <target> <env>`: the engine environment on it, with pip (seeded). An environment already
+     there whose Python is the target is reused (setup run again: after a step that failed, after an engine update);
+     any other directory there is recreated, said explicitly (UV_VENV_CLEAR=1: current uv refuses an existing
+     directory without it);
   4. that environment's pip installs this engine's own version (`neurobrix==<version>`): the standard pip settings of
      the machine (PIP_INDEX_URL, PIP_FIND_LINKS, PIP_PRE, ...) apply as in a terminal;
-  5. that environment's `neurobrix setup -y`: the GPU component for the covered Python.
+  5. that environment's `neurobrix setup -y`: the GPU component for the covered Python. It runs with PROVISIONED_ENV
+     set to the target, so that setup never provisions again (a plan still refused on Python there stops by name).
 The runner is injected (`run`, `which`) so the steps are tested without a network or a Python download."""
 from __future__ import annotations
 
@@ -18,6 +22,10 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
+
+
+#: set (to the target version) in the provisioned environment's own setup: that setup never provisions again
+PROVISIONED_ENV = "NEUROBRIX_PROVISIONED_PYTHON"
 
 
 class ProvisionFailed(RuntimeError):
@@ -50,6 +58,14 @@ def _in_env(env_dir: Path, program: str) -> Path:
     return scripts / (program + (".exe" if sys.platform == "win32" else ""))
 
 
+def _python_of(python: Path, run: Callable) -> Optional[str]:
+    """The "major.minor" of an environment's Python, or None when there is none (or it does not start)."""
+    if not python.exists():
+        return None
+    res = run([str(python), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], capture_output=True, text=True)
+    return (res.stdout or "").strip() if res.returncode == 0 else None
+
+
 def _engine_version() -> str:
     import importlib.metadata
     return importlib.metadata.version("neurobrix")
@@ -64,9 +80,9 @@ def provision(target: str, *, env_dir: Optional[Path] = None, engine_version: Op
     env_dir = env_dir or env_dir_for(target)
     engine_version = engine_version or _engine_version()
 
-    def step(name: str, cmd: List[str]) -> None:
+    def step(name: str, cmd: List[str], **env: str) -> None:
         say(f"[setup] {name}: {' '.join(cmd)}")
-        res = run(cmd, capture_output=True, text=True, env=dict(os.environ))
+        res = run(cmd, capture_output=True, text=True, env={**os.environ, **env})
         if res.returncode != 0:
             raise ProvisionFailed(name, cmd, res.returncode, (res.stdout or "") + (res.stderr or ""))
 
@@ -77,10 +93,16 @@ def provision(target: str, *, env_dir: Optional[Path] = None, engine_version: Op
         step("install uv", [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "uv"])
         uv = [sys.executable, "-m", "uv"]
     step(f"install CPython {target}", uv + ["python", "install", target])
-    step("create the engine environment", uv + ["venv", "--seed", "--python", target, str(env_dir)])
     python = _in_env(env_dir, "python")
+    if _python_of(python, run) == target:
+        say(f"[setup] reuse the engine environment on CPython {target}: {env_dir}")
+    elif env_dir.exists():
+        step("recreate the engine environment", uv + ["venv", "--seed", "--python", target, str(env_dir)],
+             UV_VENV_CLEAR="1")
+    else:
+        step("create the engine environment", uv + ["venv", "--seed", "--python", target, str(env_dir)])
     step(f"install neurobrix {engine_version}", [str(python), "-m", "pip", "install", "--disable-pip-version-check",
                                                  f"neurobrix=={engine_version}"])
     engine = _in_env(env_dir, "neurobrix")
-    step("set up the engine on it", [str(engine), "setup", "-y"])
+    step("set up the engine on it", [str(engine), "setup", "-y"], **{PROVISIONED_ENV: target})
     return Provisioned(env_dir=env_dir, python=python, engine=engine)
