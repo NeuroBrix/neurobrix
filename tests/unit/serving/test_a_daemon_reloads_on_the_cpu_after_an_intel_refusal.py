@@ -11,6 +11,15 @@ from nbxtensor.backend.level_zero import IntelDeviceError
 from neurobrix.triton.prism import autodetect, intel_refusal    # the daemon below runs the Triton branch
 from neurobrix.serving.server import ServingDaemon
 
+
+@pytest.fixture(autouse=True)
+def _a_gpu_machine(monkeypatch):
+    """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
+    default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
+    tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
+    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
+
 PROFILE = "devices:\n- {index: 0, brand: intel, model: Arc A770, pci_id: '8086:56a0'}\n"
 
 

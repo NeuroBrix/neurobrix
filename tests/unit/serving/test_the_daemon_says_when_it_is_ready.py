@@ -37,6 +37,15 @@ from neurobrix.serving.server import READY_LINE, ServingDaemon, wait_ready
 from test_the_daemon_answers_while_it_generates import FakeEngine, _raw
 
 
+@pytest.fixture(autouse=True)
+def _a_gpu_machine(monkeypatch):
+    """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
+    default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
+    tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
+    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
+
+
 class LoadingEngine(FakeEngine):
     def __init__(self, fail: str | None = None):
         super().__init__()

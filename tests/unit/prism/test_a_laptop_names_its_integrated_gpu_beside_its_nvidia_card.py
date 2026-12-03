@@ -30,7 +30,7 @@ def laptop(monkeypatch):
     def use(listed):
         monkeypatch.setattr(A, "_listed_gpus", lambda: listed)
         monkeypatch.setattr(A, "_parse_nvidia_smi", lambda: [dict(RTX)])
-        monkeypatch.setattr(A, "_visible_device_filter", lambda: None)
+        monkeypatch.setattr(A, "_device_mask", lambda: None)
         for name in ("_parse_rocm", "_parse_tenstorrent", "_parse_moore_threads", "_parse_biren", "_parse_iluvatar",
                      "_parse_cambricon"):
             monkeypatch.setattr(A, name, lambda: [])

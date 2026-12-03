@@ -10,16 +10,17 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
-import os
 import platform
 import re
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from neurobrix.core.runtime.nvidia_nvml import (  # noqa: F401  (NvidiaProbeFailed, NVML_ERROR_DRIVER_NOT_LOADED: said here)
+    NVML_ERROR_DRIVER_NOT_LOADED, NvidiaProbeFailed, nvidia_identifiers, nvml_handles, with_nvml)
 from neurobrix.pytorch.torch_version import VALIDATED_TORCH
 
 MATRIX_PATH = Path(__file__).resolve().parents[2] / "config" / "runtime_matrix.yml"
@@ -159,42 +160,24 @@ def windows_vcredist_remedy(missing_dlls: Optional[Sequence[str]] = None) -> str
     )
 
 
+#: NVML's documented status when its library is installed but no NVIDIA kernel driver runs: no NVIDIA GPU here
 def _probe_nvidia_nvml() -> List[DetectedDevice]:
-    lib_names = ("nvml.dll",) if os.name == "nt" else ("libnvidia-ml.so.1", "libnvidia-ml.so")
-    nvml = None
-    for lib in lib_names:
-        try:
-            nvml = ctypes.CDLL(lib)
-            break
-        except OSError:
-            continue
-    if nvml is None:
-        return []
-    devices: List[DetectedDevice] = []
-    try:
-        if nvml.nvmlInit_v2() != 0:
-            return []
-        try:
-            drv_buf = (ctypes.c_ubyte * 80)()
-            drv = bytes(drv_buf).split(b"\x00", 1)[0].decode("ascii", "ignore") if nvml.nvmlSystemGetDriverVersion(drv_buf, 80) == 0 else None
-            count = ctypes.c_uint(0)
-            if nvml.nvmlDeviceGetCount_v2(ctypes.byref(count)) != 0:
-                return []
-            for idx in range(count.value):
-                handle = ctypes.c_ssize_t(0)
-                if nvml.nvmlDeviceGetHandleByIndex_v2(idx, ctypes.byref(handle)) != 0:
-                    continue
-                name_buf = (ctypes.c_ubyte * 96)()
-                name = bytes(name_buf).split(b"\x00", 1)[0].decode("utf-8", "ignore") if nvml.nvmlDeviceGetName(handle, name_buf, 96) == 0 else f"NVIDIA GPU {idx}"
-                maj, mn = ctypes.c_int(0), ctypes.c_int(0)
-                if nvml.nvmlDeviceGetCudaComputeCapability(handle, ctypes.byref(maj), ctypes.byref(mn)) != 0:
-                    continue
-                devices.append(DetectedDevice(vendor="nvidia", name=name, arch=f"sm_{maj.value}{mn.value}", driver_version=drv))
-        finally:
-            nvml.nvmlShutdown()
-    except Exception:
-        return []
-    return devices
+    """The NVIDIA GPUs NVML lists. No NVML library, or NVML's NVML_ERROR_DRIVER_NOT_LOADED: none (a machine without an
+    NVIDIA driver). Any other failure to initialise, count or read a device raises NvidiaProbeFailed by name."""
+    def read(nvml: Any) -> List[DetectedDevice]:
+        drv_buf = (ctypes.c_ubyte * 80)()
+        drv = bytes(drv_buf).split(b"\x00", 1)[0].decode("ascii", "ignore") if nvml.nvmlSystemGetDriverVersion(drv_buf, 80) == 0 else None
+        devices: List[DetectedDevice] = []
+        for idx, handle in enumerate(nvml_handles(nvml)):
+            name_buf = (ctypes.c_ubyte * 96)()
+            name = bytes(name_buf).split(b"\x00", 1)[0].decode("utf-8", "ignore") if nvml.nvmlDeviceGetName(handle, name_buf, 96) == 0 else f"NVIDIA GPU {idx}"
+            maj, mn = ctypes.c_int(0), ctypes.c_int(0)
+            status = nvml.nvmlDeviceGetCudaComputeCapability(handle, ctypes.byref(maj), ctypes.byref(mn))
+            if status != 0:
+                raise NvidiaProbeFailed(f"NVML could not read NVIDIA GPU {idx}'s compute capability (status {status})")
+            devices.append(DetectedDevice(vendor="nvidia", name=name, arch=f"sm_{maj.value}{mn.value}", driver_version=drv))
+        return devices
+    return with_nvml(read, [])
 
 
 def _numeric_node_key(p: Path) -> Tuple[int, str]:
@@ -304,7 +287,7 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
     if not force:
         cached = _read_cached_probe(cache_path, os_name, machine, py_ver, live_stamp)
         if cached is not None:
-            return cached
+            return visible_probe(cached)
     if os_name == "macos" and machine.lower() in ("arm64", "aarch64"):
         devices: List[DetectedDevice] = [DetectedDevice(vendor="apple", name="Apple Silicon", arch="apple_silicon")]
     elif is_intel_mac(os_name, machine):
@@ -319,7 +302,42 @@ def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None)
         cache_path.write_text(json.dumps({"fingerprint": probe.fingerprint, "live_stamp": live_stamp, "probe": asdict(probe)}, indent=2), encoding="utf-8")
     except Exception:
         pass
-    return probe
+    return visible_probe(probe)
+
+
+def visible_probe(probe: HardwareProbe) -> HardwareProbe:
+    """`probe` as this process sees it: its GPUs restricted by the device mask (`CUDA_VISIBLE_DEVICES`) by the engine's
+    one rule (core/runtime/device_visibility.py), the rule both Prism twins apply to the list their cascade keeps, of
+    whichever vendor: in the order the mask lists them, an entry being an index or a GPU-/MIG- UUID (or a unique
+    prefix); an empty mask, or one whose first entry names no device, leaves none, and a machine whose GPUs are all
+    hidden reads as CPU only. NVML and sysfs, which the probe asks, ignore the variable; the cache keeps the machine's
+    raw probe and this is applied at each read. macOS (the Apple GPU, no such mask) is the probe as it stands."""
+    from neurobrix.core.runtime.device_visibility import mask_entries, names_a_uuid, visible_devices
+    entries = mask_entries()
+    gpus = accelerators(probe)
+    if entries is None or not gpus or probe.os_name not in ("linux", "windows"):
+        return probe
+    idents = nvidia_identifiers() if gpus[0].vendor == "nvidia" and names_a_uuid(entries) else {}
+    picked = visible_devices(entries, {i: idents.get(i, ()) for i in range(len(gpus))})
+    devices = [gpus[i] for i in picked] or [DetectedDevice(vendor="cpu", name="CPU", arch="cpu")]
+    return replace(probe, devices=tuple(devices))
+
+
+#: what an explicit Triton request reads on a machine with no GPU: the Triton branch computes on a device
+TRITON_NEEDS_A_DEVICE = ("The Triton engine runs on a GPU, and this machine has none (CPU only). "
+                         "The PyTorch engine runs on the CPU.")
+TRITON_NEEDS_A_DEVICE_REMEDY = "Run `neurobrix setup --branch pytorch`, then use the PyTorch engine (--compiled)."
+
+
+def accelerators(probe: HardwareProbe) -> List[DetectedDevice]:
+    """The probe's devices that compute (every vendor but the CPU)."""
+    return [d for d in probe.devices if d.vendor != "cpu"]
+
+
+def has_accelerator() -> bool:
+    """Whether this process has a GPU in sight: setup's probe as this process sees it (`detect_hardware_fast`: NVML and
+    sysfs, no GPU runtime initialised, so a launcher that asks it still forks a daemon that drives the GPU)."""
+    return bool(accelerators(detect_hardware_fast()))
 
 
 def _select_primary_device(devices: Tuple[DetectedDevice, ...]) -> DetectedDevice:
@@ -548,7 +566,21 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
             hardware_summary=hw_label, summary_line=hw_label,
             refusal_reason=INTEL_MAC_REFUSAL_REASON,
         )
-    primary = _select_primary_device(probe.devices)
+    devices = accelerators(probe)
+    requested = (requested_branch or "auto").lower()
+    if not devices:
+        # CPU only: the Triton branch computes on a device, so the default is the PyTorch branch with the matrix's CPU
+        # build (setup installs it) and an explicit Triton request stops by name
+        cpu_label = "CPU (cpu)"
+        if requested == "triton":
+            return SetupPlan(
+                default_branch=default_branch, target_branch="triton", action="refused",
+                hardware_summary=cpu_label, summary_line=f"{cpu_label} -> Triton engine unavailable without a GPU",
+                refusal_reason=TRITON_NEEDS_A_DEVICE, remedy=TRITON_NEEDS_A_DEVICE_REMEDY,
+            )
+        if requested == "auto":
+            target_branch = "pytorch"
+    primary = _select_primary_device(tuple(devices)) if devices else DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
     hw_summary = f"{primary.name} ({primary.arch}), driver {primary.driver_version}" if primary.driver_version else f"{primary.name} ({primary.arch})"
     if target_branch == "triton":
         return _resolve_triton_plan(probe, primary, hw_summary, default_branch, mat)

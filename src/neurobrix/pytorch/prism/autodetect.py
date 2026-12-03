@@ -31,6 +31,10 @@ import json
 import platform
 import re
 import os
+from neurobrix.core.runtime.device_visibility import mask_entries as _device_mask
+from neurobrix.core.runtime.device_visibility import names_a_uuid as _names_a_uuid
+from neurobrix.core.runtime.device_visibility import visible_devices as _visible_devices
+from neurobrix.core.runtime.nvidia_nvml import nvidia_identifiers as _nvidia_identifiers
 import subprocess
 import yaml
 from pathlib import Path
@@ -241,7 +245,7 @@ def write_profile_atomically(path: Path, profile_data: dict) -> None:
 def _machine_device_count() -> "Optional[int]":
     """How many GPUs the MACHINE has, ignoring any mask — or None if unknown.
 
-    The mirror of `_visible_device_filter`, and deliberately a different
+    The mirror of `_device_mask`, and deliberately a different
     authority: NVML (`nvidia-smi`) sits OUTSIDE `CUDA_VISIBLE_DEVICES` and
     always reports the whole board, which is the wrong answer to "what may I
     allocate on" and the RIGHT answer to "what does this rack have".
@@ -960,7 +964,7 @@ def _detect_gpus_linux() -> Tuple[List[Dict[str, Any]], str]:
     # lspci fallback — which reads the PCI bus and cannot see the variable at
     # all — and rebuilt a four-GPU profile on a process that could address
     # none of them. Caught by the CPU-only regression cell, 2026-09-03.
-    if _visible_device_filter() == []:
+    if _device_mask() == []:
         return [], "none"
 
     for detector, brand in [
@@ -1024,52 +1028,23 @@ def _detect_gpus_windows() -> Tuple[List[Dict[str, Any]], str]:
 # GPU VENDOR PARSERS (shared by Linux + Windows where CLI is identical)
 # ============================================================================
 
-def _visible_device_filter() -> "Optional[List[int]]":
-    """Physical indices the process may actually use, per CUDA_VISIBLE_DEVICES.
-
-    `nvidia-smi` reports every card in the machine and ignores the variable
-    entirely. Prism planning on that raw list places components on devices
-    the process cannot address — the CUDA runtime then refuses with
-    "invalid device ordinal", or, worse, the user who deliberately pinned a
-    card watches work land on one they excluded.
-
-    Returns None when there is nothing to filter (variable unset, or set to
-    a form we will not guess at, such as GPU-UUID entries). CUDA itself
-    stops at the first entry it cannot parse, and so do we.
-    """
-    raw = os.environ.get("CUDA_VISIBLE_DEVICES")
-    if raw is None:
-        return None
-    entries = [e.strip() for e in raw.split(",") if e.strip()]
-    if not entries:
-        return []                      # explicitly set to empty: no GPU visible
-    visible: List[int] = []
-    for entry in entries:
-        try:
-            visible.append(int(entry))
-        except ValueError:
-            return None                # UUID form — do not guess
-    return visible
-
-
 def _apply_visible_filter(devices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Restrict a detected device list to CUDA_VISIBLE_DEVICES and RE-INDEX.
+    """Restrict a detected device list to the device mask (CUDA_VISIBLE_DEVICES) and RE-INDEX.
 
-    CUDA renumbers the visible set 0..N-1 in the order the variable lists
-    them, so a plan built on physical indices would address the wrong card,
-    or one the process cannot address at all.
+    The engine's one rule (core/runtime/device_visibility.py, the rule setup's probe applies too): an entry is an index
+    or a GPU-/MIG- UUID (or a unique prefix), the first it cannot resolve ends the visible set. CUDA renumbers the
+    visible set 0..N-1 in the order the variable lists them, so a plan built on physical indices would address the
+    wrong card, or one the process cannot address at all.
     """
-    visible = _visible_device_filter()
-    if visible is None:
+    entries = _device_mask()
+    if entries is None:
         return devices
     by_physical = {d.get("index"): d for d in devices}
-    out: List[Dict[str, Any]] = []
-    for new_index, physical in enumerate(visible):
-        device = by_physical.get(physical)
-        if device is None:
-            break                  # CUDA stops at the first invalid entry
-        out.append(dict(device, index=new_index, physical_index=physical))
-    return out
+    nvidia = any(d.get("brand") == "nvidia" for d in devices)
+    idents = _nvidia_identifiers() if nvidia and _names_a_uuid(entries) else {}
+    picked = _visible_devices(entries, {i: idents.get(i, ()) for i in by_physical})
+    return [dict(by_physical[physical], index=new_index, physical_index=physical)
+            for new_index, physical in enumerate(picked)]
 
 
 def _parse_nvidia_smi() -> List[Dict[str, Any]]:
@@ -2381,23 +2356,19 @@ def _board_of(index: int, rows: Dict[int, Dict[str, Any]]) -> "Optional[int]":
     The plan numbers devices as the process sees them (CUDA renumbers the visible set 0..N-1,
     `_apply_visible_filter`); nvidia-smi numbers boards. Under `CUDA_VISIBLE_DEVICES=1` the
     process's device 0 IS board 1 — read as board 0 it took another card's sharing facts
-    (2026-09-27). An entry may name a board or a GPU UUID (or its prefix, as CUDA accepts);
-    one that matches no board is None — the caller then reads the card as unmeasured.
+    (2026-09-27). The mask is read by the engine's one rule (an index, or a GPU-/MIG- UUID or a
+    unique prefix); a device the mask does not make visible is None — the caller then reads the
+    card as unmeasured.
     """
-    import os as _os
-    raw = _os.environ.get("CUDA_VISIBLE_DEVICES")
-    if raw is None:
+    entries = _device_mask()
+    if entries is None:
         return index
-    entries = [e.strip() for e in raw.split(",") if e.strip()]
-    if not 0 <= index < len(entries):
-        return None
-    entry = entries[index]
-    if entry.isdigit():
-        return int(entry) if int(entry) in rows else None
-    for board, row in rows.items():
-        if row["uuid"] == entry or row["uuid"].startswith(entry):
-            return board
-    return None
+    idents = {b: (row["uuid"],) for b, row in rows.items()}
+    if any(e.startswith("MIG-") for e in entries):      # a MIG instance's UUID: the board's instances, from NVML
+        migs = _nvidia_identifiers()
+        idents = {b: ids + migs.get(b, ())[1:] for b, ids in idents.items()}
+    boards = _visible_devices(entries, idents)
+    return boards[index] if 0 <= index < len(boards) else None
 
 
 def runtime_card_facts(index: int) -> dict:
