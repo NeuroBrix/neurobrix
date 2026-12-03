@@ -669,6 +669,7 @@ class ActivationProfiler:
         self.tensors = dag.get("tensors", {})
         self.ops = dag.get("ops", {})
         self.execution_order = dag.get("execution_order", [])
+        self._cross_attention: Optional[frozenset] = None     # `_cross_attention_uids`, read at the first cached keys
 
         # Build liveness analysis
         self.last_uses = self._compute_last_uses()
@@ -896,15 +897,18 @@ class ActivationProfiler:
         return out
 
 
-    def _attention_scratch_of(self, op, symbol_map, attention_scratch, cached_keys: Optional[int] = None) -> int:
+    def _attention_scratch_of(self, op_uid: str, op, symbol_map, attention_scratch, cached_keys: Optional[int] = None,
+                              key_dtype: Optional[str] = None) -> int:
         """The scores an attention op writes, from its query [B, H, Tq, D] (or [B, Tq, D]) and value at the request.
 
         `cached_keys`: the keys a serving session's prefill chunk attends beside its own rows (`InputConfig.
-        prefill_keys`, the cache's reach; the flow's decoder only). Such a chunk reads the cache's keys gathered as whole
-        pages under the chunk's explicit mask, at every key length from its own rows up to that reach as the session
-        grows, and the attention is priced at the dearest of them (`attention_scratch(..., keys_upto=)`), never at its
-        own rows: priced so, Qwen3-Coder-30B-A3B's 1 024-row chunk on a V100-32GB wrote 256 MB scores at 2 048 cached
-        keys where the plan held room for those of 1 024."""
+        prefill_keys`, the cache's reach; the flow's decoder only), `key_dtype` the cache's dtype (`InputConfig.
+        prefill_key_dtype`). Such a chunk reads the cache's keys gathered as whole pages under the chunk's explicit
+        mask, at every key length from its own rows up to that reach as the session grows, and the attention is priced
+        at the dearest of them (`attention_scratch(..., keys_upto=, key_dtype=)`), never at its own rows: priced so,
+        Qwen3-Coder-30B-A3B's 1 024-row chunk on a V100-32GB wrote 256 MB scores at 2 048 cached keys where the plan
+        held room for those of 1 024. Only a SELF-attention reads the cache: a cross-attention attends the encoder's
+        states (`decoder_kv.attention_kinds`), at its own key length."""
         ins = op.get("input_tensor_ids") or []
         q = self._resolve_shape(self.tensors.get(ins[0], {}), symbol_map) if len(ins) >= 3 else []
         v = self._resolve_shape(self.tensors.get(ins[2], {}), symbol_map) if len(ins) >= 3 else []
@@ -918,11 +922,18 @@ class ActivationProfiler:
             batch *= int(d)
         kv_heads = int(v[-3]) if len(v) >= 4 else heads   # the key/value heads (fewer under grouped-query attention)
         has_mask = len(ins) >= 4 and bool(ins[3])          # an explicit additive mask, made dense beside the scores
-        if cached_keys:
+        if cached_keys and op_uid not in self._cross_attention_uids():
             return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]),
-                                         Hk=kv_heads, mask=True, keys_upto=int(cached_keys)))
+                                         Hk=kv_heads, mask=True, keys_upto=int(cached_keys), key_dtype=key_dtype))
         return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]), Hk=kv_heads,
                                      mask=has_mask))
+
+    def _cross_attention_uids(self) -> frozenset:
+        """The graph's cross-attentions (`lm_facts.cross_attention_uids`), read once: the attentions no cache is read at."""
+        if self._cross_attention is None:
+            from neurobrix.core.runtime.lm_facts import cross_attention_uids
+            self._cross_attention = cross_attention_uids(self.dag)
+        return self._cross_attention
 
     def tiled_conv_band_bytes(self, op: Dict[str, Any], symbol_map: Dict[str, int], widths, dtype_bytes: int,
                               factor: int) -> int:
@@ -1389,7 +1400,7 @@ class ActivationProfiler:
                     n_cast *= dim
                 in_op += n_cast * cast_width
             if attention_scratch is not None and _is_attention(op.get("op_type")):
-                in_op += self._attention_scratch_of(op, symbol_map, attention_scratch, cached_keys)
+                in_op += self._attention_scratch_of(op_uid, op, symbol_map, attention_scratch, cached_keys, input_config.prefill_key_dtype)
             if events is not None and in_op > current_bytes:
                 events.insert(events_at, ("alloc", ("in_op", op_uid), in_op - current_bytes))
                 events.append(("free", ("in_op", op_uid), 0))

@@ -141,4 +141,6 @@ def test_the_compiled_engine_s_written_scores_are_priced_at_the_dearest_key_leng
     scratch = s._attention_scratch(prof, "float16")
     memory, budget = s._attention_budget(prof)
     want = max(att.scratch_bytes(memory, budget, 1, H, ROWS, n) for n in range(ROWS, 4096 + 1))
-    assert scratch(1, H, ROWS, ROWS, keys_upto=4096) == want > scratch(1, H, ROWS, ROWS)
+    # the gathered keys and values beside them are test_a_compiled_served_chunk_prices_the_keys_and_values_it_gathers_...
+    served = scratch(1, H, ROWS, ROWS, D=D, Dv=D, Hk=HK, keys_upto=4096, key_dtype="float16")
+    assert served >= want > scratch(1, H, ROWS, ROWS, D=D, Dv=D, Hk=HK)

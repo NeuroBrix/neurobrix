@@ -1619,8 +1619,9 @@ class PrismSolver:
         return memory, scores_budget(memory, dev.memory_mb)
 
     def _attention_scratch(self, profile, dtype: str):
-        """(batch, heads, Tq, Tk, D=, Dv=) -> the scores an attention writes while it runs, or None. The compiled
-        engine: what its attention writes at the plan's budget (`attention_scratch.scratch_bytes`). The Triton engines:
+        """(batch, heads, Tq, Tk, D=, Dv=) -> what an attention holds while it runs, or None. The compiled engine
+        (`attention_scratch.compiled_scratch`): the scores it writes at the plan's budget (`scratch_bytes`), and a
+        serving session's prefill chunk's keys and values gathered from the pages at the cache's dtype. The Triton engines:
         what THEIR route writes — the wrappers' own `launch_keys.sdpa_route` over the device's vendor facts: the
         deterministic math route's fp32 scores and their softmax at the value's width, a chunked route one chunk of
         them, the flash route none. Unpriced, Wan2.2-I2V-A14B's cross-attention (q 2 x 40 x 4 680, k 512, under the V100's
@@ -1633,13 +1634,9 @@ class PrismSolver:
             if key not in cache or cache[key][0] is not profile:
                 cache[key] = (profile, self._triton_attention_scratch(profile, dtype))
             return cache[key][1]
-        found = self._attention_budget(profile)
-        if found is None:
-            return None
-        from neurobrix.pytorch.prism.attention_scratch import keys_met, scratch_bytes
-        memory, budget = found
-        # `keys_upto`: a serving session's chunk over the cached keys, priced at the dearest key length it meets
-        return lambda b, h, tq, tk, keys_upto=None, **_: max(scratch_bytes(memory, budget, b, h, tq, n) for n in keys_met(tk, keys_upto))
+        from neurobrix.pytorch.prism.attention_scratch import compiled_scratch
+        # on every device, whether or not it writes scores: a serving session's chunk gathers the cached keys
+        return compiled_scratch(*(self._attention_budget(profile) or (None, None)))
 
     def _triton_attention_scratch(self, profile, dtype: str):
         if profile is None or not profile.devices:
@@ -9197,10 +9194,10 @@ class PrismSolver:
                 _scr = self._attention_scratch(profile, self._run_dtype(comp_name))
                 if _scr is not None:
                     from neurobrix.pytorch.prism.profiler import ActivationProfiler, _is_attention
-                    _ap = ActivationProfiler(graph)
+                    _ap, _ic = ActivationProfiler(graph), getattr(self, "_input_config", None)
                     for _uid, _op in (graph.get("ops") or {}).items():
                         if _is_attention(_op.get("op_type")):
-                            _b = _ap._attention_scratch_of(_op, _sizing[0], _scr, self._cached_keys(container, comp_name, getattr(self, "_input_config", None)))
+                            _b = _ap._attention_scratch_of(_uid, _op, _sizing[0], _scr, self._cached_keys(container, comp_name, _ic), getattr(_ic, "prefill_key_dtype", None))
                             if _b:
                                 _extra[_uid] = _extra.get(_uid, 0) + int(_b)
                 _cutter = LayerPartitioner(graph, _piece_sizes, symbol_map=_sizing[0],

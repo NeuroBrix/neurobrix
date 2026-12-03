@@ -11,7 +11,7 @@ one analysis (R30 / R33).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 _SDPA_TYPES = {
     "aten::scaled_dot_product_attention",
@@ -44,6 +44,23 @@ def _derived_from(dag: Dict[str, Any], roots: Set[str]) -> Set[str]:
 _ENCODER_INPUT = "input::encoder_hidden_states"   # the cross-attention memory: not a token-derived input
 
 
+def attention_kinds(dag: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """(self-attention op ids, cross-attention op ids) of a decoder graph, in graph order. The residual stream carries
+    encoder information after the first cross-attention, so "derived from the encoder" alone is not the test: a
+    cross-attention's K/V derive from the encoder states and NOT from the decoder's own token inputs; a self-attention's
+    K/V derive from the tokens. Only the self-attentions read the KV cache (Prism prices them at its reach)."""
+    inputs = list(dag.get("input_tensor_ids") or [])
+    from_tokens = _derived_from(dag, {t for t in inputs if t != _ENCODER_INPUT})
+    self_uids: List[str] = []
+    cross_uids: List[str] = []
+    for uid, op in (dag.get("ops") or {}).items():
+        if op.get("op_type") not in _SDPA_TYPES:
+            continue
+        kv = (op.get("input_tensor_ids") or [])[1:3]
+        (cross_uids if kv and not any(t in from_tokens for t in kv) else self_uids).append(uid)
+    return self_uids, cross_uids
+
+
 def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Return the decoder's self-attention geometry and op ids, or None when
     the graph has no attention op.
@@ -65,23 +82,10 @@ def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]
     """
     ops = dag.get("ops") or {}
     inputs = list(dag.get("input_tensor_ids") or [])
-    # The residual stream carries encoder information after the first
-    # cross-attention, so "derived from the encoder" alone is not the test:
-    # a cross-attention's K/V derive from the encoder states and NOT from the
-    # decoder's own token inputs; a self-attention's K/V derive from the tokens.
-    from_tokens = _derived_from(dag, {t for t in inputs if t != _ENCODER_INPUT})
-    self_uids: List[str] = []
-    cross_uids: List[str] = []
+    self_uids, cross_uids = attention_kinds(dag)
     num_heads = head_dim = kv_heads_at_op = v_head_dim = None
-    for uid, op in ops.items():
-        if op.get("op_type") not in _SDPA_TYPES:
-            continue
-        ins = op.get("input_tensor_ids") or []
-        kv = ins[1:3]
-        if kv and not any(t in from_tokens for t in kv):
-            cross_uids.append(uid)
-            continue
-        self_uids.append(uid)
+    for uid in self_uids:
+        op = ops[uid]
         shapes = op.get("input_shapes") or []
         if shapes and len(shapes[0]) == 4 and num_heads is None:
             num_heads, head_dim = int(shapes[0][1]), int(shapes[0][3])
@@ -104,8 +108,9 @@ def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]
         arange_uids, position_slice_uids, position_cumsum_uids = [], [], []
     else:
         arange_uids = [uid for uid, op in ops.items() if op.get("op_type") == "aten::arange"]
-        position_slice_uids = _positional_table_slices(dag, {t for t in inputs if t != _ENCODER_INPUT})
-        position_cumsum_uids = _positional_cumsums(dag, from_tokens)
+        tokens = {t for t in inputs if t != _ENCODER_INPUT}
+        position_slice_uids = _positional_table_slices(dag, tokens)
+        position_cumsum_uids = _positional_cumsums(dag, _derived_from(dag, tokens))
     return {
         "num_layers": len(self_uids), "num_heads": num_heads, "head_dim": head_dim,
         "kv_heads_at_op": kv_heads_at_op, "v_head_dim": v_head_dim,
