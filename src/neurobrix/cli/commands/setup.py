@@ -153,6 +153,38 @@ def _provision_python(plan: SetupPlan, args) -> int:
     return 0
 
 
+def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
+    """Verify the installed build; on Windows, Microsoft C++ runtime DLLs it misses are deployed app-locally into
+    torch\\lib (official runtime, no admin/UAC, core/runtime/win_vc_runtime.py) and the build verified again. None when
+    it is verified, else the exit code."""
+    ok, detail = _verify_installed(plan)
+    print(f"Verification: {detail}")
+    if not ok and is_windows_vcredist_error(detail):
+        torch_lib = find_torch_lib_dir()
+        if torch_lib is None:
+            print(
+                f"Verification failed: {detail}. Could not locate torch\\lib to deploy Microsoft C++ runtime DLLs.",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            "Missing Microsoft C++ runtime DLLs detected; fetching official Microsoft runtime "
+            "app-locally into torch\\lib (no admin/UAC)..."
+        )
+        try:
+            copied = install_applocal_vc_runtime(matrix, os_arch=probe.os_arch, torch_lib_dir=torch_lib)
+        except (WinVCRuntimeError, OSError) as exc:
+            print(f"Failed to deploy app-local Microsoft C++ runtime: {exc}", file=sys.stderr)
+            return 1
+        print(f"Installed {len(copied)} verified Microsoft C++ runtime DLL(s) into {torch_lib}.")
+        ok, detail = _verify_installed(plan)
+        print(f"Verification: {detail}")
+    if not ok:
+        print("Verification failed: installed build does not match this hardware.", file=sys.stderr)
+        return 1
+    return None
+
+
 def cmd_setup(args) -> int:
     probe = detect_hardware_fast(force=bool(getattr(args, "force_detect", False)))
     matrix = load_runtime_matrix()
@@ -198,30 +230,8 @@ def cmd_setup(args) -> int:
         print(f"Installation failed (exit code {proc.returncode}).", file=sys.stderr)
         return proc.returncode
 
-    ok, detail = _verify_installed(plan)
-    print(f"Verification: {detail}")
-    if not ok and is_windows_vcredist_error(detail):
-        torch_lib = find_torch_lib_dir()
-        if torch_lib is None:
-            print(
-                f"Verification failed: {detail}. Could not locate torch\\lib to deploy Microsoft C++ runtime DLLs.",
-                file=sys.stderr,
-            )
-            return 1
-        print(
-            "Missing Microsoft C++ runtime DLLs detected; fetching official Microsoft runtime "
-            "app-locally into torch\\lib (no admin/UAC)..."
-        )
-        try:
-            copied = install_applocal_vc_runtime(matrix, os_arch=probe.os_arch, torch_lib_dir=torch_lib)
-        except (WinVCRuntimeError, OSError) as exc:
-            print(f"Failed to deploy app-local Microsoft C++ runtime: {exc}", file=sys.stderr)
-            return 1
-        print(f"Installed {len(copied)} verified Microsoft C++ runtime DLL(s) into {torch_lib}.")
-        ok, detail = _verify_installed(plan)
-        print(f"Verification: {detail}")
-    if not ok:
-        print("Verification failed: installed build does not match this hardware.", file=sys.stderr)
-        return 1
+    failed = _verify_with_vc_runtime(plan, matrix, probe)
+    if failed is not None:
+        return failed
     print("Setup complete and verified.")
     return 0

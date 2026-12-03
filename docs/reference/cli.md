@@ -24,6 +24,7 @@ A default of `—` means the value comes from elsewhere: the model's container, 
 | [`stop`](#stop) | Stop the serving daemon and free VRAM |
 | [`doctor`](#doctor) | Diagnose installation problems (PATH, PyTorch/CUDA, GPU visibility) |
 | [`validate`](#validate) | Validate NBX file integrity |
+| [`setup`](#setup) | Install the runtime build this machine needs |
 | [`upscale`](#upscale) | Upscale an image using a super-resolution model |
 
 Developer commands (`neurobrix --help -v`):
@@ -80,8 +81,11 @@ neurobrix run [options]
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
-| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
+| `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
+| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--input-video` `INPUT_VIDEO` | — | Input video path for understanding (vlm/multimodal) |
@@ -313,6 +317,9 @@ neurobrix serve [options]
 | `--model` `MODEL` | required | Model name |
 | `--hardware` `HARDWARE` | — | Hardware profile ID. Auto-detected if omitted. |
 | `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
+| `--keep-alive` `KEEP_ALIVE` | — | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
+| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
 | `--foreground` | off | Run in foreground (block terminal, for debugging) |
 | `--ready-fd` `READY_FD` | — | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
 | `--http` | off | Also serve the OpenAI-compatible HTTP API (/v1/...) on this daemon (default address: serving.http_host:http_port in config/system.yml) |
@@ -344,7 +351,15 @@ neurobrix chat [options]
 
 | argument | default | description |
 |---|---|---|
+| `--model` `MODEL` | — | Model name to chat with (auto-starts or swaps the serving daemon if needed; omitted = connect to the running daemon) |
+| `--hardware` `HARDWARE` | — | Hardware profile ID when auto-starting or swapping the serving daemon |
+| `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
+| `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
+| `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
+| `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--max-tokens` `MAX_TOKENS` | — | Max tokens per response (default: from model config) |
+| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096) |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
 | `--temperature` `TEMPERATURE` | — | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none) |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -417,6 +432,25 @@ neurobrix validate [options] nbx_files ...
 | `--json` | off | Output results as JSON |
 | `--verbose`, `-v` | off | Show detailed info |
 
+## setup
+
+Install the runtime build this machine needs.
+
+Resolve the right PyTorch or Triton Metal build from config/runtime_matrix.yml, show the one-line plan, ask [y/N], install it, and verify it.
+
+```
+neurobrix setup [options]
+```
+
+| argument | default | description |
+|---|---|---|
+| `--branch` `{auto,triton,pytorch}` | `auto` | Target compute branch (default: auto — Triton on Linux/macOS, PyTorch on Windows) |
+| `-y`, `--yes` | off | Install without interactive [y/N] confirmation |
+| `--plan-only` | off | Print plan and exit without installing |
+| `--json` | off | Emit the resolved plan as JSON on stdout |
+| `--force-detect` | off | Re-probe hardware and refresh cache |
+| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+
 ## upscale
 
 Upscale an image using a super-resolution model.
@@ -477,8 +511,11 @@ neurobrix calibrate [options]
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
-| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
+| `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
+| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--input-video` `INPUT_VIDEO` | — | Input video path for understanding (vlm/multimodal) |
@@ -609,8 +646,11 @@ neurobrix drift [options]
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
-| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
+| `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
+| `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--input-video` `INPUT_VIDEO` | — | Input video path for understanding (vlm/multimodal) |
