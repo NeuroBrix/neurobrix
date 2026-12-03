@@ -36,26 +36,13 @@ neurobrix setup --branch pytorch
 neurobrix doctor
 ```
 
-If you prefer to install PyTorch manually (see the selector on
-[pytorch.org](https://pytorch.org/get-started/locally/)):
-
-```bash
-pip install typing-extensions      # from PyPI first: the PyTorch index carries only its source
-pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/<cuda-build>   # e.g. cu126
-pip install neurobrix
-neurobrix doctor
-```
-
 The PyTorch engine uses `torch==2.14.0` (a CUDA build such as `2.14.0+cu126` qualifies) and refuses
 any other version, older or newer, by name before any weight loads.
 
 ### NVIDIA V100 (Volta)
 
-Current CUDA 13 builds of PyTorch no longer support Volta. Use a `cu126` build:
-
-```bash
-pip install torch --index-url https://download.pytorch.org/whl/cu126
-```
+Current CUDA 13 builds of PyTorch no longer support Volta. `neurobrix setup --branch pytorch`
+automatically selects the validated `cu126` build (`torch==2.14.0+cu126`) for Volta GPUs.
 
 ## macOS (Metal)
 
@@ -113,11 +100,13 @@ can see the GPUs your driver reports. It exits non-zero when neither engine can 
 
 ### "Torch not compiled with CUDA enabled", or `doctor` reports no GPU for PyTorch
 
-The installed PyTorch is a CPU build, or a CUDA build your driver or GPU cannot serve. Reinstall
-it from the matching index:
+The installed PyTorch is a CPU build, or a CUDA build your driver or GPU cannot serve. Run
+`neurobrix setup --branch pytorch` (or `neurobrix setup` on Windows) to install the validated
+PyTorch build matched to your OS, GPU, and driver:
 
 ```bash
-pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/<cuda-build>
+neurobrix setup --branch pytorch
+neurobrix doctor
 ```
 
 ## Development install

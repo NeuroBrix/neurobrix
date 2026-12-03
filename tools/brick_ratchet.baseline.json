@@ -1285,7 +1285,6 @@
   "private": [
    "src/neurobrix/__init__.py <- neurobrix._nbxtensor_host",
    "src/neurobrix/cli/commands/calibrate.py <- nbxtensor.ops.autotune_cache._arch_fingerprint",
-   "src/neurobrix/cli/commands/doctor.py <- neurobrix.pytorch.prism.autodetect._nvidia_cc_to_arch",
    "src/neurobrix/cli/commands/run.py <- neurobrix.cli._fail",
    "src/neurobrix/cli/commands/run.py <- neurobrix.core.runtime.output_dispatch._extract_text",
    "src/neurobrix/cli/commands/run.py <- neurobrix.core.runtime.output_dispatch._extract_token_count",

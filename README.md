@@ -130,19 +130,10 @@ neurobrix doctor
 
 On Windows, `neurobrix setup` also deploys the Microsoft Visual C++ runtime app-locally if `c10.dll` cannot load (no administrator prompt).
 
-If you prefer to install PyTorch manually from a specific index (see the selector on
-[pytorch.org](https://pytorch.org/get-started/locally/)):
-
-```bash
-pip install typing-extensions      # from PyPI first: the PyTorch index carries only its source
-pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/<cuda-build>   # e.g. cu126
-pip install neurobrix
-neurobrix doctor
-```
-
-**NVIDIA V100 (Volta).** Current CUDA 13 builds of PyTorch no longer support Volta. Use a
-`cu126` build. The PyTorch engine uses `torch==2.14.0` (the release it is validated with) and refuses
-any other version by name before any weight loads.
+**NVIDIA V100 (Volta).** Current CUDA 13 builds of PyTorch no longer support Volta.
+`neurobrix setup --branch pytorch` automatically selects the validated `cu126` build
+(`torch==2.14.0+cu126`) for Volta GPUs. The PyTorch engine uses `torch==2.14.0` (the release it is
+validated with) and refuses any other version by name before any weight loads.
 
 **macOS (Metal).** The Triton engine runs on a Mac's GPU through Metal. PyPI publishes
 no Triton for macOS: `install-metal` installs NeuroBrix's Triton build for Apple GPUs

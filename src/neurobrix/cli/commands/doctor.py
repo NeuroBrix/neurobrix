@@ -58,37 +58,11 @@ def _driver_version() -> str | None:
         return None
 
 
-def _torch_wheels() -> dict:
-    """The wheel table, `config/torch_wheels.yml`: one measured build per architecture, each with its source."""
-    import yaml
-    from neurobrix.core.config.loader import CONFIG_ROOT
-    with open(CONFIG_ROOT / "torch_wheels.yml") as f:
-        return yaml.safe_load(f)
-
-
-def _torch_install_hint(cap: str | None) -> str:
-    """The command that installs the torch build measured on this GPU's architecture (the wheel table); an
-    architecture the table does not list is sent to PyTorch's selector, never given a build nobody ran on it."""
-    _nvidia_cc_to_arch = _branch_door.names("prism", "autodetect", "_nvidia_cc_to_arch")[0]
-    table = _torch_wheels()
-    index_url = table["index_url"]
-    arch = _nvidia_cc_to_arch(cap) if cap else None
-    if arch in table["builds"]:
-        build = table["builds"][arch]["build"]
-        return (f"pip install --force-reinstall torch "
-                f"--index-url {index_url}{build}")
-    return (f"no PyTorch build has been measured on this GPU "
-            f"({arch or 'architecture unknown'}); pick the CUDA build your "
-            f"driver supports at {table['selector_url']}, then:\n"
-            f"        pip install --force-reinstall torch "
-            f"--index-url {index_url}<cuda-build>")
-
-
-def _cpu_install_hint() -> str:
-    """The CPU-only torch install command, from the wheel table."""
-    table = _torch_wheels()
-    return (f"pip install torch --index-url "
-            f"{table['index_url']}{table['cpu_only']['build']}")
+#: Single setup remedy when the PyTorch build is missing, mismatched, or CPU-only.
+_PYTORCH_SETUP_HINT = (
+    "run `neurobrix setup --branch pytorch` (or `neurobrix setup` on Windows) — "
+    "it installs the validated PyTorch build matched to your OS, GPU, and driver"
+)
 
 
 #: what a Mac needs for the Triton engine: PyPI publishes no Triton for macOS; nbxtensor's release carries it
@@ -244,7 +218,7 @@ def check_compute_environment() -> list[str]:
             print(f"    [{i}] {torch.cuda.get_device_name(i)}  ({sm})  {mark}")
             if not supported:
                 problems.append(f"GPU {i} is {sm}, which this PyTorch build does not include (it has: "
-                                f"{', '.join(arch_list)}). Fix: {_torch_install_hint(f'{major}.{minor}')}")
+                                f"{', '.join(arch_list)}). Fix: {_PYTORCH_SETUP_HINT}")
         for p in problems if triton_ready else ():      # the Triton engine runs: advice, not a blocking problem
             print(f"    {p}")
         return [] if triton_ready else problems
@@ -257,14 +231,14 @@ def check_compute_environment() -> list[str]:
     print(f"  PyTorch engine: {torch.__version__} ({built}), no GPU visible{_hidden_said()}: it runs on the CPU")
     if not gpus or _hidden_said():
         if cuda_build and not gpus:
-            # several GB of CUDA wheels nothing uses; an extra cannot pull the CPU wheel (PEP 508 carries no index URL)
+            # several GB of CUDA wheels nothing uses
             print(f"    Note: PyTorch is installed with CUDA {cuda_build} on a machine with no NVIDIA GPU — several GB of "
-                  f"unused wheels. For a CPU-only install: {_cpu_install_hint()}, then pip install neurobrix")
+                  f"unused wheels. For a CPU-only install: {_PYTORCH_SETUP_HINT}")
         return problems
 
     caps = ", ".join(f"{n} ({c})" for n, c in gpus)
     fix = (f"the driver sees {caps} and PyTorch reports no CUDA: almost always a torch build mismatch (the default index's "
-           f"CUDA build may be newer than the driver; CUDA 13 dropped Volta). Fix: {_torch_install_hint(gpus[0][1])}")
+           f"CUDA build may be newer than the driver; CUDA 13 dropped Volta). Fix: {_PYTORCH_SETUP_HINT}")
     print(f"    {fix}")
     return [] if triton_ready else [f"Neither engine can use the GPU: the Triton engine is {triton_says}; {fix}"]
 
