@@ -109,6 +109,40 @@ def _verify_installed(plan: SetupPlan) -> Tuple[bool, str]:
     return (res.returncode == 0, out)
 
 
+#: the line a caller (NeuroBrix Studio, `nibux engine setup`) reads to take over the engine setup provisioned
+ENGINE_PATH_LINE = "NBX-ENGINE-PATH"
+
+
+def _provision_python(plan: SetupPlan, args) -> int:
+    """A Python-scope refusal (the running interpreter is not covered; plan.covered_python lists what is): never a
+    stop. Setup provisions the newest covered CPython with uv, builds the engine environment on it, installs this
+    engine there and sets it up (core/runtime/python_provision.py); one line says where the engine now lives and
+    `NBX-ENGINE-PATH <program>` gives it to a caller."""
+    from neurobrix.core.runtime import python_provision
+    from neurobrix.core.runtime.setup_resolver import provision_target
+    target = provision_target(plan.covered_python)
+    print(plan.refusal_reason)
+    print(plan.remedy)
+    if getattr(args, "plan_only", False):
+        return 0
+    if not getattr(args, "yes", False):
+        try:
+            answer = input(f"Provision CPython {target} for the engine? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer not in ("y", "yes"):
+            print("Cancelled.")
+            return 0
+    try:
+        done = python_provision.provision(target)
+    except python_provision.ProvisionFailed as exc:
+        print(f"Setup could not provision CPython {target}: {exc}", file=sys.stderr)
+        return 1
+    print(f"The engine now runs on CPython {target} in {done.env_dir}: {done.engine}")
+    print(f"{ENGINE_PATH_LINE} {done.engine}")
+    return 0
+
+
 def cmd_setup(args) -> int:
     probe = detect_hardware_fast(force=bool(getattr(args, "force_detect", False)))
     matrix = load_runtime_matrix()
@@ -121,6 +155,9 @@ def cmd_setup(args) -> int:
 
     print(f"Default branch on {probe.os_name}: {plan.default_branch}")
     print(plan.summary_line)
+
+    if plan.action == "refused" and plan.refusal_scope == "python" and plan.covered_python:
+        return _provision_python(plan, args)
 
     if plan.action == "refused":
         print(f"Refused: {plan.refusal_reason}", file=sys.stderr)
