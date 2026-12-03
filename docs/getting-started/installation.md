@@ -57,12 +57,9 @@ Current CUDA 13 builds of PyTorch no longer support Volta. Use a `cu126` build:
 pip install torch --index-url https://download.pytorch.org/whl/cu126
 ```
 
-## Apple Silicon (macOS)
+## macOS (Metal)
 
-Running the local NeuroBrix engine on macOS requires Apple Silicon (NeuroBrix Studio UI runs on
-Intel Macs).
-
-The Triton engine runs on the Apple GPU through Metal. PyPI publishes no Triton for macOS:
+The Triton engine runs on the Mac GPU through Metal. PyPI publishes no Triton for macOS:
 `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext)), each wheel checked against
 the sha256 written in nbxtensor. Wheels exist for macOS 14 or newer, CPython 3.10 to 3.13.

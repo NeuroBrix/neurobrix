@@ -2,8 +2,9 @@
 
 [nbxtensor](https://github.com/NeuroBrix/nbxtensor) is NeuroBrix's tensor library: the `NBXTensor`, its
 devices and memory, and every compute kernel of the Triton branch. It replaces torch on that branch. It is
-its own project, in its own repository, published on PyPI under Apache 2.0. The engine depends on one exact
-release of it (`nbxtensor==0.1.11` in the engine's `pyproject.toml`) and never on a copy inside the engine.
+its own project, in its own repository, published on PyPI under Apache 2.0. The engine depends on a floor
+release of it (`nbxtensor>=0.1.16` in the engine's `pyproject.toml`, so pip installs the latest) and never on a copy
+inside the engine.
 
 ## The red line
 
