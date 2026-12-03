@@ -58,35 +58,22 @@ def four_gpus(monkeypatch):
     return fake_smi
 
 
-# --- the filter itself ------------------------------------------------------
+# --- the mask itself ----------------------------------------------------------
 
 def test_unset_means_no_filtering(monkeypatch):
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
-    assert autodetect._visible_device_filter() is None
+    assert autodetect._device_mask() is None
 
 
 def test_empty_string_means_no_gpu_visible(monkeypatch):
     """CUDA treats an empty value as 'hide everything' — not as 'unset'."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-    assert autodetect._visible_device_filter() == []
+    assert autodetect._device_mask() == []
 
 
-def test_indices_are_parsed_in_order(monkeypatch):
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,1")
-    assert autodetect._visible_device_filter() == [3, 1]
-
-
-def test_whitespace_is_tolerated(monkeypatch):
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", " 2 , 0 ")
-    assert autodetect._visible_device_filter() == [2, 0]
-
-
-def test_uuid_form_is_not_guessed_at(monkeypatch):
-    """GPU-UUID selection is legal. We cannot map it from nvidia-smi indices
-    here, and guessing would place work on the wrong card — so the filter
-    declines rather than inventing an answer."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-fe8b3a1c-0000-0000-0000-000000000000")
-    assert autodetect._visible_device_filter() is None
+def test_entries_are_read_in_order_whitespace_tolerated(monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", " 3 , 1 ")
+    assert autodetect._device_mask() == ["3", "1"]
 
 
 # --- renumbering, which is the part that actually bites ---------------------
@@ -187,3 +174,53 @@ def test_detection_unavailable_falls_back_to_the_shared_default(monkeypatch, tmp
     monkeypatch.setattr(autodetect, "detect_hardware", lambda: {"devices": [], "notes": "cpu"})
     assert autodetect.get_or_create_default_profile() == "default"
     assert (tmp_path / "default.yml").exists()
+
+
+# --- a card selected by UUID (CodeRabbit review on #44, 2026-12-03) -----------
+# `CUDA_VISIBLE_DEVICES=GPU-<uuid>` (or `MIG-<uuid>`, or a unique prefix) is as valid for CUDA as an index. Read as
+# "no restriction" it planned on every card of the machine while the process could address one; a mask naming no card
+# leaves none, as CUDA does. The identifiers come from NVML (core/runtime/nvidia_nvml.nvidia_identifiers), the reader
+# setup's probe uses too, asked only when the mask names a UUID.
+
+IDENTS = {0: ("GPU-aaaa0000-1111-2222-3333-444444444444",),
+          1: ("GPU-bbbb0000-1111-2222-3333-444444444444",),
+          2: ("GPU-cccc0000-1111-2222-3333-444444444444", "MIG-dddd0000-1111-2222-3333-444444444444"),
+          3: ("GPU-eeee0000-1111-2222-3333-444444444444",)}
+
+
+@pytest.fixture
+def smi_l(monkeypatch):
+    calls = []
+
+    def read():
+        calls.append(1)
+        return dict(IDENTS)
+    monkeypatch.setattr(autodetect, "_nvidia_identifiers", read)
+    return calls
+
+
+@pytest.mark.parametrize("mask,physical", [
+    ("GPU-cccc0000-1111-2222-3333-444444444444", [2]),
+    ("GPU-cccc", [2]),                                         # a unique prefix, as CUDA accepts
+    ("GPU-eeee,1", [3, 1]),                                    # UUIDs and indices mixed, in the mask's order
+    ("MIG-dddd0000-1111-2222-3333-444444444444", [2]),         # a MIG instance: on the board that holds it
+])
+def test_a_card_named_by_uuid_is_the_one_visible(four_gpus, smi_l, monkeypatch, mask, physical):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", mask)
+    devices, _ = autodetect._detect_gpus_linux()
+    assert [d["physical_index"] for d in devices] == physical
+    assert [d["index"] for d in devices] == list(range(len(physical)))
+
+
+@pytest.mark.parametrize("mask", ["GPU-ffff0000-0000-0000-0000-000000000000", "GPU-", "MIG-ffff"])
+def test_a_uuid_naming_no_card_leaves_none_visible(four_gpus, smi_l, monkeypatch, mask):
+    # "GPU-" alone is a prefix of every card: ambiguous, so CUDA resolves nothing
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", mask)
+    devices, _ = autodetect._detect_gpus_linux()
+    assert devices == []
+
+
+def test_an_index_mask_never_asks_for_identifiers(four_gpus, smi_l, monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,0")
+    autodetect._detect_gpus_linux()
+    assert smi_l == []

@@ -68,8 +68,11 @@ def choose_engine(args, log) -> Optional[str]:
         from neurobrix.core.runtime.engines import default_mode
         mode, said = default_mode()
         log.info(f"[Engine] {said}")
-    if mode in ("triton", "triton_sequential") and not _triton_backend_present(log):
-        return None
+    if mode in ("triton", "triton_sequential"):
+        refusal = triton_backend_refusal()
+        if refusal is not None:
+            log.error(f"Error: {refusal}")
+            return None
     if asked:
         log.info(f"[Engine] engine: {mode}")       # the engine a flag asked for, said like the default
     # The PyTorch branch without torch installed: refused by name before anything is loaded (core/runtime/engines.py).
@@ -83,9 +86,11 @@ def choose_engine(args, log) -> Optional[str]:
     return mode
 
 
-def _triton_backend_present(log) -> bool:
-    """The Triton backend for this hardware is installed (and, on a Mac, not on storage the machine clears); else the
-    refusal with its install line is logged. Neither gate fetches anything on the user's behalf."""
+def triton_backend_refusal() -> Optional[str]:
+    """None when the Triton backend for this hardware is installed (and, on a Mac, not on storage the machine clears);
+    else the refusal with its install line: on a CPU-only machine without triton-cpu the library's own
+    (`ensure_triton_cpu_or_raise`: the Triton engine needs a GPU or triton-cpu, --compiled runs on the CPU). Every
+    command that runs a Triton mode asks this (`run` through `choose_engine`, `serve`). Fetches nothing."""
     from nbxtensor.backend.cpu_backend import TritonCPUNotInstalledError, ensure_triton_cpu_or_raise
     from nbxtensor.backend.metal_backend import TritonMetalNotInstalledError, ensure_triton_metal_or_raise
     from neurobrix.core.paths import BackendOnClearedStorage, refuse_a_backend_on_cleared_storage
@@ -94,15 +99,14 @@ def _triton_backend_present(log) -> bool:
     # launch, do not apply to it.
     from neurobrix.kernels import census as _census
     if _census.active():
-        return True
+        return None
     try:
         ensure_triton_metal_or_raise()          # Apple GPUs: the out-of-tree Metal backend
         refuse_a_backend_on_cleared_storage()   # the workshop's rule on the selected Metal backend
         ensure_triton_cpu_or_raise()            # a CPU-only profile: triton-cpu is a separate package
     except (TritonMetalNotInstalledError, TritonCPUNotInstalledError, BackendOnClearedStorage) as exc:
-        log.error(f"Error: {exc}")
-        return False
-    return True
+        return str(exc)
+    return None
 
 
 def declare_for(mode: str, hw_profile, plan=None, proof_card=None) -> None:

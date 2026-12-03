@@ -7,6 +7,15 @@ import pytest
 import yaml
 
 
+@pytest.fixture(autouse=True)
+def _a_gpu_machine(monkeypatch):
+    """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
+    default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
+    tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
+    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
+
+
 @pytest.mark.parametrize("arch", ["ada", "turing", "blackwell", "blackwell_consumer", "pascal", "maxwell"])
 def test_nvidia_vendor_profiles_merge_cleanly_and_provide_autotune_buckets(arch):
     from nbxtensor.ops.autotune_bucket import ladder_for
@@ -42,7 +51,7 @@ def test_windows_cli_defaults_to_compiled_and_honors_explicit_flags(monkeypatch)
 
     monkeypatch.setattr(engines.sys, "platform", "win32")
     monkeypatch.setattr(engines, "require_engine", lambda mode: None)
-    monkeypatch.setattr("neurobrix.cli.engine_choice._triton_backend_present", lambda log: True)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
     monkeypatch.setattr(branch_door, "choose", lambda mode: None)
 
     branch_door._CHOSEN[0] = None
