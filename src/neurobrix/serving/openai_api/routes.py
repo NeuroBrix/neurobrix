@@ -415,8 +415,19 @@ def model_record(door) -> Dict[str, Any]:
         "created": door.started,
         "owned_by": "neurobrix",
         "chat_template_kwargs": ctk,
+        "context_length": _context_length(engine),
         "neurobrix": {"family": engine.family, "warm_serving": bool(getattr(engine, "_warm_serving", False))},
     }
+
+
+def _context_length(engine) -> Optional[int]:
+    """The positions a served session of the model holds (InferenceEngine.session_reach: the container's context
+    window as the plan serves it), for a client to display; None before the model is loaded. The server trims a
+    max_tokens past it to the context end: no client clamps."""
+    reach = getattr(engine, "session_reach", None)
+    if not callable(reach) or not _engine_template_loaded(engine):
+        return None
+    return int(reach()[0])
 
 
 def _turn_reader(tokenizer, parser, reasoning, opens) -> TurnReader:
@@ -522,8 +533,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         grammar = _constrained(body, tokenizer, forced, tools, parser, named, reasoning if opens else None)
         extra = {"grammar": grammar} if grammar is not None else {}
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, ConversationNotKept
-        try:                               # past what a served session holds: refused before it runs (OpenAI's code)
-            engine.check_context(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)
+        try:          # a prompt that alone fills what a served session holds: refused before it runs (OpenAI's code)
+            handler.note = engine.check_context(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)
         except (ContextLengthExceeded, ConversationNotKept) as e:    # the request's fault: a 400 naming it
             raise errors.ApiError(400, str(e), param="messages", code=e.api_code) from e
         work = lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None, **extra, **decode)   # noqa: E731
