@@ -37,6 +37,13 @@ def allowed_tokens(words: np.ndarray, vocab: int) -> np.ndarray:
     return np.unpackbits(words.astype("<i4").view(np.uint8), bitorder="little")[:int(vocab)].astype(bool)
 
 
+def grammar_engine_installed() -> bool:
+    """Whether the grammar engine (nbxgrammar) is on this machine: what a forced call or a json_schema answer needs
+    (without it the door answers 501 constrained_decoding_not_installed); found, not imported."""
+    import importlib.util
+    return importlib.util.find_spec("nbxgrammar") is not None
+
+
 def compile_json_schema(text: str):
     """A JSON schema compiled by our grammar engine (nbxgrammar, its own package: pip install nbxgrammar); ValueError naming the construct it cannot
     enforce; a refusal by name when the engine is not installed."""

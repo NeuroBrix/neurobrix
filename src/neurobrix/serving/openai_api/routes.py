@@ -401,14 +401,26 @@ def _engine_template_loaded(engine) -> bool:
     return True
 
 
+def held_tool_choices(engine, template: str) -> List[str]:
+    """The `tool_choice` values chat_completions holds for the loaded model, read from what it checks: tools need the
+    family's agent mode and a tool-call dialect in the chat template (else refused by name); a forced call (`required`
+    or a named function) also needs the grammar engine on this machine (else 501). `[]`: tools are refused."""
+    from neurobrix.core.state.constraint import grammar_engine_installed
+    from neurobrix.serving.tool_calls.parsers import select_parser
+    if "agent" not in Served(engine).supported or select_parser(template) is None:
+        return []
+    return ["auto", "none", *(["required"] if grammar_engine_installed() else [])]
+
+
 def model_record(door) -> Dict[str, Any]:
     from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
     engine = door.daemon._engine
     if _engine_template_loaded(engine):
         template = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else ""
         ctk: Optional[List[str]] = declared_kwargs(template)
+        choices: Optional[List[str]] = held_tool_choices(engine, template)
     else:
-        ctk = None
+        ctk, choices = None, None
     return {
         "id": door.daemon.served_name(),
         "object": "model",
@@ -416,6 +428,7 @@ def model_record(door) -> Dict[str, Any]:
         "owned_by": "neurobrix",
         "chat_template_kwargs": ctk,
         "context_length": _context_length(engine),
+        "tool_choice": choices,
         "neurobrix": {"family": engine.family, "warm_serving": bool(getattr(engine, "_warm_serving", False))},
     }
 
