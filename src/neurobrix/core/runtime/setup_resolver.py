@@ -331,6 +331,28 @@ def _cuda_driver_floor(matrix: Dict[str, Any], cuda_version: str, os_name: str) 
     return _parse_ver(drv_cfg["toolkit_ga_drivers"].get(cuda_version, {}).get(os_name, "999.0"))
 
 
+def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary: str) -> Optional[SetupPlan]:
+    """The plan's refusal when the probe's Python has no Metal wheels in the library's own table
+    (`nbxtensor.backend.install_metal.METAL_WHEELS`, keyed by CPython tag), the refusal `install-metal` itself gives;
+    None when it is covered. The covered versions are read from that table, never written here."""
+    from nbxtensor.backend.install_metal import METAL_WHEELS
+    major, _, minor = probe.python_version.partition(".")
+    tag = f"cp{major}{minor}"
+    if tag in METAL_WHEELS:
+        return None
+    covered = [f"{t[2]}.{t[3:]}" for t in sorted(METAL_WHEELS, key=lambda t: (int(t[2]), int(t[3:])))]
+    said = ", ".join(covered) or "none yet"
+    return SetupPlan(
+        default_branch=default_branch, target_branch="triton", action="refused",
+        hardware_summary=hw_summary,
+        summary_line=f"{hw_summary} -> Triton Metal unavailable for Python {probe.python_version}",
+        backend="metal", expected_arch="apple_silicon",
+        refusal_reason=(f"The Apple GPU wheels of nbxtensor cover Python {said}; this Python is "
+                        f"{probe.python_version} ({tag})."),
+        remedy=f"Create the engine's environment with a covered Python ({said}), then run neurobrix setup again.",
+    )
+
+
 def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summary: str, default_branch: str, mat: Dict[str, Any]) -> SetupPlan:
     if probe.os_name == "windows":
         return SetupPlan(
@@ -340,6 +362,9 @@ def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
             remedy="Run `neurobrix setup --branch pytorch` (the default on Windows).",
         )
     if probe.os_name == "macos" and primary.vendor == "apple":
+        uncovered = _metal_python_refusal(probe, default_branch, hw_summary)
+        if uncovered is not None:
+            return uncovered
         metal = mat["policy"]["triton_macos_metal"]
         cmd = (sys.executable, "-I", "-m", metal["install_module"], *metal["install_args"])
         return SetupPlan(
