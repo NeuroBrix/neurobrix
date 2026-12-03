@@ -111,7 +111,8 @@ def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]]
     """`messages` (its last one the current user message) as the next turn may run them within `reach` positions: as
     they are when the rendered conversation and the reply's room fit (the room: the policy's `reply_room_tokens`, or
     `asked`, the request's or the container's decode bound, when it is smaller); else COMPACTED: the oldest messages are folded into
-    the model's own summary (`summarize(request_messages, bound)`, the request ending with the policy's `ask`), the
+    the model's own summary (`summarize(request_messages, bound)`, the request ending with the policy's `ask`; the
+    bound is what that request leaves when one message alone fills most of the session), the
     leading system messages and the latest `keep_recent_turns` exchanges kept verbatim (fewer when they alone leave the
     summary no room), the summary opening the first kept user message. A history too long for one summary request is
     folded in order, chunk after chunk, each summary carried into the next.
@@ -161,8 +162,12 @@ def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]]
         end = len(old)
         while end > folded + 1 and len(render(request(end))) + bound > reach:
             end -= 1
-        refuse_past_reach("the summary request needs", len(render(request(end))), bound, "the session", reach, source)
-        summary = summarize(request(end), bound).strip()
+        # down to one message, the summary is written within what that request leaves (never past the reach); only a
+        # request that leaves no room at all is refused
+        asked_room = min(bound, reach - len(render(request(end))))
+        refuse_past_reach("the summary request needs", len(render(request(end))), max(asked_room, 1), "the session",
+                          reach, source)
+        summary = summarize(request(end), asked_room).strip()
         if not summary:
             raise RuntimeError("ZERO FALLBACK: asked to summarise the conversation before its ceiling, the model wrote "
                                "nothing: the conversation is not compacted into an empty summary")
