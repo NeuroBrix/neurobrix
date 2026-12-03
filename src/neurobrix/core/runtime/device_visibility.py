@@ -9,7 +9,7 @@ its instances) are read by the vendor seam that lists the devices and handed in,
   * unset: no restriction (None);
   * set and empty: no device visible;
   * otherwise its entries, in order: a device index, or a `GPU-`/`MIG-` UUID or a unique prefix of one, read as the
-    CUDA runtime reads them (measured on the Dell, 03/12/2026: tests/unit/runtime/
+    CUDA runtime reads them (measured on a CUDA machine, the table in tests/unit/runtime/
     test_a_card_named_twice_is_read_as_cuda_reads_it.py): the first entry sets the form (index or UUID) and the list
     ends at the first entry of the other form, or the first it cannot resolve (not an index the machine has, a UUID
     naming no device, an ambiguous prefix, anything else): a mask whose first entry names no device leaves none

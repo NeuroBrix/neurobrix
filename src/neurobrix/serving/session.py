@@ -7,7 +7,7 @@ model's own chat template at every turn and matched against the held ids by the 
 nothing assumes the rendering of earlier turns is stable.
 
 The ceiling is the plan's: the positions a session may hold on this device (`session_ceiling`). A turn whose rendered
-conversation and reply room pass it is COMPACTED first (owner 03/12/2026): its oldest turns are replaced by the model's
+conversation and reply room pass it is COMPACTED first: its oldest turns are replaced by the model's
 own summary, the system messages and the latest turns kept verbatim, and the reply announces it (`Compaction`) — never
 cut in silence. `fit_conversation` is that one brick: the served chat and `neurobrix run --turns` reach it through
 `play_turn`, the OpenAI door (a request carrying its history: NeuroBrix Studio) through `InferenceEngine.complete_turn`.
@@ -32,7 +32,7 @@ _POLICY_KEYS = ("keep_recent_turns", "reply_room_tokens", "summary_tokens", "ask
 
 @dataclass(frozen=True)
 class Compaction:
-    """What a compaction did, as the reply announces it (ORCH 03/12 17:33: a client composes nothing): how many
+    """What a compaction did, as the reply announces it (a client composes nothing): how many
     earlier messages the model's summary replaced, the summary and its header (to show), and the compacted
     conversation's head ready to send: `head`, which stands for the first `replaces` non-system messages the request
     carried (the folded ones, and the first kept user message when the summary opens it). A client keeping its own
@@ -121,7 +121,7 @@ def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]]
     nothing: it answers (messages, COMPACTS_PENDING) when the turn will compact.
     `policy` may be what resolves it: it is read only when the decision needs it (a turn whose rendered conversation
     and whole asked bound fit never reads it), so a family without the block fails no request that needs no
-    compaction (qa 1664 m2)."""
+    compaction."""
     from neurobrix.core.runtime.prompt_length import refuse_past_reach
     rendered = len(render(messages))
     if asked is not None and rendered + int(asked) <= reach:
