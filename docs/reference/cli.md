@@ -272,10 +272,12 @@ neurobrix clean [options]
 
 | argument | default | description |
 |---|---|---|
-| `--store` | off | Delete the .nbx archives kept in store/ |
-| `--cache` | off | Delete all extracted models from cache/ |
+| `--store` | off | Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified); refused while an import downloads or checks one |
+| `--cache` | off | Delete every installed model from cache/; install artefacts, symbolic links and the processors folder are left and named; refused while neurobrix serve runs |
 | `--all` | off | Delete both store and cache |
 | `-y`, `--yes` | off | Skip confirmation prompt |
+| `--dry-run` | off | Say what would be deleted, with sizes; delete nothing |
+| `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py); needs -y or --dry-run |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## config

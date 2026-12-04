@@ -56,8 +56,14 @@ _log = logging.getLogger(__name__)
 
 #: Suffixes an installation leaves beside the final name. Model discovery must skip
 #: every one of them: each can carry a `manifest.json` while being incomplete or
-#: on its way out.
-INSTALL_SUFFIXES = (".installing", ".lock", ".replaced")
+#: on its way out. `.removing` is a model `clean` renamed aside before deleting it
+#: (`removing_path`): gone from its name in one rename, whatever the delete then meets.
+INSTALL_SUFFIXES = (".installing", ".lock", ".replaced", ".removing")
+
+#: A lock directory with no owner file is an installer between its `mkdir` and the
+#: write of its owner — microseconds — or one that died there. Younger than this it
+#: is held; older, nothing holds it, and the reader says which file to remove.
+OWNERLESS_GRACE_S = 60
 
 
 class InstallHeldByAnother(RuntimeError):
@@ -101,6 +107,24 @@ def staging_path(cache_path: Path) -> Path:
     """Where THIS installer extracts: a name no other installer can produce."""
     cache_path = Path(cache_path)
     return cache_path.with_name(f"{cache_path.name}.installing.{_tag()}")
+
+
+def removing_path(path: Path) -> Path:
+    """Where `clean` renames a model before deleting it: `<name>.removing.<host>.<pid>`,
+    beside it, so the delete happens under a name no reader takes for a model."""
+    path = Path(path)
+    return path.with_name(f"{path.name}.removing.{_tag()}")
+
+
+def abandoned_removal(name: str) -> bool:
+    """True for a `removing_path` this host left: its pid is this process's, or gone.
+    Another host's is never judged from here (its process table cannot be seen)."""
+    _, _, tag = name.rpartition(".removing.")
+    host, _, pid = tag.rpartition(".")
+    if not pid.isdigit():
+        return False
+    owner = {"host": host, "pid": int(pid)}
+    return (host == socket.gethostname() and owner["pid"] == os.getpid()) or _is_our_dead_lock(owner)
 
 
 def _read_owner(lock: Path) -> dict:
@@ -159,6 +183,28 @@ def _describe(owner: dict) -> str:
     return f"{host} (pid {pid}{age})"
 
 
+def live_holder(lock) -> Optional[str]:
+    """Who holds the install lock `lock` — `<host> (pid N, holding it for S s)` — or None when nothing does: no
+    lock, one this host left behind whose process is gone, or one with no owner older than
+    OWNERLESS_GRACE_S. A lock of another host is always held: its process
+    table cannot be seen from here. What a caller that must not act beside an install (`clean`) asks."""
+    lock = Path(lock)
+    if not lock.is_dir():
+        return None
+    owner = _read_owner(lock)
+    if not owner:
+        young = time.time() - lock.stat().st_mtime < OWNERLESS_GRACE_S
+        return "an installer starting (no owner written yet)" if young else None
+    return None if _is_our_dead_lock(owner) else _describe(owner)
+
+
+def ownerless(lock) -> bool:
+    """A lock directory with no readable owner, past OWNERLESS_GRACE_S: an installer died
+    between creating it and naming itself. Nothing holds it; only a person removes it."""
+    lock = Path(lock)
+    return lock.is_dir() and not _read_owner(lock) and live_holder(lock) is None
+
+
 #: `renameat2(2)` with `RENAME_EXCHANGE` (Linux) and `renamex_np(2)` with `RENAME_SWAP` (macOS)
 #: swap two paths in ONE call, so no instant exists at which either name is missing. The
 #: two-rename form's window is real: a gate caught it on 2026-09-18 (one `manifest.json absent`
@@ -197,6 +243,46 @@ def _exchange(a: Path, b: Path) -> bool:
     raise OSError(err, os.strerror(err), str(a), None, str(b))
 
 
+def _take(lock: Path, *, label: str, refusal: str, allow_break: bool = False, **record) -> None:
+    """Create the lock directory `lock` and write its owner, or raise InstallHeldByAnother
+    with `refusal` (`{holder}` filled in). A lock this host left behind with its process
+    gone is cleared first; one held by another is broken only when `allow_break`."""
+    try:
+        os.mkdir(lock)
+    except FileExistsError:
+        owner = _read_owner(lock)
+        if _is_our_dead_lock(owner):
+            _log.debug(f"[install] clearing a lock left by pid {owner.get('pid')} on this "
+                       f"host, whose process is gone: {lock}")
+        elif allow_break:
+            _log.warning(f"[install] breaking the lock held by {_describe(owner)} "
+                         f"(explicitly allowed): {lock}")
+        else:
+            raise InstallHeldByAnother(refusal.replace("{holder}", _describe(owner)))
+        shutil.rmtree(lock, ignore_errors=True)
+        os.mkdir(lock)
+    (lock / "owner.json").write_text(json.dumps({
+        "host": socket.gethostname(),
+        "pid": os.getpid(),
+        "started": time.time(),
+        "label": label,
+        **record,
+    }, indent=2))
+
+
+@contextmanager
+def holding(lock, *, label: str, refusal: str) -> Iterator[None]:
+    """Hold the lock directory `lock` for the block, released on any exit; refuse
+    (InstallHeldByAnother, `refusal` with `{holder}`) while a live process holds it.
+    The marker a long operation leaves for a reader that must not act beside it."""
+    lock = Path(lock)
+    _take(lock, label=label, refusal=refusal)
+    try:
+        yield
+    finally:
+        shutil.rmtree(lock, ignore_errors=True)
+
+
 @contextmanager
 def installing(cache_path, *, label: str = "install",
                allow_break: bool = False) -> Iterator[Path]:
@@ -220,35 +306,12 @@ def installing(cache_path, *, label: str = "install",
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     lock = lock_path(cache_path)
 
-    try:
-        os.mkdir(lock)
-    except FileExistsError:
-        owner = _read_owner(lock)
-        if _is_our_dead_lock(owner):
-            _log.debug(f"[install] clearing a lock left by pid {owner.get('pid')} on this "
-                       f"host, whose process is gone: {lock}")
-            shutil.rmtree(lock, ignore_errors=True)
-            os.mkdir(lock)
-        elif allow_break:
-            _log.warning(f"[install] breaking the lock held by {_describe(owner)} "
-                       f"(explicitly allowed): {lock}")
-            shutil.rmtree(lock, ignore_errors=True)
-            os.mkdir(lock)
-        else:
-            raise InstallHeldByAnother(
-                f"{cache_path.name} is being installed by {_describe(owner)}.\n"
-                f"   Two installs into one cache overwrite each other's files and can "
-                f"destroy the copy a run on the other machine is reading.\n"
-                f"   Wait for it to finish, or — only if you know that installer is "
-                f"dead — remove {lock} by hand.")
-
-    (lock / "owner.json").write_text(json.dumps({
-        "host": socket.gethostname(),
-        "pid": os.getpid(),
-        "started": time.time(),
-        "label": label,
-        "target": str(cache_path),
-    }, indent=2))
+    _take(lock, label=label, allow_break=allow_break, target=str(cache_path), refusal=(
+        f"{cache_path.name} is being installed by {{holder}}.\n"
+        f"   Two installs into one cache overwrite each other's files and can "
+        f"destroy the copy a run on the other machine is reading.\n"
+        f"   Wait for it to finish, or — only if you know that installer is "
+        f"dead — remove {lock} by hand."))
 
     staging = staging_path(cache_path)
     shutil.rmtree(staging, ignore_errors=True)   # ours alone: the tag says so

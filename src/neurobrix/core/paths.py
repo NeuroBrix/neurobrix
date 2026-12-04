@@ -148,12 +148,14 @@ def write_config(data: dict) -> None:
     os.replace(f.name, CONFIG_FILE)
 
 def _resolve(key: str, default: Path, *, create: bool) -> Path:
+    # Absolute from here on: a relative setting read against whatever directory the process happens to be in is
+    # a different place for every caller that changes it, and a record that states it says nothing.
     env = os.environ.get(_ENV[key])
     if env:
-        return _checked(Path(env).expanduser(), f"${_ENV[key]}")
+        return _checked(Path(env).expanduser().absolute(), f"${_ENV[key]}")
     cfg = read_config().get(key)
     if cfg:
-        return _checked(Path(str(cfg)).expanduser(), f"{CONFIG_FILE}:{key}")
+        return _checked(Path(str(cfg)).expanduser().absolute(), f"{CONFIG_FILE}:{key}")
     if create:
         return _ensure_default_dir(default, key)
     return default
@@ -201,14 +203,15 @@ def engine_home() -> Path:
     return Path.home() / ".neurobrix"
 
 
-def cache_dir() -> Path:
-    """Extracted models, read at every run."""
-    return _resolve("cache", neurobrix_home() / "cache", create=True)
+def cache_dir(*, create: bool = True) -> Path:
+    """Extracted models, read at every run. `create=False`: the default location is named, not made (a reader that
+    only looks — `clean --dry-run` — leaves no directory behind); a configured one is still checked."""
+    return _resolve("cache", neurobrix_home(create=create) / "cache", create=create)
 
 
-def store_dir() -> Path:
-    """`.nbx` containers, as downloaded."""
-    return _resolve("store", neurobrix_home() / "store", create=True)
+def store_dir(*, create: bool = True) -> Path:
+    """`.nbx` containers, as downloaded. `create` as for `cache_dir`."""
+    return _resolve("store", neurobrix_home(create=create) / "store", create=create)
 
 
 def describe() -> dict:

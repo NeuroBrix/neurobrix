@@ -70,6 +70,23 @@ class DaemonClient:
             return False
 
     @staticmethod
+    def answers() -> bool:
+        """A daemon is running AND takes a connection on its socket. `is_running` reads the pid file, the
+        socket file and the pid's liveness; a daemon that died leaves both files, and a pid the system later gives
+        to another process reads as alive. A caller that must not act while a serve reads (`clean`) asks this:
+        a stale socket refuses the connection, and that is not a running serve."""
+        if not DaemonClient.is_running():
+            return False
+        client = DaemonClient()
+        try:
+            client.connect()
+        except (RuntimeError, OSError):
+            return False
+        finally:
+            client.close()
+        return True
+
+    @staticmethod
     def get_pid() -> Optional[int]:
         """Get daemon PID, or None if not running."""
         if not PID_PATH.exists():
