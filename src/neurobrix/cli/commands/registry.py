@@ -1337,6 +1337,23 @@ def _entries(plan: CleanPlan) -> list:
     return [e for v in (plan.store or {}).values() for e in v] + (plan.models or []) + plan.leftovers
 
 
+def _held_now(path: Path, model: bool) -> Optional[str]:
+    """The holder that appeared on `path` since the confirmed survey, read again just before it goes (a long delete
+    gives an import or a serve time to start): a model's install lock or a serve that answers; a store file's download
+    marker. None when nothing holds it."""
+    from neurobrix.nbx.atomic_install import live_holder, lock_path
+    if not model:
+        holder = live_holder(download_marker(_archive_of(path)))
+        return f"an import started downloading it ({holder}): left for the next clean" if holder else None
+    if holder := live_holder(lock_path(path)):
+        return f"an import started installing it ({holder}): left for the next clean"
+    from neurobrix.serving.client import DaemonClient
+    if DaemonClient.answers():
+        return (f"neurobrix serve started during the clean (pid {DaemonClient.get_pid()}): left for the next clean; "
+                f"stop it first: neurobrix stop")
+    return None
+
+
 def _unchanged(entry: CleanEntry, tally: CleanTally) -> bool:
     """The last look before acting on `entry`: still there and still the one confirmed (a changed one is named)."""
     try:
@@ -1353,6 +1370,9 @@ def _remove_store_files(store: dict, tally: CleanTally) -> None:
     for kind, entries in store.items():
         for e in entries:
             if not _unchanged(e, tally):
+                continue
+            if held := _held_now(e.path, model=False):
+                tally.kept.append((e.path, held))
                 continue
             try:
                 e.path.unlink()
@@ -1375,6 +1395,9 @@ def _remove_tree(entry: CleanEntry, counter: str, tally: CleanTally) -> None:
         return
     aside = entry.path
     if counter == "models":
+        if held := _held_now(entry.path, model=True):
+            tally.kept.append((entry.path, held))
+            return
         aside = removing_path(entry.path)
         try:
             os.rename(entry.path, aside)
