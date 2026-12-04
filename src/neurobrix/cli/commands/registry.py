@@ -9,6 +9,11 @@ import sys
 import json
 import logging
 import re
+import shutil
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
 
 from neurobrix import __version__
 from neurobrix.cli.utils import (
@@ -21,12 +26,12 @@ STORE_DIR = None
 CACHE_DIR = None
 
 
-def _store_dir():
-    return STORE_DIR if STORE_DIR is not None else get_store_dir()
+def _store_dir(create=True):
+    return STORE_DIR if STORE_DIR is not None else get_store_dir(create=create)
 
 
-def _cache_dir():
-    return CACHE_DIR if CACHE_DIR is not None else get_cache_dir()
+def _cache_dir(create=True):
+    return CACHE_DIR if CACHE_DIR is not None else get_cache_dir(create=create)
 
 
 log = logging.getLogger(__name__)      # status and developer lines; results and tables are printed on stdout
@@ -227,6 +232,20 @@ def refuse_unverified(args, store_path, want, hub_name) -> None:
 
 
 def _download_container(args, url, store_path, file_size, want, hub_name) -> int:
+    """`_fetch_container` holding the archive's download marker (`download_marker`) from its first byte to the end of
+    its sha256 check, so `clean --store` never removes an archive or a partial an import is writing or reading — a slow
+    download can leave its partial's mtime unchanged for minutes, so the file's age says nothing. Released on any exit;
+    a second import of the same archive refuses while the first holds it."""
+    from neurobrix.nbx.atomic_install import holding, InstallHeldByAnother
+    try:
+        with holding(download_marker(store_path), label=f"download {store_path.name}",
+                     refusal=f"{store_path.name} is being downloaded by {{holder}}; wait for it to finish."):
+            return _fetch_container(args, url, store_path, file_size, want, hub_name)
+    except InstallHeldByAnother as e:
+        _die(args, f"ERROR: {e}")
+
+
+def _fetch_container(args, url, store_path, file_size, want, hub_name) -> int:
     """The hub's archive at `store_path`, verified; returns its size. An archive already there under its final name
     whose sha256 is the hub's (an earlier run reached 100 % and stopped while verifying or extracting) is reused,
     never fetched again; one with another sha256 (an older version a previous import left in the store) is replaced
@@ -1076,98 +1095,306 @@ def _remove_body(args, record):
 #: resume (`<archive>.part`, see `partial_path`), and the archives `refuse_unverified` kept aside.
 STORE_KINDS = (("archives", "*.nbx"), ("partials", "*.nbx.part"), ("unverified", "*.nbx.unverified"))
 
-#: A partial written to within this many seconds may be the one an import is downloading right now: the download
-#: takes no lock (the install lock is taken at extraction), so its last write is the only sign it lives. A live
-#: download writes at least once per read timeout (30 s) plus its longest pause between retries.
-LIVE_PARTIAL_S = 120
+#: The cache's folders that are not models, each kept by name with what it is (never by the accident of lacking a
+#: manifest).
+CACHE_KEPT = {"processors": "the processors' folder: tokenizers and processors the models share, not a model"}
+
+#: Why an entry surveyed is left: each reason a person reads, in the record's `kept` and on stderr.
+KEPT_LINK = "a symbolic link: never followed; neither the link nor its target is removed"
+KEPT_ARTEFACT = "an install artefact (a staging tree, a lock, a tree renamed aside): an install's own, never removed"
+KEPT_NOT_MODEL = "not a model (no manifest.json): not clean's to remove"
+KEPT_CHANGED = "changed since the survey you confirmed (a new copy, or an import's): left for the next clean"
+KEPT_NEW = "appeared since the survey you confirmed: left for the next clean"
+
+
+@dataclass(frozen=True)
+class CleanEntry:
+    """One thing `clean` would remove: its path, its bytes, and what says it is still the one surveyed."""
+    path: Path
+    bytes: int
+    identity: tuple
+
+
+@dataclass
+class CleanPlan:
+    """A survey of what `clean` removes and leaves, and why it must not run now (`why`, empty when nothing holds)."""
+    store_dir: Optional[Path] = None
+    cache_dir: Optional[Path] = None
+    store: Optional[dict] = None                     # {kind: [CleanEntry]}, None when the store was not asked
+    models: Optional[list] = None                    # [CleanEntry], None when the cache was not asked
+    leftovers: list = field(default_factory=list)    # models an earlier clean renamed aside and could not finish
+    kept: list = field(default_factory=list)         # [(path, why)]
+    why: list = field(default_factory=list)
+
+    def empty(self) -> bool:
+        return not any((self.store or {}).values()) and not self.models and not self.leftovers
+
+
+@dataclass
+class CleanTally:
+    """What `clean` removed (or, in a dry run, would remove) — kept current as it goes, so a run stopped midway by an
+    error still states exactly what it did."""
+    store_dir: Optional[Path] = None
+    cache_dir: Optional[Path] = None
+    store: Optional[dict] = None                     # {kind: count}
+    store_bytes: int = 0
+    cache: Optional[dict] = None                     # {"models": count, "leftovers": count}
+    cache_bytes: int = 0
+    kept: list = field(default_factory=list)         # [(path, why)]
+    failed: list = field(default_factory=list)       # [(path, error)]
+
+    def start(self, plan: CleanPlan, counted: bool) -> None:
+        """Start from `plan`: its dirs and what it keeps, with its counts and bytes when `counted` (a dry run), zero
+        otherwise (a run counts each removal as it lands)."""
+        n = (lambda x: x) if counted else (lambda x: 0)
+        self.store_dir, self.cache_dir, self.kept = plan.store_dir, plan.cache_dir, list(plan.kept)
+        if plan.store is not None:
+            self.store = {k: n(len(v)) for k, v in plan.store.items()}
+            self.store_bytes = n(sum(e.bytes for v in plan.store.values() for e in v))
+        if plan.models is not None:
+            self.cache = {"models": n(len(plan.models)), "leftovers": n(len(plan.leftovers))}
+            self.cache_bytes = n(sum(e.bytes for e in plan.models + plan.leftovers))
+
+
+def download_marker(dest) -> Path:
+    """The lock directory an import holds beside an archive (`<archive>.download.lock`, the install lock's owner
+    record) from the first byte of its download to the end of its sha256 check: what `clean --store` asks before
+    removing that archive or its partial. Released on any exit, so an abandoned partial stays removable; one this host
+    left with its process gone is stale (`atomic_install.live_holder`)."""
+    dest = Path(dest)
+    return dest.with_name(dest.name + ".download.lock")
 
 
 def _tree_bytes(path) -> int:
-    """The bytes of the files under `path` (the size `list` and `remove` state for a model)."""
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+    """The bytes of the regular files under `path`, no symbolic link followed (the size `list` and `remove` state)."""
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                st = os.lstat(os.path.join(root, name))
+            except FileNotFoundError:
+                continue
+            total += st.st_size if stat.S_ISREG(st.st_mode) else 0
+    return total
 
 
-def _store_survey() -> dict:
-    """{kind: [(path, bytes)]} of what `clean --store` would remove, per STORE_KINDS."""
-    store = _store_dir()
-    return {kind: [(f, f.stat().st_size) for f in sorted(store.glob(pattern)) if f.is_file()] if store.exists() else []
-            for kind, pattern in STORE_KINDS}
+def _identity(path) -> tuple:
+    """What says an entry is the one surveyed: its device and inode and, for a file, its size and mtime; for a model,
+    its manifest's inode and mtime too (an import swaps a new tree in under the same name)."""
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode):
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+    try:
+        m = os.lstat(Path(path) / "manifest.json")
+    except FileNotFoundError:
+        return st.st_dev, st.st_ino
+    return st.st_dev, st.st_ino, m.st_ino, m.st_mtime_ns
 
 
-def _cache_survey():
-    """([(model dir, bytes)], [skipped names]): the installed models `clean --cache` removes, and the install
-    artefacts it leaves (a staging tree, a lock, a tree renamed aside — `is_install_artifact`). Anything else in the
-    cache (the processors' folder, a file) is not a model and is not touched."""
-    from neurobrix.nbx.atomic_install import is_install_artifact
-    cache = _cache_dir()
-    if not cache.exists():
-        return [], []
-    entries = sorted(cache.iterdir())
-    return ([(d, _tree_bytes(d)) for d in entries if is_installed_model_dir(d)],
-            [d.name for d in entries if is_install_artifact(d.name)])
+def _entry(path, size=None) -> CleanEntry:
+    return CleanEntry(path, _tree_bytes(path) if size is None else size, _identity(path))
 
 
-def _clean_refusals(do_store, do_cache, partials) -> list:
+def _store_survey(store: Path):
+    """({kind: [CleanEntry]}, [(path, why)]): the files `clean --store` removes, per STORE_KINDS, and the links it
+    leaves. Read with one listing that raises on an unreadable store (a glob would see nothing)."""
+    import fnmatch
+    found, kept = {kind: [] for kind, _ in STORE_KINDS}, []
+    for f in (sorted(store.iterdir()) if store.is_dir() else []):
+        kind = next((k for k, pattern in STORE_KINDS if fnmatch.fnmatch(f.name, pattern)), None)
+        if kind and f.is_symlink():
+            kept.append((f, KEPT_LINK))
+        elif kind and f.is_file():
+            found[kind].append(_entry(f, f.lstat().st_size))
+    return found, kept
+
+
+def _cache_kind(d: Path):
+    """(what `clean --cache` does with the entry `d`, why): "model", "leftover" (a model an earlier clean of this host
+    renamed aside and could not finish removing), or "kept" with the reason a person reads."""
+    from neurobrix.nbx.atomic_install import abandoned_removal, is_install_artifact, ownerless
+    if d.is_symlink():
+        return "kept", KEPT_LINK
+    if d.name in CACHE_KEPT:
+        return "kept", CACHE_KEPT[d.name]
+    if ".removing." in d.name and d.is_dir() and abandoned_removal(d.name):
+        return "leftover", ""
+    if d.name.endswith(".lock") and ownerless(d):
+        return "kept", (f"a lock with no owner, left by an install that died before naming itself; nothing holds it "
+                        f"and nothing removes it but you: rm -r {d}")
+    if is_install_artifact(d.name):
+        return "kept", KEPT_ARTEFACT
+    return ("model", "") if is_installed_model_dir(d) else ("kept", KEPT_NOT_MODEL)
+
+
+def _cache_survey(cache: Path):
+    """([model CleanEntry], [leftover CleanEntry], [(path, why)]): what `clean --cache` removes — the installed models
+    and its own leftovers — and everything it leaves, each with its reason."""
+    models, leftovers, kept = [], [], []
+    for d in (sorted(cache.iterdir()) if cache.is_dir() else []):
+        kind, why = _cache_kind(d)
+        if kind == "kept":
+            kept.append((d, why))
+        else:
+            (models if kind == "model" else leftovers).append(_entry(d))
+    return models, leftovers, kept
+
+
+def _archive_of(path: Path) -> Path:
+    """The archive a store entry belongs to: `a.nbx` for `a.nbx`, `a.nbx.part` and `a.nbx.unverified`."""
+    return path.with_name(path.name.removesuffix(".part").removesuffix(".unverified"))
+
+
+def _clean_refusals(plan: CleanPlan) -> list:
     """Why `clean` must not run now, one line per holder — empty when nothing holds what it would remove.
-    An import holds its model's install lock while it extracts (reading the store's archive into the cache); a
-    download in progress is a partial written to within LIVE_PARTIAL_S; a serve daemon reads its model's cache."""
-    import time
+    An import holds its model's install lock while it extracts (reading the store's archive into the cache) and the
+    archive's download marker while it downloads and checks it; a serve daemon that answers reads its model's cache."""
     from neurobrix.nbx.atomic_install import live_holder
     why = []
-    cache = _cache_dir()
-    for lock in (sorted(cache.glob("*.lock")) if cache.exists() else []):
+    locks = sorted(plan.cache_dir.glob("*.lock")) if plan.cache_dir and plan.cache_dir.is_dir() else []
+    for lock in locks:
         if holder := live_holder(lock):
             why.append(f"an import is installing {lock.name[:-len('.lock')]} ({holder}); wait for it to finish.")
-    if do_store:
-        for part, _ in partials:
-            if (age := time.time() - part.stat().st_mtime) < LIVE_PARTIAL_S:
-                why.append(f"{part.name} was written {int(age)} s ago: an import may still be downloading it; "
-                           f"wait for it to finish or stop it.")
-    if do_cache:
+    for entry in (e for v in (plan.store or {}).values() for e in v):
+        if holder := live_holder(download_marker(_archive_of(entry.path))):
+            why.append(f"{entry.path.name} is being downloaded by an import ({holder}); wait for it to finish or "
+                       f"stop it.")
+    if plan.models is not None:
         from neurobrix.serving.client import DaemonClient
-        if DaemonClient.is_running():
+        if DaemonClient.answers():
             why.append(f"neurobrix serve is running (pid {DaemonClient.get_pid()}) and reads its model from the "
                        f"cache; stop it first: neurobrix stop")
     return why
 
 
-def _clean_record(dry_run, store, cache) -> dict:
-    """The `clean` record (docs/reference/json-output.md): `store` / `cache` null when not asked; `freed_bytes` the
-    bytes removed, 0 in a dry run."""
+def clean_plan(do_store: bool, do_cache: bool) -> CleanPlan:
+    """The one survey `clean` acts on: taken to show what it would do, and taken AGAIN after the person confirms —
+    a prompt can wait as long as they like, and an import or a serve started meanwhile must be seen. Nothing is
+    created: a store or a cache that does not exist is empty."""
+    plan = CleanPlan()
+    if do_store:
+        plan.store_dir = _store_dir(create=False)
+        plan.store, kept = _store_survey(plan.store_dir)
+        plan.kept += kept
+    if do_cache:
+        plan.cache_dir = _cache_dir(create=False)
+        plan.models, plan.leftovers, kept = _cache_survey(plan.cache_dir)
+        plan.kept += kept
+    else:
+        plan.cache_dir = _cache_dir(create=False)        # its install locks guard the store's archives too
+    plan.why = _clean_refusals(plan)
+    return plan
+
+
+def _confirmed(plan: CleanPlan, again: CleanPlan, tally: CleanTally) -> CleanPlan:
+    """What may be removed: the entries of the survey the person confirmed that the second survey finds unchanged.
+    A changed entry and a new one are left and named in `tally.kept`; one gone meanwhile is simply not counted."""
+    now = {e.path: e for e in _entries(again)}
+    was = {e.path for e in _entries(plan)}
+
+    def same(entries):
+        for e in entries:
+            if e.path in now and now[e.path].identity != e.identity:
+                tally.kept.append((e.path, KEPT_CHANGED))
+        return [e for e in entries if e.path in now and now[e.path].identity == e.identity]
+    tally.kept += [(p, KEPT_NEW) for p in now if p not in was]
+    return CleanPlan(plan.store_dir, plan.cache_dir,
+                     None if plan.store is None else {k: same(v) for k, v in plan.store.items()},
+                     None if plan.models is None else same(plan.models), same(plan.leftovers))
+
+
+def _entries(plan: CleanPlan) -> list:
+    return [e for v in (plan.store or {}).values() for e in v] + (plan.models or []) + plan.leftovers
+
+
+def _unchanged(entry: CleanEntry, tally: CleanTally) -> bool:
+    """The last look before acting on `entry`: still there and still the one confirmed (a changed one is named)."""
+    try:
+        same = _identity(entry.path) == entry.identity
+    except FileNotFoundError:
+        return False
+    if not same:
+        tally.kept.append((entry.path, KEPT_CHANGED))
+    return same
+
+
+def _remove_store_files(store: dict, tally: CleanTally) -> None:
+    """Unlink each confirmed store file, one by one; a failure is recorded and the next one still goes."""
+    for kind, entries in store.items():
+        for e in entries:
+            if not _unchanged(e, tally):
+                continue
+            try:
+                e.path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                tally.failed.append((e.path, exc.strerror or str(exc)))
+                continue
+            tally.store[kind] += 1
+            tally.store_bytes += e.bytes
+
+
+def _remove_tree(entry: CleanEntry, counter: str, tally: CleanTally) -> None:
+    """Remove a model in two steps: one rename aside (`atomic_install.removing_path`), after which no reader sees it
+    under its name, then the delete of the aside copy. A delete that fails leaves the aside, which a later clean of
+    this host removes (`abandoned_removal`), never a model without its manifest under its own name. A leftover of an
+    earlier clean (`counter` "leftovers") is already aside and deleted where it is."""
+    from neurobrix.nbx.atomic_install import removing_path
+    if not _unchanged(entry, tally):
+        return
+    aside = entry.path
+    if counter == "models":
+        aside = removing_path(entry.path)
+        try:
+            os.rename(entry.path, aside)
+        except OSError as exc:
+            tally.failed.append((entry.path, exc.strerror or str(exc)))
+            return
+    errors = []
+    shutil.rmtree(aside, onerror=lambda _f, p, info: errors.append(f"{p}: {info[1].strerror or info[1]}"))
+    left = _tree_bytes(aside) if aside.exists() else 0
+    tally.cache_bytes += entry.bytes - left
+    if errors:
+        more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+        tally.failed.append((aside, f"{errors[0]}{more}; {entry.path.name} is gone from the cache, the rest of it is "
+                                    f"left at {aside}, which a later `neurobrix clean --cache` removes"))
+        return
+    tally.cache[counter] += 1
+
+
+def _clean_record(dry_run: bool, tally: CleanTally, error: Optional[str] = None) -> dict:
+    """The `clean` record (docs/reference/json-output.md): `store` / `cache` null when not asked (or not reached
+    before an error); `freed_bytes` the bytes removed, 0 in a dry run; `kept` and `failed` each with its path;
+    `error` when anything failed — the counts are still what was done."""
     rec = {"dry_run": dry_run,
-           "store": None if store is None else {"dir": str(_store_dir()), **{k: len(v) for k, v in store.items()},
-                                                "bytes": sum(b for v in store.values() for _, b in v)},
-           "cache": None if cache is None else {"dir": str(_cache_dir()), "models": len(cache),
-                                                "bytes": sum(b for _, b in cache)}}
-    rec["freed_bytes"] = 0 if dry_run else sum(rec[k]["bytes"] for k in ("store", "cache") if rec[k])
+           "store": None if tally.store is None else {"dir": str(tally.store_dir), **tally.store,
+                                                      "bytes": tally.store_bytes},
+           "cache": None if tally.cache is None else {"dir": str(tally.cache_dir), **tally.cache,
+                                                      "bytes": tally.cache_bytes},
+           "freed_bytes": 0 if dry_run else tally.store_bytes + tally.cache_bytes,
+           "kept": [{"path": str(p), "why": w} for p, w in tally.kept],
+           "failed": [{"path": str(p), "error": e} for p, e in tally.failed]}
+    if error:
+        rec["error"] = error
     return rec
 
 
-def _say_clean(store, cache, skipped) -> int:
+def _say_plan(plan: CleanPlan) -> int:
     """The human lines: counts and sizes per kind, what is left and why; returns the bytes at stake."""
     total = 0
-    if store is not None:
-        total += sum(b for v in store.values() for _, b in v)
-        parts = [f"{len(v)} {k} ({format_size(sum(b for _, b in v))})" for k, v in store.items()]
-        print(f"  Store: {', '.join(parts)}  ({_store_dir()})")
-    if cache is not None:
-        total += sum(b for _, b in cache)
-        print(f"  Cache: {len(cache)} model(s) ({format_size(sum(b for _, b in cache))})  ({_cache_dir()})")
-        if skipped:
-            print(f"  Left in the cache (install artefacts, not models): {', '.join(skipped)}")
+    if plan.store is not None:
+        total += sum(e.bytes for v in plan.store.values() for e in v)
+        parts = [f"{len(v)} {k} ({format_size(sum(e.bytes for e in v))})" for k, v in plan.store.items()]
+        print(f"  Store: {', '.join(parts)}  ({plan.store_dir})")
+    if plan.models is not None:
+        size = sum(e.bytes for e in plan.models + plan.leftovers)
+        total += size
+        extra = f" and {len(plan.leftovers)} leftover(s) of an earlier clean" if plan.leftovers else ""
+        print(f"  Cache: {len(plan.models)} model(s){extra} ({format_size(size)})  ({plan.cache_dir})")
+    for path, why in plan.kept:
+        print(f"  Kept: {path.name} — {why}")
     return total
-
-
-def _remove_each(items, remove) -> list:
-    """Remove each (path, bytes); return those actually removed (one gone meanwhile is not counted)."""
-    done = []
-    for path, size in items:
-        try:
-            remove(path)
-        except FileNotFoundError:
-            continue
-        done.append((path, size))
-    return done
 
 
 def _clean_refuse(args, *lines):
@@ -1180,46 +1407,72 @@ def _clean_refuse(args, *lines):
     sys.exit(1)
 
 
+def _clean_end(args, tally: CleanTally, error: Optional[str] = None) -> None:
+    """The end of every `clean` that got past its refusals: the freed line, each failure and the record; exit 1
+    when anything failed (the record still states what was done)."""
+    from neurobrix.cli.json_out import wants_json, emit
+    if tally.failed and not error:
+        error = f"clean could not remove {len(tally.failed)} item(s): " + "; ".join(
+            f"{p}: {e}" for p, e in tally.failed)
+    record = _clean_record(args.dry_run, tally, error)
+    if record["freed_bytes"]:
+        print(f"{format_size(record['freed_bytes'])} freed.")
+    if error:
+        log.error(f"ERROR: {error}")
+    if wants_json(args):
+        emit("clean", record)
+    if error:
+        sys.exit(1)
+
+
 def cmd_clean(args):
     """Wipe the store (archives, partial and unverified downloads) and/or the installed models of the cache.
-    Under --json one record on stdout (`--dry-run` previews it, deleting nothing); human lines on stderr."""
+    Under --json one record on stdout (`--dry-run` previews it, deleting nothing); human lines on stderr. An OS error
+    (a home missing or unreadable, a file that cannot be removed) is a record too, with what was done before it."""
     from neurobrix.cli.json_out import wants_json, human_lines_to_stderr
+    from neurobrix.core.paths import PathNotConfigured
+    tally = CleanTally()
     with human_lines_to_stderr(wants_json(args)):
-        _clean_body(args)
+        try:
+            _clean_body(args, tally)
+        except (OSError, PathNotConfigured) as e:
+            _clean_end(args, tally, error=str(e))
 
 
-def _clean_body(args):
-    import shutil
-    from neurobrix.cli.json_out import wants_json, emit
+def _clean_body(args, tally: CleanTally):
     do_store, do_cache, dry = args.all or args.store, args.all or args.cache, args.dry_run
     if not do_store and not do_cache:
         _clean_refuse(args, "Error: say what to wipe: --store (the .nbx archives and broken downloads), "
                             "--cache (the installed models) or --all")
+    from neurobrix.cli.json_out import wants_json
     if wants_json(args) and not (args.yes or dry):
         _clean_refuse(args, "Error: under --json clean does not prompt: give -y to delete, or --dry-run to preview.")
-    store = _store_survey() if do_store else None
-    cache, skipped = _cache_survey() if do_cache else (None, [])
-    if why := _clean_refusals(do_store, do_cache, (store or {}).get("partials", [])):
-        _clean_refuse(args, "ERROR: clean refused, nothing was deleted:", *(f"   {w}" for w in why))
-    total = _say_clean(store, cache, skipped)
-    if not any((store or {}).values()) and not cache:
-        print("Nothing to clean.")
-    elif dry:
-        print(f"  Total: {format_size(total)} would be freed (dry run: nothing deleted).")
-    else:
-        print(f"  Total: {format_size(total)} will be freed")
-        if not args.yes and input("Proceed? [y/N] ").strip().lower() != 'y':
-            print("Cancelled.")
-            return
-        if store is not None:
-            store = {kind: _remove_each(items, Path.unlink) for kind, items in store.items()}
-        if cache is not None:
-            cache = _remove_each(cache, shutil.rmtree)
-    record = _clean_record(dry, store, cache)
-    if not dry and record["freed_bytes"]:
-        print(f"{format_size(record['freed_bytes'])} freed.")
-    if wants_json(args):
-        emit("clean", record)
+    plan = clean_plan(do_store, do_cache)
+    if plan.why:
+        _clean_refuse(args, "ERROR: clean refused, nothing was deleted:", *(f"   {w}" for w in plan.why))
+    total = _say_plan(plan)
+    if plan.empty() or dry:
+        print("Nothing to clean." if plan.empty() else
+              f"  Total: {format_size(total)} would be freed (dry run: nothing deleted).")
+        tally.start(plan, counted=True)
+        return _clean_end(args, tally)
+    print(f"  Total: {format_size(total)} will be freed")
+    if not args.yes and input("Proceed? [y/N] ").strip().lower() != 'y':
+        print("Cancelled.")
+        return
+    again = clean_plan(do_store, do_cache)               # what changed while the prompt waited is seen
+    if again.why:
+        _clean_refuse(args, "ERROR: clean refused after the confirmation, nothing was deleted:",
+                      *(f"   {w}" for w in again.why))
+    tally.start(again, counted=False)
+    go = _confirmed(plan, again, tally)
+    for path, why in tally.kept[len(again.kept):]:
+        print(f"  Kept: {path.name} — {why}")
+    _remove_store_files(go.store or {}, tally)
+    for counter, entries in (("models", go.models or []), ("leftovers", go.leftovers)):
+        for e in entries:
+            _remove_tree(e, counter, tally)
+    _clean_end(args, tally)
 
 
 def cmd_hub(args):

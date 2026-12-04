@@ -239,8 +239,11 @@ def _add_clean_subparser(subparsers):
         description='Completely remove all models from ~/.neurobrix/store/ and/or ~/.neurobrix/cache/'
     )
     clean_parser.add_argument('--store', action='store_true',
-                              help='Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified)')
-    clean_parser.add_argument('--cache', action='store_true', help='Delete every installed model from cache/ (install artefacts and other folders are left)')
+                              help='Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified); '
+                                   'refused while an import downloads or checks one')
+    clean_parser.add_argument('--cache', action='store_true',
+                              help='Delete every installed model from cache/; install artefacts, symbolic links and '
+                                   'the processors folder are left and named; refused while neurobrix serve runs')
     clean_parser.add_argument('--all', action='store_true', help='Delete both store and cache')
     clean_parser.add_argument('-y', '--yes', action='store_true', help='Skip confirmation prompt')
     clean_parser.add_argument('--dry-run', action='store_true', help='Say what would be deleted, with sizes; delete nothing')

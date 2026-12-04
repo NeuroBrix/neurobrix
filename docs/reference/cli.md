@@ -270,8 +270,8 @@ neurobrix clean [options]
 
 | argument | default | description |
 |---|---|---|
-| `--store` | off | Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified) |
-| `--cache` | off | Delete every installed model from cache/ (install artefacts and other folders are left) |
+| `--store` | off | Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified); refused while an import downloads or checks one |
+| `--cache` | off | Delete every installed model from cache/; install artefacts, symbolic links and the processors folder are left and named; refused while neurobrix serve runs |
 | `--all` | off | Delete both store and cache |
 | `-y`, `--yes` | off | Skip confirmation prompt |
 | `--dry-run` | off | Say what would be deleted, with sizes; delete nothing |

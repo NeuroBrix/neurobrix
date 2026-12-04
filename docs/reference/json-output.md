@@ -80,12 +80,26 @@ listed.
 | key | meaning |
 |---|---|
 | `dry_run` | `true` for a preview |
-| `store` | null when the store was not asked; else `dir`, `archives` (`*.nbx`), `partials` (`*.nbx.part`, an unfinished download), `unverified` (`*.nbx.unverified`, an archive whose sha256 was not the hub's), `bytes` (their total) |
-| `cache` | null when the cache was not asked; else `dir`, `models` (installed models, the entries `list` shows), `bytes` (their total) |
+| `store` | null when the store was not asked; else `dir` (absolute), `archives` (`*.nbx`), `partials` (`*.nbx.part`, an unfinished download), `unverified` (`*.nbx.unverified`, an archive whose sha256 was not the hub's), `bytes` (their total) |
+| `cache` | null when the cache was not asked; else `dir` (absolute), `models` (installed models, the entries `list` shows), `leftovers` (models an earlier clean renamed aside and could not finish removing), `bytes` (their total) |
 | `freed_bytes` | the bytes removed; 0 in a dry run |
+| `kept` | `[{path, why}]`: what is left on purpose, each with its reason — an install's own staging tree, lock or tree renamed aside; the processors' folder (`cache/processors`, not a model); a symbolic link (never followed: neither the link nor its target is removed or counted); an entry that is not a model; an entry that changed or appeared after the survey a person confirmed; a lock with no owner older than 60 s (nothing holds it; its reason names the `rm -r` that removes it) |
+| `failed` | `[{path, error}]`: what could not be removed (empty when all went) |
+| `error` | present when anything failed: the run exits 1 and the record still states exactly what was removed |
 
-In a run the counts and bytes are what was actually removed. The cache's install leftovers (a staging tree
-`<name>.installing.<host>.<pid>`, a lock, a tree renamed aside) are never removed and are named on stderr; nor is
-anything else in the cache that is not a model (the processors' folder). A refusal deletes nothing, exits 1 and prints `{"schema", "engine", "error"}`: while an
-import holds a model's install lock, while a partial download was written to in the last two minutes (an import may
-still be downloading it), or, for the cache, while `neurobrix serve` runs. The dry run refuses the same way.
+In a run the counts and bytes are what was actually removed. A model is removed in two steps: renamed aside to
+`<name>.removing.<host>.<pid>` (one rename: it is gone from its name at once), then deleted; when the delete fails the
+aside copy is what is left (named in `failed`), never a model without its manifest under its own name, and a later
+`clean --cache` on the same machine removes it (`leftovers`). A store file that cannot be removed is named in `failed`
+and the others still go.
+
+`clean` surveys twice: once to show what it would remove, and again after the confirmation (the same path under
+`-y`), so an import or a serve started while the prompt waited is seen; only what is unchanged since the confirmed
+survey is removed.
+
+A refusal deletes nothing, exits 1 and prints `{"schema", "engine", "error"}`: while an import holds a model's
+install lock; while an import holds the download marker of an archive (`<archive>.download.lock`, held from the first
+byte of the download to the end of its sha256 check, whatever the age of the partial); or, for the cache, while a
+`neurobrix serve` answers on its socket (a pid file and a socket file left by a daemon that died are not a running
+serve). The dry run refuses the same way and creates nothing. An OS error (a home that is missing or unreadable)
+prints the record with `error` — `store` / `cache` null when the error came before them — and exits 1.
