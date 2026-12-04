@@ -46,7 +46,11 @@ def test_a_python_no_torch_build_covers_here_is_said_not_used():
     _said_not_used(resolve_runtime_plan(UNCOVERED_TORCH))
 
 
-def test_a_python_the_apple_gpu_wheels_do_not_cover_is_said_not_used():
+def test_a_python_the_apple_gpu_wheels_do_not_cover_is_said_not_used(monkeypatch):
+    """The publication is stubbed, never read live: a Python whose wheels are not (yet) published is the premise, and
+    the live release changes under the test whenever wheels are uploaded (3.14 and 3.15 were)."""
+    import nbxtensor.backend.install_metal as M
+    monkeypatch.setattr(M, "published_tags", lambda: ("cp310", "cp311", "cp312", "cp313"))
     plan = resolve_runtime_plan(UNCOVERED_MAC)
     _said_not_used(plan)
     assert "Triton Metal unavailable for Python 3.15" in plan.summary_line
