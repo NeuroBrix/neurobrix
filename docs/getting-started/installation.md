@@ -50,7 +50,7 @@ automatically selects the validated `cu126` build (`torch==2.14.0+cu126`) for Vo
 The Triton engine runs on a Mac's GPU through Metal. PyPI publishes no Triton for macOS:
 `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext)), each wheel checked against
-the sha256 written in nbxtensor. Wheels exist for Apple-silicon Macs on macOS 14 or later, under CPython 3.10 to 3.13;
+the sha256 written in nbxtensor. Wheels exist for Apple-silicon Macs on macOS 14 or later, under CPython 3.10 to 3.15;
 `install-metal` installs the build for your macOS and Python.
 `neurobrix setup` runs `python -m nbxtensor install-metal` for you:
 

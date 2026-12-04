@@ -139,7 +139,7 @@ validated with) and refuses any other version by name before any weight loads.
 no Triton for macOS: `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext); upstream:
 [triton-lang/triton-ext#126](https://github.com/triton-lang/triton-ext/pull/126)), each wheel
-checked against the sha256 written in nbxtensor. Wheels exist for Apple-silicon Macs on macOS 14 or later, under CPython 3.10 to 3.13;
+checked against the sha256 written in nbxtensor. Wheels exist for Apple-silicon Macs on macOS 14 or later, under CPython 3.10 to 3.15;
 `install-metal` installs the build for your macOS and Python.
 `neurobrix setup` runs `python -m nbxtensor install-metal` for you:
 
@@ -315,7 +315,7 @@ component needed, re-plans it and goes on, once, keeping the components already 
 - A very long single prompt on the compiled engine is prefilled in chunks of the rows the plan prices.
 - A daemon holds one model; a conversation past the card's cache spills to host memory one sequence at a time
   (batch 1).
-- The Apple GPU (Metal) wheels, for Apple-silicon Macs on macOS 14 or later under CPython 3.10 to 3.13, are published at
+- The Apple GPU (Metal) wheels, for Apple-silicon Macs on macOS 14 or later under CPython 3.10 to 3.15, are published at
   [apple-v0.1.0+triton3.8.0-macos14](https://github.com/NeuroBrix/triton-ext/releases/tag/apple-v0.1.0%2Btriton3.8.0-macos14)
   and `python -m nbxtensor install-metal` selects them (since nbxtensor 0.0.9).
 
