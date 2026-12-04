@@ -422,3 +422,54 @@ def test_a_reused_daemon_pid_with_a_stale_socket_is_not_a_running_serve(dirs, ca
     monkeypatch.setattr(DaemonClient, "is_running", _IS_RUNNING)
     rc, out, _ = _clean(capsys, "--cache", "-y", "--json")
     assert rc == 0 and not m1.exists(), out
+
+
+def _when_reached(monkeypatch, name: str, act):
+    """Run `act` at the moment the delete reaches the entry `name`: a holder that appears during a long delete."""
+    real = reg._unchanged
+
+    def unchanged(entry, tally):
+        if entry.path.name == name:
+            act()
+        return real(entry, tally)
+    monkeypatch.setattr(reg, "_unchanged", unchanged)
+
+
+def test_an_import_started_during_the_delete_keeps_its_model(dirs, capsys, monkeypatch):
+    """The holders are read again before EACH model goes: an import that starts installing a model while the earlier
+    models are being deleted keeps that model, named; the others still go."""
+    store, cache = dirs
+    m1, m2 = _model(cache, "M1", 10), _model(cache, "M2", 10)
+
+    def import_starts():
+        lock = cache / "M2.lock"
+        lock.mkdir()
+        (lock / "owner.json").write_text(json.dumps({"host": "another-host", "pid": 7, "started": time.time()}))
+    _when_reached(monkeypatch, "M2", import_starts)
+    rc, out, _ = _clean(capsys, "--cache", "-y", "--json")
+    rec = json.loads(out)
+    assert rc == 0 and not m1.exists() and m2.exists() and rec["cache"]["models"] == 1
+    assert any(k["path"] == str(m2) and "import started installing" in k["why"] for k in rec["kept"])
+
+
+def test_a_serve_started_during_the_delete_keeps_the_models_not_yet_removed(dirs, capsys, monkeypatch):
+    store, cache = dirs
+    m1, m2 = _model(cache, "M1", 10), _model(cache, "M2", 10)
+    started = []
+    monkeypatch.setattr(DaemonClient, "answers", staticmethod(lambda: bool(started)), raising=False)
+    monkeypatch.setattr(DaemonClient, "get_pid", staticmethod(lambda: 4242))
+    _when_reached(monkeypatch, "M2", lambda: started.append(1))
+    rc, out, _ = _clean(capsys, "--cache", "-y", "--json")
+    rec = json.loads(out)
+    assert rc == 0 and not m1.exists() and m2.exists() and rec["cache"]["models"] == 1
+    assert any(k["path"] == str(m2) and "4242" in k["why"] for k in rec["kept"])
+
+
+def test_a_download_started_during_the_delete_keeps_its_partial(dirs, capsys, monkeypatch):
+    store, cache = dirs
+    a, part = _file(store / "a.nbx", 100), _file(store / "b.nbx.part", 40)
+    _when_reached(monkeypatch, "b.nbx.part", lambda: _marker(store, "b.nbx", os.getpid()))
+    rc, out, _ = _clean(capsys, "--store", "-y", "--json")
+    rec = json.loads(out)
+    assert rc == 0 and not a.exists() and part.exists()
+    assert any(k["path"] == str(part) and "downloading" in k["why"] for k in rec["kept"])

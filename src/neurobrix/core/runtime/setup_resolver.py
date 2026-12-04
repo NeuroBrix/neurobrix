@@ -7,7 +7,6 @@ ZERO HARDCODE / ZERO SILENT FALLBACK:
 """
 from __future__ import annotations
 
-import shlex
 import ctypes
 import hashlib
 import json
@@ -23,6 +22,7 @@ import yaml
 from neurobrix.core.runtime.nvidia_nvml import (  # noqa: F401  (NvidiaProbeFailed, NVML_ERROR_DRIVER_NOT_LOADED: said here)
     NVML_ERROR_DRIVER_NOT_LOADED, NvidiaProbeFailed, nvidia_identifiers, nvml_handles, with_nvml)
 from neurobrix.pytorch.torch_version import VALIDATED_TORCH
+from neurobrix.core.runtime.command_line import printable
 
 MATRIX_PATH = Path(__file__).resolve().parents[2] / "config" / "runtime_matrix.yml"
 _MATRIX_CACHE: Optional[Dict[str, Any]] = None
@@ -491,7 +491,7 @@ def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
         cmd = (sys.executable, "-I", "-m", metal["install_module"], *metal["install_args"])
         return SetupPlan(
             default_branch=default_branch, target_branch="triton", action="install_triton_metal",
-            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> Triton Metal (`{shlex.join(cmd[2:])}`)",
+            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> Triton Metal (`{printable(cmd[2:])}`)",
             backend="metal", install_command=cmd, expected_arch="apple_silicon",
         )
     return SetupPlan(

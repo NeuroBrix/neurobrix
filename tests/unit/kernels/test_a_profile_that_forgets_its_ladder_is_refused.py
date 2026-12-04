@@ -67,19 +67,22 @@ def test_exact_is_legitimate_when_it_is_WRITTEN_DOWN():
 
 
 def test_every_shipped_profile_answers_without_refusing():
-    """The door's own reachability check: after 2026-09-22 no shipped profile can hit it."""
-    import pathlib
-    import yaml
-
-    vendors = pathlib.Path(__file__).resolve().parents[3] / "src/neurobrix/config/vendors"
+    """The door's own reachability check: after 2026-09-22 no shipped profile can hit it. The device's ladder is the
+    library's half of the device (nbxtensor/backend/devices/<vendor>/<name>.yml): since nbxtensor 0.1.17 the
+    documentation-sourced profiles (ada, turing, blackwell, blackwell_consumer, pascal, maxwell) carry one too, cited
+    from the vendor's tile documentation, so every shipped profile, as the engine reads it whole, answers."""
+    import math
     profiles = accelerator_vendor_files()
     assert profiles, "no vendor profiles found — the check would be vacuous"
-    from tests.unit.accelerator_vendor_files import documentation_sourced_unmeasured
+    rounded = 0
     for p in profiles:
         profile = vendor_file(p) or {}
         for dim in ("M", "N", "K", "W"):
-            if documentation_sourced_unmeasured(p):     # no measured ladder: the door refuses it by name (above)
-                with pytest.raises(Exception, match="ladder"):
-                    bucket_of(dim, 226, profile)
-                continue
-            assert bucket_of(dim, 226, profile) > 0, f"{p} refused dimension {dim}"
+            ladder = ladder_for(dim, profile)
+            # the bucket the profile's own ladder gives 226: the step of the first rung that reaches it, rounded up
+            upper, step = next((u, s) for u, s in ladder if u is None or 226 <= u)
+            expected = math.ceil(226 / step) * step
+            assert bucket_of(dim, 226, profile) == expected, f"{p} {dim}: ladder {ladder}"
+            rounded += expected != 226
+    # a bucket_of that returned its size would pass every exact rung: at least one shipped rung must round 226
+    assert rounded, "no shipped ladder rounds 226: the check cannot tell bucketing from identity"

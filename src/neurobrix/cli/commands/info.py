@@ -44,9 +44,13 @@ def info_record(args) -> dict:
     on disk, the installed models, the hardware profiles, the compute stack —
     read from the same sources the human listing reads (Studio request 1:
     machine-readable discovery without loading a model)."""
+    from neurobrix.nbx.spec import MAX_SUPPORTED_NBX_CONTAINER_VERSION, MIN_SUPPORTED_NBX_CONTAINER_VERSION
     rec = {"version": __version__, "package": str(PACKAGE_ROOT), "cache": str(get_cache_dir()), "store": str(get_store_dir()),
            "python": sys.version.split()[0], "models": [], "hardware_profiles": [], "gpus": _devices(),
-           "branches": _branches()}
+           "branches": _branches(),
+           # the container versions this engine loads, from the constants its loader checks (nbx/spec.py)
+           "supported_container_versions": {"min": MIN_SUPPORTED_NBX_CONTAINER_VERSION,
+                                            "max": MAX_SUPPORTED_NBX_CONTAINER_VERSION}}
     if get_cache_dir().exists():
         for model_dir in sorted(get_cache_dir().iterdir()):
             if model_dir.is_dir() and (model_dir / "manifest.json").exists():

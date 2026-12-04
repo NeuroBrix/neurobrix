@@ -19,7 +19,6 @@ Each step runs through `subprocess.run`, and uv is looked up with `shutil.which`
 `subprocess` and `shutil`), so the steps are tested without a network or a Python download."""
 from __future__ import annotations
 
-import shlex
 import os
 import shutil
 import subprocess
@@ -27,6 +26,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
+
+from neurobrix.core.runtime.command_line import printable
 
 
 #: set (to the target version) in the provisioned environment's own setup: that setup never provisions again
@@ -42,7 +43,7 @@ class ProvisionFailed(RuntimeError):
 
     def __init__(self, step: str, cmd: Sequence[str], code: int, output: str):
         tail = "\n".join(output.strip().splitlines()[-12:])
-        super().__init__(f"{step} failed (exit code {code}): {shlex.join(cmd)}" + (f"\n{tail}" if tail else ""))
+        super().__init__(f"{step} failed (exit code {code}): {printable(cmd)}" + (f"\n{tail}" if tail else ""))
         self.step, self.cmd, self.code = step, list(cmd), code
 
 
@@ -109,7 +110,7 @@ def provision(target: str, *, branch: str = "auto") -> Provisioned:
     engine_version = _engine_version()
 
     def step(name: str, cmd: List[str], **env: str) -> None:
-        print(f"[setup] {name}: {shlex.join(cmd)}")
+        print(f"[setup] {name}: {printable(cmd)}")
         res = run(cmd, capture_output=True, text=True, env={**os.environ, **env})
         if res.returncode != 0:
             raise ProvisionFailed(name, cmd, res.returncode, (res.stdout or "") + (res.stderr or ""))
