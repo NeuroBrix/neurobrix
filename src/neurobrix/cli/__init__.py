@@ -259,6 +259,28 @@ def _add_setup_subparser(subparsers):
 
 
 
+def _add_clean_subparser(subparsers):
+    # ========================================
+    # CLEAN command
+    # ========================================
+    clean_parser = subparsers.add_parser(
+        'clean',
+        help='Wipe all downloaded models (store and/or cache)',
+        description='Completely remove all models from ~/.neurobrix/store/ and/or ~/.neurobrix/cache/'
+    )
+    clean_parser.add_argument('--store', action='store_true',
+                              help='Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified); '
+                                   'refused while an import downloads or checks one')
+    clean_parser.add_argument('--cache', action='store_true',
+                              help='Delete every installed model from cache/; install artefacts, symbolic links and '
+                                   'the processors folder are left and named; refused while neurobrix serve runs')
+    clean_parser.add_argument('--all', action='store_true', help='Delete both store and cache')
+    clean_parser.add_argument('-y', '--yes', action='store_true', help='Skip confirmation prompt')
+    clean_parser.add_argument('--dry-run', action='store_true', help='Say what would be deleted, with sizes; delete nothing')
+    clean_parser.add_argument('--json', action='store_true',
+                              help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py); needs -y or --dry-run')
+
+
 def _add_upscale_subparser(subparsers):
     # ========================================
     # UPSCALE command — image super-resolution
@@ -518,18 +540,7 @@ Examples:
                                help='Remove the model and its kept .nbx archive')
     remove_parser.add_argument('--json', action='store_true', help='One JSON record of what was removed on stdout; human lines on stderr')
 
-    # ========================================
-    # CLEAN command
-    # ========================================
-    clean_parser = subparsers.add_parser(
-        'clean',
-        help='Wipe all downloaded models (store and/or cache)',
-        description='Completely remove all models from ~/.neurobrix/store/ and/or ~/.neurobrix/cache/'
-    )
-    clean_parser.add_argument('--store', action='store_true', help='Delete the .nbx archives kept in store/')
-    clean_parser.add_argument('--cache', action='store_true', help='Delete all extracted models from cache/')
-    clean_parser.add_argument('--all', action='store_true', help='Delete both store and cache')
-    clean_parser.add_argument('-y', '--yes', action='store_true', help='Skip confirmation prompt')
+    _add_clean_subparser(subparsers)
 
     _add_config_parser(subparsers)
 

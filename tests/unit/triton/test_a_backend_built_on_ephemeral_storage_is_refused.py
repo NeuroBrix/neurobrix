@@ -32,9 +32,14 @@ def test_the_macos_per_user_temp_is_ephemeral():
     assert ephemeral_reason("/var/folders/cn/bwr_xyjd/T/pip-ephem-wheel-cache/x") is not None
 
 
-def test_a_durable_path_is_not_refused(tmp_path_factory):
-    # A real durable location on this machine: the repo itself.
-    assert ephemeral_reason(Path(__file__).resolve()) is None
+def test_a_durable_path_is_not_refused(tmp_path, monkeypatch):
+    # "Durable" is relative to the machine's temp roots, and a checkout may itself live under $TMPDIR (a CI scratch
+    # directory): so the roots are pinned to one directory of this test, and a sibling directory is the durable place.
+    from neurobrix.core import paths
+    cleared, kept = tmp_path / "cleared", tmp_path / "kept"
+    monkeypatch.setattr(paths, "_temp_roots", lambda: (cleared.resolve(),))
+    assert ephemeral_reason(cleared / "x") is not None
+    assert ephemeral_reason(kept / "x") is None
 
 
 def test_a_name_that_merely_contains_tmp_is_not_ephemeral():

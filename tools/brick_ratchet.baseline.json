@@ -30,7 +30,7 @@
     0
    ],
    "src/neurobrix/cli/__init__.py::create_parser": [
-    327,
+    319,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [
@@ -592,10 +592,6 @@
    "src/neurobrix/kernels/ops/residual_chain_torch.py::band_streamed_chain_torch": [
     79,
     3
-   ],
-   "src/neurobrix/nbx/atomic_install.py::installing": [
-    69,
-    4
    ],
    "src/neurobrix/nbx/cache.py::NBXCache._extract_into": [
     74,

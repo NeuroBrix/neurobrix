@@ -21,7 +21,7 @@ parse or lacks its schema (seen red on an injected stray print).
 
 | command | record |
 |---|---|
-| `info --json` (schema **2**) | `version`, `package`, `cache`, `store`, `python`, `branches{torch,triton}` (installed version or null, read from package metadata, nothing imported), `gpus[{index,name,memory_bytes,brand,architecture,unified_memory}]` (the engine's own detection, `core/prism/autodetect.detect_devices`, every vendor; `unified_memory` null when the detector does not state it), `models[{name,size_bytes}]`, `hardware_profiles[]`, and the daemon identity (`daemon_identity()` minus `engine`) — machine-readable discovery without loading a model or a compute branch |
+| `info --json` (schema **2**) | `version`, `package`, `cache`, `store`, `python`, `branches{torch,triton}` (installed version or null, read from package metadata, nothing imported), `supported_container_versions{min,max}` (the `nbx_container_version` range this engine loads, read from the constants its loader checks; a container outside it is refused at load), `gpus[{index,name,memory_bytes,brand,architecture,unified_memory}]` (the engine's own detection, `core/prism/autodetect.detect_devices`, every vendor; `unified_memory` null when the detector does not state it), `models[{name,size_bytes}]`, `hardware_profiles[]`, and the daemon identity (`daemon_identity()` minus `engine`) — machine-readable discovery without loading a model or a compute branch |
 | `list --json` (schema 2) | `models[{name,entry,name_recorded,note,family,size_bytes,license,in_store}]` — `name` is the model's one name (the hub name `import` recorded; for an entry installed before 0.6.3, its `entry` with the `note` saying how to record it; schema 1's `name` was the entry), `store_only[{name,size_bytes}]`, `store{path,files[{name,size_bytes}],bytes}` |
 | `hub --json [--category C] [--search S]` | `registry`, `query{category,search}`, `total`, `models[{slug,name,category,size_bytes,license,downloads,visibility,installed}]` — the registry's own answer, `installed` read from this machine's cache |
 | `inspect <path-or-model> --json` | `path`, `model`, `nbx_container_version`, `family`, `components[{name,category,neural,ops?,shards?}]` |
@@ -74,11 +74,38 @@ listed.
 
 `remove --json` prints one record: `model`, `found`, `removed[{kind ∈ cache/store, path, bytes}]`.
 
+`clean --store|--cache|--all --json` prints one record (schema `neurobrix.clean/1`), with `-y` (deletes) or `--dry-run`
+(deletes nothing; under `--json` the command never prompts, so one of the two is required):
+
+| key | meaning |
+|---|---|
+| `dry_run` | `true` for a preview |
+| `store` | null when the store was not asked; else `dir` (absolute), `archives` (`*.nbx`), `partials` (`*.nbx.part`, an unfinished download), `unverified` (`*.nbx.unverified`, an archive whose sha256 was not the hub's), `bytes` (their total) |
+| `cache` | null when the cache was not asked; else `dir` (absolute), `models` (installed models, the entries `list` shows), `leftovers` (models an earlier clean renamed aside and could not finish removing), `bytes` (their total) |
+| `freed_bytes` | the bytes removed; 0 in a dry run |
+| `kept` | `[{path, why}]`: what is left on purpose, each with its reason — an install's own staging tree, lock or tree renamed aside; the processors' folder (`cache/processors`, not a model); a symbolic link (never followed: neither the link nor its target is removed or counted); an entry that is not a model; an entry that changed or appeared after the survey a person confirmed; a lock with no owner older than 60 s (nothing holds it; its reason names the `rm -r` that removes it) |
+| `failed` | `[{path, error}]`: what could not be removed (empty when all went) |
+| `error` | present when anything failed: the run exits 1 and the record still states exactly what was removed |
+
+In a run the counts and bytes are what was actually removed. A model is removed in two steps: renamed aside to
+`<name>.removing.<host>.<pid>` (one rename: it is gone from its name at once), then deleted; when the delete fails the
+aside copy is what is left (named in `failed`), never a model without its manifest under its own name, and a later
+`clean --cache` on the same machine removes it (`leftovers`). A store file that cannot be removed is named in `failed`
+and the others still go.
+
+`clean` surveys twice: once to show what it would remove, and again after the confirmation (the same path under
+`-y`), so an import or a serve started while the prompt waited is seen; only what is unchanged since the confirmed
+survey is removed. The holders are read once more just before each item goes (a model's install lock and a serve that answers; a
+store file's download marker): one that appeared during a long delete keeps that item, named in `kept`.
+
+A refusal deletes nothing, exits 1 and prints `{"schema", "engine", "error"}`: while an import holds a model's
+install lock; while an import holds the download marker of an archive (`<archive>.download.lock`, held from the first
+byte of the download to the end of its sha256 check, whatever the age of the partial); or, for the cache, while a
+`neurobrix serve` answers on its socket (a pid file and a socket file left by a daemon that died are not a running
+serve). The dry run refuses the same way and creates nothing. An OS error (a home that is missing or unreadable)
+prints the record with `error` — `store` / `cache` null when the error came before them — and exits 1.
+
 `config get|set <key> [<value>] --json` prints one record: `key`, `value`, `default` (for `set`, read back after
 writing). An unknown key, a value its type refuses or a missing value prints `{"error": "..."}` (with `schema` and
 `engine`) and exits 1. The known keys: `keep_archive` (boolean, default `false`) — keep the downloaded `.nbx` in the
 store after `import` installs the model.
-
-## Not covered by `--json`
-
-`clean` keeps its prompt and prints no record.

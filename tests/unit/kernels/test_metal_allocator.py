@@ -1,6 +1,6 @@
 """The Metal `DeviceAllocator`, on the hardware it was written for.
 
-Step 5 of the Metal adoption plan. `test_device_backend_seam.py` describes
+Step 5 of the Metal adoption plan. nbxtensor's `tests/test_the_device_runtime_is_reached_from_one_seam.py` describes
 the seam a second implementation slots into and pins the shape of it; this
 file pins the implementation itself, and it runs only where there is an
 Apple GPU to answer.
@@ -44,7 +44,7 @@ metal_only = pytest.mark.skipif(
 # --- the seam's own contract ------------------------------------------------
 
 def test_metal_is_not_a_row_in_the_cuda_hip_table():
-    """The premise `test_device_backend_seam.py` pins, from this side.
+    """The premise nbxtensor's `tests/test_the_device_runtime_is_reached_from_one_seam.py` pins, from this side.
 
     `_GPU_BACKENDS` holds symbol tables over one C ABI. Metal is a different
     API, so it gets its own table; adding a third row would have made that

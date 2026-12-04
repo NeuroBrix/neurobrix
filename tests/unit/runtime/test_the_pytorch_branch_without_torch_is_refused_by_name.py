@@ -59,15 +59,20 @@ try:
 except _Loaded as exc:
     print("REACHED", exc)
     rc = 7
+except SystemExit as exc:                  # a refusal may end the command by sys.exit: its code is the rc
+    rc = exc.code
 print("RC", rc)
+sys.exit(rc or 0)                          # the child's exit status is the command's rc
 """
 
 
 def _run(*flags):
-    env = child_env(PYTHONPATH=f"{REPO / 'src'}{os.pathsep}{REPO}",
-                    PYTHONNOUSERSITE="1", CUDA_VISIBLE_DEVICES="")
-    out = subprocess.run([sys.executable, "-c", _DRIVER, *flags], cwd=REPO, env=env, capture_output=True, text=True,
-                         timeout=300)
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="nbx-no-torch-") as home:   # the child's engine home, removed after it
+        env = child_env(PYTHONPATH=f"{REPO / 'src'}{os.pathsep}{REPO}", NEUROBRIX_HOME=home,
+                        PYTHONNOUSERSITE="1", CUDA_VISIBLE_DEVICES="")
+        out = subprocess.run([sys.executable, "-c", _DRIVER, *flags], cwd=REPO, env=env, capture_output=True,
+                             text=True, timeout=300)
     return out.stdout + out.stderr
 
 
@@ -84,10 +89,12 @@ def test_with_no_mode_flag_and_no_torch_the_run_takes_the_triton_engine_and_says
     # the light install (`pip install neurobrix`) met a refusal at its first `neurobrix run` (the owner via the
     # supervisor, 2026-11-06 22:10): with no flag and no torch the run goes on, on the Triton engine, said on its line
     text = _run()
-    assert "[Engine] engine: triton (the default; --compiled or --sequential runs the PyTorch branch)" in text, text[-3000:]
-    # the Triton branch's own gates then answer for this card-less child (triton-cpu, else the container load)
+    assert "engine: triton (the default; --compiled or --sequential runs the PyTorch branch)" in text, text[-3000:]
+    # the run goes on: the Triton branch's own gates answer for this card-less child (triton-cpu), else the container
+    # load, else the serve daemon the run hands the model to (it then looks for model M in the child's empty home)
     assert "neurobrix setup --branch pytorch" not in text and "Traceback" not in text, text[-3000:]
-    assert "REACHED" in text or "triton-cpu" in text, text[-3000:]
+    assert "REACHED" in text or "triton-cpu" in text or "Auto-starting daemon for M (mode=triton)" in text, \
+        text[-3000:]
 
 
 def test_with_no_mode_flag_the_run_takes_the_triton_engine_whether_torch_is_installed_or_not(monkeypatch):
@@ -125,9 +132,9 @@ _MAIN = _DRIVER.replace(
     'from neurobrix.cli import main\nsys.argv = ["neurobrix", "run", "--model", "M", "--prompt", "p", *sys.argv[1:]]\ntry:\n    rc = main()')
 
 
-def test_through_the_entry_point_main_the_refusal_is_a_message_and_rc_1():
+def test_through_the_entry_point_main_the_refusal_is_a_message_and_rc_1(tmp_path):
     assert _MAIN != _DRIVER
-    env = child_env(PYTHONPATH=f"{REPO / 'src'}{os.pathsep}{REPO}",
+    env = child_env(PYTHONPATH=f"{REPO / 'src'}{os.pathsep}{REPO}", NEUROBRIX_HOME=str(tmp_path),
                     PYTHONNOUSERSITE="1", CUDA_VISIBLE_DEVICES="")
     out = subprocess.run([sys.executable, "-c", _MAIN, "--compiled"], cwd=REPO, env=env, capture_output=True,
                          text=True, timeout=300)
