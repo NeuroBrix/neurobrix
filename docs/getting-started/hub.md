@@ -145,6 +145,8 @@ neurobrix import TinyLlama/TinyLlama-1.1B-Chat-v1.0 --accept-license
 ```
 
 The model is downloaded and extracted under `~/.neurobrix/cache/`; `--model` takes the same `<org>/<model>` name.
+The downloaded `.nbx` is removed once the model is installed (one copy per model); keep it with `--keep`, or for
+every import with `neurobrix config set keep_archive true`.
 
 ## Manage Models
 
