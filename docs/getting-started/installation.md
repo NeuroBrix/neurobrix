@@ -19,6 +19,7 @@ Install the NVIDIA driver, then:
 
 ```bash
 pip install neurobrix
+neurobrix setup
 neurobrix doctor
 ```
 
@@ -49,11 +50,13 @@ automatically selects the validated `cu126` build (`torch==2.14.0+cu126`) for Vo
 The Triton engine runs on a Mac's GPU through Metal. PyPI publishes no Triton for macOS:
 `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext)), each wheel checked against
-the sha256 written in nbxtensor. Wheels exist for macOS 14 or newer, CPython 3.10 to 3.13.
+the sha256 written in nbxtensor. Wheels exist for Apple-silicon Macs on macOS 14 or later, under CPython 3.10 to 3.15;
+`install-metal` installs the build for your macOS and Python.
+`neurobrix setup` runs `python -m nbxtensor install-metal` for you:
 
 ```bash
 pip install neurobrix
-python -m nbxtensor install-metal
+neurobrix setup
 neurobrix doctor
 ```
 
@@ -81,8 +84,8 @@ shell that starts `neurobrix run` or `neurobrix serve` (works on Linux, macOS, a
 
 `pip install neurobrix` installs nbxtensor, Triton (on Linux x86_64 and aarch64), numpy,
 safetensors, PyYAML, pydantic, packaging, Jinja2, Pillow, soundfile, imageio-ffmpeg, requests
-and tqdm, and the grammar engine `nbxgrammar` where a wheel of it exists (Linux x86_64 and
-aarch64, macOS arm64 and x86_64, Windows x86_64). PyTorch is not among them: `neurobrix setup`
+and tqdm, and the grammar engine `nbxgrammar` (on Linux x86_64 and aarch64, macOS arm64 and
+x86_64, Windows x86_64). PyTorch is not among them: `neurobrix setup`
 installs the PyTorch build matched to your hardware when you need the PyTorch engine. Tokenizers and audio front-ends are read from the model's container, so no
 vendor model library is needed to run a model.
 

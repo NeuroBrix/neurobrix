@@ -266,7 +266,7 @@ neurobrix run --model Wan-AI/Wan2.2-I2V-A14B-Diffusers \
 
 A flag left out takes the value the model's container declares: frame
 count, step count, guidance scale and frame rate come from the
-container, never from an engine default. On `main` (not in 0.6.16), when
+container, never from an engine default. When
 neither the request nor the container gives one of them, the run is
 refused by name.
 
@@ -346,7 +346,7 @@ Once a day, in a short separate process the command never waits for, the engine 
 next command prints one notice on stderr with the command that updates it for the way it was installed (pip, uv,
 pipx, or a source checkout). The installed `nbxtensor` is also checked against the version this `neurobrix` requires,
 locally, without the network. The check never refuses a command, says nothing when the network does not answer, and
-prints nothing under `--json`. The update check is on `main`, not in 0.6.16.
+prints nothing under `--json`.
 
 | Variable | Effect |
 |----------|--------|

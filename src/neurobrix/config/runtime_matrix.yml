@@ -676,9 +676,11 @@ pytorch_builds:
   - '3.11'
   - '3.12'
   - '3.13'
+  - '3.14'
+  - '3.15'
   index_url: https://download.pytorch.org/whl/cu132
   source_url: https://download.pytorch.org/whl/cu132/torch/
-  verified_date: '2026-12-01'
+  verified_date: '2026-12-04'
   architectures:
   - sm_75
   - sm_80
@@ -698,9 +700,11 @@ pytorch_builds:
   - '3.11'
   - '3.12'
   - '3.13'
+  - '3.14'
+  - '3.15'
   index_url: https://download.pytorch.org/whl/rocm7.2
   source_url: https://download.pytorch.org/whl/rocm7.2/torch/
-  verified_date: '2026-12-01'
+  verified_date: '2026-12-04'
   architectures:
   - gfx908
   - gfx90a
@@ -730,9 +734,11 @@ pytorch_builds:
   - '3.11'
   - '3.12'
   - '3.13'
+  - '3.14'
+  - '3.15'
   index_url: https://download.pytorch.org/whl/xpu
   source_url: https://download.pytorch.org/whl/xpu/torch/
-  verified_date: '2026-12-01'
+  verified_date: '2026-12-04'
 - release: 2.14.0
   backend: mps
   build_tag: mps
@@ -743,9 +749,11 @@ pytorch_builds:
   - '3.11'
   - '3.12'
   - '3.13'
-  index_url: https://pypi.org/simple
-  source_url: https://pypi.org/project/torch/2.14.0/#files
-  verified_date: '2026-12-01'
+  - '3.14'
+  - '3.15'
+  index_url: https://download.pytorch.org/whl/cpu
+  source_url: https://download.pytorch.org/whl/cpu/torch/
+  verified_date: '2026-12-04'
 - release: 2.14.0
   backend: cpu
   build_tag: cpu
@@ -753,15 +761,28 @@ pytorch_builds:
   - linux_x86_64
   - linux_aarch64
   - windows_x86_64
-  - windows_arm64
   python_versions:
   - '3.10'
   - '3.11'
   - '3.12'
   - '3.13'
+  - '3.14'
+  - '3.15'
   index_url: https://download.pytorch.org/whl/cpu
   source_url: https://download.pytorch.org/whl/cpu/torch/
-  verified_date: '2026-12-01'
+  verified_date: '2026-12-04'
+- release: 2.14.0
+  backend: cpu
+  build_tag: cpu
+  os_arches:
+  - windows_arm64
+  python_versions:
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  index_url: https://download.pytorch.org/whl/cpu
+  source_url: https://download.pytorch.org/whl/cpu/torch/
+  verified_date: '2026-12-04'
 vendor_profiles:
   nvidia/maxwell:
     vendor: nvidia
