@@ -34,8 +34,8 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Explain recur
 
 ## Status
 
-NeuroBrix runs on NVIDIA GPUs on Linux and Windows (on Windows, the PyTorch engine), on Apple Silicon
-(Metal) and on CPU. The hub lists the downloadable models; each release's notes on
+NeuroBrix runs on NVIDIA, AMD, Intel and Apple GPUs, and on CPU, on Linux, Windows and macOS (on Windows, the PyTorch
+engine). The hub lists the downloadable models; each release's notes on
 [GitHub](https://github.com/NeuroBrix/neurobrix/releases) say more about each platform.
 
 All models are the work of their respective authors and stay under their own licenses. See the

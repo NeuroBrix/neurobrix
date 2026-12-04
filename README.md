@@ -45,7 +45,7 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
 | NVIDIA GPUs on Linux | Supported (both engines: Triton and PyTorch). See [Hardware](#hardware) for architecture profiles. |
 | NVIDIA GPUs on Windows | Supported (PyTorch engine `--compiled` default; `--triton` with `triton-windows>=3.5.0`). |
 | Mac GPUs (Metal) | Supported on both engines ( Triton via `python -m nbxtensor install-metal`, PyTorch via MPS). |
-| CPU (x86-64) | Supported (PyTorch engine). |
+| CPU (x86-64 and ARM64) | Supported (PyTorch engine). |
 | AMD & Intel GPUs | Supported via nbxtensor (HIP / Level Zero); hardware reports welcome: [open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
 
 Three things to try, one command each:
@@ -291,7 +291,7 @@ in the OpenAI error object, never ignored. Every endpoint, parameter and setting
 | Hardware | Status |
 |---|---|
 | NVIDIA GPUs, Linux (CUDA) | Supported on both compute branches (Triton and PyTorch). Architecture profiles cover Volta, Turing (T4, RTX 20xx), Ampere (A100, RTX 30xx), Ada (L4, L40S, RTX 40xx), Hopper, and Blackwell (B200, RTX 50xx); custom profiles can also be supplied via `--hardware`. |
-| CPU (x86-64) | Supported (PyTorch engine). |
+| CPU (x86-64 and ARM64) | Supported (PyTorch engine). |
 | Mac GPUs (Metal) | Supported on both engines: the Triton engine through Metal (NeuroBrix's Triton build for Apple GPUs, installed by `python -m nbxtensor install-metal`), and the PyTorch engine on MPS. Install: [Install and first run](#install-and-first-run), macOS (Metal). |
 | Intel GPUs | Supported via the Triton engine on Intel GPUs with the Level Zero runtime (Arc, Core Ultra, and Gen12: Tiger, Alder, Raptor Lake) and Intel's Triton build (`neurobrix doctor` prints the install commands). Feedback: [Intel GPU report](https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml). |
 | AMD GPUs | Supported via nbxtensor's HIP driver with the ROCm runtime and Triton build (`neurobrix doctor` prints the install commands). Feedback: [open an issue](https://github.com/NeuroBrix/neurobrix/issues). |

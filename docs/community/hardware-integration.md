@@ -112,7 +112,7 @@ machine plans from its hardware profile.
 | NVIDIA Turing (T4, RTX 20xx), Ada (L4, L40S, RTX 40xx), Blackwell (B200) | Profiles from NVIDIA's documentation; these run on the PyTorch branch |
 | Apple Silicon (M1 to M5 families) | Triton branch on Metal through nbxtensor, and PyTorch on MPS; validated on an M4 Pro |
 | CPU only | Plans and runs on the host, no GPU required |
-| AMD (CDNA, RDNA) and Intel GPUs | AMD and Intel GPUs, through the same Triton kernels, are targets not yet validated on a card. |
+| AMD (CDNA, RDNA) and Intel GPUs | Supported through the same Triton kernels (AMD through HIP/ROCm, Intel through Level Zero). |
 
 A card whose architecture has no profile is refused by name, and `--hardware` reads a profile you give.
 

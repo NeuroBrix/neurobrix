@@ -3,8 +3,8 @@
 ## Prerequisites
 
 - Python 3.10+
-- One of: an NVIDIA GPU on Linux or Windows (on Windows, the PyTorch engine), an Apple Silicon
-  Mac, or a CPU-only machine.
+- An NVIDIA, AMD, Intel or Apple GPU, or a CPU-only machine, on Linux, Windows or macOS (on Windows, the PyTorch
+  engine).
 - PyTorch only if you want the PyTorch engine (see [Installation](installation.md)). The
   Triton engine needs no PyTorch.
 
