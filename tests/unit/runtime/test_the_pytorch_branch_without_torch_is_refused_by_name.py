@@ -68,11 +68,11 @@ sys.exit(rc or 0)                          # the child's exit status is the comm
 
 def _run(*flags):
     import tempfile
-    home = tempfile.mkdtemp(prefix="nbx-no-torch-")        # the child's engine home: never the caller's
-    env = child_env(PYTHONPATH=f"{REPO / 'src'}{os.pathsep}{REPO}", NEUROBRIX_HOME=home,
-                    PYTHONNOUSERSITE="1", CUDA_VISIBLE_DEVICES="")
-    out = subprocess.run([sys.executable, "-c", _DRIVER, *flags], cwd=REPO, env=env, capture_output=True, text=True,
-                         timeout=300)
+    with tempfile.TemporaryDirectory(prefix="nbx-no-torch-") as home:   # the child's engine home, removed after it
+        env = child_env(PYTHONPATH=f"{REPO / 'src'}{os.pathsep}{REPO}", NEUROBRIX_HOME=home,
+                        PYTHONNOUSERSITE="1", CUDA_VISIBLE_DEVICES="")
+        out = subprocess.run([sys.executable, "-c", _DRIVER, *flags], cwd=REPO, env=env, capture_output=True,
+                             text=True, timeout=300)
     return out.stdout + out.stderr
 
 
@@ -132,10 +132,9 @@ _MAIN = _DRIVER.replace(
     'from neurobrix.cli import main\nsys.argv = ["neurobrix", "run", "--model", "M", "--prompt", "p", *sys.argv[1:]]\ntry:\n    rc = main()')
 
 
-def test_through_the_entry_point_main_the_refusal_is_a_message_and_rc_1():
-    import tempfile
+def test_through_the_entry_point_main_the_refusal_is_a_message_and_rc_1(tmp_path):
     assert _MAIN != _DRIVER
-    env = child_env(PYTHONPATH=f"{REPO / 'src'}{os.pathsep}{REPO}", NEUROBRIX_HOME=tempfile.mkdtemp(prefix="nbx-no-torch-"),
+    env = child_env(PYTHONPATH=f"{REPO / 'src'}{os.pathsep}{REPO}", NEUROBRIX_HOME=str(tmp_path),
                     PYTHONNOUSERSITE="1", CUDA_VISIBLE_DEVICES="")
     out = subprocess.run([sys.executable, "-c", _MAIN, "--compiled"], cwd=REPO, env=env, capture_output=True,
                          text=True, timeout=300)
