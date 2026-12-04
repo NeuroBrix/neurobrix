@@ -59,8 +59,10 @@ per line as the import advances (NDJSON), each with `schema`
 | `license` | `license`, `accepted_via` (`--accept-license`, `NBX_ACCEPT_LICENSE=1`, `prompt`) | a gated licence was accepted; under `--json` a licence is an explicit parameter — the command never prompts, it refuses with `error` naming `--accept-license` |
 | `download` | `file`, `bytes`, `total` | the real byte count, at most once a second and always at the end of the stream (a resume starts at the bytes it already had) |
 | `retrying` | `file`, `attempt`, `attempts`, `bytes`, `delay_s`, `reason` | the connection or the stream broke (a read timeout, a reset, a 5xx); after `delay_s` seconds the download resumes from the `bytes` already kept, as attempt `attempt` of `attempts` — after the last one, `error` |
-| `downloaded` | `file`, `store`, `bytes` | the archive is complete under its final name |
+| `verify` | `file`, `bytes`, `total` | the archive's sha256 is being checked against the hub's: the bytes read so far, at most once a second and always at the end |
+| `downloaded` | `file`, `store`, `bytes`, `reused` (only when `true`) | the archive is complete under its final name and its sha256 is the hub's; `reused: true` when it was already in the store from an earlier run and was not downloaded again |
 | `extracting` | `store`, `cache` | extraction begins — into `<cache>.installing`, never under the final name |
+| `extract` | `file`, `bytes`, `total` | the bytes unpacked so far out of the archive's unpacked size, at most once a second and always at the end |
 | `installed` | `model`, `cache`, `already` | the model is visible under its name (`already: true` when it was there and `--force` was not given) |
 | `done` | `model`, `cache`, `store` (null under `--no-keep`) | terminal, success |
 | `error` | `message` | terminal, exit 1 — every refusal of the command ends in exactly one |

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- **An import stopped after its download finished does not download again**: when `neurobrix import` was stopped while it checked or extracted a finished archive, the next run downloaded the whole container again from zero. It now checks the archive already in the store and, when its sha256 is the hub's, extracts it with no byte downloaded again; an archive that does not match is refused and kept aside as before.
+- **`neurobrix import` shows its progress after the download reaches 100 %**: checking the archive's sha256 and extracting it took minutes on a large container with nothing on screen. It now says `Verifying <file> (sha256, <size>)...` and `Extracting <file>...`, each with a progress bar, and under `--json` reports `verify` and `extract` events with byte counts, like `download`.
 - **A container download that loses its connection resumes by itself**: `neurobrix import` stopped at the first read timeout or dropped connection ("Connection lost during download ... re-run the same command to resume"), even when the server answered again moments later. It now resumes from the bytes already downloaded, up to 5 attempts with pauses of 2, 4, 8 and 16 s, printing one line per retry (`Connection lost at <size>; retrying (2/5) in 2 s...`, and a `retrying` event under `--json`); only after the last attempt does it report the failure, the bytes still kept for a later run to resume. A refusal from the server (4xx) is not retried.
 
 ## [0.7.11] - 2026-12-04

@@ -95,7 +95,8 @@ def test_the_lifecycle_is_one_event_per_phase_and_nothing_else_on_stdout(tmp_pat
     assert code == 0
     names = [e["event"] for e in events]
     assert names[0] == "info" and names[-1] == "done"
-    assert [n for n in names if n != "download"] == ["info", "license", "downloaded", "extracting", "installed", "done"]
+    assert [n for n in names if n not in ("download", "verify", "extract")] == [
+        "info", "license", "downloaded", "extracting", "installed", "done"]
     assert all(e["schema"] == "neurobrix.import/1" for e in events)
     dl = [e for e in events if e["event"] == "download"]
     assert dl[-1]["bytes"] == dl[-1]["total"] == len(_archive(tmp_path))
@@ -110,10 +111,10 @@ def test_the_model_is_visible_under_its_name_only_after_extraction_succeeded(tmp
     seen = {}
     real = reg.extract_container
 
-    def spy(store_path, cache_path):
+    def spy(store_path, cache_path, **kw):
         seen["target"] = Path(cache_path)
         seen["final_visible_during"] = final.exists()
-        real(store_path, cache_path)
+        real(store_path, cache_path, **kw)
         seen["final_visible_after_extract"] = final.exists()
     monkeypatch.setattr(reg, "extract_container", spy)
     code, events, _ = _run(capsys, _args())
@@ -127,7 +128,7 @@ def test_a_failed_extraction_leaves_no_half_model_behind(tmp_path, monkeypatch, 
     _wire(monkeypatch, tmp_path, _archive(tmp_path))
     final = tmp_path / "cache" / NAME
 
-    def boom(store_path, cache_path):
+    def boom(store_path, cache_path, **kw):
         # `exist_ok=True`, like the real `extract_container` it stands in for:
         # the staging directory is created by the install brick before the
         # extractor is called, not by the extractor itself.
@@ -206,3 +207,67 @@ def test_a_download_whose_sha256_is_not_the_hubs_is_refused_and_never_installed(
     assert not (tmp_path / "cache" / NAME).exists()
     assert (tmp_path / "store" / f"{NAME}.nbx.unverified").read_bytes() == body
     assert not (tmp_path / "store" / f"{NAME}.nbx").exists()
+
+
+def _blob_gets(monkeypatch):
+    """Count the GETs of the archive itself on top of `_wire`'s fake."""
+    gets, wired = [], requests.get
+
+    def counting(url, **kw):
+        if url.endswith("/blob"):
+            gets.append(kw.get("headers"))
+        return wired(url, **kw)
+    monkeypatch.setattr(requests, "get", counting)
+    return gets
+
+
+def test_an_archive_already_finished_in_the_store_is_verified_and_reused_never_fetched_again(
+        tmp_path, monkeypatch, capsys):
+    """A run that reached 100 % and stopped while verifying or extracting left the finished archive under its final
+    name: the next import verifies it (its sha256 is the hub's) and extracts it, with no byte downloaded again."""
+    body = _archive(tmp_path)
+    _wire(monkeypatch, tmp_path, body)
+    gets = _blob_gets(monkeypatch)
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / f"{NAME}.nbx").write_bytes(body)
+    code, events, _err = _run(capsys, _args())
+    assert code == 0 and gets == []
+    done = [e for e in events if e["event"] == "downloaded"][0]
+    assert done["reused"] is True and done["bytes"] == len(body)
+    assert (tmp_path / "cache" / NAME / "manifest.json").exists()
+
+
+def test_a_finished_archive_whose_sha256_is_not_the_hubs_is_refused_as_unverified(tmp_path, monkeypatch, capsys):
+    body = _archive(tmp_path)
+    _wire(monkeypatch, tmp_path, body)
+    gets = _blob_gets(monkeypatch)
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / f"{NAME}.nbx").write_bytes(stale := body + b"stale")
+    code, events, _err = _run(capsys, _args())
+    assert code == 1 and gets == [] and events[-1]["event"] == "error"
+    assert (tmp_path / "store" / f"{NAME}.nbx.unverified").read_bytes() == stale
+    assert not (tmp_path / "store" / f"{NAME}.nbx").exists() and not (tmp_path / "cache" / NAME).exists()
+
+
+def test_after_the_download_the_verification_and_the_extraction_are_seen_progressing(tmp_path, monkeypatch, capsys):
+    """Past 100 % the sha256 of the archive and its extraction take minutes on a large container: under --json each
+    reports its byte counts as `verify` and `extract` events, the way `download` does."""
+    body = _archive(tmp_path)
+    _wire(monkeypatch, tmp_path, body)
+    code, events, _err = _run(capsys, _args())
+    assert code == 0
+    names = [e["event"] for e in events]
+    verify, extract = ([e for e in events if e["event"] == n] for n in ("verify", "extract"))
+    assert verify and verify[-1]["bytes"] == verify[-1]["total"] == len(body)
+    with zipfile.ZipFile(io.BytesIO(body)) as zf:
+        unpacked = sum(i.file_size for i in zf.infolist())
+    assert extract and extract[-1]["bytes"] == extract[-1]["total"] == unpacked
+    assert names.index("verify") < names.index("downloaded") < names.index("extracting") < names.index("extract")
+
+
+def test_a_person_sees_a_line_before_the_sha256_check(tmp_path, monkeypatch, capsys, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="neurobrix")      # what a person's terminal shows without -v
+    _wire(monkeypatch, tmp_path, _archive(tmp_path))
+    reg.cmd_import(_args(json=False))                   # a person's run: human lines, no events
+    assert any(r.getMessage().startswith(f"Verifying {NAME}.nbx (sha256, ") for r in caplog.records)
