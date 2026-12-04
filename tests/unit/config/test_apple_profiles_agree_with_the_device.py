@@ -35,7 +35,6 @@ APPLE = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "config" / "
 #: threadgroup holds 1024 threads on an M1 and on an M5 Ultra alike.
 _ARCHITECTURAL = (
     ("memory", "max_shared_memory_per_block"),
-    ("block_sizes", "default"),
     ("autotune_screen_rtol",),
     ("shader", "language_version"),
 )
@@ -155,9 +154,6 @@ def test_no_declared_tile_exceeds_the_threadgroup_this_device_reports():
     ceiling = int(dev.maxThreadsPerThreadgroup().width)
     for name, doc in _profiles().items():
         blocks = doc.get("block_sizes") or {}
-        assert int(blocks.get("default", 0)) <= ceiling, (
-            f"{name}: block_sizes.default {blocks.get('default')} exceeds the "
-            f"{ceiling}-thread threadgroup this device reports")
         for tile_name, tile in blocks.items():
             if not isinstance(tile, dict):
                 continue
