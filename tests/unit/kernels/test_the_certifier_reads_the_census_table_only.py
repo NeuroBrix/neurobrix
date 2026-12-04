@@ -48,3 +48,51 @@ def test_a_census_file_is_refused(tmp_path, monkeypatch):
                                                           "memory_mb": 16384})
     with pytest.raises(RuntimeError, match="REFUSED"):
         A.certify("volta", census_path=str(tmp_path / "census.json"), log=lambda *a: None)
+
+
+# --- a profile no census table ships for: the local sweep store, never a refusal (owner, GitHub #34) ---------------
+# A card of a family no census table covers (an RTX 4070: nvidia/ada) certifies the keys its own --triton runs swept,
+# from the local sweep store (what --keys reads), its proofs marked `key_source: local-store`; a census profile is
+# unchanged; no store says the run to do first. Red before: `_key_source` called census() and raised "no census table".
+
+def _store(where, keys, epoch=None):
+    import json
+    where.mkdir(parents=True, exist_ok=True)
+    f = where / f"autotune_configs_cuda-89-triton_3.9.0-e{A.C.BITS_EPOCH if epoch is None else epoch}.json"
+    f.write_text(json.dumps({f"{QUAL}::{k}": {"kwargs": {}} for k in keys}))
+    return f
+
+
+def test_a_profile_with_no_census_table_certifies_from_the_local_store(tmp_path, monkeypatch):
+    monkeypatch.setattr(T, "ROOT", tmp_path / "census")
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay"))
+    store = _store(tmp_path / "replay", [K1, K2])
+    _store(tmp_path / "replay", [K1], epoch=A.C.BITS_EPOCH + 7)     # another epoch's store is never read
+    said = []
+    shapes, _r, _l, source = A._key_source("nvidia", "ada", 12, None, None, None, None, said.append)
+    assert source == A.LOCAL_STORE and [tuple(k) for k in shapes[QUAL]] == [tuple(eval(K1)), tuple(eval(K2))]
+    assert str(store) in said[0] and "2 distinct key(s)" in said[0], said
+
+
+def test_no_census_table_and_no_store_names_the_run_to_do_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(T, "ROOT", tmp_path / "census")
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay"))
+    with pytest.raises(RuntimeError, match=r"no local sweep store .* --triton"):
+        A._key_source("nvidia", "ada", 12, None, None, None, None, lambda *a: None)
+    _store(tmp_path / "replay", [])                                  # an empty store holds no key: the same answer
+    with pytest.raises(RuntimeError, match=r"no local sweep store"):
+        A._key_source("nvidia", "ada", 12, None, None, None, None, lambda *a: None)
+
+
+def test_a_census_profile_still_certifies_its_table_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(T, "ROOT", tmp_path / "census")
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay"))
+    _store(tmp_path / "replay", [K2])                               # a store beside a table is never read
+    T.write(T.table_path("nvidia", "volta", 16), [_row("A", K1)])
+    shapes, _r, _l, source = A._key_source("nvidia", "volta", 16, None, None, None, None, lambda *a: None)
+    assert source == "census" and [tuple(k) for k in shapes[QUAL]] == [tuple(eval(K1))]
+
+
+def test_only_a_local_store_certificate_is_marked():
+    assert A.mark_key_source({"proof": {}}, A.LOCAL_STORE)["proof"] == {"key_source": "local-store"}
+    assert A.mark_key_source({"proof": {}}, "census")["proof"] == {}
