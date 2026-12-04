@@ -64,7 +64,7 @@ per line as the import advances (NDJSON), each with `schema`
 | `extracting` | `store`, `cache` | extraction begins — into `<cache>.installing`, never under the final name |
 | `extract` | `file`, `bytes`, `total` | the bytes unpacked so far out of the archive's unpacked size, at most once a second and always at the end |
 | `installed` | `model`, `cache`, `already` | the model is visible under its name (`already: true` when it was there and `--force` was not given) |
-| `done` | `model`, `cache`, `store` (null under `--no-keep`) | terminal, success |
+| `done` | `model`, `cache`, `store`, `archive_kept`, `archive_removed` | terminal, success. After an install: `archive_kept: true` and `store` the archive's path when it stays (`--keep`, the `keep_archive` setting, or a `--container` the person gave, never deleted); otherwise the downloaded archive was removed once the model was installed (one copy per model), `archive_removed` names it and `store` is null. `archive_kept` and `archive_removed` are absent when nothing was installed (`already`) |
 | `error` | `message` | terminal, exit 1 — every refusal of the command ends in exactly one |
 
 A stream that ends without `done` or `error` was cut. A model is visible to
@@ -73,6 +73,11 @@ directory is renamed in one motion, and a `*.installing` directory is never
 listed.
 
 `remove --json` prints one record: `model`, `found`, `removed[{kind ∈ cache/store, path, bytes}]`.
+
+`config get|set <key> [<value>] --json` prints one record: `key`, `value`, `default` (for `set`, read back after
+writing). An unknown key, a value its type refuses or a missing value prints `{"error": "..."}` (with `schema` and
+`engine`) and exits 1. The known keys: `keep_archive` (boolean, default `false`) — keep the downloaded `.nbx` in the
+store after `import` installs the model.
 
 ## Not covered by `--json`
 

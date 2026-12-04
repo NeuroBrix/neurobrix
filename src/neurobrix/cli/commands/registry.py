@@ -59,8 +59,8 @@ def import_peak_bytes(archive_bytes: int, keep: bool = True) -> int:
 
     The archive is written to the store, then extracted to the cache, and only
     deleted afterwards. So the peak is store + cache — about twice the archive —
-    and `--no-keep` does not lower it: that flag frees space AFTER the
-    extraction, not during it. Reporting the archive's size as the requirement
+    and removing the archive (the default) does not lower it: that frees space
+    AFTER the extraction, not during it. Reporting the archive's size as the requirement
     would understate the moment that actually fails by half.
     """
     return int(archive_bytes) * 2
@@ -596,7 +596,7 @@ def _import_body(args):
 
     # Before a byte is fetched. A 30.6 GB import died at 98 % on a full disk
     # because nothing looked first; the peak is store + cache, about twice the
-    # archive, and --no-keep does not lower it. Both numbers are declared.
+    # archive, and removing the archive afterwards does not lower it. Both numbers are declared.
     if file_size > 0:
         import shutil as _shutil
         # a container given here is not copied to the store: the extraction alone needs room
@@ -758,18 +758,37 @@ def _import_body(args):
         _die(args, f"ERROR: {e}")
     log.debug(f"   Extracted: {cache_path}")
     _ev(args, "installed", model=f"{org}/{name}", installed_as=_declared, cache=str(cache_path), already=False)
-
-    # Delete .nbx from store if --no-keep
-    if args.no_keep and given is None:                  # a container the user gave is theirs: never deleted
-        store_path.unlink()
-        log.debug("   Store: deleted (--no-keep)")
-    else:
-        log.debug(f"   Store: {store_path} (kept — use --no-keep to save {format_size(actual_size)})")
+    archive = _settle_archive(args, store_path, given, actual_size)
     log.debug(f"Installed in the cache entry {_declared}, named {hub_name} (recorded beside its manifest)")
     print(_installed_line(hub_name, f"{org}/{name}", cache_path))
     log.debug(f"Remove with: neurobrix remove {_declared}")
-    _ev(args, "done", model=f"{org}/{name}", installed_as=_declared, cache=str(cache_path),
-        store=None if args.no_keep else str(store_path))
+    _ev(args, "done", model=f"{org}/{name}", installed_as=_declared, cache=str(cache_path), **archive)
+
+
+def _keeps_archive(args) -> bool:
+    """Whether the import keeps the archive it downloaded: `--keep` or `--no-keep` on this import, else the
+    `keep_archive` setting (`neurobrix config set keep_archive true`), false by default."""
+    if getattr(args, "keep", False):
+        return True
+    if getattr(args, "no_keep", False):
+        return False
+    from neurobrix.core import settings
+    return settings.get("keep_archive")
+
+
+def _settle_archive(args, store_path, given, size: int) -> dict:
+    """After a successful install (verified, extracted, renamed into place): one copy per model. The archive this
+    import downloaded or reused from the store leaves the store unless it is kept by choice; a container the person
+    gave (`--container`) is theirs and never deleted, wherever it lies — told by how the path arrived, not by where it
+    is. Called only once the install succeeded: a failed verification or extraction exits before, keeping the archive
+    for the next try. Returns the `done` event's archive fields."""
+    if given is not None or _keeps_archive(args):
+        log.debug(f"   Store: {store_path} (kept)")
+        return {"store": str(store_path), "archive_kept": True, "archive_removed": None}
+    store_path.unlink()
+    print(f"Removed the downloaded archive {store_path.name} ({format_size(size)}): the model is installed; keep "
+          f"archives with --keep or `neurobrix config set keep_archive true`.")
+    return {"store": None, "archive_kept": False, "archive_removed": str(store_path)}
 
 
 def _suggest_run_command(name: str, cache_path) -> str:
@@ -890,6 +909,11 @@ def list_record(args) -> dict:
                       "bytes": sum(store_files.values())}}
 
 
+#: `list --store` on an empty store: the archives stay only by choice (`_settle_archive`)
+_EMPTY_STORE = ("The store is empty (import removes an archive once its model is installed; import --keep or "
+                "`neurobrix config set keep_archive true` keeps it).")
+
+
 def cmd_list(args):
     from neurobrix.cli.json_out import wants_json, emit
     if wants_json(args):
@@ -900,7 +924,7 @@ def cmd_list(args):
     # --store: show store contents only
     if args.store:
         if not _store_dir().exists() or not any(_store_dir().glob("*.nbx")):
-            print("The store is empty (.nbx files are kept here after import; --no-keep skips it).")
+            print(_EMPTY_STORE)
             return
         files = sorted(_store_dir().glob("*.nbx"))
         sizes = [f.stat().st_size for f in files]

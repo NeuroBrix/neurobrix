@@ -20,6 +20,7 @@ Every command the engine offers is named here. The full options of each are in t
 | `list` | List installed models |
 | `remove` | Remove a model (cache, store, or both) |
 | `clean` | Wipe all downloaded models (store and/or cache) |
+| `config` | Read or change an engine setting |
 | `hub` | Browse models on the NeuroBrix registry |
 | `serve` | Start persistent model serving daemon |
 | `chat` | Interactive chat with running daemon |
