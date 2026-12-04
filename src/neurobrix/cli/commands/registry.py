@@ -208,12 +208,17 @@ def file_sha256(path, progress=None) -> str:
     return h.hexdigest()
 
 
-def refuse_unverified(args, store_path, want, hub_name) -> None:
-    """The archive installed is the one the hub states, whatever host served it: else refused by name, kept as
-    `<name>.unverified`, never extracted. Said before it starts: on a large archive the sha256 takes minutes."""
-    store_path = Path(store_path)
+def _said_sha256(args, store_path) -> str:
+    """The sha256 of an archive in the store, said before it starts: on a large archive it takes minutes."""
     log.info(f"Verifying {store_path.name} (sha256, {format_size(store_path.stat().st_size)})...")
-    got = file_sha256(store_path, progress=_bar(args, "verify"))
+    return file_sha256(store_path, progress=_bar(args, "verify"))
+
+
+def refuse_unverified(args, store_path, want, hub_name) -> None:
+    """The archive downloaded is the one the hub states, whatever host served it: else refused by name, kept as
+    `<name>.unverified`, never extracted."""
+    store_path = Path(store_path)
+    got = _said_sha256(args, store_path)
     if want and got == want:
         return
     store_path.replace(kept := Path(str(store_path) + ".unverified"))
@@ -223,14 +228,19 @@ def refuse_unverified(args, store_path, want, hub_name) -> None:
 
 def _download_container(args, url, store_path, file_size, want, hub_name) -> int:
     """The hub's archive at `store_path`, verified; returns its size. An archive already there under its final name
-    (an earlier run reached 100 % and stopped while verifying or extracting) is verified and reused, never fetched
-    again; else it is downloaded, resumed from its partial."""
+    whose sha256 is the hub's (an earlier run reached 100 % and stopped while verifying or extracting) is reused,
+    never fetched again; one with another sha256 (an older version a previous import left in the store) is replaced
+    by a fresh download, never refused; else the archive is downloaded, resumed from its partial."""
     import requests
     file_name = store_path.name
-    reused = bool(want) and store_path.is_file()
-    if reused:
-        log.info(f"{file_name} is already in the store: verifying it instead of downloading it again.")
-    else:
+    reused = False
+    if want and store_path.is_file():
+        log.info(f"{file_name} is already in the store: checking it before downloading it again.")
+        reused = _said_sha256(args, store_path) == want
+        if not reused:
+            log.info(f"An older {file_name} in the store is replaced: downloading the hub's.")
+            store_path.unlink()
+    if not reused:
         try:
             download_resumable(url, store_path, total_hint=file_size, desc=file_name, get=requests.get,
                                on_retry=_retrying_event(args, file_name), progress=_bar(args, "download"))
@@ -241,7 +251,7 @@ def _download_container(args, url, store_path, file_size, want, hub_name) -> int
             have = part.stat().st_size if part.exists() else 0
             _die(args, f"ERROR: Connection lost during download ({e}).",
                  f"   {format_size(have)} are kept in {part}; re-run the same command to resume from there.")
-    refuse_unverified(args, store_path, want, hub_name)
+        refuse_unverified(args, store_path, want, hub_name)
     size = store_path.stat().st_size
     _ev(args, "downloaded", file=file_name, store=str(store_path), bytes=size, **({"reused": True} if reused else {}))
     return size

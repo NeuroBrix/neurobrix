@@ -237,16 +237,22 @@ def test_an_archive_already_finished_in_the_store_is_verified_and_reused_never_f
     assert (tmp_path / "cache" / NAME / "manifest.json").exists()
 
 
-def test_a_finished_archive_whose_sha256_is_not_the_hubs_is_refused_as_unverified(tmp_path, monkeypatch, capsys):
+def test_an_older_archive_left_in_the_store_is_replaced_by_the_hubs_never_refused(tmp_path, monkeypatch, capsys):
+    """The hub's file name does not change between container versions and `neurobrix remove` keeps the store archive:
+    an older archive found under that name is the normal update path, never an error. It is checked, found to be
+    another version, and the hub's archive is downloaded once and installed."""
     body = _archive(tmp_path)
     _wire(monkeypatch, tmp_path, body)
     gets = _blob_gets(monkeypatch)
     (tmp_path / "store").mkdir()
-    (tmp_path / "store" / f"{NAME}.nbx").write_bytes(stale := body + b"stale")
+    (tmp_path / "store" / f"{NAME}.nbx").write_bytes(body + b"an older version")
     code, events, _err = _run(capsys, _args())
-    assert code == 1 and gets == [] and events[-1]["event"] == "error"
-    assert (tmp_path / "store" / f"{NAME}.nbx.unverified").read_bytes() == stale
-    assert not (tmp_path / "store" / f"{NAME}.nbx").exists() and not (tmp_path / "cache" / NAME).exists()
+    assert code == 0 and len(gets) == 1
+    done = [e for e in events if e["event"] == "downloaded"][0]
+    assert "reused" not in done and done["bytes"] == len(body)
+    assert (tmp_path / "store" / f"{NAME}.nbx").read_bytes() == body
+    assert not (tmp_path / "store" / f"{NAME}.nbx.unverified").exists()
+    assert (tmp_path / "cache" / NAME / "manifest.json").exists()
 
 
 def test_after_the_download_the_verification_and_the_extraction_are_seen_progressing(tmp_path, monkeypatch, capsys):
