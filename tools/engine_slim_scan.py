@@ -722,6 +722,14 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
             bindings[q] = _module_bindings(trees[q], _module_name(q, repo, library))
         return bindings[q]
 
+    # A module-level function called under an alias (`from m import f as _g; _g(...)`): {"m.f": [(file, call)]}, so
+    # the parameter rule reads the alias's calls as the function's own call sites
+    aliased: Dict[str, List[Tuple[Path, ast.Call]]] = defaultdict(list)
+    for q, r in refs.items():
+        for alias, target in bound_of(q).items():
+            if alias in r.calls and alias != target.rsplit(".", 1)[-1]:
+                aliased[target].extend((q, c) for c in r.calls[alias])
+
     findings: List[Finding] = []
 
     # 1. dead
@@ -799,11 +807,12 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 if target:
                     findings.append(("wrapper", _rel(p, repo, library), node.name, f"only hands its parameters to {target}"))
                 sites = calls.get(node.name, [])
-                given = handed.get(node.name, [])
+                given = [(q, e) for q, e in handed.get(node.name, [])
+                         if _hands_this(e, node.name, mod, _module_name(q, repo, library), bound_of(q),
+                                        id(node) in module_level)]
                 if id(node) in module_level:
-                    sites = [(q, c) for q, c in sites if _calls_module(c, mod, bound_of(q))]
-                    given = [(q, e) for q, e in given
-                             if _calls_module(ast.Call(func=e, args=[], keywords=[]), mod, bound_of(q))]
+                    sites = [(q, c) for q, c in sites if _calls_module(c, mod, bound_of(q))] + \
+                        aliased.get(f"{mod}.{node.name}", [])
                 if given:
                     continue     # handed on as a value: its callee calls it under another name, sites unreadable
                 for param, default in _defaulted(node):
@@ -949,6 +958,19 @@ def _module_bindings(t: ast.Module, here: str) -> Dict[str, str]:
             for a in n.names:
                 out[a.asname or a.name] = f"{base}.{a.name}" if base else a.name
     return out
+
+
+def _hands_this(e: ast.expr, name: str, mod: str, here: str, bound: Dict[str, str], module_level: bool) -> bool:
+    """Whether the value `e`, handed on in module `here`, is THIS function `mod.name`, not a namesake. A bare name is
+    it only where it is bound to it: in its own module, or imported from it (`from mod import name`); a method is never
+    a bare name. An attribute is a module-level function when its receiver names `mod` (`_calls_module`), and a method
+    when it is read on an object (`self.name`, `obj.name`). A local or a parameter of the same name elsewhere (`mark`,
+    `cache_dir`) is not it."""
+    if isinstance(e, ast.Name):
+        return module_level and (here == mod or bound.get(name) == f"{mod}.{name}")
+    if module_level:
+        return _calls_module(ast.Call(func=e, args=[], keywords=[]), mod, bound)
+    return True
 
 
 def _calls_module(c: ast.Call, mod: str, bound: Dict[str, str]) -> bool:
