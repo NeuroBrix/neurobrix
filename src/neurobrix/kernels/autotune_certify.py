@@ -1665,8 +1665,8 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
         raise RuntimeError(f"--census {census_path}: REFUSED — the certifier certifies the committed census table of "
                            f"the profile and the card's memory class, and nothing else (the owner's method, 2026-09-28)")
     _refuse_unknown_models(vendor, profile, certifying_class, models)
-    shapes, reprove_from, ledger = _key_source(vendor, profile, certifying_class, models, keys_path,
-                                               reprove_epoch_from, out, log)
+    shapes, reprove_from, ledger, key_source = _key_source(vendor, profile, certifying_class, models, keys_path,
+                                                           reprove_epoch_from, out, log)
     tuners = census_tuners(shapes)
     if kernels:
         want = set(kernels)
@@ -1674,7 +1674,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     rng = np.random.default_rng(20260907)   # one draw for every certification: a key's witness is reproducible
     summary: Dict[str, Any] = {"vendor": vendor, "profile": profile, "directory": str(root), "kernels": {},
                                "certified": 0, "skipped": 0, "failed": 0, "unreachable": 0,
-                               "excluded_configs": 0, "started": time.time()}
+                               "excluded_configs": 0, "key_source": key_source, "started": time.time()}
     # Certifications reach their file at a BOUNDED SHARE of the pass (`_BoundedWriter`); every
     # pending one is written before this function returns, on every path.
     writer = _BoundedWriter(vendor, profile)
@@ -1753,11 +1753,47 @@ def _refuse_unknown_models(vendor: str, profile: str, certifying_class, models) 
                            f"matched nothing would certify nothing and report success")
 
 
+#: the proof mark of a key certified from this machine's local sweep store (no census table for its profile)
+LOCAL_STORE = "local-store"
+
+
+def mark_key_source(entry: dict, key_source: Optional[str]) -> dict:
+    """A certificate made from the local sweep store says so in its proof (`key_source: local-store`); a census
+    certificate's proof stays exactly as it was."""
+    if key_source == LOCAL_STORE:
+        entry["proof"]["key_source"] = LOCAL_STORE
+    return entry
+
+
+def local_sweep_store(vendor: str, profile: str, memory_class) -> Path:
+    """This machine's local sweep store: the file its `--triton` runs keep the swept keys in
+    (`autotune_configs_<arch>-<generator>-e<bits epoch>.json` in the replay cache, the library's current epoch). No
+    store, or an empty one, is refused with the run to do first; several (cards of different kinds) are named, one to
+    pass with `--keys`."""
+    where = Path(os.environ.get("NEUROBRIX_REPLAY_CACHE") or (_engine_home() / "replay_cache"))
+    found = sorted(where.glob(f"autotune_configs_*-e{C.BITS_EPOCH}.json")) if where.is_dir() else []
+    found = [f for f in found if f.stat().st_size > 2]          # "{}": a store with no key
+    if not found:
+        raise RuntimeError(
+            f"no census table ships for {vendor}/{profile} {memory_class} GB and this machine has no local sweep store "
+            f"in {where} yet. Run the models you use once on the Triton engine first (for example "
+            f"`neurobrix run --model <model> --prompt \"Hello\" --triton`): the keys no certificate covers are swept "
+            f"and kept there. Then run this command again.")
+    if len(found) > 1:
+        raise RuntimeError(f"no census table ships for {vendor}/{profile} {memory_class} GB and {where} holds "
+                           f"{len(found)} local sweep stores (one per kind of card): pass the one of this card with "
+                           f"--keys: " + ", ".join(f.name for f in found))
+    return found[0]
+
+
 def _key_source(vendor, profile, certifying_class, models, keys_path, reprove_epoch_from, out, log):
-    """(shapes, reprove_from, ledger) of a certification: the stored tree's keys of another bits epoch (an epoch
-    re-prove, its ledger opened in the draft `out` with the unreadable keys noted), a key list, or the census table of
-    the profile and the card's class — said in one line."""
+    """(shapes, reprove_from, ledger, key source) of a certification: the stored tree's keys of another bits epoch (an
+    epoch re-prove, its ledger opened in the draft `out` with the unreadable keys noted), a key list, the census table of
+    the profile and the card's class, or, when no census table ships for them, this machine's local sweep store
+    (`local_sweep_store`, its proofs marked `key_source: local-store`) — said in one line."""
+    from neurobrix.kernels import census_table as T
     reprove_from = ledger = None
+    key_source = "census"
     if reprove_epoch_from is not None:
         shapes, reprove_from, unreadable = stored_epoch_keys(vendor, profile, reprove_epoch_from, certifying_class)
         ledger = ReproveLedger(Path(out) / REPROVE_LEDGER)
@@ -1766,13 +1802,18 @@ def _key_source(vendor, profile, certifying_class, models, keys_path, reprove_ep
         log(f"[certify] re-prove of bits epoch {C.BITS_EPOCH} from {reprove_epoch_from} into the draft {out}: "
             f"{len(reprove_from)} stored key(s) of class {certifying_class} GB, {len(unreadable)} unreadable; "
             f"ledger {ledger.path}")
+        source, key_source = f"stored tree {reprove_epoch_from}", "stored-tree"
+    elif keys_path:
+        shapes, source, key_source = keys_file(keys_path), f"key list {keys_path}", "key-list"
+    elif not models and not T.table_path(vendor, profile, certifying_class).exists():
+        store = local_sweep_store(vendor, profile, certifying_class)
+        shapes, source, key_source = keys_file(str(store)), f"local sweep store {store} (no census table ships for " \
+                                                            f"{vendor}/{profile})", LOCAL_STORE
     else:
-        shapes = keys_file(keys_path) if keys_path else census(vendor, profile, certifying_class, models)
-    source = (f"stored tree {reprove_epoch_from}" if reprove_epoch_from is not None
-              else f"key list {keys_path}" if keys_path else f"census table {vendor}/{profile}")
+        shapes, source = census(vendor, profile, certifying_class, models), f"census table {vendor}/{profile}"
     log(f"[certify] {source} {certifying_class} GB: "
         f"{sum(len(v) for v in shapes.values())} distinct key(s) over {len(shapes)} kernel(s)")
-    return shapes, reprove_from, ledger
+    return shapes, reprove_from, ledger, key_source
 
 
 def _ledger_note(ledger, root, certifying_class, path, ktext, outcome, t0, reason="") -> None:
@@ -1972,7 +2013,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 continue
             _release_between_keys()
             try:
-                C.file_certification(entries, ktext, entry)   # by the class its proof names; refused without one
+                C.file_certification(entries, ktext, mark_key_source(entry, summary.get("key_source")))   # by its class
             except ValueError as exc:
                 summary["failed"] += 1
                 log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: REFUSED — {exc}")

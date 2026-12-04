@@ -436,7 +436,9 @@ commands, are in nbxtensor's README,
 
 1. Run the models you use with `--triton`; the keys no certificate covers are swept and kept in
    `~/.neurobrix/replay_cache/`.
-2. Certify them: `neurobrix autotune certify --profile <your device file> --keys <the kept keys> --out ./my-certificates`.
+2. Certify them: `neurobrix autotune certify --profile <your device file> --out ./my-certificates`. When no census
+   table ships for your GPU's profile, the certifier reads the kept keys from that local store by itself and says
+   how many and where (pass `--keys <file>` to certify another list).
 3. Check that they are served: the same run with `NEUROBRIX_AUTOTUNE_CERTIFIED_DIR=./my-certificates`
    and `--certified-only` says `0 swept at runtime` and gives the same output.
 4. Share them: add the files under `src/neurobrix/config/autotune/<vendor>/<profile>/` and open

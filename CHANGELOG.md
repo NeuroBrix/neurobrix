@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - **`NBXContainer.get_graph()`, its deprecated alias `get_topology()`, and `WeightLoader.get_graph()`**: nothing in the engine called them, and the container's two always answered `None` (the graph they named was never loaded into it). A component's graph is read from `NBXContainer.get_neural_components()` (`component.graph`).
+- **`neurobrix.core.config` no longer exports `get_block_sizes`, `get_bmm_config` and `get_sdpa_block_size`**: nothing read them, and they answered a tile size of their own (64/64/32/4) for any profile that did not state one.
 
 ### Fixed
+- **`neurobrix autotune certify` works on every GPU family**: on a profile no census table ships for (an RTX 40 card, for example) it stopped with "there is no census table"; it now certifies the keys your own `--triton` runs swept and kept on this machine, says how many and where, and marks those certificates as made from the local store. With nothing swept yet it says which run to do first.
 - **`neurobrix info --json` says which container versions this engine loads**: `supported_container_versions` (`min`, `max`), read from the range the loader checks, so a front end can offer to update an outdated model or the engine before loading anything.
 - **A MoE router that selects its experts on choice scores and cannot be fused is refused with the whole reason**: the refusal named only the dispatch the matcher could not bind; it now also says the router selects on choice scores, what marks them (the score function, the choice bias, the group geometry) and that only the choice-score matcher may fuse it, as GLM-4.7-Flash's 46 routers are.
 - **`neurobrix autotune certify` always reads the Triton engine's hardware profile and memory figures**: the certification proves the Triton engine's kernels, but it took the hardware profile and the process memory it prices each key against from whichever engine the machine would run by default, so on Windows (where the default engine is the PyTorch one) it read the PyTorch engine's. It now always reads the Triton engine's own.
