@@ -1,6 +1,6 @@
 """R16 on a real card: the driver's VMM primitives as `memory.vmm.Vmm` calls them (reserve, create, map + access,
 unmap, release), and the allocator's large class growing in an expandable range with the reclaim at a refusal — the
-pinned remainder of nbxtensor's `test_the_large_class_grows_in_an_expandable_range` on the device itself, under an imposed rung.
+pinned remainder of nbxtensor's `tests/test_the_large_class_grows_in_an_expandable_range.py` on the device itself, under an imposed rung.
 
 What each test would do if the code were wrong: a mapped chunk the device cannot write (red: the memset fails); the
 10 MB request refused although the free remainder's chunks were whole (red); bytes written in a live block changed by
