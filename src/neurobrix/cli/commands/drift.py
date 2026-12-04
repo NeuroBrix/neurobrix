@@ -8,7 +8,6 @@ Triton branch must not), through the same CLI as a user's request. The
 report is written beside the dumps (`<out>/drift.json`, `drift.txt`)."""
 from __future__ import annotations
 
-import shlex
 import json
 import os
 import subprocess
@@ -16,6 +15,8 @@ import subprocess
 from neurobrix.core.paths import engine_home as _engine_home
 import sys
 from pathlib import Path
+
+from neurobrix.core.runtime.command_line import printable
 
 
 def _passthrough(args, exclude: set) -> list:
@@ -59,7 +60,7 @@ def cmd_drift(args) -> int:
             ("engine", ["--triton"], out / "engine.jsonl"))
     print("=" * 70)
     print(f"NeuroBrix Drift — {args.model}: the ATen oracle ({args.oracle}) against the Triton engine, per op")
-    print(f"   request: {' '.join(request)}")
+    print(f"   request: {printable(request)}")
     print(f"   dumps and report: {out}")
     print("=" * 70)
     for name, flags, dump in arms:
@@ -72,7 +73,7 @@ def cmd_drift(args) -> int:
         cmd = nbx + ["run", "--model", one_name] + request + flags + ["--output", str(output)]
         log = out / f"{name}.log"
         with open(log, "w") as fh:
-            fh.write("$ " + shlex.join(cmd) + "\n")
+            fh.write("$ " + printable(cmd) + "\n")
             fh.flush()
             rc = subprocess.run(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT).returncode
         print(f"[drift] {name} arm exited {rc}; dump {dump} ({dump.stat().st_size if dump.exists() else 0} bytes) — log {log}")

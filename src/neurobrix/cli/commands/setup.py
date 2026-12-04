@@ -1,7 +1,6 @@
 """`neurobrix setup` CLI command — data-driven runtime build installer & verifier."""
 from __future__ import annotations
 
-import shlex
 import json
 import os
 import re
@@ -34,6 +33,7 @@ _STRIP_PIP_ENV = (
 
 
 from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable  # single source
+from neurobrix.core.runtime.command_line import printable
 
 
 def _installer_env(base: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
@@ -225,7 +225,7 @@ def cmd_setup(args) -> int:
             return 0
 
     cmd = _build_installer_cmd(plan)
-    print(f"Running: {shlex.join(cmd)}")
+    print(f"Running: {printable(cmd)}")
     proc = subprocess.run(cmd, env=_installer_env())
     if proc.returncode != 0:
         print(f"Installation failed (exit code {proc.returncode}).", file=sys.stderr)
