@@ -111,7 +111,9 @@ def _ensure_default_dir(default: Path, key: str) -> Path:
     return default
 
 
-def _configured() -> dict:
+def read_config() -> dict:
+    """The machine's configuration file as one object ({} when there is none): the paths, and the settings a person
+    chose (`core.settings`). Refused by name when it cannot be read or is not a JSON object."""
     try:
         text = CONFIG_FILE.read_text()
     except FileNotFoundError:
@@ -132,13 +134,26 @@ def _configured() -> dict:
     return data
 
 
+
+def write_config(data: dict) -> None:
+    """Replace the configuration file with `data` in one motion (a temp file beside it, then os.replace): a reader
+    never sees half a file, and a writer that dies leaves the previous one whole."""
+    import tempfile
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=CONFIG_FILE.parent, prefix=f"{CONFIG_FILE.name}.", suffix=".tmp",
+                                     delete=False) as f:
+        f.write(json.dumps(data, indent=2) + "\n")
+    if CONFIG_FILE.exists():                  # the temp file is created 0600: the file keeps the mode it had
+        os.chmod(f.name, CONFIG_FILE.stat().st_mode & 0o7777)
+    os.replace(f.name, CONFIG_FILE)
+
 def _resolve(key: str, default: Path, *, create: bool) -> Path:
     # Absolute from here on: a relative setting read against whatever directory the process happens to be in is
     # a different place for every caller that changes it, and a record that states it says nothing.
     env = os.environ.get(_ENV[key])
     if env:
         return _checked(Path(env).expanduser().absolute(), f"${_ENV[key]}")
-    cfg = _configured().get(key)
+    cfg = read_config().get(key)
     if cfg:
         return _checked(Path(str(cfg)).expanduser().absolute(), f"{CONFIG_FILE}:{key}")
     if create:
@@ -182,7 +197,7 @@ def engine_home() -> Path:
     env = os.environ.get(_ENV["home"])
     if env:
         return Path(env).expanduser()
-    cfg = _configured().get("home")
+    cfg = read_config().get("home")
     if cfg:
         return Path(str(cfg)).expanduser()
     return Path.home() / ".neurobrix"
@@ -203,7 +218,7 @@ def describe() -> dict:
     """What each location is and WHO said so — for `neurobrix info` and for a
     person who needs to know whether a run read the mount or the local disk."""
     out = {}
-    cfg = _configured()
+    cfg = read_config()
     for key, fn in (("home", neurobrix_home), ("cache", cache_dir), ("store", store_dir)):
         if os.environ.get(_ENV[key]):
             said = f"${_ENV[key]}"

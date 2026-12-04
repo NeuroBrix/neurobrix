@@ -18,6 +18,7 @@ A default of `—` means the value comes from elsewhere: the model's container, 
 | [`list`](#list) | List installed models |
 | [`remove`](#remove) | Remove a model (cache, store, or both) |
 | [`clean`](#clean) | Wipe all downloaded models (store and/or cache) |
+| [`config`](#config) | Read or change an engine setting |
 | [`hub`](#hub) | Browse models on the NeuroBrix registry |
 | [`serve`](#serve) | Start persistent model serving daemon |
 | [`chat`](#chat) | Interactive chat with running daemon |
@@ -155,7 +156,8 @@ neurobrix import [options] model_ref
 | `model_ref` | required | Model reference: org/name (e.g., TinyLlama/TinyLlama-1.1B-Chat-v1.0) |
 | `--registry` `REGISTRY` | — | Registry URL (default: https://neurobrix.org) |
 | `--force` | off | Re-download even if already cached |
-| `--no-keep` | off | Delete .nbx from store after extraction (saves disk space) |
+| `--keep` | off | Keep the downloaded .nbx in the store after the install (default: the keep_archive setting, false: removed once the model is installed) |
+| `--no-keep` | off | Remove the downloaded .nbx after the install even when keep_archive is true |
 | `--container` `FILE.nbx` | — | Install from (or record the name of an entry installed from) a container this machine already holds, verified against the sha256 the hub serves; nothing is downloaded |
 | `--accept-license` | off | Record acceptance of the model license non-interactively (for scripts/CI; equivalent: NBX_ACCEPT_LICENSE=1) |
 | `--json` | off | One NDJSON event per phase on stdout (info, license, download with byte counts, downloaded, extracting, installed, done \| error); human lines on stderr |
@@ -229,7 +231,7 @@ neurobrix list [options]
 
 | argument | default | description |
 |---|---|---|
-| `--store` | off | Show .nbx files in store (~/.neurobrix/store/) |
+| `--store` | off | Show the .nbx archives kept in the store (import --keep, or keep_archive) |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
@@ -237,7 +239,7 @@ neurobrix list [options]
 
 Remove a model (cache, store, or both).
 
-Remove a model from cache, store, or both.
+Remove a model from the cache; --store or --all: its .nbx archive too, when one was kept.
 
 ```
 neurobrix remove [options] model_name
@@ -246,16 +248,16 @@ neurobrix remove [options] model_name
 | argument | default | description |
 |---|---|---|
 | `model_name` | required | Model name to remove (e.g., Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers) |
-| `--store` | off | Remove from store only (keep cache) |
-| `--all` | off | Remove from both cache and store |
+| `--store` | off | Remove only its kept .nbx archive from the store (the model stays installed) |
+| `--all` | off | Remove the model and its kept .nbx archive |
 | `--json` | off | One JSON record of what was removed on stdout; human lines on stderr |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
 Examples:
   neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers             # Cache only (default)
-  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --store     # Store only (.nbx archive)
-  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --all       # Both cache and store
+  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --store     # Its kept .nbx archive only
+  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --all       # The model and its kept archive
 ```
 
 ## clean
@@ -277,6 +279,33 @@ neurobrix clean [options]
 | `--dry-run` | off | Say what would be deleted, with sizes; delete nothing |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py); needs -y or --dry-run |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+
+## config
+
+Read or change an engine setting.
+
+Read or change an engine setting, kept in ~/.neurobrix/paths.json beside the configured paths.
+
+```
+neurobrix config [options] action key [value]
+```
+
+| argument | default | description |
+|---|---|---|
+| `action` | required | get: print the value; set: write it |
+| `key` | required | the setting (listed below) |
+| `value` | — | the new value (set only) |
+| `--json` | off | one JSON record on stdout: {"key", "value", "default"}, or {"error"} (exit 1) |
+| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+
+```text
+Settings:
+  keep_archive  (bool, default false): keep the downloaded .nbx in the store after `import` installs the model (default: removed, one copy per model)
+
+Examples:
+  neurobrix config get keep_archive
+  neurobrix config set keep_archive true
+```
 
 ## hub
 

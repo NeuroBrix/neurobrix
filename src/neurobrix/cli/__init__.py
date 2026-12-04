@@ -178,6 +178,36 @@ def _add_verbose(p, top: bool = False) -> None:
                    help='-v: the engine\'s developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both)')
 
 
+def _add_keep_flags(import_parser) -> None:
+    """`import --keep | --no-keep`: this import's choice over the `keep_archive` setting (core/settings.py)."""
+    keep = import_parser.add_mutually_exclusive_group()
+    keep.add_argument('--keep', action='store_true', dest='keep',
+                      help='Keep the downloaded .nbx in the store after the install (default: the keep_archive '
+                           'setting, false: removed once the model is installed)')
+    keep.add_argument('--no-keep', action='store_true', dest='no_keep',
+                      help='Remove the downloaded .nbx after the install even when keep_archive is true')
+
+
+def _add_config_parser(subparsers) -> None:
+    """`neurobrix config get|set <key> [<value>]`: the engine settings a person chooses (core/settings.py)."""
+    from neurobrix.core.settings import KNOWN as _SETTINGS
+    config_parser = subparsers.add_parser(
+        'config',
+        help='Read or change an engine setting',
+        description='Read or change an engine setting, kept in ~/.neurobrix/paths.json beside the configured paths.',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Settings:\n"
+               + "".join(f"  {k}  ({s['type'].__name__}, default {str(s['default']).lower()}): {s['description']}\n"
+                         for k, s in _SETTINGS.items())
+               + "\nExamples:\n  neurobrix config get keep_archive\n  neurobrix config set keep_archive true\n"
+    )
+    config_parser.add_argument('action', choices=['get', 'set'], help='get: print the value; set: write it')
+    config_parser.add_argument('key', help='the setting (listed below)')
+    config_parser.add_argument('value', nargs='?', default=None, help='the new value (set only)')
+    config_parser.add_argument('--json', action='store_true',
+                               help='one JSON record on stdout: {"key", "value", "default"}, or {"error"} (exit 1)')
+
+
 def _add_processor_parser(subparsers) -> None:
     """`neurobrix processor fetch|install|list`: a model's declared sub-components (neurobrix/processors)."""
     from neurobrix.processors.messages import COMMAND as PROCESSOR_COMMAND
@@ -462,8 +492,7 @@ def create_parser(show_dev: bool = False):
                                help=f'Model reference: org/name (e.g., {IMPORT_EXAMPLES[0]})')
     import_parser.add_argument('--registry', default=None, help=f'Registry URL (default: {REGISTRY_URL})')
     import_parser.add_argument('--force', action='store_true', help='Re-download even if already cached')
-    import_parser.add_argument('--no-keep', action='store_true', dest='no_keep',
-                               help='Delete .nbx from store after extraction (saves disk space)')
+    _add_keep_flags(import_parser)
     import_parser.add_argument('--container', default=None, metavar='FILE.nbx',
                                help='Install from (or record the name of an entry installed from) a container this '
                                     'machine already holds, verified against the sha256 the hub serves; nothing is '
@@ -486,7 +515,7 @@ def create_parser(show_dev: bool = False):
         description='Show installed models (cache) and downloaded archives (store)'
     )
     list_parser.add_argument('--store', action='store_true',
-                             help='Show .nbx files in store (~/.neurobrix/store/)')
+                             help='Show the .nbx archives kept in the store (import --keep, or keep_archive)')
     list_parser.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
 
     # ========================================
@@ -496,22 +525,24 @@ def create_parser(show_dev: bool = False):
         'remove',
         help='Remove a model (cache, store, or both)',
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description='Remove a model from cache, store, or both.',
+        description='Remove a model from the cache; --store or --all: its .nbx archive too, when one was kept.',
         epilog="""
 Examples:
   neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers             # Cache only (default)
-  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --store     # Store only (.nbx archive)
-  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --all       # Both cache and store
+  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --store     # Its kept .nbx archive only
+  neurobrix remove Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers --all       # The model and its kept archive
         """
     )
     remove_parser.add_argument('model_name', help='Model name to remove (e.g., Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers)')
     remove_parser.add_argument('--store', action='store_true',
-                               help='Remove from store only (keep cache)')
+                               help='Remove only its kept .nbx archive from the store (the model stays installed)')
     remove_parser.add_argument('--all', action='store_true',
-                               help='Remove from both cache and store')
+                               help='Remove the model and its kept .nbx archive')
     remove_parser.add_argument('--json', action='store_true', help='One JSON record of what was removed on stdout; human lines on stderr')
 
     _add_clean_subparser(subparsers)
+
+    _add_config_parser(subparsers)
 
     # ========================================
     # HUB command — Browse registry
@@ -698,6 +729,7 @@ CALLED = {
     'list': ('registry', 'cmd_list'),
     'remove': ('registry', 'cmd_remove'),
     'clean': ('registry', 'cmd_clean'),
+    'config': ('config', 'cmd_config'),
     'hub': ('registry', 'cmd_hub'),
     'info': ('info', 'cmd_info'),
     'inspect': ('info', 'cmd_inspect'),

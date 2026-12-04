@@ -69,10 +69,12 @@ def _wire(monkeypatch, tmp_path, body: bytes, gated=False, status_info=200, stat
     monkeypatch.setattr(reg, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(reg, "STORE_DIR", tmp_path / "store")
     monkeypatch.setattr(sys, "stdin", io.StringIO())
+    import neurobrix.core.paths as paths
+    monkeypatch.setattr(paths, "CONFIG_FILE", tmp_path / "paths.json")      # the settings: this test's, never the machine's
 
 
 def _args(**kw):
-    base = dict(model_ref=f"{ORG}/{NAME}", registry=REGISTRY, force=False, no_keep=False,
+    base = dict(model_ref=f"{ORG}/{NAME}", registry=REGISTRY, force=False, keep=False, no_keep=False,
                 accept_license=True, json=True)     # every model is accepted under its license at import (2026-11-01)
     base.update(kw)
     return argparse.Namespace(**base)
@@ -171,7 +173,7 @@ def test_a_model_being_installed_is_not_listed(tmp_path, monkeypatch):
 
 def test_remove_answers_with_one_record(tmp_path, monkeypatch, capsys):
     _wire(monkeypatch, tmp_path, _archive(tmp_path))
-    _run(capsys, _args())
+    _run(capsys, _args(keep=True))                      # an archive kept by choice, for `--all` to remove with the model
     try:
         reg.cmd_remove(argparse.Namespace(model_name=NAME, store=False, all=True, json=True))
     except SystemExit:
@@ -238,15 +240,15 @@ def test_an_archive_already_finished_in_the_store_is_verified_and_reused_never_f
 
 
 def test_an_older_archive_left_in_the_store_is_replaced_by_the_hubs_never_refused(tmp_path, monkeypatch, capsys):
-    """The hub's file name does not change between container versions and `neurobrix remove` keeps the store archive:
-    an older archive found under that name is the normal update path, never an error. It is checked, found to be
-    another version, and the hub's archive is downloaded once and installed."""
+    """The hub's file name does not change between container versions and an archive kept by choice stays in the
+    store: an older archive found under that name is the normal update path, never an error. It is checked, found to
+    be another version, and the hub's archive is downloaded once and installed (and kept, as asked)."""
     body = _archive(tmp_path)
     _wire(monkeypatch, tmp_path, body)
     gets = _blob_gets(monkeypatch)
     (tmp_path / "store").mkdir()
     (tmp_path / "store" / f"{NAME}.nbx").write_bytes(body + b"an older version")
-    code, events, _err = _run(capsys, _args())
+    code, events, _err = _run(capsys, _args(keep=True))
     assert code == 0 and len(gets) == 1
     done = [e for e in events if e["event"] == "downloaded"][0]
     assert "reused" not in done and done["bytes"] == len(body)
@@ -277,3 +279,92 @@ def test_a_person_sees_a_line_before_the_sha256_check(tmp_path, monkeypatch, cap
     _wire(monkeypatch, tmp_path, _archive(tmp_path))
     reg.cmd_import(_args(json=False))                   # a person's run: human lines, no events
     assert any(r.getMessage().startswith(f"Verifying {NAME}.nbx (sha256, ") for r in caplog.records)
+
+
+# One copy per model: once the archive is verified (the hub's sha256) and installed (the entry renamed into place with
+# its manifest), the archive the import downloaded leaves the store, unless the person keeps it — `--keep` on the
+# import, or the setting `keep_archive` (`neurobrix config set keep_archive true`); `--no-keep` drops it whatever the
+# setting says. A container the person gave (`--container`) is theirs and never deleted, wherever it lies.
+
+def _done(events):
+    return [e for e in events if e["event"] == "done"][-1]
+
+
+def test_a_downloaded_archive_leaves_the_store_once_the_model_is_installed(tmp_path, monkeypatch, capsys):
+    _wire(monkeypatch, tmp_path, _archive(tmp_path))
+    code, events, err = _run(capsys, _args())
+    archive = tmp_path / "store" / f"{NAME}.nbx"
+    assert code == 0 and (tmp_path / "cache" / NAME / "manifest.json").exists()
+    assert not archive.exists()
+    assert _done(events)["archive_kept"] is False and _done(events)["archive_removed"] == str(archive)
+    assert _done(events)["store"] is None
+    assert f"Removed the downloaded archive {NAME}.nbx (" in err and "--keep" in err and "keep_archive" in err
+
+
+def test_keep_on_the_import_keeps_the_archive(tmp_path, monkeypatch, capsys):
+    _wire(monkeypatch, tmp_path, _archive(tmp_path))
+    code, events, _ = _run(capsys, _args(keep=True))
+    archive = tmp_path / "store" / f"{NAME}.nbx"
+    assert code == 0 and archive.exists()
+    assert _done(events)["archive_kept"] is True and _done(events)["archive_removed"] is None
+    assert _done(events)["store"] == str(archive)
+
+
+def test_the_keep_archive_setting_keeps_the_archive_and_no_keep_overrides_it(tmp_path, monkeypatch, capsys):
+    _wire(monkeypatch, tmp_path, _archive(tmp_path))
+    (tmp_path / "paths.json").write_text(json.dumps({"keep_archive": True}))
+    code, events, _ = _run(capsys, _args())
+    assert code == 0 and (tmp_path / "store" / f"{NAME}.nbx").exists() and _done(events)["archive_kept"] is True
+    code, events, _ = _run(capsys, _args(force=True, no_keep=True))
+    assert code == 0 and not (tmp_path / "store" / f"{NAME}.nbx").exists() and _done(events)["archive_kept"] is False
+
+
+def test_a_hand_written_bad_setting_never_fails_an_import_that_installed(tmp_path, monkeypatch, capsys):
+    """The setting is read once the model is installed: a value of the wrong type written by hand keeps the archive,
+    says so in one line, and the import still ends as the success it is."""
+    _wire(monkeypatch, tmp_path, _archive(tmp_path))
+    (tmp_path / "paths.json").write_text(json.dumps({"keep_archive": "yes"}))
+    code, events, err = _run(capsys, _args())
+    assert code == 0 and _done(events)["archive_kept"] is True
+    assert (tmp_path / "store" / f"{NAME}.nbx").exists() and (tmp_path / "cache" / NAME / "manifest.json").exists()
+    assert "keep_archive" in err and "the archive is kept" in err
+
+
+@pytest.mark.parametrize("in_store", [False, True])
+def test_a_container_the_person_gave_is_never_deleted(tmp_path, monkeypatch, capsys, in_store):
+    body = _archive(tmp_path)
+    _wire(monkeypatch, tmp_path, body)
+    where = tmp_path / ("store" if in_store else "mine")
+    where.mkdir()
+    given = where / f"{NAME}.nbx"
+    given.write_bytes(body)
+    for extra in ({}, {"no_keep": True, "force": True}):
+        code, events, _ = _run(capsys, _args(container=str(given), **extra))
+        assert code == 0 and given.read_bytes() == body
+        assert _done(events)["archive_kept"] is True and _done(events)["archive_removed"] is None
+    assert (tmp_path / "cache" / NAME / "manifest.json").exists()
+
+
+def test_a_failed_extraction_keeps_the_archive_for_the_next_try(tmp_path, monkeypatch, capsys):
+    _wire(monkeypatch, tmp_path, _archive(tmp_path))
+
+    def boom(store_path, cache_path, **kw):
+        raise ValueError("member refused")
+    monkeypatch.setattr(reg, "extract_container", boom)
+    with pytest.raises(ValueError):
+        reg.cmd_import(_args())
+    assert (tmp_path / "store" / f"{NAME}.nbx").read_bytes() == _archive(tmp_path)
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_an_archive_reused_from_the_store_is_kept_as_asked_or_removed_once_installed(
+        tmp_path, monkeypatch, capsys, keep):
+    body = _archive(tmp_path)
+    _wire(monkeypatch, tmp_path, body)
+    gets = _blob_gets(monkeypatch)
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / f"{NAME}.nbx").write_bytes(body)
+    code, events, _ = _run(capsys, _args(keep=keep))
+    assert code == 0 and gets == [] and [e for e in events if e["event"] == "downloaded"][0]["reused"] is True
+    assert (tmp_path / "store" / f"{NAME}.nbx").exists() is keep and _done(events)["archive_kept"] is keep
+    assert (tmp_path / "cache" / NAME / "manifest.json").exists()

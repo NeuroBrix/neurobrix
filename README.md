@@ -403,20 +403,22 @@ PyTorch is installed and the Triton engine where it is not.
 
 ```bash
 neurobrix hub [--category CATEGORY] [--search TERM]   # browse the hub
-neurobrix import <org>/<name> [--no-keep] [--force]   # download and install
+neurobrix import <org>/<name> [--keep] [--force]      # download and install
 neurobrix list [--store]                              # installed models by name / downloaded archives
-neurobrix remove <org>/<name> [--all]                 # remove from the cache (and the store)
+neurobrix remove <org>/<name> [--all]                 # remove from the cache (and a kept archive)
 neurobrix clean --all -y                              # remove everything
 neurobrix info --models --hardware --system           # what is installed and detected
 neurobrix inspect <name or model.nbx>                 # look inside a container
 neurobrix validate <model.nbx>                        # check a container's integrity
 ```
 
-Downloaded archives are kept in `~/.neurobrix/store/` and extracted models in
-`~/.neurobrix/cache/`. `--no-keep` deletes the archive once it is extracted. `import --container FILE.nbx`
-installs from a container already on the machine, checked against the sha256 the hub serves. Read commands
+Extracted models live in `~/.neurobrix/cache/`. The `.nbx` archive is downloaded to `~/.neurobrix/store/` and
+removed once the model is installed: one copy per model. Keep it with `import --keep`, or for every import with
+`neurobrix config set keep_archive true` (`--no-keep` removes it whatever the setting says); a kept archive is
+reused by the next import when it is still the hub's. `import --container FILE.nbx` installs from a container
+already on the machine, checked against the sha256 the hub serves, and never deletes it. Read commands
 (`info`, `list`, `hub`, `inspect`, `doctor`, `run --explain-plan`) accept `--json` for
-scripting; so do `import` (one event per phase) and `remove`.
+scripting; so do `import` (one event per phase), `remove` and `config`.
 
 A model may declare sub-components (a text front end, for one). They are downloaded once, at its first run, and
 checked against the checksum its container states. `neurobrix processor fetch <model> [--to FOLDER]`,
