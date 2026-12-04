@@ -1,22 +1,26 @@
-"""A MoE router that selects its experts on choice scores is refused by name, and its group top-k's are not routers.
+"""A MoE router that selects its experts on choice scores is fused only by the choice-score matcher, and one it cannot
+bind is refused by name; its group top-k's are not routers.
 
 The sigmoid grouped router (score = sigmoid(router mm), a choice bias of the expert count added for the selection
 only, a group mask that zeroes the experts of the groups not kept, the final top-k on those masked scores, the
-weights GATHERED from the unbiased scores, renormalised and scaled) selects on scores it never weights with. Both
-matchers of the recogniser bind the top-k input as the gate scores, and the fused dispatch re-selects and
-renormalises them: the biased, masked scores would become the weights, without the scale, and no error. Until a
-routing op that reads this cluster is bound, the recogniser refuses it, by structure, with a reason that says what
-is missing; it never hands it to a matcher.
+weights GATHERED from the unbiased scores, renormalised and scaled) selects on scores it never weights with. A plain
+matcher binds the top-k input as the gate scores, and the fused dispatch re-selects and renormalises them: the
+biased, masked scores would become the weights, without the scale, and no error. So a choice router reaches a matcher
+only with its parsed choice plan (score function, choice bias, group geometry, scale read from the graph); the real
+GLM-4.7-Flash graph fuses all 46 of its routers that way (test_the_choice_score_moe_router_fuses_and_matches_reference).
+The small cluster built here dispatches through an index of the stacked slab, which the choice matcher does not bind:
+it is refused by name, the refusal saying the router selects on choice scores, what marks them, and what could not be
+bound — never fused with the choice scores as weights.
 
 The router is the top-k that reaches the dispatch. The group cluster's own top-k's (top-2 inside each group, the
 group top-k) are part of that router: they are not listed as routers left unfused, at n_group 1 (the group top-k
 keeps one group, k = 1) as at n_group 8 (it keeps 4, k = 4).
 
 What these tests would do if the code were wrong:
-  * before this refusal, the per-expert matcher was handed the router top-k (it binds its input as the gate scores)
-    and the declared pass died on the inner top-k with "no matcher recognised an expert block behind it" or on the
-    stacked matcher's "the top-k neither feeds a softmax nor reads one" — no word of what the cluster needs; the
-    matcher and reason asserts fail;
+  * a matcher handed the router without its choice plan (the plain path, the scores as weights): the plan assert
+    fails;
+  * a refusal that lost what makes the router a choice router (the score source, the bias, the group geometry), or
+    named a group top-k as the router: the reason asserts fail;
   * a router walk that took the group top-k's for routers lists them in `unfused_routers`; the count assert fails;
   * a walk that refused a plain softmax router (or a logits bias after the router mm) would stop a served model:
     the softmax-first block of the stacked test still fuses here.
@@ -113,7 +117,7 @@ GEOMETRIES = [(1, 1), (8, 4)]
 
 
 @pytest.mark.parametrize("n_group,topk_group", GEOMETRIES)
-def test_a_declared_grouped_router_is_refused_by_name(n_group, topk_group):
+def test_a_declared_grouped_router_the_choice_matcher_cannot_bind_is_refused_by_name(n_group, topk_group):
     g = grouped_router(n_group, topk_group)
     with pytest.raises(RuntimeError) as err:
         MF.detect_and_fuse_moe(g, "llm", declared=True, tokens=moe_tokens())
@@ -121,20 +125,23 @@ def test_a_declared_grouped_router_is_refused_by_name(n_group, topk_group):
     assert "1 router(s) of a declared MoE left unfused" in msg, msg
     assert "topk:" in msg and "topk.in" not in msg and "topk.g" not in msg, msg
     assert "choice scores" in msg and "'aten::sigmoid'" in msg and f"n_group {n_group}" in msg, msg
-    assert "Missing: a routing op bound to this cluster" in msg, msg
+    assert "only the choice-score matcher may fuse it" in msg and "it could not bind this one:" in msg, msg
 
 
 @pytest.mark.parametrize("n_group,topk_group", GEOMETRIES)
-def test_no_matcher_is_handed_a_router_selecting_on_choice_scores(n_group, topk_group, monkeypatch):
+def test_a_matcher_is_handed_a_router_selecting_on_choice_scores_only_with_its_choice_plan(n_group, topk_group,
+                                                                                          monkeypatch):
     seen = []
     for name in ("_fuse_one_moe_layer", "_fuse_one_stacked_layer"):
         real = getattr(MF, name)
-        monkeypatch.setattr(MF, name, lambda *a, _r=real, _n=name, **k: seen.append((_n, a[6])) or _r(*a, **k))
+        monkeypatch.setattr(MF, name, lambda *a, _r=real, _n=name, **k: seen.append(
+            (_n, a[6], k.get("choice_plan"))) or _r(*a, **k))
     g = grouped_router(n_group, topk_group)
     before = copy.deepcopy(g)
     refusals = {}
     out = MF.detect_and_fuse_moe(g, "llm", refusals=refusals, tokens=moe_tokens())
-    assert seen == [], f"a matcher was handed the router or its group top-k: {seen}"
+    assert seen and all(uid == "topk" and plan is not None for _n, uid, plan in seen), \
+        f"a matcher was handed a group top-k, or the router without its choice plan: {seen}"
     assert list(refusals) == ["topk"] and "choice scores" in refusals["topk"], refusals
     assert out == before, "an undeclared refusal leaves the graph as recorded"
 
