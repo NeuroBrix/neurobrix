@@ -72,3 +72,12 @@ def test_a_hand_written_value_of_the_wrong_type_is_refused_by_name(config_file, 
     config_file.write_text(json.dumps({"keep_archive": "yes"}))
     code, out, _ = _run(capsys, "get", "keep_archive", "--json")
     assert code != 0 and str(config_file) in json.loads(out)["error"]
+
+
+def test_writing_a_setting_keeps_the_files_mode(config_file, capsys):
+    """The configuration file is replaced in one motion; the new file keeps the mode the person gave the old one."""
+    import os
+    config_file.write_text(json.dumps({"cache": "/some/cache"}))
+    os.chmod(config_file, 0o644)
+    code, _out, _ = _run(capsys, "set", "keep_archive", "true", "--json")
+    assert code == 0 and (config_file.stat().st_mode & 0o777) == 0o644
