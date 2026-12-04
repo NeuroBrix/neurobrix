@@ -1,6 +1,7 @@
 """`neurobrix setup` CLI command — data-driven runtime build installer & verifier."""
 from __future__ import annotations
 
+import shlex
 import json
 import os
 import re
@@ -224,7 +225,7 @@ def cmd_setup(args) -> int:
             return 0
 
     cmd = _build_installer_cmd(plan)
-    print(f"Running: {' '.join(cmd)}")
+    print(f"Running: {shlex.join(cmd)}")
     proc = subprocess.run(cmd, env=_installer_env())
     if proc.returncode != 0:
         print(f"Installation failed (exit code {proc.returncode}).", file=sys.stderr)
