@@ -240,12 +240,13 @@ def test_a_module_naming_itself_through_sys_modules_is_a_call_of_its_function(tm
 
 
 def test_the_three_parameters_the_module_aware_reading_found_are_gone():
-    # synthesize(values), install(hardware_profile), the Triton twin's runtime_dtypes(operand_reads): no caller of
-    # theirs passed them (2026-11-24); deleted with their branches, they are no finding and no list row
+    # synthesize(values), install(hardware_profile): no caller of theirs passed them (2026-11-24); the PyTorch twin's
+    # runtime_dtypes(operand_reads): its one caller, the census derivation, runs the Triton modes and passes it to the
+    # Triton twin. Deleted with their branches, they are no finding and no list row
     import ast
     for rel, fn, param in (("src/neurobrix/kernels/autotune_certify.py", "synthesize", "values"),
                            ("src/neurobrix/kernels/census.py", "install", "hardware_profile"),
-                           ("src/neurobrix/triton/prism/runtime_widths.py", "runtime_dtypes", "operand_reads")):
+                           ("src/neurobrix/pytorch/prism/runtime_widths.py", "runtime_dtypes", "operand_reads")):
         tree = ast.parse((REPO / rel).read_text())
         node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == fn)
         names = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}

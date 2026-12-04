@@ -702,7 +702,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/runtime_widths.py::runtime_dtypes": [
-    79,
+    74,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._build_plan": [
@@ -1056,10 +1056,6 @@
    "src/neurobrix/triton/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
     372,
     5
-   ],
-   "src/neurobrix/triton/prism/runtime_widths.py::runtime_dtypes": [
-    74,
-    3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._build_plan": [
     80,
