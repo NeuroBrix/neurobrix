@@ -33,8 +33,12 @@ print(json.dumps(sorted(units)))
 """
 
 
-def test_a_recorded_profile_call_names_only_the_triton_twin():
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES="",
+def test_a_recorded_profile_call_names_only_the_triton_twin(tmp_path):
+    # the tools' import reads workshop roles (tools/atelier.py) at module level: each pinned to a directory of this test,
+    # never created, so the child needs no workshop configuration (as tests/unit/workshop_configuration.py does in-process)
+    roles = ("campaigns", "cache", "engine_home", "triton_cache", "triton_msl_cache", "communication", "hf_snapshots",
+             "tmp", "registres", "models")
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="", **{f"NBX_ATELIER_{r.upper()}": str(tmp_path / r) for r in roles},
                PYTHONPATH=os.pathsep.join([str(REPO / "src"), str(REPO / "tools")]))
     out = subprocess.run([sys.executable, "-c", _RECORD], cwd=REPO, env=env, capture_output=True, text=True,
                          timeout=300)
