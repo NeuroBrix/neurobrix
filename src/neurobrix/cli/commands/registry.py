@@ -773,7 +773,13 @@ def _keeps_archive(args) -> bool:
     if getattr(args, "no_keep", False):
         return False
     from neurobrix.core import settings
-    return settings.get("keep_archive")
+    try:
+        return settings.get("keep_archive")
+    except settings.SettingRefused as e:
+        # Read once the model is installed: an unreadable setting must not turn a finished import into a failure.
+        # The archive stays (the safe side) and the line says how to set the value again.
+        print(f"{e}: the archive is kept.")
+        return True
 
 
 def _settle_archive(args, store_path, given, size: int) -> dict:

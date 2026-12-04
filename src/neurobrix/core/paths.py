@@ -143,6 +143,8 @@ def write_config(data: dict) -> None:
     with tempfile.NamedTemporaryFile("w", dir=CONFIG_FILE.parent, prefix=f"{CONFIG_FILE.name}.", suffix=".tmp",
                                      delete=False) as f:
         f.write(json.dumps(data, indent=2) + "\n")
+    if CONFIG_FILE.exists():                  # the temp file is created 0600: the file keeps the mode it had
+        os.chmod(f.name, CONFIG_FILE.stat().st_mode & 0o7777)
     os.replace(f.name, CONFIG_FILE)
 
 def _resolve(key: str, default: Path, *, create: bool) -> Path:

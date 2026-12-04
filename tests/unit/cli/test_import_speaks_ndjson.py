@@ -319,6 +319,17 @@ def test_the_keep_archive_setting_keeps_the_archive_and_no_keep_overrides_it(tmp
     assert code == 0 and not (tmp_path / "store" / f"{NAME}.nbx").exists() and _done(events)["archive_kept"] is False
 
 
+def test_a_hand_written_bad_setting_never_fails_an_import_that_installed(tmp_path, monkeypatch, capsys):
+    """The setting is read once the model is installed: a value of the wrong type written by hand keeps the archive,
+    says so in one line, and the import still ends as the success it is."""
+    _wire(monkeypatch, tmp_path, _archive(tmp_path))
+    (tmp_path / "paths.json").write_text(json.dumps({"keep_archive": "yes"}))
+    code, events, err = _run(capsys, _args())
+    assert code == 0 and _done(events)["archive_kept"] is True
+    assert (tmp_path / "store" / f"{NAME}.nbx").exists() and (tmp_path / "cache" / NAME / "manifest.json").exists()
+    assert "keep_archive" in err and "the archive is kept" in err
+
+
 @pytest.mark.parametrize("in_store", [False, True])
 def test_a_container_the_person_gave_is_never_deleted(tmp_path, monkeypatch, capsys, in_store):
     body = _archive(tmp_path)
