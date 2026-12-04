@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **`neurobrix import` keeps one copy of each model**: the downloaded `.nbx` archive stayed in the store after the install, doubling the disk a model takes. Once the archive is verified against the hub's sha256 and the model is installed, the downloaded archive is now removed, with one line saying so (and `archive_kept` / `archive_removed` on the `--json` `done` event). Keep it with `neurobrix import --keep`, or for every import with the new `neurobrix config set keep_archive true` (`neurobrix config get keep_archive` reads it; `--json` answers `{"key", "value", "default"}`); `--no-keep` removes it whatever the setting says. A failed extraction keeps the archive for the next try, a kept archive is still reused when it is the hub's, and a container you give with `--container` is never deleted. A `keep_archive` value written by hand that is not true or false keeps the archive and says so; it never fails the import.
 
+### Removed
+- **`neurobrix.core.config` no longer exports `get_block_sizes`, `get_bmm_config` and `get_sdpa_block_size`**: nothing read them, and they answered a tile size of their own (64/64/32/4) for any profile that did not state one.
+
 ### Fixed
 - **`neurobrix autotune certify` works on every GPU family**: on a profile no census table ships for (an RTX 40 card, for example) it stopped with "there is no census table"; it now certifies the keys your own `--triton` runs swept and kept on this machine, says how many and where, and marks those certificates as made from the local store. With nothing swept yet it says which run to do first.
 - **`neurobrix info --json` says which container versions this engine loads**: `supported_container_versions` (`min`, `max`), read from the range the loader checks, so a front end can offer to update an outdated model or the engine before loading anything.
