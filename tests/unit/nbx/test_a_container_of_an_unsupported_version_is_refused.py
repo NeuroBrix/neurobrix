@@ -1,4 +1,4 @@
-"""Engine 0.7.0 strictly requires manifest["nbx_container_version"] == "0.2".
+"""This engine strictly requires manifest["nbx_container_version"] == "0.2".
 
 Every container carries its format version in manifest.json under
 "nbx_container_version". A container with nbx_container_version == "0.2" loads
@@ -6,7 +6,7 @@ normally; an older container (such as legacy nbx_version: "0.1" without
 nbx_container_version, nbx_version: "0.2" without nbx_container_version, or
 nbx_container_version: "0.1") or missing/unreadable version is refused with a
 clear, actionable user-facing message explaining it must be updated/re-downloaded
-for NeuroBrix 0.7.0; a newer incompatible format version (e.g. "0.3") is refused
+for the running NeuroBrix; a newer incompatible format version (e.g. "0.3") is refused
 cleanly with an upgrade instruction.
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ import zipfile
 
 import pytest
 
+from neurobrix import __version__
 from neurobrix.core.runtime.loader import NBXRuntimeLoader
 from neurobrix.core.validators.nbx_validator import NBXValidator, ValidationLevel
 from neurobrix.nbx.container import NBXContainer
@@ -26,6 +27,10 @@ from neurobrix.nbx.spec import (
     parse_nbx_container_version,
     refuse_unsupported_nbx_container_version,
 )
+
+
+#: the fix said for a container whose hub name this machine never recorded: no organisation is guessed
+UNRECORDED_FIX = "neurobrix remove Demo-Model\n  then import it again from the hub"
 
 
 def _make_dir_container(tmp_path, manifest, name="Demo-Model"):
@@ -79,8 +84,8 @@ def test_old_container_version_is_refused_with_update_command(old_ver):
     msg = str(exc_info.value)
     assert old_ver in msg
     assert MIN_SUPPORTED_NBX_CONTAINER_VERSION in msg
-    assert "0.7.0" in msg
-    assert "neurobrix remove Demo-Model && neurobrix import <org>/Demo-Model" in msg
+    assert f"NeuroBrix {__version__} requires" in msg
+    assert UNRECORDED_FIX in msg
 
 
 @pytest.mark.parametrize("legacy_ver", ["0.1", "0.2"])
@@ -95,8 +100,8 @@ def test_legacy_nbx_version_without_nbx_container_version_is_refused_cleanly(leg
     assert legacy_ver in msg
     assert "nbx_container_version" in msg
     assert REQUIRED_NBX_CONTAINER_VERSION in msg
-    assert "0.7.0" in msg
-    assert "neurobrix remove Demo-Model && neurobrix import <org>/Demo-Model" in msg
+    assert f"NeuroBrix {__version__} requires" in msg
+    assert UNRECORDED_FIX in msg
 
 
 @pytest.mark.parametrize(
@@ -115,8 +120,7 @@ def test_missing_or_none_version_is_refused_with_update_command(manifest):
     msg = str(exc_info.value)
     assert "nbx_container_version" in msg
     assert MIN_SUPPORTED_NBX_CONTAINER_VERSION in msg
-    assert "neurobrix remove " in msg
-    assert "neurobrix import <org>/" in msg
+    assert "neurobrix remove " in msg and "import it again from the hub" in msg
 
 
 @pytest.mark.parametrize("future_ver", ["0.3", "0.10", "1.0", "2.0"])
@@ -159,7 +163,7 @@ def test_nbx_container_load_refuses_old_legacy_or_missing_version(tmp_path, mani
         NBXContainer.load(str(d))
     msg = str(exc_info.value)
     assert MIN_SUPPORTED_NBX_CONTAINER_VERSION in msg
-    assert "neurobrix remove Demo-Model && neurobrix import <org>/Demo-Model" in msg
+    assert UNRECORDED_FIX in msg
 
 
 def test_nbx_container_load_refuses_future_version(tmp_path):
@@ -204,7 +208,7 @@ def test_runtime_loader_refuses_old_legacy_or_missing_version(tmp_path, manifest
         NBXRuntimeLoader().load(str(d))
     msg = str(exc_info.value)
     assert MIN_SUPPORTED_NBX_CONTAINER_VERSION in msg
-    assert "neurobrix remove Demo-Model && neurobrix import <org>/Demo-Model" in msg
+    assert UNRECORDED_FIX in msg
 
 
 def test_runtime_loader_refuses_future_version(tmp_path):
@@ -269,3 +273,32 @@ def test_validator_accepts_target_version_and_refuses_old_legacy_or_future(tmp_p
     res_future = validator.validate(future_zip)
     assert not res_future.is_valid
     assert any("NBX CONTAINER VERSION" in e.message and "0.3" in e.message for e in res_future.errors)
+
+
+# ---------------------------------------------------------------------------
+# the refusal names the running engine and the real command
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("manifest", [
+    {"model_name": "Demo-Model", "nbx_version": "0.1"},
+    {"model_name": "Demo-Model"},
+    {"model_name": "Demo-Model", "nbx_container_version": "zero"},
+    {"model_name": "Demo-Model", "nbx_container_version": "0.1"},
+    {"model_name": "Demo-Model", "nbx_container_version": "0.3"},
+])
+def test_the_refusal_names_the_running_engine_never_a_release_written_in_the_code(manifest):
+    with pytest.raises(RuntimeError) as exc_info:
+        refuse_unsupported_nbx_container_version(manifest, "/cache/Demo-Model")
+    msg = str(exc_info.value)
+    assert f"NeuroBrix {__version__}" in msg
+    assert "0.7.0" not in msg.replace(__version__, "") and "<org>" not in msg
+
+
+def test_a_container_installed_from_the_hub_is_refused_with_its_own_remove_and_import(tmp_path):
+    from neurobrix.nbx.names import record_name
+    d = _make_dir_container(tmp_path, {"model_name": "Demo-Model", "nbx_container_version": "0.1"})
+    record_name(d, "acme/Demo-Model")
+    for load in (lambda: NBXRuntimeLoader().load(str(d)), lambda: NBXContainer.load(str(d))):
+        with pytest.raises(RuntimeError, match="NBX CONTAINER VERSION") as exc_info:
+            load()
+        assert "neurobrix remove acme/Demo-Model && neurobrix import acme/Demo-Model" in str(exc_info.value)
