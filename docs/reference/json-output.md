@@ -95,7 +95,8 @@ and the others still go.
 
 `clean` surveys twice: once to show what it would remove, and again after the confirmation (the same path under
 `-y`), so an import or a serve started while the prompt waited is seen; only what is unchanged since the confirmed
-survey is removed.
+survey is removed. The holders are read once more just before each item goes (a model's install lock and a serve that answers; a
+store file's download marker): one that appeared during a long delete keeps that item, named in `kept`.
 
 A refusal deletes nothing, exits 1 and prints `{"schema", "engine", "error"}`: while an import holds a model's
 install lock; while an import holds the download marker of an archive (`<archive>.download.lock`, held from the first
