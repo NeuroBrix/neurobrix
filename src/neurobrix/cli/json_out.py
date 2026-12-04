@@ -77,16 +77,18 @@ def event(command: str, name: str, record: Dict[str, Any] | None = None) -> None
 
 class NdjsonProgress:
     """A progress bar that speaks NDJSON — the `tqdm` interface the download
-    brick drives (`total`, `initial`, `update`, `close`), emitting a
-    `download` event with the real byte counts at most once per `every`
-    seconds and always at close. `clock` is injected for tests."""
+    brick drives (`total`, `initial`, `update`, `close`), emitting an `event`
+    (`download`, `verify`, `extract`) with the real byte counts at most once
+    per `every` seconds and always at close. `clock` is injected for tests."""
 
-    def __init__(self, total=None, initial=0, desc="", command="import", every=1.0, clock=None, **_ignored):
+    def __init__(self, total=None, initial=0, desc="", command="import", every=1.0, clock=None, event="download",
+                 **_ignored):
         import time
         self.n = int(initial or 0)
         self.total = int(total) if total else None
         self.desc = desc
         self._command = command
+        self._event = event
         self._every = float(every)
         self._clock = clock or time.monotonic
         self._last = float("-inf")
@@ -94,7 +96,7 @@ class NdjsonProgress:
 
     def _emit(self) -> None:
         self._last = self._clock()
-        event(self._command, "download", {"file": self.desc, "bytes": self.n, "total": self.total})
+        event(self._command, self._event, {"file": self.desc, "bytes": self.n, "total": self.total})
 
     def update(self, n: int) -> None:
         self.n += int(n)
