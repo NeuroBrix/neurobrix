@@ -44,7 +44,6 @@ from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
 from nbxtensor.dtype import itemsize as _isz
 import logging
-from neurobrix import branch_door as _branch_door
 _log = logging.getLogger(__name__)
 
 ORACLE = "fp64: the op in float64 (numpy), the reference bank's definition"
@@ -1297,8 +1296,10 @@ def _bind_hardware_profile() -> str:
     """Hand Prism's hardware profile to the wrappers exactly as the CLI does
     before a request (`set_hardware_profile`): the flag `has_native_bf16` and
     the per-device VRAM the wrappers read for their dtype decisions."""
-    load_profile = _branch_door.names("prism", "", "load_profile")[0]
-    get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
+    # the certifier proves the Triton branch's kernels: it reads that branch's own Prism directly, never through the
+    # branch door (which hands the PyTorch twin to a process whose default mode is not Triton: no GPU in sight, Windows)
+    from neurobrix.triton.prism import load_profile
+    from neurobrix.triton.prism.autodetect import get_or_create_default_profile
     from nbxtensor.ops import wrappers as W
     hw_id = get_or_create_default_profile()
     from neurobrix.triton.dtype import declare_hardware_profile
@@ -1648,7 +1649,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     # The working-set budget (`--working-set-mb`): what this run may hold, the figure its guard
     # kills at; None = no price door (the operand bound alone). The floor is the process now.
     budget_bytes = int(working_set_mb) * 2**20 if working_set_mb else None
-    process_footprint_now = _branch_door.names("prism", "host_footprint", "process_footprint_now")[0]
+    from neurobrix.triton.prism.host_footprint import process_footprint_now     # the Triton branch's own Prism
     floor_bytes = process_footprint_now() if working_set_mb else 0
     if budget_bytes is not None:
         log(f"[certify] working-set budget {budget_bytes / 2**20:.0f} MiB; the process's floor now "
@@ -1925,7 +1926,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             t0 = time.time()
             if budget_bytes is not None:
                 # the floor is the process NOW, before this key — never the one read at the start
-                process_footprint_now = _branch_door.names("prism", "host_footprint", "process_footprint_now")[0]
+                from neurobrix.triton.prism.host_footprint import process_footprint_now
                 floor_bytes = process_footprint_now()
             try:
                 tol = _tolerance(vendor, profile, dtype)
