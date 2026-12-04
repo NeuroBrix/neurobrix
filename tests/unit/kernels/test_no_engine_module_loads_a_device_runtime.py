@@ -44,18 +44,42 @@ def _docstring_lines(text: str) -> set:
 
 
 
+def _code_lines_naming_a_runtime(text: str) -> list:
+    """(line, source) of every string CONSTANT or name in CODE that names a device runtime: read from the tokens, so a
+    comment is skipped by what it is (a `#` inside a string is not a comment), and a docstring is skipped by its own
+    token, never by its whole line (code after a docstring on the same line is still read)."""
+    import io
+    import tokenize
+    prose = _docstring_lines(text)
+    found = []
+    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+        if tok.type == tokenize.COMMENT or not any(lib in tok.string for lib in RUNTIME_LIBRARIES):
+            continue
+        if tok.type == tokenize.STRING and tok.start[0] in prose and _is_docstring_token(text, tok):
+            continue
+        found.append((tok.start[0], text.splitlines()[tok.start[0] - 1].strip()[:70]))
+    return found
+
+
+def _is_docstring_token(text: str, tok) -> bool:
+    """The token is the first statement of a module, class or function body: a docstring."""
+    for node in ast.walk(ast.parse(text)):
+        body = getattr(node, "body", None)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body:
+            first = body[0]
+            if isinstance(first, ast.Expr) and isinstance(getattr(first, "value", None), ast.Constant) \
+                    and isinstance(first.value.value, str) \
+                    and (first.lineno, first.col_offset) == tok.start:
+                return True
+    return False
+
+
 def _offenders(root: Path) -> list:
+    """Every file of `root` with a line of code naming a device runtime; no file is exempt by its name."""
     offenders = []
-    for path in root.rglob("*.py"):
-        if "cpu_backend" in path.name:
-            continue                      # its whole job is probing for runtimes
-        text = path.read_text(errors="replace")
-        prose = _docstring_lines(text)    # a docstring naming a runtime is prose, like a comment
-        for number, line in enumerate(text.split("\n"), start=1):
-            code = line.split("#", 1)[0]
-            if number in prose or not any(lib in code for lib in RUNTIME_LIBRARIES):
-                continue
-            offenders.append(f"{path.relative_to(root)}:{number}  {code.strip()[:70]}")
+    for path in sorted(root.rglob("*.py")):
+        for number, line in _code_lines_naming_a_runtime(path.read_text(errors="replace")):
+            offenders.append(f"{path.relative_to(root)}:{number}  {line}")
     return offenders
 
 
@@ -68,8 +92,16 @@ def test_no_engine_module_loads_a_device_runtime():
 
 
 def test_the_guard_sees_a_runtime_load(tmp_path):
-    """Seen failing: a planted `CDLL("libcudart.so")` in code is caught; the same name in a docstring or a comment
-    is not."""
+    """Seen failing: a planted load is caught on its own line, after a docstring on the same line, after a `#` inside a
+    string, and in a file whose name says it probes; the same name in a docstring or a comment is not."""
     (tmp_path / "planted.py").write_text('"""Talks about libcudart in prose."""\nimport ctypes\n'
                                          '# libcudart in a comment\nlib = ctypes.CDLL("libcudart.so")\n')
-    assert _offenders(tmp_path) == ['planted.py:4  lib = ctypes.CDLL("libcudart.so")']
+    (tmp_path / "same_line.py").write_text('"""Prose."""; import ctypes; ctypes.CDLL("libamdhip64.so")\n')
+    (tmp_path / "hash_in_string.py").write_text('import ctypes\nmarker = "#"; ctypes.CDLL("libcudart.so")\n')
+    (tmp_path / "cpu_backend.py").write_text('import ctypes\nctypes.CDLL("libcudart.so")\n')
+    assert _offenders(tmp_path) == [
+        'cpu_backend.py:2  ctypes.CDLL("libcudart.so")',
+        'hash_in_string.py:2  marker = "#"; ctypes.CDLL("libcudart.so")',
+        'planted.py:4  lib = ctypes.CDLL("libcudart.so")',
+        'same_line.py:1  """Prose."""; import ctypes; ctypes.CDLL("libamdhip64.so")',
+    ]

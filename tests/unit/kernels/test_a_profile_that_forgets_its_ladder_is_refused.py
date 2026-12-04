@@ -71,9 +71,18 @@ def test_every_shipped_profile_answers_without_refusing():
     library's half of the device (nbxtensor/backend/devices/<vendor>/<name>.yml): since nbxtensor 0.1.17 the
     documentation-sourced profiles (ada, turing, blackwell, blackwell_consumer, pascal, maxwell) carry one too, cited
     from the vendor's tile documentation, so every shipped profile, as the engine reads it whole, answers."""
+    import math
     profiles = accelerator_vendor_files()
     assert profiles, "no vendor profiles found — the check would be vacuous"
+    rounded = 0
     for p in profiles:
         profile = vendor_file(p) or {}
         for dim in ("M", "N", "K", "W"):
-            assert bucket_of(dim, 226, profile) > 0, f"{p} refused dimension {dim}"
+            ladder = ladder_for(dim, profile)
+            # the bucket the profile's own ladder gives 226: the step of the first rung that reaches it, rounded up
+            upper, step = next((u, s) for u, s in ladder if u is None or 226 <= u)
+            expected = math.ceil(226 / step) * step
+            assert bucket_of(dim, 226, profile) == expected, f"{p} {dim}: ladder {ladder}"
+            rounded += expected != 226
+    # a bucket_of that returned its size would pass every exact rung: at least one shipped rung must round 226
+    assert rounded, "no shipped ladder rounds 226: the check cannot tell bucketing from identity"
