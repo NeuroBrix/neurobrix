@@ -27,9 +27,11 @@ def test_windows_quoting_on_windows(monkeypatch):
 
 
 def test_every_printed_setup_command_goes_through_printable():
-    """The files that print or record a command list name `printable`, never `shlex.join` or a bare join."""
+    """The lines a person pastes go through `printable`, never `shlex.join`; drift's RECORD of what ran stays
+    shlex-quoted (it is replayed with shlex.split, tests/unit/tools/test_a_recorded_command_can_be_replayed.py)."""
     src = Path(command_line.__file__).resolve().parents[2]
     for rel in ("cli/commands/setup.py", "core/runtime/python_provision.py", "core/runtime/setup_resolver.py",
                 "cli/commands/drift.py"):
         text = (src / rel).read_text()
-        assert "printable(" in text and "shlex.join" not in text, rel
+        assert "printable(" in text, rel
+        assert "shlex.join" not in text or rel == "cli/commands/drift.py", rel

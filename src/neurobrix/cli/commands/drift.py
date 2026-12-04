@@ -13,6 +13,7 @@ import os
 import subprocess
 
 from neurobrix.core.paths import engine_home as _engine_home
+import shlex
 import sys
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def cmd_drift(args) -> int:
         cmd = nbx + ["run", "--model", one_name] + request + flags + ["--output", str(output)]
         log = out / f"{name}.log"
         with open(log, "w") as fh:
-            fh.write("$ " + printable(cmd) + "\n")
+            fh.write("$ " + shlex.join(cmd) + "\n")      # the record is replayed with shlex.split: POSIX quoting
             fh.flush()
             rc = subprocess.run(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT).returncode
         print(f"[drift] {name} arm exited {rc}; dump {dump} ({dump.stat().st_size if dump.exists() else 0} bytes) — log {log}")
