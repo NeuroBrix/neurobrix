@@ -1501,6 +1501,21 @@ def _release_between_keys() -> None:
     release_flow_memory()
 
 
+def _release_after_failure(exc: BaseException) -> None:
+    """Give the device back after a key that FAILED: its exception's tracebacks (the exception and every one chained to
+    it) hold the frames that held the key's operands, so they are dropped first, then the device is released
+    (`_release_between_keys`). Released with the tracebacks alive, the frames keep the operands referenced and the
+    release cannot return them. Observed on the 32 GB class (triton 3.9.0 certification, 2026-12-04): after a
+    131072 x 32768 key the live bytes stayed at that key's operands, output and flush buffer (19.5 GB) for the keys
+    after it; this is one holder of them, the run on the card says whether it was the only one."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        exc.__traceback__ = None
+        exc = exc.__cause__ or exc.__context__
+    _release_between_keys()
+
+
 def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str, log) -> bool:
     """Count a key's failure; return True when the run must STOP because the
     context is poisoned (the summary then names the key and the reason)."""
@@ -2000,7 +2015,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 note(path, ktext, "failed", t0, f"unreachable: {exc}")
                 continue
             except Exception as exc:
-                _release_between_keys()
+                _release_after_failure(exc)
                 log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: FAILED — {exc}")
                 note(path, ktext, "failed", t0, f"{type(exc).__name__}: {exc}")
                 _big = oversize_for_class(exc)
