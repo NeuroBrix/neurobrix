@@ -85,6 +85,34 @@ def pinned_roles(monkeypatch, root: Path):
     return pin
 
 
+@contextlib.contextmanager
+def the_roles_pinned_for_the_import(*roles: str, also_forget: tuple = ()):
+    """Run the block (an `import` of a tool or battery module that reads `roles` as it loads) with each role pinned to
+    a directory that is never created (`NBX_ATELIER_<ROLE>`), so the import needs no workshop configuration and the
+    test runs on every machine, the workshop's own included. For a module whose test exercises pure logic and
+    reaches the roles only as default paths. Afterwards the environment is as it was and the tools imported meanwhile,
+    plus the modules named in `also_forget`, are dropped from `sys.modules`: no later test finds one bound to the
+    pinned paths."""
+    import os
+    import tempfile
+    base = Path(tempfile.gettempdir()) / "nbx-test-workshop"
+    names = {f"NBX_ATELIER_{r.upper()}": str(base / r) for r in roles}
+    saved = {k: os.environ.get(k) for k in names}
+    before = set(sys.modules)
+    os.environ.update(names)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        forget_the_tools_imported(before)
+        for name in also_forget:
+            sys.modules.pop(name, None)
+
+
 def forget_the_tools_imported(since) -> None:
     """Drop from `sys.modules` every tool (a module of the repository's `tools/`) imported after `since` (a set of
     module names)."""

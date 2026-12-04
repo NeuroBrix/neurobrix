@@ -7,6 +7,7 @@ ZERO HARDCODE / ZERO SILENT FALLBACK:
 """
 from __future__ import annotations
 
+import shlex
 import ctypes
 import hashlib
 import json
@@ -489,7 +490,7 @@ def _resolve_triton_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summa
         cmd = (sys.executable, "-I", "-m", metal["install_module"], *metal["install_args"])
         return SetupPlan(
             default_branch=default_branch, target_branch="triton", action="install_triton_metal",
-            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> Triton Metal (`{' '.join(cmd[2:])}`)",
+            hardware_summary=hw_summary, summary_line=f"{hw_summary} -> Triton Metal (`{shlex.join(cmd[2:])}`)",
             backend="metal", install_command=cmd, expected_arch="apple_silicon",
         )
     return SetupPlan(

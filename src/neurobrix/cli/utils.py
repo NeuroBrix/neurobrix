@@ -33,14 +33,14 @@ def get_neurobrix_home() -> Path:
     return override if override is not None else _home()
 
 
-def get_store_dir() -> Path:
+def get_store_dir(*, create: bool = True) -> Path:
     override = globals().get("STORE_DIR")
-    return override if override is not None else _store_dir()
+    return override if override is not None else _store_dir(create=create)
 
 
-def get_cache_dir() -> Path:
+def get_cache_dir(*, create: bool = True) -> Path:
     override = globals().get("CACHE_DIR")
-    return override if override is not None else _cache_dir()
+    return override if override is not None else _cache_dir(create=create)
 
 
 def __getattr__(name: str):
