@@ -172,26 +172,107 @@ def hub_refusal_lines(e, what):
     return lines
 
 
-def file_sha256(path) -> str:
+# The block an archive is read in, to hash it or to unpack one of its members.
+STREAM_CHUNK = 1 << 24
+
+
+def _bar(args, event):
+    """The progress bar of one phase of `import` (`download`, `verify`, `extract`): tqdm on stderr for a person,
+    `event` NDJSON lines under --json."""
+    from neurobrix.cli.json_out import wants_json, NdjsonProgress
+    if wants_json(args):
+        from functools import partial
+        return partial(NdjsonProgress, event=event)
+    from tqdm import tqdm
+    return tqdm
+
+
+def _opened_bar(progress, total, desc):
+    return progress(total=total, unit="B", unit_scale=True, unit_divisor=1024, desc=desc) if progress else None
+
+
+def file_sha256(path, progress=None) -> str:
+    """The sha256 of the file at `path`; `progress` (a tqdm-like factory) sees its bytes go by."""
     import hashlib
     h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 24):
-            h.update(chunk)
+    bar = _opened_bar(progress, os.path.getsize(path), Path(path).name)
+    try:
+        with open(path, "rb") as f:
+            while chunk := f.read(STREAM_CHUNK):
+                h.update(chunk)
+                if bar:
+                    bar.update(len(chunk))
+    finally:
+        if bar:
+            bar.close()
     return h.hexdigest()
 
 
+def _said_sha256(args, store_path) -> str:
+    """The sha256 of an archive in the store, said before it starts: on a large archive it takes minutes."""
+    log.info(f"Verifying {store_path.name} (sha256, {format_size(store_path.stat().st_size)})...")
+    return file_sha256(store_path, progress=_bar(args, "verify"))
+
+
 def refuse_unverified(args, store_path, want, hub_name) -> None:
-    """The archive installed is the one the hub states, whatever host served it: else refused by name, kept as
+    """The archive downloaded is the one the hub states, whatever host served it: else refused by name, kept as
     `<name>.unverified`, never extracted."""
-    if want and (got := file_sha256(store_path)) == want:
+    store_path = Path(store_path)
+    got = _said_sha256(args, store_path)
+    if want and got == want:
         return
-    Path(store_path).replace(kept := Path(str(store_path) + ".unverified"))
-    _die(args, f"ERROR: the downloaded {Path(store_path).name} is not the container the hub serves as {hub_name}: "
-               f"its sha256 is {file_sha256(kept)}, the hub states {want or 'none'}.", f"   Kept, not installed: {kept}.")
+    store_path.replace(kept := Path(str(store_path) + ".unverified"))
+    _die(args, f"ERROR: the downloaded {store_path.name} is not the container the hub serves as {hub_name}: "
+               f"its sha256 is {got}, the hub states {want or 'none'}.", f"   Kept, not installed: {kept}.")
 
 
-def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None, chunk_size=1 << 20):
+def _download_container(args, url, store_path, file_size, want, hub_name) -> int:
+    """The hub's archive at `store_path`, verified; returns its size. An archive already there under its final name
+    whose sha256 is the hub's (an earlier run reached 100 % and stopped while verifying or extracting) is reused,
+    never fetched again; one with another sha256 (an older version a previous import left in the store) is replaced
+    by a fresh download, never refused; else the archive is downloaded, resumed from its partial."""
+    import requests
+    file_name = store_path.name
+    reused = False
+    if want and store_path.is_file():
+        log.info(f"{file_name} is already in the store: checking it before downloading it again.")
+        reused = _said_sha256(args, store_path) == want
+        if not reused:
+            log.info(f"An older {file_name} in the store is replaced: downloading the hub's.")
+            store_path.unlink()
+    if not reused:
+        try:
+            download_resumable(url, store_path, total_hint=file_size, desc=file_name, get=requests.get,
+                               on_retry=_retrying_event(args, file_name), progress=_bar(args, "download"))
+        except requests.HTTPError as e:
+            _die(args, f"ERROR: Download failed: {e}")
+        except (requests.ConnectionError, requests.Timeout, IncompleteDownload) as e:
+            part = partial_path(store_path)
+            have = part.stat().st_size if part.exists() else 0
+            _die(args, f"ERROR: Connection lost during download ({e}).",
+                 f"   {format_size(have)} are kept in {part}; re-run the same command to resume from there.")
+        refuse_unverified(args, store_path, want, hub_name)
+    size = store_path.stat().st_size
+    _ev(args, "downloaded", file=file_name, store=str(store_path), bytes=size, **({"reused": True} if reused else {}))
+    return size
+
+
+# A transient stall (a read timeout, a dropped connection, a stream torn mid-way, a 5xx) is retried from the
+# partial, after each of these pauses in turn; a refusal (a 4xx) is not. The last failure is the one reported.
+DOWNLOAD_RETRY_DELAYS_S = (2, 4, 8, 16)
+DOWNLOAD_ATTEMPTS = len(DOWNLOAD_RETRY_DELAYS_S) + 1
+
+
+def _transient(exc) -> bool:
+    """A failure the next attempt may not meet: the stream or the connection broke, or the server failed (5xx)."""
+    import requests
+    if isinstance(exc, requests.HTTPError):
+        return exc.response is not None and exc.response.status_code >= 500
+    return isinstance(exc, (IncompleteDownload, requests.ConnectionError, requests.Timeout))
+
+
+def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None, chunk_size=1 << 20,
+                       on_retry=None, sleep=None, attempts=DOWNLOAD_ATTEMPTS):
     """Download `url` to `dest`, resuming a partial left by an earlier attempt.
 
     D-IMPORT-RESUMABLE-DOWNLOAD (2026-09-13). A 127 GB container took 86 minutes to
@@ -210,15 +291,41 @@ def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None
         IncompleteDownload and KEEPS the partial, so the next run resumes;
       * a partial larger than the announced size is not trusted: it is dropped
         and the download restarts (a stale partial from another version of the
-        file cannot be told from a good one by its length).
+        file cannot be told from a good one by its length);
+      * a transient failure (see `_transient`) is retried by itself, up to
+        `attempts` times in all, resuming from the partial after each pause of
+        DOWNLOAD_RETRY_DELAYS_S; each retry is one warning line ("Connection
+        lost at <size>; retrying (2/5) in 4 s...") and one `on_retry(attempt,
+        attempts, have, delay, exc)` call. Only the last failure is raised.
 
-    `get` and `progress` are injected so the brick is testable against a local
-    server and quiet in tests; the import command passes `requests.get` and
-    `tqdm`. Returns the final size in bytes.
+    `get`, `progress` and `sleep` are injected so the brick is testable against
+    a local server, quiet and without real pauses in tests; the import command
+    passes `requests.get` and `tqdm`. Returns the final size in bytes.
     """
     if get is None:
         import requests
         get = requests.get
+    if sleep is None:
+        import time
+        sleep = time.sleep
+    part = partial_path(dest)
+    for attempt in range(1, attempts + 1):
+        try:
+            return _download_attempt(url, dest, total_hint, desc, get, progress, chunk_size)
+        except Exception as exc:
+            if attempt == attempts or not _transient(exc):
+                raise
+            delay = DOWNLOAD_RETRY_DELAYS_S[min(attempt, len(DOWNLOAD_RETRY_DELAYS_S)) - 1]
+            have = part.stat().st_size if part.exists() else 0
+            log.warning(f"Connection lost at {format_size(have)} ({exc}); retrying ({attempt + 1}/{attempts}) "
+                        f"in {delay} s...")
+            if on_retry:
+                on_retry(attempt + 1, attempts, have, delay, exc)
+            sleep(delay)
+
+
+def _download_attempt(url, dest, total_hint, desc, get, progress, chunk_size):
+    """One GET of `download_resumable`: resume from the partial, raise on any break, rename once complete."""
     dest = Path(dest)
     part = partial_path(dest)
     have = part.stat().st_size if part.exists() else 0
@@ -299,7 +406,7 @@ def installing_path(cache_path) -> "Path":
     return staging_path(cache_path)
 
 
-def extract_container(store_path, cache_path):
+def extract_container(store_path, cache_path, progress=None):
     """Extract a `.nbx` and give the result a mode that does not depend on the
     importer's environment.
 
@@ -313,19 +420,37 @@ def extract_container(store_path, cache_path):
 
     The member path check that was already here is kept and runs FIRST: a member
     resolving outside the cache directory is refused before anything is written.
+    Each member is then written to the path that check resolved, block by block,
+    so `progress` (a tqdm-like factory) sees the unpacked bytes go by.
     """
     import zipfile
 
     cache_path = Path(cache_path)
     root = os.path.realpath(str(cache_path))
     with zipfile.ZipFile(store_path, "r") as zf:
-        for member in zf.namelist():
-            resolved = os.path.realpath(os.path.join(str(cache_path), member))
+        targets = []
+        for info in zf.infolist():
+            resolved = os.path.realpath(os.path.join(str(cache_path), info.filename))
             if not resolved.startswith(root + os.sep) and resolved != root:
                 raise ValueError(
-                    f"Security: path traversal detected in archive member: {member}")
+                    f"Security: path traversal detected in archive member: {info.filename}")
+            targets.append((info, resolved))
         cache_path.mkdir(parents=True, exist_ok=True)
-        zf.extractall(str(cache_path))
+        bar = _opened_bar(progress, sum(info.file_size for info, _ in targets), Path(store_path).name)
+        try:
+            for info, resolved in targets:
+                if info.is_dir():
+                    os.makedirs(resolved, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(resolved), exist_ok=True)
+                with zf.open(info) as src, open(resolved, "wb") as dst:
+                    while chunk := src.read(STREAM_CHUNK):
+                        dst.write(chunk)
+                        if bar:
+                            bar.update(len(chunk))
+        finally:
+            if bar:
+                bar.close()
 
     # umask applies at creation, so the mode is set afterwards — on the tree as
     # it now stands, directories included.
@@ -341,6 +466,14 @@ def _ev(args, name: str, **fields) -> None:
     from neurobrix.cli.json_out import wants_json, event
     if wants_json(args):
         event("import", name, fields)
+
+
+def _retrying_event(args, file_name):
+    """The `on_retry` of the import's download: one `retrying` event per retry under --json (the line is the brick's)."""
+    def on_retry(attempt, attempts, have, delay, exc):
+        _ev(args, "retrying", file=file_name, attempt=attempt, attempts=attempts, bytes=have, delay_s=delay,
+            reason=str(exc))
+    return on_retry
 
 
 def _die(args, *lines: str, code: int = 1):
@@ -365,8 +498,7 @@ def cmd_import(args):
 
 def _import_body(args):
     import requests
-    from tqdm import tqdm
-    from neurobrix.cli.json_out import wants_json, NdjsonProgress
+    from neurobrix.cli.json_out import wants_json
 
     registry = args.registry or REGISTRY_URL
     model_ref = args.model_ref
@@ -573,29 +705,14 @@ def _import_body(args):
         log.debug(f"[3/4] Downloading {file_name}...")
         _store_dir().mkdir(parents=True, exist_ok=True)
         store_path = _store_dir() / file_name
-
-        try:
-            actual_size = download_resumable(download_url, store_path, total_hint=file_size,
-                                             desc=file_name, get=requests.get,
-                                             progress=NdjsonProgress if wants_json(args) else tqdm)
-            log.debug(f"   Saved: {store_path} ({format_size(actual_size)})")
-            refuse_unverified(args, store_path, download_info.get("sha256") or hub_sha, hub_name)
-            _ev(args, "downloaded", file=file_name, store=str(store_path), bytes=actual_size)
-
-        except requests.HTTPError as e:
-            _die(args, f"ERROR: Download failed: {e}")
-        except (requests.ConnectionError, requests.Timeout, IncompleteDownload) as e:
-            part = partial_path(store_path)
-            have = part.stat().st_size if part.exists() else 0
-            _die(args, f"ERROR: Connection lost during download ({e}).",
-                 f"   {format_size(have)} are kept in {part}; re-run the same command to resume "
-                 f"from there.")
+        actual_size = _download_container(args, download_url, store_path, file_size,
+                                          download_info.get("sha256") or hub_sha, hub_name)
 
     # 4. Extract to cache/ — into a staging directory beside the final name,
     # renamed in one motion at the end: a model is visible (to `list`, to
     # `run`, to a client) only after its extraction succeeded, never as a
     # half-written directory that already carries a manifest (Studio request 6).
-    log.debug("[4/4] Extracting to cache...")
+    log.info(f"Extracting {store_path.name}...")
     _cache_dir().mkdir(parents=True, exist_ok=True)
     _ev(args, "extracting", store=str(store_path), cache=str(cache_path))
 
@@ -635,7 +752,7 @@ def _import_body(args):
     from neurobrix.nbx.atomic_install import installing, InstallHeldByAnother
     try:
         with installing(cache_path, label=f"import {org}/{name}") as staging:
-            extract_container(store_path, staging)
+            extract_container(store_path, staging, progress=_bar(args, "extract"))
             record_name(staging, hub_name, container_sha256=hub_sha)   # the name lands with the entry, in the same swap
     except InstallHeldByAnother as e:
         _die(args, f"ERROR: {e}")

@@ -15,7 +15,7 @@ NBX_VERSION = "1.0.0"
 NBX_MAGIC = b"NBX\x00"  # Magic bytes for .nbx files
 
 # Container format version contract (manifest.json "nbx_container_version").
-# Engine 0.7.0 strictly requires containers with nbx_container_version == "0.2"
+# The engine strictly requires containers with nbx_container_version == "0.2"
 # and refuses legacy (e.g. nbx_version: "0.1" or missing nbx_container_version)
 # as well as incompatible older/newer container format versions.
 MIN_SUPPORTED_NBX_CONTAINER_VERSION = "0.2"
@@ -44,6 +44,28 @@ def parse_nbx_container_version(version: Any) -> Tuple[int, ...]:
     return tuple(nums)
 
 
+def _hub_name_of(container: str) -> Optional[str]:
+    """The hub name `import` recorded beside the container's manifest, or None (not a cache entry, installed before
+    names were recorded, or a record that cannot be read: the refusal then names no organisation)."""
+    from pathlib import Path
+    from neurobrix.nbx.names import recorded_name
+    try:
+        return recorded_name(Path(container)) if container and Path(container).is_dir() else None
+    except RuntimeError:
+        return None
+
+
+def _outdated(target: str, why: str, need: str, model_ref: str, hub_name: Optional[str]) -> RuntimeError:
+    """The refusal of a container older than this engine reads: the running engine by its version, and the commands
+    that replace the container — by the hub name it was installed under, or, unknown, by its model name."""
+    from neurobrix import __version__
+    fix = (f"    neurobrix remove {hub_name} && neurobrix import {hub_name}" if hub_name else
+           f"    neurobrix remove {model_ref}\n"
+           f"  then import it again from the hub (neurobrix import with the name the hub lists it under)")
+    return RuntimeError(f"NBX CONTAINER VERSION: container {target!r} {why}; NeuroBrix {__version__} requires "
+                        f"{need}.\n  FIX: Update / re-download the model container:\n{fix}")
+
+
 def refuse_unsupported_nbx_container_version(
     manifest: Optional[Mapping[str, Any]],
     container: str = "",
@@ -52,8 +74,10 @@ def refuse_unsupported_nbx_container_version(
 
     Raises RuntimeError with an actionable message naming the found version (including
     legacy nbx_version when nbx_container_version is absent), the supported version,
-    and the update command. Returns the validated version string when supported.
+    the running engine's version and the commands that fix it. Returns the validated
+    version string when supported.
     """
+    from neurobrix import __version__
     has_mapping = isinstance(manifest, Mapping)
     version = manifest.get("nbx_container_version") if has_mapping else None
     legacy_version = manifest.get("nbx_version") if has_mapping else None
@@ -65,51 +89,32 @@ def refuse_unsupported_nbx_container_version(
         if MIN_SUPPORTED_NBX_CONTAINER_VERSION == MAX_SUPPORTED_NBX_CONTAINER_VERSION
         else f"{MIN_SUPPORTED_NBX_CONTAINER_VERSION}..{MAX_SUPPORTED_NBX_CONTAINER_VERSION}"
     )
+    need = f"nbx_container_version={expected!r}"
 
     if version is None:
-        if legacy_version is not None:
-            raise RuntimeError(
-                f"NBX CONTAINER VERSION: container {target!r} uses outdated container format "
-                f"(legacy nbx_version={legacy_version!r}, missing nbx_container_version); "
-                f"NeuroBrix 0.7.0 requires nbx_container_version={expected!r}.\n"
-                f"  FIX: Update / re-download the model container:\n"
-                f"    neurobrix remove {model_ref} && neurobrix import <org>/{model_ref}"
-            )
-        raise RuntimeError(
-            f"NBX CONTAINER VERSION: container {target!r} is missing required "
-            f"nbx_container_version (outdated or incomplete format); "
-            f"NeuroBrix 0.7.0 requires nbx_container_version={expected!r}.\n"
-            f"  FIX: Update / re-download the model container:\n"
-            f"    neurobrix remove {model_ref} && neurobrix import <org>/{model_ref}"
-        )
+        why = (f"uses outdated container format (legacy nbx_version={legacy_version!r}, missing "
+               f"nbx_container_version)" if legacy_version is not None else
+               "is missing required nbx_container_version (outdated or incomplete format)")
+        raise _outdated(target, why, need, model_ref, _hub_name_of(container))
 
     try:
         got = parse_nbx_container_version(version)
     except ValueError as exc:
-        raise RuntimeError(
-            f"NBX CONTAINER VERSION: container {target!r} has unreadable "
-            f"nbx_container_version ({version!r}: {exc}); "
-            f"NeuroBrix 0.7.0 requires nbx_container_version={expected!r}.\n"
-            f"  FIX: Update / re-download the model container:\n"
-            f"    neurobrix remove {model_ref} && neurobrix import <org>/{model_ref}"
-        ) from None
+        raise _outdated(target, f"has unreadable nbx_container_version ({version!r}: {exc})", need, model_ref,
+                        _hub_name_of(container)) from None
 
     min_ver = parse_nbx_container_version(MIN_SUPPORTED_NBX_CONTAINER_VERSION)
     max_ver = parse_nbx_container_version(MAX_SUPPORTED_NBX_CONTAINER_VERSION)
 
     if got < min_ver:
-        raise RuntimeError(
-            f"NBX CONTAINER VERSION: container {target!r} uses outdated format "
-            f"nbx_container_version {version!r}; NeuroBrix 0.7.0 requires "
-            f"nbx_container_version >= {MIN_SUPPORTED_NBX_CONTAINER_VERSION} (supported: {expected}).\n"
-            f"  FIX: Update / re-download the model container:\n"
-            f"    neurobrix remove {model_ref} && neurobrix import <org>/{model_ref}"
-        )
+        raise _outdated(target, f"uses outdated format nbx_container_version {version!r}",
+                        f"nbx_container_version >= {MIN_SUPPORTED_NBX_CONTAINER_VERSION} (supported: {expected})",
+                        model_ref, _hub_name_of(container))
 
     if got > max_ver:
         raise RuntimeError(
             f"NBX CONTAINER VERSION: container {target!r} uses newer format "
-            f"nbx_container_version {version!r}, which is not supported by NeuroBrix 0.7.0 "
+            f"nbx_container_version {version!r}, which is not supported by NeuroBrix {__version__} "
             f"(supported: {expected}).\n"
             f"  FIX: Upgrade neurobrix (pip install -U neurobrix) to load containers "
             f"of format nbx_container_version {version!r}."
