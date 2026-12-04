@@ -71,16 +71,6 @@ def _is_cpu_tensor(tensor: Any) -> bool:
     return str(dev or "").lower() == "cpu"
 
 
-def _is_pinned_tensor(tensor: Any) -> bool:
-    """Return True if `tensor` is backed by page-locked host memory."""
-    attr = getattr(tensor, "is_pinned", None)
-    if callable(attr):
-        return bool(attr())
-    if attr is not None:
-        return bool(attr)
-    return bool(getattr(tensor, "pinned", False))
-
-
 def _transfer_sync(tensor: Any, device_str: str, device_idx: int) -> Any:
     """Transfer a host tensor synchronously onto `device_str`: for any target but the host, the library's host-to-device
     copy (`to_cuda`, which its DeviceAllocator runs on the active backend: CUDA, HIP or Metal alike), never a branch on
@@ -149,24 +139,12 @@ class AsyncLayerPrefetcher:
         return self._device_idx
 
     @property
-    def copy_stream(self) -> Any:
-        return self._copy_stream
-
-    @property
     def copy_stream_handle(self) -> int:
         return int(self._copy_stream) if self._copy_stream is not None else 0
 
     @property
-    def is_async(self) -> bool:
-        return self._copy_stream is not None
-
-    @property
     def cached_keys(self) -> Tuple[Hashable, ...]:
         return tuple(self._buffers.keys())
-
-    @property
-    def pending_keys(self) -> Tuple[Hashable, ...]:
-        return tuple(self._events.keys())
 
     def __contains__(self, key: Hashable) -> bool:
         return key in self._buffers
@@ -206,7 +184,9 @@ class AsyncLayerPrefetcher:
             if not _is_cpu_tensor(tensor):
                 moved[name] = tensor
                 continue
-            if self._copy_stream is not None and _is_pinned_tensor(tensor):
+            # page-locked host memory is the library's fact (`NBXTensor.is_pinned`); a host weight that does not
+            # state it (an int4 triplet) is copied synchronously
+            if self._copy_stream is not None and bool(getattr(tensor, "is_pinned", False)):
                 moved[name] = tensor.to(target_str, non_blocking=True, stream=self._copy_stream)
                 enqueued_async = True
             else:

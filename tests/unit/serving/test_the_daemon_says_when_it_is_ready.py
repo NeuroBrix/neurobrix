@@ -42,7 +42,7 @@ def _a_gpu_machine(monkeypatch):
     """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
     default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
     tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
-    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.core.runtime.engines.gpu_in_sight", lambda: True)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
 
 
@@ -67,7 +67,7 @@ def instance(monkeypatch):
     """A named instance in a scratch directory, seen by the server and by
     `protocol.endpoint()` alike; signal handlers left alone."""
     d = Path(tempfile.mkdtemp(prefix="nbxr"))
-    inst = protocol._configure(sys.platform, {"NBX_SOCKET_PATH": str(d / "r.sock")})
+    inst = protocol.Instance(sys.platform, {"NBX_SOCKET_PATH": str(d / "r.sock")})
     for mod in (server, protocol):
         monkeypatch.setattr(mod, "INSTANCE", inst)
     monkeypatch.setattr(server, "SOCKET_PATH", inst.socket_path)
@@ -133,7 +133,7 @@ def test_an_undeliverable_ready_signal_is_said_not_swallowed(instance, engine_lo
 
 def test_the_ready_file_is_written_whole_and_belongs_to_the_instance(instance):
     assert instance.ready_path == instance.socket_path.with_suffix(".ready")
-    default = protocol._configure(sys.platform, {})
+    default = protocol.Instance(sys.platform, {})
     assert default.ready_path == protocol.DAEMON_DIR / "daemon.ready"
     d = ServingDaemon("fake", "none", engine=LoadingEngine(), idle_timeout=60)
     d._ready_file = instance.ready_path

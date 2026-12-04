@@ -16,7 +16,7 @@ import socket
 
 import pytest
 
-from neurobrix.serving.protocol import DEFAULT_WINDOWS_PORT, _configure
+from neurobrix.serving.protocol import DEFAULT_WINDOWS_PORT, Instance
 
 
 def _bind(inst):
@@ -27,8 +27,8 @@ def _bind(inst):
 
 
 def test_two_named_windows_instances_take_two_ports_and_each_client_finds_its_own(tmp_path):
-    a = _configure("win32", {"NBX_SOCKET_PATH": str(tmp_path / "a.sock")})
-    b = _configure("win32", {"NBX_SOCKET_PATH": str(tmp_path / "b.sock")})
+    a = Instance("win32", {"NBX_SOCKET_PATH": str(tmp_path / "a.sock")})
+    b = Instance("win32", {"NBX_SOCKET_PATH": str(tmp_path / "b.sock")})
     assert a.bind_address() == ("127.0.0.1", 0) and a.port_path == tmp_path / "a.port"
     sa, sb = _bind(a), _bind(b)
     try:
@@ -45,7 +45,7 @@ def test_two_named_windows_instances_take_two_ports_and_each_client_finds_its_ow
 
 
 def test_the_default_windows_instance_keeps_the_fixed_port():
-    d = _configure("win32", {})
+    d = Instance("win32", {})
     assert d.bind_address() == ("127.0.0.1", DEFAULT_WINDOWS_PORT)
     assert d.connect_address() == ("127.0.0.1", DEFAULT_WINDOWS_PORT)
     assert d.port_path is None
@@ -53,15 +53,15 @@ def test_the_default_windows_instance_keeps_the_fixed_port():
 
 
 def test_a_named_instance_without_a_daemon_is_refused_by_name(tmp_path):
-    a = _configure("win32", {"NBX_SOCKET_PATH": str(tmp_path / "a.sock")})
+    a = Instance("win32", {"NBX_SOCKET_PATH": str(tmp_path / "a.sock")})
     with pytest.raises(RuntimeError, match="no daemon for instance a"):
         a.connect_address()
 
 
 def test_unix_instances_are_unchanged(tmp_path):
-    u = _configure("linux", {"NBX_SOCKET_PATH": str(tmp_path / "u.sock")})
+    u = Instance("linux", {"NBX_SOCKET_PATH": str(tmp_path / "u.sock")})
     assert u.bind_address() == str(tmp_path / "u.sock") == u.connect_address()
     assert u.endpoint() == {"kind": "unix", "path": str(tmp_path / "u.sock")}
     assert u.pid_path == tmp_path / "u.pid" and u.port_path is None
-    d = _configure("linux", {})
+    d = Instance("linux", {})
     assert d.socket_path.name == "daemon.sock" and d.pid_path.name == "daemon.pid"

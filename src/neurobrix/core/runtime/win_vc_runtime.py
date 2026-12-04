@@ -21,7 +21,7 @@ import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 
 class WinVCRuntimeError(RuntimeError):
@@ -93,16 +93,14 @@ def missing_vc_runtime_dlls(
     matrix: Mapping[str, Any],
     *,
     os_arch: str = "windows_x86_64",
-    torch_lib_dir: Optional[Path] = None,
-    system_dirs: Optional[Sequence[Path]] = None,
 ) -> List[str]:
     """Return the pinned VC++ runtime DLL names absent from both `torch/lib` and Windows System32."""
     spec = vc_runtime_spec(matrix, os_arch)
     search_dirs: List[Path] = []
-    lib_dir = torch_lib_dir if torch_lib_dir is not None else find_torch_lib_dir()
+    lib_dir = find_torch_lib_dir()
     if lib_dir is not None:
         search_dirs.append(lib_dir)
-    search_dirs.extend(system_dirs if system_dirs is not None else _default_system_dirs())
+    search_dirs.extend(_default_system_dirs())
 
     missing: List[str] = []
     for dll in spec["dlls"]:
@@ -298,34 +296,28 @@ def install_applocal_vc_runtime(
     *,
     os_arch: str,
     torch_lib_dir: Path,
-    download_fn: Optional[Callable[[str, Path], None]] = None,
-    verify_sig_fn: Optional[Callable[..., None]] = None,
-    extract_fn: Optional[Callable[..., List[Path]]] = None,
 ) -> List[Path]:
     """Download, verify, extract, re-verify, and copy official Microsoft VC++ DLLs into `torch/lib`."""
     if not torch_lib_dir.is_dir():
         raise WinVCRuntimeError(f"Target torch/lib directory does not exist: {torch_lib_dir}")
 
     spec = vc_runtime_spec(matrix, os_arch)
-    dl = download_fn or _download_official_installer
-    vsig = verify_sig_fn or verify_authenticode_signatures
-    ext = extract_fn or extract_vc_runtime_dlls
     expected_org = spec["signer_organization"]
 
     with tempfile.TemporaryDirectory(prefix="nbx_vcredist_") as tmp:
         work_dir = Path(tmp)
         installer_path = work_dir / "VC_redist.exe"
-        dl(spec["url"], installer_path)
+        _download_official_installer(spec["url"], installer_path)
         verify_sha256(installer_path, spec["sha256"])
-        vsig([installer_path], expected_org=expected_org)
+        verify_authenticode_signatures([installer_path], expected_org=expected_org)
 
-        staged_dlls = ext(
+        staged_dlls = extract_vc_runtime_dlls(
             installer_path,
             work_dir,
             cab_path_match=spec["cab_path_match"],
             dll_members=spec["dll_members"],
         )
-        vsig(staged_dlls, expected_org=expected_org)
+        verify_authenticode_signatures(staged_dlls, expected_org=expected_org)
 
         copied: List[Path] = []
         for src in staged_dlls:

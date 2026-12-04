@@ -16,7 +16,7 @@ Called BEFORE CompiledSequence.compile() to transform the DAG in-place.
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 from .moe_choice_fusion import (
     ChoiceRoutingPlan, fuse_choice_router_layer, fuse_grouped_mm_stacked_layer,
-    parse_choice_routing, resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs,
+    resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs,
 )
 import re
 import os
@@ -152,7 +152,7 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
     # The router is the top-k that reaches the dispatch: the top-k's of a group
     # cluster are part of its router, never routers of their own. A router that
     # selects on choice scores (sigmoid/softmax, optional choice bias, optional
-    # group mask) is parsed by `_parse_choice_routing` and matched only against
+    # group mask) is parsed by `moe_choice_fusion.parse_choice_routing` and matched only against
     # choice-aware matchers; any unrecognised cluster is refused by name.
     choice = _choice_routers(ops, tensors, producer_map, moe_topk_uids)
     moe_topk_uids = [u for u in moe_topk_uids if u not in _choice_members(choice, routers=False)]
@@ -353,11 +353,6 @@ def _group_topks(ops, tensors, producer_map, mask, chain):
             n_group = gsh[1] if gsh and len(gsh) == 3 else n_group
         todo.extend(_collect_input_tids(g))
     return groups, n_group
-
-
-def _parse_choice_routing(ops, tensors, consumer_map, producer_map, topk_uid):
-    """Parse a choice-score routing cluster around ``topk_uid`` into ``ChoiceRoutingPlan`` or ``Declined``."""
-    return parse_choice_routing(ops, tensors, consumer_map, producer_map, topk_uid, Declined)
 
 
 def _fuse_one_moe_layer(

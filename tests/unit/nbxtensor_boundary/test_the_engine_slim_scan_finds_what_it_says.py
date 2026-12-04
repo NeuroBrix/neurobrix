@@ -239,6 +239,18 @@ def test_a_module_naming_itself_through_sys_modules_is_a_call_of_its_function(tm
     assert _ROW in _rows(_call_repo(tmp_path / "c", "return None", plain))
 
 
+def test_a_function_handed_on_as_a_value_asks_nothing_of_its_parameters(tmp_path):
+    # handed to a callee (`fuse(..., fuse_one_fn=_fuse_one)`), it is called under the callee's parameter name, a call
+    # site the scan cannot read: the parameter rule asks nothing of it (moe_fusion's choice_plan)
+    handed = "from neurobrix import stamps\n    return sorted([1], key=stamps.mark)"
+    assert _ROW not in _rows(_call_repo(tmp_path / "a", handed))
+    by_keyword = "\ndef again(run):\n    return run(marker=mark)\n"
+    assert _ROW not in _rows(_call_repo(tmp_path / "b", "return None", by_keyword))
+    # another module's own `mark`, handed on, is not this module's function: the finding stands
+    other = "return sorted([1], key=j.mark)"
+    assert _ROW in _rows(_call_repo(tmp_path / "c", other))
+
+
 def test_the_three_parameters_the_module_aware_reading_found_are_gone():
     # synthesize(values), install(hardware_profile), the Triton twin's runtime_dtypes(operand_reads): no caller of
     # theirs passed them (2026-11-24); deleted with their branches, they are no finding and no list row
@@ -254,3 +266,24 @@ def test_the_three_parameters_the_module_aware_reading_found_are_gone():
     # and the finding the module-aware reading must not lose stays listed: rows_for(root), called through
     # `sys.modules[__name__]`
     assert ("wrapper", "src/neurobrix/kernels/census_table.py", "rows_for(root)") in S.read_list(S.LIST)[1]
+
+
+# ─── what the list records it was scanned against: the form pyproject.toml pins the library in ───
+
+def _pinned_repo(tmp_path: Path, pin: str) -> Path:
+    r = tmp_path / "repo"
+    _write(r, "pyproject.toml", f'[project]\nname = "neurobrix"\ndependencies = ["{pin}"]\n')
+    return r
+
+
+def test_at_a_release_pin_the_list_records_the_release_never_a_commit(tmp_path, monkeypatch):
+    # the installed library states a commit (a checkout, a git install): at a release pin the list still records the
+    # release it declares (0.1.17 scanned against a commit was rule 5's RED at the 0.1.17 release); between releases,
+    # a commit pin, it records that commit
+    sha = "83ee3daa3ddeeaa375cb26d67c92bb2c52455fc6"
+    monkeypatch.setattr(S.LIBRARY_PIN, "installed_commit", lambda: sha)
+    monkeypatch.setattr(S, "library_version", lambda library=S.LIBRARY: "0.1.17")
+    release = _pinned_repo(tmp_path / "release", "nbxtensor>=0.1.17")
+    assert S.library_stamp(S.LIBRARY, release) == "0.1.17"
+    commit = _pinned_repo(tmp_path / "commit", f"nbxtensor @ git+{S.LIBRARY_PIN.REPOSITORY}@{sha}")
+    assert S.library_stamp(S.LIBRARY, commit) == sha

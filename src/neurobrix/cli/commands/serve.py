@@ -252,7 +252,6 @@ def ensure_serving(
     *,
     hardware_id=None,
     mode=None,
-    timeout: float = 1800.0,
     max_context=None,
     accept_slow: bool = False,
 ) -> str:
@@ -318,7 +317,7 @@ def ensure_serving(
     _start_with_slow_consent(
         lambda allow_slow: ServingDaemon(
             model_name=model_name, hardware_id=hardware_id, mode=resolved_mode,
-            idle_timeout=float(timeout), accept_slow=allow_slow, **daemon_kwargs,
+            accept_slow=allow_slow, **daemon_kwargs,        # the daemon's own idle timeout
         ),
         lambda daemon: daemon.start(foreground=False, exit_parent=False),
         accept_slow=bool(accept_slow),

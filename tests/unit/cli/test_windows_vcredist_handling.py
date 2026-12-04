@@ -86,7 +86,8 @@ def test_is_microsoft_subject_accepts_official_and_rejects_spoofed():
     assert not is_microsoft_subject("")
 
 
-def test_applocal_install_refuses_sha256_mismatch_and_copies_nothing(tmp_path):
+def test_applocal_install_refuses_sha256_mismatch_and_copies_nothing(tmp_path, monkeypatch):
+    from neurobrix.core.runtime import win_vc_runtime as wvr
     from neurobrix.core.runtime.win_vc_runtime import WinVCRuntimeError, install_applocal_vc_runtime
 
     torch_lib = tmp_path / "torch" / "lib"
@@ -96,17 +97,18 @@ def test_applocal_install_refuses_sha256_mismatch_and_copies_nothing(tmp_path):
     def _fake_download(url: str, dest: Path) -> None:
         dest.write_bytes(b"corrupted-payload")
 
+    monkeypatch.setattr(wvr, "_download_official_installer", _fake_download)
     with pytest.raises(WinVCRuntimeError, match="SHA-256"):
         install_applocal_vc_runtime(
             mat,
             os_arch="windows_x86_64",
             torch_lib_dir=torch_lib,
-            download_fn=_fake_download,
         )
     assert list(torch_lib.iterdir()) == []
 
 
-def test_applocal_install_refuses_bad_installer_signature_and_copies_nothing(tmp_path):
+def test_applocal_install_refuses_bad_installer_signature_and_copies_nothing(tmp_path, monkeypatch):
+    from neurobrix.core.runtime import win_vc_runtime as wvr
     from neurobrix.core.runtime.win_vc_runtime import WinVCRuntimeError, install_applocal_vc_runtime
 
     torch_lib = tmp_path / "torch" / "lib"
@@ -133,18 +135,19 @@ def test_applocal_install_refuses_bad_installer_signature_and_copies_nothing(tmp
     def _bad_sig(paths, *, expected_org):
         raise WinVCRuntimeError("Authenticode signature invalid: NotSigned")
 
+    monkeypatch.setattr(wvr, "_download_official_installer", _fake_download)
+    monkeypatch.setattr(wvr, "verify_authenticode_signatures", _bad_sig)
     with pytest.raises(WinVCRuntimeError, match="Authenticode"):
         install_applocal_vc_runtime(
             mat,
             os_arch="windows_x86_64",
             torch_lib_dir=torch_lib,
-            download_fn=_fake_download,
-            verify_sig_fn=_bad_sig,
         )
     assert list(torch_lib.iterdir()) == []
 
 
-def test_applocal_install_refuses_bad_dll_signature_and_copies_nothing(tmp_path):
+def test_applocal_install_refuses_bad_dll_signature_and_copies_nothing(tmp_path, monkeypatch):
+    from neurobrix.core.runtime import win_vc_runtime as wvr
     from neurobrix.core.runtime.win_vc_runtime import WinVCRuntimeError, install_applocal_vc_runtime
 
     torch_lib = tmp_path / "torch" / "lib"
@@ -184,20 +187,21 @@ def test_applocal_install_refuses_bad_dll_signature_and_copies_nothing(tmp_path)
         if any(p.suffix.lower() == ".dll" for p in paths):
             raise WinVCRuntimeError("Authenticode signer is not Microsoft Corporation")
 
+    monkeypatch.setattr(wvr, "_download_official_installer", _fake_download)
+    monkeypatch.setattr(wvr, "verify_authenticode_signatures", _sig_fails_on_dlls)
+    monkeypatch.setattr(wvr, "extract_vc_runtime_dlls", _fake_extract)
     with pytest.raises(WinVCRuntimeError, match="Microsoft Corporation"):
         install_applocal_vc_runtime(
             mat,
             os_arch="windows_x86_64",
             torch_lib_dir=torch_lib,
-            download_fn=_fake_download,
-            verify_sig_fn=_sig_fails_on_dlls,
-            extract_fn=_fake_extract,
         )
     assert len(sig_calls) == 2
     assert list(torch_lib.iterdir()) == []
 
 
-def test_applocal_install_happy_path_copies_verified_dlls_and_cleans_temp(tmp_path):
+def test_applocal_install_happy_path_copies_verified_dlls_and_cleans_temp(tmp_path, monkeypatch):
+    from neurobrix.core.runtime import win_vc_runtime as wvr
     from neurobrix.core.runtime.win_vc_runtime import install_applocal_vc_runtime
 
     torch_lib = tmp_path / "torch" / "lib"
@@ -238,13 +242,13 @@ def test_applocal_install_happy_path_copies_verified_dlls_and_cleans_temp(tmp_pa
         assert expected_org == "Microsoft Corporation"
         verified_batches.append([p.name for p in paths])
 
+    monkeypatch.setattr(wvr, "_download_official_installer", _fake_download)
+    monkeypatch.setattr(wvr, "verify_authenticode_signatures", _fake_verify_sig)
+    monkeypatch.setattr(wvr, "extract_vc_runtime_dlls", _fake_extract)
     copied = install_applocal_vc_runtime(
         mat,
         os_arch="windows_x86_64",
         torch_lib_dir=torch_lib,
-        download_fn=_fake_download,
-        verify_sig_fn=_fake_verify_sig,
-        extract_fn=_fake_extract,
     )
     assert [p.name for p in copied] == ["msvcp140.dll", "vcomp140.dll"]
     assert (torch_lib / "msvcp140.dll").read_bytes() == b"signed:msvcp140.dll"
@@ -355,14 +359,16 @@ def test_cli_main_propagates_nonzero_exit_code_from_setup(monkeypatch, tmp_path)
     assert exc_info.value.code == 7
 
 
-def test_winerror_193_is_not_misclassified_as_missing_vcredist():
+def test_winerror_193_is_not_misclassified_as_missing_vcredist(monkeypatch):
+    from neurobrix.core.runtime import setup_resolver as sr
     from neurobrix.core.runtime.setup_resolver import is_windows_vcredist_error
+    monkeypatch.setattr(sr, "sys", types.SimpleNamespace(platform="win32"))     # the resolver's view: a Windows machine
 
     msg = "OSError: [WinError 193] %1 is not a valid Win32 application. Error loading c10.dll"
-    assert is_windows_vcredist_error(msg, winerror=193, platform_name="win32") is False
-    assert is_windows_vcredist_error(msg, platform_name="win32") is False
-    assert is_windows_vcredist_error(_C10_ERR, winerror=126, platform_name="win32") is True
-    assert is_windows_vcredist_error(_C10_ERR, platform_name="win32") is True
+    assert is_windows_vcredist_error(msg, winerror=193) is False
+    assert is_windows_vcredist_error(msg) is False
+    assert is_windows_vcredist_error(_C10_ERR, winerror=126) is True
+    assert is_windows_vcredist_error(_C10_ERR) is True
 
 
 def _patch_doctor_missing_c10(monkeypatch):

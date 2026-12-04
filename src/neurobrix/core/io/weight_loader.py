@@ -1068,37 +1068,6 @@ class WeightLoader:
         want = compiled_weight_dtype(name, str(dtype).replace("torch.", ""))
         return stored if want == name else dtype
 
-    def get_graph(self, component_name: str) -> Optional[Dict]:
-        """
-        Load graph.json (TensorDAG) for a component.
-
-        NOTE: Prefer using NBXContainer.get_neural_components() instead.
-        The graph is already loaded when NBXContainer.load() is called.
-
-        Args:
-            component_name: Component name
-
-        Returns:
-            TensorDAG dict or None if not found
-        """
-        if not self._zip:
-            self.open()
-
-        patterns = [
-            f"components/{component_name}/graph.json",
-            f"{component_name}/graph.json",
-        ]
-
-        for pattern in patterns:
-            try:
-                assert self._zip is not None
-                data = self._zip.read(pattern)
-                return json.loads(data)
-            except KeyError:
-                continue
-
-        return None
-
     def __enter__(self):
         self.open()
         return self

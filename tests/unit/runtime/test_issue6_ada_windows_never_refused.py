@@ -12,7 +12,7 @@ def _a_gpu_machine(monkeypatch):
     """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
     default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
     tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
-    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.core.runtime.engines.gpu_in_sight", lambda: True)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
 
 

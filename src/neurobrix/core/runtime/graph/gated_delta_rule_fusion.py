@@ -27,13 +27,13 @@ _COPY_CLONE_OPS = frozenset({"aten::clone", "aten::_to_copy", "aten::contiguous"
 # Graph inspection helpers (pure stdlib)
 # ---------------------------------------------------------------------------
 
-def _arg_tensor_id(arg: Any) -> Optional[str]:
+def arg_tensor_id(arg: Any) -> Optional[str]:
     if isinstance(arg, dict) and arg.get("type") == "tensor":
         return arg.get("tensor_id")
     return None
 
 
-def _arg_scalar(arg: Any) -> Tuple[bool, Any]:
+def arg_scalar(arg: Any) -> Tuple[bool, Any]:
     if isinstance(arg, dict) and arg.get("type") == "scalar":
         return True, arg.get("value")
     if isinstance(arg, (int, float, bool)):
@@ -54,7 +54,7 @@ def _op_args(op: Dict[str, Any]) -> List[Any]:
     return op.get("attributes", {}).get("args", [])
 
 
-def _op_input_tids(op: Dict[str, Any]) -> List[str]:
+def op_input_tids(op: Dict[str, Any]) -> List[str]:
     tids = op.get("input_tensor_ids")
     if tids:
         return list(tids)
@@ -77,7 +77,7 @@ def _op_input_tids(op: Dict[str, Any]) -> List[str]:
     return found
 
 
-def _op_output_tids(op: Dict[str, Any], uid: str, tensors: Dict[str, Any]) -> List[str]:
+def op_output_tids(op: Dict[str, Any], uid: str, tensors: Dict[str, Any]) -> List[str]:
     tids = op.get("output_tensor_ids")
     if tids:
         return list(tids)
@@ -113,10 +113,10 @@ def _build_indices(
         op = ops.get(uid)
         if not op:
             continue
-        for tid in _op_output_tids(op, uid, tensors):
+        for tid in op_output_tids(op, uid, tensors):
             producer_of[tid] = uid
         seen_in: Set[str] = set()
-        for tid in _op_input_tids(op):
+        for tid in op_input_tids(op):
             if tid not in seen_in:
                 seen_in.add(tid)
                 consumers_of.setdefault(tid, []).append(uid)
@@ -137,7 +137,7 @@ def _strip_copies(tid: str, producer_of: Dict[str, str], ops: Dict[str, Any]) ->
         args = _op_args(pop)
         if not args:
             break
-        nxt = _arg_tensor_id(args[0])
+        nxt = arg_tensor_id(args[0])
         if not nxt:
             break
         visited_ops.append(puid)
@@ -151,8 +151,8 @@ def _is_transpose_dims(op: Dict[str, Any], d0: int, d1: int) -> bool:
     args = _op_args(op)
     if len(args) < 3:
         return False
-    ok1, a = _arg_scalar(args[1])
-    ok2, b = _arg_scalar(args[2])
+    ok1, a = arg_scalar(args[1])
+    ok2, b = arg_scalar(args[2])
     if not (ok1 and ok2):
         return False
     return {a, b} == {d0, d1}
@@ -167,14 +167,14 @@ def _unwrap_pad_transpose(
     puid = producer_of.get(padded_tid)
     if not puid or ops[puid].get("op_type") != "aten::constant_pad_nd":
         return None
-    pad_in = _arg_tensor_id(_op_args(ops[puid])[0]) if _op_args(ops[puid]) else None
+    pad_in = arg_tensor_id(_op_args(ops[puid])[0]) if _op_args(ops[puid]) else None
     if not pad_in:
         return None
     cur, copy_ops = _strip_copies(pad_in, producer_of, ops)
     tuid = producer_of.get(cur)
     if not tuid or not _is_transpose_dims(ops[tuid], 1, 2):
         return None
-    raw_tid = _arg_tensor_id(_op_args(ops[tuid])[0])
+    raw_tid = arg_tensor_id(_op_args(ops[tuid])[0])
     if not raw_tid:
         return None
     return raw_tid, [puid] + copy_ops + [tuid]
@@ -192,7 +192,7 @@ def _unwrap_l2norm(
     margs = _op_args(ops[muid])
     if len(margs) < 2:
         return None
-    t0, t1 = _arg_tensor_id(margs[0]), _arg_tensor_id(margs[1])
+    t0, t1 = arg_tensor_id(margs[0]), arg_tensor_id(margs[1])
     if not (t0 and t1):
         return None
 
@@ -200,7 +200,7 @@ def _unwrap_l2norm(
         ruid = producer_of.get(inv_tid)
         if not ruid or ops[ruid].get("op_type") != "aten::rsqrt":
             continue
-        r_in = _arg_tensor_id(_op_args(ops[ruid])[0]) if _op_args(ops[ruid]) else None
+        r_in = arg_tensor_id(_op_args(ops[ruid])[0]) if _op_args(ops[ruid]) else None
         if not r_in:
             continue
         auid = producer_of.get(r_in)
@@ -212,8 +212,8 @@ def _unwrap_l2norm(
         sum_tid: Optional[str] = None
         eps_val: Optional[float] = None
         for idx_t, idx_s in ((0, 1), (1, 0)):
-            ct = _arg_tensor_id(aargs[idx_t])
-            ok, cs = _arg_scalar(aargs[idx_s])
+            ct = arg_tensor_id(aargs[idx_t])
+            ok, cs = arg_scalar(aargs[idx_s])
             if ct and ok and isinstance(cs, (int, float)):
                 sum_tid = ct
                 eps_val = float(cs)
@@ -226,7 +226,7 @@ def _unwrap_l2norm(
         sargs = _op_args(ops[suid])
         if len(sargs) < 2:
             continue
-        sq_tid = _arg_tensor_id(sargs[0])
+        sq_tid = arg_tensor_id(sargs[0])
         dims = _arg_list(sargs[1])
         if not sq_tid or dims not in ([-1], [3]):
             continue
@@ -236,7 +236,7 @@ def _unwrap_l2norm(
         sqargs = _op_args(ops[squ])
         if len(sqargs) < 2:
             continue
-        if _arg_tensor_id(sqargs[0]) == x_tid and _arg_tensor_id(sqargs[1]) == x_tid:
+        if arg_tensor_id(sqargs[0]) == x_tid and arg_tensor_id(sqargs[1]) == x_tid:
             return x_tid, eps_val, [muid, ruid, auid, suid, squ]
     return None
 
@@ -251,14 +251,14 @@ def _unwrap_head_expand(
     vuid = producer_of.get(tid)
     if not vuid or ops[vuid].get("op_type") not in _VIEW_OPS:
         return None
-    v_in = _arg_tensor_id(_op_args(ops[vuid])[0]) if _op_args(ops[vuid]) else None
+    v_in = arg_tensor_id(_op_args(ops[vuid])[0]) if _op_args(ops[vuid]) else None
     if not v_in:
         return None
     cur, copy_ops = _strip_copies(v_in, producer_of, ops)
     euid = producer_of.get(cur)
     if not euid or ops[euid].get("op_type") != "aten::expand":
         return None
-    e_in = _arg_tensor_id(_op_args(ops[euid])[0]) if _op_args(ops[euid]) else None
+    e_in = arg_tensor_id(_op_args(ops[euid])[0]) if _op_args(ops[euid]) else None
     if not e_in:
         return None
     uuid = producer_of.get(e_in)
@@ -267,10 +267,10 @@ def _unwrap_head_expand(
     uargs = _op_args(ops[uuid])
     if len(uargs) < 2:
         return None
-    ok, udim = _arg_scalar(uargs[1])
+    ok, udim = arg_scalar(uargs[1])
     if not ok or udim not in (3, -2):
         return None
-    orig_tid = _arg_tensor_id(uargs[0])
+    orig_tid = arg_tensor_id(uargs[0])
     if not orig_tid:
         return None
     orig_shape = _tensor_shape(orig_tid, tensors)
@@ -293,19 +293,19 @@ def _unwrap_bmm_operand(
     cur = tid
     puid = producer_of.get(cur)
     if puid and ops[puid].get("op_type") in _VIEW_OPS:
-        nxt = _arg_tensor_id(_op_args(ops[puid])[0])
+        nxt = arg_tensor_id(_op_args(ops[puid])[0])
         if nxt:
             cur = nxt
             puid = producer_of.get(cur)
     if puid and ops[puid].get("op_type") == "aten::expand":
-        nxt = _arg_tensor_id(_op_args(ops[puid])[0])
+        nxt = arg_tensor_id(_op_args(ops[puid])[0])
         if nxt:
             cur = nxt
             puid = producer_of.get(cur)
     if expect_transpose:
         if not puid or not _is_transpose_dims(ops[puid], -1, -2):
             return None
-        nxt = _arg_tensor_id(_op_args(ops[puid])[0])
+        nxt = arg_tensor_id(_op_args(ops[puid])[0])
         if not nxt:
             return None
         cur = nxt
@@ -328,10 +328,10 @@ def _find_decay_mask(
         args = _op_args(op)
         if len(args) < 2:
             continue
-        ok, dim = _arg_scalar(args[1])
+        ok, dim = arg_scalar(args[1])
         if not ok:
             continue
-        outs = _op_output_tids(op, cuid, tensors)
+        outs = op_output_tids(op, cuid, tensors)
         if not outs:
             continue
         if dim in (-1, 4):
@@ -346,8 +346,8 @@ def _find_decay_mask(
         op = ops[cuid]
         if op.get("op_type") == "aten::sub":
             args = _op_args(op)
-            if len(args) >= 2 and _arg_tensor_id(args[0]) == unsq_m1 and _arg_tensor_id(args[1]) == unsq_m2:
-                outs = _op_output_tids(op, cuid, tensors)
+            if len(args) >= 2 and arg_tensor_id(args[0]) == unsq_m1 and arg_tensor_id(args[1]) == unsq_m2:
+                outs = op_output_tids(op, cuid, tensors)
                 if outs:
                     sub_tid = outs[0]
                     break
@@ -360,7 +360,7 @@ def _find_decay_mask(
         for cuid in consumers_of.get(cur, []):
             op = ops[cuid]
             if op.get("op_type") == expected:
-                outs = _op_output_tids(op, cuid, tensors)
+                outs = op_output_tids(op, cuid, tensors)
                 if outs:
                     nxt = outs[0]
                     break
@@ -383,11 +383,11 @@ def _next_select_scatter_output(
         if op.get("op_type") != "aten::select_scatter":
             continue
         args = _op_args(op)
-        if len(args) < 4 or _arg_tensor_id(args[0]) != cur:
+        if len(args) < 4 or arg_tensor_id(args[0]) != cur:
             continue
-        ok, d = _arg_scalar(args[2])
+        ok, d = arg_scalar(args[2])
         if ok and d == dim:
-            outs = _op_output_tids(op, cuid, tensors)
+            outs = op_output_tids(op, cuid, tensors)
             if outs:
                 return outs[0]
     return None
@@ -422,18 +422,18 @@ def _try_extract_k_beta_from_mul(
     margs = _op_args(mul_op)
     if len(margs) < 2:
         return None
-    t0, t1 = _arg_tensor_id(margs[0]), _arg_tensor_id(margs[1])
+    t0, t1 = arg_tensor_id(margs[0]), arg_tensor_id(margs[1])
     other = t1 if t0 == decay_mask_tid else (t0 if t1 == decay_mask_tid else None)
     ouid = producer_of.get(other) if other else None
     if not ouid or ops[ouid].get("op_type") not in _VIEW_OPS:
         return None
-    bmm_tid = _arg_tensor_id(_op_args(ops[ouid])[0])
+    bmm_tid = arg_tensor_id(_op_args(ops[ouid])[0])
     bmm_uid = producer_of.get(bmm_tid) if bmm_tid else None
     if not bmm_uid or ops[bmm_uid].get("op_type") != "aten::bmm":
         return None
     bargs = _op_args(ops[bmm_uid])
-    lhs_tid = _arg_tensor_id(bargs[0]) if len(bargs) >= 2 else None
-    rhs_tid = _arg_tensor_id(bargs[1]) if len(bargs) >= 2 else None
+    lhs_tid = arg_tensor_id(bargs[0]) if len(bargs) >= 2 else None
+    rhs_tid = arg_tensor_id(bargs[1]) if len(bargs) >= 2 else None
     if not (lhs_tid and rhs_tid):
         return None
     k_beta_chunked = _unwrap_bmm_operand(lhs_tid, producer_of, ops, expect_transpose=False)
@@ -444,20 +444,20 @@ def _try_extract_k_beta_from_mul(
         return None
     if ops[k_vuid].get("op_type") not in _VIEW_OPS or ops[kb_vuid].get("op_type") not in _VIEW_OPS:
         return None
-    cand_k_pad = _arg_tensor_id(_op_args(ops[k_vuid])[0])
-    kb_mul_tid = _arg_tensor_id(_op_args(ops[kb_vuid])[0])
+    cand_k_pad = arg_tensor_id(_op_args(ops[k_vuid])[0])
+    kb_mul_tid = arg_tensor_id(_op_args(ops[kb_vuid])[0])
     kb_mul_uid = producer_of.get(kb_mul_tid) if kb_mul_tid else None
     if not (cand_k_pad and kb_mul_uid and ops[kb_mul_uid].get("op_type") == "aten::mul"):
         return None
     kbm_args = _op_args(ops[kb_mul_uid])
     if len(kbm_args) < 2:
         return None
-    kt0, kt1 = _arg_tensor_id(kbm_args[0]), _arg_tensor_id(kbm_args[1])
+    kt0, kt1 = arg_tensor_id(kbm_args[0]), arg_tensor_id(kbm_args[1])
     beta_unsq = kt1 if kt0 == cand_k_pad else (kt0 if kt1 == cand_k_pad else None)
     bu_uid = producer_of.get(beta_unsq) if beta_unsq else None
     if not bu_uid or ops[bu_uid].get("op_type") != "aten::unsqueeze":
         return None
-    cand_beta_pad = _arg_tensor_id(_op_args(ops[bu_uid])[0])
+    cand_beta_pad = arg_tensor_id(_op_args(ops[bu_uid])[0])
     return (cand_k_pad, cand_beta_pad) if cand_beta_pad else None
 
 
@@ -490,7 +490,7 @@ def _find_v_padded(
         op = ops[cuid]
         if op.get("op_type") != "aten::unsqueeze":
             continue
-        uouts = _op_output_tids(op, cuid, tensors)
+        uouts = op_output_tids(op, cuid, tensors)
         if not uouts:
             continue
         bu_tid = uouts[0]
@@ -501,7 +501,7 @@ def _find_v_padded(
             margs = _op_args(mop)
             if len(margs) < 2:
                 continue
-            mt0, mt1 = _arg_tensor_id(margs[0]), _arg_tensor_id(margs[1])
+            mt0, mt1 = arg_tensor_id(margs[0]), arg_tensor_id(margs[1])
             other = mt1 if mt0 == bu_tid else (mt0 if mt1 == bu_tid else None)
             if other and other != k_padded_tid:
                 return other
@@ -517,8 +517,8 @@ def _unwrap_optional_q_scale(
         qsargs = _op_args(ops[qs_uid])
         if len(qsargs) >= 2:
             for it, isc in ((0, 1), (1, 0)):
-                ct = _arg_tensor_id(qsargs[it])
-                ok, cs = _arg_scalar(qsargs[isc])
+                ct = arg_tensor_id(qsargs[it])
+                ok, cs = arg_scalar(qsargs[isc])
                 if ct and ok and isinstance(cs, (int, float)):
                     return ct, float(cs)
     return q_scaled_tid, None
@@ -536,29 +536,29 @@ def _try_extract_q_from_dm0_mul(
     margs = _op_args(mop)
     if len(margs) < 2:
         return None
-    mt0, mt1 = _arg_tensor_id(margs[0]), _arg_tensor_id(margs[1])
+    mt0, mt1 = arg_tensor_id(margs[0]), arg_tensor_id(margs[1])
     qk_tid = mt1 if mt0 == dm0_tid else (mt0 if mt1 == dm0_tid else None)
     qku = producer_of.get(qk_tid) if qk_tid else None
     if not qku or ops[qku].get("op_type") not in _VIEW_OPS:
         return None
-    bmm_tid = _arg_tensor_id(_op_args(ops[qku])[0])
+    bmm_tid = arg_tensor_id(_op_args(ops[qku])[0])
     bmm_uid = producer_of.get(bmm_tid) if bmm_tid else None
     if not bmm_uid or ops[bmm_uid].get("op_type") != "aten::bmm":
         return None
-    lhs_tid = _arg_tensor_id(_op_args(ops[bmm_uid])[0])
+    lhs_tid = arg_tensor_id(_op_args(ops[bmm_uid])[0])
     q0_tid = _unwrap_bmm_operand(lhs_tid, producer_of, ops, expect_transpose=False) if lhs_tid else None
     q0_uid = producer_of.get(q0_tid) if q0_tid else None
     if not q0_uid or ops[q0_uid].get("op_type") != "aten::select":
         return None
-    q_chunked_tid = _arg_tensor_id(_op_args(ops[q0_uid])[0])
+    q_chunked_tid = arg_tensor_id(_op_args(ops[q0_uid])[0])
     q_vuid = producer_of.get(q_chunked_tid) if q_chunked_tid else None
     if not q_vuid or ops[q_vuid].get("op_type") not in _VIEW_OPS:
         return None
-    q_scaled_tid = _arg_tensor_id(_op_args(ops[q_vuid])[0])
+    q_scaled_tid = arg_tensor_id(_op_args(ops[q_vuid])[0])
     if not q_scaled_tid:
         return None
     q_padded_tid, scale_val = _unwrap_optional_q_scale(q_scaled_tid, producer_of, ops)
-    mouts = _op_output_tids(mop, mcuid, tensors)
+    mouts = op_output_tids(mop, mcuid, tensors)
     return q_padded_tid, scale_val, (mouts[0] if mouts else None)
 
 
@@ -577,11 +577,11 @@ def _find_q_padded_and_scale(
         sargs = _op_args(op)
         if len(sargs) < 3:
             continue
-        ok1, sdim = _arg_scalar(sargs[1])
-        ok2, sidx = _arg_scalar(sargs[2])
+        ok1, sdim = arg_scalar(sargs[1])
+        ok2, sidx = arg_scalar(sargs[2])
         if not (ok1 and ok2 and sdim == 2 and sidx == 0):
             continue
-        dm0_outs = _op_output_tids(op, cuid, tensors)
+        dm0_outs = op_output_tids(op, cuid, tensors)
         if not dm0_outs:
             continue
         dm0_tid = dm0_outs[0]
@@ -602,8 +602,8 @@ def _is_chunk0_select_scatter(cop: Dict[str, Any]) -> bool:
     sargs = _op_args(cop)
     if len(sargs) < 4:
         return False
-    ok_d, sdim = _arg_scalar(sargs[2])
-    ok_i, sidx = _arg_scalar(sargs[3])
+    ok_d, sdim = arg_scalar(sargs[2])
+    ok_i, sidx = arg_scalar(sargs[3])
     return bool(ok_d and ok_i and sdim == 2 and sidx == 0)
 
 
@@ -619,7 +619,7 @@ def _expand_bfs_frontier(
     for tid_c in bfs_q:
         for cuid in consumers_of.get(tid_c, []):
             cop = ops[cuid]
-            outs = _op_output_tids(cop, cuid, tensors)
+            outs = op_output_tids(cop, cuid, tensors)
             if _is_chunk0_select_scatter(cop) and outs:
                 return outs[0], []
             new_outs = [ot for ot in outs if ot not in bfs_seen]
@@ -655,7 +655,7 @@ def _first_consumer_output(
     for cuid in consumers_of.get(tid, []):
         op = ops[cuid]
         if pred(op):
-            outs = _op_output_tids(op, cuid, tensors)
+            outs = op_output_tids(op, cuid, tensors)
             if outs:
                 return outs[0]
     return None
@@ -666,7 +666,7 @@ def _is_slice_dim2(op: Dict[str, Any]) -> bool:
     if op.get("op_type") != "aten::slice":
         return False
     sargs = _op_args(op)
-    ok, sdim = _arg_scalar(sargs[1]) if len(sargs) >= 2 else (False, None)
+    ok, sdim = arg_scalar(sargs[1]) if len(sargs) >= 2 else (False, None)
     return bool(ok and sdim == 2)
 
 
@@ -695,7 +695,7 @@ def _follow_core_attn_out_tail(
         cuid = c_list[0]
         cop = ops[cuid]
         ctype = cop.get("op_type")
-        outs = _op_output_tids(cop, cuid, tensors)
+        outs = op_output_tids(cop, cuid, tensors)
         if ctype in ("aten::clone", "aten::contiguous") and outs:
             core_out_tid = outs[0]
             continue
@@ -739,8 +739,8 @@ def _match_chunk_gated_delta_rule(
     cargs = _op_args(cumsum_op)
     if len(cargs) < 2:
         return None
-    g_chunked_tid = _arg_tensor_id(cargs[0])
-    ok_d, cdim = _arg_scalar(cargs[1])
+    g_chunked_tid = arg_tensor_id(cargs[0])
+    ok_d, cdim = arg_scalar(cargs[1])
     g_shape = _tensor_shape(g_chunked_tid, tensors) if g_chunked_tid else None
     if not (g_chunked_tid and ok_d and cdim in (-1, 3) and g_shape and len(g_shape) == 4):
         return None
@@ -748,9 +748,9 @@ def _match_chunk_gated_delta_rule(
         return None
 
     gv_uid = producer_of.get(g_chunked_tid)
-    g_padded_tid = _arg_tensor_id(_op_args(ops[gv_uid])[0]) if gv_uid and ops[gv_uid].get("op_type") in _VIEW_OPS else None
+    g_padded_tid = arg_tensor_id(_op_args(ops[gv_uid])[0]) if gv_uid and ops[gv_uid].get("op_type") in _VIEW_OPS else None
     g_unwrapped = _unwrap_pad_transpose(g_padded_tid, producer_of, ops) if g_padded_tid else None
-    g_cumsum_outs = _op_output_tids(cumsum_op, cumsum_uid, tensors)
+    g_cumsum_outs = op_output_tids(cumsum_op, cumsum_uid, tensors)
     decay_mask_tid = _find_decay_mask(g_cumsum_outs[0], consumers_of, ops, tensors) if g_cumsum_outs else None
     if not (g_unwrapped and decay_mask_tid):
         return None
@@ -849,7 +849,7 @@ def _expand_dead_cone_backward(
             op = ops.get(u)
             if not op:
                 continue
-            for itid in _op_input_tids(op):
+            for itid in op_input_tids(op):
                 if itid in protected_inputs:
                     continue
                 pu = producer_of.get(itid)
@@ -858,7 +858,7 @@ def _expand_dead_cone_backward(
                 pop = ops.get(pu)
                 if not (pop and order_idx.get(pu, -1) >= min_idx):
                     continue
-                pouts = _op_output_tids(pop, pu, tensors)
+                pouts = op_output_tids(pop, pu, tensors)
                 if pouts and all(all(c in cone for c in consumers_of.get(pt, [])) and pt not in graph_outputs for pt in pouts):
                     cone.add(pu)
                     changed = True
@@ -878,7 +878,7 @@ def _collect_match_dead_cone(
         op = ops.get(u)
         if not op:
             continue
-        for otid in _op_output_tids(op, u, tensors):
+        for otid in op_output_tids(op, u, tensors):
             if otid == out_tid:
                 continue
             for cu in consumers_of.get(otid, []):
@@ -898,7 +898,7 @@ def _enqueue_newly_dead_producers(
     dead_ops: Set[str], worklist: List[str], workset: Set[str],
 ) -> None:
     """Release ``uid`` from its inputs' consumer sets and queue newly-dead producers."""
-    for itid in _op_input_tids(op):
+    for itid in op_input_tids(op):
         cs = live_consumers.get(itid)
         if cs is None:
             continue
@@ -921,7 +921,7 @@ def _sweep_dead_gdr_ops(
     for uid in new_order:
         op = ops.get(uid)
         if op:
-            for itid in _op_input_tids(op):
+            for itid in op_input_tids(op):
                 live_consumers.setdefault(itid, set()).add(uid)
 
     dead_ops: Set[str] = set()
@@ -933,7 +933,7 @@ def _sweep_dead_gdr_ops(
         if uid in dead_ops or uid not in ops:
             continue
         op = ops[uid]
-        if any(ot in graph_outputs or live_consumers.get(ot) for ot in _op_output_tids(op, uid, tensors)):
+        if any(ot in graph_outputs or live_consumers.get(ot) for ot in op_output_tids(op, uid, tensors)):
             continue
         dead_ops.add(uid)
         _enqueue_newly_dead_producers(uid, op, live_consumers, producer_of, all_candidate_dead, dead_ops, worklist, workset)
@@ -941,7 +941,7 @@ def _sweep_dead_gdr_ops(
     for uid in dead_ops:
         op = ops.pop(uid, None)
         if op:
-            for ot in _op_output_tids(op, uid, tensors):
+            for ot in op_output_tids(op, uid, tensors):
                 if ot not in graph_outputs and not live_consumers.get(ot):
                     tensors.pop(ot, None)
 

@@ -28,11 +28,6 @@ from neurobrix.core.paths import neurobrix_home as _home
 from neurobrix.core.paths import store_dir as _store_dir
 
 
-def get_neurobrix_home() -> Path:
-    override = globals().get("NEUROBRIX_HOME")
-    return override if override is not None else _home()
-
-
 def get_store_dir(*, create: bool = True) -> Path:
     override = globals().get("STORE_DIR")
     return override if override is not None else _store_dir(create=create)

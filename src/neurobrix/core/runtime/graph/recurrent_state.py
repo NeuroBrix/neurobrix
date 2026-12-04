@@ -11,7 +11,12 @@ Zero model-name hardcoding, zero magic layer counts or dimensions.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+# the graph's own readers, one definition (the gated delta rule's fusion pass reads the same op records)
+from neurobrix.core.runtime.graph.gated_delta_rule_fusion import (
+    arg_scalar, arg_tensor_id, op_input_tids, op_output_tids,
+)
 
 GDR_OP_TYPE = "custom::gated_delta_rule"
 _CONV_OP_TYPES = frozenset({"aten::convolution", "aten::_convolution", "aten::conv1d"})
@@ -60,18 +65,6 @@ class RecurrentGraphSpec:
         return not self.gdr_ops and not self.conv_ops
 
 
-def _arg_tensor_id(arg: Any) -> Optional[str]:
-    return arg.get("tensor_id") if isinstance(arg, dict) and arg.get("type") == "tensor" else None
-
-
-def _arg_scalar(arg: Any) -> Tuple[bool, Any]:
-    if isinstance(arg, dict) and arg.get("type") == "scalar":
-        return True, arg.get("value")
-    if isinstance(arg, (int, float, bool)):
-        return True, arg
-    return False, None
-
-
 def _arg_int_list(arg: Any) -> Optional[List[int]]:
     val = arg.get("value") if isinstance(arg, dict) and arg.get("type") == "list" else arg
     if isinstance(val, int) and not isinstance(val, bool):
@@ -83,37 +76,6 @@ def _arg_int_list(arg: Any) -> Optional[List[int]]:
 
 def _op_args(op: Dict[str, Any]) -> List[Any]:
     return (op.get("attributes") or {}).get("args") or []
-
-
-def _op_input_tids(op: Dict[str, Any]) -> List[str]:
-    tids = op.get("input_tensor_ids")
-    if tids:
-        return list(tids)
-    found: List[str] = []
-
-    def _walk(x: Any) -> None:
-        if isinstance(x, dict):
-            if x.get("type") == "tensor" and "tensor_id" in x:
-                found.append(x["tensor_id"])
-            else:
-                for v in x.values():
-                    _walk(v)
-        elif isinstance(x, list):
-            for v in x:
-                _walk(v)
-
-    attrs = op.get("attributes") or {}
-    _walk(attrs.get("args", []))
-    _walk(attrs.get("kwargs", {}))
-    return found
-
-
-def _op_output_tids(op: Dict[str, Any], uid: str, tensors: Dict[str, Any]) -> List[str]:
-    tids = op.get("output_tensor_ids")
-    if tids:
-        return list(tids)
-    cand = f"{uid}::out_0"
-    return [cand] if cand in tensors else []
 
 
 def _tensor_shape(tid: str, tensors: Dict[str, Any]) -> Optional[List[int]]:
@@ -131,7 +93,7 @@ def _extract_conv_params(
     attrs = op.get("attributes") or {}
     if len(args) < 2:
         return None
-    x_tid, w_tid = _arg_tensor_id(args[0]), _arg_tensor_id(args[1])
+    x_tid, w_tid = arg_tensor_id(args[0]), arg_tensor_id(args[1])
     w_shape = _tensor_shape(w_tid, tensors) if (x_tid and w_tid) else None
     if not w_shape or len(w_shape) != 3:
         return None
@@ -143,14 +105,14 @@ def _extract_conv_params(
         stride_l = _arg_int_list(args[3]) if len(args) > 3 else _arg_int_list(attrs.get("stride", 1))
         pad_l = _arg_int_list(args[4]) if len(args) > 4 else _arg_int_list(attrs.get("padding", 0))
         dil_l = _arg_int_list(args[5]) if len(args) > 5 else _arg_int_list(attrs.get("dilation", 1))
-        ok_g, groups = _arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("groups", 1))
+        ok_g, groups = arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("groups", 1))
         transposed = False
     else:
         stride_l = _arg_int_list(args[3]) if len(args) > 3 else _arg_int_list(attrs.get("stride", [1]))
         pad_l = _arg_int_list(args[4]) if len(args) > 4 else _arg_int_list(attrs.get("padding", [0]))
         dil_l = _arg_int_list(args[5]) if len(args) > 5 else _arg_int_list(attrs.get("dilation", [1]))
-        ok_t, transposed = _arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("transposed", False))
-        ok_g, groups = _arg_scalar(args[8]) if len(args) > 8 else (True, attrs.get("groups", 1))
+        ok_t, transposed = arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("transposed", False))
+        ok_g, groups = arg_scalar(args[8]) if len(args) > 8 else (True, attrs.get("groups", 1))
         if not ok_t:
             return None
 
@@ -178,14 +140,14 @@ def _has_causal_tail_slice(
             sargs = _op_args(cop)
             if len(sargs) < 4:
                 continue
-            ok_d, sdim = _arg_scalar(sargs[1])
-            ok_s, sstart = _arg_scalar(sargs[2])
+            ok_d, sdim = arg_scalar(sargs[1])
+            ok_s, sstart = arg_scalar(sargs[2])
             if not (ok_d and ok_s and sdim in (2, -1) and sstart == 0):
                 continue
-            ok_e, send = _arg_scalar(sargs[3])
+            ok_e, send = arg_scalar(sargs[3])
             if ok_e and send == -k_minus_1:
                 return True
-            couts = _op_output_tids(cop, cuid, tensors)
+            couts = op_output_tids(cop, cuid, tensors)
             c_shape = _tensor_shape(couts[0], tensors) if couts else None
             if x_shape and c_shape and len(x_shape) == 3 and len(c_shape) == 3 and x_shape[2] == c_shape[2]:
                 return True
@@ -211,7 +173,7 @@ def _match_causal_conv(
     k_minus_1 = kernel_size - 1
 
     if padding == k_minus_1 and _has_causal_tail_slice(
-        _op_output_tids(op, conv_uid, tensors), x_tid, k_minus_1, ops, tensors, consumers_of
+        op_output_tids(op, conv_uid, tensors), x_tid, k_minus_1, ops, tensors, consumers_of
     ):
         return CausalConvSpec(op_uid=conv_uid, kernel_size=kernel_size, channels=channels, mode="pad_and_slice")
 
@@ -237,9 +199,9 @@ def _build_graph_index(
         op = ops.get(uid)
         if not op:
             continue
-        for tid in _op_output_tids(op, uid, tensors):
+        for tid in op_output_tids(op, uid, tensors):
             producer_of[tid] = uid
-        for tid in dict.fromkeys(_op_input_tids(op)):
+        for tid in dict.fromkeys(op_input_tids(op)):
             consumers_of.setdefault(tid, []).append(uid)
     return producer_of, consumers_of
 
@@ -271,7 +233,7 @@ def _find_upstream_causal_convs(
             continue
         if ptype not in _UPSTREAM_WALK_OPS:
             continue
-        for prev_tid in _op_input_tids(pop):
+        for prev_tid in op_input_tids(pop):
             if prev_tid not in visited:
                 visited.add(prev_tid)
                 queue.append((prev_tid, depth + 1))
@@ -305,7 +267,67 @@ def discover_recurrent_ops(dag: Dict[str, Any]) -> RecurrentGraphSpec:
             scale=float(scale_raw) if scale_raw is not None else None,
         ))
         conv_specs.extend(_find_upstream_causal_convs(
-            _op_input_tids(op)[:3], ops, tensors, producer_of, consumers_of, seen_convs
+            op_input_tids(op)[:3], ops, tensors, producer_of, consumers_of, seen_convs
         ))
 
     return RecurrentGraphSpec(gdr_ops=tuple(gdr_specs), conv_ops=tuple(conv_specs))
+
+
+class HybridRecurrentState:
+    """The recurrent and causal-conv1d state of one sequence, kept across forward calls: the bookkeeping both branches
+    share. Each branch's subclass (`recurrent_state_torch.TorchHybridRecurrentState`,
+    `triton/recurrent_state.TritonHybridRecurrentState`) writes the three interceptors with its own tensor library."""
+
+    def __init__(self, spec: RecurrentGraphSpec) -> None:
+        self.spec = spec
+        self.gdr_states: Dict[str, Any] = {}
+        self.conv_states: Dict[str, Any] = {}
+        self._gdr_seq_lens: Dict[str, int] = {}
+        self._active_real_len: Optional[int] = None
+
+    @property
+    def seq_len(self) -> int:
+        """Number of real tokens ingested into the recurrent state since reset."""
+        if not self._gdr_seq_lens:
+            return 0
+        return min(self._gdr_seq_lens.values())
+
+    def begin_chunk(self, real: Optional[int] = None) -> None:
+        """Mark the number of non-padded tokens in the upcoming forward pass."""
+        self._active_real_len = int(real) if real is not None else None
+
+    def reset(self) -> None:
+        """Clear all recurrent and causal-conv1d states (new sequence / failure)."""
+        self.gdr_states.clear()
+        self.conv_states.clear()
+        self._gdr_seq_lens.clear()
+        self._active_real_len = None
+
+    def _make_gdr_interceptor(self, gspec: GdrOpSpec) -> Callable:
+        raise NotImplementedError
+
+    def _make_conv_pad_and_slice_interceptor(self, cspec: CausalConvSpec) -> Callable:
+        raise NotImplementedError
+
+    def _make_explicit_left_pad_interceptor(self, cspec: CausalConvSpec) -> Callable:
+        raise NotImplementedError
+
+    def get_interceptors(self) -> Dict[str, Callable]:
+        """Return ``{op_uid: interceptor_callable}`` for all discovered ops."""
+        interceptors: Dict[str, Callable] = {}
+        for gspec in self.spec.gdr_ops:
+            interceptors[gspec.op_uid] = self._make_gdr_interceptor(gspec)
+        for cspec in self.spec.conv_ops:
+            if cspec.mode == "pad_and_slice":
+                interceptors[cspec.op_uid] = self._make_conv_pad_and_slice_interceptor(cspec)
+            elif cspec.mode == "explicit_left_pad" and cspec.pad_op_uid:
+                interceptors[cspec.pad_op_uid] = self._make_explicit_left_pad_interceptor(cspec)
+        return interceptors
+
+
+def reusable_prefix(start: int, state: Optional[HybridRecurrentState]) -> int:
+    """The cached prefix a request may reuse: `start`, unless a hybrid recurrent state cannot rewind to it (its state
+    holds another number of tokens), then none."""
+    if start > 0 and state is not None and start != state.seq_len:
+        return 0
+    return start

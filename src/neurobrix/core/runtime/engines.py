@@ -89,7 +89,7 @@ def triton_missing_message(what: str) -> str:
 
 
 @functools.lru_cache(maxsize=1)
-def _has_accelerator() -> bool:
+def gpu_in_sight() -> bool:
     """Whether this process has a GPU in sight, from setup's hardware probe as this process sees it
     (setup_resolver.has_accelerator: NVML and sysfs with CUDA_VISIBLE_DEVICES applied by the engine's one rule): the
     same answer `neurobrix setup` installs for, and no GPU runtime is initialised here, so a launcher still forks a
@@ -98,17 +98,12 @@ def _has_accelerator() -> bool:
     return has_accelerator()
 
 
-def gpu_in_sight() -> bool:
-    """Whether this process has a GPU in sight (`_has_accelerator`): no GPU runtime is initialised to answer it."""
-    return _has_accelerator()
-
-
 def default_mode() -> tuple:
     """The mode of a run that names none, and the launch line that says it: `compiled` on Windows
     (matching Windows packaging) and on a machine with no GPU in sight (the Triton branch computes on a device only),
     `triton` on Linux/macOS with a GPU, whether torch is installed or not. A mode asked for by its flag is never changed."""
     if sys.platform == "win32":
         return "compiled", "engine: compiled (the default on Windows; --sequential runs eager PyTorch, --triton runs the Triton branch)"
-    if not _has_accelerator():
+    if not gpu_in_sight():
         return "compiled", "engine: compiled (the default on a machine without a GPU: the Triton branch needs one; --sequential runs eager PyTorch)"
     return "triton", "engine: triton (the default; --compiled or --sequential runs the PyTorch branch)"

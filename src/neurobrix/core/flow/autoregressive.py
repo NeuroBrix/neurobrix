@@ -28,6 +28,7 @@ from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.state.kv_session import session_turn   # a serving session's turn (pure Python)
 from neurobrix.core.flow.decoder_cache import _session_dag   # both branches read the session's DAG alike
 from neurobrix.core.runtime.card_handoff import to_card
+from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 import logging
 _log = logging.getLogger(__name__)
 
@@ -72,13 +73,6 @@ def _reset_recurrent_on_error(session):
         if session.recurrent_state is not None:
             session.recurrent_state.reset()
         raise
-
-
-def _sync_recurrent_prefix(start: int, session) -> int:
-    """Drop prefix reuse when hybrid recurrent state cannot rewind to `start`."""
-    if start > 0 and session.recurrent_state is not None and start != session.recurrent_state.seq_len:
-        return 0
-    return start
 
 
 class GraphLMSession:
@@ -800,7 +794,7 @@ class AutoregressiveHandler(FlowHandler):
             if kv_session is not None else None
         if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
             self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids)   # a parked continuation restored
-        start = _sync_recurrent_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session)
+        start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
 
         with _reset_recurrent_on_error(session), torch.inference_mode():
             # ── PREFILL ────────────────────────────────────

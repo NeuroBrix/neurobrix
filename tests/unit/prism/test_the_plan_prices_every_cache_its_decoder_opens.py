@@ -10,8 +10,8 @@ next-token diffusion, whose session opened two (the prompt context and the CFG n
 Injections, each seen RED: `_read_lm_config` back to `defaults["lm_config"]` only -> the
 VibeVoice plan case; `decode_sequences` returning 1 -> both pricing cases; the compiled session
 reading `lm_config` directly -> the one-reader case; the solver reading the flow through
-`container.get_topology()` (the deprecated alias of the graph, None on a real plan) -> both
-Prism cases.
+`container.get_topology()` (a deprecated alias of the graph, None on a real plan, since deleted from
+NBXContainer) -> both Prism cases.
 """
 import ast
 import inspect
@@ -81,7 +81,7 @@ def test_the_cache_holds_every_sequence_the_decoder_runs():
 
 class _Container:
     """As the plan's NBXContainer is: its topology on disk in the cache, and a `get_topology()` that
-    is the deprecated alias of `get_graph()` — None here. The first form of these tests gave the
+    answers None, as the deprecated alias of `get_graph()` did on every real plan (the alias is deleted). The first form of these tests gave the
     stub a working get_topology, and the solver's reads through it passed here while every real
     plan saw None (98/98 plans unchanged, 2026-09-29)."""
     def __init__(self, root, topology, defaults):

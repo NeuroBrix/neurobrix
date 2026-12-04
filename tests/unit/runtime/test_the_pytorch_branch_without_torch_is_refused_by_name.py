@@ -28,7 +28,7 @@ def _a_gpu_machine(monkeypatch):
     """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
     default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
     tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
-    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.core.runtime.engines.gpu_in_sight", lambda: True)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
 
 REPO = Path(__file__).resolve().parents[3]
@@ -43,7 +43,7 @@ from neurobrix.cli import LOGGERS, create_parser
 from neurobrix.cli.commands import run as R
 import neurobrix.core.runtime.engines as engines            # the child describes a GPU machine too: the
 import neurobrix.cli.engine_choice as engine_choice          # parent's autouse fixture does not reach it
-engines._has_accelerator = lambda: True
+engines.gpu_in_sight = lambda: True
 engine_choice.triton_backend_refusal = lambda: None
 terminal.configure(*terminal.resolve(0), roots=LOGGERS)     # the terminal the entry point installs
 import neurobrix.nbx as N
