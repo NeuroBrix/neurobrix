@@ -191,7 +191,22 @@ def refuse_unverified(args, store_path, want, hub_name) -> None:
                f"its sha256 is {file_sha256(kept)}, the hub states {want or 'none'}.", f"   Kept, not installed: {kept}.")
 
 
-def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None, chunk_size=1 << 20):
+# A transient stall (a read timeout, a dropped connection, a stream torn mid-way, a 5xx) is retried from the
+# partial, after each of these pauses in turn; a refusal (a 4xx) is not. The last failure is the one reported.
+DOWNLOAD_RETRY_DELAYS_S = (2, 4, 8, 16)
+DOWNLOAD_ATTEMPTS = len(DOWNLOAD_RETRY_DELAYS_S) + 1
+
+
+def _transient(exc) -> bool:
+    """A failure the next attempt may not meet: the stream or the connection broke, or the server failed (5xx)."""
+    import requests
+    if isinstance(exc, requests.HTTPError):
+        return exc.response is not None and exc.response.status_code >= 500
+    return isinstance(exc, (IncompleteDownload, requests.ConnectionError, requests.Timeout))
+
+
+def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None, chunk_size=1 << 20,
+                       on_retry=None, sleep=None, attempts=DOWNLOAD_ATTEMPTS):
     """Download `url` to `dest`, resuming a partial left by an earlier attempt.
 
     D-IMPORT-RESUMABLE-DOWNLOAD (2026-09-13). A 127 GB container took 86 minutes to
@@ -210,15 +225,41 @@ def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None
         IncompleteDownload and KEEPS the partial, so the next run resumes;
       * a partial larger than the announced size is not trusted: it is dropped
         and the download restarts (a stale partial from another version of the
-        file cannot be told from a good one by its length).
+        file cannot be told from a good one by its length);
+      * a transient failure (see `_transient`) is retried by itself, up to
+        `attempts` times in all, resuming from the partial after each pause of
+        DOWNLOAD_RETRY_DELAYS_S; each retry is one warning line ("Connection
+        lost at <size>; retrying (2/5) in 4 s...") and one `on_retry(attempt,
+        attempts, have, delay, exc)` call. Only the last failure is raised.
 
-    `get` and `progress` are injected so the brick is testable against a local
-    server and quiet in tests; the import command passes `requests.get` and
-    `tqdm`. Returns the final size in bytes.
+    `get`, `progress` and `sleep` are injected so the brick is testable against
+    a local server, quiet and without real pauses in tests; the import command
+    passes `requests.get` and `tqdm`. Returns the final size in bytes.
     """
     if get is None:
         import requests
         get = requests.get
+    if sleep is None:
+        import time
+        sleep = time.sleep
+    part = partial_path(dest)
+    for attempt in range(1, attempts + 1):
+        try:
+            return _download_attempt(url, dest, total_hint, desc, get, progress, chunk_size)
+        except Exception as exc:
+            if attempt == attempts or not _transient(exc):
+                raise
+            delay = DOWNLOAD_RETRY_DELAYS_S[min(attempt, len(DOWNLOAD_RETRY_DELAYS_S)) - 1]
+            have = part.stat().st_size if part.exists() else 0
+            log.warning(f"Connection lost at {format_size(have)} ({exc}); retrying ({attempt + 1}/{attempts}) "
+                        f"in {delay} s...")
+            if on_retry:
+                on_retry(attempt + 1, attempts, have, delay, exc)
+            sleep(delay)
+
+
+def _download_attempt(url, dest, total_hint, desc, get, progress, chunk_size):
+    """One GET of `download_resumable`: resume from the partial, raise on any break, rename once complete."""
     dest = Path(dest)
     part = partial_path(dest)
     have = part.stat().st_size if part.exists() else 0
@@ -341,6 +382,14 @@ def _ev(args, name: str, **fields) -> None:
     from neurobrix.cli.json_out import wants_json, event
     if wants_json(args):
         event("import", name, fields)
+
+
+def _retrying_event(args, file_name):
+    """The `on_retry` of the import's download: one `retrying` event per retry under --json (the line is the brick's)."""
+    def on_retry(attempt, attempts, have, delay, exc):
+        _ev(args, "retrying", file=file_name, attempt=attempt, attempts=attempts, bytes=have, delay_s=delay,
+            reason=str(exc))
+    return on_retry
 
 
 def _die(args, *lines: str, code: int = 1):
@@ -575,8 +624,8 @@ def _import_body(args):
         store_path = _store_dir() / file_name
 
         try:
-            actual_size = download_resumable(download_url, store_path, total_hint=file_size,
-                                             desc=file_name, get=requests.get,
+            actual_size = download_resumable(download_url, store_path, total_hint=file_size, desc=file_name,
+                                             get=requests.get, on_retry=_retrying_event(args, file_name),
                                              progress=NdjsonProgress if wants_json(args) else tqdm)
             log.debug(f"   Saved: {store_path} ({format_size(actual_size)})")
             refuse_unverified(args, store_path, download_info.get("sha256") or hub_sha, hub_name)

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- **A container download that loses its connection resumes by itself**: `neurobrix import` stopped at the first read timeout or dropped connection ("Connection lost during download ... re-run the same command to resume"), even when the server answered again moments later. It now resumes from the bytes already downloaded, up to 5 attempts with pauses of 2, 4, 8 and 16 s, printing one line per retry (`Connection lost at <size>; retrying (2/5) in 2 s...`, and a `retrying` event under `--json`); only after the last attempt does it report the failure, the bytes still kept for a later run to resume. A refusal from the server (4xx) is not retried.
 
 ## [0.7.11] - 2026-12-04
 ### Fixed

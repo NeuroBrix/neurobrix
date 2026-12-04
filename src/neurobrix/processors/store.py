@@ -97,7 +97,9 @@ def _download(decl: Declaration, arrived: Path, model: str) -> None:
     cause = None
     for url in source_urls(decl):
         try:
-            download_resumable(url, arrived, total_hint=decl.size, desc=decl.label, progress=_announced(decl))
+            # One attempt per host: this door's recovery is the next declared host, asked at once.
+            download_resumable(url, arrived, total_hint=decl.size, desc=decl.label, progress=_announced(decl),
+                               attempts=1)
             return
         except (requests.ConnectionError, requests.Timeout) as exc:
             cause = exc

@@ -58,6 +58,7 @@ per line as the import advances (NDJSON), each with `schema`
 | `info` | `model`, `category`, `bytes`, `license`, `license_name`, `gated` | the registry answered |
 | `license` | `license`, `accepted_via` (`--accept-license`, `NBX_ACCEPT_LICENSE=1`, `prompt`) | a gated licence was accepted; under `--json` a licence is an explicit parameter — the command never prompts, it refuses with `error` naming `--accept-license` |
 | `download` | `file`, `bytes`, `total` | the real byte count, at most once a second and always at the end of the stream (a resume starts at the bytes it already had) |
+| `retrying` | `file`, `attempt`, `attempts`, `bytes`, `delay_s`, `reason` | the connection or the stream broke (a read timeout, a reset, a 5xx); after `delay_s` seconds the download resumes from the `bytes` already kept, as attempt `attempt` of `attempts` — after the last one, `error` |
 | `downloaded` | `file`, `store`, `bytes` | the archive is complete under its final name |
 | `extracting` | `store`, `cache` | extraction begins — into `<cache>.installing`, never under the final name |
 | `installed` | `model`, `cache`, `already` | the model is visible under its name (`already: true` when it was there and `--force` was not given) |
