@@ -329,6 +329,10 @@ def test_calibrate_runs_the_census_on_the_engine_asked_for(monkeypatch, tmp_path
     from neurobrix.core.dtype import calibration as cal
     monkeypatch.setattr(C, "_identity_of", lambda m: ("image", m))
     monkeypatch.setattr(C, "_apply_family_stimulus", lambda a, f: {})
+    # The run is a stand-in (below), so the device it would launch on is one too: a CPU-only machine's refusal of
+    # --triton (no triton-cpu) is the backend check's own subject, not this test's.
+    from neurobrix.cli import engine_choice
+    monkeypatch.setattr(engine_choice, "triton_backend_refusal", lambda: None)
     from neurobrix.serving import client as SC
     monkeypatch.setattr(SC.DaemonClient, "is_running", staticmethod(lambda: False))
     monkeypatch.setattr(cal, "STORE_ROOT", tmp_path)

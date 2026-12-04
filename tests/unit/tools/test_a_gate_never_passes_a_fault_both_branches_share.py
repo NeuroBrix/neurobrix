@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
-import gate_cell_same_request as G  # noqa: E402
+from tests.unit.workshop_configuration import the_roles_pinned_for_the_import  # noqa: E402
+
+# The tool reads the workshop's `triton_cache` and `engine_home` roles as it loads; these tests read neither.
+with the_roles_pinned_for_the_import("triton_cache", "engine_home"):
+    import gate_cell_same_request as G  # noqa: E402
 
 
 def _ans(text, finish="stop"):
