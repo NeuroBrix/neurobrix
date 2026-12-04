@@ -5,7 +5,11 @@ from it) could never fail the comparison. Now only the one newline `print` ends 
 
 What this test does if the code were wrong: a strip (red) returns 'Hello' for ' Hello\\n'.
 """
-from tests.regression.test_all_models import _parse_llm_text
+from tests.unit.workshop_configuration import the_roles_pinned_for_the_import
+
+# The battery module reads the workshop's `cache` role as it loads; the parser under test reads none.
+with the_roles_pinned_for_the_import("cache", also_forget=("tests.regression.test_all_models",)):
+    from tests.regression.test_all_models import _parse_llm_text
 
 
 def test_the_parser_keeps_the_space_the_text_starts_and_ends_with():

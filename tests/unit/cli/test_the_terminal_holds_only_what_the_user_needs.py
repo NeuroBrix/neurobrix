@@ -377,6 +377,9 @@ def test_install_metal_downloads_nothing_already_installed(monkeypatch, capsys):
     t = f"{base}triton-3.8.0%2Bgit4a15f415.nbx1-{tag}-{tag}-macosx_15_0_arm64.whl"
     b = f"{base}nbx_triton_apple-0.1.0-{tag}-{tag}-macosx_15_0_arm64.whl"
     monkeypatch.setattr(M, "METAL_WHEELS", {tag: ((t, "a" * 64), (b, "b" * 64))})
+    # The library asks the release whether each wheel is uploaded (a HEAD request, its TLS context loading the macOS CA
+    # file): the table's wheels are published here, so the test makes no request and reads no system file.
+    monkeypatch.setattr(M, "_is_published", lambda url: True)
     installed = {"triton": "3.8.0+git4a15f415.nbx1", "nbx-triton-apple": "0.1.0"}
     monkeypatch.setattr(M, "_installed_version", lambda dist: installed.get(dist))
     calls = []

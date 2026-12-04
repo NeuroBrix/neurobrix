@@ -63,6 +63,7 @@ def test_the_kokoro_script_builds_its_model_and_voice_from_the_snapshot(tmp_path
 
 def test_the_kokoro_arm_hands_the_snapshot_and_refuses_the_hub(tmp_path, monkeypatch):
     snap, calls = _snapshot(tmp_path), []
+    monkeypatch.setenv("NBX_ATELIER_VENVS", str(tmp_path / "venvs"))   # the arm's default interpreter path is built, never run
     monkeypatch.setattr(bench_tts, "_locked", lambda args, fn: fn())
     monkeypatch.setattr(bench_tts, "gpu_state", lambda gpu: {})
     monkeypatch.setattr(bench_tts.subprocess, "run",
