@@ -13,10 +13,6 @@ from neurobrix.core import settings
 log = logging.getLogger(__name__)
 
 
-def _say(value) -> str:
-    return json.dumps(value)            # true / false, as typed on the command line
-
-
 def _answer(args) -> dict:
     if args.action == "set":
         if args.value is None:
@@ -39,5 +35,6 @@ def cmd_config(args) -> int:
     if wants_json(args):
         emit("config", rec)
     else:
-        print(f"{rec['key']} = {_say(rec['value'])} (default: {_say(rec['default'])})")
+        # a value as typed on the command line (true / false)
+        print(f"{rec['key']} = {json.dumps(rec['value'])} (default: {json.dumps(rec['default'])})")
     return 0

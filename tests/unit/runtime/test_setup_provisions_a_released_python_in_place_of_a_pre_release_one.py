@@ -62,10 +62,13 @@ def test_a_released_python_of_the_same_minor_plans_as_before():
     assert resolve_runtime_plan(unread, requested_branch="triton").action == "triton_ready"
 
 
-def test_the_probe_reads_the_interpreters_release_level():
+def test_the_probe_reads_the_interpreters_release_level(monkeypatch):
     rc = types.SimpleNamespace(major=3, minor=11, micro=0, releaselevel="candidate", serial=1)
     final = types.SimpleNamespace(major=3, minor=11, micro=4, releaselevel="final", serial=0)
-    assert sr._python_release(rc) == "3.11.0rc1" and sr._python_release(final) == "3.11.4"
+    monkeypatch.setattr(sr, "sys", types.SimpleNamespace(version_info=rc))
+    assert sr._python_release() == "3.11.0rc1"
+    monkeypatch.setattr(sr, "sys", types.SimpleNamespace(version_info=final))
+    assert sr._python_release() == "3.11.4"
 
 
 def test_a_cached_probe_from_another_build_of_the_same_minor_is_not_reused(tmp_path, monkeypatch):
@@ -73,15 +76,16 @@ def test_a_cached_probe_from_another_build_of_the_same_minor_is_not_reused(tmp_p
     monkeypatch.setattr(sr, "_normalize_os", lambda s=None: "linux")
     monkeypatch.setattr(sr, "_live_hw_stamp", lambda os_name, machine: "stamp")
     monkeypatch.setattr(sr, "_probe_nvidia_nvml", lambda: [V100])
-    cache = tmp_path / "probe.json"
+    monkeypatch.setattr("neurobrix.core.paths.engine_home", lambda: tmp_path)
+    cache = tmp_path / sr.PROBE_CACHE_NAME
     minor = "%d.%d" % sr.sys.version_info[:2]          # the minor detection records: only the release differs below
-    monkeypatch.setattr(sr, "_python_release", lambda info=None: f"{minor}.0rc1")
-    assert sr.detect_hardware_fast(cache_path=cache).python_release == f"{minor}.0rc1"
+    monkeypatch.setattr(sr, "_python_release", lambda: f"{minor}.0rc1")
+    assert sr.detect_hardware_fast().python_release == f"{minor}.0rc1"
     machine = sr.platform.machine() or "x86_64"
     assert sr._read_cached_probe(cache, "linux", machine, minor, "stamp", f"{minor}.0rc1") is not None   # same build
     assert sr._read_cached_probe(cache, "linux", machine, minor, "stamp", f"{minor}.4") is None          # another one
-    monkeypatch.setattr(sr, "_python_release", lambda info=None: f"{minor}.4")
-    assert sr.detect_hardware_fast(cache_path=cache).python_release == f"{minor}.4"
+    monkeypatch.setattr(sr, "_python_release", lambda: f"{minor}.4")
+    assert sr.detect_hardware_fast().python_release == f"{minor}.4"
 
 
 def _setup(monkeypatch, probe):

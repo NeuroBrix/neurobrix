@@ -15,11 +15,13 @@ The steps, each a standard tool, each refused by name when it fails:
   5. that environment's `neurobrix setup -y --branch <branch>`: the GPU component for the covered Python, for the
      branch the provisioning setup was resolving (an explicit `--branch pytorch` stays pytorch). It runs with PROVISIONED_ENV
      set to the target, so that setup never provisions again (a plan still refused on Python there stops by name).
-The runner is injected (`run`, `which`) so the steps are tested without a network or a Python download."""
+Each step runs through `subprocess.run`, and uv is looked up with `shutil.which`: the tests replace both (this module's
+`subprocess` and `shutil`), so the steps are tested without a network or a Python download."""
 from __future__ import annotations
 
 import shlex
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -54,12 +56,10 @@ class Provisioned:
     release: str = ""
 
 
-def env_dir_for(target: str, home: Optional[Path] = None) -> Path:
+def env_dir_for(target: str) -> Path:
     """The engine environment built on CPython `target`, under the engine's home."""
-    if home is None:
-        from neurobrix.core.paths import engine_home
-        home = engine_home()
-    return home / f"engine-python-{target}"
+    from neurobrix.core.paths import engine_home
+    return engine_home() / f"engine-python-{target}"
 
 
 def _in_env(env_dir: Path, program: str) -> Path:
@@ -100,23 +100,21 @@ def _engine_version() -> str:
     return importlib.metadata.version("neurobrix")
 
 
-def provision(target: str, *, branch: str = "auto", env_dir: Optional[Path] = None, engine_version: Optional[str] = None,
-              run: Callable = subprocess.run, which: Optional[Callable[[str], Optional[str]]] = None,
-              say: Callable[[str], None] = print) -> Provisioned:
-    """Steps 1-5 above for CPython `target`; returns where the engine now lives, or raises ProvisionFailed. `branch` is
-    the engine branch the setup that provisions was resolving: the provisioned environment's setup is asked for it."""
-    import shutil
-    which = which or shutil.which
-    env_dir = env_dir or env_dir_for(target)
-    engine_version = engine_version or _engine_version()
+def provision(target: str, *, branch: str = "auto") -> Provisioned:
+    """Steps 1-5 above for CPython `target`, in the engine environment `env_dir_for(target)`; returns where the engine
+    now lives, or raises ProvisionFailed. `branch` is the engine branch the setup that provisions was resolving: the
+    provisioned environment's setup is asked for it."""
+    run = subprocess.run
+    env_dir = env_dir_for(target)
+    engine_version = _engine_version()
 
     def step(name: str, cmd: List[str], **env: str) -> None:
-        say(f"[setup] {name}: {shlex.join(cmd)}")
+        print(f"[setup] {name}: {shlex.join(cmd)}")
         res = run(cmd, capture_output=True, text=True, env={**os.environ, **env})
         if res.returncode != 0:
             raise ProvisionFailed(name, cmd, res.returncode, (res.stdout or "") + (res.stderr or ""))
 
-    found = which("uv")
+    found = shutil.which("uv")
     if found:
         uv: List[str] = [found]
     else:
@@ -125,7 +123,7 @@ def provision(target: str, *, branch: str = "auto", env_dir: Optional[Path] = No
     step(f"install CPython {target}", uv + ["python", "install", target])
     python = _in_env(env_dir, "python")
     if _python_of(python, run) == target:
-        say(f"[setup] reuse the engine environment on CPython {target}: {env_dir}")
+        print(f"[setup] reuse the engine environment on CPython {target}: {env_dir}")
     elif env_dir.exists():
         step("recreate the engine environment", uv + ["venv", "--seed", *MANAGED, "--python", target, str(env_dir)],
              UV_VENV_CLEAR="1")

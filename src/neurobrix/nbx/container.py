@@ -164,7 +164,6 @@ class NBXContainer:
     def __init__(self):
         """Initialize an empty NBX container."""
         self._manifest: Optional[Dict] = None
-        self._graph: Optional[Dict] = None  # Model graph (TensorDAG)
         self._config: Optional[Dict] = None
         self._weights: Dict[str, Dict[str, Any]] = {}
         self._files: Dict[str, bytes] = {}  # Additional files
@@ -264,21 +263,6 @@ class NBXContainer:
     def get_manifest(self) -> Optional[Dict]:
         """Get the manifest metadata."""
         return self._manifest
-
-    # =========================================================================
-    # GRAPH (TensorDAG)
-    # =========================================================================
-
-
-    def get_graph(self) -> Optional[Dict]:
-        """Get the model execution graph (TensorDAG)."""
-        return self._graph
-
-    # Legacy aliases for backward compatibility
-
-    def get_topology(self) -> Optional[Dict]:
-        """DEPRECATED: Use get_graph() instead."""
-        return self._graph
 
     # =========================================================================
     # CONFIG

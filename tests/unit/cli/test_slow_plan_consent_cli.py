@@ -17,7 +17,7 @@ def _a_gpu_machine(monkeypatch):
     """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
     default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
     tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
-    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.core.runtime.engines.gpu_in_sight", lambda: True)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
 
 
@@ -56,6 +56,15 @@ def _must_not_prompt(_prompt: str) -> str:
     pytest.fail("must not prompt")
 
 
+def _console(monkeypatch, tty: bool, answer=_must_not_prompt) -> io.StringIO:
+    """The process's console as the gate reads it: stdin a TTY or not, `input` answering `answer`; returns stderr."""
+    err = io.StringIO()
+    monkeypatch.setattr("sys.stdin", _FakeTTY(tty))
+    monkeypatch.setattr("sys.stderr", err)
+    monkeypatch.setattr("builtins.input", answer)
+    return err
+
+
 def test_cli_parsers_accept_slow_flag_on_run_chat_and_serve(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path))
     parser = create_parser()
@@ -71,29 +80,23 @@ def test_exit_code_constant_is_75():
     assert EXIT_SLOW_PLAN_CONSENT_REQUIRED == 75
 
 
-def test_fast_plan_proceeds_silently():
-    err = io.StringIO()
+def test_fast_plan_proceeds_silently(monkeypatch):
+    err = _console(monkeypatch, tty=True)
     enforce_cli_slow_consent(
         "m",
         _fast_assessment(),
         accept_slow=False,
-        stdin=_FakeTTY(True),
-        stderr=err,
-        input_fn=_must_not_prompt,
     )
     assert err.getvalue() == ""
 
 
-def test_accept_slow_flag_proceeds_without_prompt(caplog):
-    err = io.StringIO()
+def test_accept_slow_flag_proceeds_without_prompt(caplog, monkeypatch):
+    err = _console(monkeypatch, tty=True)
     with caplog.at_level(logging.WARNING, logger="neurobrix.cli.slow_consent"):
         enforce_cli_slow_consent(
             "Qwen/Qwen2.5-32B-Instruct",
             _slow_assessment(),
             accept_slow=True,
-            stdin=_FakeTTY(True),
-            stderr=err,
-            input_fn=_must_not_prompt,
         )
     assert err.getvalue() == ""
     assert any(
@@ -104,55 +107,45 @@ def test_accept_slow_flag_proceeds_without_prompt(caplog):
     )
 
 
-def test_interactive_tty_yes_proceeds_and_no_or_eof_exits_75():
-    err_yes = io.StringIO()
+def test_interactive_tty_yes_proceeds_and_no_or_eof_exits_75(monkeypatch):
+    err_yes = _console(monkeypatch, tty=True, answer=lambda _prompt: "y")
     enforce_cli_slow_consent(
         "Qwen/Qwen2.5-32B-Instruct",
         _slow_assessment(),
         accept_slow=False,
-        stdin=_FakeTTY(True),
-        stderr=err_yes,
-        input_fn=lambda _prompt: "y",
     )
     assert "This may take a very long time." in err_yes.getvalue()
 
     for reply in ("", "n", "no"):
-        err_no = io.StringIO()
+        _console(monkeypatch, tty=True, answer=lambda _prompt, r=reply: r)
         with pytest.raises(SystemExit) as exc:
             enforce_cli_slow_consent(
                 "Qwen/Qwen2.5-32B-Instruct",
                 _slow_assessment(),
                 accept_slow=False,
-                stdin=_FakeTTY(True),
-                stderr=err_no,
-                input_fn=lambda _prompt, r=reply: r,
             )
         assert exc.value.code == 75
 
     def _eof(_prompt):
         raise EOFError
 
+    _console(monkeypatch, tty=True, answer=_eof)
     with pytest.raises(SystemExit) as exc_eof:
         enforce_cli_slow_consent(
             "Qwen/Qwen2.5-32B-Instruct",
             _slow_assessment(),
             accept_slow=False,
-            stdin=_FakeTTY(True),
-            stderr=io.StringIO(),
-            input_fn=_eof,
         )
     assert exc_eof.value.code == 75
 
 
-def test_non_interactive_without_flag_prints_warning_and_exits_75():
-    err = io.StringIO()
+def test_non_interactive_without_flag_prints_warning_and_exits_75(monkeypatch):
+    err = _console(monkeypatch, tty=False)
     with pytest.raises(SystemExit) as exc:
         enforce_cli_slow_consent(
             "Qwen/Qwen2.5-32B-Instruct",
             _slow_assessment(),
             accept_slow=False,
-            stdin=_FakeTTY(False),
-            stderr=err,
         )
     assert exc.value.code == 75
     text = err.getvalue()

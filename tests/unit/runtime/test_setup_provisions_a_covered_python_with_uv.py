@@ -24,10 +24,19 @@ class FakeRunner:
         return types.SimpleNamespace(returncode=1 if failed else 0, stdout="", stderr="boom" if failed else "")
 
 
-def test_the_steps_with_uv_on_path(tmp_path):
+def _machine_tools(monkeypatch, env_dir, run, uv_on_path="/usr/bin/uv"):
+    """The provisioning's tools on a fake machine: this module's `subprocess.run` is `run`, `shutil.which` finds uv at
+    `uv_on_path` (None: no uv), the engine environment is `env_dir` and the engine's version 0.7.11."""
+    monkeypatch.setattr(pp, "subprocess", types.SimpleNamespace(run=run))
+    monkeypatch.setattr(pp, "shutil", types.SimpleNamespace(which=lambda name: uv_on_path if name == "uv" else None))
+    monkeypatch.setattr(pp, "env_dir_for", lambda target: env_dir)
+    monkeypatch.setattr(pp, "_engine_version", lambda: "0.7.11")
+
+
+def test_the_steps_with_uv_on_path(tmp_path, monkeypatch):
     run = FakeRunner()
-    done = pp.provision("3.13", env_dir=tmp_path / "env", engine_version="0.7.11", run=run,
-                        which=lambda name: "/usr/local/bin/uv" if name == "uv" else None, say=lambda s: None)
+    _machine_tools(monkeypatch, tmp_path / "env", run, uv_on_path="/usr/local/bin/uv")
+    done = pp.provision("3.13")
     uv = "/usr/local/bin/uv"
     assert run.calls[0] == [uv, "python", "install", "3.13"]
     assert run.calls[1] == [uv, "venv", "--seed", "--python-preference", "only-managed", "--python", "3.13",
@@ -39,27 +48,28 @@ def test_the_steps_with_uv_on_path(tmp_path):
     assert done.env_dir == tmp_path / "env" and done.engine.parent.parent == tmp_path / "env"
 
 
-def test_uv_missing_is_installed_with_pip_and_run_as_a_module(tmp_path):
+def test_uv_missing_is_installed_with_pip_and_run_as_a_module(tmp_path, monkeypatch):
     import sys
     run = FakeRunner()
-    pp.provision("3.13", env_dir=tmp_path / "env", engine_version="0.7.11", run=run, which=lambda name: None,
-                 say=lambda s: None)
+    _machine_tools(monkeypatch, tmp_path / "env", run, uv_on_path=None)
+    pp.provision("3.13")
     assert run.calls[0] == [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "uv"]
     assert run.calls[1] == [sys.executable, "-m", "uv", "python", "install", "3.13"]
 
 
 @pytest.mark.parametrize("step", ["python install", "venv", "neurobrix==", "setup"])
-def test_a_failed_step_stops_by_name_with_its_output(tmp_path, step):
+def test_a_failed_step_stops_by_name_with_its_output(tmp_path, step, monkeypatch):
     run = FakeRunner(fail_at=step)
+    _machine_tools(monkeypatch, tmp_path / "env", run)
     with pytest.raises(pp.ProvisionFailed) as failed:
-        pp.provision("3.13", env_dir=tmp_path / "env", engine_version="0.7.11", run=run,
-                     which=lambda name: "/usr/bin/uv", say=lambda s: None)
+        pp.provision("3.13")
     assert "exit code 1" in str(failed.value) and "boom" in str(failed.value)
     assert step in " ".join(run.calls[-1])                                 # nothing ran after the failed step
 
 
-def test_the_environment_lives_under_the_engines_home(tmp_path):
-    assert pp.env_dir_for("3.13", home=tmp_path) == tmp_path / "engine-python-3.13"
+def test_the_environment_lives_under_the_engines_home(tmp_path, monkeypatch):
+    monkeypatch.setattr("neurobrix.core.paths.engine_home", lambda: tmp_path)
+    assert pp.env_dir_for("3.13") == tmp_path / "engine-python-3.13"
 
 
 def _setup_args(**kw):
@@ -169,21 +179,22 @@ class FakeUv:
         return ok
 
 
-def _provision(run, env_dir, target="3.13", **kw):
-    return pp.provision(target, env_dir=env_dir, engine_version="0.7.11", run=run, which=lambda n: "/usr/bin/uv",
-                        say=lambda s: None, **kw)
-
-
 @pytest.fixture
 def posix(monkeypatch):
     monkeypatch.setattr(pp.sys, "platform", "linux")
+    return monkeypatch
+
+
+def _provision(monkeypatch, run, env_dir, target="3.13", **kw):
+    _machine_tools(monkeypatch, env_dir, run)
+    return pp.provision(target, **kw)
 
 
 def test_provisioning_twice_into_the_same_environment_reuses_it(tmp_path, posix):
     run = FakeUv()
-    _provision(run, tmp_path / "env")
+    _provision(posix, run, tmp_path / "env")
     first = len(run.calls)
-    _provision(run, tmp_path / "env")                       # the second run: no venv step, the engine upgraded in place
+    _provision(posix, run, tmp_path / "env")                       # the second run: no venv step, the engine upgraded in place
     again = run.calls[first:]
     assert not any(c[1:2] == ["venv"] for c in again), again
     assert any("neurobrix==0.7.11" in c for c in again) and again[-1][1:] == ["setup", "-y", "--branch", "auto"]
@@ -197,14 +208,14 @@ def test_an_environment_there_that_is_not_the_target_is_recreated_explicitly(tmp
         (env / "bin").mkdir()
         (env / "bin" / "python").write_text("")
     run = FakeUv(version="3.12")
-    _provision(run, env)
+    _provision(posix, run, env)
     venv = [i for i, c in enumerate(run.calls) if c[1:2] == ["venv"]]
     assert len(venv) == 1 and run.envs[venv[0]].get("UV_VENV_CLEAR") == "1"
 
 
 def test_the_provisioned_environments_setup_carries_the_marker(tmp_path, posix):
     run = FakeUv()
-    _provision(run, tmp_path / "env")
+    _provision(posix, run, tmp_path / "env")
     assert run.calls[-1][1:] == ["setup", "-y", "--branch", "auto"] and run.envs[-1][pp.PROVISIONED_ENV] == "3.13"
 
 
@@ -233,13 +244,13 @@ def test_the_provisioned_environments_setup_is_asked_for_the_branch_being_set_up
     # `neurobrix setup --branch pytorch` on an uncovered Python: the provisioned setup installs the PyTorch engine,
     # never the platform's default branch
     run = FakeUv()
-    _provision(run, tmp_path / "env", branch="pytorch")
+    _provision(posix, run, tmp_path / "env", branch="pytorch")
     assert run.calls[-1][1:] == ["setup", "-y", "--branch", "pytorch"]
 
 
 def test_the_environment_is_built_on_the_cpython_uv_installed_never_another_of_that_minor(tmp_path, posix):
     run = FakeUv()
-    _provision(run, tmp_path / "env")
+    _provision(posix, run, tmp_path / "env")
     (venv,) = [c for c in run.calls if c[1:2] == ["venv"]]
     assert venv[venv.index("--python-preference") + 1] == "only-managed", venv
 
@@ -249,7 +260,7 @@ def test_an_environment_on_a_pre_release_of_the_target_minor_is_recreated_not_re
     (env / "bin").mkdir(parents=True)
     (env / "bin" / "python").write_text("")
     run = FakeUv(version="3.13rc1")                       # what PYTHON_OF answers on a 3.13.0rc1 interpreter
-    _provision(run, env)
+    _provision(posix, run, env)
     venv = [i for i, c in enumerate(run.calls) if c[1:2] == ["venv"]]
     assert len(venv) == 1 and run.envs[venv[0]].get("UV_VENV_CLEAR") == "1"
 
@@ -267,14 +278,14 @@ def test_what_an_environments_python_answers_is_its_minor_and_any_pre_release_ta
 # the exact release the engine now runs on.
 def test_the_provisioned_release_is_read_from_the_environments_python(tmp_path, posix):
     run = FakeUv(version="3.11", release="3.11.18")
-    done = _provision(run, tmp_path / "env", target="3.11")
+    done = _provision(posix, run, tmp_path / "env", target="3.11")
     assert done.release == "3.11.18"
     assert [str(done.python), "-c", pp.RELEASE_OF] in run.calls
 
 
-def test_a_release_that_cannot_be_read_is_empty(tmp_path):
-    done = pp.provision("3.13", env_dir=tmp_path / "env", engine_version="0.7.11", run=FakeRunner(),
-                        which=lambda n: "/usr/bin/uv", say=lambda s: None)
+def test_a_release_that_cannot_be_read_is_empty(tmp_path, monkeypatch):
+    _machine_tools(monkeypatch, tmp_path / "env", FakeRunner())
+    done = pp.provision("3.13")
     assert done.release == ""
 
 

@@ -241,7 +241,7 @@ def test_b1_unsupported_arch_refused_under_validated_torch_214():
 def test_cache_is_read_unless_force_detect(tmp_path, monkeypatch):
     """Cache: detect_hardware_fast must read cached probe when force=False and re-probe when force=True."""
     from neurobrix.core.runtime import setup_resolver as sr
-    cache_file = tmp_path / "probe_cache.json"
+    monkeypatch.setattr("neurobrix.core.paths.engine_home", lambda: tmp_path)
     calls = {"n": 0}
 
     def fake_nvml():
@@ -251,12 +251,12 @@ def test_cache_is_read_unless_force_detect(tmp_path, monkeypatch):
     monkeypatch.setattr(sr, "_probe_nvidia_nvml", fake_nvml)
     monkeypatch.setattr(sr, "_normalize_os", lambda s=None: "linux")
 
-    p1 = sr.detect_hardware_fast(force=False, cache_path=cache_file)
+    p1 = sr.detect_hardware_fast(force=False)
     assert calls["n"] == 1
-    p2 = sr.detect_hardware_fast(force=False, cache_path=cache_file)
+    p2 = sr.detect_hardware_fast(force=False)
     assert calls["n"] == 1, "Second call without force=True must read from cache, not re-probe"
     assert p2 == p1
-    sr.detect_hardware_fast(force=True, cache_path=cache_file)
+    sr.detect_hardware_fast(force=True)
     assert calls["n"] == 2, "force=True must bypass cache and re-probe"
 
 
@@ -283,7 +283,8 @@ def test_m3_setup_uses_isolated_python_and_clean_pip_env(monkeypatch):
     )
     cmd = setup_cmd._build_installer_cmd(plan)
     assert "-I" in cmd[:3], f"Expected python -I in installer cmd: {cmd}"
-    env = setup_cmd._installer_env({"PIP_EXTRA_INDEX_URL": "https://evil.example/simple", "PATH": "/usr/bin"})
+    monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://evil.example/simple")
+    env = setup_cmd._installer_env()
     assert "PIP_EXTRA_INDEX_URL" not in env
 
 
@@ -308,7 +309,7 @@ def test_n3_resolver_accepts_runnable_cuda_arches_not_listed_verbatim():
 def test_n4_cache_invalidates_when_live_hardware_stamp_changes(tmp_path, monkeypatch):
     import neurobrix.core.runtime.setup_resolver as sr
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)   # the cache is tested here, not the visibility rule
-    cache = tmp_path / "probe.json"
+    monkeypatch.setattr("neurobrix.core.paths.engine_home", lambda: tmp_path)
     stamps = iter(["drv=535.104;gpus=1", "drv=580.65;gpus=1"])
     monkeypatch.setattr(sr, "_live_hw_stamp", lambda os_name, machine: next(stamps))
     calls = {"n": 0}
@@ -317,8 +318,8 @@ def test_n4_cache_invalidates_when_live_hardware_stamp_changes(tmp_path, monkeyp
         drv = "535.104" if calls["n"] == 1 else "585.0"
         return [DetectedDevice(vendor="nvidia", name="V100", arch="sm_70", driver_version=drv, memory_mb=32768)]
     monkeypatch.setattr(sr, "_probe_nvidia_nvml", fake_nvml)
-    p1 = sr.detect_hardware_fast(force=False, cache_path=cache)
+    p1 = sr.detect_hardware_fast(force=False)
     assert p1.devices[0].driver_version == "535.104"
-    p2 = sr.detect_hardware_fast(force=False, cache_path=cache)
+    p2 = sr.detect_hardware_fast(force=False)
     assert p2.devices[0].driver_version == "585.0"
     assert calls["n"] == 2

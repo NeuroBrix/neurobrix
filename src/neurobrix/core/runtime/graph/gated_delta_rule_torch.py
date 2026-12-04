@@ -93,9 +93,9 @@ def _chunked_recurrence(
     g: torch.Tensor,
     beta: torch.Tensor,
     state: Optional[torch.Tensor],
-    chunk_size: int = _CHUNK_SIZE,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """WY-form chunked float32 recurrence for arbitrary ``L >= chunk_size``."""
+    """WY-form chunked float32 recurrence for arbitrary ``L >= _CHUNK_SIZE``."""
+    chunk_size = _CHUNK_SIZE
     B, L, Hv, dk = q.shape
     dv = v.shape[-1]
     device = v.device

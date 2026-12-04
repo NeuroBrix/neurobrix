@@ -99,15 +99,14 @@ class SetupPlan:
         return d
 
 
-def load_runtime_matrix(path: Path = MATRIX_PATH) -> Dict[str, Any]:
+def load_runtime_matrix() -> Dict[str, Any]:
     global _MATRIX_CACHE
-    if path == MATRIX_PATH and _MATRIX_CACHE is not None:
+    if _MATRIX_CACHE is not None:
         return _MATRIX_CACHE
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = yaml.safe_load(MATRIX_PATH.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("schema") != "neurobrix.runtime_matrix/1":
-        raise RuntimeError(f"Invalid runtime_matrix.yml schema at {path}")
-    if path == MATRIX_PATH:
-        _MATRIX_CACHE = data
+        raise RuntimeError(f"Invalid runtime_matrix.yml schema at {MATRIX_PATH}")
+    _MATRIX_CACHE = data
     return data
 
 
@@ -140,10 +139,9 @@ def is_windows_vcredist_error(
     detail: str,
     *,
     winerror: Optional[int] = None,
-    platform_name: Optional[str] = None,
 ) -> bool:
     """Return True when a Windows PyTorch load failure may indicate a missing Microsoft C++ runtime."""
-    plat = (platform_name if platform_name is not None else sys.platform).lower()
+    plat = sys.platform.lower()
     if not plat.startswith("win"):
         return False
     if winerror is not None:
@@ -268,9 +266,9 @@ def _live_hw_stamp(os_name: str, machine: str) -> str:
     return ";".join(parts) if parts else f"{os_name}:{machine}"
 
 
-def _python_release(info: Any = None) -> str:
+def _python_release() -> str:
     """The interpreter's full version: "3.11.4" for a released build (releaselevel "final"), "3.11.0rc1" otherwise."""
-    v = info or sys.version_info
+    v = sys.version_info
     tag = "" if v.releaselevel == "final" else {"alpha": "a", "beta": "b", "candidate": "rc"}[v.releaselevel] + str(v.serial)
     return f"{v.major}.{v.minor}.{v.micro}{tag}"
 
@@ -297,14 +295,17 @@ def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str
         return None
 
 
-def detect_hardware_fast(force: bool = False, cache_path: Optional[Path] = None) -> HardwareProbe:
+#: the probe's cache, a file of the engine's home
+PROBE_CACHE_NAME = "setup_probe_cache.json"
+
+
+def detect_hardware_fast(force: bool = False) -> HardwareProbe:
     os_name = _normalize_os()
     machine = platform.machine() or "x86_64"
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
     py_release = _python_release()
-    if cache_path is None:
-        from neurobrix.core.paths import engine_home
-        cache_path = engine_home() / "setup_probe_cache.json"
+    from neurobrix.core.paths import engine_home
+    cache_path = engine_home() / PROBE_CACHE_NAME
     live_stamp = _live_hw_stamp(os_name, machine)
     if not force:
         cached = _read_cached_probe(cache_path, os_name, machine, py_ver, live_stamp, py_release)
@@ -614,11 +615,6 @@ def _covering_pythons(probe: HardwareProbe, primary: DetectedDevice, desired_bac
     so the provisioned Python always plans an install here."""
     return [v for v in _supported_pythons(mat, desired_backend)
             if _filter_pytorch_candidates(replace(probe, python_version=v), primary, desired_backend, mat)[0]]
-
-
-def _supported_python_summary(mat: Dict[str, Any], desired_backend: str) -> str:
-    vers = _supported_pythons(mat, desired_backend)
-    return ", ".join(vers) if vers else "a supported Python version"
 
 
 def _refuse_pytorch_plan(probe: HardwareProbe, primary: DetectedDevice, hw_summary: str, default_branch: str, desired_backend: str, driver_floors: List[Tuple[str, str]], arch_seen: bool, os_seen: bool, mat: Dict[str, Any]) -> SetupPlan:

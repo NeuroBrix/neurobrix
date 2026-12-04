@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from neurobrix.core.runtime.setup_resolver import (
     SetupPlan,
@@ -36,8 +36,8 @@ _STRIP_PIP_ENV = (
 from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable  # single source
 
 
-def _installer_env(base: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
-    env = dict(os.environ if base is None else base)
+def _installer_env() -> Dict[str, str]:
+    env = dict(os.environ)
     for key in _STRIP_PIP_ENV:
         env.pop(key, None)
     env["PIP_CONFIG_FILE"] = os.devnull

@@ -11,7 +11,8 @@ the INSTALLED library (the release pyproject.toml pins). Every finding is on the
 4. The number of findings never exceeds the list's header, and the scattered tensor definitions
    (`tools/scatter_scan.py`) never exceed `tools/scatter_list.tsv`'s header. The engine's code-line count
    (`tools/brick_ratchet.code_lines`) is a measure, printed against the header, never a failure (ruling 17/11 16:11).
-5. The list was scanned against the release the engine pins, read from the installed package, never from this tree.
+5. The list was scanned against the release the engine pins, read from the installed package, never from this tree;
+   at a release pin (`nbxtensor>=X.Y.Z`) the list records that release (a version the pin admits), never a commit.
 6. The list's CALLER PENDING section is the code's markers (`--write-list` writes it); it is empty at the release gate
    (`tools/engine_slim_scan.py --release`), never here: a pending entry is no finding.
 
@@ -103,6 +104,11 @@ def test_the_list_was_scanned_against_the_installed_pinned_release():
     lp.__spec__.loader.exec_module(lp)
     pin = lp.pin_of(deps)
     pinned = pin.commit or ">=" + pin.release
-    assert lp.installed_matches(pin) and S.library_stamp(lib) == _list()[0].get("nbxtensor"), (
+    scanned = _list()[0].get("nbxtensor")
+    assert lp.installed_matches(pin) and S.library_stamp(lib) == scanned, (
         f"the scan read nbxtensor {S.library_stamp(lib)} at {lib}, pyproject pins {pinned}, the list was scanned "
-        f"against {_list()[0].get('nbxtensor')}: install a library the pin admits, then run --write-list")
+        f"against {scanned}: install a library the pin admits, then run --write-list")
+    if pin.release is not None:
+        # at a release the list records the RELEASE it was scanned against (never a commit): one the pin admits
+        assert lp.at_least(str(scanned), pin.release), (
+            f"pyproject pins nbxtensor>={pin.release}; the list records {scanned}, not a release the pin admits")

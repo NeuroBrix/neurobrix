@@ -102,7 +102,6 @@ def resolve_unix_socket_path(
     *,
     platform: str,
     env: Mapping[str, str],
-    uid: Optional[int] = None,
     darwin_user_temp_dir: Optional[str] = None,
 ) -> Path:
     """Single resolver for Unix daemon socket paths.
@@ -116,7 +115,7 @@ def resolve_unix_socket_path(
     max_bytes = af_unix_max_bytes(platform)
     if len(str(preferred).encode("utf-8")) <= max_bytes:
         return preferred
-    owner_uid = os.getuid() if uid is None else uid
+    owner_uid = os.getuid()
     canonical = os.path.realpath(str(preferred))
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
     subdir = f"nbx-{owner_uid}-{digest}"
@@ -127,7 +126,7 @@ def resolve_unix_socket_path(
     return Path("/tmp") / subdir / "d.sock"
 
 
-def ensure_private_socket_dir(socket_path: Path, *, uid: Optional[int] = None) -> Path:
+def ensure_private_socket_dir(socket_path: Path) -> Path:
     """Create and verify the 0700 private runtime directory holding `socket_path`.
 
     Refuses symlinks, non-directories, and directories owned by another user;
@@ -142,7 +141,7 @@ def ensure_private_socket_dir(socket_path: Path, *, uid: Optional[int] = None) -
         raise PermissionError(f"Refusing to use symlinked socket directory: {parent}")
     if not stat.S_ISDIR(st.st_mode):
         raise PermissionError(f"Socket directory path is not a directory: {parent}")
-    owner_uid = os.getuid() if uid is None else uid
+    owner_uid = os.getuid()
     if st.st_uid != owner_uid:
         raise PermissionError(
             f"Socket directory {parent} is owned by uid {st.st_uid}, expected {owner_uid}"
@@ -162,7 +161,7 @@ class Instance:
     of that instance reads it there (`connect_address()`). Two instances
     never share a port; the default instance keeps the fixed port.
 
-    Built once at import for this process (`_configure`), and again in a
+    Built once at import for this process (`INSTANCE`), and again in a
     test for a platform that is not this one."""
 
     def __init__(
@@ -274,17 +273,7 @@ class Instance:
         return [p for p in (self.socket_path, self.pid_path, self.port_path) if p is not None]
 
 
-def _configure(
-    platform: str,
-    env,
-    daemon_dir: Optional[Path] = None,
-    *,
-    darwin_user_temp_dir: Optional[str] = None,
-) -> Instance:
-    return Instance(platform, dict(env), daemon_dir=daemon_dir, darwin_user_temp_dir=darwin_user_temp_dir)
-
-
-INSTANCE = _configure(sys.platform, os.environ)
+INSTANCE = Instance(sys.platform, dict(os.environ))
 SOCKET_PATH = INSTANCE.socket_path
 PID_PATH = INSTANCE.pid_path
 LOG_PATH = INSTANCE.log_path

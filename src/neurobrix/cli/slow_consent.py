@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from neurobrix import branch_door as _branch_door
 from neurobrix.core.slow_consent import (
@@ -49,11 +49,9 @@ def enforce_cli_slow_consent(
     assessment: Any,
     *,
     accept_slow: bool = False,
-    stdin: Any = None,
-    stderr: Any = None,
-    input_fn: Optional[Callable[[str], str]] = None,
 ) -> None:
-    """Enforce the CLI slow-plan consent matrix; exits with code 75 if not consented."""
+    """Enforce the CLI slow-plan consent matrix on the process's console (`sys.stdin`, `sys.stderr`, `input`); exits
+    with code 75 if not consented."""
     if not getattr(assessment, "requires_slow_consent", False):
         return
     warning = build_slow_consent_message(
@@ -65,14 +63,12 @@ def enforce_cli_slow_consent(
     if accept_slow:
         _log.warning("[SlowPlan] %s", warning)
         return
-    in_stream = sys.stdin if stdin is None else stdin
-    err_stream = sys.stderr if stderr is None else stderr
-    if _is_interactive(in_stream):
+    err_stream = sys.stderr
+    if _is_interactive(sys.stdin):
         err_stream.write(f"Warning: {warning}\n")
         err_stream.flush()
-        reader = input_fn if input_fn is not None else input
         try:
-            answer = reader("Continue? [y/N]: ")
+            answer = input("Continue? [y/N]: ")
         except (EOFError, KeyboardInterrupt):
             sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
         if str(answer).strip().lower() in ("y", "yes"):

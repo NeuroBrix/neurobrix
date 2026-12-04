@@ -11,6 +11,7 @@ import logging
 import re
 import shutil
 import stat
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -291,7 +292,7 @@ def _transient(exc) -> bool:
 
 
 def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None, chunk_size=1 << 20,
-                       on_retry=None, sleep=None, attempts=DOWNLOAD_ATTEMPTS):
+                       on_retry=None, attempts=DOWNLOAD_ATTEMPTS):
     """Download `url` to `dest`, resuming a partial left by an earlier attempt.
 
     D-IMPORT-RESUMABLE-DOWNLOAD (2026-09-13). A 127 GB container took 86 minutes to
@@ -317,16 +318,13 @@ def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None
         lost at <size>; retrying (2/5) in 4 s...") and one `on_retry(attempt,
         attempts, have, delay, exc)` call. Only the last failure is raised.
 
-    `get`, `progress` and `sleep` are injected so the brick is testable against
-    a local server, quiet and without real pauses in tests; the import command
-    passes `requests.get` and `tqdm`. Returns the final size in bytes.
+    `get` and `progress` are injected so the brick is testable against a local
+    server and quiet in tests (the pause is `time.sleep`, which a test replaces);
+    the import command passes `requests.get` and `tqdm`. Returns the final size in bytes.
     """
     if get is None:
         import requests
         get = requests.get
-    if sleep is None:
-        import time
-        sleep = time.sleep
     part = partial_path(dest)
     for attempt in range(1, attempts + 1):
         try:
@@ -340,7 +338,7 @@ def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None
                         f"in {delay} s...")
             if on_retry:
                 on_retry(attempt + 1, attempts, have, delay, exc)
-            sleep(delay)
+            time.sleep(delay)
 
 
 def _download_attempt(url, dest, total_hint, desc, get, progress, chunk_size):

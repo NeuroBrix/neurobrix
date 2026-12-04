@@ -19,7 +19,7 @@ from neurobrix.core.runtime.setup_resolver import (
 )
 
 #: the cached question itself, kept before any test replaces it (its cache is cleared around each test)
-REAL_HAS_ACCELERATOR = engines._has_accelerator
+REAL_HAS_ACCELERATOR = engines.gpu_in_sight
 CPU = DetectedDevice(vendor="cpu", name="CPU", arch="cpu")
 V100 = DetectedDevice(vendor="nvidia", name="Tesla V100-SXM2-16GB", arch="sm_70", driver_version="570.86", memory_mb=16384)
 
@@ -63,14 +63,14 @@ def linux(monkeypatch):
 
 
 def test_the_default_engine_without_a_gpu_is_the_pytorch_engine_and_says_why(linux, monkeypatch):
-    monkeypatch.setattr(engines, "_has_accelerator", lambda: False)
+    monkeypatch.setattr(engines, "gpu_in_sight", lambda: False)
     mode, said = engines.default_mode()
     assert mode == "compiled"
     assert "without a GPU" in said
 
 
 def test_the_default_engine_with_a_gpu_stays_triton(linux, monkeypatch):
-    monkeypatch.setattr(engines, "_has_accelerator", lambda: True)
+    monkeypatch.setattr(engines, "gpu_in_sight", lambda: True)
     assert engines.default_mode()[0] == "triton"
 
 
@@ -101,7 +101,8 @@ def _probed(monkeypatch, tmp_path, cards, mask, amd=(), idents=None):
         monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     else:
         monkeypatch.setenv("CUDA_VISIBLE_DEVICES", mask)
-    return sr.detect_hardware_fast(force=True, cache_path=tmp_path / "probe.json")
+    monkeypatch.setattr("neurobrix.core.paths.engine_home", lambda: tmp_path)
+    return sr.detect_hardware_fast(force=True)
 
 
 @pytest.mark.parametrize("mask", ["", "-1", "5"])
@@ -126,7 +127,7 @@ def test_the_cache_keeps_the_machine_and_each_read_applies_the_variable(monkeypa
     import neurobrix.core.runtime.setup_resolver as sr
     assert _probed(monkeypatch, tmp_path, [V100], "").devices == (CPU,)
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
-    assert sr.detect_hardware_fast(cache_path=tmp_path / "probe.json").devices == (V100,)    # read from the cache
+    assert sr.detect_hardware_fast().devices == (V100,)    # read from the cache
 
 
 A = DetectedDevice(vendor="nvidia", name="A", arch="sm_70", memory_mb=16384)
@@ -183,7 +184,7 @@ def test_serve_with_an_explicit_triton_mode_stops_with_the_backend_refusal(monke
     # the same gate `run` takes (engine_choice.triton_backend_refusal): on a CPU-only machine without triton-cpu, the
     # library's refusal by name, before anything is loaded
     from neurobrix.cli.commands import serve
-    monkeypatch.setattr(engines, "_has_accelerator", lambda: False)
+    monkeypatch.setattr(engines, "gpu_in_sight", lambda: False)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal",
                         lambda: "neurobrix run --triton (or --triton-sequential) on a CPU-only device requires ...")
     args = types.SimpleNamespace(triton=True, compiled=False, sequential=False, triton_sequential=False)
@@ -196,7 +197,7 @@ def test_serve_with_a_gpu_in_sight_touches_no_gpu_runtime_before_the_daemon_fork
     # the backend gate (the library's CPU guard) exists for the CPU-only case; with a GPU in sight serve never calls it,
     # so nothing touches a GPU runtime in the launcher before it forks the serving daemon
     from neurobrix.cli.commands import serve
-    monkeypatch.setattr(engines, "_has_accelerator", lambda: True)
+    monkeypatch.setattr(engines, "gpu_in_sight", lambda: True)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal",
                         lambda: pytest.fail("the backend gate was called with a GPU in sight"))
     monkeypatch.setattr(engines, "require_engine", lambda mode: None)

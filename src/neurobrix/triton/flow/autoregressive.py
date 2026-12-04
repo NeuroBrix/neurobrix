@@ -30,6 +30,7 @@ from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for th
 from neurobrix.core.flow.decoder_cache import _session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids
+from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)
@@ -158,13 +159,6 @@ def _reset_triton_recurrent_on_error(session):
         raise
 
 
-def _sync_triton_recurrent_prefix(start: int, session) -> int:
-    """Drop prefix reuse when hybrid recurrent state cannot rewind to `start`."""
-    if start > 0 and session.recurrent_state is not None and start != session.recurrent_state.seq_len:
-        return 0
-    return start
-
-
 class TritonAutoregressiveHandler:
     """Zero-torch autoregressive generation handler.
 
@@ -250,7 +244,7 @@ class TritonAutoregressiveHandler:
         if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
             self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids)   # a parked continuation restored
         with _reset_triton_recurrent_on_error(session):
-            start = _sync_triton_recurrent_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session)
+            start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
             # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
             hidden = session.prefill(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
             _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
