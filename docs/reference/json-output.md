@@ -71,6 +71,18 @@ listed.
 
 `remove --json` prints one record: `model`, `found`, `removed[{kind ∈ cache/store, path, bytes}]`.
 
-## Not covered by `--json`
+`clean --store|--cache|--all --json` prints one record (schema `neurobrix.clean/1`), with `-y` (deletes) or `--dry-run`
+(deletes nothing; under `--json` the command never prompts, so one of the two is required):
 
-`clean` keeps its prompt and prints no record.
+| key | meaning |
+|---|---|
+| `dry_run` | `true` for a preview |
+| `store` | null when the store was not asked; else `dir`, `archives` (`*.nbx`), `partials` (`*.nbx.part`, an unfinished download), `unverified` (`*.nbx.unverified`, an archive whose sha256 was not the hub's), `bytes` (their total) |
+| `cache` | null when the cache was not asked; else `dir`, `models` (installed models, the entries `list` shows), `bytes` (their total) |
+| `freed_bytes` | the bytes removed; 0 in a dry run |
+
+In a run the counts and bytes are what was actually removed. The cache's install leftovers (a staging tree
+`<name>.installing.<host>.<pid>`, a lock, a tree renamed aside) are never removed and are named on stderr; nor is
+anything else in the cache that is not a model (the processors' folder). A refusal deletes nothing, exits 1 and prints `{"schema", "engine", "error"}`: while an
+import holds a model's install lock, while a partial download was written to in the last two minutes (an import may
+still be downloading it), or, for the cache, while `neurobrix serve` runs. The dry run refuses the same way.

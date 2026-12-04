@@ -159,6 +159,17 @@ def _describe(owner: dict) -> str:
     return f"{host} (pid {pid}{age})"
 
 
+def live_holder(lock) -> Optional[str]:
+    """Who holds the install lock `lock` — `<host> (pid N, holding it for S s)` — or None when nothing does: no
+    lock, or one this host left behind whose process is gone. A lock of another host is always held: its process
+    table cannot be seen from here. What a caller that must not act beside an install (`clean`) asks."""
+    lock = Path(lock)
+    if not lock.is_dir():
+        return None
+    owner = _read_owner(lock)
+    return None if _is_our_dead_lock(owner) else _describe(owner)
+
+
 #: `renameat2(2)` with `RENAME_EXCHANGE` (Linux) and `renamex_np(2)` with `RENAME_SWAP` (macOS)
 #: swap two paths in ONE call, so no instant exists at which either name is missing. The
 #: two-rename form's window is real: a gate caught it on 2026-09-18 (one `manifest.json absent`

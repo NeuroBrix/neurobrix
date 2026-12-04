@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- **`neurobrix clean --store` removes the leftovers of a broken download, and `--cache` removes only the installed models it counts**: `--store` removed only the `.nbx` archives, leaving the partial download (`.nbx.part`) and an archive kept aside as unverified (`.nbx.unverified`); it now removes all three and says how many of each and their size. `--cache` removed every folder in the cache (another import's staging tree and the processors' folder included) while stating the size of the models alone; it now removes exactly the installed models it counts and names the install leftovers it keeps. `clean` now refuses, deleting nothing, while an import is installing or still downloading, or while `neurobrix serve` runs (for `--cache`).
+- **`neurobrix clean` has `--dry-run` and `--json`**: `--dry-run` says what would be deleted, with sizes, and deletes nothing; `--json` (with `-y` or `--dry-run`) prints one record of what was, or would be, removed.
 
 ## [0.7.11] - 2026-12-04
 ### Fixed

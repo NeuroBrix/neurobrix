@@ -955,65 +955,154 @@ def _remove_body(args, record):
         sys.exit(1)
 
 
+#: What `clean --store` removes, by kind: the archives, the partial downloads `download_resumable` keeps for a
+#: resume (`<archive>.part`, see `partial_path`), and the archives `refuse_unverified` kept aside.
+STORE_KINDS = (("archives", "*.nbx"), ("partials", "*.nbx.part"), ("unverified", "*.nbx.unverified"))
+
+#: A partial written to within this many seconds may be the one an import is downloading right now: the download
+#: takes no lock (the install lock is taken at extraction), so its last write is the only sign it lives. A live
+#: download writes at least once per read timeout (30 s) plus its longest pause between retries.
+LIVE_PARTIAL_S = 120
+
+
+def _tree_bytes(path) -> int:
+    """The bytes of the files under `path` (the size `list` and `remove` state for a model)."""
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+def _store_survey() -> dict:
+    """{kind: [(path, bytes)]} of what `clean --store` would remove, per STORE_KINDS."""
+    store = _store_dir()
+    return {kind: [(f, f.stat().st_size) for f in sorted(store.glob(pattern)) if f.is_file()] if store.exists() else []
+            for kind, pattern in STORE_KINDS}
+
+
+def _cache_survey():
+    """([(model dir, bytes)], [skipped names]): the installed models `clean --cache` removes, and the install
+    artefacts it leaves (a staging tree, a lock, a tree renamed aside — `is_install_artifact`). Anything else in the
+    cache (the processors' folder, a file) is not a model and is not touched."""
+    from neurobrix.nbx.atomic_install import is_install_artifact
+    cache = _cache_dir()
+    if not cache.exists():
+        return [], []
+    entries = sorted(cache.iterdir())
+    return ([(d, _tree_bytes(d)) for d in entries if is_installed_model_dir(d)],
+            [d.name for d in entries if is_install_artifact(d.name)])
+
+
+def _clean_refusals(do_store, do_cache, partials) -> list:
+    """Why `clean` must not run now, one line per holder — empty when nothing holds what it would remove.
+    An import holds its model's install lock while it extracts (reading the store's archive into the cache); a
+    download in progress is a partial written to within LIVE_PARTIAL_S; a serve daemon reads its model's cache."""
+    import time
+    from neurobrix.nbx.atomic_install import live_holder
+    why = []
+    cache = _cache_dir()
+    for lock in (sorted(cache.glob("*.lock")) if cache.exists() else []):
+        if holder := live_holder(lock):
+            why.append(f"an import is installing {lock.name[:-len('.lock')]} ({holder}); wait for it to finish.")
+    if do_store:
+        for part, _ in partials:
+            if (age := time.time() - part.stat().st_mtime) < LIVE_PARTIAL_S:
+                why.append(f"{part.name} was written {int(age)} s ago: an import may still be downloading it; "
+                           f"wait for it to finish or stop it.")
+    if do_cache:
+        from neurobrix.serving.client import DaemonClient
+        if DaemonClient.is_running():
+            why.append(f"neurobrix serve is running (pid {DaemonClient.get_pid()}) and reads its model from the "
+                       f"cache; stop it first: neurobrix stop")
+    return why
+
+
+def _clean_record(dry_run, store, cache) -> dict:
+    """The `clean` record (docs/reference/json-output.md): `store` / `cache` null when not asked; `freed_bytes` the
+    bytes removed, 0 in a dry run."""
+    rec = {"dry_run": dry_run,
+           "store": None if store is None else {"dir": str(_store_dir()), **{k: len(v) for k, v in store.items()},
+                                                "bytes": sum(b for v in store.values() for _, b in v)},
+           "cache": None if cache is None else {"dir": str(_cache_dir()), "models": len(cache),
+                                                "bytes": sum(b for _, b in cache)}}
+    rec["freed_bytes"] = 0 if dry_run else sum(rec[k]["bytes"] for k in ("store", "cache") if rec[k])
+    return rec
+
+
+def _say_clean(store, cache, skipped) -> int:
+    """The human lines: counts and sizes per kind, what is left and why; returns the bytes at stake."""
+    total = 0
+    if store is not None:
+        total += sum(b for v in store.values() for _, b in v)
+        parts = [f"{len(v)} {k} ({format_size(sum(b for _, b in v))})" for k, v in store.items()]
+        print(f"  Store: {', '.join(parts)}  ({_store_dir()})")
+    if cache is not None:
+        total += sum(b for _, b in cache)
+        print(f"  Cache: {len(cache)} model(s) ({format_size(sum(b for _, b in cache))})  ({_cache_dir()})")
+        if skipped:
+            print(f"  Left in the cache (install artefacts, not models): {', '.join(skipped)}")
+    return total
+
+
+def _remove_each(items, remove) -> list:
+    """Remove each (path, bytes); return those actually removed (one gone meanwhile is not counted)."""
+    done = []
+    for path, size in items:
+        try:
+            remove(path)
+        except FileNotFoundError:
+            continue
+        done.append((path, size))
+    return done
+
+
+def _clean_refuse(args, *lines):
+    """Refuse before anything is deleted: the lines on stderr, `{"error": ...}` under --json, exit 1."""
+    from neurobrix.cli.json_out import wants_json, emit
+    for line in lines:
+        log.error(line)
+    if wants_json(args):
+        emit("clean", {"error": " ".join(lines)})
+    sys.exit(1)
+
+
 def cmd_clean(args):
-    """Wipe all downloaded models from store and/or cache."""
+    """Wipe the store (archives, partial and unverified downloads) and/or the installed models of the cache.
+    Under --json one record on stdout (`--dry-run` previews it, deleting nothing); human lines on stderr."""
+    from neurobrix.cli.json_out import wants_json, human_lines_to_stderr
+    with human_lines_to_stderr(wants_json(args)):
+        _clean_body(args)
+
+
+def _clean_body(args):
     import shutil
-
-    do_store = args.all or args.store
-    do_cache = args.all or args.cache
-
+    from neurobrix.cli.json_out import wants_json, emit
+    do_store, do_cache, dry = args.all or args.store, args.all or args.cache, args.dry_run
     if not do_store and not do_cache:
-        log.error("Error: say what to wipe: --store (the .nbx archives), --cache (the installed models) or --all")
-        sys.exit(1)
-
-    store_size = 0
-    store_count = 0
-    cache_size = 0
-    cache_count = 0
-
-    if do_store and _store_dir().exists():
-        for f in _store_dir().glob("*.nbx"):
-            store_size += f.stat().st_size
-            store_count += 1
-        if store_count:
-            print(f"  Store: {store_count} file(s), {format_size(store_size)}  ({_store_dir()})")
-
-    if do_cache and _cache_dir().exists():
-        for d in _cache_dir().iterdir():
-            if is_installed_model_dir(d):
-                cache_size += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
-                cache_count += 1
-        if cache_count:
-            print(f"  Cache: {cache_count} model(s), {format_size(cache_size)}  ({_cache_dir()})")
-
-    total = store_count + cache_count
-    if total == 0:
+        _clean_refuse(args, "Error: say what to wipe: --store (the .nbx archives and broken downloads), "
+                            "--cache (the installed models) or --all")
+    if wants_json(args) and not (args.yes or dry):
+        _clean_refuse(args, "Error: under --json clean does not prompt: give -y to delete, or --dry-run to preview.")
+    store = _store_survey() if do_store else None
+    cache, skipped = _cache_survey() if do_cache else (None, [])
+    if why := _clean_refusals(do_store, do_cache, (store or {}).get("partials", [])):
+        _clean_refuse(args, "ERROR: clean refused, nothing was deleted:", *(f"   {w}" for w in why))
+    total = _say_clean(store, cache, skipped)
+    if not any((store or {}).values()) and not cache:
         print("Nothing to clean.")
-        return
-
-    total_size = (store_size + cache_size) / (1024**3)
-    print(f"  Total: {total_size:.2f} GB will be freed")
-
-    if not args.yes:
-        reply = input("Proceed? [y/N] ").strip().lower()
-        if reply != 'y':
+    elif dry:
+        print(f"  Total: {format_size(total)} would be freed (dry run: nothing deleted).")
+    else:
+        print(f"  Total: {format_size(total)} will be freed")
+        if not args.yes and input("Proceed? [y/N] ").strip().lower() != 'y':
             print("Cancelled.")
             return
-
-    freed = 0
-    if do_store and _store_dir().exists():
-        for f in _store_dir().glob("*.nbx"):
-            freed += f.stat().st_size
-            f.unlink()
-        print(f"Wiped store: {store_count} file(s) removed")
-
-    if do_cache and _cache_dir().exists():
-        for d in list(_cache_dir().iterdir()):
-            if d.is_dir():
-                shutil.rmtree(d)
-        print(f"Wiped cache: {cache_count} model(s) removed")
-
-    print(f"{(freed + cache_size) / (1024**3):.2f} GB freed.")
+        if store is not None:
+            store = {kind: _remove_each(items, Path.unlink) for kind, items in store.items()}
+        if cache is not None:
+            cache = _remove_each(cache, shutil.rmtree)
+    record = _clean_record(dry, store, cache)
+    if not dry and record["freed_bytes"]:
+        print(f"{format_size(record['freed_bytes'])} freed.")
+    if wants_json(args):
+        emit("clean", record)
 
 
 def cmd_hub(args):
