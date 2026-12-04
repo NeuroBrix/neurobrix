@@ -9,7 +9,8 @@ What this test does if the packaging is wrong: a target without the exclusion li
 sub-package planted in a copy of the package's sources and built with this pyproject.toml shows up in the wheel or
 the sdist - red at the second; this tree's own wheel or sdist (hatch's own file selection) would carry a refused path
 - red at the third. The rule itself is held by the fourth. The builds need the build backend (hatchling, the
-`build-system` of pyproject.toml); without it the two build tests are skipped by that name.
+`build-system` of pyproject.toml); without it the two build tests are skipped by that name, and the planted build
+also needs the hatch-fancy-pypi-readme plugin, skipped by that name.
 
 Run: python -m pytest tests/unit/packaging/test_no_processor_sub_package_ships_in_the_wheel_or_the_sdist.py
 """
@@ -94,6 +95,10 @@ def _plant(root: Path) -> list:
 
 def test_a_planted_sub_package_is_left_out_of_the_built_wheel_and_sdist(tmp_path):
     WheelBuilder, SdistBuilder = _builders()
+    # The copy is built with this pyproject.toml, whose metadata hook (readme) is the hatch-fancy-pypi-readme plugin
+    # (its `build-system.requires`): without it hatchling stops on "Unknown metadata hook" before any file is chosen.
+    pytest.importorskip("hatch_fancy_pypi_readme", reason="needs the hatch-fancy-pypi-readme build plugin "
+                        "(pyproject.toml build-system) to build the planted copy's metadata")
     root, out = tmp_path / "project", tmp_path / "dist"
     root.mkdir()
     _plant(root)
