@@ -308,10 +308,9 @@ def _choice_routers(ops, tensors, producer_map, topk_uids) -> Dict[str, ChoiceRo
                         "the group cluster) zeroes the experts of the groups not kept")
         found[uid] = ChoiceRouter(
             "the router selects its experts on choice scores (" + "; ".join(what) + "): "
-            "the fused dispatch would re-select and renormalise those scores as its gate "
-            "scores. Missing: a routing op bound to this cluster (score function, choice "
-            "bias, group geometry, scale read from the graph), which this engine does not "
-            "bind yet", tuple(groups))
+            "only the choice-score matcher may fuse it, binding the cluster (score function, "
+            "choice bias, group geometry, scale read from the graph) so the weights are never "
+            "the biased or masked scores", tuple(groups))
     return found
 
 

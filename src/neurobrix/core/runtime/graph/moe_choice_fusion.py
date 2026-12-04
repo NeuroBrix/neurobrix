@@ -710,9 +710,10 @@ def fuse_choice_router_layer(
         )
         swept_whole = swept_whole or result is not None
         if result is None:
-            declined[topk_uid] = gmm_reason
+            reason = f"{choice_refusal.reason}; it could not bind this one: {gmm_reason}"
+            declined[topk_uid] = reason
             if refusals is not None:
-                refusals[topk_uid] = gmm_reason
+                refusals[topk_uid] = reason
             if os.environ.get("NBX_DEBUG") or os.environ.get("NBX_MOE_FUSION_LOG"):
                 _log.debug(f"[MoE Fusion] {topk_uid}: not fused — {gmm_reason}")
     return result, swept_whole
