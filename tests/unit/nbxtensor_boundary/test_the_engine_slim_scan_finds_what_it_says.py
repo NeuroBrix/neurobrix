@@ -251,6 +251,28 @@ def test_a_function_handed_on_as_a_value_asks_nothing_of_its_parameters(tmp_path
     assert _ROW in _rows(_call_repo(tmp_path / "c", other))
 
 
+def test_a_namesake_handed_on_elsewhere_does_not_exempt_the_function(tmp_path):
+    # a local or a parameter that only shares the name (`mark` in another module, never imported from stamps) handed on
+    # is not stamps.mark: the finding stands (before, any bare name anywhere exempted it: mark(note), mark(sync) and
+    # cache_dir(create) left the list by that coincidence)
+    local = "mark = j.mark\n    return sorted([1], key=mark)"
+    assert _ROW in _rows(_call_repo(tmp_path / "a", local))
+    param = "return (lambda mark: sorted([1], key=mark))(j.mark)"
+    assert _ROW in _rows(_call_repo(tmp_path / "b", param))
+    # imported from stamps and handed on bare, it is the function: no finding
+    imported = "from neurobrix.stamps import mark\n    return sorted([1], key=mark)"
+    assert _ROW not in _rows(_call_repo(tmp_path / "c", imported))
+
+
+def test_a_call_under_an_import_alias_is_a_call_of_the_function(tmp_path):
+    # `from m import mark as _phase_mark; _phase_mark(name, sync)`: the alias's call passes `sync` (the Triton flow's
+    # phase stamps); one that does not leaves the finding standing
+    passes = "from neurobrix.stamps import mark as _stamp\n    return _stamp('gate', lambda: 0)"
+    assert _ROW not in _rows(_call_repo(tmp_path / "a", passes))
+    omits = "from neurobrix.stamps import mark as _stamp\n    return _stamp('gate')"
+    assert _ROW in _rows(_call_repo(tmp_path / "b", omits))
+
+
 def test_the_three_parameters_the_module_aware_reading_found_are_gone():
     # synthesize(values), install(hardware_profile), the Triton twin's runtime_dtypes(operand_reads): no caller of
     # theirs passed them (2026-11-24); deleted with their branches, they are no finding and no list row
