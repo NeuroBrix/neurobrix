@@ -558,7 +558,7 @@
     5
    ],
    "src/neurobrix/kernels/autotune_certify.py::_certify_loop": [
-    103,
+    99,
     5
    ],
    "src/neurobrix/kernels/autotune_certify.py::certify": [

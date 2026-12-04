@@ -1502,7 +1502,7 @@ def _release_between_keys() -> None:
 
 
 def _release_after_failure(exc: BaseException) -> None:
-    """Give the device back after a key that FAILED: its exception's tracebacks (the exception and every one chained to
+    """Give the device back after a key that FAILED, called once its except block is left: its exception's tracebacks (the exception and every one chained to
     it) hold the frames that held the key's operands, so they are dropped first, then the device is released
     (`_release_between_keys`). Released with the tracebacks alive, the frames keep the operands referenced and the
     release cannot return them. Observed on the 32 GB class (triton 3.9.0 certification, 2026-12-04): after a
@@ -1514,6 +1514,22 @@ def _release_after_failure(exc: BaseException) -> None:
         exc.__traceback__ = None
         exc = exc.__cause__ or exc.__context__
     _release_between_keys()
+
+
+def _after_failed_key(exc, summary, log, note, path, ktext, t0, qual, dtype, tuner, key, refusals, usable_now) -> bool:
+    """A key that FAILED, handled once its except block is left (the interpreter's handled-exception state then holds
+    no traceback): its memory given back first (`_release_after_failure`), then said, noted, its size refusal recorded
+    when it is one; True when the run must stop (`after_key_failure`)."""
+    _release_after_failure(exc)
+    log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: FAILED — {exc}")
+    note(path, ktext, "failed", t0, f"{type(exc).__name__}: {exc}")
+    big = oversize_for_class(exc)
+    if big is not None:
+        record_refusal(refusals, qual, ktext, big[0], getattr(exc, "usable", usable_now), big[1], str(exc)[:300])
+    if after_key_failure(exc, summary, ktext, log):
+        summary["seconds"] = round(time.time() - summary["started"], 1)
+        return True
+    return False
 
 
 def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str, log) -> bool:
@@ -1984,6 +2000,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 # the floor is the process NOW, before this key — never the one read at the start
                 from neurobrix.triton.prism.host_footprint import process_footprint_now
                 floor_bytes = process_footprint_now()
+            failed = None
             try:
                 tol = _tolerance(vendor, profile, dtype)
                 common = dict(card_bytes=int(certifying_device["memory_mb"]) * 2**20,
@@ -2015,15 +2032,10 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 note(path, ktext, "failed", t0, f"unreachable: {exc}")
                 continue
             except Exception as exc:
-                _release_after_failure(exc)
-                log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: FAILED — {exc}")
-                note(path, ktext, "failed", t0, f"{type(exc).__name__}: {exc}")
-                _big = oversize_for_class(exc)
-                if _big is not None:
-                    record_refusal(refusals, qual, ktext, _big[0], getattr(exc, "usable", usable_now), _big[1],
-                                   str(exc)[:300])
-                if after_key_failure(exc, summary, ktext, log):
-                    summary["seconds"] = round(time.time() - summary["started"], 1)
+                failed = exc                          # handled AFTER the block: no frame of the key is held then
+            if failed is not None:
+                if _after_failed_key(failed, summary, log, note, path, ktext, t0, qual, dtype, tuner, key, refusals,
+                                     usable_now):
                     return summary                    # a poisoned context: stop, say it, exit non-zero
                 continue
             _release_between_keys()
