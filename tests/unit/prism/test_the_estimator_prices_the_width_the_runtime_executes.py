@@ -671,7 +671,11 @@ def test_a_decode_attention_reads_its_keys_and_values_at_the_cache_dtype():
     cache's dtype, fp16) where this step's projections wrote fp32 (an M <= 4 GEMV stores fp32): the operands disagree,
     the attention aligns them as the wrapper does (narrowest) and writes fp16 — and the projection after it reads fp16
     (whisper-large's out-projection at decode, the walk 2026-10-22). Without the reads the pass said fp32 throughout.
+    The census derivation runs the Triton modes, so it is the Triton twin's width pass that takes the reads.
     Injection: the reads ignored -> red."""
+    from neurobrix.triton.prism.runtime_widths import conservative_contract as triton_contract
+    from neurobrix.triton.prism.runtime_widths import runtime_dtypes as triton_runtime_dtypes
+    none = triton_contract("test: no contract")
     T = {"q": _t([1, 2, 1, 4]), "k": _t([1, 2, 1, 4]), "v": _t([1, 2, 1, 4]), "o": _t([1, 2, 1, 4]),
          "x": _t([1, 2, 1, 4])}
     O = [_op("sdpa::0", "aten::scaled_dot_product_attention", ["q", "k", "v"], ["o"]),
@@ -683,12 +687,12 @@ def test_a_decode_attention_reads_its_keys_and_values_at_the_cache_dtype():
     O.insert(1, _op("clone::1", "aten::clone", ["input::k"], ["k"]))
     O.insert(2, _op("clone::2", "aten::clone", ["input::v"], ["v"]))
     dag = _dag(T, O, ["input::q", "input::k", "input::v"], ["x"])
-    plain = runtime_dtypes(dag, "float32", "triton", attention_operands="narrowest", has_native_bf16=False,
-                           stores_fp64=False, contract=NONE)
+    plain = triton_runtime_dtypes(dag, "float32", "triton", attention_operands="narrowest", has_native_bf16=False,
+                                  stores_fp64=False, contract=none)
     assert plain["o"] == "float32"
-    read = runtime_dtypes(dag, "float32", "triton", attention_operands="narrowest", has_native_bf16=False,
-                          stores_fp64=False, contract=NONE,
-                          operand_reads={"sdpa::0": {"k": "float16", "v": "float16"}})
+    read = triton_runtime_dtypes(dag, "float32", "triton", attention_operands="narrowest", has_native_bf16=False,
+                                 stores_fp64=False, contract=none,
+                                 operand_reads={"sdpa::0": {"k": "float16", "v": "float16"}})
     assert read["o"] == "float16" and read["x"] == "float16"
     assert read["k"] == "float32"            # the projection still writes fp32: the cache is what the attention reads
 
