@@ -7,10 +7,11 @@ models; it does not train them.
 
 ```bash
 pip install neurobrix
+neurobrix setup
 ```
 
-On Linux with an NVIDIA GPU this is all you need: without PyTorch, a run takes the Triton
-engine. For the PyTorch engine, the Apple GPU or a CPU-only machine, see
+`neurobrix setup` checks the machine and installs what its engine needs. On Linux with an NVIDIA
+GPU nothing more is needed: without PyTorch, a run takes the Triton engine. For the PyTorch engine, the Apple GPU or a CPU-only machine, see
 [Installation](getting-started/installation.md).
 
 ```bash
@@ -33,9 +34,8 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Explain recur
 
 ## Status
 
-The current release on PyPI is **0.6.16**, for NVIDIA GPUs on Linux, Apple Silicon (Metal) and CPU.
-These pages describe `main`, which is ahead of that release; where `main` differs, the page says so.
-The hub lists the downloadable models; each release's notes on
+NeuroBrix runs on NVIDIA GPUs on Linux and Windows (on Windows, the PyTorch engine), on Apple Silicon
+(Metal) and on CPU. The hub lists the downloadable models; each release's notes on
 [GitHub](https://github.com/NeuroBrix/neurobrix/releases) say more about each platform.
 
 All models are the work of their respective authors and stay under their own licenses. See the

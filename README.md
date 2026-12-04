@@ -21,6 +21,7 @@
 
 ```bash
 pip install neurobrix                      # the Triton engine: no PyTorch
+neurobrix setup                            # checks this machine, installs what its engine needs
 neurobrix import TinyLlama/TinyLlama-1.1B-Chat-v1.0 --accept-license
 neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Python function that reverses a string."
 ```
@@ -109,6 +110,7 @@ Triton engine where it is not, and its launch line says which.
 
 ```bash
 pip install neurobrix
+neurobrix setup
 neurobrix doctor
 ```
 
@@ -137,12 +139,13 @@ validated with) and refuses any other version by name before any weight loads.
 no Triton for macOS: `install-metal` installs NeuroBrix's Triton build for Apple GPUs
 ([NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext); upstream:
 [triton-lang/triton-ext#126](https://github.com/triton-lang/triton-ext/pull/126)), each wheel
-checked against the sha256 written in nbxtensor. Wheels exist for macOS 14 or newer,
-CPython 3.10 to 3.13; `install-metal` picks the one for your macOS and Python:
+checked against the sha256 written in nbxtensor. Wheels exist for Apple-silicon Macs on macOS 14 or later, under CPython 3.10 to 3.13;
+`install-metal` installs the build for your macOS and Python.
+`neurobrix setup` runs `python -m nbxtensor install-metal` for you:
 
 ```bash
 pip install neurobrix
-python -m nbxtensor install-metal
+neurobrix setup
 neurobrix doctor
 ```
 
@@ -290,10 +293,10 @@ in the OpenAI error object, never ignored. Every endpoint, parameter and setting
 | NVIDIA GPUs, Linux (CUDA) | Supported on both compute branches (Triton and PyTorch). Architecture profiles cover Volta, Turing (T4, RTX 20xx), Ampere (A100, RTX 30xx), Ada (L4, L40S, RTX 40xx), Hopper, and Blackwell (B200, RTX 50xx); custom profiles can also be supplied via `--hardware`. |
 | CPU (x86-64) | Supported (PyTorch engine). |
 | Mac GPUs (Metal) | Supported on both engines: the Triton engine through Metal (NeuroBrix's Triton build for Apple GPUs, installed by `python -m nbxtensor install-metal`), and the PyTorch engine on MPS. Install: [Install and first run](#install-and-first-run), macOS (Metal). |
-| Intel GPUs | Supported via the Triton engine on Intel GPUs with the Level Zero runtime (Arc, Core Ultra, and Gen12: Tiger, Alder, Raptor Lake) and Intel's Triton build (`neurobrix doctor` prints the install commands). If the driver declines a kernel or feature, the run reports the exact call and falls back cleanly without that device. Feedback: [Intel GPU report](https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml). |
+| Intel GPUs | Supported via the Triton engine on Intel GPUs with the Level Zero runtime (Arc, Core Ultra, and Gen12: Tiger, Alder, Raptor Lake) and Intel's Triton build (`neurobrix doctor` prints the install commands). Feedback: [Intel GPU report](https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml). |
 | AMD GPUs | Supported via nbxtensor's HIP driver with the ROCm runtime and Triton build (`neurobrix doctor` prints the install commands). Feedback: [open an issue](https://github.com/NeuroBrix/neurobrix/issues). |
 | Integrated GPUs | Supported as a unified memory pool with the host. Mac GPUs run through Metal; Intel integrated GPUs (Gen12+) run through Level Zero. |
-| Windows | Supported. Defaults to the PyTorch engine (`--compiled` and `--sequential`). `--triton` is also supported when `triton-windows>=3.5.0` is installed; otherwise `--triton` refuses by name with setup instructions. Install the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) for PyTorch. |
+| Windows | Supported on the PyTorch engine (`--compiled` and `--sequential`), the default there: `neurobrix setup` installs the PyTorch build matched to the GPU and driver, and deploys the Microsoft Visual C++ runtime app-locally when PyTorch needs it. `--triton` also runs when `triton-windows>=3.5.0` is installed. |
 
 Several GPUs in one machine are used automatically when a model does not fit on one. The first launch names each GPU
 from what the operating system ships (the PCI bus on Linux, Win32_VideoController on Windows), with its platform and
@@ -305,19 +308,18 @@ component needed, re-plans it and goes on, once, keeping the components already 
 - `pip install neurobrix` followed by `neurobrix setup` (or `neurobrix setup --branch pytorch`) installs the validated
   `torch==2.14.0` build for your OS, GPU, and driver (and refuses any other version by name before any weight loads);
   the Triton engine requires no torch.
-- Constrained decoding needs the grammar engine, the `nbxgrammar` package, which `pip install neurobrix` installs on
-  Linux x86_64 and aarch64, macOS arm64 and x86_64 and Windows x86_64; on any other platform no wheel of it exists and a
-  constrained request is refused by name (`501 constrained_decoding_not_installed`). It enforces a subset of JSON Schema (a
+- Constrained decoding runs on the grammar engine, the `nbxgrammar` package, which `pip install neurobrix` installs on
+  Linux x86_64 and aarch64, macOS arm64 and x86_64 and Windows x86_64. It enforces a subset of JSON Schema (a
   constraining keyword outside it is refused by name) and writes tool calls in the format the model's template
   declares.
 - A very long single prompt on the compiled engine is prefilled in chunks of the rows the plan prices.
 - A daemon holds one model; a conversation past the card's cache spills to host memory one sequence at a time
   (batch 1).
-- The macOS 14 Metal wheels (CPython 3.10-3.13) are published at
+- The Apple GPU (Metal) wheels, for Apple-silicon Macs on macOS 14 or later under CPython 3.10 to 3.13, are published at
   [apple-v0.1.0+triton3.8.0-macos14](https://github.com/NeuroBrix/triton-ext/releases/tag/apple-v0.1.0%2Btriton3.8.0-macos14)
   and `python -m nbxtensor install-metal` selects them (since nbxtensor 0.0.9).
 
-The [release notes](https://github.com/NeuroBrix/neurobrix/releases/tag/v0.6.16) say more. Read them
+The [release notes](https://github.com/NeuroBrix/neurobrix/releases) say more. Read them
 before filing a bug.
 
 ### Models on the hub

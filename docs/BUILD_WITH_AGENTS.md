@@ -174,7 +174,7 @@ Setup for it:
 
 ```bash
 pip install neurobrix
-python -m nbxtensor install-metal            # macOS only
+neurobrix setup                              # on a Mac, runs install-metal
 neurobrix import openai/whisper-large-v3-turbo --accept-license
 neurobrix import TinyLlama/TinyLlama-1.1B-Chat-v1.0 --accept-license
 ```
