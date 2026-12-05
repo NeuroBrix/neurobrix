@@ -52,7 +52,7 @@ dependencies = [
     # between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and, in a release, by a FLOOR on the published version: the oldest release
     # the engine is proven with, so pip pulls the latest library (owner 03/12) (tools/library_pin.py reads both forms).
-    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@c633a04020ba95f3dfa26eb0f6419b3379e3e047",
+    "nbxtensor>=0.1.17",
     # The grammar engine of constrained decoding (its own package, github.com/NeuroBrix/nbxgrammar): a floor on the
     # latest release (the ecosystem's dependency floors follow its latest releases), and only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
     # constrained request answers 501 constrained_decoding_not_installed, by name.
@@ -127,11 +127,6 @@ Changelog = "https://github.com/NeuroBrix/neurobrix/blob/main/CHANGELOG.md"
 
 [project.scripts]
 neurobrix = "neurobrix.cli:main"
-
-[tool.hatch.metadata]
-# the library pinned by commit between releases (the dependency above): hatch builds a direct reference only when told;
-# at a release the pin is the published version again and this line goes with it (docs/reference/RELEASING.md)
-allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/neurobrix"]
