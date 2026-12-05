@@ -22,7 +22,7 @@ def _select(monkeypatch, turned_down):
     probes asked, groups priced)."""
     probes, priced = [], []
     monkeypatch.setattr(A, "ACTIVE_HARDWARE_ID", "default-abc")
-    monkeypatch.setattr(OF, "measure_reload_rates", lambda hw, e, c: probes.append(e) or ["BF16"])
+    monkeypatch.setattr(OF, "measure_reload_rates", lambda hw, e, c, free_mb=None: probes.append(e) or ["BF16"])
     monkeypatch.setattr(OF, "measure_host_facts", lambda hw: [])
     monkeypatch.setattr("neurobrix.pytorch.prism.loader.load_profile", lambda hw: NS(host_measured={"measured": True}))
     measured = {"layer_streaming": 2.0, "zero3": 3.0}    # what the streamed rank's times are once its rate is measured

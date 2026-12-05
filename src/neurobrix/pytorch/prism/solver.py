@@ -405,6 +405,9 @@ class DeviceState:
     #: The moment's free reading of this pool when a live one was taken (None under the census shadow or
     #: when the device could not be read): the EXECUTION DOOR (`memory_budget.execution_door`), never the budget.
     live_free_mb: Optional[float] = None
+    #: What other processes hold of this pool at that same reading (`DeviceReading.held_by_others_mb`): the door's
+    #: words when it refuses, never the budget (None where no live reading was taken).
+    live_held_mb: Optional[float] = None
     #: The law's answer for this pool (pytorch/prism/memory_budget.py), computed once at
     #: `_prepare_devices` from the reading: what a plan is budgeted against, and the rung a
     #: tiled component sizes its tile from. 0 = no reading was taken (a cell's hand-built
@@ -2898,8 +2901,9 @@ class PrismSolver:
         # Sort candidates by rank (the physical order), then by the measured time inside the rank (the estimate,
         # when the profile carries measured facts), then by score — docs/design/prism-fastest-plan-that-fits.md §2b.
         def _priced(group):
-            """`group` timed (`_estimate_times`), once what its best rank owes is measured (`owed_facts.measure_owed`)."""
-            OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile)
+            """`group` timed (`_estimate_times`), once what its best rank owes is measured (`owed_facts.measure_owed`)
+            — on a busy re-plan, within what is free now (`_busy_caps`, `solve_smart`)."""
+            OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile, getattr(self, "_busy_caps", None))
             return self._estimate_times(group, container, input_config, profile, target_dtype_str,
                                         component_memory=component_memory, devices=devices)
         self._time_estimates = _priced(order_candidates(candidates, {}))
@@ -2911,10 +2915,7 @@ class PrismSolver:
         # Strategies ranked by score
 
         # Pick best strategy, validating KV cache fits
-        allocations = None
-        chosen_strategy = None
-        kv_cache_plan = None
-        chosen_devices = None
+        allocations = chosen_strategy = kv_cache_plan = chosen_devices = None
 
         # a rank reached once every better candidate is turned down is measured and timed before it is ordered
         for best in OF.each_rank_priced(ranked, _priced, self._time_estimates):
@@ -3388,7 +3389,7 @@ class PrismSolver:
                 continue
             _r = _DR(kind="device", capacity_mb=float(_d.capacity_mb), free_mb=float(_d.live_free_mb),
                      unified=bool(getattr(getattr(_d, "spec", None), "has_unified_memory", False)),
-                     held_by_others_mb=float(getattr(_d, "external_used_mb", 0.0) or 0.0), measured=True,
+                     held_by_others_mb=float(getattr(_d, "live_held_mb", None) or 0.0), measured=True,
                      source=str(getattr(_d, "budget_note", "") or ""))
             _why = _door(_r, _planned)
             if _why:
@@ -3409,7 +3410,7 @@ class PrismSolver:
                 _planned = float(_v["cache_mb"]) + (_r_mb if _r_mb is not None
                                                     else self._live_activation_mb(plan.component_memory[_owner]))
                 _r = _DR(kind="device", capacity_mb=float(_d.capacity_mb), free_mb=float(_d.live_free_mb),
-                         unified=False, held_by_others_mb=float(getattr(_d, "external_used_mb", 0.0) or 0.0),
+                         unified=False, held_by_others_mb=float(getattr(_d, "live_held_mb", None) or 0.0),
                          measured=True, source=str(getattr(_d, "budget_note", "") or ""))
                 _why = _door(_r, _planned)
                 if _why:
@@ -5633,6 +5634,7 @@ class PrismSolver:
                 recommended_mb=recommended,
                 host_memory=host,
                 live_free_mb=(float(reading.free_mb) if (reading.measured and not _census_shadow_active()) else None),
+                live_held_mb=float(reading.held_by_others_mb) if reading.measured and not _census_shadow_active() else None,
             ))
         devices.sort(key=lambda d: (-d.capacity_mb, d.device_string))
         return devices
@@ -5650,6 +5652,7 @@ class PrismSolver:
                 recommended_mb=d.recommended_mb,
                 host_memory=d.host_memory,
                 live_free_mb=d.live_free_mb,
+                live_held_mb=d.live_held_mb,
                 budget_mb=d.budget_mb,
                 tile_rung_mb=d.tile_rung_mb,
                 budget_note=d.budget_note,
