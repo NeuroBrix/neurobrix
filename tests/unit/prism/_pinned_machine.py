@@ -159,8 +159,13 @@ def pin_dedicated_card(monkeypatch, driver_total_mb: int, own_context_mb: int, w
     the driver's free figure — so a machine whose own driver answers differently (a Mac has no
     CUDA card at index 0; a rack card may be busy) plans the same card."""
     from nbxtensor.memory.allocator import DeviceAllocator
+    from neurobrix.triton.prism import solver as triton_solver_mod
+    from neurobrix.triton.prism.memory_budget import DeviceReading as TritonDeviceReading
     free = driver_total_mb - own_context_mb
     monkeypatch.setattr(solver_mod, "read_device_sharing", lambda _index: DeviceReading(
+        kind="device", capacity_mb=driver_total_mb, free_mb=free,
+        own_context_mb=own_context_mb, measured=True, source=f"injected: {why}"))
+    monkeypatch.setattr(triton_solver_mod, "read_device_sharing", lambda _index: TritonDeviceReading(
         kind="device", capacity_mb=driver_total_mb, free_mb=free,
         own_context_mb=own_context_mb, measured=True, source=f"injected: {why}"))
     monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _index: free))
