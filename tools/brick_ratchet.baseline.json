@@ -1292,9 +1292,9 @@
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2495,
    "src/neurobrix/core/runtime/graph_executor.py": 3289,
    "src/neurobrix/pytorch/prism/autodetect.py": 1823,
-   "src/neurobrix/pytorch/prism/solver.py": 6056,
+   "src/neurobrix/pytorch/prism/solver.py": 6053,
    "src/neurobrix/triton/prism/autodetect.py": 1814,
-   "src/neurobrix/triton/prism/solver.py": 6190,
+   "src/neurobrix/triton/prism/solver.py": 6187,
    "src/neurobrix/triton/sequence.py": 2452
   },
   "mute": [

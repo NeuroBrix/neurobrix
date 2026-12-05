@@ -11,9 +11,12 @@ consent. Estimates come strictly from Prism's own `plan.estimated_s` and report
 """
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
+
+_log = logging.getLogger(__name__)
 
 SLOW_ESTIMATE_THRESHOLD_S: float = 3600.0
 
@@ -219,10 +222,12 @@ def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: Bas
     """The refusal of a busy re-plan that found no plan on the memory free now. `need`: (MB the fast plan `fast` needs,
     MB free, where). `on_card`: the engine computes on the card in every plan (the Triton engine): its figures and the
     engine whose CPU plan runs it, typed (`cpu_plan_refusal`), never a sentence saying the model does not run on the
-    machine — it runs, under the PyTorch engine."""
-    said = f"{door}\nRe-planned on the memory free now (machine busy: {held_mb:.0f} MB taken by other applications)"
+    machine — it runs, under the PyTorch engine. The typed refusal is what the user reads: the door's own text (the
+    pool's figures) stays at the debug level."""
+    said = f"Re-planned on the memory free now (machine busy: {held_mb:.0f} MB taken by other applications)"
     if not on_card:
-        return RuntimeError(f"{said} — no plan fits it either:\n{str(refusal).splitlines()[0]}")
+        return RuntimeError(f"{door}\n{said} — no plan fits it either:\n{str(refusal).splitlines()[0]}")
+    _log.debug(f"   [Prism] the plan's door before the re-plan: {door}")
     return cpu_plan_refusal(
         f"{said}: the Triton engine computes on the card in every plan, and its plan {fast} needs {need[0]:,.0f} MB "
         f"{need[2]} while {need[1]:,.0f} MB are free now.")
@@ -237,6 +242,18 @@ def cpu_plan_refusal(said: str, details: str = "") -> RuntimeError:
     from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
     return CpuPlanUnderPyTorch(f"{said} The CPU plan runs under the PyTorch engine (`--compiled`).{details}",
                                strategy="cpu_execution", strategy_label=strategy_label("cpu_execution"))
+
+
+def room_said(usable: float, free: Optional[float]) -> str:
+    """What a component may use on a card, as a user reads it: the usable figure when there is one, never a negative
+    figure — when what the run keeps aside (the runtime's growth during a run, its reserves) exceeds what is free, what
+    is free and what is kept aside. `free`: the card's free figure the plan was sized on (None: not known)."""
+    if usable > 0:
+        return f"{usable:,.0f} MB are usable there"
+    if free is None:
+        return "nothing is usable there: what the run keeps aside exceeds what is free"
+    return (f"nothing is usable there: {max(free, 0.0):,.0f} MB are free and the run keeps {free - usable:,.0f} MB "
+            f"aside for the runtime's growth during a run and its reserves")
 
 
 def capacity_refusal(details: str, *, on_card: bool, unified: bool, devices: list, sorted_comps: list,
@@ -263,8 +280,9 @@ def capacity_refusal(details: str, *, on_card: bool, unified: bool, devices: lis
                             f"with that much host RAM free or a smaller input.{details}")
     over = [(mb, c, on, usable) for on, usable, comps in overflow.values() for c, mb in comps.items()]
     need, comp, on, usable = max(over) if over else (biggest[1], biggest[0], name, card.capacity_mb if card else 0.0)
+    free = next((d.capacity_mb for d in devices if d.device_string == on), None)
     head = (f"No plan fits the card under the Triton engine: it computes on the card in every plan, its host rungs "
-            f"included, and {comp} needs {need:,.0f} MB on {on} while {usable:,.0f} MB are usable there.")
+            f"included, and {comp} needs {need:,.0f} MB on {on} while {room_said(usable, free)}.")
     if not host_mb or peak <= host_mb:
         return cpu_plan_refusal(f"{head} Under the PyTorch engine the CPU plan needs {cpu_plan}.", details)
     return RuntimeError(f"{head} The PyTorch engine's CPU plan (`--compiled`) needs {cpu_plan}: it runs with that "
