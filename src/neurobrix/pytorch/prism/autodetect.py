@@ -310,6 +310,11 @@ def _complete_measured_fields(path: Path) -> None:
     # states them (macOS perflevels, Linux's hybrid PMU lists, Windows' efficiency classes); a CPU of one class: none
     if "performance_cores" not in cpu:
         added.update(_hybrid_cores(platform.system()))
+    if platform.system() == "Windows" and "features_source" not in cpu:
+        # the list a Windows profile of the earlier detector holds was guessed from the CPU's name (a Ryzen read as
+        # AVX2 only, a 12th-14th gen Core as AVX-512): it is read again, from the processor
+        added["features"] = _windows_cpu_features(_canonical_cpu_arch(platform.machine()))
+        added["features_source"] = WINDOWS_FEATURES_SOURCE
     if not added:
         return
     cpu.update(added)
@@ -830,13 +835,34 @@ def _detect_cpu_darwin() -> Dict[str, Any]:
     }
 
 
+#: Windows' own answer to "does this processor run that instruction set" is kernel32's IsProcessorFeaturePresent, with the
+#: PF_ constants of Microsoft's documentation (winnt.h). Only the sets it has a constant for are asked: AVX, AVX2, AVX-512F
+#: and, on Arm, NEON. FMA, F16C, AVX512_BF16 and AMX have none, so Windows never reports them here — they are absent from
+#: the list, not guessed from the CPU's name.
+#: neon = PF_ARM_NEON_INSTRUCTIONS_AVAILABLE, avx = PF_AVX_INSTRUCTIONS_AVAILABLE, avx2 = PF_AVX2_INSTRUCTIONS_AVAILABLE,
+#: avx512f = PF_AVX512F_INSTRUCTIONS_AVAILABLE
+WINDOWS_PROCESSOR_FEATURES = {"neon": 19, "avx": 39, "avx2": 40, "avx512f": 41}
+
+#: Written next to `cpu.features` of a Windows profile that read them from the processor: a profile without it was written
+#: by the detector that guessed the list from the CPU's name, and `_complete_measured_fields` reads it again once.
+WINDOWS_FEATURES_SOURCE = "processor"
+
+
+def _windows_cpu_features(arch: str) -> List[str]:
+    """The instruction sets this processor confirms, asked of Windows. A constant the running Windows does not know
+    answers FALSE, which is reported as absent: nothing here is inferred."""
+    import ctypes
+    present = ctypes.windll.kernel32.IsProcessorFeaturePresent
+    wanted = ("neon",) if arch == "arm64" else ("avx", "avx2", "avx512f")
+    return [name for name in wanted if present(WINDOWS_PROCESSOR_FEATURES[name])]
+
+
 def _detect_cpu_windows() -> Dict[str, Any]:
     """Detect CPU on Windows via wmic or PowerShell."""
     model = "Unknown CPU"
     cores = 1
     threads = 1
     arch = _canonical_cpu_arch(platform.machine())
-    features: List[str] = []
 
     # --- wmic CPU ---
     try:
@@ -896,26 +922,14 @@ def _detect_cpu_windows() -> Dict[str, Any]:
                            "Win32_OperatingSystem answered no TotalVisibleMemorySize): the hardware profile is never "
                            "written with an invented figure")
 
-    # Infer features from model name (best-effort on Windows)
-    model_lower = model.lower()
-    if "13th gen" in model_lower or "14th gen" in model_lower or "ultra" in model_lower:
-        features = ["avx2", "avx512f"]
-    elif "12th gen" in model_lower or "11th gen" in model_lower:
-        features = ["avx2", "avx512f"]
-    elif any(gen in model_lower for gen in ["5th gen", "sapphire", "emerald", "granite"]):
-        features = ["avx2", "avx512f", "amx_bf16", "amx_int8"]
-    elif "ryzen" in model_lower or "epyc" in model_lower:
-        features = ["avx2"]
-    elif "apple" in model_lower or "m1" in model_lower or "m2" in model_lower:
-        features = ["neon", "fp16"]
-
     return {
         "model": model,
         "cores": cores,
         "threads": threads,
         "ram_mb": ram_mb,
         "architecture": arch,
-        "features": features,
+        "features": _windows_cpu_features(arch),
+        "features_source": WINDOWS_FEATURES_SOURCE,
     }
 
 

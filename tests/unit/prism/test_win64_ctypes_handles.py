@@ -168,6 +168,9 @@ def test_autodetect_canonicalizes_windows_and_arm_cpu_arch(monkeypatch, module_p
         return types.SimpleNamespace(returncode=1, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", _fake_run)
+    import ctypes     # the architecture is the subject: the processor's features are asked of a stand-in kernel32
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(
+        kernel32=types.SimpleNamespace(IsProcessorFeaturePresent=lambda pf: False)), raising=False)
 
     monkeypatch.setattr(platform, "machine", lambda: "AMD64")
     assert mod._detect_cpu("Windows")["architecture"] == "x86_64"

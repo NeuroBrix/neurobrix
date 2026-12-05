@@ -68,20 +68,6 @@ io:
   # with the previous copy; Prism prices the pinned bytes as workers x this x the largest tensor.
   pinned_uploads_in_flight: 2
 
-  # Use pinned memory for PCIe DMA transfers
-  # Enables 16GB/s transfer vs ~8GB/s CPU copy
-  use_pinned_memory: true
-
-  # Prefetch next component while current executes
-  # Overlaps I/O with GPU compute
-  enable_prefetch: true
-
-  # Number of components to prefetch ahead
-  prefetch_queue_size: 2
-
-  # Log performance metrics
-  log_performance: true
-
 # The serving daemon's dispatcher (serving/server.py, serving/operations.py; Studio requests 3-4).
 # PROVENANCE: chosen when the dispatcher became one thread per connection (2026-10-11), not
 # measured — each value is data so a measurement has one place to land.

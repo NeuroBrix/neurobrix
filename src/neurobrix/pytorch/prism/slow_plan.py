@@ -33,7 +33,7 @@ CPU_STRATEGIES = frozenset({"full_cpu", "cpu_only", "cpu_execution", "cpu_stream
 STRATEGY_LABELS: Dict[str, str] = {
     "cpu_offload": "CPU offload (weights streamed from system RAM)",
     "zero3": "CPU offload (weights streamed from system RAM)",
-    "layer_streaming": "Layer streaming (weights streamed from system RAM)",
+    "layer_streaming": "Layer streaming (weights streamed from disk)",
     "full_cpu": "Full CPU execution",
     "cpu_only": "Full CPU execution",
     "cpu_execution": "Full CPU execution",
