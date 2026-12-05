@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`neurobrix.core.config` no longer exports `get_block_sizes`, `get_bmm_config` and `get_sdpa_block_size`**: nothing read them, and they answered a tile size of their own (64/64/32/4) for any profile that did not state one.
 
 ### Fixed
+- **Constrained decoding works on Windows on ARM**: `pip install neurobrix` now installs the grammar engine there too (nbxgrammar 0.1.2 publishes a native Windows ARM64 wheel), and asks nbxgrammar 0.1.2 or later everywhere.
 - **`neurobrix autotune status` says what each memory class is served**: a Volta setting certified on a 16 GB card now serves a 32 GB card and the reverse (one chip, one clock), except for a key too large for the smaller card; the status counts what each class is served beside what each proved, and the catalogue reports follow.
 - **`neurobrix autotune certify` gives a failed key's memory back before the next key**: the failure's traceback kept the key's operands alive, so the release after it could not return them and the keys after it ran short of device memory.
 - **`neurobrix autotune certify` works on every GPU family**: on a profile no census table ships for (an RTX 40 card, for example) it stopped with "there is no census table"; it now certifies the keys your own `--triton` runs swept and kept on this machine, says how many and where, and marks those certificates as made from the local store. With nothing swept yet it says which run to do first.
