@@ -23,7 +23,7 @@ from neurobrix.pytorch.prism.solver import STRATEGY_RANK
 def asked(monkeypatch):
     calls = []
     monkeypatch.setattr(A, "ACTIVE_HARDWARE_ID", "default-abc")
-    monkeypatch.setattr(OF, "measure_reload_rates", lambda hw, e, c: calls.append("reload") or [])
+    monkeypatch.setattr(OF, "measure_reload_rates", lambda hw, e, c, free_mb=None: calls.append("reload") or [])
     monkeypatch.setattr(OF, "measure_host_facts", lambda hw: calls.append("host") or [])
     return calls
 

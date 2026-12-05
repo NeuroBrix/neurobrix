@@ -768,7 +768,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    597,
+    582,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -1124,7 +1124,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    597,
+    582,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -1292,9 +1292,9 @@
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2495,
    "src/neurobrix/core/runtime/graph_executor.py": 3289,
    "src/neurobrix/pytorch/prism/autodetect.py": 1823,
-   "src/neurobrix/pytorch/prism/solver.py": 6062,
+   "src/neurobrix/pytorch/prism/solver.py": 6060,
    "src/neurobrix/triton/prism/autodetect.py": 1814,
-   "src/neurobrix/triton/prism/solver.py": 6197,
+   "src/neurobrix/triton/prism/solver.py": 6194,
    "src/neurobrix/triton/sequence.py": 2452
   },
   "mute": [
