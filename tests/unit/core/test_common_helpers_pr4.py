@@ -301,3 +301,17 @@ def test_fp16_range_scan_matches_nbxtensor_across_dtypes_and_boundaries(tmp_path
     s4 = tmp_path / "inf_f32.safetensors"
     _write_safetensors(s4, {"z": ("F32", [1], np.array([float("-inf")], dtype=np.float32).tobytes())})
     assert tuple(eng_scan([s4])) == tuple(lib_scan([s4]))
+
+
+def test_fp16_range_scan_refuses_a_truncated_shard_as_nbxtensor_does(tmp_path):
+    """A header whose data_offsets lie past the end of the file (a cut download) is refused by both scans: neither
+    counts values it never read as in range."""
+    from nbxtensor.io.safetensors import fp16_range_scan as lib_scan
+    from neurobrix.nbx.safetensors_scan import fp16_range_scan as eng_scan
+
+    cut = tmp_path / "cut.safetensors"
+    _write_safetensors(cut, {"w": ("F32", [2], np.array([1.0, 2.0], dtype=np.float32).tobytes())})
+    cut.write_bytes(cut.read_bytes()[:-4])
+    for scan in (lib_scan, eng_scan):
+        with pytest.raises(ValueError, match="data_offsets.*'w'.*outside"):
+            scan([cut])
