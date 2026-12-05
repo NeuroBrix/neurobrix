@@ -697,7 +697,7 @@ class DtypeEngine:
                             and op_uid in self.narrow_op_uids)
                 cname = _dtype_name(self.compute_dtype)
                 if amp_fp32_output_dtype(cname, _dtype_name(self.graph_dtype), False,
-                                         narrowed) == cname:
+                                         narrowed, built_output_dtype_name(attrs)) == cname:
                     return self._make_store_in_compute_dtype(inner)
                 return inner
 
@@ -1244,7 +1244,8 @@ class DtypeEngine:
         return args
 
     def amp_cast_result(self, op_type: str, result: Any,
-                        op_uid: Optional[str] = None) -> Any:
+                        op_uid: Optional[str] = None,
+                        op_record: Optional[Dict[str, Any]] = None) -> Any:
         """
         Apply AMP output processing for a single op call at runtime
         (the --sequential mirror of compile_op's wrappers).
@@ -1271,8 +1272,9 @@ class DtypeEngine:
             if contract and op_name in _FP32_OPS_HALF_IO:
                 return result
             cname = _dtype_name(self.compute_dtype)
+            built = built_output_dtype_name(op_record)
             if amp_fp32_output_dtype(cname, _dtype_name(self.graph_dtype), False,
-                                     narrowed) == cname:
+                                     narrowed, built) == cname:
                 return self._to_compute_dtype(result)
             return result
         if op_name == "div" and narrowed:

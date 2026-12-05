@@ -5067,7 +5067,7 @@ class GraphExecutor:
             result = self._sequential_dispatcher.dispatch(op_type, normalized_inputs, attrs)
 
         # AMP: Post-process result (overflow protection, inf clamping)
-        result = self._dtype_engine.amp_cast_result(op_type, result, op_uid=op_uid)
+        result = self._dtype_engine.amp_cast_result(op_type, result, op_uid=op_uid, op_record=op_data)
 
         # === NBX_DUMP_RAW (sequential path, default-off) ===
         # "<dir>:<csv of tid/op_uid substrings>" — saves matching outputs as
