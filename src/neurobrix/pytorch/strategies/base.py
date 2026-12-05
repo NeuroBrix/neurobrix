@@ -79,6 +79,10 @@ class StrategyContext:
     # pinned-memory cap bounds the page-locked ones (`cpu_config.pinned_cap_mb`).
     layer_host_held: Dict[str, Any] = field(default_factory=dict)
     cpu_ram_mb: int = 0
+    # True in a serving daemon: those host-held pieces stay between requests, whatever the card keeps (warm or cold);
+    # given back at the model's unload, the daemon's stop or a re-plan (`RuntimeExecutor.release_host_tiers`).
+    # False (a one-shot run): given back with the component (`uninstall_for_executor`).
+    keep_host_tier: bool = False
 
     # Execution mode: "compiled" | "sequential" on this branch (`get_strategy` refuses a Triton mode by name:
     # the Triton branch's strategies are neurobrix.triton.strategies).

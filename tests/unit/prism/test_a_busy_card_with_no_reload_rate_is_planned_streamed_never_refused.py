@@ -71,7 +71,7 @@ def _busy_card_solver(branch, monkeypatch, tmp_path, *, rate_known=False):
     comp = SimpleNamespace(name="text_encoder", get_dominant_dtype=lambda: "bfloat16")
 
     class _Container:
-        cache_path = str(cache / "Sana")
+        cache_path = cache / "Sana"           # a Path, as NBXContainer.cache_path is
 
         def get_manifest(self):
             return {"family": "image"}

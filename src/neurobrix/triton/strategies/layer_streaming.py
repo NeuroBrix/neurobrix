@@ -643,13 +643,16 @@ class LayerStreamingStrategy(ExecutionStrategy):
                          *(self._installed_pieces.get(component_name) or ())]:
             if getattr(seg_exec, "_weights_loaded", False):
                 seg_exec.unload_weights()
-        self.release_host_tier(component_name)
+        if not getattr(self.context, "keep_host_tier", False):
+            self.release_host_tier(component_name)
 
     def release_host_tier(self, component_name: str) -> None:
         """The host memory of the component's pieces held in host RAM (`layer_stream_host_held`) given back: the next
-        run reads them from the container again. Called when the component is released (`uninstall_for_executor`:
-        `RuntimeExecutor._unload_component_weights`, and the base's `cleanup` on an executor that does not persist),
-        never at the end of a run."""
+        run reads them from the container again. In a one-shot run, when the component is released
+        (`uninstall_for_executor`: `RuntimeExecutor._unload_component_weights`, and the base's `cleanup` on an executor
+        that does not persist); in a serving daemon (`context.keep_host_tier`) only at the model's unload, the daemon's
+        stop or a re-plan (`RuntimeExecutor.release_host_tiers`), whatever the card keeps between requests. Never at
+        the end of a run."""
         tier = (getattr(self, "_host_tiers", None) or {}).get(component_name)
         if tier is not None:
             tier.release()

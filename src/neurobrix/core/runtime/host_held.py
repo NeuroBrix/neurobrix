@@ -8,14 +8,15 @@ and the release. What a held piece IS and how it reaches the card is each engine
 `triton/weight_loader.py`). Standard library only: no torch, no library, no device — a host without a card runs it.
 
 A piece the plan meant page-locked (`"pinned"`) whose page-locking is refused — the driver refuses the registration,
-the engine cannot page-lock it, or the bytes would pass the pinned-memory cap — stays in pageable memory with the
-same bytes, never an error, and the component says so once in the log. `NBX_FORCE_PIN_REFUSAL=1` refuses every
+the engine cannot page-lock it, or the bytes would pass the process's pinned-memory cap — stays in pageable memory
+with the same bytes, never an error, and the component says so once in the log. `NBX_FORCE_PIN_REFUSAL=1` refuses every
 page-locking here, as a driver would: the switch a proof uses to measure the pageable path on a machine that pins.
 """
 from __future__ import annotations
 
 import logging
 import os
+import weakref
 from typing import Any, Callable, Dict, Optional
 
 _log = logging.getLogger(__name__)
@@ -27,6 +28,17 @@ FORCE_PIN_REFUSAL = "NBX_FORCE_PIN_REFUSAL"
 def pin_refusal_forced() -> bool:
     """True when `NBX_FORCE_PIN_REFUSAL=1`: the held pieces meant page-locked are refused it (the pageable path)."""
     return os.environ.get(FORCE_PIN_REFUSAL, "") == "1"
+
+
+#: Every component's held pieces alive in this process: the pinned-memory cap is the process's (`cpu_config.
+#: pinned_cap_mb`), so a page-locking is judged against what all of them hold page-locked (`pinned_in_process`). Weak:
+#: a component dropped without its release leaves the count with the memory it held, when it is collected.
+_LIVE: "weakref.WeakSet[HostHeldPieces]" = weakref.WeakSet()
+
+
+def pinned_in_process() -> int:
+    """The bytes the held pieces of every live component of this process hold page-locked."""
+    return sum(t.pinned_bytes() for t in list(_LIVE))
 
 
 class HeldPiece:
@@ -55,14 +67,15 @@ class HeldPiece:
 
 
 class HostHeldPieces:
-    """One component's held pieces, from its plan entry (`{"pieces", "pinned", ...}`), within the pinned-memory cap
-    `cap_bytes` (None: no cap stated)."""
+    """One component's held pieces, from its plan entry (`{"pieces", "pinned", ...}`), within the process's
+    pinned-memory cap `cap_bytes` (None: no cap stated), shared with every live component (`pinned_in_process`)."""
 
     def __init__(self, component: str, entry: Dict[str, Any], cap_bytes: Optional[int] = None):
         pinned = set(entry.get("pinned") or ())
         self.component, self.cap_bytes = component, cap_bytes
         self.pieces = {int(i): HeldPiece(self, int(i), i in pinned) for i in entry.get("pieces") or ()}
         self._said = False
+        _LIVE.add(self)
 
     def piece(self, index: int) -> Optional[HeldPiece]:
         """The piece `index` when it is held in host memory, else None (the disk serves it)."""
@@ -74,15 +87,16 @@ class HostHeldPieces:
             why = f"{FORCE_PIN_REFUSAL}=1"
         elif pin is None:
             why = "this engine places its pieces from pageable host bytes"
-        elif self.cap_bytes is not None and self.pinned_bytes() + piece.nbytes > self.cap_bytes:
-            why = f"{(self.pinned_bytes() + piece.nbytes) / 2 ** 20:,.0f} MB would pass the pinned-memory cap " \
+        elif self.cap_bytes is not None and pinned_in_process() + piece.nbytes > self.cap_bytes:
+            why = f"{(pinned_in_process() + piece.nbytes) / 2 ** 20:,.0f} MB page-locked by this process's held " \
+                  f"pieces, every component's, would pass the process's pinned-memory cap " \
                   f"({self.cap_bytes / 2 ** 20:,.0f} MB)"
         else:
             try:
                 piece.lock = pin(piece.host)
                 return True
-            except RuntimeError as exc:            # the driver's refusal (cudaHostRegister / its library's)
-                why = str(exc)
+            except (RuntimeError, OSError) as exc:  # the driver's refusal (cudaHostRegister, its ctypes call)
+                why = str(exc) or type(exc).__name__
         if not self._said:
             self._said = True
             _log.info(f"   [host tier] '{self.component}': page-locking a held piece was refused ({why}); the pieces "

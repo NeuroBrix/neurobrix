@@ -20,7 +20,11 @@ multi-node `node_links`), VRAM budgets, and host RAM budget (`host_measured` /
 Between the last two, `host_partial`: the host budget holds only part of a
 streamed plan — the pieces Prism holds in host RAM between runs
 (`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) — and the disk
-serves the rest. A plan without such pieces never gets it.
+serves the rest. A plan without such pieces never gets it. Its card part is
+served as `disk_stream`'s (cold: not in `WARM_RESIDENCY_TIERS`, the serving
+daemon's warm rule unchanged); the pieces it holds in host RAM are kept by
+their own rule — across requests in a daemon, until the model's unload, the
+daemon's stop or a re-plan (`RuntimeExecutor.keep_host_tier`).
 
 Pure Python standard library only (zero Torch, zero NumPy, zero model-name
 hardcoding) so both `pytorch/prism` and `triton/prism` share one authority.
@@ -37,11 +41,11 @@ VALID_RESIDENCY_TIERS: Tuple[str, ...] = (
     "host_partial",
     "disk_stream",
 )
+#: The tiers whose weights a serving daemon may keep between requests (`serving/engine.py`); the rest stream from disk.
 WARM_RESIDENCY_TIERS: Tuple[str, ...] = (
     "vram_resident",
     "remote_vram_spill",
     "host_pinned",
-    "host_partial",
 )
 _FAST_PEER_FLOOR_GBPS: float = 100.0
 _OFFLOAD_STRATEGY_MARKERS: Tuple[str, ...] = ("zero3", "offload", "stream", "lazy")

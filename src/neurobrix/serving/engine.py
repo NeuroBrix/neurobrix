@@ -17,6 +17,7 @@ ZERO HARDCODE: All config from NBX container + Prism hardware profile.
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
+from neurobrix.core.state.residency_tier import WARM_RESIDENCY_TIERS
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -270,7 +271,7 @@ class InferenceEngine:
             declare_hardware_profile(hw_profile)
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
-        self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode)
+        self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         from neurobrix.core.state.kv_tier import kv_tier_for
         self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile)    # conversations parked off the card
         _log.debug(f"[NeuroBrix] {tier_note}")
@@ -570,9 +571,11 @@ class InferenceEngine:
         resident blocks granted the room its own phase leaves. Served warm because its residency tier was host_pinned,
         Sana on a V100-16GB another process held 12 390 MB of kept the text encoder's 2 610 MB of resident blocks
         beside the transformer's 2 614 MB with 3 452 MB free, out of memory on both engines. Without the topology
-        (a stub plan) the residency tier decides, as it did."""
+        (a stub plan) the residency tier decides, as it did. A tier outside `WARM_RESIDENCY_TIERS` streams from disk
+        and is cold: `disk_stream`, and `host_partial`, whose card part streams exactly as `disk_stream`'s; the pieces
+        it holds in host RAM are kept by their own rule (`RuntimeExecutor.keep_host_tier`), not by warm serving."""
         residency = getattr(plan, "residency_plan", None)
-        if residency is not None and residency.residency_tier == "disk_stream":
+        if residency is not None and residency.residency_tier not in WARM_RESIDENCY_TIERS:
             return False
         if getattr(plan, "loading_mode", "lazy") == "eager":
             return True
@@ -591,12 +594,13 @@ class InferenceEngine:
                      f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")
 
     def _release_cold_request(self) -> None:
-        """Cold serving (`disk_stream` / legacy lazy): at the end of a request every component's host
-        copy leaves, so the daemon holds ONE copy at a time. Warm residency tiers (`vram_resident`,
-        `remote_vram_spill`, `host_pinned`) keep their corresponding tier resident between requests."""
+        """Cold serving (`disk_stream`, `host_partial` / legacy lazy): at the end of a request every component's
+        host copy leaves, so the daemon holds ONE copy at a time. Warm residency tiers (`WARM_RESIDENCY_TIERS`:
+        `vram_resident`, `remote_vram_spill`, `host_pinned`) keep their corresponding tier resident between requests.
+        The streamed pieces a plan holds in host RAM stay either way (the strategy's `context.keep_host_tier`)."""
         residency = getattr(getattr(self, "_plan", None), "residency_plan", None)
         if residency is not None:
-            if residency.residency_tier != "disk_stream":
+            if residency.residency_tier in WARM_RESIDENCY_TIERS:
                 return
         elif self._warm_serving:
             return
@@ -768,6 +772,7 @@ class InferenceEngine:
 
             for name in list(self._executor.executors.keys()):
                 self._executor._unload_component_weights(name)
+            self._executor.release_host_tiers()     # the streamed pieces held in host RAM, kept across requests
 
         # Memory Manager doctrine order: refs dropped above, then a
         # cycle collection so NBXTensor/arena finalizers actually run
