@@ -34,7 +34,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # The device's speeds are measured by the library (its kernels, its copies); the page cache is evicted by it too.
 from nbxtensor.backend.device_measure import copies, matmul_tflops  # noqa: E402,F401  (read here as P.copies, ...)
-from nbxtensor.io.read_rate import cold_read_gbps as storage_read_gbps, evict  # noqa: E402,F401
+from neurobrix.core.runtime.io_rate import evict  # noqa: E402
 
 
 def matmul_tflops_for_engine(

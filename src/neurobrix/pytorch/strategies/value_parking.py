@@ -4,7 +4,7 @@
 The PyTorch branch's (RED_LINES.md lines 16-22): a torch tensor moves with `.to(device)` (card to card through
 `card_handoff`); anything that is not a tensor (a dict of inputs, a scalar) passes through unchanged; an NBXTensor is
 refused by name (the Triton engine's are its twin's, `neurobrix.triton.strategies.value_parking`). A device name is
-read by nbxtensor's `accelerator_index` (the library's one reading of a device name)."""
+read by `neurobrix.core.device_utils.accelerator_index`."""
 from __future__ import annotations
 
 from typing import Any, Optional
@@ -26,7 +26,7 @@ def to_host(value: Any) -> Any:
 
 def to_device(value: Any, device: Optional[str]) -> Any:
     """`value` on `device` (the piece's executor's), itself when it already is there or is no tensor."""
-    from nbxtensor.backend.device_names import accelerator_index      # the one reading of a device name
+    from neurobrix.core.device_utils import accelerator_index
     index = accelerator_index(device)
     if index is None:
         return value

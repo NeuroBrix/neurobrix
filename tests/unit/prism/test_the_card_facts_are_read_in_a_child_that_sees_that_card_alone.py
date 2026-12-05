@@ -48,3 +48,24 @@ def test_the_facts_are_the_librarys_reads_and_nothing_else(monkeypatch):
     assert A.runtime_card_facts(0) == {}
     monkeypatch.setattr(PM, "measure_runtime_context", lambda i: (16151 << 20, -1)) # negative is never a valid reading
     assert A.runtime_card_facts(0) == {}
+
+
+def test_a_cuda_child_is_narrowed_by_cuda_s_variable_whatever_amd_s_variables_say(monkeypatch):
+    # The variables that narrow the child are the ACTIVE backend's, never guessed from what the environment happens to
+    # hold: a CUDA backend with a stale ROCR_VISIBLE_DEVICES and no CUDA_VISIBLE_DEVICES still shows the child the card
+    # by CUDA's variable (left unset, the child would see every card and read device 0 of the launch, not this one)
+    from nbxtensor.backend import runtime as RT
+    monkeypatch.setattr(RT, "backend_table", lambda: {"visible_env": ("CUDA_VISIBLE_DEVICES",)})
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1")
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, 'CARD_FACTS {"runtime_total_mb": 1, "runtime_context_mb": 1}\n', "")
+    monkeypatch.setattr(subprocess, "run", run)
+    P.card_facts_in_a_child(1)
+    (env,) = seen
+    assert env.get("CUDA_VISIBLE_DEVICES") == "1", env.get("CUDA_VISIBLE_DEVICES")
+    assert env.get("ROCR_VISIBLE_DEVICES") == "0,1", env.get("ROCR_VISIBLE_DEVICES")

@@ -27,13 +27,11 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-import pytest
 import yaml
 
-import nbxtensor.backend.host_memory as host_memory
+import neurobrix.core.host_memory as host_memory
 import neurobrix.pytorch.prism.loader as profile_loader
 import neurobrix.pytorch.prism.solver as solver_mod
-from nbxtensor.backend.host_memory import MemoryState
 from neurobrix.pytorch.prism.memory_budget import DeviceReading
 from tests.conftest import installed_container
 
@@ -129,11 +127,19 @@ def pin_host(monkeypatch, total_mb: int, available_mb: int, why: str) -> None:
     term of the plan's host footprint). Left live, it is whatever the suite ran before: mochi-1-preview on the calm
     Mac streamed its VAE alone (56 MB resident) and sliced it after DeepSeek-Coder-V2-Lite's fused graphs had been
     normalized in the same process (3 400 MB resident, 2026-11-03)."""
-    from neurobrix.pytorch.prism import host_footprint
-    st = MemoryState(total_mb=total_mb, available_mb=available_mb, source=f"injected: {why}")
+    import nbxtensor.backend.host_memory as triton_host_memory
+    from neurobrix.pytorch.prism import host_footprint, load_ceiling as pt_load_ceiling
+    from neurobrix.triton.prism import host_footprint as tr_host_footprint, load_ceiling as tr_load_ceiling, solver as triton_solver_mod
+    st = host_memory.MemoryState(total_mb=total_mb, available_mb=available_mb, source=f"injected: {why}")
+    tr_st = triton_host_memory.MemoryState(total_mb=total_mb, available_mb=available_mb, source=f"injected: {why}")
     monkeypatch.setattr(solver_mod, "memory_state", lambda: st)
+    monkeypatch.setattr(pt_load_ceiling, "memory_state", lambda: st)
     monkeypatch.setattr(host_memory, "memory_state", lambda: st)
     monkeypatch.setattr(host_footprint, "process_footprint_now", lambda: 0)
+    monkeypatch.setattr(triton_solver_mod, "memory_state", lambda: tr_st)
+    monkeypatch.setattr(tr_load_ceiling, "memory_state", lambda: tr_st)
+    monkeypatch.setattr(triton_host_memory, "memory_state", lambda: tr_st)
+    monkeypatch.setattr(tr_host_footprint, "process_footprint_now", lambda: 0)
 
 
 def pin_reload(monkeypatch, engine: str, stored: str, gbps: float, why: str) -> None:

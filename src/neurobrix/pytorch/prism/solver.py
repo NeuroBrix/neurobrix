@@ -16,10 +16,6 @@ import logging
 import math
 import os
 import re
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -35,7 +31,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism import load_ceiling
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
-from nbxtensor.backend.host_memory import MemoryState, memory_state
+from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing)
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
@@ -9519,8 +9515,8 @@ class PrismSolver:
                 self._bf16_fp16_safe_cache = result
                 return result
 
-        # The question is the library's: do all the floating weights fit float16's range? Prism decides placement with the answer.
-        from nbxtensor.io.safetensors import fp16_range_scan
+        # Container-level float16 range check lives in nbx/ (no torch, no nbxtensor); Prism decides placement.
+        from neurobrix.nbx.safetensors_scan import fp16_range_scan
 
         shards = [shard for comp_dir in sorted(components_dir.iterdir())
                   for shard in sorted((comp_dir / "weights").glob("*.safetensors"))]
