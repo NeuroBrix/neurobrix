@@ -3,7 +3,7 @@ refusals and the Triton DtypeEngine's operand decisions; it installs its census 
 miss explainer.
 Two of its settings go through the library's public API instead, at install: its certified directory
 (`ops.autotune_settings.set_store`) and, when a rung is imposed on the process (`NBX_PRISM_BUDGET_MB`), the memory limit
-(`nbxtensor.memory.set_limit`, through `pytorch.prism.memory_budget.apply_imposed_rung`).
+(`nbxtensor.memory.set_limit`, through `triton.prism.memory_budget.apply_imposed_rung`).
 
 Every service resolves its engine function AT CALL TIME, in the module that owns it, so a value or a function the
 engine changes later — a test's monkeypatch included — is the one read. Installed once by `neurobrix/__init__.py`.
@@ -49,6 +49,13 @@ class _CensusObserver:
 
 
 def install() -> None:
+    """Register the engine's host providers and hooks on `nbxtensor`.
+
+    When the internal environment variable `NBX_PRISM_BUDGET_MB` is set (used by
+    certification census and rung proofs to drive the Triton allocator), this
+    function imports `neurobrix.triton.prism.memory_budget` and calls
+    `apply_imposed_rung()` so `nbxtensor.memory.set_limit` enforces that rung.
+    """
     from nbxtensor.host import provide
     loader, dtype = "neurobrix.core.config.loader", "neurobrix.triton.dtype"
     provide("vendors_dir", _config_dir("vendors"))
@@ -64,4 +71,4 @@ def install() -> None:
     # (the variable is the branch Prism memory_budget.door_mb's; read here first so a process without a rung imports neither
     # the engine's planner nor the allocator at `import neurobrix` — the agent package's purity, tests/unit/agent)
     if os.environ.get("NBX_PRISM_BUDGET_MB"):
-        importlib.import_module("neurobrix.branch_door").module("prism", "memory_budget").apply_imposed_rung()
+        importlib.import_module("neurobrix.triton.prism.memory_budget").apply_imposed_rung()

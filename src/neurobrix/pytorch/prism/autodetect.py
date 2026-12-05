@@ -48,7 +48,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR   # the generated profiles' one place per machine
 from neurobrix.pytorch.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
+from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -2474,14 +2474,9 @@ STORED_DTYPES = {"bfloat16": "BF16", "float32": "F32", "float16": "F16"}
 
 def generated_profile(hardware_id: Optional[str]) -> Optional[Path]:
     """The generated profile (`default-*`) of `hardware_id` that a first-launch or owed measure writes, or None: a
-    committed profile is never written, a census shadow (no card) measures nothing, and no file has nothing to complete
+    committed profile is never written, and no file has nothing to complete
     — the one guard of `ensure_measured_facts` and of `owed_facts`' measures."""
     if not str(hardware_id).startswith("default"):
-        return None
-    # the census module ships with the engine: one that cannot be imported or read is a broken install, raised by its
-    # own name — never taken for "no census", which would let a census shadow measure (review finding-n1)
-    from neurobrix.kernels import census as _census
-    if _census.active():
         return None
     path = HARDWARE_DIR / f"{hardware_id}.yml"
     return path if path.exists() else None
@@ -2560,22 +2555,6 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # facts' write until those left the first launch)
     if added or chunks:
         _write_first(path, data, devices, first, measured_of, added, q, chunks)
-    # the Triton arena's factor is never measured at a user's first run (the maintainer 2026-11-07 12:00): its vendor
-    # file or its family declares it (core/config/loader.declared_arena_factor); a probe on whatever the user imported
-    # measured 1.4 to 28 and swept uncertified kernels for 40 minutes. The bounded probe (census shapes) is 0.6.2's.
-    if engine == "triton" and "expert_copy" not in first and devices[0].get("unified_memory"):
-        # a unified device maps the host's experts in place (Prism's Strategy 2.5, core/runtime/expert_files.py): the
-        # card-side miss copy is not its path, and its launch (Triton's own, host addresses in the tables) does not bind
-        # on Metal (Apple silicon, 2026-11-03 10:43) — not measured, said; the store refuses by name if it is ever reached
-        _log.debug("   [Auto-detect] expert_copy not measured: a unified device maps its experts (Strategy 2.5), the "
-                   "card-side miss copy is not its path")
-    elif engine == "triton" and "expert_copy" not in first:
-        # the expert store's miss copy on this card (the maintainer 2026-11-03 10:32: 75-93 % of a MoE decode's GPU time)
-        from nbxtensor.ops.moe_device_residency import measure_miss_copy
-        first["expert_copy"] = {k: v for k, v in measure_miss_copy(q["copy_bytes"], q["expert_copy_reps"],
-                                                                   q["expert_copy_blocks"], q["expert_copy_warps"],
-                                                                   q["expert_copy_experts"]).items() if k != "grid"}
-        added["expert_copy"] = first["expert_copy"]
     if not added:
         return {}
     _write_first(path, data, devices, first, measured_of, added, q, chunks)

@@ -154,7 +154,7 @@ def test_a_component_leaving_less_than_the_floor_is_not_held_whole_under_triton(
 
 
 def test_the_hot_loop_drains_at_the_plans_cliff_and_the_door_still_pins_it(monkeypatch):
-    from neurobrix.pytorch.prism.memory_budget import deferred_drain_policy, deferred_drain_policy_of
+    from neurobrix.triton.prism.memory_budget import deferred_drain_policy, deferred_drain_policy_of
     from neurobrix.triton.sequence import TritonSequence, _resolve_drain_policy
 
     monkeypatch.delenv("NBX_DEFERRED_DRAIN_BYTES", raising=False)
@@ -180,7 +180,7 @@ def test_no_declared_profile_is_refused_by_name_not_a_silent_cliff(monkeypatch):
     """The library's reader this replaces returned a 2 GB cliff on no profile and on ANY exception (a ZERO FALLBACK
     breach). The engine's refuses by name."""
     from nbxtensor.ops import wrappers as W
-    from neurobrix.pytorch.prism.memory_budget import deferred_drain_policy
+    from neurobrix.triton.prism.memory_budget import deferred_drain_policy
     monkeypatch.setattr(W, "_NBX_HW_PROFILE", None)
     with pytest.raises(RuntimeError, match="no profile with a device was declared"):
         deferred_drain_policy()

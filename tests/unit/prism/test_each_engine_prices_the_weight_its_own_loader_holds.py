@@ -29,7 +29,12 @@ import torch
 from neurobrix.core.dtype.config import compiled_weight_dtype, is_floating_name
 from neurobrix.core.dtype.engine import DtypeEngine
 from neurobrix.core.io.weight_loader import WeightLoader
-from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_dtypes
+from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_dtypes as _pt_dtypes
+from neurobrix.triton.prism.runtime_widths import runtime_dtypes as _tr_dtypes
+
+
+def runtime_dtypes(dag, c, engine, *a, **kw):
+    return (_tr_dtypes if engine in ("triton", "triton_sequential") else _pt_dtypes)(dag, c, engine, *a, **kw)
 from neurobrix.core.runtime.expert_files import held_dtype
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from neurobrix.triton.weight_loader import stored_dtype_in_compute
