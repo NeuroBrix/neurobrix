@@ -115,33 +115,26 @@ def test_release_host_tiers_gives_back_every_component_s(side):
 
 
 def test_a_re_plan_gives_the_host_tier_back_before_prism_reads_the_free_ram():
+    """A device out-of-memory at a component re-plans (`_replan_after_oom`: every component unloaded, Prism asked
+    again, the strategy replaced): the old plan's host-held pieces are given back first."""
     from neurobrix.core.runtime.executor import RuntimeExecutor
     from neurobrix.core.runtime.replan import Replan
-    import neurobrix.core.runtime.executor as E
-    log = []
-    plan = lambda strategy, chunks=None: SimpleNamespace(
-        strategy=strategy, loading_mode="lazy", component_stream={"lm": chunks} if chunks else {},
-        components={"lm": SimpleNamespace(devices=["cuda:0"], dtype="bfloat16", strategy=strategy)})
+    log, calls = [], []
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
-    ex.mode, ex.plan, ex._strategy_name = "compiled", plan("layer_streaming"), "layer_streaming"
     ex.strategy = SimpleNamespace(release_host_tier=lambda c: log.append(("release_host_tier", c)))
-    ex.executors = {"lm": SimpleNamespace(_op_uid_interceptors={}, _weights_loaded=False)}
+    ex.executors = {"lm": object()}
     ex._completed, ex._replanned = set(), set()
-    ex._flow_ctx, ex._input_synthesizer = SimpleNamespace(), SimpleNamespace()
-    ex._unload_component_weights = lambda c: log.append(("unload", c))
-    ex._build_executor = lambda c: SimpleNamespace(_op_uid_interceptors={})
-    ex._init_strategy = lambda: log.append("new strategy")
-    ex._apply_plan_tiling = lambda components=None: None
-    ex._ensure_weights_loaded = lambda c: None
-    ex._get_primary_device = lambda: "cuda:0"
-    ex.replan = Replan(is_device_oom=lambda e: True, record_growth=lambda: None,
-                       solve=lambda: log.append("solve") or plan("layer_streaming", {"chunks": 2}))
-    kept, E._release_device_memory = E._release_device_memory, lambda *a, **k: None
-    try:
-        ex._replan_after_oom("lm", "CUDA out of memory")
-    finally:
-        E._release_device_memory = kept
-    assert log.index(("release_host_tier", "lm")) < log.index("solve") < log.index("new strategy"), log
+    ex.replan = Replan(is_device_oom=lambda e: True, record_growth=lambda: None, solve=lambda: None)
+
+    def call(comp, phase, ts):
+        calls.append(comp)
+        if len(calls) == 1:
+            raise RuntimeError("CUDA out of memory")
+        return "out"
+    ex._execute_component_call = call
+    ex._replan_after_oom = lambda comp, failure: log.append(("re-plan", comp))
+    assert ex._execute_component("lm", "forward", None) == "out"
+    assert log == [("release_host_tier", "lm"), ("re-plan", "lm")], log
 
 
 def _engine(tier):

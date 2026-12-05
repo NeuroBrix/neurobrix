@@ -1218,6 +1218,7 @@ class RuntimeExecutor:
                         f"a component is re-planned once, never in a loop: this model cannot run on this machine "
                         f"under the plan Prism gives it now") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
+            self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
             self._replan_after_oom(comp_name, failure)
         self._completed.add(comp_name)
         return output
@@ -1238,7 +1239,6 @@ class RuntimeExecutor:
         for name, ex in list(self.executors.items()):
             self._unload_component_weights(name)
             getattr(ex, "release_invariant_state", lambda: None)()
-        self.release_host_tiers()        # the old plan's host-held pieces: the re-plan reads the RAM free without them
         # every component released: the re-plan reads the card's free memory, the range's free chunks returned
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
         try:
