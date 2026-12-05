@@ -696,8 +696,9 @@ def run_command(args):
                            accept_slow=bool(getattr(args, "accept_slow", False)), model=getattr(args, "model", None))
         # does not return when it starts the request again; a profile given with --hardware is never replaced, and
         # a refusal before any profile was chosen names no device: the error stands
+        from neurobrix.cli.device_release import given_back
         intel_refusal.handle(exc, autodetect.ACTIVE_HARDWARE_ID, bool(getattr(args, "hardware", None)),
-                             ["-m", "neurobrix"] + sys.argv[1:])
+                             ["-m", "neurobrix"] + sys.argv[1:], release=given_back(exc))
         raise
 
 

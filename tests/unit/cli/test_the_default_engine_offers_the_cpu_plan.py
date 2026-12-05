@@ -72,8 +72,8 @@ def console(monkeypatch, capsys):
     def _exec(path, cmd):
         started.append(list(cmd))
         raise SystemExit(0)
-    monkeypatch.setattr("neurobrix.cli.slow_consent.os.execv", _exec)
-    monkeypatch.setattr("neurobrix.cli.slow_consent.sys.platform", "linux")
+    monkeypatch.setattr("neurobrix.process_restart.os.execv", _exec)
+    monkeypatch.setattr("neurobrix.process_restart._exec_replaces_the_process", lambda: True)
     return SimpleNamespace(err=_Said(capsys), started=started)
 
 

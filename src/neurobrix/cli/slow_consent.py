@@ -6,12 +6,12 @@ Implements section 3 of the v1 Slow-Plan Consent Contract for `neurobrix run`,
 from __future__ import annotations
 
 import logging
-import os
-import subprocess
 import sys
 from typing import Any, List, Optional
 
 from neurobrix import branch_door as _branch_door
+from neurobrix.cli.device_release import given_back
+from neurobrix.process_restart import start_again
 from neurobrix.core.slow_consent import (
     EXIT_SLOW_PLAN_CONSENT_REQUIRED,
     ENGINE_NAMES,
@@ -27,7 +27,6 @@ __all__ = [
     "enforce_cli_slow_consent",
     "gate_run_plan",
     "offer_the_cpu_plan",
-    "start_again",
 ]
 
 _log = logging.getLogger(__name__)
@@ -132,43 +131,7 @@ def offer_the_cpu_plan(exc: BaseException, *, forced: bool, accept_slow: bool, m
     sys.stderr.flush()
     sys.stdout.flush()
     args = list(sys.argv[1:] if argv is None else argv)
+    # the card given back first (`process_restart.start_again`): by the exec, or, where none replaces the process,
+    # by the refused run's objects dropped and its devices given back before the child starts
     start_again([sys.executable, "-m", "neurobrix", *args, f"--{flag}",
-                 *([] if "--accept-slow" in args else ["--accept-slow"])])
-
-
-def start_again(cmd: List[str]) -> None:
-    """The command started again as `cmd` (its interpreter first) in place of this process, which does not return. The
-    card is given back first: the refused engine opened the device (its context, hundreds of MB on a card that had
-    little free), and the device driver library opens some of its device files without close-on-exec, so they
-    outlived the exec and the context's memory stayed held — the new engine then found no room for its own context.
-    Every descriptor but the standard three is made close-on-exec before the exec, so the exec closes all of them, as
-    the process's exit would: the driver releases the context when its last handle closes. Windows has no exec that
-    replaces the process: the child's status is this one's, and this process, its device context included, lives
-    until the child ends."""
-    if sys.platform == "win32":
-        sys.exit(subprocess.run(cmd).returncode)
-    _closed_on_exec()
-    os.execv(cmd[0], cmd)
-
-
-def _closed_on_exec() -> None:
-    """Every descriptor of this process above the standard three made close-on-exec (one the listing itself held, gone
-    by now, is skipped)."""
-    for fd in _open_descriptors():
-        if fd > 2:
-            try:
-                os.set_inheritable(fd, False)
-            except OSError:
-                pass
-
-
-def _open_descriptors() -> List[int]:
-    """The descriptors this process holds: the kernel's listing (Linux `/proc/self/fd`, macOS and the BSDs `/dev/fd`),
-    else every number below the process's limit."""
-    for where in ("/proc/self/fd", "/dev/fd"):
-        try:
-            return [int(name) for name in os.listdir(where)]
-        except (OSError, ValueError):
-            continue
-    import resource
-    return list(range(min(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 1 << 16)))
+                 *([] if "--accept-slow" in args else ["--accept-slow"])], release=given_back(exc))

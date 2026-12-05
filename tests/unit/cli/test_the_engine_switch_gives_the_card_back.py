@@ -1,4 +1,5 @@
-"""The door's engine switch (`cli/slow_consent.start_again`) gives the card back before the PyTorch engine starts.
+"""The door's engine switch (`process_restart.start_again`, from `cli/slow_consent.offer_the_cpu_plan`) gives the card
+back before the PyTorch engine starts.
 
 The refused Triton engine opened the device: its context holds hundreds of MB on a card that had little free. The
 device driver library opens some of its device files WITHOUT close-on-exec, so they outlived the `exec` and the
@@ -18,6 +19,7 @@ import textwrap
 
 import pytest
 
+from neurobrix import process_restart
 from neurobrix.cli import slow_consent
 from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
 
@@ -42,8 +44,8 @@ def test_every_descriptor_is_closed_on_exec_but_the_standard_three(monkeypatch, 
         seen["cmd"], seen["fd"] = list(cmd), os.get_inheritable(fd)
         seen["std"] = [os.get_inheritable(n) for n in (0, 1, 2) if _open(n)]
         raise SystemExit(0)
-    monkeypatch.setattr(slow_consent.os, "execv", _exec)
-    monkeypatch.setattr(slow_consent.sys, "platform", "linux")
+    monkeypatch.setattr(process_restart.os, "execv", _exec)
+    monkeypatch.setattr(process_restart, "_exec_replaces_the_process", lambda: True)
     try:
         with pytest.raises(SystemExit):
             slow_consent.offer_the_cpu_plan(_refusal(), forced=False, accept_slow=True, model=MODEL,
@@ -85,3 +87,57 @@ def test_a_real_exec_leaves_no_inherited_descriptor(tmp_path):
     out = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env, timeout=120)
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "closed", (out.stdout, out.stderr)
+
+
+class _Executor:
+    """A stand-in for what the refused run holds on the card (its executor, its weights)."""
+
+
+def test_without_an_exec_the_run_is_dropped_and_each_device_given_back_before_the_child(monkeypatch):
+    """Where no exec replaces the process, the parent waits on a child: it drops the refused run (the frames of the
+    refusal held its executor), gives every device back through the library, then starts the child and exits with its
+    status — and asks nothing of a device after the child started. Red if the child starts while the parent still
+    holds the run or a device context, or if a device is asked after."""
+    import weakref
+    from types import SimpleNamespace
+    from nbxtensor import device
+
+    events, held = [], {}
+    monkeypatch.setattr(process_restart.os, "execv", lambda *a: pytest.fail("no exec on this path"))
+    monkeypatch.setattr(process_restart, "_exec_replaces_the_process", lambda: False)
+    monkeypatch.setattr(device, "count", lambda: events.append(("count",)) or 2)
+
+    def _release(index):
+        events.append(("release", index, held["run"]() is None))
+        return SimpleNamespace(status="released", reason="")
+    monkeypatch.setattr(device, "release_device_context", _release, raising=False)
+    monkeypatch.setattr(process_restart.subprocess, "run",
+                        lambda cmd, env=None: events.append(("child", cmd[-1])) or SimpleNamespace(returncode=3))
+
+    def _refused_run():
+        executor = _Executor()
+        held["run"] = weakref.ref(executor)
+        raise _refusal()
+
+    with pytest.raises(SystemExit) as out:
+        try:
+            _refused_run()
+        except CpuPlanUnderPyTorch as exc:
+            slow_consent.offer_the_cpu_plan(exc, forced=False, accept_slow=True, model=MODEL,
+                                            argv=["run", "--model", MODEL, "--accept-slow"])
+    assert out.value.code == 3, "the parent's status is the child's"
+    assert events == [("count",), ("release", 0, True), ("release", 1, True), ("child", "--compiled")], events
+
+
+def test_a_device_the_library_cannot_give_back_is_said_and_the_child_still_starts(monkeypatch, caplog):
+    from types import SimpleNamespace
+    from nbxtensor import device
+    from neurobrix.cli import device_release
+
+    monkeypatch.setattr(device, "count", lambda: 1)
+    monkeypatch.setattr(device, "release_device_context",
+                        lambda index: SimpleNamespace(status="refused", reason="no reset on this backend"),
+                        raising=False)
+    with caplog.at_level("WARNING"):
+        device_release.give_back(None)
+    assert "Device 0 is not given back" in caplog.text and "no reset on this backend" in caplog.text
