@@ -34,16 +34,19 @@ class _OOM(RuntimeError):
     pass
 
 
-def _run(plans, fails, armed=True, error=None, kv=(), loaded=()):
+def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None):
     """The flow text_encoder -> transformer -> vae over a fake executor; `fails` = {component: calls that raise}; `kv`:
-    components whose executor holds a flow's interceptors; `loaded`: components still loaded when the vae runs."""
+    components whose executor holds a flow's interceptors; `loaded`: components still loaded when the vae runs;
+    `persistent`: a serving daemon's warm decision for a plan (the executor starts warm), None: a run's."""
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     ex.mode, ex.plan, ex._strategy_name, ex.strategy = "compiled", plans[0], plans[0].strategy, "S0"
+    ex._persistent_mode = persistent is not None
     ex.executors = {c: types.SimpleNamespace(name=f"exec-{c}-0", _op_uid_interceptors={"sdpa::3": "kv"} if c in kv else {},
-                                             _weights_loaded=c in loaded) for c in ("text_encoder", "transformer", "vae")}
+                                             _weights_loaded=c in loaded, _persistent=ex._persistent_mode)
+                    for c in ("text_encoder", "transformer", "vae")}
     ex._stream_runtime = {"vae": "pieces borrowing exec-vae-0"}
     ex._completed, ex._replanned = set(), set()
-    ex._flow_ctx = types.SimpleNamespace(plan=ex.plan, strategy=ex.strategy)
+    ex._flow_ctx = types.SimpleNamespace(plan=ex.plan, strategy=ex.strategy, persistent_mode=ex._persistent_mode)
     ex._input_synthesizer = types.SimpleNamespace(plan=ex.plan)
     log, outputs, calls, refs = [], {}, {}, []
     solves = iter(plans[1:])
@@ -74,7 +77,9 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=()):
     ex._execute_component_call = call
     ex._unload_component_weights = lambda c: log.append(("unload", c))
     ex._ensure_weights_loaded = lambda c: log.append(("load", c))
-    ex._build_executor = lambda c: log.append(("build", c)) or types.SimpleNamespace(name=f"exec-{c}-1")
+    # as `_build_executor` does: the new executor takes the executor's persistence at its creation
+    ex._build_executor = lambda c: log.append(("build", c)) or types.SimpleNamespace(name=f"exec-{c}-1",
+                                                                                     _persistent=ex._persistent_mode)
     ex._init_strategy = lambda: setattr(ex, "strategy", "S1")
     ex._apply_plan_tiling = lambda components=None: log.append(("tiling", sorted(components)))
     ex._get_primary_device = lambda: "mps:0"
@@ -82,7 +87,8 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=()):
     if armed:
         from neurobrix.core.runtime.replan import Replan, in_chain
         ex.replan = Replan(is_device_oom=lambda e: in_chain(e, lambda x: isinstance(x, _OOM)),
-                           record_growth=lambda: log.append("record") or 10033.0, solve=solve)
+                           record_growth=lambda: log.append("record") or 10033.0, solve=solve,
+                           **({"persistent": persistent} if persistent is not None else {}))
     import neurobrix.core.runtime.executor as E
     kept, E._release_device_memory = E._release_device_memory, lambda mode, device, **k: release(device)
     try:
@@ -112,6 +118,27 @@ def test_the_failed_component_is_re_planned_and_called_again_with_the_finished_o
             if r.levelno == logging.WARNING and "re-planned after a device out-of-memory" in r.getMessage()]
     assert len(said) == 1 and "vae ran out of device memory" in said[0] and "10033 MB" in said[0]
     assert "re-enters at vae" in said[0] and "text_encoder, transformer kept" in said[0]
+
+
+def test_a_warm_daemon_re_planned_to_a_cold_plan_is_cold_before_its_executors_are_rebuilt():
+    """A served request re-planned from a plan that holds its components together to one priced phase by phase: the
+    daemon's cold decision for the new plan is taken before any executor is rebuilt, and reaches every executor and
+    the flow the request re-enters. Before: the rebuilt vae took the old warm flag at its creation, the kept executors
+    and the flow kept theirs, and the components stayed resident together under a plan that budgets them one phase
+    at a time (red)."""
+    warm = lambda plan: plan.component_stream == {}
+    ex, _, _, _ = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1},
+                       persistent=warm)
+    assert ex.executors["vae"].name == "exec-vae-1"
+    assert ex._persistent_mode is False and ex._flow_ctx.persistent_mode is False
+    assert {c: e._persistent for c, e in ex.executors.items()} == {"text_encoder": False, "transformer": False,
+                                                                     "vae": False}
+
+
+def test_a_run_s_re_plan_leaves_its_persistence_as_it_was():
+    ex, _, _, _ = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1})
+    assert ex._persistent_mode is False and ex._flow_ctx.persistent_mode is False
+    assert not any(e._persistent for e in ex.executors.values())
 
 
 def test_the_failed_call_s_frames_are_gone_before_the_cache_is_released():

@@ -1221,6 +1221,16 @@ class RuntimeExecutor:
         self._completed.add(comp_name)
         return output
 
+    def hold_components(self, persistent: bool) -> None:
+        """Warm (True) or cold serving: whether every component executor keeps its weights between requests
+        (`_persistent`), the flag the executors built from now on take (`_build_executor`) and the one the flow running
+        now releases by (`FlowContext.persistent_mode`). Said by the serving daemon, and by a re-plan it armed."""
+        self._persistent_mode = bool(persistent)
+        for ex in self.executors.values():
+            ex._persistent = self._persistent_mode
+        if self._flow_ctx is not None:
+            self._flow_ctx.persistent_mode = self._persistent_mode
+
     def _replan_after_oom(self, comp_name: str, failure: str) -> None:
         """Growth recorded, every component unloaded and the cache released, Prism asked again; its plan applied where it
         changes a component left, else (or on Prism's refusal) the run's named refusal."""
@@ -1255,6 +1265,10 @@ class RuntimeExecutor:
         old_strategy, self.plan, self._strategy_name = self.plan.strategy, new_plan, new_plan.strategy
         from neurobrix.core.workspace import adopt_load_ceiling
         adopt_load_ceiling(self.plan)          # the loads again under the new plan read at its ceiling
+        if self.replan.persistent is not None:
+            # a daemon's warm or cold decision for the new plan, before any executor is rebuilt (`_build_executor`
+            # copies it): a plan priced phase by phase is served cold, its components never held together
+            self.hold_components(self.replan.persistent(new_plan))
         for c in changed:
             self.executors[c] = self._build_executor(c)
             self.__dict__.get("_stream_runtime", {}).pop(c, None)      # its stream pieces borrowed the old executor

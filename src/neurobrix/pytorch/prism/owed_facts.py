@@ -120,6 +120,9 @@ def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=
         return []
     probes = []                  # the reload probes owed, decided first: what is said is what is done
     from neurobrix.core.paths import cache_dir
+    from neurobrix.nbx.atomic_install import is_install_artifact
+    # the cache's models, never an installation's staging tree or aside (its weights index may be empty mid-extraction)
+    cached = [r for r in Path(cache_dir()).glob("*") if not is_install_artifact(r.name)]
     held = (data.get("host_measured"), vendor_block(devices[0], "host_measured"))
     wanted = None if container_dir is None else {
         A.stored_major(container_dir, c.name) for c in (Path(container_dir) / "components").glob("*")}
@@ -133,7 +136,7 @@ def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=
         if any((((b or {}).get("weight_reload_gbps") or {}).get(engine) or {}).get(st) for b in held):
             continue
         # the asked model's own component first; the rate is the machine's: another's when none is large enough
-        for roots in ([Path(container_dir)] if container_dir is not None else [], list(Path(cache_dir()).glob("*"))):
+        for roots in ([Path(container_dir)] if container_dir is not None else [], cached):
             comps = sorted((sum(f.stat().st_size for f in c.rglob("*.safetensors")), str(c.parent.parent), c.name)
                            for root in roots for c in (root / "components").glob("*")
                            if A.stored_major(c.parent.parent, c.name) == name)

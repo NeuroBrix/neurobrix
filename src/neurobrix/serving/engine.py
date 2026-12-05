@@ -280,7 +280,7 @@ class InferenceEngine:
 
         # Set persistent mode BEFORE setup/execute so GraphExecutors get the flag
         if self._warm_serving:
-            self._executor._persistent_mode = True
+            self._executor.hold_components(True)
 
         self._executor.setup()
 
@@ -549,11 +549,13 @@ class InferenceEngine:
 
     def _execute(self, inputs: Dict[str, Any], **kwargs) -> Dict[str, Any]:
         """One request through the executor with `run`'s recovery armed (cli/commands/run.py arm_replan): a device
-        out-of-memory at a component re-plans once and re-enters there; the daemon then serves under the new plan."""
+        out-of-memory at a component re-plans once and re-enters there, the new plan served warm or cold as this daemon
+        decides (`_resolve_warm_serving`, applied before the executor rebuilds a component); it then serves under it."""
         from neurobrix.cli.commands.run import arm_replan, compiled_sampler
         sampler = compiled_sampler(self.mode)
         arm_replan(self._executor, self.mode, self._container, self._hw_profile, self._input_config,
-                   self._container._cache_path, sampler, self._growth)
+                   self._container._cache_path, sampler, self._growth,
+                   persistent=lambda plan: self._resolve_warm_serving(plan, getattr(self, "_topo_path", None)))
         try:
             return self._executor.execute(inputs, **kwargs)
         finally:
@@ -583,10 +585,10 @@ class InferenceEngine:
         return residency is not None
 
     def _adopt_plan(self, plan) -> None:
-        """The plan a request re-planned to becomes the daemon's: its device, warm or cold serving, and its status."""
+        """The plan a request re-planned to becomes the daemon's: its device, warm or cold serving (the executor's, decided
+        at the re-plan before it rebuilt a component), and its status."""
         old, self._plan, self._device = self._plan.strategy, plan, plan.primary_device
-        self._warm_serving = self._resolve_warm_serving(plan, getattr(self, "_topo_path", None))
-        self._executor._persistent_mode = self._warm_serving
+        self._warm_serving = bool(self._executor._persistent_mode)
         _log.warning(f"[NeuroBrix] the daemon now serves {self.model_name} under the re-planned {plan.strategy} "
                      f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")
 
@@ -762,10 +764,7 @@ class InferenceEngine:
         """Release all VRAM. Engine can be re-loaded later."""
         # Clear persistent flags so weights can actually be freed
         if self._executor is not None:
-            for _, executor in self._executor.executors.items():
-                if hasattr(executor, '_persistent'):
-                    executor._persistent = False
-
+            self._executor.hold_components(False)
             for name in list(self._executor.executors.keys()):
                 self._executor._unload_component_weights(name)
 

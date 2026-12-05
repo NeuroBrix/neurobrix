@@ -645,9 +645,11 @@ def compiled_sampler(execution_mode):
     return sampled_device_peak()
 
 
-def arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, sampler, growth) -> None:
+def arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, sampler, growth,
+               persistent=None) -> None:
     """The run's recovery from a device out-of-memory at a component (core/runtime/replan.py) with its engine's facts: its
-    OOM (compiled: torch's OutOfMemoryError or the vendor file's untyped message; triton: DeviceOOMError), its growth."""
+    OOM (compiled: torch's OutOfMemoryError or the vendor file's untyped message; triton: DeviceOOMError), its growth;
+    `persistent`: a serving daemon's warm or cold decision for a plan (`Replan.persistent`), None for a run."""
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
     from neurobrix.core.runtime.replan import Replan, UNTYPED_OOM_KEY, in_chain
     if execution_mode in ("compiled", "sequential"):
@@ -668,7 +670,8 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         if getattr(plan, "execution_door", None):
             raise RuntimeError(plan.execution_door)
         return plan
-    executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve)
+    executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve,
+                             persistent=persistent)
 
 
 def run_command(args):

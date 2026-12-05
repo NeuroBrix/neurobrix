@@ -7,6 +7,8 @@ What each test would do if the code were wrong, in both Prism twins:
 (a) a busy re-plan probes the asked model's 3 GB component on a card with 2 600 MB free, not the 1 GB one of the
     cache that fits (red);
     an idle card no longer probes what it probes today (red);
+(b) an installation's staging tree beside the cached models (an empty weights index while it extracts) stops the
+    measure, or is probed, instead of being passed over as every cache discovery passes it over (red);
 (c) an out-of-memory probe stops the launch instead of handing the probe to the next smaller component (red); when
     no component fits, the measure raises instead of leaving the rate unmeasured (red)."""
 from __future__ import annotations
@@ -101,3 +103,32 @@ def test_no_component_fits_leaves_the_rate_unmeasured_and_raises_nothing(machine
     assert OF.measure_reload_rates("default-abc", "compiled", asked, free_mb=3972.0) == []
     assert probed == [("Asked", "text_encoder"), ("Other", "lm"), ("Other", "head")]
 
+
+
+def _staging(cache, name):
+    """`<name>.installing.<host>.<pid>`: a model mid-extraction, its weights index not yet written (empty)."""
+    c = cache / f"{name}.installing.thehost.4242" / "components" / "head"
+    c.mkdir(parents=True)
+    (c / "weights_index.json").write_text("")
+    with open(c / "w.safetensors", "wb") as f:
+        f.truncate(1 * GB)
+    return c
+
+
+def test_an_installation_in_progress_is_never_read_or_probed(machine, monkeypatch):
+    OF, AP, asked = machine
+    _staging(asked.parent, "Third")
+    probed = _card(monkeypatch, AP, 16 * GB)
+    assert OF.measure_reload_rates("default-abc", "compiled", asked) == ["BF16"]
+    assert probed == [("Asked", "text_encoder")]
+
+
+def test_a_staging_tree_never_stands_in_on_a_busy_card(machine, monkeypatch):
+    OF, AP, asked = machine
+    c = _staging(asked.parent, "Third")
+    (c / "weights_index.json").write_text(json.dumps({"tensors": {"w": {"dtype": "bfloat16", "size_bytes": 1}}}))
+    _component(asked.parent / "Other.replaced.thehost.4242.1700000000", "tiny", 1 * GB // 2)
+    probed = _card(monkeypatch, AP, 2 * GB)
+    assert OF.measure_reload_rates("default-abc", "compiled", asked, free_mb=3972.0) == ["BF16"]
+    assert all(".installing." not in r and ".replaced." not in r for r, _c in probed), probed
+    assert probed[-1] == ("Other", "head")

@@ -14,6 +14,7 @@ from neurobrix.serving.engine import InferenceEngine
 
 
 def _plan(strategy, loading_mode):
+    # no topology, no residency tier: the plan's loading mode decides (InferenceEngine._resolve_warm_serving)
     return types.SimpleNamespace(strategy=strategy, loading_mode=loading_mode, primary_device="cuda:0", components={})
 
 
@@ -23,8 +24,9 @@ class _Executor:
 
     def execute(self, inputs, **kw):
         self.armed_at_call = self.replan
-        if self._to is not None:              # what RuntimeExecutor._replan_after_oom leaves: its new plan
-            self.plan = self._to
+        if self._to is not None:              # what RuntimeExecutor._replan_after_oom leaves: its new plan, and the
+            self.plan = self._to              # daemon's warm or cold decision for it, taken before it rebuilds
+            self._persistent_mode = self.replan.persistent(self._to)
         return {"out": 1}
 
 
@@ -61,3 +63,16 @@ def test_a_re_planned_request_leaves_the_daemon_on_the_new_plan():
     e = _engine(ex, old)
     e._execute({"global.prompt": "x"})
     assert e._plan is new and e._warm_serving is False and ex._persistent_mode is False
+
+
+def test_the_recovery_carries_the_daemon_s_warm_or_cold_decision_for_the_new_plan():
+    """The executor applies the cold decision before it rebuilds the re-planned components (`Replan.persistent`): a
+    daemon that left it to the end of the request kept the rebuilt executors warm under a plan priced phase by phase
+    (red); the daemon then reads the executor's decision, never a second one of its own."""
+    p = _plan("single_gpu", "eager")
+    ex = _Executor(p)
+    e = _engine(ex, p)
+    e._execute({"global.prompt": "x"})
+    decide = ex.armed_at_call.persistent
+    assert decide is not None, "the daemon armed the recovery without its warm or cold decision"
+    assert decide(_plan("single_gpu", "eager")) is True and decide(_plan("lazy_sequential", "lazy")) is False

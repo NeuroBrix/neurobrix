@@ -3802,7 +3802,9 @@ class PrismSolver:
             # pool the host side the unified door reads. The host side stood for a card too: Sana on a V100-16GB with
             # 3 452 MB free read "lacks 30,088 MB" on the compiled engine and "lacks 0 MB" on the Triton one.
             _dm, _fp = (plan.execution_door_mb if host_free is None else None), plan.host_footprint or {}
-            _need, _free, _where = ((_dm["planned_mb"], _dm["free_mb"], f"on {_dm['device']}") if _dm else (
+            # the free figure is the re-plan's reading (`caps`), the one the busy plan was solved on, never the door's
+            # earlier one: memory released between the two read "lacks" the door's shortfall beside the re-plan's own
+            _need, _free, _where = ((_dm["planned_mb"], caps.get(_dm["device"], _dm["free_mb"]), f"on {_dm['device']}") if _dm else (
                 (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
             # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
             _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")

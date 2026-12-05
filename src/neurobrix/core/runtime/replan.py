@@ -30,6 +30,9 @@ class Replan:
     is_device_oom: Callable[[BaseException], bool]      # this engine's device out-of-memory, anywhere in the chain
     record_growth: Callable[[], Optional[float]]        # records the run's measured growth, its MB (None: not measured)
     solve: Callable[[], Any]                            # Prism's plan with the facts in force now; raises its refusal
+    # a serving daemon's warm or cold decision for a plan, applied before any executor is rebuilt (None: a run's,
+    # whose persistence the re-plan leaves as it was)
+    persistent: Optional[Callable[[Any], bool]] = None
 
 
 def in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]) -> bool:
