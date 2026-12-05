@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from typing import List, Mapping, Optional, Sequence
 
 _INDEX = re.compile(r"\d+")
@@ -68,37 +67,3 @@ def visible_devices(entries: Sequence[str], devices: Mapping[int, Sequence[str]]
         seen.add(device)
         picked.append(index)
     return picked
-
-
-def _default_visible_env(env: Mapping[str, str]) -> tuple:
-    """Infer the ordered device-visibility env vars from the environment and OS."""
-    if env.get("ROCR_VISIBLE_DEVICES") is not None or env.get("HIP_VISIBLE_DEVICES") is not None:
-        return ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
-    if env.get("CUDA_VISIBLE_DEVICES") is not None:
-        return ("CUDA_VISIBLE_DEVICES",)
-    if sys.platform == "darwin":
-        return ()
-    return ("CUDA_VISIBLE_DEVICES",)
-
-
-def one_device_env(device: int) -> dict:
-    """Return child environment narrowed to expose only ``device`` as index 0."""
-    env = dict(os.environ)
-    names = _default_visible_env(env)
-    if not names:
-        raise RuntimeError(
-            f"ZERO FALLBACK: no device-visibility variable is available on {sys.platform}: "
-            f"a child cannot be shown device {device} alone"
-        )
-    inner = next((n for n in reversed(names) if env.get(n) is not None), None)
-    if inner is None:
-        env[names[-1]] = str(int(device))
-        return env
-    listed = [x.strip() for x in env[inner].split(",") if x.strip()]
-    if not 0 <= int(device) < len(listed):
-        raise RuntimeError(
-            f"ZERO FALLBACK: device {device} is not among the {len(listed)} this process sees "
-            f"({inner}={env[inner]!r})"
-        )
-    env[inner] = listed[int(device)]
-    return env
