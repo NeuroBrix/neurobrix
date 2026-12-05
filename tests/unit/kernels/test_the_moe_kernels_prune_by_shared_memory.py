@@ -30,11 +30,25 @@ def test_the_half_band_keeps_only_what_fits(monkeypatch, name):
     assert len(_pruned(tuner, 98304, monkeypatch)) == len(every)          # the V100: every candidate fits
 
 
-def test_the_alignment_keeps_only_what_fits(monkeypatch):
+#: the alignment's tuned kernels that stage a block: the launch's named arguments their prune reads, and the widest
+#: int32 block each config stages (the counting sort: count, scan, scatter; stage 2 has its own block of positions)
+_ALIGN = {
+    "count": (dict(BE=256, CH=1024), lambda k, a: k["BF"] * k["BT"]),
+    "scan": (dict(BE=256), lambda k, a: max(k["BP"] * k["BF"], a["BE"] * k["BF"])),
+    "scatter": (dict(CH=1024), lambda k, a: k["BLKT"] * k["BN"]),
+}
+
+
+@pytest.mark.parametrize("kernel", list(_ALIGN))
+def test_the_alignment_keeps_only_what_fits(monkeypatch, kernel):
     from nbxtensor.ops import moe_align as MA
-    kept = _pruned(MA.moe_align_stage3_kernel, 32768, monkeypatch)
-    assert kept and all(4 * c.kwargs["BLKT"] * c.kwargs["BN"] <= 32768 for c in kept)
-    assert len(kept) < len(MA.moe_align_stage3_kernel.configs)
+    tuner = getattr(MA, f"moe_align_{kernel}_kernel")
+    named, widest = _ALIGN[kernel]
+    metal = _pruned(tuner, 32768, monkeypatch, **named)
+    v100 = _pruned(tuner, 98304, monkeypatch, **named)
+    assert metal and all(4 * widest(c.kwargs, named) <= 32768 for c in metal)
+    assert all(4 * widest(c.kwargs, named) <= 98304 for c in v100)
+    assert len(metal) < len(v100) <= len(tuner.configs)                   # the V100's 96 KB keeps what Metal cannot
 
 
 def test_a_profile_without_a_budget_is_refused(monkeypatch):
