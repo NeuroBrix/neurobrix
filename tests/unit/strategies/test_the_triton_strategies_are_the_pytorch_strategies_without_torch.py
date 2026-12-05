@@ -25,7 +25,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TORCH_SIDE, TRITON_SIDE = SRC / "pytorch" / "strategies", SRC / "triton" / "strategies"
 #: the PyTorch modules with no Triton twin: the PyTorch engine's own
-NO_TWIN = {"pinned_block.py", "utils/__init__.py", "utils/block_detector.py"}
+NO_TWIN = {"pinned_block.py", "utils/__init__.py", "utils/axis_slices.py", "utils/block_detector.py"}
 #: Triton-only strategy helper modules with no PyTorch counterpart
 TRITON_ONLY_MODULES = {"async_prefetch.py"}
 #: what only a Triton module holds, and why

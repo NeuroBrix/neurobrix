@@ -49,7 +49,6 @@
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion",
    "src/neurobrix/pytorch/prism/structure.py -> neurobrix.triton.dtype",
-   "src/neurobrix/pytorch/strategies/chunked_piece.py -> nbxtensor.ops.axis_slices",
    "src/neurobrix/triton/prism/profiler.py -> nbxtensor.memory.pool",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.residency",
