@@ -68,8 +68,9 @@ class DaemonClient:
         """Whether process `pid` is still alive. An exited process its parent has not reaped yet (a zombie) holds no
         memory and runs no code: it counts as gone. A process of another user is not this daemon: gone too. With
         `started` (`process_started` read with the pid), a process that now holds the pid but started at another time
-        is another process: the daemon is gone."""
-        if started is not None and DaemonClient.process_started(pid) not in (None, started):
+        is another process: the daemon is gone; so is one whose start time can no longer be read, since nothing then
+        proves it is the daemon, and a process not proven to be the daemon is never waited on nor signalled."""
+        if started is not None and DaemonClient.process_started(pid) != started:
             return False
         try:
             if IS_WINDOWS:
@@ -83,10 +84,19 @@ class DaemonClient:
                 kernel32.CloseHandle.restype = wintypes.BOOL
                 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
                 handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-                if handle:
+                if not handle:
+                    return False
+                try:
+                    # a handle still opens on an exited process while anyone holds one: its exit code tells
+                    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+                    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+                    STILL_ACTIVE = 259
+                    status = wintypes.DWORD()
+                    if not kernel32.GetExitCodeProcess(handle, ctypes.byref(status)):
+                        return True            # unreadable: the handle opened, so it is taken as alive
+                    return status.value == STILL_ACTIVE
+                finally:
                     kernel32.CloseHandle(handle)
-                    return True
-                return False
             os.kill(pid, 0)  # Unix: signal 0 = check if process exists
         except (ValueError, ProcessLookupError, PermissionError, OSError):
             return False
@@ -101,12 +111,19 @@ class DaemonClient:
         except (OSError, ValueError):
             return True
         # No procfs (macOS): a zombie still answers signal 0. Our own exited child is reaped here, so it reads as gone;
-        # any other zombie is its parent's to reap.
+        # another process's zombie is read from `ps` (state Z: gone; no line: gone).
         try:
             done, _ = os.waitpid(pid, os.WNOHANG)
             return done == 0
         except ChildProcessError:
-            return True
+            pass
+        import subprocess
+        try:
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True,
+                                   timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return True                         # unreadable: signal 0 answered, so it is taken as alive
+        return bool(state) and not state.startswith("Z")
 
     @staticmethod
     def answers() -> bool:

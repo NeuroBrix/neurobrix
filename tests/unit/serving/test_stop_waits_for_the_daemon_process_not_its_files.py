@@ -64,10 +64,15 @@ def test_stop_waits_while_the_process_lives_after_its_files_are_gone(monkeypatch
 def test_a_zombie_counts_as_gone():
     """A zombie that is not this process's child: `sh` forks a short `sleep`, then becomes a long `sleep`
     that never reaps it."""
-    proc = subprocess.Popen(["sh", "-c", "sleep 0.2 & echo $!; exec sleep 60"], stdout=subprocess.PIPE, text=True)
+    # the short child blocks on a read of the test's pipe until the live check is done (fd 3: a background job's own
+    # stdin is /dev/null in a non-interactive shell)
+    proc = subprocess.Popen(["sh", "-c", "exec 3<&0; (read _ <&3; exit 0) & echo $!; exec sleep 60"], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, text=True)
     try:
         child = int(proc.stdout.readline())
         assert DaemonClient.process_alive(child) is True
+        proc.stdin.write("go\n")
+        proc.stdin.flush()
         deadline = time.monotonic() + 10
         while _state(child) != "Z":
             assert time.monotonic() < deadline
@@ -77,6 +82,7 @@ def test_a_zombie_counts_as_gone():
         proc.kill()
         proc.wait()
         proc.stdout.close()
+        proc.stdin.close()
 
 
 def test_a_live_process_is_alive_and_an_ended_one_is_gone():

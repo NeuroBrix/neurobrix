@@ -46,7 +46,13 @@ def forked(monkeypatch):
     def make(child: bool, serving=lambda: None):
         d = ServingDaemon("fake", "none", engine=FakeEngine(), idle_timeout=60)
         assert d._watchdog_exit_fn is _exit            # the daemon's process exit is os._exit
-        monkeypatch.setattr(d, "_daemonize_unix", lambda exit_parent=True: child)
+        d.daemonized = []
+
+        def _daemonize(exit_parent=True):
+            d.daemonized.append(exit_parent)
+            return child
+
+        monkeypatch.setattr(d, "_daemonize_unix", _daemonize)
         monkeypatch.setattr(d, "_start_serving", serving)
         return d
 
@@ -80,6 +86,7 @@ def test_the_parent_returns_to_its_caller(forked):
     served = []
     d = make(False, serving=lambda: served.append(True))
     assert d.start(foreground=False, exit_parent=False) is None
+    assert d.daemonized == [False]               # it forked, and it asked its parent side to return
     assert served == [] and exits == []
 
 
@@ -89,3 +96,30 @@ def test_the_foreground_daemon_returns_to_its_caller(forked):
     d = make(True, serving=lambda: served.append(True))
     assert d.start(foreground=True) is None
     assert served == [True] and exits == []
+
+
+def test_the_child_writes_the_routing_measurements_before_its_process_ends(forked, monkeypatch):
+    """`os._exit` skips the interpreter's exit handlers, where an expert store's routing measurements are written:
+    the child writes them itself before it ends."""
+    from neurobrix.core.runtime import routing_reuse
+    make, exits = forked
+    ran = []
+    monkeypatch.setattr(routing_reuse, "write_pending", lambda *a: ran.append(len(exits)))
+    d = make(True)
+    with pytest.raises(_Exited):
+        d.start(foreground=False, exit_parent=False)
+    assert ran == [0] and exits == [0]           # the handlers ran, and before the exit
+
+
+def test_a_log_that_cannot_be_flushed_is_not_a_clean_end(forked, monkeypatch):
+    make, exits = forked
+
+    class _Broken:
+        def flush(self):
+            raise OSError("disk full")
+
+    d = make(True)
+    monkeypatch.setattr(server.sys, "stdout", _Broken())
+    with pytest.raises(_Exited):
+        d.start(foreground=False, exit_parent=False)
+    assert exits == [1]

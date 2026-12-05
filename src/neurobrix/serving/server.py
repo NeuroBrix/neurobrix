@@ -233,24 +233,43 @@ class ServingDaemon:
                 return  # Parent returns after spawning child
             if not self._daemonize_unix(exit_parent=exit_parent):
                 return  # Parent returns cleanly when exit_parent=False
-            # The forked child (stdout/stderr on LOG_PATH): it serves, then its process ends HERE. It never returns
-            # into the code of the command that forked it, which would otherwise run on in the daemon's process
-            # after its cleanup. It ends as the watchdog ends it: `os._exit` unless a test injected another exit.
-            code = 1
-            try:
-                self._start_serving()
-                code = 0
-            except Exception:
-                _log.exception("[Daemon] Stopped on an error")
-            finally:
-                for stream in (sys.stdout, sys.stderr):
-                    try:
-                        stream.flush()
-                    except (OSError, ValueError):
-                        pass
-                self._watchdog_exit_fn(code)
+            self._serve_as_forked_child()                 # never returns: the child's process ends there
 
         self._start_serving()
+
+    def _serve_as_forked_child(self) -> None:
+        """The forked child (stdout/stderr on LOG_PATH): it serves, then its process ends HERE. It never returns into the
+        code of the command that forked it, which would otherwise run on in the daemon's process after its cleanup. It
+        ends as the watchdog ends it: `os._exit` unless a test injected another exit. That exit skips the interpreter's
+        exit handlers, so what they write is written first (the routing an expert store measured)."""
+        code = 1
+        try:
+            self._start_serving()
+            code = 0
+        except Exception:
+            _log.exception("[Daemon] Stopped on an error")
+        finally:
+            self._watchdog_exit_fn(self._close_forked_child(code))
+
+    def _close_forked_child(self, code: int) -> int:
+        """Write what the exit handlers would have written and flush the log; the exit code, made non-zero when either
+        failed (the log may have lost its last lines: not a clean end)."""
+        try:
+            from neurobrix.core.runtime.routing_reuse import write_pending
+            write_pending()
+        except Exception:
+            _log.exception("[Daemon] The routing measurements could not be written")
+            code = code or 1
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except (OSError, ValueError) as exc:
+                code = code or 1
+                try:
+                    os.write(2, f"[Daemon] could not flush its log: {exc}\n".encode())
+                except OSError:
+                    pass                   # no channel left to say it on; the exit code says it
+        return code
 
     def _daemonize_subprocess(self, exit_parent: bool = True) -> None:
         """
