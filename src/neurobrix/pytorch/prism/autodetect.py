@@ -320,7 +320,7 @@ def _complete_measured_fields(path: Path) -> None:
 def work_said(probes, replay, replays: int) -> str:
     """The time this launch expects, from what this machine measured: `replays` more chunk-probe children at what the
     first cost (`replay`: replay s, child s), each reload probe at that cost plus its five loads at this storage's rate."""
-    from nbxtensor.io.read_rate import read_seconds
+    from neurobrix.core.runtime.io_rate import read_seconds
     child_s = replay[1] if replay else 0.0
     s = child_s * replays + sum(child_s + read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
     took = f"{s / 60:.0f} min" if s >= 90 else f"{s:.0f} s"
@@ -1305,7 +1305,7 @@ def _listed_gpus() -> List[Dict[str, Any]]:
         return _listed_gpus_windows()
     if platform.system() != "Linux":
         return []
-    from nbxtensor.backend.install_help import pci_display_devices
+    from neurobrix.core.runtime.pci import pci_display_devices
     names = _lspci_names()
     return [{"vendor_id": v, "device_id": d, "bus": bus, "name": names.get(bus)}
             for v, d, bus in pci_display_devices()]

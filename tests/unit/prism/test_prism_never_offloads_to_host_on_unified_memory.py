@@ -17,8 +17,6 @@ places on CPU on an a100 profile.
 """
 from __future__ import annotations
 
-import pytest
-
 from tests.unit.prism._pinned_machine import APPLE_M4_PRO, profile as build_profile   # built, never a machine's own profile (register 102)
 from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState, PrismSolver
 from neurobrix.pytorch.prism.structure import DeviceBrand, DeviceSpec
@@ -80,8 +78,8 @@ def test_host_offload_stays_available_on_a_discrete_device(monkeypatch):
     """Inertness: the discrete card still offloads to host as before. The
     host-fit check reads live host memory (memory_budget._host_budget_mb) — pin
     it large so this proves the guard's inertness, not the machine's free RAM."""
-    from nbxtensor.backend import host_memory as _hm
-    from nbxtensor.backend.host_memory import MemoryState
+    from neurobrix.core import host_memory as _hm
+    from neurobrix.core.host_memory import MemoryState
     monkeypatch.setattr(_hm, "memory_state",
                         lambda: MemoryState(total_mb=65536, available_mb=60000,
                                             source="test"))

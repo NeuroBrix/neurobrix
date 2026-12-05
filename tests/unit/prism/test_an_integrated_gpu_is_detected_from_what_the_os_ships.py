@@ -65,7 +65,8 @@ def _lspci_rows(text):
 def _machine(monkeypatch, tmp_path, *, lspci="", windows=None, level_zero=None, klass=None):
     """A machine seen through its operating system: its sysfs PCI tree (from the lspci lines), its lspci, its
     PowerShell CIM answer on Windows, its Level Zero loader (None: not installed). Every vendor tool is absent."""
-    from nbxtensor.backend import install_help, level_zero as ze
+    from nbxtensor.backend import level_zero as ze
+    from neurobrix.core.runtime import pci
     root = tmp_path / "sys_bus_pci_devices"
     for bus, cls, vendor, device in _lspci_rows(lspci) if lspci else []:
         d = root / bus
@@ -77,8 +78,8 @@ def _machine(monkeypatch, tmp_path, *, lspci="", windows=None, level_zero=None, 
     (root / "0000:00:1f.0" / "class").write_text("0x060100\n")
     (root / "0000:00:1f.0" / "vendor").write_text("0x8086\n")
     (root / "0000:00:1f.0" / "device").write_text("0xa082\n")
-    monkeypatch.setattr(install_help, "pci_display_devices",
-                        functools.partial(install_help.pci_display_devices, str(root)))
+    monkeypatch.setattr(pci, "pci_display_devices",
+                        functools.partial(pci.pci_display_devices, str(root)))
     asked = []
 
     def run(cmd, *a, **k):

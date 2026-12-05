@@ -7,7 +7,7 @@ These are mathematical constants, not configuration that varies.
 Dtype widths are NOT here: they are config/dtypes.yml, read through core/dtype/itemsize.py.
 """
 
-from typing import Dict, Any
+from typing import Any, Dict, Optional
 
 
 # =============================================================================
@@ -125,3 +125,14 @@ def gb_to_bytes(size_gb: float) -> int:
     """Convert gigabytes to bytes using config constant."""
     mem = get_memory_constants()
     return int(size_gb * mem["bytes_per_gb"])
+
+
+def memory_class_gb(memory_mb) -> Optional[int]:
+    """Round device memory in MB to its integer GB class, or None when invalid or non-positive."""
+    try:
+        mb = float(memory_mb)
+    except (TypeError, ValueError):
+        return None
+    if mb > 0:
+        return int(round(mb / 1024))
+    return None
