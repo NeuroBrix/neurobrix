@@ -72,6 +72,7 @@ memory:
   # 2026-11-05 on the M4 Pro only, apple_m4_pro.yml: MPS watermark bisection, 36 shapes). Not measured on this chip:
   # carried from the M4 Pro's measure (the same MPS runtime), as the fraction above is.
   compiled_conv3d_workspace_floor_bytes: 1073741824
+  compiled_conv3d_workspace_source: "not measured on this chip: both figures carried from the M4 Pro (the same MPS runtime): fraction 1.0 = the 2026-10-17 probe (_agents/archives/mac.conv3d_mps_mem_probe.py), floor 1 GiB = the 2026-11-05 MPS watermark bisection (campagnes/2026_11_02_m4_apple/conv3d_ws/law.jsonl, run 37b)"
   # What the compiled engine's other ops hold beside input, output and operand copies while they run, per op type, as a
   # fraction of the op's first input's bytes (pytorch/prism/op_workspace.py). MPS decomposes aten::linalg_vector_norm into
   # full-size intermediates before the fp32 copy the wrapper makes: VACE's 52-frame encoder chunk held 9.95 GiB at that op
@@ -98,6 +99,33 @@ memory:
   # grow past the working set into swap (Allegro 720x1280: 23.7 GB footprint on a 17.8 GB working set, Apple silicon,
   # 2026-10-15 08:30); bounded, the allocator releases its cached blocks before it grows.
   compiled_allocator_memory_fraction: 1.0           # provenance: the device's own working set, the figure Prism plans in
+  # MPS's pool LOW WATERMARK: ENGINE POLICY, not a hardware fact. torch's MPS allocator returns its cached blocks to the
+  # system once the pool passes this ratio x the device's recommendedMaxWorkingSetSize (the MTLDevice property; torch
+  # reads PYTORCH_MPS_LOW_WATERMARK_RATIO when the allocator is created, aten/src/ATen/mps/MPSAllocator.mm; the engine
+  # sets it from here, core/runtime/torch_allocator.LOW_WATERMARK_KEY). The bound in bytes is therefore derived from THIS
+  # chip's own working set; the ratio is the engine's policy: the cache never holds more than a fifth of the working set
+  # beside a plan bounded at the whole of it (compiled_allocator_memory_fraction above). Run only on an M4 Pro
+  # (2026-10-18: VACE's encoder stream completes at 0.2, torch's default 1.4 let the cache reach 31 GB); not run here.
+  compiled_allocator_low_watermark_ratio: 0.2
+  # memory.compiled_private_reserve_mb is NOT declared, and that is OPEN, not forgotten: MPS's allocations outside
+  # torch's were measured only on the M4 Pro (3 900 MB at the OOM of five VACE runs). No Apple document gives them per
+  # chip and they do not scale with a chip's memory, so no value is derived; a compiled plan here takes no private
+  # reserve off its room (pytorch/prism/solver.py) until this chip's own measure writes it
+  # (tests/unit/config/test_every_apple_family_declares_its_profile_keys.py, OPEN).
+
+  # State pages (state engine step 2, core/state/price.paged_cache_params): the granule a page row is placed at, the
+  # alignment `MTLDevice.heapBufferSizeAndAlignWithLength:options:` returns. Apple documents the call, not its answer
+  # per chip (the Metal Feature Set Tables have no such row), so this is NOT a documented fact of this chip: 256 is the
+  # M4 Pro's answer (MEASURED 2026-10-16, shared storage, every length from 1 B to 1 MiB), carried as the same Metal
+  # runtime's and owed one read of that call on this chip. It sets only the smallest page size (a page is the largest
+  # read tile doubled until one layer's page reaches it): a different true alignment changes page sizes, never results.
+  state_page_granule_bytes: 256
+  # A released page returns to the pool at once: a fact of the engine and library as built on Metal, the same for every
+  # Apple chip. Triton: every launch drains the allocator's queue first and waits for its kernel
+  # (_nbx_queue_drain() / _native().synchronize(), nbxtensor/backend/triton_ext_driver.py), so no kernel runs when the
+  # host or that queue touches a page; compiled: index_copy on the one MPS stream, in enqueue order. When launches stop
+  # waiting: true here and the fence (nbxtensor memory/pages.py MetalStateFence, core/state/mps_fence.py).
+  async_release: false
 
   # Allocator pool: the most a smallest-fit hit may hand out beyond its request (fraction of the request,
   # kernels/nbx_tensor.DeviceAllocator._pool_fit_slack; Prism's piece-change price reads the same value).
