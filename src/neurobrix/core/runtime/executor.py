@@ -1231,24 +1231,10 @@ class RuntimeExecutor:
         if self._flow_ctx is not None:
             self._flow_ctx.persistent_mode = self._persistent_mode
 
-    def _replan_after_oom(self, comp_name: str, failure: str) -> None:
-        """Growth recorded, every component unloaded and the cache released, Prism asked again; its plan applied where it
-        changes a component left, else (or on Prism's refusal) the run's named refusal."""
-        from neurobrix.core.runtime.replan import held_state, signature
-        self._replanned.add(comp_name)
-        grown = self.replan.record_growth()
-        said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
-                + (f"({grown:.0f} MB) is recorded" if grown is not None else "is not measured on this engine and device"))
-        held = {c: held_state(e, self.plan, c) for c, e in self.executors.items() if held_state(e, self.plan, c)}
-        if comp_name in held:
-            raise RuntimeError(f"{said}; {comp_name} holds state between its calls ({', '.join(held[comp_name])}), so "
-                               f"its failed call cannot be run again in this run: the next run plans with the record")
-        loaded = [c for c, e in self.executors.items() if getattr(e, "_weights_loaded", False) and c != comp_name]
-        for name, ex in list(self.executors.items()):
-            self._unload_component_weights(name)
-            getattr(ex, "release_invariant_state", lambda: None)()
-        # every component released: the re-plan reads the card's free memory, the range's free chunks returned
-        _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
+    def _replanned_plan(self, comp_name: str, said: str, held: dict):
+        """Prism's plan for the run after `comp_name`'s device out-of-memory, or the run's named refusal: Prism refuses,
+        gives the same plan for the components left, or moves a component that holds state between its calls."""
+        from neurobrix.core.runtime.replan import signature
         try:
             new_plan = self.replan.solve()
         except RuntimeError as refusal:
@@ -1262,13 +1248,43 @@ class RuntimeExecutor:
         if any(c in held for c in changed):
             raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
                                f"which holds state between its calls: not rebuilt mid-run — the next run plans with it")
+        return new_plan
+
+    def _replan_after_oom(self, comp_name: str, failure: str) -> None:
+        """Growth recorded, every component unloaded and the cache released, Prism asked again; its plan applied where it
+        changes a component left, else (or on Prism's refusal) the run's named refusal."""
+        from neurobrix.core.runtime.replan import held_state, signature
+        self._replanned.add(comp_name)
+        grown = self.replan.record_growth()
+        said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
+                + (f"({grown:.0f} MB) is recorded" if grown is not None else "is not measured on this engine and device"))
+        held = {c: held_state(e, self.plan, c) for c, e in self.executors.items() if held_state(e, self.plan, c)}
+        if comp_name in held:
+            raise RuntimeError(f"{said}; {comp_name} holds state between its calls ({', '.join(held[comp_name])}), so "
+                               f"its failed call cannot be run again in this run: the next run plans with the record")
+        loaded = [c for c, e in self.executors.items() if getattr(e, "_weights_loaded", False) and c != comp_name]
+        was_warm = self._persistent_mode
+        # a warm daemon's components keep their weights through an unload (`_unload_component_weights`): released cold,
+        # so the re-plan reads a card they no longer hold; the new plan's decision is taken below
+        self.hold_components(False)
+        for name, ex in list(self.executors.items()):
+            self._unload_component_weights(name)
+            getattr(ex, "release_invariant_state", lambda: None)()
+        # every component released: the re-plan reads the card's free memory, the range's free chunks returned
+        _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
+        try:
+            new_plan = self._replanned_plan(comp_name, said, held)
+        except RuntimeError:
+            self.hold_components(was_warm)          # refused: the daemon keeps the decision it had
+            raise
+        changed = [c for c in self.executors if signature(self.plan, c) != signature(new_plan, c)]
         old_strategy, self.plan, self._strategy_name = self.plan.strategy, new_plan, new_plan.strategy
         from neurobrix.core.workspace import adopt_load_ceiling
         adopt_load_ceiling(self.plan)          # the loads again under the new plan read at its ceiling
-        if self.replan.persistent is not None:
-            # a daemon's warm or cold decision for the new plan, before any executor is rebuilt (`_build_executor`
-            # copies it): a plan priced phase by phase is served cold, its components never held together
-            self.hold_components(self.replan.persistent(new_plan))
+        # a daemon's warm or cold decision for the new plan (a run's persistence as it was), before any executor is
+        # rebuilt (`_build_executor` copies it): a plan priced phase by phase is served cold, its components never held
+        # together
+        self.hold_components(self.replan.persistent(new_plan) if self.replan.persistent is not None else was_warm)
         for c in changed:
             self.executors[c] = self._build_executor(c)
             self.__dict__.get("_stream_runtime", {}).pop(c, None)      # its stream pieces borrowed the old executor

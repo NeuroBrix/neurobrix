@@ -34,11 +34,13 @@ class _OOM(RuntimeError):
     pass
 
 
-def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None):
+def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None, sink=None):
     """The flow text_encoder -> transformer -> vae over a fake executor; `fails` = {component: calls that raise}; `kv`:
     components whose executor holds a flow's interceptors; `loaded`: components still loaded when the vae runs;
     `persistent`: a serving daemon's warm decision for a plan (the executor starts warm), None: a run's."""
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
+    if sink is not None:
+        sink.append(ex)                     # the executor of a run that ends in a refusal
     ex.mode, ex.plan, ex._strategy_name, ex.strategy = "compiled", plans[0], plans[0].strategy, "S0"
     ex._persistent_mode = persistent is not None
     ex.executors = {c: types.SimpleNamespace(name=f"exec-{c}-0", _op_uid_interceptors={"sdpa::3": "kv"} if c in kv else {},
@@ -75,7 +77,8 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
         return nxt
 
     ex._execute_component_call = call
-    ex._unload_component_weights = lambda c: log.append(("unload", c))
+    # as `_unload_component_weights` does: a persistent executor (a warm daemon's) keeps its weights
+    ex._unload_component_weights = lambda c: log.append(("kept" if ex.executors[c]._persistent else "unload", c))
     ex._ensure_weights_loaded = lambda c: log.append(("load", c))
     # as `_build_executor` does: the new executor takes the executor's persistence at its creation
     ex._build_executor = lambda c: log.append(("build", c)) or types.SimpleNamespace(name=f"exec-{c}-1",
@@ -133,6 +136,31 @@ def test_a_warm_daemon_re_planned_to_a_cold_plan_is_cold_before_its_executors_ar
     assert ex._persistent_mode is False and ex._flow_ctx.persistent_mode is False
     assert {c: e._persistent for c, e in ex.executors.items()} == {"text_encoder": False, "transformer": False,
                                                                      "vae": False}
+
+
+@pytest.mark.parametrize("new_plan_warm", [True, False])
+def test_a_warm_daemon_s_release_before_the_re_plan_frees_every_component(new_plan_warm):
+    """On a warm daemon the release before the re-plan really unloads every component (the persistence guard of
+    `_unload_component_weights` kept them all, so Prism re-planned with every weight still on the card, red); then the
+    daemon's decision for the new plan is in force, warm again or cold."""
+    ex, log, _, _ = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1},
+                         persistent=lambda plan: new_plan_warm)
+    assert not [e for e in log if isinstance(e, tuple) and e[0] == "kept"]
+    assert {e[1] for e in log if isinstance(e, tuple) and e[0] == "unload"} == {"text_encoder", "transformer", "vae"}
+    assert log.index(("unload", "vae")) < log.index("solve")
+    assert ex._persistent_mode is new_plan_warm and ex._flow_ctx.persistent_mode is new_plan_warm
+    assert all(e._persistent is new_plan_warm for e in ex.executors.values())
+
+
+def test_a_warm_daemon_s_refused_re_plan_stays_warm():
+    """Prism refuses the re-plan: the request fails by name, and the daemon's components keep the warm decision they
+    had (the release before the re-plan does not leave a warm daemon serving cold)."""
+    sink = []
+    with pytest.raises(RuntimeError, match="Prism refuses"):
+        _run([_plan("lazy_sequential"), RuntimeError("no plan")], {"vae": 1}, persistent=lambda plan: True, sink=sink)
+    ex = sink[0]
+    assert ex._persistent_mode is True and ex._flow_ctx.persistent_mode is True
+    assert all(e._persistent for e in ex.executors.values())
 
 
 def test_a_run_s_re_plan_leaves_its_persistence_as_it_was():
