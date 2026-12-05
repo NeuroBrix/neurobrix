@@ -1221,9 +1221,9 @@ class RuntimeExecutor:
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
                     raise RuntimeError(
-                        f"{comp_name} ran out of device memory again after its one re-plan in this run ({failure}); "
-                        f"a component is re-planned once, never in a loop: this model cannot run on this machine "
-                        f"under the plan Prism gives it now{_DESCENT_NEEDS_CONSENT}") from exc
+                        f"{comp_name} ran out of device memory again after its one re-plan in this run ({failure}): "
+                        f"the plan Prism gives it now needs more device memory than is free; a component is "
+                        f"re-planned once, never in a loop{_DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self._replan_after_oom(comp_name, failure)
         self._completed.add(comp_name)
@@ -1272,7 +1272,7 @@ class RuntimeExecutor:
         if same:
             raise RuntimeError(
                 f"{said}; re-planned with it, Prism gives the same plan ({new_plan.strategy}) for the components left "
-                f"({', '.join(left)}): nothing else to try in this run — this model cannot run on this machine as planned"
+                f"({', '.join(left)}): nothing else to try in this run — that plan needs more device memory than is free"
                 + ("" if self._slow_consented() else _DESCENT_NEEDS_CONSENT))
         if any(c in held for c in changed):
             raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "

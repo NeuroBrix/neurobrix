@@ -405,7 +405,7 @@ def census_model(model: str, hardware: str, modes: list, extra: list, requests: 
                              # thousands of buckets — is gone with the quarter-octave tail.
                              walk_extents=(not ri and rung == _rungs[-1]))
                 res["request"] = "probe" if ri else "ordinary"
-                refused = res["rc"] != 0 and "cannot run on this machine" in (res.get("error") or "")
+                refused = res["rc"] != 0 and "No plan fits" in (res.get("error") or "")     # Prism's capacity refusal
                 if refused and (ri or rung != _rungs[-1]):
                     # A plan the solver refuses at a rung BELOW the top — a tiling probe anywhere, or
                     # the model's own request on a rung too small for it (Janus-Pro-7B and

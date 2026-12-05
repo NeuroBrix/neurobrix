@@ -36,7 +36,7 @@ REFUSAL = ("cuda:0: the plan places 5062 MB on this pool and 84 MB are free now\
 def _refusal() -> CpuPlanUnderPyTorch:
     try:
         try:
-            raise RuntimeError("This model cannot run on this machine.")
+            raise RuntimeError("No plan fits the card under the Triton engine.")
         except RuntimeError as inner:
             raise CpuPlanUnderPyTorch(REFUSAL, strategy="cpu_execution",
                                       strategy_label="Full CPU execution") from inner
@@ -275,3 +275,42 @@ def test_a_yes_at_the_run_s_prompt_is_its_consent_for_the_rest_of_the_run(monkey
         args = SimpleNamespace(model=MODEL, accept_slow=False, max_tokens=None, steps=None)
         gate_run_plan(args, object(), None)
         assert _replan_consent(args, None)["consented"]() is consented, assessment
+
+
+def _idle_card_refusal() -> RuntimeError:
+    """Prism's last refusal under the Triton engine on an IDLE card (`_fail_error`: Wan2.1-VACE at 720x1280 on a 16 GB
+    card), as the run's planning raises it: nothing holds the card, yet no plan of the engine fits it."""
+    from neurobrix.triton.prism.solver import ComponentMemory, PrismSolver
+    solver = PrismSolver()
+    solver._mode = "triton"
+    solver._strategies_tried = ["single_gpu", "lazy_sequential", "layer_streaming", "cpu_streaming"]
+    solver._host_device_overflow = {"cpu_streaming": ("cuda:0", 15072.0, {"transformer": 57000.0})}
+    comps = [("transformer", ComponentMemory(component_name="transformer", weight_bytes=6000 << 20,
+                                             activation_bytes=51000 << 20, overhead_bytes=0))]
+    card = SimpleNamespace(device_string="cuda:0", capacity_mb=15845.0, spec=SimpleNamespace(has_unified_memory=False))
+    try:
+        solver._fail_error(comps, [card], host_mb=120000.0)
+    except RuntimeError as exc:
+        return exc
+    raise AssertionError("the last rung refuses")
+
+
+def test_the_idle_card_last_resort_gets_the_same_door(console, caplog):
+    """The idle-card refusal is the busy one's door: forced, one 'Error:' line and exit 1; the default engine without
+    consent, the PyTorch CPU plan asked (exit 75); with it, the command again under --compiled."""
+    caplog.set_level(logging.DEBUG)
+    refusal = _idle_card_refusal()
+    with pytest.raises(SystemExit) as out:
+        offer_the_cpu_plan(refusal, forced=True, accept_slow=True, model=MODEL, argv=["run", "--triton"])
+    assert out.value.code == 1 and console.started == []
+    said = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(said) == 1 and said[0].startswith("Error: No plan fits the card under the Triton engine"), said
+    assert "cannot run on this machine" not in said[0], said
+    with pytest.raises(SystemExit) as out:
+        offer_the_cpu_plan(refusal, forced=False, accept_slow=False, model=MODEL, argv=["run", "--model", MODEL])
+    assert out.value.code == EXIT_SLOW_PLAN_CONSENT_REQUIRED and console.started == []
+    assert "requires Full CPU execution under the PyTorch engine (--compiled)" in console.err.getvalue()
+    with pytest.raises(SystemExit):
+        offer_the_cpu_plan(refusal, forced=False, accept_slow=True, model=MODEL, argv=["run", "--model", MODEL])
+    cmd, = console.started
+    assert cmd[-2:] == ["--compiled", "--accept-slow"], cmd

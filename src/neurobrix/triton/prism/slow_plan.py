@@ -218,13 +218,54 @@ def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: Bas
                  on_card: bool) -> RuntimeError:
     """The refusal of a busy re-plan that found no plan on the memory free now. `need`: (MB the fast plan `fast` needs,
     MB free, where). `on_card`: the engine computes on the card in every plan (the Triton engine): its figures and the
-    engine whose CPU plan runs it, typed (`CpuPlanUnderPyTorch`: the command's door answers it), never "cannot run on
-    this machine" — it runs, under the PyTorch engine."""
+    engine whose CPU plan runs it, typed (`cpu_plan_refusal`), never a sentence saying the model does not run on the
+    machine — it runs, under the PyTorch engine."""
     said = f"{door}\nRe-planned on the memory free now (machine busy: {held_mb:.0f} MB taken by other applications)"
     if not on_card:
         return RuntimeError(f"{said} — no plan fits it either:\n{str(refusal).splitlines()[0]}")
-    from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
-    return CpuPlanUnderPyTorch(
+    return cpu_plan_refusal(
         f"{said}: the Triton engine computes on the card in every plan, and its plan {fast} needs {need[0]:,.0f} MB "
-        f"{need[2]} while {need[1]:,.0f} MB are free now. The CPU plan runs under the PyTorch engine (`--compiled`).",
-        strategy="cpu_execution", strategy_label=strategy_label("cpu_execution"))
+        f"{need[2]} while {need[1]:,.0f} MB are free now.")
+
+
+def cpu_plan_refusal(said: str, details: str = "") -> RuntimeError:
+    """The Triton engine's refusal where none of its plans fits the card while the PyTorch engine's CPU plan runs the
+    model: the busy re-plan's (`busy_refusal`) and the last rung's on an idle card (`PrismSolver._fail_error`). Typed
+    (`core/slow_consent.CpuPlanUnderPyTorch`): the command's door answers it — refused when `--triton` was forced, else
+    the slow-plan consent asked for that plan. `said`: what the plan needs on the card against what is free; the path
+    that runs it follows, said here once; `details`: what comes after (the ladder's record)."""
+    from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
+    return CpuPlanUnderPyTorch(f"{said} The CPU plan runs under the PyTorch engine (`--compiled`).{details}",
+                               strategy="cpu_execution", strategy_label=strategy_label("cpu_execution"))
+
+
+def capacity_refusal(details: str, *, on_card: bool, unified: bool, devices: list, sorted_comps: list,
+                     host_mb: Optional[float], overflow: Dict[str, tuple], biggest: tuple) -> RuntimeError:
+    """Prism's capacity refusal (`PrismSolver._fail_error`, every rung declined): it opens "No plan fits", gives what
+    binds against what is free there and the path that runs it — never that the model does not run on this machine
+    (it runs, where the other engine runs it). `on_card`: the engine computes on the card in every plan, its host rungs
+    included (the Triton engine); `overflow`: what a host-placed component needs on the card, per rung (card, MB
+    usable, {component: MB}); `biggest`: (name, MB) of the largest component the plan did not tile; `details`: the
+    ladder's record, after the headline. Under the Triton engine on a discrete card, with the PyTorch engine's CPU plan
+    within the host RAM (one component at a time there), typed (`cpu_plan_refusal`): the command's door answers it."""
+    card = max(devices, key=lambda d: d.capacity_mb) if devices else None
+    name = card.device_string if card is not None else "the device"
+    peak_comp, peak = max(((n, m.total_mb) for n, m in sorted_comps), key=lambda x: x[1], default=("?", 0.0))
+    host = f"{host_mb:,.0f} MB are available" if host_mb else "the host RAM available is not measured"
+    cpu_plan = f"{peak:,.0f} MB of host RAM for {peak_comp}, the CPU plan's largest component, and {host}"
+    if unified:      # the host IS the device's memory: no host rung frees a byte of it
+        return RuntimeError(
+            f"No plan fits the memory of {name}: {biggest[0]} needs {biggest[1]:,.0f} MB and "
+            f"{sum(d.capacity_mb for d in devices):,.0f} MB are usable; the last rung, streaming it one segment at a "
+            f"time, declined (below). It runs with more memory free or a smaller input.{details}")
+    if not on_card:
+        return RuntimeError(f"No plan fits the memory free: the last rung, the CPU plan, needs {cpu_plan}. It runs "
+                            f"with that much host RAM free or a smaller input.{details}")
+    over = [(mb, c, on, usable) for on, usable, comps in overflow.values() for c, mb in comps.items()]
+    need, comp, on, usable = max(over) if over else (biggest[1], biggest[0], name, card.capacity_mb if card else 0.0)
+    head = (f"No plan fits the card under the Triton engine: it computes on the card in every plan, its host rungs "
+            f"included, and {comp} needs {need:,.0f} MB on {on} while {usable:,.0f} MB are usable there.")
+    if not host_mb or peak <= host_mb:
+        return cpu_plan_refusal(f"{head} Under the PyTorch engine the CPU plan needs {cpu_plan}.", details)
+    return RuntimeError(f"{head} The PyTorch engine's CPU plan (`--compiled`) needs {cpu_plan}: it runs with that "
+                        f"much host RAM free, a card with more memory or a smaller input.{details}")

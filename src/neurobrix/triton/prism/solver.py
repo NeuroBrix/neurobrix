@@ -5064,7 +5064,7 @@ class PrismSolver:
             # latents, the request counts pixels, and 1024/32 is the VAE's own
             # compression, not a change of size. Taken raw it multiplied the
             # estimate by 32 per axis and Prism then refused a model that runs:
-            # "This model cannot run on this machine" for a Sana-1600M that had
+            # its capacity refusal (`_fail_error`) for a Sana-1600M that had
             # rendered on a 16 GB card that morning. The upscalers declare no
             # vae_scale, their symbols are already pixels, and the factor is 1.
             unit_attr = self._SYMBOL_UNIT.get(name)
@@ -10117,10 +10117,12 @@ class PrismSolver:
 
     def _fail_error(self, sorted_comps, devices, host_mb: Optional[float] = None):
         """THE one refusal of a plan for capacity (Hocine Benkelaya, 2026-10-16 18:42): reached only when every exact strategy,
-        down to the last resort on the CPU, cannot run the model; it says so — "This model cannot run on this machine"
-        — with the memory required and the memory available, card and host."""
-        total_req = sum(m.total_mb for _, m in sorted_comps)
-        total_avail = sum(d.capacity_mb for d in devices)
+        down to the last resort on the CPU, cannot run the model; it opens "No plan fits" and says what binds against
+        what is free there, card and host, and the path that runs it (`slow_plan.capacity_refusal`) — never that the
+        model does not run on this machine, which was false where the other engine runs it: Wan2.1-VACE at 720x1280 on
+        an idle 16 GB card under the Triton engine, whose CPU plan is the PyTorch engine's (typed, answered at the
+        command's door as the busy re-plan's is)."""
+        total_req, total_avail = sum(m.total_mb for _, m in sorted_comps), sum(d.capacity_mb for d in devices)
         comp_info = "\n".join(f"  {n}: {m.total_mb:.0f}MB (W={m.weight_mb:.0f}, A={m.activation_mb:.0f})" for n, m in sorted_comps)
         dev_info = "\n".join(f"  {d.device_string}: {d.capacity_mb:.0f}MB" for d in devices)
         # The strategies the cascade actually evaluated (`_evaluate_all_strategies`), not a list
@@ -10190,9 +10192,7 @@ class PrismSolver:
         _untiled = [(n, m) for n, m in sorted_comps if n not in _tiled_said]
         if _untiled:
             biggest, _big = max(_untiled, key=lambda item: item[1].total_mb)
-            _biggest_mb = _big.total_mb
-        else:
-            _biggest_mb = peak_mb
+        _biggest_mb = _big.total_mb if _untiled else peak_mb
 
         # "A smaller input" is the remedy this refusal already names and does not
         # take. It is now COMPUTED: for every component whose ACTIVATIONS are what
@@ -10246,9 +10246,8 @@ class PrismSolver:
             _bound = (f"The last rung needs only the largest single component to fit in "
                       f"memory, and it does not:\n"
                       f"  largest component: {biggest} at {peak_mb:.0f}MB\n\n")
-        raise RuntimeError(
-            f"This model cannot run on this machine.\n\n"
-            f"Every strategy was tried, down to streaming one component at a "
+        raise SP.capacity_refusal(
+            f"\n\nEvery strategy was tried, down to streaming one component at a "
             f"time from disk:\n  {tried_str}\n\n"
             f"{_bound}"
             f"Components:\n{comp_info}\n\n"
@@ -10262,8 +10261,9 @@ class PrismSolver:
             f"  2. A GPU with more memory\n"
             f"  3. A smaller input (resolution, batch, context)\n"
             f"  4. A smaller model"
-            f"{_reshape_block}"
-        )
+            f"{_reshape_block}",
+            on_card=_triton, unified=_unified, devices=devices, sorted_comps=sorted_comps, host_mb=host_mb,
+            overflow=getattr(self, "_host_device_overflow", {}) or {}, biggest=(biggest, _biggest_mb))
 
     def _print_summary(self, devices: List[DeviceState], plan: ExecutionPlan, profile: PrismProfile):
         """Print allocation summary."""
