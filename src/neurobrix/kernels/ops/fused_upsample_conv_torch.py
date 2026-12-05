@@ -382,6 +382,7 @@ def tiled_rms_norm_spatial(
     eps: float = 1e-6,
     tile_factor: int = 4,
     *args,
+    weight_dtype=None,   # the weight's declared dtype (Triton branch: `with_declared_weight_dtype`), to the library
     **kwargs,
 ):
     """Tile RMS norm along H bands.
@@ -410,7 +411,7 @@ def tiled_rms_norm_spatial(
         # kernels stream). Function is named `rms_norm` (no `_wrapper`
         # suffix) in wrappers.py.
         from nbxtensor.ops.norm_wrappers import rms_norm as nbx_rms_norm
-        return nbx_rms_norm(input_tensor, weight, eps)
+        return nbx_rms_norm(input_tensor, weight, eps, weight_dtype=weight_dtype)
 
     # Torch branch only — never reached on the triton path.
     import torch
