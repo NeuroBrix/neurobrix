@@ -85,3 +85,19 @@ def test_a_live_process_is_alive_and_an_ended_one_is_gone():
     proc.kill()
     proc.wait()
     assert DaemonClient.process_alive(proc.pid) is False
+
+
+def test_a_later_process_reusing_the_daemons_pid_is_not_the_daemon():
+    """stop reads the daemon's start time with its pid: a process that later holds the same pid but started at another
+    time is another process, so stop never waits on it nor signals it."""
+    import os
+    import sys
+    from neurobrix.serving.client import DaemonClient
+    if not os.path.isdir("/proc/self"):
+        import pytest
+        pytest.skip("start times are read from procfs")
+    me = os.getpid()
+    started = DaemonClient.process_started(me)
+    assert started is not None
+    assert DaemonClient.process_alive(me, started) is True
+    assert DaemonClient.process_alive(me, started + "0") is False, sys.platform

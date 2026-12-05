@@ -65,7 +65,11 @@ class _FakeDaemonState:
                 return state.pid if state.running else None
 
             @staticmethod
-            def process_alive(pid):
+            def process_started(pid):
+                return None                     # no start time read: the pid alone names the fake daemon
+
+            @staticmethod
+            def process_alive(pid, started=None):
                 # the fake daemon's process ends with its shutdown
                 return state.running and pid == state.pid
 

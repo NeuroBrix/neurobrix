@@ -53,9 +53,24 @@ class DaemonClient:
         return DaemonClient.process_alive(pid)
 
     @staticmethod
-    def process_alive(pid: int) -> bool:
+    def process_started(pid) -> Optional[str]:
+        """The start time of process `pid` as the kernel counts it (Linux: field 22 of `/proc/<pid>/stat`), or None
+        where it cannot be read. Read with the pid, it tells the daemon from a later process that reuses its pid."""
+        try:
+            with open(f"/proc/{int(pid)}/stat") as f:
+                stat = f.read()
+            return stat[stat.rindex(")") + 2:].split()[19]
+        except (OSError, ValueError, IndexError, TypeError):
+            return None
+
+    @staticmethod
+    def process_alive(pid: int, started: Optional[str] = None) -> bool:
         """Whether process `pid` is still alive. An exited process its parent has not reaped yet (a zombie) holds no
-        memory and runs no code: it counts as gone. A process of another user is not this daemon: gone too."""
+        memory and runs no code: it counts as gone. A process of another user is not this daemon: gone too. With
+        `started` (`process_started` read with the pid), a process that now holds the pid but started at another time
+        is another process: the daemon is gone."""
+        if started is not None and DaemonClient.process_started(pid) not in (None, started):
+            return False
         try:
             if IS_WINDOWS:
                 # Windows: use ctypes to check if process exists
