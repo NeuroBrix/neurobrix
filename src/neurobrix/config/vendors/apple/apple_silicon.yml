@@ -59,6 +59,7 @@ memory:
   # 2026-11-05 on the M4 Pro only, apple_m4_pro.yml: MPS watermark bisection, 36 shapes). Not measured on this chip:
   # carried from the M4 Pro's measure (the same MPS runtime), as the fraction above is.
   compiled_conv3d_workspace_floor_bytes: 1073741824
+  compiled_conv3d_workspace_source: "not measured on this chip: both figures carried from the M4 Pro (the same MPS runtime): fraction 1.0 = the 2026-10-17 probe (_agents/archives/mac.conv3d_mps_mem_probe.py), floor 1 GiB = the 2026-11-05 MPS watermark bisection (campagnes/2026_11_02_m4_apple/conv3d_ws/law.jsonl, run 37b)"
   # What the compiled engine's other ops hold beside input, output and operand copies while they run, per op type, as a
   # fraction of the op's first input's bytes (pytorch/prism/op_workspace.py). MPS decomposes aten::linalg_vector_norm into
   # full-size intermediates before the fp32 copy the wrapper makes: VACE's 52-frame encoder chunk held 9.95 GiB at that op
