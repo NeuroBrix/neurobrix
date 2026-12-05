@@ -76,7 +76,7 @@
     2
    ],
    "src/neurobrix/cli/commands/chat.py::cmd_chat": [
-    86,
+    83,
     6
    ],
    "src/neurobrix/cli/commands/coverage.py::_fields_of": [
@@ -100,7 +100,7 @@
     4
    ],
    "src/neurobrix/cli/commands/run.py::_try_warm_path": [
-    80,
+    63,
     2
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [

@@ -479,11 +479,15 @@ class ServingDaemon:
         rec = {"state": "failed" if error is not None else "ready", "pid": os.getpid(),
                "model": self._engine.model_name, **daemon_identity()}
         if error is not None:
-            from neurobrix.core.slow_consent import SLOW_CONSENT_ERROR_CODE, SlowPlanConsentRequired
+            from neurobrix.core.slow_consent import (SLOW_CONSENT_ERROR_CODE, SlowPlanConsentRequired,
+                                                     engine_switch_question)
             rec["error"] = f"{type(error).__name__}: {error}"
-            if isinstance(error, SlowPlanConsentRequired):
+            # the engine's plan needs the user's consent, or none of its plans fits the card and another engine has
+            # the CPU plan: the structured answer, naming that engine and the estimate (the launcher's door decides)
+            switch = engine_switch_question(error, self._engine.model_name)
+            if switch is not None or isinstance(error, SlowPlanConsentRequired):
                 rec["error_code"] = SLOW_CONSENT_ERROR_CODE
-                rec["slow_consent"] = error.to_record()
+                rec["slow_consent"] = (switch or error).to_record()
         else:
             from neurobrix.core.paths import cache_dir
             from neurobrix.nbx.names import name_of
@@ -802,6 +806,10 @@ class ServingDaemon:
         """One work request of the socket door: an operation run on the worker,
         its stream events sent on `conn` as they come, then its reply."""
         stream = method == "generate" and bool(params.pop("stream", False))
+        # the request's consent to a slow plan (`--accept-slow`): the daemon's own grant, as the HTTP door gives it —
+        # the plan a re-plan after a device out-of-memory gives this request then runs (`Replan.consented`)
+        if params.pop("accept_slow", False) is True:
+            self.grant_slow_consent()
         deliver = None
         try:
             op = self._ops.open(method, requested_id)
@@ -846,12 +854,13 @@ class ServingDaemon:
 
                 decode_progress.set_listener(_on_token)
                 decode_stop.bind(op.stop_event)
-                result, error, api_code = None, None, None
+                result, error, api_code, failure = None, None, None, None
                 try:
                     self._ensure_loaded()
                     result = work()
                 except Exception as e:
                     traceback.print_exc()
+                    failure = e
                     api_code = getattr(e, "api_code", None)        # the request's fault, said as such to the door
                     self._check_sticky_fault(e)
                     try:                                           # on the worker: the daemon's engine thread
@@ -879,7 +888,7 @@ class ServingDaemon:
                 self._last_activity = time.monotonic()
                 if self._keep_alive == 0.0:
                     self._unload_weights("keep-alive=0")
-                state = self._ops.finish(op, honoured, error, api_code)
+                state = self._ops.finish(op, honoured, error, api_code, _asked_consent(failure))
                 return state, result
             finally:
                 events.put(end)
@@ -1183,6 +1192,15 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
     if code == EXIT_SLOW_PLAN_CONSENT_REQUIRED:
         rec["error_code"] = SLOW_CONSENT_ERROR_CODE
     return rec
+
+
+def _asked_consent(failure: Optional[BaseException]) -> Optional[Dict[str, Any]]:
+    """The record of the slow-plan consent a failed request was asked mid-way (a re-plan's slower plan,
+    `Replan.consent`), for its door's structured answer; None for any other failure."""
+    from neurobrix.core.runtime.replan import first_in_chain
+    from neurobrix.core.slow_consent import SlowPlanConsentRequired
+    asked = first_in_chain(failure, lambda e: isinstance(e, SlowPlanConsentRequired) and not e.engine)
+    return asked.to_record() if asked is not None else None
 
 
 def _raise_if_slow_consent(record: Dict[str, Any]) -> None:

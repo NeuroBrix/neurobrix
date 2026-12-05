@@ -294,11 +294,13 @@ class _Handler(BaseHTTPRequestHandler):
         elif form is not None and "accept_slow" in form:
             body_ok = header_grants_slow_consent(str(form.pop("accept_slow")))
         header_ok = header_grants_slow_consent(self.headers.get(SLOW_CONSENT_HEADER))
-        pending = self.door.daemon.slow_plan_consent_pending()
-        if pending is None:
-            return
+        # a request's consent is the daemon's grant whether or not its plan asks for one now: a plan a re-plan after a
+        # device out-of-memory gives this request is consented to by it (`Replan.consented`)
         if header_ok or body_ok:
             self.door.daemon.grant_slow_consent()
+            return
+        pending = self.door.daemon.slow_plan_consent_pending()
+        if pending is None:
             return
         raise errors.SlowConsentApiError(self.door.daemon.served_name(), pending)
 

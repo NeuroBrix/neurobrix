@@ -33,6 +33,7 @@ from neurobrix.triton.prism.per_card_kv import (
 )
 from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism import load_ceiling
+from neurobrix.triton.prism import slow_plan as SP
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from nbxtensor.backend.host_memory import MemoryState, memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -3930,21 +3931,6 @@ class PrismSolver:
             self._busy_caps = caps
             self._busy_host_pool_mb = None if host_free is None else host_free + resident_mb
             self._settled_fp32 = bool(getattr(self, "_fell_back_fp32", False))
-            try:
-                busy = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
-            except RuntimeError as refusal:
-                # the Triton engine computes on the card on every rung, its host ones included: the CPU is the PyTorch
-                # engine's (`_size_host_placement_on_device`), said where no plan fits the card
-                raise RuntimeError(
-                    f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by other "
-                    f"applications) — no plan fits it either:\n{str(refusal).splitlines()[0]}"
-                    + (" Under the Triton engine every plan computes on the card; `--compiled` runs it on the CPU."
-                       if engine_of(mode) == "triton" else "")) from refusal
-            finally:
-                self._busy_caps, self._busy_host_pool_mb, self._settled_fp32 = None, None, False
-            if getattr(busy, "execution_door", None):
-                raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
-                                   f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
             free_now = host_free if host_free is not None else min(caps.values())
             # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning —
             # what the fast plan needs against what is free, both plans' honest times where they are estimated, and what
@@ -3956,11 +3942,25 @@ class PrismSolver:
             # earlier one: memory released between the two read "lacks" the door's shortfall beside the re-plan's own
             _need, _free, _where = ((_dm["planned_mb"], caps.get(_dm["device"], _dm["free_mb"]), f"on {_dm['device']}") if _dm else (
                 (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
+            try:
+                busy = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
+            except RuntimeError as refusal:
+                # the Triton engine computes on the card on every rung, its host ones included: the CPU plan is the
+                # PyTorch engine's (`_size_host_placement_on_device`), answered at the command's door
+                _log.debug(f"   [Prism] the re-plan on the memory free now: {refusal}")
+                raise SP.busy_refusal(door, held, first[0], (_need, _free, _where), refusal,
+                                      engine_of(mode) == "triton") from refusal
+            finally:
+                self._busy_caps, self._busy_host_pool_mb, self._settled_fp32 = None, None, False
+            if getattr(busy, "execution_door", None):
+                raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
+                                   f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
             # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
             _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
+            _runs = SP.strategy_run(busy, engine_of(mode) == "triton")      # the plan that runs, as it runs
             note = (f"machine busy: {held:.0f} MB taken by other applications — the fast plan {first[0]}"
                     f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
-                    f"it lacks {max(0.0, _need - _free):,.0f} MB; running {busy.strategy} instead{_t(getattr(busy, 'estimated_s', None))}, "
+                    f"it lacks {max(0.0, _need - _free):,.0f} MB; running {_runs} instead{_t(getattr(busy, 'estimated_s', None))}, "
                     f"which fits what is free; close an application to get the fast plan back")
             logging.getLogger(__name__).warning("Prism: %s", note)
             _log.debug(f"   [Prism] {note}")

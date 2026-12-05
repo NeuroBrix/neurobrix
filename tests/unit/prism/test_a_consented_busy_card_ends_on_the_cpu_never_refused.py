@@ -195,6 +195,32 @@ def test_the_triton_busy_refusal_names_the_engine_that_runs_on_the_cpu(monkeypat
     try:
         plan = solver.solve_smart(container, profile, ic, mode=mode)
     except RuntimeError as refused:
-        assert "no plan fits it either" in str(refused) and "`--compiled` runs it on the CPU" in str(refused), refused
+        assert "The CPU plan runs under the PyTorch engine (`--compiled`)" in str(refused), refused
         return
     assert _on_card_mb(solver, container, plan, mod) <= FREE_MB, {n: a.device for n, a in plan.components.items()}
+
+
+def test_the_triton_busy_refusal_is_named_with_the_card_s_figures_never_cannot_run(monkeypatch):
+    """The refusal is the typed one the command's door answers (`CpuPlanUnderPyTorch`), its text what the plan needs on
+    the card against what is free and the engine that has the CPU plan — never "This model cannot run on this machine",
+    which is false: it runs, under the PyTorch engine."""
+    from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
+    solver, container, profile, ic, _mode, _mod = _solver("triton", monkeypatch)
+    with pytest.raises(CpuPlanUnderPyTorch) as refused:
+        solver.solve_smart(container, profile, ic, mode="triton")
+    said = str(refused.value)
+    assert "cannot run on this machine" not in said, said
+    assert "are free now" in said and "needs" in said and "MB on cuda:0" in said, said
+    assert said.endswith("The CPU plan runs under the PyTorch engine (`--compiled`)."), said
+    assert refused.value.strategy == "cpu_execution" and refused.value.strategy_label == "Full CPU execution"
+
+
+def test_the_busy_line_names_the_plan_that_runs(monkeypatch, caplog):
+    """The compiled busy plan that ends with every component on the CPU is said as the CPU's, as the slow-plan consent
+    says it ("Full CPU execution"), never as the rung that placed it (lazy_sequential, "which fits what is free")."""
+    solver, container, profile, ic, mode, _mod = _solver("pytorch", monkeypatch)
+    with caplog.at_level("WARNING"):
+        plan = solver.solve_smart(container, profile, ic, mode=mode)
+    assert all(a.device == "cpu" for a in plan.components.values())
+    said = [r.getMessage() for r in caplog.records if "machine busy" in r.getMessage()]
+    assert said and all("running cpu_execution instead" in m for m in said), said

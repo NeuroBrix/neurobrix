@@ -202,3 +202,29 @@ def stamp_plan(
     plan.estimate_rate = assessment.estimate_rate
     plan.estimate_display = assessment.estimate_display
     return assessment
+
+
+def strategy_run(plan: Any, on_card: bool) -> str:
+    """The strategy a plan runs, as a user reads it: its own, unless every component computes on the host — the CPU's
+    ("cpu_execution", "Full CPU execution" as the consent says it), whatever rung placed it there. `on_card`: the
+    engine computes on the card whatever the placement (the Triton engine): the plan's own strategy."""
+    comps = list((getattr(plan, "components", None) or {}).values())
+    if on_card or not comps or any(str(getattr(a, "device", "")) != "cpu" for a in comps):
+        return str(getattr(plan, "strategy", ""))
+    return "cpu_execution"
+
+
+def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: BaseException,
+                 on_card: bool) -> RuntimeError:
+    """The refusal of a busy re-plan that found no plan on the memory free now. `need`: (MB the fast plan `fast` needs,
+    MB free, where). `on_card`: the engine computes on the card in every plan (the Triton engine): its figures and the
+    engine whose CPU plan runs it, typed (`CpuPlanUnderPyTorch`: the command's door answers it), never "cannot run on
+    this machine" — it runs, under the PyTorch engine."""
+    said = f"{door}\nRe-planned on the memory free now (machine busy: {held_mb:.0f} MB taken by other applications)"
+    if not on_card:
+        return RuntimeError(f"{said} — no plan fits it either:\n{str(refusal).splitlines()[0]}")
+    from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
+    return CpuPlanUnderPyTorch(
+        f"{said}: the Triton engine computes on the card in every plan, and its plan {fast} needs {need[0]:,.0f} MB "
+        f"{need[2]} while {need[1]:,.0f} MB are free now. The CPU plan runs under the PyTorch engine (`--compiled`).",
+        strategy="cpu_execution", strategy_label=strategy_label("cpu_execution"))
