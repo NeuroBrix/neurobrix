@@ -434,9 +434,11 @@ def test_triton_sequential_tiled_rms_norm_on_bf16_input_predicts_bf16():
     )["r0"] == "float32"
 
 
-@pytest.mark.parametrize("engine", ["triton", "triton_sequential", "compiled", "sequential"])
+@pytest.mark.parametrize("engine", ["compiled", "sequential"])
 def test_pytorch_prism_runtime_widths_mirrors_fp32_g_under_bf16(engine):
-    """Census predictor under pytorch.prism.runtime_widths mirrors both engines when present."""
+    """Census predictor under pytorch.prism.runtime_widths, for the PyTorch engines it prices (it refuses the Triton
+    engines by name; they are priced by triton.prism.runtime_widths, judged in
+    test_triton_runtime_widths_predicts_fp32_g_under_bf16_and_fp16)."""
     if importlib.util.find_spec("neurobrix.pytorch") is None:
         pytest.skip("pytorch branch absent (RL2 separation environment)")
     from neurobrix.pytorch.prism.runtime_widths import (
