@@ -1250,7 +1250,7 @@ class RuntimeExecutor:
         user's consent to a slow plan the same plan is not the end, nor is a component's out-of-memory `again` after its
         re-plan: Prism is asked below every strategy that failed in this run (`solve(declined=...)`) — one more each
         time, so the descent is finite — down to CPU offload, then the CPU. The plan given passes the slow-plan consent
-        (`Replan.consent`)."""
+        (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
         from neurobrix.core.runtime.replan import signature
         self._oom_strategies.add(self.plan.strategy)
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
@@ -1279,12 +1279,12 @@ class RuntimeExecutor:
                                f"which holds state between its calls: not rebuilt mid-run — the next run plans with it")
         if self.replan.consent is not None:
             self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
-        return new_plan
+        return new_plan, changed
 
     def _replan_after_oom(self, comp_name: str, failure: str) -> None:
         """Growth recorded, every component unloaded and the cache released, Prism asked again; its plan applied where it
         changes a component left, else (or on Prism's refusal) the run's named refusal."""
-        from neurobrix.core.runtime.replan import held_state, signature
+        from neurobrix.core.runtime.replan import held_state
         again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)
         grown = self.replan.record_growth()
@@ -1305,11 +1305,10 @@ class RuntimeExecutor:
         # every component released: the re-plan reads the card's free memory, the range's free chunks returned
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
         try:
-            new_plan = self._replanned_plan(comp_name, said, held, again=again)
+            new_plan, changed = self._replanned_plan(comp_name, said, held, again=again)
         except RuntimeError:
             self.hold_components(was_warm)          # refused: the daemon keeps the decision it had
             raise
-        changed = [c for c in self.executors if signature(self.plan, c) != signature(new_plan, c)]
         old_strategy, self.plan, self._strategy_name = self.plan.strategy, new_plan, new_plan.strategy
         from neurobrix.core.workspace import adopt_load_ceiling
         adopt_load_ceiling(self.plan)          # the loads again under the new plan read at its ceiling

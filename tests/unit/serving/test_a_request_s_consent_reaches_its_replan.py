@@ -1,17 +1,18 @@
-"""A request's consent to a slow plan counts for that request's re-plan. Before: a warm daemon started by a first `run`
-without `--accept-slow` got a second `run --accept-slow`; its request ran out of device memory and the re-plan said
-"Prism gives the same plan (single_gpu) ... consent to a slow plan (--accept-slow) lets the run descend" — the daemon's
-re-plan reads the daemon's grant (`InferenceEngine._slow_consent_granted`, armed as `Replan.consented`), set only at
-its start or by `grant_slow_consent` when a planned slow plan was pending, and the request's own consent never reached it.
+"""A request's consent to a slow plan counts for that request's re-plan, and for no other request. Before: a warm daemon
+started by a first `run` without `--accept-slow` got a second `run --accept-slow`; its request ran out of device memory
+and the re-plan said "consent to a slow plan (--accept-slow) lets the run descend" — the request's consent never reached
+the re-plan. Then the request's consent was made the daemon's grant (`grant_slow_consent`): after ONE consenting
+request, every later request of any client that ran out of device memory stepped down to a slower plan unasked.
 
-Now the request's consent is the daemon's grant, through the brick both doors already use (`grant_slow_consent`): the
-socket door's request carries it (`run`/`chat --accept-slow` on the warm path), the HTTP door grants on its header or body
-field whether or not a plan is pending. The grant is the daemon's session consent by design (the HTTP door's tests:
-one consent, later requests run), so a later request of the same daemon runs with it too.
+Now the request carries its consent (`Operation.accept_slow`, bound on the worker around that request's work by
+`core.slow_consent.request_consent`, read with the daemon's own grant by `InferenceEngine._slow_consented`, armed as
+`Replan.consented`). A daemon started with `--accept-slow` keeps its session-wide grant; the HTTP door grants the
+daemon's consent only to a PENDING slow plan (its 409 flow), as before.
 
-What each test would do if the code were wrong: the consented request is refused as before, or its consent reaches the
-engine's parameters (red); a request without consent descends (red); the warm client drops the flag (red); the HTTP
-door ignores a consent when no planned slow plan is pending (red)."""
+What each test would do if the code were wrong: the consented request is refused, or its consent reaches the engine's
+parameters (red); a request without consent descends (red); a request after a consenting one descends (red); a daemon
+started with consent refuses (red); the warm client drops the flag (red); the HTTP door grants the daemon's consent
+when no plan is pending, or its request runs without its own consent (red)."""
 from __future__ import annotations
 
 import socket
@@ -31,7 +32,7 @@ REFUSAL = ("transformer ran out of device memory again after its one re-plan in 
 class _Engine:
     """The daemon's engine as far as consent goes: the grant and its pending question are InferenceEngine's own, and a
     request that runs out of device memory descends only when the executor's re-plan, armed as the daemon arms it
-    (`consented=lambda: self._slow_consent_granted`), is consented (`RuntimeExecutor._slow_consented`)."""
+    (`consented=self._slow_consented`), is consented (`RuntimeExecutor._slow_consented`)."""
 
     family = "llm"
     tokenizer = None
@@ -41,26 +42,30 @@ class _Engine:
     _session = None
     grant_slow_consent = InferenceEngine.grant_slow_consent
     slow_plan_consent_pending = InferenceEngine.slow_plan_consent_pending
+    _slow_consented = InferenceEngine._slow_consented
 
-    def __init__(self):
-        self._slow_consent_granted, self._prewarm_deferred, self._slow_plan_assessment = False, False, None
+    def __init__(self, accept_slow=False):
+        self._slow_consent_granted, self._prewarm_deferred, self._slow_plan_assessment = accept_slow, False, None
 
     def sync_devices(self):
         pass
 
     def generate(self, prompt="", **params):
-        assert not params, f"the consent is the daemon's grant, never an engine parameter: {params}"
+        assert not params, f"the consent is the request's, never an engine parameter: {params}"
         executor = types.SimpleNamespace(replan=Replan(is_device_oom=lambda e: True, record_growth=lambda: None,
-                                                       solve=lambda **kw: None,
-                                                       consented=lambda: self._slow_consent_granted))
+                                                       solve=lambda **kw: None, consented=self._slow_consented))
         if not RuntimeExecutor._slow_consented(executor):
             raise RuntimeError(REFUSAL)
         return {"text": "descended to the next slower plan", "tokens": 1}
 
 
+def _daemon(accept_slow=False):
+    return ServingDaemon("fake", "fake-profile", engine=_Engine(accept_slow))
+
+
 @pytest.fixture
 def daemon():
-    d = ServingDaemon("fake", "fake-profile", engine=_Engine())
+    d = _daemon()
     a, b = socket.socketpair()
     yield d, a
     a.close()
@@ -78,8 +83,29 @@ def test_a_request_with_consent_descends_and_one_without_is_refused(daemon):
     assert "--accept-slow" in str(refused.get("error")), refused
     got = _generate(daemon, accept_slow=True)
     assert not got.get("error") and "descended" in str(got), got
-    # the grant is the daemon's session consent, by design (the HTTP door's own): a later request runs with it
-    assert d._engine._slow_consent_granted is True
+
+
+def test_a_request_s_consent_is_never_the_next_request_s(daemon):
+    d, _conn = daemon
+    got = _generate(daemon, accept_slow=True)
+    assert not got.get("error") and "descended" in str(got), got
+    later = _generate(daemon)
+    assert "--accept-slow" in str(later.get("error")), later
+    assert d._engine._slow_consent_granted is False and d._engine.slow_plan_consent_pending() is None
+    from neurobrix.core.slow_consent import request_consented
+    assert request_consented() is False
+
+
+def test_a_daemon_started_with_consent_consents_for_every_request():
+    d = _daemon(accept_slow=True)
+    a, b = socket.socketpair()
+    try:
+        for _ in range(2):
+            got = d._dispatch({"method": "generate", "params": {"prompt": "p"}}, a)
+            assert not got.get("error") and "descended" in str(got), got
+    finally:
+        a.close()
+        b.close()
 
 
 def test_the_warm_client_carries_the_request_s_consent(monkeypatch):
@@ -127,14 +153,15 @@ def test_the_warm_client_carries_the_request_s_consent(monkeypatch):
     assert sent and "accept_slow" not in sent[0], sent
 
 
-def test_the_http_door_grants_a_request_s_consent_when_no_plan_is_pending(monkeypatch):
+def test_the_http_door_carries_a_request_s_consent_without_granting_the_daemon_s(monkeypatch):
     from tests.unit.serving.test_http_slow_plan_consent import _FakeDaemon, _request
     from neurobrix.serving.openai_api.door import HttpDoor
     from neurobrix.triton.prism.slow_plan import SlowPlanAssessment
     fast = SlowPlanAssessment(False, "single_gpu", "Single GPU", 2.0, None, "~2s")
     daemon = _FakeDaemon(fast, granted=False)
     monkeypatch.setattr("neurobrix.serving.openai_api.routes.chat_completions",
-                        lambda _door, _handler, body: {"ok": True, "body_keys": sorted(body.keys())})
+                        lambda _door, handler, body: {"ok": True, "body_keys": sorted(body.keys()),
+                                                      "accept_slow": handler.accept_slow})
     door = HttpDoor(daemon, host="127.0.0.1", port=0,
                     settings={"http_host": "127.0.0.1", "http_port": 0, "http_max_queued": 8, "http_max_body_mb": 4})
     door.open()
@@ -142,15 +169,32 @@ def test_the_http_door_grants_a_request_s_consent_when_no_plan_is_pending(monkey
         base = f"http://127.0.0.1:{door.port}"
         st, body = _request(f"{base}/v1/chat/completions", method="POST",
                             body={"model": "m", "messages": [{"role": "user", "content": "hi"}]})
-        assert st == 200 and daemon.grant_calls == 0, (st, body)
+        assert st == 200 and daemon.grant_calls == 0 and body["accept_slow"] is False, (st, body)
         st, body = _request(f"{base}/v1/chat/completions", method="POST", headers={"X-NeuroBrix-Accept-Slow": "1"},
                             body={"model": "m", "messages": [{"role": "user", "content": "hi"}]})
-        assert st == 200 and daemon.grant_calls == 1, (st, body)
+        assert st == 200 and daemon.grant_calls == 0 and body["accept_slow"] is True, (st, body)
         st, body = _request(f"{base}/v1/chat/completions", method="POST",
                             body={"model": "m", "accept_slow": True, "messages": [{"role": "user", "content": "hi"}]})
-        assert st == 200 and daemon.grant_calls == 2 and "accept_slow" not in body["body_keys"], (st, body)
+        assert st == 200 and daemon.grant_calls == 0 and "accept_slow" not in body["body_keys"], (st, body)
+        assert body["accept_slow"] is True, body
+        st, body = _request(f"{base}/v1/chat/completions", method="POST",
+                            body={"model": "m", "messages": [{"role": "user", "content": "again"}]})
+        assert st == 200 and daemon.grant_calls == 0 and body["accept_slow"] is False, (st, body)
     finally:
         door.close()
+
+
+def test_the_http_request_s_consent_is_bound_around_its_own_work_only(daemon):
+    """routes._run puts the handler's consent on the operation; the daemon binds it on the worker around that work."""
+    from neurobrix.core.slow_consent import request_consented
+    from neurobrix.serving.openai_api import routes
+    d, _conn = daemon
+    door = types.SimpleNamespace(daemon=d, settings={"http_max_queued": 8}, watch=lambda *_a: None)
+    seen = []
+    for given in (True, False):
+        handler = types.SimpleNamespace(requested_op_id=lambda: None, op_id=None, accept_slow=given)
+        routes._run(door, handler, "chat", lambda: seen.append(request_consented()) or {})
+    assert seen == [True, False] and request_consented() is False, seen
 
 
 def test_a_slower_plan_asked_mid_request_is_the_structured_409(daemon):
@@ -171,7 +215,7 @@ def test_a_slower_plan_asked_mid_request_is_the_structured_409(daemon):
                 raise RuntimeError(f"transformer re-planned: {inner}") from inner
         return _go
     door = types.SimpleNamespace(daemon=d, settings={"http_max_queued": 8}, watch=lambda *_a: None)
-    handler = types.SimpleNamespace(requested_op_id=lambda: None, op_id=None)
+    handler = types.SimpleNamespace(requested_op_id=lambda: None, op_id=None, accept_slow=False)
     with pytest.raises(errors.SlowConsentApiError) as got:
         routes._run(door, handler, "chat", _work(asked))
     body = got.value.body()

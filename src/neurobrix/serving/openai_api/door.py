@@ -294,13 +294,14 @@ class _Handler(BaseHTTPRequestHandler):
         elif form is not None and "accept_slow" in form:
             body_ok = header_grants_slow_consent(str(form.pop("accept_slow")))
         header_ok = header_grants_slow_consent(self.headers.get(SLOW_CONSENT_HEADER))
-        # a request's consent is the daemon's grant whether or not its plan asks for one now: a plan a re-plan after a
-        # device out-of-memory gives this request is consented to by it (`Replan.consented`)
-        if header_ok or body_ok:
-            self.door.daemon.grant_slow_consent()
-            return
+        # the request's consent counts for its own work (`routes._run` carries it on its operation: a plan a re-plan
+        # after a device out-of-memory gives this request runs, `Replan.consented`), never for the request after it
+        self.accept_slow = header_ok or body_ok
         pending = self.door.daemon.slow_plan_consent_pending()
         if pending is None:
+            return
+        if self.accept_slow:                    # the daemon's planned slow plan, consented to: the session's grant
+            self.door.daemon.grant_slow_consent()
             return
         raise errors.SlowConsentApiError(self.door.daemon.served_name(), pending)
 
@@ -337,6 +338,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _serve(self) -> None:
         verb = self.command                     # the request's method, as http.server parsed it
         self.op_id = None
+        self.accept_slow = False                # the request's own consent to a slow plan (_require_slow_consent)
         self.note = None                        # the request's informational note, sent as a header (send_note)
         self._sse = None
         door = self.door

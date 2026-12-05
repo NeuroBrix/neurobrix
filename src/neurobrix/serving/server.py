@@ -65,6 +65,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurobrix import decode_progress, decode_stop
+from neurobrix.core.slow_consent import request_consent
 from neurobrix.serving.engine import InferenceEngine
 from neurobrix.serving.operations import OperationTable, Operation, serving_settings
 from neurobrix.serving.fault_watchdog import abort_on_sticky_fault
@@ -806,15 +807,15 @@ class ServingDaemon:
         """One work request of the socket door: an operation run on the worker,
         its stream events sent on `conn` as they come, then its reply."""
         stream = method == "generate" and bool(params.pop("stream", False))
-        # the request's consent to a slow plan (`--accept-slow`): the daemon's own grant, as the HTTP door gives it —
-        # the plan a re-plan after a device out-of-memory gives this request then runs (`Replan.consented`)
-        if params.pop("accept_slow", False) is True:
-            self.grant_slow_consent()
+        # the request's consent to a slow plan (`--accept-slow`): this request's only, carried on its operation — the
+        # plan a re-plan after a device out-of-memory gives it then runs (`Replan.consented`); never the daemon's grant
+        accept_slow = params.pop("accept_slow", False) is True
         deliver = None
         try:
             op = self._ops.open(method, requested_id)
         except ValueError as e:
             return make_response(error=f"refused: {e}")
+        op.accept_slow = accept_slow
         if stream:
             deliver = stream_listener(conn, self._engine, op.op_id,
                                       on_send_failure=lambda e: self._orphan(op, e),
@@ -857,7 +858,8 @@ class ServingDaemon:
                 result, error, api_code, failure = None, None, None, None
                 try:
                     self._ensure_loaded()
-                    result = work()
+                    with request_consent(op.accept_slow):          # this request's consent, for its work only
+                        result = work()
                 except Exception as e:
                     traceback.print_exc()
                     failure = e

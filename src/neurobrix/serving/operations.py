@@ -92,6 +92,7 @@ class Operation:
         self.detail: Optional[str] = None
         self.api_code: Optional[str] = None   # a failure that is the request's fault (its exception's api_code)
         self.slow_consent: Optional[Dict[str, Any]] = None   # a slow plan asked mid-request: its question's record
+        self.accept_slow = False   # this request's own consent to a slow plan (bound around its work only)
 
     def record(self) -> Dict[str, Any]:
         rec = {"op_id": self.op_id, "method": self.method, "state": self.state,
