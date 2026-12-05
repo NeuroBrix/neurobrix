@@ -12,12 +12,29 @@ index expects it in — before any op runs.
 """
 
 import json
+import re
 import struct
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 
 _SHOWN = 20          # the refusals list at most this many weights, then say how many more
+
+# Matches NeuroTax singular (block.N.) and vendor plurals (blocks.N.,
+# layers.N., model.layers.N., encoder.layers.N., decoder.layers.N.).
+# Extracts the integer block index as group(1); non-block names
+# (embeddings, final norms, heads, embedders) return no match.
+BLOCK_RE = re.compile(
+    r"(?:blocks?|layers|model\.layers|encoder\.layers|decoder\.layers)\.(\d+)\."
+)
+
+
+def is_block_key(key: str) -> bool:
+    """Whether a weight belongs to a numbered block. Its complement — the token
+    embedding, a head, the norms, the embedders — is what a flow may read by name
+    outside the graph; the ONE definition loaders, sequence introspection, and Prism
+    all read."""
+    return bool(BLOCK_RE.search(key))
 
 
 def read_safetensors_header_from(f) -> Tuple[dict, int]:

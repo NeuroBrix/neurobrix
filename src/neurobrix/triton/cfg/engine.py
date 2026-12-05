@@ -20,7 +20,7 @@ from nbxtensor.tensor import NBXTensor
 from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
 from nbxtensor.memory.allocator import DeviceAllocator
 from neurobrix.core.runtime.debug import DEBUG
-from neurobrix.core.cfg_steps import CFGMode, CFGSteps   # the state and steps both engines share
+from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component   # shared CFG rules
 from neurobrix.core.runtime.resolution.negative_text_mask import negative_mask_for as _negative_mask_for
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
 from neurobrix.triton import i2v_conditioning as _i2v
@@ -49,18 +49,6 @@ def _resolve_optional_port(variable_resolver: Any, port: str) -> Any:
 
 if TYPE_CHECKING:
     from neurobrix.core.flow.base import FlowContext
-
-
-def guidance_embedding_component(topology: dict):
-    """The first loop component that takes a `guidance` input (a guidance-embedding model,
-    Flux-style): classifier-free guidance then runs NO batch-2 pass — the scale is embedded. None
-    when no loop component declares one. The CFG engine and the derived census both ask it."""
-    loop_components = topology.get("flow", {}).get("loop", {}).get("components", [])
-    components_data = topology.get("components", {})
-    for comp_name in loop_components:
-        if "guidance" in components_data.get(comp_name, {}).get("interface", {}).get("inputs", []):
-            return comp_name
-    return None
 
 
 class TritonCFGEngine(CFGSteps):

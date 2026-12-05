@@ -2475,7 +2475,9 @@ STORED_DTYPES = {"bfloat16": "BF16", "float32": "F32", "float16": "F16"}
 def generated_profile(hardware_id: Optional[str]) -> Optional[Path]:
     """The generated profile (`default-*`) of `hardware_id` that a first-launch or owed measure writes, or None: a
     committed profile is never written, and no file has nothing to complete
-    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures."""
+    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures. Relies on the CLI door
+    (`cli/commands/run.py`) refusing `NBX_CENSUS=1` in PyTorch modes (`--compiled`, `--sequential`), so no census
+    shadow ever reaches this PyTorch-branch guard."""
     if not str(hardware_id).startswith("default"):
         return None
     path = HARDWARE_DIR / f"{hardware_id}.yml"
