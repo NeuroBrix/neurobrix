@@ -5,7 +5,10 @@ One mixin per strategy, inherited first by its PyTorch class (the Triton classes
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
+
+if TYPE_CHECKING:
+    from neurobrix.pytorch.strategies.base import StrategyContext
 
 
 

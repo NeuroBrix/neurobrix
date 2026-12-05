@@ -41,7 +41,10 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:
+    from packaging.requirements import Requirement
 _log = logging.getLogger(__name__)
 
 #: The allocator environment variables torch reads: the unified name and the CUDA and HIP legacy
