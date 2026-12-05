@@ -37,9 +37,9 @@ def test_each_shipped_python_build_is_aliased_one_hop_to_the_directory_generator
 def test_each_new_alias_names_evidence_that_exists_with_its_sha256():
     import hashlib
     repo = DIR.parents[5]
-    for a in _aliases()["aliases"]:
-        if _ident(a["from"]) not in SHIPPED_BUILDS.values():
-            continue
+    targets = [a for a in _aliases()["aliases"] if _ident(a["from"]) in SHIPPED_BUILDS.values()]
+    assert sorted(_ident(a["from"]) for a in targets) == sorted(SHIPPED_BUILDS.values()), "an alias of a shipped build is missing"
+    for a in targets:
         ev = a["evidence"]
         path = repo / ev["path"]
         assert path.exists(), path
