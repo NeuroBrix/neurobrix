@@ -21,6 +21,7 @@
    "src/neurobrix/pytorch/prism/expert_topology.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.backend.device_measure",
+   "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.backend.install_help",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.memory",
    "src/neurobrix/pytorch/prism/flow_bindings.py -> neurobrix.triton.symbols",
    "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor",

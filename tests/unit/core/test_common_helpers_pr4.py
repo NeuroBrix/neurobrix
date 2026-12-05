@@ -266,37 +266,6 @@ def test_pci_display_devices_matches_nbxtensor_install_help(tmp_path):
     assert eng_pci(str(tmp_path)) == lib_pci(str(tmp_path))
 
 
-def test_one_device_env_matches_nbxtensor_for_cuda_hip_and_darwin(monkeypatch):
-    from nbxtensor.backend import install_help as lib_ih
-    from nbxtensor.backend import runtime as lib_rt
-    from neurobrix.core.runtime import device_visibility as dv
-
-    # CUDA
-    monkeypatch.setattr(lib_rt, "backend_table", lambda: {"visible_env": ("CUDA_VISIBLE_DEVICES",)})
-    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,5")
-    assert dv.one_device_env(1)["CUDA_VISIBLE_DEVICES"] == lib_ih.one_device_env(1)["CUDA_VISIBLE_DEVICES"] == "5"
-    with pytest.raises(RuntimeError):
-        dv.one_device_env(2)
-
-    # Unset CUDA/HIP -> sets CUDA_VISIBLE_DEVICES to device index
-    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
-    monkeypatch.setattr(dv.sys, "platform", "linux")
-    assert dv.one_device_env(3)["CUDA_VISIBLE_DEVICES"] == lib_ih.one_device_env(3)["CUDA_VISIBLE_DEVICES"] == "3"
-
-    # ROCm/HIP
-    monkeypatch.setattr(lib_rt, "backend_table", lambda: {"visible_env": ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")})
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,2")
-    assert dv.one_device_env(1)["HIP_VISIBLE_DEVICES"] == lib_ih.one_device_env(1)["HIP_VISIBLE_DEVICES"] == "2"
-
-    # macOS Metal with no visible_env set refuses
-    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    monkeypatch.setattr(dv.sys, "platform", "darwin")
-    with pytest.raises(RuntimeError):
-        dv.one_device_env(0)
-
-
 def test_fp16_range_scan_matches_nbxtensor_across_dtypes_and_boundaries(tmp_path):
     from nbxtensor.io.safetensors import fp16_range_scan as lib_scan
     from neurobrix.nbx.safetensors_scan import fp16_range_scan as eng_scan

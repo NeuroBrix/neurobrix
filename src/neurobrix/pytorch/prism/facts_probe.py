@@ -274,7 +274,7 @@ def card_facts_in_a_child(index: int) -> dict:
     import json
     import subprocess
     import sys
-    from neurobrix.core.runtime.device_visibility import one_device_env
+    from nbxtensor.backend.install_help import one_device_env
     code = ("import json; from neurobrix.pytorch.prism import autodetect as A; "
             "print('CARD_FACTS ' + json.dumps(A.runtime_card_facts(0)))")
     env = dict(one_device_env(int(index)), PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
