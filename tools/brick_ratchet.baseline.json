@@ -644,7 +644,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::_detect_cpu_windows": [
-    77,
+    66,
     5
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::_detect_vendor_windows": [
@@ -768,7 +768,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    595,
+    580,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -996,7 +996,7 @@
     5
    ],
    "src/neurobrix/triton/prism/autodetect.py::_detect_cpu_windows": [
-    77,
+    66,
     5
    ],
    "src/neurobrix/triton/prism/autodetect.py::_detect_vendor_windows": [
@@ -1124,7 +1124,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    595,
+    580,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -1291,10 +1291,10 @@
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2495,
    "src/neurobrix/core/runtime/graph_executor.py": 3289,
-   "src/neurobrix/pytorch/prism/autodetect.py": 1824,
-   "src/neurobrix/pytorch/prism/solver.py": 6062,
-   "src/neurobrix/triton/prism/autodetect.py": 1815,
-   "src/neurobrix/triton/prism/solver.py": 6197,
+   "src/neurobrix/pytorch/prism/autodetect.py": 1823,
+   "src/neurobrix/pytorch/prism/solver.py": 6060,
+   "src/neurobrix/triton/prism/autodetect.py": 1814,
+   "src/neurobrix/triton/prism/solver.py": 6194,
    "src/neurobrix/triton/sequence.py": 2452
   },
   "mute": [

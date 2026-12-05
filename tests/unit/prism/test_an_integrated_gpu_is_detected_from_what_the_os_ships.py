@@ -214,6 +214,9 @@ def test_windows_states_its_memory_through_cim_or_the_profile_is_refused(monkeyp
             return subprocess.CompletedProcess(cmd, 0, answer, "")
         return subprocess.CompletedProcess(cmd, 1, "", "")
     monkeypatch.setattr(autodetect.subprocess, "run", run)
+    import ctypes, types      # this test is about the memory: the processor's features are asked of a stand-in kernel32
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(
+        kernel32=types.SimpleNamespace(IsProcessorFeaturePresent=lambda pf: False)), raising=False)
     answer = "16541928\n"
     assert autodetect._detect_cpu_windows()["ram_mb"] == 16541928 // 1024
     answer = ""

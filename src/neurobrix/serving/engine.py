@@ -137,6 +137,7 @@ class InferenceEngine:
         self._agent_folds = []     # the histories the agent path compacted (serving/session.reuse_folds)
         self._is_loaded = False
         self._warm_serving = False  # True if strategy supports persistent weights
+        self._topo_path = None     # the container's topology: its flow's phases decide warm serving
         self._device = None        # Primary device string (set during load)
         self._slow_consent_granted = bool(accept_slow)
         self._defer_slow_consent = bool(defer_slow_consent)
@@ -213,7 +214,7 @@ class InferenceEngine:
         # the serving path plan for a request nobody sent — and it is the SAME
         # InputConfig the CLI now fills from the request.
         # The container's own output size, as the executor renders it (one authority).
-        _topo_path = cache_path / "topology.json"
+        self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
         _topo_components = (json.load(open(_topo_path)).get("components") or {}) if _topo_path.exists() else {}
         height, width, vae_scale = _container_extent(manifest, cached_defaults, _topo_components)
         num_frames, temporal_compression = _temporal_axis(cached_defaults)
@@ -562,22 +563,29 @@ class InferenceEngine:
                 self._adopt_plan(self._executor.plan)
 
     def _resolve_warm_serving(self, plan, topo_path: Optional[Path] = None) -> bool:
-        """Resolve warm vs cold serving from Prism's residency_plan (or legacy loading_mode)."""
+        """Warm serving — the executor persistent, the flow releasing nothing between its phases — only where the plan
+        holds its components together: an eager plan, or a plan that loads on demand whose flow holds every component
+        during a request (`holds_every_component`, the phases Prism priced it by). A residency tier that streams from
+        disk is cold. A plan that loads on demand was priced phase by phase (`_phase_peak`): each zero3 component's
+        resident blocks granted the room its own phase leaves. Served warm because its residency tier was host_pinned,
+        Sana on a V100-16GB another process held 12 390 MB of kept the text encoder's 2 610 MB of resident blocks
+        beside the transformer's 2 614 MB with 3 452 MB free, out of memory on both engines. Without the topology
+        (a stub plan) the residency tier decides, as it did."""
         residency = getattr(plan, "residency_plan", None)
-        if residency is not None:
-            return residency.residency_tier != "disk_stream"
+        if residency is not None and residency.residency_tier == "disk_stream":
+            return False
         if getattr(plan, "loading_mode", "lazy") == "eager":
             return True
         if topo_path is not None and topo_path.exists():
             from neurobrix.core.flow.base import holds_every_component
             engine_of = _branch_door.names("prism", "host_footprint", "engine_of")[0]
             return bool(holds_every_component(json.load(open(topo_path)), engine_of(self.mode), plan.components))
-        return False
+        return residency is not None
 
     def _adopt_plan(self, plan) -> None:
         """The plan a request re-planned to becomes the daemon's: its device, warm or cold serving, and its status."""
         old, self._plan, self._device = self._plan.strategy, plan, plan.primary_device
-        self._warm_serving = self._resolve_warm_serving(plan)
+        self._warm_serving = self._resolve_warm_serving(plan, getattr(self, "_topo_path", None))
         self._executor._persistent_mode = self._warm_serving
         _log.warning(f"[NeuroBrix] the daemon now serves {self.model_name} under the re-planned {plan.strategy} "
                      f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")

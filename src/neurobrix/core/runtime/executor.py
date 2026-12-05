@@ -43,13 +43,28 @@ from neurobrix.core.runtime.torch_allocator import (configure_torch_allocator, c
 from neurobrix.core.runtime.phase_trace import load_span
 
 
-def _release_device_memory(mode: str, device) -> None:
-    """Each engine's own release of `device`: sync, collect, the allocator's cache returned to the driver."""
+def _release_device_memory(mode: str, device, component_released: bool = False) -> None:
+    """Each engine's own release of `device`: sync, collect, the allocator's cache returned to the driver.
+
+    `component_released` (a component's weights released, `_unload_component_weights`): on the Triton branch the
+    expandable range's free chunks go back to the driver too (`give_back_cached`). The flow release empties the pool
+    and leaves them mapped, the next request's pages, and they are counted live. Every block a component's run and its
+    zero3 ratchet took from the range (activations, the window, the blocks kept on the card) then stayed held from
+    the driver after its release: on a V100-16GB with 3 452 MB free, Sana's text encoder left 1 554 MB, the
+    transformer 2 454 MB, under a VAE whose weights are a driver allocation (out of memory at its upsample). The
+    compiled engine's release returns torch's cache whole. Not between a stream's chunks (the same component,
+    the same pages)."""
     if _branch_door.module("prism", "host_footprint").engine_of(mode) == "compiled":
         from neurobrix.core.memory.manager import release_flow_memory
-    else:                                         # the Triton branch's own (R33: no torch imported there)
-        from nbxtensor.memory.memory_pool import release_flow_memory
+        release_flow_memory(device)
+        return
+    from nbxtensor.memory.memory_pool import release_flow_memory     # the Triton branch's own (R33: no torch there)
     release_flow_memory(device)
+    if component_released:
+        import re
+        from nbxtensor import memory as nbx_memory
+        for idx in sorted({int(i) for i in re.findall(r"[a-z]+:(\d+)", str(device or ""))}):   # "fgp:cuda:0,cuda:1"
+            nbx_memory.give_back_cached(idx)
 
 
 class RuntimeExecutor:
@@ -1218,7 +1233,8 @@ class RuntimeExecutor:
         for name, ex in list(self.executors.items()):
             self._unload_component_weights(name)
             getattr(ex, "release_invariant_state", lambda: None)()
-        _release_device_memory(self.mode, self._get_primary_device())
+        # every component released: the re-plan reads the card's free memory, the range's free chunks returned
+        _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
         try:
             new_plan = self.replan.solve()
         except RuntimeError as refusal:
@@ -1711,7 +1727,7 @@ class RuntimeExecutor:
                 executor._devices_computed = False
             # ONE collect per released component (the reference GPU host 2026-11-04 08:14; never per segment, 4d1187f9): cycles still
             # holding device memory leave before the next component (mochi's VAE met 1-2 GB of them on Metal)
-            _release_device_memory(self.mode, getattr(executor, "device", None))
+            _release_device_memory(self.mode, getattr(executor, "device", None), component_released=True)
 
     # ========== UTILITY METHODS ==========
 
