@@ -37,14 +37,14 @@ def test_the_door_prices_in_and_out_against_the_capacity_prism_plans_against():
 
 def test_the_register_round_trips_and_refuses_a_line_it_cannot_read(tmp_path):
     p = tmp_path / "refused.16g.jsonl"
-    assert AC.read_refused(p) == {}
+    assert AC.C.read_refused(p) == {}
     AC.record_refusal(p, RMS, repr(KEY), 10, 9, 16, "too large")
     AC.record_refusal(p, RMS, repr(KEY), 11, 9, 16, "too large again")          # replaced, not added
-    rows = AC.read_refused(p)
+    rows = AC.C.read_refused(p)
     assert list(rows) == [(RMS, repr(KEY))] and rows[(RMS, repr(KEY))]["asked_bytes"] == 11
     p.write_text(p.read_text() + "not json\n")
     with pytest.raises(ValueError, match="not a refusal line"):
-        AC.read_refused(p)
+        AC.C.read_refused(p)
 
 
 def _loop(monkeypatch, tmp_path, memory_mb, calls):
@@ -73,7 +73,7 @@ def test_a_pass_that_fills_what_is_missing_does_not_draw_a_refused_key_again(nee
     calls = []
     first = _loop(monkeypatch, tmp_path, 16384, calls)
     assert first["oversize"] == 1 and first["failed"] == 0 and len(calls) == 1
-    reg = AC.read_refused(AC.refused_path("nvidia", "volta", 16, root=tmp_path))
+    reg = AC.C.read_refused(AC.C.refused_path("nvidia", "volta", 16, root=tmp_path))
     assert (RMS, AC.C.key_repr(KEY)) in reg
     second = _loop(monkeypatch, tmp_path, 16384, calls)
     assert second.get("refused_known") == 1 and len(calls) == 1, (second, calls)

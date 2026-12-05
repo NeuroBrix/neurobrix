@@ -210,29 +210,6 @@ def _room(card_bytes) -> "H.Room":
     return H.Room(int(card_bytes), int(int(card_bytes) * float(PRISM_DEFAULTS["safety_margin"])))
 
 
-def refused_path(vendor: str, profile: str, memory_class: int, root: Optional[Path] = None) -> Path:
-    """The class's register of keys refused by size (`refused.<cls>g.jsonl`), in the certified directory beside the
-    proofs, committed by the same checkpointer; one line per (kernel, key)."""
-    return C.file_for(vendor, profile, "x", "x", root=root).parent / f"refused.{int(memory_class)}g.jsonl"
-
-
-def read_refused(path: Path) -> Dict[Tuple[str, str], Dict[str, Any]]:
-    """{(kernel qual, key repr): its refusal}; an absent register is an empty one. A line that does not parse is
-    refused by name — a register that silently dropped a line would retry, or skip, the wrong key."""
-    out: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    if not path.exists():
-        return out
-    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            r = json.loads(line)
-            out[(r["kernel"], r["key"])] = r
-        except (ValueError, KeyError) as exc:
-            raise ValueError(f"{path}:{n}: not a refusal line ({exc}): {line[:120]}") from exc
-    return out
-
-
 def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, card: int, reason: str) -> None:
     """The refusal written (replacing the key's earlier one), atomically and under a lock: certifiers of one class
     run on several cards at once."""
@@ -242,7 +219,7 @@ def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, c
     with open(str(path) + ".lock", "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
-            rows = read_refused(path)
+            rows = C.read_refused(path)
             rows[(qual, ktext)] = {"kernel": qual, "key": ktext, "asked_bytes": int(asked), "usable_bytes": int(usable),
                                    "card_bytes": int(card), "reason": reason,
                                    "date": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
@@ -568,8 +545,8 @@ def _read_certifying_device() -> Optional[Dict[str, Any]]:
     """The card the certifying run executes on — the device `from_numpy`
     places the synthesized inputs on (`nbxtensor.device.current()`), read in
     the Prism hardware profile in force: index, name, memory. The proof says
-    which card's memory it was made on, and an entry is served only to that
-    memory class (register 56). None when the card is not in the profile —
+    which card's memory it was made on: served first to that memory class, then to the
+    other class of the same profile (one die). None when the card is not in the profile —
     the certifier then REFUSES to write the entry (`file_certification`)."""
     try:
         from nbxtensor import device
@@ -1671,8 +1648,9 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     log(f"[certify] hardware profile {hw_id}: has_native_bf16={_has_native_bf16()} — the wrappers' dtype policy in force")
     from nbxtensor.ops import autotune_cache as atc
     tuners = {qual: t for qual, t in atc._autotuners()}
-    # The card this run certifies on, read once (register 56): every proof
-    # names it, `--only-missing` asks per its memory class, and a card the
+    # The card this run certifies on, read once: every proof names the class
+    # it was made on, `--only-missing` asks the library (a proof on either
+    # class of the profile covers the key), and a card the
     # profile in force does not describe is refused at entry — an entry made
     # on it could never say its class and would be served to no card.
     certifying_device = _certifying_device()
@@ -1947,8 +1925,8 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
     from neurobrix.core.config.system import PRISM_DEFAULTS
     card_bytes = int(certifying_device["memory_mb"]) * 2**20
     usable_now = int(card_bytes * float(PRISM_DEFAULTS["safety_margin"]))
-    refusals = refused_path(vendor, profile, certifying_class, root=root)
-    refused = read_refused(refusals)
+    refusals = C.refused_path(vendor, profile, certifying_class, root=root)   # the library reads the register too
+    refused = C.read_refused(refusals)
     for qual, keys in shapes.items():
         tuner = tuners.get(qual)
         if tuner is None:
