@@ -775,7 +775,7 @@ class TritonDtypeEngine:
             from nbxtensor.ops import wrappers as _w
             if amp_fp32_output_dtype(cname, gname, _w._NBX_ACTIVATIONS_FP16_SAFE,
                                      force_cast_back, built) != cname:
-                return result          # fp16 without the contract, or a non-bf16 graph: fp32
+                return result          # fp16 without the contract, non-bf16 graph, or built-fp32 output: fp32
             # every floating tensor of the result, a `native_*_norm` tuple included — the compiled engine's
             # `_to_compute_dtype` / half-IO norms under the contract. The fp16 cast was the single-tensor one
             # (a tuple kept its kernel's dtypes, 2026-09-28): a half graph's layer norms then stored fp32 on this

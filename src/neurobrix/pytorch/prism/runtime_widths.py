@@ -719,12 +719,13 @@ class _AtenRules(_Rules):
             if name in ATEN_AMP_FP32_OPS:                                   # :728-753
                 if contract and name in ATEN_FP32_OPS_HALF_IO:
                     return c
-                # The store is the engine's `amp_fp32_output_dtype(c, graph, False, narrowed)`
+                # The store is the engine's `amp_fp32_output_dtype(c, graph, False, narrowed, built)`
                 # (the library's rule, nbxtensor/dtype/outputs.py, which both engines import):
-                # bf16 -> bf16 on a bf16 graph, fp32 on another;
-                # fp16 -> C only when narrowed.
+                # bf16 -> bf16 on a bf16 graph (unless built float32 and not narrowed), fp32 on another;
+                # fp16 -> C only when narrowed (and built float32 keeps fp32 unless narrowed).
                 return _tdt.amp_fp32_output_dtype(
-                    c, self.graph_dtype, False, contract and uid in self.contract.narrow_op_uids)
+                    c, self.graph_dtype, False, contract and uid in self.contract.narrow_op_uids,
+                    _tdt.built_output_dtype_name(op))
             if name in ATEN_AMP_FP16_OPS:                                   # :754-791
                 if is_built_fp32_island(op, self.graph_dtype):
                     return "float32"        # the build's own fp32 island: `_make_fp32_wrapper`, fp32 kept
