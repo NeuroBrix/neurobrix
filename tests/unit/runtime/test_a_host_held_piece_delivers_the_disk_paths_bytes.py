@@ -7,23 +7,32 @@ pinned share goes through `pin_in_one_block` (a stand-in here: no card to regist
 (`upload_held`, counted). A forced refusal (`NBX_FORCE_PIN_REFUSAL=1`) keeps it pageable, same bytes, no error.
 
 Triton (`triton.weight_loader.held_component_weights`): the first load keeps each weight's bytes in the form its
-placement reads (`held_form`), every later one places them (`place_held_weights`); the device is a stand-in: the
-library's `place_in_arena` runs for real, its host-to-device copy and its on-device bfloat16 widening captured.
+placement reads (the library's `held_form`), every later one places them (the library's `place_held`); the piece meant
+page-locked is page-locked through the library's `pin_host_buffer`, in one buffer, and a refused answer or the forced
+refusal holds it pageable, said once. The device is a stand-in: the library's `place_in_arena` runs for real, its
+host-to-device copy and its on-device bfloat16 widening captured; the pin is a stand-in answering a `HostPin`.
 
 What each test would do if the code were wrong: a second container read (red), a held weight in another dtype or with
-other bytes than the disk path's — a conversion made twice, or not made (red), a refusal raised (red)."""
+other bytes than the disk path's — a conversion made twice, or not made (red), a refusal raised (red), a piece meant
+page-locked left pageable, pinned weight by weight, or placed from bytes outside the page-locked buffer (red), the
+engine's own copy of the library's byte forms back in its loader (red)."""
 from __future__ import annotations
 
+import ast
 import ctypes
 import json
+import logging
 import struct
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from nbxtensor.dtype.convert import bf16_bits_to_f16, f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import NBXDtype
+
+from nbxtensor.memory.host_pin import NO_BACKEND, PINNED, REFUSED, UNSUPPORTED, HostPin
 
 from neurobrix.core.runtime.host_held import FORCE_PIN_REFUSAL, HostHeldPieces
 
@@ -185,8 +194,11 @@ def triton(monkeypatch, tmp_path):
     root = _container(tmp_path)
     device, reads = {}, []
 
-    def memcpy(dst, src, n, kind=0):                 # the card: what lands at each device address
+    sources = []
+
+    def memcpy(dst, src, n, kind=0):                 # the card: what lands at each device address, and from where
         assert kind == 1
+        sources.append((src, n))
         device[dst] = ctypes.string_at(src, n)
 
     def half_in_place(ptr, count, dev):              # its bfloat16 -> float16 widening, on the bytes that landed
@@ -194,6 +206,7 @@ def triton(monkeypatch, tmp_path):
     monkeypatch.setattr(SF.DeviceAllocator, "memcpy", staticmethod(memcpy))
     monkeypatch.setattr(SF, "half_in_place", half_in_place)
     monkeypatch.setattr(W._nbx_memory, "weight_arenas", _Arenas)
+    monkeypatch.setattr(SF, "WeightArenas", _Arenas)          # the library's `place_held` sizes its own arenas
     monkeypatch.setattr(W._nbx_device, "select", lambda *a: None)
     monkeypatch.setattr(W._nbx_device, "select_for_launch", lambda *a: None)
     real_reader = W.weight_reader
@@ -210,30 +223,83 @@ def triton(monkeypatch, tmp_path):
 
     def landed(weights):
         return {k: (t.nbx_dtype, device[t.data_ptr()]) for k, t in weights.items() if k != "_arenas"}
-    return W, str(root), landed, reads
+    pins = []
+
+    def pin_host_buffer(buffer):                     # the library's answer, as a card that pins gives it
+        view = memoryview(buffer)
+        at = np.frombuffer(view.cast("B"), dtype=np.uint8).__array_interface__["data"][0] if view.nbytes else 0
+        pins.append((at, view.nbytes))
+        return HostPin(pin_answer[0], "cuda", at, view.nbytes, reason=f"stand-in: {pin_answer[0]}")
+    pin_answer = [PINNED]
+    monkeypatch.setattr(W, "pin_host_buffer", pin_host_buffer)
+    return SimpleNamespace(W=W, root=str(root), landed=landed, reads=reads, sources=sources, pins=pins,
+                           answer=pin_answer)
 
 
 @pytest.mark.parametrize("compute", [NBXDtype.float16, NBXDtype.bfloat16])
-def test_triton_a_held_piece_is_read_once_and_lands_the_disk_path_s_bytes(triton, compute):
-    W, root, landed, reads = triton
-    disk = landed(W.load_component_weights(root, COMP, 0, compute))
-    assert len(reads) == len(STORED)
+def test_triton_a_held_piece_is_read_once_page_locked_in_one_buffer_and_lands_the_disk_path_s_bytes(triton, compute):
+    t = triton
+    disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, compute))
+    assert len(t.reads) == len(STORED)
     piece = _piece()
-    runs = [landed(W.held_component_weights(piece, root, COMP, 0, compute, None, None)) for _ in range(3)]
-    assert len(reads) == 2 * len(STORED)            # the held piece's one read
+    del t.sources[:]
+    runs = [t.landed(t.W.held_component_weights(piece, t.root, COMP, 0, compute, None, None)) for _ in range(3)]
+    assert len(t.reads) == 2 * len(STORED)          # the held piece's one read
     for got in runs:
         assert got == disk                           # every weight: its dtype, its bytes
     # held in the form its placement reads: the compute dtype's bytes, bfloat16 under float16 as stored
     assert piece.nbytes == sum(np.asarray(a).size * 2 for a, _ in STORED.values())
-    assert not piece.pinned                          # this engine places from pageable bytes, and says so
+    # page-locked through the library, once, in ONE buffer holding the whole piece
+    assert piece.pinned and len(t.pins) == 1 and t.pins[0][1] >= piece.nbytes
+    assert isinstance(piece.lock, HostPin) and piece.lock.device_visible
+    # every later load reads the page-locked bytes: each copy's source inside the one buffer
+    at, n = t.pins[0]
+    later = t.sources[len(STORED):]
+    assert len(later) == 2 * len(STORED) and all(at <= s and s + k <= at + n for s, k in later), (t.pins, later)
+    piece.owner.release()
+    assert piece.lock is None and piece.owner.pinned_bytes() == 0
 
 
-def test_triton_a_forced_pin_refusal_is_no_error(triton, monkeypatch):
-    W, root, landed, reads = triton
+@pytest.mark.parametrize("answer", [REFUSED, UNSUPPORTED, NO_BACKEND])
+def test_triton_a_refused_pin_holds_pageable_same_bytes_said_once(triton, answer, caplog):
+    t = triton
+    t.answer[0] = answer
+    disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, NBXDtype.float16))
+    tier = HostHeldPieces(COMP, {"pieces": [0, 1], "pinned": [0, 1]})
+    with caplog.at_level(logging.INFO, logger="neurobrix.core.runtime.host_held"):
+        got = [t.landed(t.W.held_component_weights(tier.piece(i), t.root, COMP, 0, NBXDtype.float16, None, None))
+               for i in (0, 1, 0, 1)]
+    assert got == [disk] * 4 and len(t.reads) == 3 * len(STORED)
+    assert len(t.pins) == 2 and not any(p.pinned for p in tier.pieces.values()) and tier.pinned_bytes() == 0
+    said = [r.getMessage() for r in caplog.records if "page-locking a held piece was refused" in r.getMessage()]
+    assert len(said) == 1 and f"stand-in: {answer}" in said[0], said
+
+
+def test_triton_a_forced_pin_refusal_is_no_error_said_once(triton, monkeypatch, caplog):
+    t = triton
     monkeypatch.setenv(FORCE_PIN_REFUSAL, "1")
-    disk = landed(W.load_component_weights(root, COMP, 0, NBXDtype.float16))
+    disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, NBXDtype.float16))
     piece = _piece()
-    assert [landed(W.held_component_weights(piece, root, COMP, 0, NBXDtype.float16, None, None))
-            for _ in range(2)] == [disk, disk]
+    with caplog.at_level(logging.INFO, logger="neurobrix.core.runtime.host_held"):
+        assert [t.landed(t.W.held_component_weights(piece, t.root, COMP, 0, NBXDtype.float16, None, None))
+                for _ in range(2)] == [disk, disk]
+    assert t.pins == [] and not piece.pinned
+    said = [r.getMessage() for r in caplog.records if "page-locking a held piece was refused" in r.getMessage()]
+    assert len(said) == 1 and FORCE_PIN_REFUSAL in said[0], said
     piece.owner.release()
     assert piece.owner.held_bytes() == 0
+
+
+def test_triton_loader_holds_no_byte_form_of_its_own():
+    """The held piece's byte forms and placement are the library's (`nbxtensor.io.safetensors.held_form`,
+    `place_held`); the loader imports no numpy and casts no bytes."""
+    from neurobrix.triton import weight_loader as W
+    tree = ast.parse(Path(W.__file__).read_text())
+    imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    imported |= {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert "numpy" not in imported
+    defined = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    defined |= {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+    assert not defined & {"held_form", "place_held_weights", "_NUMPY_OF"}
+    called = {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert not called & {"frombuffer", "astype", "view", "cast", "to_bf16_bits", "tobytes", "reshape"}
