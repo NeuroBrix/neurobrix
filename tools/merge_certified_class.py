@@ -87,7 +87,8 @@ def merge_generator(s_entries: dict, d_entries: dict, cls: int, gen: str) -> dic
     return {"filed_beside": filed, "source_without_that_generator": absent}
 
 
-def merge_file(src: Path, dst: Path, cls: int, apply: bool, gen: str = None) -> dict:
+def merge_file(src: Path, dst: Path, cls: int, apply: bool, gen: str = None,
+               replace_generator: bool = False) -> dict:
     s = json.loads(src.read_text(encoding="utf-8"))
     d = json.loads(dst.read_text(encoding="utf-8")) if dst.exists() else dict(s, entries={})
     s_entries, d_entries = s.get("entries") or {}, d.get("entries") or {}
@@ -116,6 +117,12 @@ def merge_file(src: Path, dst: Path, cls: int, apply: bool, gen: str = None) -> 
         # looks. So the generators are compared, and a move that would go BACKWARDS is refused
         # and counted under its own name (2026-09-17, before the two 32 GB trees were merged).
         have = destination_proof_for(d_entry, cls, slot)
+        if have is not None and not replace_generator and C.proof_backend(have) != C.proof_backend(cert.get("proof")):
+            raise SystemExit(
+                f"{src.name} {key}: the class-slot merge would REPLACE the destination's {C.proof_backend(have)} "
+                f"certification for {cls} GB with a {C.proof_backend(cert.get('proof'))} one, and installs on the "
+                f"previous generator would lose it. Merge a new generator with --generator <label> (filed beside the "
+                f"other), or pass --replace-generator to retire the previous one on purpose. Nothing was written.")
         if have is not None and generator_of(have) > generator_of(cert.get("proof")):
             kept_newer += 1
             continue
@@ -179,13 +186,16 @@ def main() -> int:
     ap.add_argument("--into", dest="dst", required=True)
     ap.add_argument("--class", dest="cls", type=int, required=True)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--replace-generator", action="store_true",
+                    help="let the class-slot merge replace a certification of another code generator (retires it)")
     ap.add_argument("--generator", default=None,
                     help='carry only the certifications proven under this code generator (e.g. "triton 3.9.0"), filed '
                          'beside the ones the destination holds: the directory keeps serving the previous generator')
     a = ap.parse_args()
     src, dst = Path(a.src), Path(a.dst)
     refuse_a_destination_that_holds_no_kernel_files(src, dst)
-    rows = [merge_file(p, dst / p.name, a.cls, a.apply, a.generator) for p in sorted(src.glob("*.json"))]
+    rows = [merge_file(p, dst / p.name, a.cls, a.apply, a.generator, a.replace_generator)
+            for p in sorted(src.glob("*.json"))]
     print(json.dumps({"class_gb": a.cls, "applied": a.apply, "files": rows}, indent=1))
     return 1 if any("not_written" in r for r in rows) else 0
 

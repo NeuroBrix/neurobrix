@@ -33,10 +33,12 @@ def _file(path, entries):
                                 "entries": entries}))
 
 
-def _run(src, dst, cls, apply=True):
+def _run(src, dst, cls, apply=True, replace=False):
     cmd = [sys.executable, str(TOOL), "--from", str(src), "--into", str(dst), "--class", str(cls)]
     if apply:
         cmd.append("--apply")
+    if replace:
+        cmd.append("--replace-generator")   # these tests retire the previous generator on purpose
     r = subprocess.run(cmd, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
@@ -57,7 +59,7 @@ def test_a_destination_whose_primary_is_that_class_takes_the_new_proof(tmp_path)
     src, dst = tmp_path / "src", tmp_path / "dst"
     _file(src / "k.fp32.json", {"key1": _entry(32, "3.8.0", "NEW")})
     _file(dst / "k.fp32.json", {"key1": _entry(32, "3.6.0", "OLD")})
-    _run(src, dst, 32)
+    _run(src, dst, 32, replace=True)
     out = json.loads((dst / "k.fp32.json").read_text())["entries"]["key1"]
     assert out["config"]["BLOCK_M"] == "NEW"
     assert out["proof"]["backend"]["triton"] == "3.8.0"
@@ -149,7 +151,7 @@ def test_a_stale_snapshot_may_not_write_over_a_newer_proof(tmp_path):
     src, dst = tmp_path / "src", tmp_path / "dst"
     _file(src / "k.fp32.json", {"key1": _entry_gen(32, "3.6.0", "STALE")})
     _file(dst / "k.fp32.json", {"key1": _entry_gen(32, "3.8.0", "FRESH")})
-    rec = _run(src, dst, 32)
+    rec = _run(src, dst, 32, replace=True)
     assert rec["files"][0]["kept_newer_in_destination"] == 1, rec["files"][0]
     assert rec["files"][0]["moved"] == 0
     out = json.loads((dst / "k.fp32.json").read_text())["entries"]["key1"]
@@ -171,7 +173,7 @@ def test_a_newer_proof_still_lands_on_an_older_one(tmp_path):
     src, dst = tmp_path / "src", tmp_path / "dst"
     _file(src / "k.fp32.json", {"key1": _entry_gen(32, "3.8.0", "NEW")})
     _file(dst / "k.fp32.json", {"key1": _entry_gen(32, "3.6.0", "OLD")})
-    rec = _run(src, dst, 32)
+    rec = _run(src, dst, 32, replace=True)
     assert rec["files"][0]["moved"] == 1
     out = json.loads((dst / "k.fp32.json").read_text())["entries"]["key1"]
     assert out["config"]["BLOCK_M"] == "NEW"
@@ -185,7 +187,7 @@ def test_the_other_class_slot_is_compared_on_its_own(tmp_path):
     d = _entry_gen(16, "3.6.0", "PRIMARY16")
     d["variants"] = {"32g": _entry_gen(32, "3.8.0", "FRESH32")}
     _file(dst / "k.fp32.json", {"key1": d})
-    rec = _run(src, dst, 32)
+    rec = _run(src, dst, 32, replace=True)
     assert rec["files"][0]["kept_newer_in_destination"] == 1, rec["files"][0]
     out = json.loads((dst / "k.fp32.json").read_text())["entries"]["key1"]
     assert out["variants"]["32g"]["config"]["BLOCK_M"] == "FRESH32"
@@ -230,3 +232,16 @@ def test_the_generator_merge_carries_no_other_generator(tmp_path):
     assert rec["files"][0]["source_without_that_generator"] == 1
     out = json.loads((dst / "k.fp32.json").read_text())["entries"]["key1"]
     assert out["config"]["BLOCK_M"] == "OLD"
+
+
+def test_without_generator_a_merge_that_would_replace_another_generator_is_refused(tmp_path):
+    # the class-slot merge replaces the class head: over another generator's certification it would retire it for
+    # every install still on that generator, so it is refused unless --replace-generator says so; nothing written
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    _file(src / "k.fp32.json", {"key1": _entry(32, "3.9.0", "NEW")})
+    _file(dst / "k.fp32.json", {"key1": _entry(32, "3.8.0", "OLD")})
+    before = (dst / "k.fp32.json").read_text()
+    r = subprocess.run([sys.executable, str(TOOL), "--from", str(src), "--into", str(dst), "--class", "32", "--apply"],
+                       capture_output=True, text=True)
+    assert r.returncode != 0 and "--generator" in r.stderr and "--replace-generator" in r.stderr, r.stderr
+    assert (dst / "k.fp32.json").read_text() == before
