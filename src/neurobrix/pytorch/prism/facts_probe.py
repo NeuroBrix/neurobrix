@@ -34,8 +34,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # The device's speeds are measured by the library (its kernels, its copies); the page cache is evicted by it too.
 from nbxtensor.backend.device_measure import copies, matmul_tflops  # noqa: E402,F401  (read here as P.copies, ...)
-from nbxtensor.io.read_rate import cold_read_gbps as storage_read_gbps, evict  # noqa: E402,F401
-from nbxtensor import device as _nbx_device
+from neurobrix.core.runtime.io_rate import evict  # noqa: E402
 
 
 def matmul_tflops_for_engine(
@@ -89,8 +88,7 @@ def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
     reaches a fraction of the device's copy bandwidth on it (Apple silicon, 2026-10-27 23:02: Triton on the M4 Pro ~1/15 —
     Janus-Pro-7B estimated 41-47 s at the device bandwidth, measured 445 s)."""
     if engine == "triton":
-        from nbxtensor.backend.device_measure import gemv_gbps as _library_gemv
-        return _library_gemv(dtype, k, n, reps)
+        raise ValueError("facts_probe: the PyTorch Prism measures compiled GEMV only (use triton.prism.facts_probe)")
     import numpy as np
     rng = np.random.default_rng(0)
     npd = {"float16": np.float16, "float32": np.float32, "bfloat16": np.float32}[dtype]
@@ -117,7 +115,7 @@ def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
 def block_keys(root: Path, comp: str, gb: float) -> Tuple[List[str], int, List[Path]]:
     """(keys, stored bytes, shard files) — the component's first block weights, in shard order, up to `gb` GB stored.
     Refuses a component with no shard or no block weight by name."""
-    from neurobrix.triton.weight_loader import is_block_key, read_safetensors_header as _read_header
+    from neurobrix.nbx.weight_presence import is_block_key, read_safetensors_header as _read_header
     wdir = Path(root) / "components" / comp / "weights"
     shards = sorted(wdir.glob("*.safetensors"))
     if not shards:
@@ -145,7 +143,7 @@ def block_keys(root: Path, comp: str, gb: float) -> Tuple[List[str], int, List[P
 def stored_dtype(shards: Iterable[Path], keys: Iterable[str]) -> str:
     """The safetensors dtype holding most of `keys`' stored bytes ("BF16", "F32", "F16") — a loader's rate depends on
     what it converts from (bf16 widened on the card, fp32 narrowed by numpy, fp16 as is)."""
-    from neurobrix.triton.weight_loader import read_safetensors_header as _read_header
+    from neurobrix.nbx.weight_presence import read_safetensors_header as _read_header
     want, by = set(keys), {}
     for sh in shards:
         h, _ = _read_header(str(sh))
@@ -154,23 +152,6 @@ def stored_dtype(shards: Iterable[Path], keys: Iterable[str]) -> str:
                 a, b = v["data_offsets"]
                 by[v["dtype"]] = by.get(v["dtype"], 0) + b - a
     return max(by, key=by.get)
-
-
-def _triton_loader(root: Path, comp: str, used: List[Path]):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from neurobrix.triton.weight_loader import load_component_weights
-    rel = {f"components/{comp}/weights/{sh.name}": "cpu" for sh in used}
-
-    def make(host: bool, only: set):
-        def load() -> int:
-            w = load_component_weights(str(root), comp, 0, NBXDtype.float16, only=only,
-                                       shard_map=rel if host else None)
-            _nbx_device.synchronize()
-            n = sum(t.nbytes() for k, t in w.items() if k != "_arenas")
-            del w
-            return n
-        return load
-    return make
 
 
 def _compiled_loader(root: Path, comp: str, used: List[Path]):
@@ -213,8 +194,8 @@ def weight_load_gbps(root: Path, comp: str, gb: float) -> dict:
         landed = load()
         return round(landed / (time.perf_counter() - t0) / 1e9, 3)
 
-    for engine in ("triton", "compiled"):        # both engines' loaders
-        make = {"triton": _triton_loader, "compiled": _compiled_loader}[engine](root, comp, used)
+    for engine in ("compiled",):                 # the compiled engine's loader (the Triton one's: the Triton Prism)
+        make = _compiled_loader(root, comp, used)
         # one small load first, never timed: the engine's context, its conversion kernels' compilation and its pools
         # belong to the process, not to the load (the first triton bf16 load measured 0.01 GB/s cold without it)
         make(False, set(keys[:4]))()

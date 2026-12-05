@@ -628,7 +628,7 @@ def growth_baseline(execution_mode, hw_profile):
     """What the runtime itself grows to outside every allocator (core/runtime/runtime_growth.py), read before the
     executor exists, on the Triton engine with discrete accelerators; None elsewhere (a census shadow measures nothing)."""
     from neurobrix.kernels import census as _census_g
-    if execution_mode == "compiled" or _census_g.active() or not getattr(hw_profile, "devices", None) or any(
+    if execution_mode in ("compiled", "sequential") or _census_g.active() or not getattr(hw_profile, "devices", None) or any(
             getattr(d, "has_unified_memory", False) for d in hw_profile.devices):
         return None
     from neurobrix.core.runtime import runtime_growth as _rg
@@ -1113,15 +1113,15 @@ def cmd_run(args):
     # A door, not a census: the harmful state is made unreachable rather than
     # measured as absent. Covering mode 1 properly means giving the ATen path
     # its own pure key-formation walk, which is a chantier, not this guard.
-    if _os_dbg.environ.get("NBX_CENSUS") == "1" and execution_mode == "compiled":
+    if _os_dbg.environ.get("NBX_CENSUS") == "1" and execution_mode in ("compiled", "sequential"):
         raise RuntimeError(
-            "ZERO FALLBACK: the census shadow does not cover --compiled.\n"
+            f"ZERO FALLBACK: the census shadow does not cover --{execution_mode}.\n"
             "  A shadow forms keys from the graph and executes nothing, and the "
             "ATen path has no pure walk: it would load weights here, which under "
             "a shadow means a plan accepted above the real budget and, on an "
             "mmap'd container, a SIGBUS with no traceback and no output.\n"
             "  Census the Triton modes (`--triton`, `--triton-sequential`), which "
-            "are held to purity by the Metal device door, and run --compiled "
+            "are held to purity by the Metal device door, and run --compiled / --sequential "
             "WITHOUT NBX_CENSUS to get a real plan and a real refusal.\n"
             "  Giving mode 1 its own key-formation walk is owed "
             "(docs/reference/owed-proofs.md, 2026-09-24).")

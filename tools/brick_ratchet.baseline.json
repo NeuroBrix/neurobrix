@@ -13,84 +13,42 @@
    "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch",
    "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch.nn.functional",
    "src/neurobrix/kernels/torch_interop.py -> torch",
-   "src/neurobrix/pytorch/prism/arena_probe.py -> nbxtensor",
-   "src/neurobrix/pytorch/prism/arena_probe.py -> nbxtensor.dtype.nbx_dtype",
-   "src/neurobrix/pytorch/prism/arena_probe.py -> nbxtensor.tensor",
-   "src/neurobrix/pytorch/prism/arena_probe.py -> neurobrix.triton.dtype",
    "src/neurobrix/pytorch/prism/attention_scratch.py -> nbxtensor.dtype",
-   "src/neurobrix/pytorch/prism/attention_scratch.py -> nbxtensor.ops",
-   "src/neurobrix/pytorch/prism/attention_scratch.py -> nbxtensor.ops.operand",
    "src/neurobrix/pytorch/prism/attention_scratch.py -> nbxtensor.ops.tiling_sizes",
    "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor.backend",
-   "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor.backend.install_help",
    "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor.backend.process_memory",
-   "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor.io.read_rate",
-   "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor.ops.moe_device_residency",
-   "src/neurobrix/pytorch/prism/autodetect.py -> neurobrix.kernels",
    "src/neurobrix/pytorch/prism/expert_topology.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.backend.device_measure",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.backend.install_help",
-   "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.dtype.nbx_dtype",
-   "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.io.read_rate",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.memory",
-   "src/neurobrix/pytorch/prism/facts_probe.py -> neurobrix.triton.weight_loader",
-   "src/neurobrix/pytorch/prism/flow_bindings.py -> neurobrix.triton",
-   "src/neurobrix/pytorch/prism/flow_bindings.py -> neurobrix.triton.cfg.engine",
-   "src/neurobrix/pytorch/prism/flow_bindings.py -> neurobrix.triton.flow.iterative_process",
    "src/neurobrix/pytorch/prism/flow_bindings.py -> neurobrix.triton.symbols",
    "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor.backend",
    "src/neurobrix/pytorch/prism/kept_launch_facts.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/layer_partition.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/layer_partition.py -> nbxtensor.dtype.operands",
-   "src/neurobrix/pytorch/prism/layer_partition.py -> nbxtensor.shape",
-   "src/neurobrix/pytorch/prism/load_ceiling.py -> nbxtensor.backend.host_memory",
    "src/neurobrix/pytorch/prism/memory_budget.py -> nbxtensor",
-   "src/neurobrix/pytorch/prism/memory_budget.py -> nbxtensor.backend.host_memory",
-   "src/neurobrix/pytorch/prism/memory_budget.py -> nbxtensor.memory",
-   "src/neurobrix/pytorch/prism/memory_budget.py -> nbxtensor.ops.wrappers",
    "src/neurobrix/pytorch/prism/memory_estimator.py -> nbxtensor.dtype.itemsize",
    "src/neurobrix/pytorch/prism/other_card_models.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/owed_facts.py -> nbxtensor.backend",
-   "src/neurobrix/pytorch/prism/prefill_chunk.py -> nbxtensor.ops",
-   "src/neurobrix/pytorch/prism/prefill_chunk.py -> neurobrix.kernels",
    "src/neurobrix/pytorch/prism/profiler.py -> nbxtensor.dtype",
-   "src/neurobrix/pytorch/prism/profiler.py -> nbxtensor.memory.pool",
    "src/neurobrix/pytorch/prism/profiler.py -> nbxtensor.ops.tiling_sizes",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.nbx_dtype",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.operands",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.promotion",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.ops",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> neurobrix.kernels.classification",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> neurobrix.triton",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> neurobrix.triton.weight_loader",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.backend.host_memory",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.device",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.dtype.nbx_dtype",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.io.safetensors",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.memory.layout",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.ops",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.ops.matrix_units",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.ops.operand",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.ops.tiling_sizes",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion",
-   "src/neurobrix/pytorch/prism/solver.py -> neurobrix.kernels",
-   "src/neurobrix/pytorch/prism/solver.py -> neurobrix.triton.cfg.engine",
-   "src/neurobrix/pytorch/prism/solver.py -> neurobrix.triton.dtype",
-   "src/neurobrix/pytorch/prism/solver.py -> neurobrix.triton.weight_loader",
-   "src/neurobrix/pytorch/prism/structure.py -> nbxtensor.backend.device_facts",
    "src/neurobrix/pytorch/prism/structure.py -> neurobrix.triton.dtype",
-   "src/neurobrix/pytorch/prism/work.py -> nbxtensor.shape",
-   "src/neurobrix/pytorch/strategies/chunked_piece.py -> nbxtensor.ops.axis_slices",
-   "src/neurobrix/pytorch/strategies/value_parking.py -> nbxtensor.backend.device_names",
-   "src/neurobrix/triton/prism/flow_bindings.py -> neurobrix.triton.flow.iterative_process",
    "src/neurobrix/triton/prism/profiler.py -> nbxtensor.memory.pool",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.residency",
@@ -686,7 +644,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::_detect_cpu_windows": [
-    77,
+    66,
     5
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::_detect_vendor_windows": [
@@ -708,10 +666,6 @@
    "src/neurobrix/pytorch/prism/autodetect.py::device_sharing": [
     34,
     5
-   ],
-   "src/neurobrix/pytorch/prism/autodetect.py::ensure_measured_facts": [
-    63,
-    3
    ],
    "src/neurobrix/pytorch/prism/chunked_region.py::TokenAxis._rule": [
     66,
@@ -766,11 +720,11 @@
     3
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
-    372,
+    367,
     5
    ],
    "src/neurobrix/pytorch/prism/runtime_widths.py::runtime_dtypes": [
-    79,
+    72,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._build_plan": [
@@ -778,7 +732,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._compute_memory": [
-    241,
+    230,
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._detect_op_level_tiling_pairs": [
@@ -1042,7 +996,7 @@
     5
    ],
    "src/neurobrix/triton/prism/autodetect.py::_detect_cpu_windows": [
-    77,
+    66,
     5
    ],
    "src/neurobrix/triton/prism/autodetect.py::_detect_vendor_windows": [
@@ -1335,13 +1289,13 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2496,
+   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2495,
    "src/neurobrix/core/runtime/graph_executor.py": 3289,
-   "src/neurobrix/pytorch/prism/autodetect.py": 1836,
-   "src/neurobrix/pytorch/prism/solver.py": 6199,
-   "src/neurobrix/triton/prism/autodetect.py": 1815,
+   "src/neurobrix/pytorch/prism/autodetect.py": 1823,
+   "src/neurobrix/pytorch/prism/solver.py": 6062,
+   "src/neurobrix/triton/prism/autodetect.py": 1814,
    "src/neurobrix/triton/prism/solver.py": 6197,
-   "src/neurobrix/triton/sequence.py": 2454
+   "src/neurobrix/triton/sequence.py": 2452
   },
   "mute": [
    "src/neurobrix/core/cfg/engine.py",
@@ -1377,7 +1331,6 @@
    "src/neurobrix/core/runtime/resolution/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/pytorch/prism/profiler.py <- neurobrix.pytorch.prism.runtime_widths._SDPA",
    "src/neurobrix/pytorch/prism/solver.py <- neurobrix.pytorch.prism.profiler._is_attention",
-   "src/neurobrix/pytorch/prism/solver.py <- neurobrix.triton.weight_loader._BLOCK_RE",
    "src/neurobrix/pytorch/strategies/expert_store.py <- neurobrix.pytorch.prism.expert_topology._block_of",
    "src/neurobrix/pytorch/strategies/layer_streaming.py <- neurobrix.core.runtime.graph_executor._reset_cuda_peak",
    "src/neurobrix/pytorch/strategies/zero3.py <- neurobrix.core.runtime.graph_executor._reset_cuda_peak",
@@ -1407,9 +1360,7 @@
    "src/neurobrix/triton/i2v_conditioning.py <- neurobrix.core.runtime.resolution.i2v_spec._vae_temporal_ratio",
    "src/neurobrix/triton/prism/profiler.py <- neurobrix.triton.prism.runtime_widths._SDPA",
    "src/neurobrix/triton/prism/solver.py <- neurobrix.triton.prism.profiler._is_attention",
-   "src/neurobrix/triton/prism/solver.py <- neurobrix.triton.weight_loader._BLOCK_RE",
    "src/neurobrix/triton/sequence.py <- neurobrix.core.device_utils._parse_device",
-   "src/neurobrix/triton/sequential.py <- neurobrix.triton.sequence._BLOCK_RE",
    "src/neurobrix/triton/strategies/expert_store.py <- neurobrix.core.device_utils._parse_device",
    "src/neurobrix/triton/strategies/expert_store.py <- neurobrix.triton.prism.expert_topology._block_of",
    "src/neurobrix/triton/strategies/pipeline_parallel.py <- neurobrix.triton.strategies.block_scatter._nbx_device_str",

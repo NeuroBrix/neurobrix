@@ -9,7 +9,10 @@ ZERO HARDCODE: sample_rate and bit_depth from topology/defaults.
 from __future__ import annotations
 
 
-from typing import Any, List
+from typing import TYPE_CHECKING, Any, List
+
+if TYPE_CHECKING:
+    import torch
 
 
 

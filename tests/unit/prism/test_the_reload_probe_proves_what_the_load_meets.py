@@ -61,7 +61,7 @@ class KeyNotCertified(RuntimeError):
     pass
 
 
-@pytest.mark.parametrize("twin", TWINS)
+@pytest.mark.parametrize("twin", ("neurobrix.triton.prism.arena_probe",))
 def test_an_unproven_variant_in_the_arena_measure_bounds_it_and_stops_nothing(twin):
     """The register 23/11 21:27: in the certified-only arena child an element-wise variant no table holds fell through
     to a plain RuntimeError and stopped the serve; it is the store serving nothing, like a missing key: it bounds."""

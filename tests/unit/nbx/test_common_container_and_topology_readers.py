@@ -1,0 +1,112 @@
+"""Common container and topology readers live in nbx/ and core/, free of torch and nbxtensor (R34 PR2)."""
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+from pathlib import Path
+
+from neurobrix.core.cfg_steps import guidance_embedding_component
+from neurobrix.core.runtime.resolution.flux_video_spec import (
+    conditioning_shapes,
+    declared_packing,
+    packed_4d_shape,
+    packed_5d_shape,
+)
+from neurobrix.nbx.weight_presence import BLOCK_RE, is_block_key
+from neurobrix.triton.cfg.engine import guidance_embedding_component as triton_gec
+from neurobrix.triton.weight_loader import BLOCK_RE as triton_block_re, is_block_key as triton_is_block_key
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def test_block_regex_and_predicate_match_canonical_and_vendor_names():
+    assert is_block_key("block.0.attn.q.weight")
+    assert is_block_key("blocks.12.mlp.fc1.weight")
+    assert is_block_key("layers.3.self_attn.q_proj.weight")
+    assert is_block_key("model.layers.5.norm.weight")
+    assert is_block_key("encoder.layers.1.weight")
+    assert is_block_key("decoder.layers.2.weight")
+    assert int(BLOCK_RE.search("model.layers.17.mlp.gate.weight").group(1)) == 17
+
+    assert not is_block_key("model.embed_tokens.weight")
+    assert not is_block_key("final_norm.weight")
+    assert not is_block_key("lm_head.weight")
+    assert triton_is_block_key is is_block_key
+    assert triton_block_re is BLOCK_RE
+
+
+def test_guidance_embedding_component_reads_loop_inputs():
+    topo_flux = {
+        "flow": {"loop": {"components": ["denoiser", "aux"]}},
+        "components": {
+            "denoiser": {"interface": {"inputs": ["hidden_states", "guidance"]}},
+            "aux": {"interface": {"inputs": ["x"]}},
+        },
+    }
+    topo_cfg = {
+        "flow": {"loop": {"components": ["denoiser"]}},
+        "components": {"denoiser": {"interface": {"inputs": ["hidden_states", "timestep"]}}},
+    }
+    assert guidance_embedding_component(topo_flux) == "denoiser"
+    assert guidance_embedding_component(topo_cfg) is None
+    assert triton_gec is guidance_embedding_component
+
+
+def test_flux_packing_and_conditioning_shape_helpers():
+    topo = {
+        "flow": {"loop": {"components": ["transformer"]}},
+        "components": {"transformer": {"shapes": {"hidden_states": [1, 1024, 64]}}},
+    }
+    assert declared_packing(topo, ["transformer"]) == [1, 1024, 64]
+    assert declared_packing({"components": {"transformer": {"shapes": {"hidden_states": [1, 16, 64, 64]}}}},
+                            ["transformer"]) is None
+    assert packed_4d_shape([1, 16, 64, 64]) == [1, 1024, 64]
+    assert packed_5d_shape([1, 16, 5, 64, 64]) == [1, 5120, 64]
+    cs = conditioning_shapes(1, 5120, 64, 16, 5, 64, 64, 256)
+    assert cs == {
+        "img_ids": [1, 5120, 3],
+        "txt_ids": [1, 256, 3],
+        "cond": [1, 5120, 68],
+        "p": 2,
+        "lh": 32,
+        "lw": 32,
+    }
+
+
+def test_common_readers_have_no_branch_or_tensor_imports():
+    targets = [
+        REPO / "src/neurobrix/nbx/weight_presence.py",
+        REPO / "src/neurobrix/core/cfg_steps.py",
+        REPO / "src/neurobrix/core/runtime/resolution/flux_video_spec.py",
+    ]
+    forbidden = ("torch", "nbxtensor", "triton", "neurobrix.triton", "neurobrix.pytorch", "neurobrix.kernels")
+    for path in targets:
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith(forbidden), f"{path}: imports {alias.name}"
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith(forbidden), f"{path}: imports {node.module}"
+
+    code = """
+import importlib.util, sys
+class Blocker:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in ("torch", "nbxtensor", "triton", "neurobrix"):
+            raise ImportError(f"blocked: {name}")
+        return None
+sys.meta_path.insert(0, Blocker())
+for rel in (
+    "src/neurobrix/nbx/weight_presence.py",
+    "src/neurobrix/core/cfg_steps.py",
+    "src/neurobrix/core/runtime/resolution/flux_video_spec.py",
+):
+    spec = importlib.util.spec_from_file_location("mod", rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+"""
+    r = subprocess.run([sys.executable, "-c", code], cwd=str(REPO),
+                       env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr

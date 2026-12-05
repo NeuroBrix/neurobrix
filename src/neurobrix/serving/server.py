@@ -49,6 +49,7 @@ ZERO HARDCODE: Model name and hardware profile from CLI args; the dispatcher's
 limits and timeouts from config/system.yml `serving:`.
 """
 
+import functools
 import json
 import math
 import os
@@ -549,7 +550,7 @@ class ServingDaemon:
             try:
                 self._worker.call(self._engine.load, "load")
             except Exception as exc:               # an Intel GPU's refusal at load: said, then loaded on the CPU plan
-                if self._worker.call(lambda: self._reload_after_intel_refusal(exc), "reload") is None:
+                if self._worker.call(functools.partial(self._reload_after_intel_refusal, exc), "reload") is None:
                     raise
 
             # Bind socket — platform-adaptive

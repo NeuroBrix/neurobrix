@@ -37,13 +37,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from atelier import writable  # noqa: E402
 
-# The measuring primitives are the engine's own (pytorch/prism/facts_probe.py): one code for this tool's full measurement
-# and for a machine's first launch (the supervisor's S2, 2026-10-27).
-from neurobrix.pytorch.prism.facts_probe import (  # noqa: E402
+# Each branch's own measuring primitives (triton/prism/facts_probe.py, pytorch/prism/facts_probe.py): one code for
+# this tool's full measurement and for a machine's first launch (the supervisor's S2, 2026-10-27).
+from neurobrix.triton.prism.facts_probe import (  # noqa: E402
     block_keys, copies, matmul_tflops, storage_read_gbps, stored_dtype)
 from nbxtensor.backend.host_measure import host_matmul_gflops, host_memory_gbps  # noqa: E402  the library's (qa 1231-4)
-from neurobrix.pytorch.prism import facts_probe as _probe  # noqa: E402
-from neurobrix.pytorch.prism.autodetect import FIRST_LAUNCH as _FL  # noqa: E402  the probes' settings, one table
+from neurobrix.triton.prism import facts_probe as _triton_probe  # noqa: E402
+from neurobrix.pytorch.prism import facts_probe as _compiled_probe  # noqa: E402
+from neurobrix.triton.prism.autodetect import FIRST_LAUNCH as _FL  # noqa: E402  the probes' settings, one table
+
+_PROBES = {"triton": _triton_probe, "compiled": _compiled_probe}
 
 
 def system_share_mb(readings: int = 30, every_s: float = 10.0) -> dict:
@@ -67,14 +70,16 @@ def system_share_mb(readings: int = 30, every_s: float = 10.0) -> dict:
 
 
 def weight_load_gbps(spec: str, gb: float) -> dict:
-    """The engines' loaders on `model:component` of the cache (`facts_probe.weight_load_gbps`), named."""
+    """The engines' loaders on `model:component` of the cache (each branch's `facts_probe.weight_load_gbps`), named."""
     from neurobrix.core.paths import cache_dir
     model, comp = spec.split(":", 1)
+    root = cache_dir() / model
     try:
-        r = _probe.weight_load_gbps(cache_dir() / model, comp, gb)
+        tr = _triton_probe.weight_load_gbps(root, comp, gb)
+        co = _compiled_probe.weight_load_gbps(root, comp, gb)
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
-    return {"model": model, "component": comp, **r}
+    return {"model": model, "component": comp, **tr, "compiled": co["compiled"]}
 
 
 def main(argv=None) -> int:
@@ -100,7 +105,7 @@ def main(argv=None) -> int:
              "matmul_tflops": {d: matmul_tflops(d) for d in dtypes}, **copies(),
              "host_matmul_gflops": host_matmul_gflops(), "host_memory_gbps": host_memory_gbps(),
              # the decode product's weight bandwidth on each engine (Prism prices a generated token at it)
-             "gemv_gbps": {e: {d: _probe.gemv_gbps(d, e, *_FL["gemv_kn"], _FL["gemv_reps"]) for d in dtypes}
+             "gemv_gbps": {e: {d: _PROBES[e].gemv_gbps(d, e, *_FL["gemv_kn"], _FL["gemv_reps"]) for d in dtypes}
                            for e in ("triton", "compiled")}}
     if a.system_share:
         facts["system_share"] = system_share_mb()

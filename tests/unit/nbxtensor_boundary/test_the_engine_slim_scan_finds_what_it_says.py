@@ -274,12 +274,13 @@ def test_a_call_under_an_import_alias_is_a_call_of_the_function(tmp_path):
 
 
 def test_the_three_parameters_the_module_aware_reading_found_are_gone():
-    # synthesize(values), install(hardware_profile), the Triton twin's runtime_dtypes(operand_reads): no caller of
-    # theirs passed them (2026-11-24); deleted with their branches, they are no finding and no list row
+    # synthesize(values), install(hardware_profile): no caller of theirs passed them (2026-11-24); deleted with their
+    # branches, they are no finding and no list row. runtime_dtypes(operand_reads) lives with its one caller's rules:
+    # the census derives Triton keys, so the Triton twin holds it and the PyTorch twin, which nothing passes it to, not
     import ast
     for rel, fn, param in (("src/neurobrix/kernels/autotune_certify.py", "synthesize", "values"),
                            ("src/neurobrix/kernels/census.py", "install", "hardware_profile"),
-                           ("src/neurobrix/triton/prism/runtime_widths.py", "runtime_dtypes", "operand_reads")):
+                           ("src/neurobrix/pytorch/prism/runtime_widths.py", "runtime_dtypes", "operand_reads")):
         tree = ast.parse((REPO / rel).read_text())
         node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == fn)
         names = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}

@@ -23,6 +23,16 @@ SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 #: what the Triton twin drops: the compiled engine's own measures, which the PyTorch Prism keeps
 DROPPED = {"facts_probe.py": {"_compiled_loader"}}
+#: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
+TRITON_ONLY = {
+    "arena_probe.py": {"_inputs", "measure", "serves_nothing_certified"},
+    "attention_scratch.py": {"triton_scratch"},
+    "facts_probe.py": {"_triton_loader"},
+    "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
+    "prefill_chunk.py": {"certified_times", "chunk_record"},
+    "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap"},
+    "solver.py": {"_held_weight_sizes", "_vendor_arch"},
+}
 
 
 def _modules(root: Path):
@@ -39,7 +49,7 @@ def test_every_module_has_its_twin_with_the_same_members():
     for rel in _modules(TORCH_PRISM):
         torch_side, triton_side = _members(TORCH_PRISM / rel), _members(TRITON_PRISM / rel)
         assert torch_side - triton_side == DROPPED.get(rel, set()), rel
-        assert triton_side - torch_side == set(), rel
+        assert triton_side - torch_side == TRITON_ONLY.get(rel, set()), rel
 
 
 _CHILD = r"""
