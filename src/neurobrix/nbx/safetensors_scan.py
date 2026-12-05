@@ -53,7 +53,10 @@ def _tensor_abs_max(body: np.ndarray, dt: str) -> Optional[float]:
 
 
 def fp16_range_scan(paths) -> Fp16RangeScan:
-    """Return whether all floating weights (BF16, F16, F32, F64) in ``paths`` fit ``+-FP16_MAX``."""
+    """Return whether all floating weights (BF16, F16, F32, F64) in ``paths`` fit ``+-FP16_MAX``.
+
+    A tensor whose ``data_offsets`` lie outside the file's payload (a truncated shard) raises ValueError, as
+    ``nbxtensor.io.safetensors.fp16_range_scan`` does: values never read are never counted as in range."""
     scanned = 0
     for path in paths:
         path = str(path)
@@ -61,11 +64,15 @@ def fp16_range_scan(paths) -> Fp16RangeScan:
             (hsize,) = struct.unpack("<Q", f.read(8))
             header = json.loads(f.read(hsize))
         raw = np.memmap(path, dtype=np.uint8, mode="r")
+        payload = raw.size - 8 - hsize
         try:
             for key, entry in header.items():
                 if key == "__metadata__":
                     continue
                 begin, end = entry["data_offsets"]
+                if not 0 <= begin <= end <= payload:
+                    raise ValueError(f"{path}: the data_offsets {[begin, end]} of {key!r} lie outside the file's "
+                                     f"{payload}-byte payload (a truncated or corrupt shard): no range is read from it")
                 top = _tensor_abs_max(raw[8 + hsize + begin:8 + hsize + end], str(entry.get("dtype") or ""))
                 if top is None:
                     continue
