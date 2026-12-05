@@ -190,3 +190,43 @@ def test_the_other_class_slot_is_compared_on_its_own(tmp_path):
     out = json.loads((dst / "k.fp32.json").read_text())["entries"]["key1"]
     assert out["variants"]["32g"]["config"]["BLOCK_M"] == "FRESH32"
     assert out["config"]["BLOCK_M"] == "PRIMARY16", "the other class's primary must not move"
+
+
+# --- a new generator's proofs filed BESIDE the previous generator's (--generator) ---------------------------------
+# A triton 3.9.0 campaign merged into the shipped 3.8.0 directory must keep the 3.8.0 certificates: an install whose
+# Python resolves triton 3.8.0 is served them. The class-slot merge replaces the class head (a swept key's draft holds
+# only its 3.9.0 proof): measured on the volta tree 2026-12-05, a 32 GB key kept ['triton 3.9.0'] and lost 3.8.0.
+
+def _run_gen(src, dst, cls, gen):
+    cmd = [sys.executable, str(TOOL), "--from", str(src), "--into", str(dst), "--class", str(cls), "--generator", gen,
+           "--apply"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def _generators(entry, cls):
+    from nbxtensor.ops import autotune_certified as C
+    head = C.entry_for_memory_gb(entry, cls)
+    return sorted(C.proof_backend(p) for c in C.class_certifications(head) for p in C.certification_proofs(c))
+
+
+def test_a_new_generator_is_filed_beside_the_previous_one_never_over_it(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    _file(src / "k.fp32.json", {"key1": _entry(32, "3.9.0", "NEW"), "key2": _entry(32, "3.9.0", "N2")})
+    _file(dst / "k.fp32.json", {"key1": _entry(32, "3.8.0", "OLD")})
+    rec = _run_gen(src, dst, 32, "triton 3.9.0")
+    assert rec["files"][0]["filed_beside"] == 2
+    out = json.loads((dst / "k.fp32.json").read_text())["entries"]
+    assert _generators(out["key1"], 32) == ["triton 3.8.0", "triton 3.9.0"], "the 3.8.0 certificate was replaced"
+    assert _generators(out["key2"], 32) == ["triton 3.9.0"]
+
+
+def test_the_generator_merge_carries_no_other_generator(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    _file(src / "k.fp32.json", {"key1": _entry(32, "3.8.0", "STALE")})
+    _file(dst / "k.fp32.json", {"key1": _entry(32, "3.8.0", "OLD")})
+    rec = _run_gen(src, dst, 32, "triton 3.9.0")
+    assert rec["files"][0]["source_without_that_generator"] == 1
+    out = json.loads((dst / "k.fp32.json").read_text())["entries"]["key1"]
+    assert out["config"]["BLOCK_M"] == "OLD"
