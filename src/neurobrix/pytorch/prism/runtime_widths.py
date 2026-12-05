@@ -692,8 +692,11 @@ class _TritonRules(_Rules):
         # island in a half graph is narrowed by the narrow set only, never by the flag.
         # a tuple result (a `native_*_norm`) is cast back like a tensor since 2026-10-25 (`_cast_floats_to` in the
         # fp32-internal wrap under fp16 too): no tuple rule
-        return _tdt.amp_fp32_output_dtype(self.c, self.graph_dtype, self.contract.safe, narrowed,
-                                          _tdt.built_output_dtype_name(op))
+        built = _tdt.built_output_dtype_name(op)
+        out = _tdt.amp_fp32_output_dtype(self.c, self.graph_dtype, self.contract.safe, narrowed, built)
+        if self.c == "bfloat16" and built == "float32" and not narrowed:
+            return "float32"
+        return out
 
     def op_dtype(self, uid, op, ins, w) -> str:
         c = self.c
