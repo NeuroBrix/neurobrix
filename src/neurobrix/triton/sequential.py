@@ -394,7 +394,7 @@ class SequentialWeightView:
 
     def __init__(self, execution_order: List[str], ops: Dict[str, Any]):
         from neurobrix.core.runtime import liveness as _liveness
-        from .sequence import _BLOCK_RE
+        from neurobrix.nbx.weight_presence import BLOCK_RE
         self.store: Dict[str, Any] = {}
         self._op_weights: List[List[str]] = []
         for uid in execution_order:
@@ -404,7 +404,7 @@ class SequentialWeightView:
                 if t.startswith("param::") or t.startswith("buffer::")])
         self._tid_to_slot: Dict[str, str] = {
             t: t for tids in self._op_weights for t in tids}
-        self._block_re = _BLOCK_RE
+        self._block_re = BLOCK_RE
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
     def bind_store(self, store: Dict[str, Any]) -> None:

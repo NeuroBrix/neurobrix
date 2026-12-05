@@ -5,7 +5,7 @@
 
 * **CFG batch** — the CFG engine runs the flow's LOOP components on [uncond, cond] in one batch
   (`CFGEngine._execute_batched_cfg`), and nothing else; a denoiser that takes a `guidance` input
-  embeds the scale and runs no batch-2 pass (`cfg.engine.guidance_embedding_component`). A loop
+  embeds the scale and runs no batch-2 pass (`core.cfg_steps.guidance_embedding_component`). A loop
   component the plan splits (`ExecutionPlan.cfg_split_components`) runs each branch on its own, at
   one branch's batch (`InputConfig.guidance_passes`).
 * **A diffusion encoder's length** — the prompt is tokenized to the encoder's declared length
@@ -324,15 +324,17 @@ class FlowBindings:
 
     def packed_denoiser_inputs(self, comp: str, dag: Dict[str, Any], input_config,
                                text_axes: Dict[tuple, int]) -> Optional[Dict[str, list]]:
-        """A FLUX denoiser's inputs as the Triton flow builds them (batch 1; the CFG batch after):
+        """A FLUX denoiser's inputs as the flow builds them (batch 1; the CFG batch after):
         the post-loop VAE's own input at the request, packed, with its ids, cond and text. None for
         any other component."""
         loop = self.flow.get("loop") or {}
         if comp not in (loop.get("components") or []):
             return None
-        from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler as H
+        from neurobrix.core.runtime.resolution.flux_video_spec import (
+            conditioning_shapes, declared_packing, packed_4d_shape, packed_5d_shape,
+        )
         ins = {sp.get("input_name"): sp for sp in dag["tensors"].values() if sp.get("input_name")}
-        four_d = H.declared_packing(self.topology, loop.get("components") or []) is not None
+        four_d = declared_packing(self.topology, loop.get("components") or []) is not None
         if "img_ids" not in ins and not four_d:
             return None
         vae = next(iter(self.flow.get("post_loop") or []), None)
@@ -353,18 +355,17 @@ class FlowBindings:
         latent = [1, *latent[1:]]
         out: Dict[str, list] = {}
         if len(latent) == 5 and "img_ids" in ins:
-            from neurobrix.triton import flux_video_conditioning as FV
-            packed = H.packed_5d_shape(latent)
+            packed = packed_5d_shape(latent)
             txt_seq = next((n for (lc, inp), n in text_axes.items() if lc == comp and inp == "txt"),
                            None)
             if txt_seq is None:
                 return None
-            cs = FV.conditioning_shapes(1, packed[1], packed[2], latent[1], latent[2], latent[3],
-                                        latent[4], txt_seq)
+            cs = conditioning_shapes(1, packed[1], packed[2], latent[1], latent[2], latent[3],
+                                     latent[4], txt_seq)
             out = {"img": packed, "img_ids": cs["img_ids"], "txt_ids": cs["txt_ids"],
                    "cond": cs["cond"], "txt": [1, txt_seq, ins["txt"]["shape"][-1]]}
         elif len(latent) == 4 and four_d:
-            out[loop.get("state_input", "hidden_states")] = H.packed_4d_shape(latent)
+            out[loop.get("state_input", "hidden_states")] = packed_4d_shape(latent)
             for (lc, inp), n in text_axes.items():
                 if lc == comp and inp in ins:
                     out[inp] = [1, n, ins[inp]["shape"][-1]]
@@ -473,7 +474,7 @@ class FlowBindings:
                     src = info.get("source") or ""
                     if src == f"input::{inp}::dim_1" or ("mask" in src and src.endswith("::dim_1")):
                         out[sid] = n
-        from neurobrix.triton.cfg.engine import guidance_embedding_component
+        from neurobrix.core.cfg_steps import guidance_embedding_component
         if guidance_embedding_component(self.topology) is None and input_config.batch_size:
             n = int(input_config.batch_size)
             if comp in self.cfg_split_components:

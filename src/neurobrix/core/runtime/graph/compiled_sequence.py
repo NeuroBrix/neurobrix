@@ -24,7 +24,6 @@ from neurobrix.core.module.temporal_stream_runner import STATE_OUT_PREFIX
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
 import copy
 import os
-import re
 import torch
 
 from neurobrix.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
@@ -104,8 +103,9 @@ _ACCUMULATOR_OPS = frozenset({
 #   "encoder.layers.5.norm"   → 5
 # Non-block names (embeddings, final norms, lm_head) return no match — these
 # are classified as block_idx = -1 by get_op_blocks().
+# Single source of truth lives in neurobrix.nbx.weight_presence.
 # ============================================================================
-_BLOCK_RE = re.compile(r'(?:blocks?|layers|model\.layers|encoder\.layers|decoder\.layers)\.(\d+)\.')
+from neurobrix.nbx.weight_presence import BLOCK_RE
 
 
 _BITS_OF_ITEMSIZE = {1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
@@ -3158,7 +3158,7 @@ class CompiledSequence(SequenceSteps):
         """Group the compiled op list by transformer block for pipelining.
 
         Each block is identified by an integer index extracted from the
-        weight tensor names via _BLOCK_RE (e.g. "blocks.3.attn.wq" → 3).
+        weight tensor names via BLOCK_RE (e.g. "blocks.3.attn.wq" → 3).
         Weights that don't match the regex (embeddings, final norm,
         lm_head) go into block -1 — these are "non-block" weights that
         zero3 keeps GPU-resident for the whole component run.
@@ -3201,7 +3201,7 @@ class CompiledSequence(SequenceSteps):
                         name = tid[8:]
                     else:
                         name = tid
-                    m = _BLOCK_RE.search(name)
+                    m = BLOCK_RE.search(name)
                     block_idx = int(m.group(1)) if m else -1
 
             if block_idx is None:

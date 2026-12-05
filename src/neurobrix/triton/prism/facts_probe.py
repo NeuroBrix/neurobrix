@@ -69,7 +69,7 @@ def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
 def block_keys(root: Path, comp: str, gb: float) -> Tuple[List[str], int, List[Path]]:
     """(keys, stored bytes, shard files) — the component's first block weights, in shard order, up to `gb` GB stored.
     Refuses a component with no shard or no block weight by name."""
-    from neurobrix.triton.weight_loader import is_block_key, read_safetensors_header as _read_header
+    from neurobrix.nbx.weight_presence import is_block_key, read_safetensors_header as _read_header
     wdir = Path(root) / "components" / comp / "weights"
     shards = sorted(wdir.glob("*.safetensors"))
     if not shards:
@@ -97,7 +97,7 @@ def block_keys(root: Path, comp: str, gb: float) -> Tuple[List[str], int, List[P
 def stored_dtype(shards: Iterable[Path], keys: Iterable[str]) -> str:
     """The safetensors dtype holding most of `keys`' stored bytes ("BF16", "F32", "F16") — a loader's rate depends on
     what it converts from (bf16 widened on the card, fp32 narrowed by numpy, fp16 as is)."""
-    from neurobrix.triton.weight_loader import read_safetensors_header as _read_header
+    from neurobrix.nbx.weight_presence import read_safetensors_header as _read_header
     want, by = set(keys), {}
     for sh in shards:
         h, _ = _read_header(str(sh))
