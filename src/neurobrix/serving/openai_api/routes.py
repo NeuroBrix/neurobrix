@@ -282,6 +282,10 @@ def _run(door, handler, method: str, work, deliver=None, on_op=None) -> Tuple[An
     state, result = daemon.run_operation(op, work, deliver)
     snap = daemon._ops.snapshot(op)
     if snap["state"] == "failed":
+        if snap.get("slow_consent"):    # a slower plan asked mid-request: the structured slow-plan answer (409)
+            from neurobrix.core.slow_consent import SlowPlanConsentRequired
+            asked = SlowPlanConsentRequired.from_record(snap["slow_consent"])
+            raise errors.SlowConsentApiError(asked.model, asked.assessment)
         if snap.get("api_code"):        # refused during the work for the request's own fault: the same 400 as before it
             raise errors.ApiError(400, snap.get("detail") or "the request was refused", param="messages",
                                   code=snap["api_code"])

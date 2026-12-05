@@ -192,8 +192,8 @@ def test_the_same_plan_for_the_components_left_is_a_named_refusal():
 
 
 def test_prism_s_refusal_is_the_run_s_named_refusal():
-    refusal = RuntimeError("This model cannot run on this machine: 31 000 MB required, 24 000 MB available")
-    with pytest.raises(RuntimeError, match=r"Prism refuses:\nThis model cannot run on this machine"):
+    refusal = RuntimeError("No plan fits the memory free: 31 000 MB required, 24 000 MB available")
+    with pytest.raises(RuntimeError, match=r"Prism refuses:\nNo plan fits the memory free"):
         _run([_plan("lazy_sequential"), refusal], {"vae": 1})
 
 

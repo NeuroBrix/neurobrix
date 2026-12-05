@@ -31,6 +31,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism import load_ceiling
+from neurobrix.pytorch.prism import slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -3807,21 +3808,6 @@ class PrismSolver:
             self._busy_caps = caps
             self._busy_host_pool_mb = None if host_free is None else host_free + resident_mb
             self._settled_fp32 = bool(getattr(self, "_fell_back_fp32", False))
-            try:
-                busy = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
-            except RuntimeError as refusal:
-                # the Triton engine computes on the card on every rung, its host ones included: the CPU is the PyTorch
-                # engine's (`_size_host_placement_on_device`), said where no plan fits the card
-                raise RuntimeError(
-                    f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by other "
-                    f"applications) — no plan fits it either:\n{str(refusal).splitlines()[0]}"
-                    + (" Under the Triton engine every plan computes on the card; `--compiled` runs it on the CPU."
-                       if engine_of(mode) == "triton" else "")) from refusal
-            finally:
-                self._busy_caps, self._busy_host_pool_mb, self._settled_fp32 = None, None, False
-            if getattr(busy, "execution_door", None):
-                raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
-                                   f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
             free_now = host_free if host_free is not None else min(caps.values())
             # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning —
             # what the fast plan needs against what is free, both plans' honest times where they are estimated, and what
@@ -3833,11 +3819,25 @@ class PrismSolver:
             # earlier one: memory released between the two read "lacks" the door's shortfall beside the re-plan's own
             _need, _free, _where = ((_dm["planned_mb"], caps.get(_dm["device"], _dm["free_mb"]), f"on {_dm['device']}") if _dm else (
                 (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
+            try:
+                busy = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
+            except RuntimeError as refusal:
+                # the Triton engine computes on the card on every rung, its host ones included: the CPU plan is the
+                # PyTorch engine's (`_size_host_placement_on_device`), answered at the command's door
+                _log.debug(f"   [Prism] the re-plan on the memory free now: {refusal}")
+                raise SP.busy_refusal(door, held, first[0], (_need, _free, _where), refusal,
+                                      engine_of(mode) == "triton") from refusal
+            finally:
+                self._busy_caps, self._busy_host_pool_mb, self._settled_fp32 = None, None, False
+            if getattr(busy, "execution_door", None):
+                raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
+                                   f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
             # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
             _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
+            _runs = SP.strategy_run(busy, engine_of(mode) == "triton")      # the plan that runs, as it runs
             note = (f"machine busy: {held:.0f} MB taken by other applications — the fast plan {first[0]}"
                     f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
-                    f"it lacks {max(0.0, _need - _free):,.0f} MB; running {busy.strategy} instead{_t(getattr(busy, 'estimated_s', None))}, "
+                    f"it lacks {max(0.0, _need - _free):,.0f} MB; running {_runs} instead{_t(getattr(busy, 'estimated_s', None))}, "
                     f"which fits what is free; close an application to get the fast plan back")
             logging.getLogger(__name__).warning("Prism: %s", note)
             _log.debug(f"   [Prism] {note}")
@@ -4917,7 +4917,7 @@ class PrismSolver:
             # latents, the request counts pixels, and 1024/32 is the VAE's own
             # compression, not a change of size. Taken raw it multiplied the
             # estimate by 32 per axis and Prism then refused a model that runs:
-            # "This model cannot run on this machine" for a Sana-1600M that had
+            # its capacity refusal (`_fail_error`) for a Sana-1600M that had
             # rendered on a 16 GB card that morning. The upscalers declare no
             # vae_scale, their symbols are already pixels, and the factor is 1.
             unit_attr = self._SYMBOL_UNIT.get(name)
@@ -9946,10 +9946,12 @@ class PrismSolver:
 
     def _fail_error(self, sorted_comps, devices, host_mb: Optional[float] = None):
         """THE one refusal of a plan for capacity (Hocine Benkelaya, 2026-10-16 18:42): reached only when every exact strategy,
-        down to the last resort on the CPU, cannot run the model; it says so — "This model cannot run on this machine"
-        — with the memory required and the memory available, card and host."""
-        total_req = sum(m.total_mb for _, m in sorted_comps)
-        total_avail = sum(d.capacity_mb for d in devices)
+        down to the last resort on the CPU, cannot run the model; it opens "No plan fits" and says what binds against
+        what is free there, card and host, and the path that runs it (`slow_plan.capacity_refusal`) — never that the
+        model does not run on this machine, which was false where the other engine runs it: Wan2.1-VACE at 720x1280 on
+        an idle 16 GB card under the Triton engine, whose CPU plan is the PyTorch engine's (typed, answered at the
+        command's door as the busy re-plan's is)."""
+        total_req, total_avail = sum(m.total_mb for _, m in sorted_comps), sum(d.capacity_mb for d in devices)
         comp_info = "\n".join(f"  {n}: {m.total_mb:.0f}MB (W={m.weight_mb:.0f}, A={m.activation_mb:.0f})" for n, m in sorted_comps)
         dev_info = "\n".join(f"  {d.device_string}: {d.capacity_mb:.0f}MB" for d in devices)
         # The strategies the cascade actually evaluated (`_evaluate_all_strategies`), not a list
@@ -10019,9 +10021,7 @@ class PrismSolver:
         _untiled = [(n, m) for n, m in sorted_comps if n not in _tiled_said]
         if _untiled:
             biggest, _big = max(_untiled, key=lambda item: item[1].total_mb)
-            _biggest_mb = _big.total_mb
-        else:
-            _biggest_mb = peak_mb
+        _biggest_mb = _big.total_mb if _untiled else peak_mb
 
         # "A smaller input" is the remedy this refusal already names and does not
         # take. It is now COMPUTED: for every component whose ACTIVATIONS are what
@@ -10075,9 +10075,8 @@ class PrismSolver:
             _bound = (f"The last rung needs only the largest single component to fit in "
                       f"memory, and it does not:\n"
                       f"  largest component: {biggest} at {peak_mb:.0f}MB\n\n")
-        raise RuntimeError(
-            f"This model cannot run on this machine.\n\n"
-            f"Every strategy was tried, down to streaming one component at a "
+        raise SP.capacity_refusal(
+            f"\n\nEvery strategy was tried, down to streaming one component at a "
             f"time from disk:\n  {tried_str}\n\n"
             f"{_bound}"
             f"Components:\n{comp_info}\n\n"
@@ -10091,8 +10090,9 @@ class PrismSolver:
             f"  2. A GPU with more memory\n"
             f"  3. A smaller input (resolution, batch, context)\n"
             f"  4. A smaller model"
-            f"{_reshape_block}"
-        )
+            f"{_reshape_block}",
+            on_card=_triton, unified=_unified, devices=devices, sorted_comps=sorted_comps, host_mb=host_mb,
+            overflow=getattr(self, "_host_device_overflow", {}) or {}, biggest=(biggest, _biggest_mb))
 
     def _print_summary(self, devices: List[DeviceState], plan: ExecutionPlan, profile: PrismProfile):
         """Print allocation summary."""

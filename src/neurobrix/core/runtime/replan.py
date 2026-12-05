@@ -46,13 +46,18 @@ class Replan:
 
 def in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]) -> bool:
     """`exc` or one it was raised from passes `test` (both sequences raise "Failed at op" `from` the allocator's error)."""
+    return first_in_chain(exc, test) is not None
+
+
+def first_in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]) -> Optional[BaseException]:
+    """The first of `exc` and those it was raised from that passes `test`, else None."""
     seen = set()
     while exc is not None and id(exc) not in seen:
         if test(exc):
-            return True
+            return exc
         seen.add(id(exc))
         exc = exc.__cause__ or exc.__context__
-    return False
+    return None
 
 
 def _fact(value):

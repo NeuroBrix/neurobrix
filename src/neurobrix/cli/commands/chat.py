@@ -44,7 +44,11 @@ def _ensure_chat_daemon(args) -> None:
                 accept_slow=bool(getattr(args, "accept_slow", False)),
             )
         except Exception as exc:
-            from neurobrix.cli.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired
+            from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
+                                                    offer_the_cpu_plan)
+            # the served engine has no plan that fits the card, another engine has the CPU plan (does not return)
+            offer_the_cpu_plan(exc, forced=explicit_engine_mode(args) is not None,
+                               accept_slow=bool(getattr(args, "accept_slow", False)), model=requested_model)
             if isinstance(exc, SlowPlanConsentRequired):
                 sys.stderr.write(f"Warning: {exc}\nRe-run with --accept-slow to proceed.\n")
                 sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
@@ -98,13 +102,10 @@ def cmd_chat(args):
         sys.exit(1)
 
     # Build generation kwargs from CLI args
-    gen_kwargs = {}
-    if getattr(args, 'max_tokens', None) is not None:
-        gen_kwargs["max_tokens"] = args.max_tokens
-    if getattr(args, 'temperature', None) is not None:
-        gen_kwargs["temperature"] = args.temperature
-    if getattr(args, 'repetition_penalty', None) is not None:
-        gen_kwargs["repetition_penalty"] = args.repetition_penalty
+    gen_kwargs = {k: getattr(args, k) for k in ("max_tokens", "temperature", "repetition_penalty")
+                  if getattr(args, k, None) is not None}
+    if getattr(args, 'accept_slow', False):
+        gen_kwargs["accept_slow"] = True          # the request's consent to a slow plan reaches the daemon
 
     print(banner(model_name))
 

@@ -98,7 +98,12 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 accept_slow=bool(getattr(args, "accept_slow", False)),
             )
         except Exception as exc:
-            from neurobrix.cli.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired
+            from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
+                                                    offer_the_cpu_plan)
+            # the served engine has no plan that fits the card, another engine has the CPU plan: refused when the
+            # engine was forced, else its consent asked and the command started again under it (does not return)
+            offer_the_cpu_plan(exc, forced=explicit_engine_mode(args) is not None,
+                               accept_slow=bool(getattr(args, "accept_slow", False)), model=args.model)
             if isinstance(exc, SlowPlanConsentRequired):
                 sys.stderr.write(f"Warning: {exc}\nRe-run with --accept-slow to proceed.\n")
                 sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
@@ -146,29 +151,10 @@ def _try_warm_path(args) -> bool:
 
     log.info(f"Using the running daemon (PID {DaemonClient.get_pid()})")
 
-    kwargs = {}
-    if args.steps is not None:
-        kwargs["steps"] = args.steps
-    if args.height is not None:
-        kwargs["height"] = args.height
-    if args.width is not None:
-        kwargs["width"] = args.width
-    if args.cfg is not None:
-        kwargs["cfg"] = args.cfg
-    if args.temperature is not None:
-        kwargs["temperature"] = args.temperature
-    if args.repetition_penalty is not None:
-        kwargs["repetition_penalty"] = args.repetition_penalty
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
-    if args.top_k is not None:
-        kwargs["top_k"] = args.top_k
-    if args.top_p is not None:
-        kwargs["top_p"] = args.top_p
-    if args.max_tokens is not None:
-        kwargs["max_tokens"] = args.max_tokens
-    if args.chat_mode is not None:
-        kwargs["chat_mode"] = args.chat_mode
+    kwargs = {k: getattr(args, k) for k in ("steps", "height", "width", "cfg", "temperature", "repetition_penalty",
+                                            "top_k", "top_p", "max_tokens", "chat_mode") if getattr(args, k) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
     # cold path ships them to the flow. Mode resolves once, here — the
@@ -188,6 +174,9 @@ def _try_warm_path(args) -> bool:
         kwargs["speaker"] = args.speaker
     if args.seed is not None:
         kwargs["seed"] = args.seed
+    # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
+    if getattr(args, "accept_slow", False):
+        kwargs["accept_slow"] = True
 
     # Audio models: pass audio_path to daemon
     if getattr(args, 'audio', None):
@@ -700,6 +689,11 @@ def run_command(args):
     try:
         return cmd_run(args)
     except Exception as exc:
+        # the Triton engine has no plan that fits the card, the PyTorch engine has the CPU plan: refused by name when
+        # the engine was forced, else its consent asked and the request started again under it (does not return)
+        from neurobrix.cli.slow_consent import offer_the_cpu_plan
+        offer_the_cpu_plan(exc, forced=explicit_engine_mode(args) is not None,
+                           accept_slow=bool(getattr(args, "accept_slow", False)), model=getattr(args, "model", None))
         # does not return when it starts the request again; a profile given with --hardware is never replaced, and
         # a refusal before any profile was chosen names no device: the error stands
         intel_refusal.handle(exc, autodetect.ACTIVE_HARDWARE_ID, bool(getattr(args, "hardware", None)),
