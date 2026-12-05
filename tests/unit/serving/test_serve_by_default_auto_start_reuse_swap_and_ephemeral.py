@@ -64,6 +64,11 @@ class _FakeDaemonState:
             def get_pid():
                 return state.pid if state.running else None
 
+            @staticmethod
+            def process_alive(pid):
+                # the fake daemon's process ends with its shutdown
+                return state.running and pid == state.pid
+
             def connect(self):
                 if not state.running:
                     raise RuntimeError("not running")

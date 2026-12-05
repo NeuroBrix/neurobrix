@@ -231,11 +231,24 @@ class ServingDaemon:
                 # Windows + macOS: spawn subprocess (fork+setsid breaks Metal GPU on macOS)
                 self._daemonize_subprocess(exit_parent=exit_parent)
                 return  # Parent returns after spawning child
-            else:
-                if not self._daemonize_unix(exit_parent=exit_parent):
-                    return  # Parent returns cleanly when exit_parent=False
-                # After _daemonize_unix() returns True, we are in the child process
-                # stdout/stderr redirected to LOG_PATH
+            if not self._daemonize_unix(exit_parent=exit_parent):
+                return  # Parent returns cleanly when exit_parent=False
+            # The forked child (stdout/stderr on LOG_PATH): it serves, then its process ends HERE. It never returns
+            # into the code of the command that forked it, which would otherwise run on in the daemon's process
+            # after its cleanup. It ends as the watchdog ends it: `os._exit` unless a test injected another exit.
+            code = 1
+            try:
+                self._start_serving()
+                code = 0
+            except Exception:
+                _log.exception("[Daemon] Stopped on an error")
+            finally:
+                for stream in (sys.stdout, sys.stderr):
+                    try:
+                        stream.flush()
+                    except (OSError, ValueError):
+                        pass
+                self._watchdog_exit_fn(code)
 
         self._start_serving()
 

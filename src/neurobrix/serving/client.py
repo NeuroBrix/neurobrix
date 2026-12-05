@@ -48,6 +48,15 @@ class DaemonClient:
 
         try:
             pid = int(PID_PATH.read_text().strip())
+        except (ValueError, OSError):
+            return False
+        return DaemonClient.process_alive(pid)
+
+    @staticmethod
+    def process_alive(pid: int) -> bool:
+        """Whether process `pid` is still alive. An exited process its parent has not reaped yet (a zombie) holds no
+        memory and runs no code: it counts as gone. A process of another user is not this daemon: gone too."""
+        try:
             if IS_WINDOWS:
                 # Windows: use ctypes to check if process exists
                 import ctypes
@@ -63,11 +72,26 @@ class DaemonClient:
                     kernel32.CloseHandle(handle)
                     return True
                 return False
-            else:
-                os.kill(pid, 0)  # Unix: signal 0 = check if process exists
-                return True
+            os.kill(pid, 0)  # Unix: signal 0 = check if process exists
         except (ValueError, ProcessLookupError, PermissionError, OSError):
             return False
+        try:
+            # Linux: the state letter follows the command name's closing parenthesis; Z is a zombie
+            with open(f"/proc/{pid}/stat") as f:
+                stat = f.read()
+            return stat[stat.rindex(")") + 2:][:1] != "Z"
+        except FileNotFoundError:
+            if os.path.isdir("/proc/self"):
+                return False            # procfs is there and the pid left it between the two reads
+        except (OSError, ValueError):
+            return True
+        # No procfs (macOS): a zombie still answers signal 0. Our own exited child is reaped here, so it reads as gone;
+        # any other zombie is its parent's to reap.
+        try:
+            done, _ = os.waitpid(pid, os.WNOHANG)
+            return done == 0
+        except ChildProcessError:
+            return True
 
     @staticmethod
     def answers() -> bool:

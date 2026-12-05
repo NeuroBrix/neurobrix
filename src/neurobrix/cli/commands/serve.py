@@ -56,16 +56,21 @@ def _resolve_serve_mode(args) -> str:
     return mode
 
 
-def _wait_daemon_exit(timeout_s: float) -> bool:
-    """Poll until the serving daemon stops or `timeout_s` elapses."""
+def _wait_daemon_exit(timeout_s: float, pid) -> bool:
+    """Poll until the serving daemon has exited or `timeout_s` elapses. Exited means its pid and socket files are gone
+    AND its process `pid` (read before the stop request: the daemon removes the pid file before it exits) is gone: a
+    daemon that has removed its files still holds its device context until its process ends."""
     import time
     from neurobrix.serving.client import DaemonClient
 
     deadline = time.time() + timeout_s
     while time.time() < deadline:
-        if not DaemonClient.is_running():
+        if not DaemonClient.is_running() and (pid is None or not DaemonClient.process_alive(pid)):
             return True
         time.sleep(0.2)
+    if pid is not None and not DaemonClient.is_running() and DaemonClient.process_alive(pid):
+        log.warning(f"Warning: the serving daemon (PID {pid}) removed its files but its process is still alive "
+                    f"after {timeout_s:g} s")
     return False
 
 
@@ -199,7 +204,7 @@ def stop_daemon(quiet: bool = False) -> bool:
     pid = DaemonClient.get_pid()
     log.debug(f"[Stop] Sending shutdown to daemon (PID {pid})...")
 
-    if _send_socket_shutdown() and _wait_daemon_exit(5.0):
+    if _send_socket_shutdown() and _wait_daemon_exit(5.0, pid):
         if not quiet:
             print("Stopped the serving daemon.")
         return True
@@ -213,13 +218,13 @@ def stop_daemon(quiet: bool = False) -> bool:
             if not quiet:
                 print("The serving daemon had already exited.")
             return True
-        if _wait_daemon_exit(3.0):
+        if _wait_daemon_exit(3.0, pid):
             if not quiet:
                 print("Stopped the serving daemon.")
             return True
 
     # Step 3: Force kill (platform-adaptive)
-    if pid is not None and DaemonClient.is_running():
+    if pid is not None and DaemonClient.process_alive(pid):
         import subprocess as _sp
         log.warning("Warning: the daemon did not answer; it is killed")
         if IS_WINDOWS:
@@ -236,7 +241,7 @@ def stop_daemon(quiet: bool = False) -> bool:
 
     _cleanup_daemon_files(SOCKET_PATH, PID_PATH)
 
-    if DaemonClient.is_running():
+    if pid is not None and DaemonClient.process_alive(pid):
         if IS_WINDOWS:
             log.error(f"Error: the daemon is still alive; kill it by hand: taskkill /F /PID {pid}")
         else:
