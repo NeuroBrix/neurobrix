@@ -9,7 +9,7 @@ import sys
 import pytest
 
 import neurobrix.kernels as K
-from neurobrix.pytorch.prism import autodetect as A
+from neurobrix.triton.prism import autodetect as A
 from neurobrix.kernels import census
 
 

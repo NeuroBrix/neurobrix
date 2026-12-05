@@ -17,7 +17,7 @@ F16, F32 = NBXDtype.float16, NBXDtype.float32
 
 def _empty_contract():
     """No fp16 contract, as the engine's own object says it (the derivation reads `contract.safe` since 2026-10-26)."""
-    from neurobrix.pytorch.prism.runtime_widths import conservative_contract
+    from neurobrix.triton.prism.runtime_widths import conservative_contract
     return conservative_contract("the rules cells: no contract")
 
 

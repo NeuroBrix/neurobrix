@@ -6,9 +6,9 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from neurobrix.pytorch.prism import autodetect as A
-from neurobrix.pytorch.prism import facts_probe as P
-from neurobrix.pytorch.prism import other_card_models as O
+from neurobrix.triton.prism import autodetect as A
+from neurobrix.triton.prism import facts_probe as P
+from neurobrix.triton.prism import other_card_models as O
 
 CARD = {"brand": "apple", "model": "Card", "architecture": "anyarch", "supports_dtypes": ["float16"], "memory_mb": 16384,
         "index": 0}
@@ -17,7 +17,7 @@ CARD = {"brand": "apple", "model": "Card", "architecture": "anyarch", "supports_
 @pytest.fixture
 def hw(tmp_path, monkeypatch):
     import nbxtensor
-    from neurobrix.pytorch.prism import loader
+    from neurobrix.triton.prism import loader
     monkeypatch.setattr(A, "HARDWARE_DIR", tmp_path)
     monkeypatch.setattr(P, "matmul_tflops", lambda t, *a, **k: {"best": 10.0})
     monkeypatch.setattr(P, "copies", lambda *a, **k:

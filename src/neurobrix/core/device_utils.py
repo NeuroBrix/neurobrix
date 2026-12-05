@@ -28,6 +28,23 @@ from nbxtensor import device as _nbx_device, memory as _nbx_memory
 # ``aten()`` and takes the branch that owns the device.
 
 
+#: Device prefixes naming an accelerator (never "cpu" or compound placements).
+ACCELERATOR_PREFIXES = frozenset({"cuda", "hip", "xpu", "mps", "tt", "musa", "npu"})
+
+
+def accelerator_index(device) -> Optional[int]:
+    """Ordinal of the accelerator ``device`` names, or None for host/compound placements."""
+    if device is None:
+        return None
+    text = str(device)
+    if ":" not in text:
+        return 0 if text in ACCELERATOR_PREFIXES else None
+    prefix, idx = text.split(":", 1)
+    if prefix not in ACCELERATOR_PREFIXES:
+        return None
+    return int(idx) if idx.isdigit() else 0
+
+
 def _parse_device(device) -> Tuple[str, int]:
     """("cuda", 2) from "cuda:2" / "cuda" / a device object with .type/.index."""
     if isinstance(device, str):

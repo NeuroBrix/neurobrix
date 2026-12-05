@@ -99,18 +99,34 @@ def test_a_binding_that_reads_differently_is_derived_again(monkeypatch):
     assert len(calls) == 3
 
 
+def _rules_source(branch: str) -> str:
+    return (Path(__file__).resolve().parents[3] / f"src/neurobrix/{branch}/prism/runtime_widths.py").read_text()
+
+
 def test_the_width_rules_read_a_binding_only_where_the_signature_says():
-    """A door on the memo's premise: the width rules read `shape_of` at three places (rows -> mm_store's M,
-    batch_rows -> a batched product's M, and first_nonempty's zero extent), each in `binding_signature`. A rule that
-    reads more turns this red before the memo can serve a wrong width."""
-    src = (Path(__file__).resolve().parents[3] / "src/neurobrix/pytorch/prism/runtime_widths.py").read_text()
+    """A door on the memo's premise. The census derives Triton keys and memoises the Triton branch's width pass, whose
+    rules read `shape_of` at three places (rows -> mm_store's M, batch_rows -> a batched product's M, and
+    first_nonempty's zero extent), each in `binding_signature`. A rule that reads more turns this red before the memo
+    can serve a wrong width."""
+    src = _rules_source("triton")
     assert src.count("self.shape_of(") == 3, src.count("self.shape_of(")
-    rows_uses = [ln for ln in src.splitlines() if "self.rows(" in ln and "def rows" not in ln]
-    assert rows_uses and all("self.mm_store(" in ln for ln in rows_uses), rows_uses
+    for reader in ("self.rows(", "self.batch_rows("):
+        uses = [ln for ln in src.splitlines() if reader in ln]
+        assert uses and all("self.mm_store(" in ln for ln in uses), (reader, uses)
+
+
+def test_the_pytorch_width_rules_read_only_an_empty_extent():
+    """The PyTorch branch's rules have no matmul store rule: their only read of a binding is first_nonempty's zero
+    extent (the second field of `binding_signature`)."""
+    src = _rules_source("pytorch")
+    reads = [ln for ln in src.splitlines() if "self.shape_of(" in ln]
+    assert len(reads) == 1 and "int(e) != 0" in reads[0], reads
+    for gone in ("def mm_store", "def rows", "def batch_rows", "self.rows(", "self.batch_rows("):
+        assert gone not in src, gone
 
 
 def test_two_bindings_that_differ_only_in_a_batched_products_rows_have_two_signatures():
     # a bmm's M is its batch's rows: [8, 1, 64] is a decode row (fp32 store on bf16 hardware), [8, 64, 64] is not, and
     # their row products (8 and 512) both exceed 4 — one signature for both would let the memo serve the decode width
-    from neurobrix.pytorch.prism.runtime_widths import binding_signature
+    from neurobrix.triton.prism.runtime_widths import binding_signature
     assert binding_signature([8, 1, 64]) != binding_signature([8, 64, 64])

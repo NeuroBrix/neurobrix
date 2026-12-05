@@ -10,12 +10,11 @@ GPU arena. Non-block weights (embeddings, final norm, lm_head) are
 kept GPU-resident regardless of the shard_map value, because they are
 called by flow handlers (GraphLMSession.prefill → w.embedding) that
 bypass the execution sequence and expect GPU pointers. The block-vs-
-non-block distinction is driven by the same _BLOCK_RE regex that
-CompiledSequence.get_op_blocks uses, so the partitioning is consistent
-across native and triton modes.
+non-block distinction is driven by the same BLOCK_RE regex
+(nbx.weight_presence) that CompiledSequence.get_op_blocks uses, so the
+partitioning is consistent across native and triton modes.
 """
 
-import re
 from pathlib import Path
 from typing import Dict, Optional, Set
 
@@ -30,30 +29,12 @@ from neurobrix.core.workspace import weight_reader, apply_host_mmap_threshold, a
 # The absent-weight rule lives beside the container format it guards (torch-free), one rule for
 # both engines' loaders and binds and for the validator.
 from neurobrix.nbx.weight_presence import (   # noqa: F401 — re-exported for this engine's callers
-    AbsentWeightError, read_weights_index, absent_weights, refuse_absent_weights,
+    AbsentWeightError, BLOCK_RE, is_block_key, read_weights_index, absent_weights, refuse_absent_weights,
     loader_weight_consumers, refuse_unbound_weights, read_safetensors_header,
 )
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)
-
-
-# Same pattern as core/runtime/graph/compiled_sequence.py _BLOCK_RE.
-# Matches NeuroTax singular (block.N.) and vendor plurals (blocks.N.,
-# layers.N., model.layers.N., encoder.layers.N., decoder.layers.N.).
-# Weights that do NOT match are treated as non-block and stay GPU-
-# resident under zero3.
-_BLOCK_RE = re.compile(
-    r'(?:blocks?|layers|model\.layers|encoder\.layers|decoder\.layers)\.(\d+)\.')
-
-
-def is_block_key(key: str) -> bool:
-    """Whether a weight belongs to a numbered block. Its complement — the token embedding, a
-    head, the norms, the embedders — is what a flow may read by name outside the graph; the ONE
-    definition the loader's filter, a streamed base's resident set and Prism's reserve for it
-    all read (`GraphExecutor.consumed_in_loader_space`, `load_flow_read_weights`,
-    `PrismSolver._try_layer_streaming`)."""
-    return bool(_BLOCK_RE.search(key))
 
 
 # One tensor at a time, read and cast across the process's weight reader (`core.workspace.weight_reader`, nbxtensor's
@@ -191,7 +172,7 @@ def load_component_weights(
     #      code right below it.)
     #
     # In the triton path we detect style (1) and route accordingly.
-    # Under zero3 we partition block vs non-block via _BLOCK_RE and
+    # Under zero3 we partition block vs non-block via is_block_key and
     # only honor "cpu" for block weights — non-block weights
     # (embeddings, final norm, lm_head) must stay GPU-resident
     # because flow handlers (GraphLMSession.prefill) call
@@ -232,10 +213,10 @@ def load_component_weights(
             if only is not None and key not in only:
                 continue        # not asked for: not sized, not loaded
             # Zero3 whole-component CPU offload: block weights (those
-            # matching _BLOCK_RE) go to pinned host memory; non-block
-            # weights (embeddings, norms, lm_head) stay GPU-resident.
+            # matching is_block_key / BLOCK_RE) go to pinned host memory;
+            # non-block weights (embeddings, norms, lm_head) stay GPU-resident.
             if all_cpu_component:
-                if _BLOCK_RE.search(key):
+                if is_block_key(key):
                     cpu_weights.add(key)
                     memory.reserve_host(_stored_bytes(info, compute_dtype))
                     continue

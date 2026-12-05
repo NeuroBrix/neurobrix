@@ -9,7 +9,7 @@ VENDORLESS: nvidia/amd/intel → cuda/hip/xpu device strings
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, List, Dict, Optional, Set, TYPE_CHECKING
+from typing import Any, List, Dict, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from neurobrix.pytorch.prism.cpu_config import CPUConfig
@@ -194,10 +194,10 @@ _ARCHITECTURE_IS_UNIFIED = {
 # legacy proof) call these, so the name's grammar cannot drift from its reading.
 # ---------------------------------------------------------------------------
 def memory_class_gb(memory_mb) -> Optional[int]:
-    """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown — the library's one rounding
-    (`nbxtensor.backend.device_facts.memory_gb`), which its certified store keys proofs by: one figure for one card."""
-    from nbxtensor.backend.device_facts import memory_gb
-    return memory_gb(memory_mb)
+    """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown — matching
+    `nbxtensor.backend.device_facts.memory_gb`, which the certified store keys proofs by: one figure for one card."""
+    from neurobrix.core.config import system as _cfg_sys
+    return _cfg_sys.memory_class_gb(memory_mb)
 
 
 def single_card_profile_id(model_short: str, memory_mb) -> str:

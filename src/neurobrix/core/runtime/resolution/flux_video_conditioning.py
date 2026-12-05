@@ -17,7 +17,7 @@ model. Mirror: ``triton/flux_video_conditioning.py`` (NBXTensor, R33-pure).
 
 import torch
 from typing import Any, Optional
-from neurobrix.core.runtime.resolution.flux_video_spec import is_flux_family  # noqa: F401
+from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, is_flux_family  # noqa: F401
 
 IMG_IDS_VAR = "global.img_ids"
 TXT_IDS_VAR = "global.txt_ids"
@@ -51,10 +51,11 @@ def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict) -> None:
     b, num_tokens, packed_dim = packed_state.shape
     c = int(packing_info["channels"])
     t = int(packing_info["frames"])
-    # patch side from the packing (C*p^2 = packed_dim -> p = sqrt(packed_dim/C))
-    p = int(round((packed_dim / c) ** 0.5)) or 1
-    lh = int(packing_info["height"]) // p
-    lw = int(packing_info["width"]) // p
+    txt = _resolve_txt(ctx)
+    txt_seq = int(txt.shape[1]) if txt is not None else 0
+    shp = conditioning_shapes(b, num_tokens, packed_dim, c, t, int(packing_info["height"]),
+                              int(packing_info["width"]), txt_seq)
+    p, lh, lw = shp["p"], shp["lh"], shp["lw"]
 
     # img_ids: FLUX 3-axis grid (frame, row, col) over (t, lh, lw).
     ids = torch.zeros(t, lh, lw, 3, device=device, dtype=torch.float32)
@@ -64,13 +65,10 @@ def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict) -> None:
     img_ids = ids.reshape(1, t * lh * lw, 3).repeat(b, 1, 1).to(dtype)
 
     # txt_ids: zeros [B, txt_seq, 3] — txt_seq from the T5 embedding.
-    txt = _resolve_txt(ctx)
-    txt_seq = int(txt.shape[1]) if txt is not None else 0
-    txt_ids = torch.zeros(b, txt_seq, 3, device=device, dtype=dtype)
+    txt_ids = torch.zeros(*shp["txt_ids"], device=device, dtype=dtype)
 
     # cond: zeros [B, num_tokens, (C+1)*p^2] — T2V mask + masked-ref both empty.
-    cond_dim = (c + 1) * (p * p)
-    cond = torch.zeros(b, num_tokens, cond_dim, device=device, dtype=dtype)
+    cond = torch.zeros(*shp["cond"], device=device, dtype=dtype)
 
     vr = ctx.variable_resolver
     for name, val in ((IMG_IDS_VAR, img_ids), (TXT_IDS_VAR, txt_ids), (COND_VAR, cond)):

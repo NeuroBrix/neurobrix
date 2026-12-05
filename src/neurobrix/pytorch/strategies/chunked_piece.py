@@ -14,7 +14,7 @@ axis is summed over the slices and fed whole to the later passes. The weights ar
 run, on the piece's own executor, and every pass borrows them (`GraphExecutor._borrow`).
 
 The PyTorch branch's (RED_LINES.md lines 16-22; the Triton engine's is its twin's,
-`neurobrix.triton.strategies.chunked_piece`): the slicing is the library's (`nbxtensor.ops.axis_slices`) on the
+`neurobrix.triton.strategies.chunked_piece`): the slicing is PyTorch-native (`neurobrix.pytorch.strategies.utils.axis_slices`) on the
 torch.Tensors the compiled engine hands out. A contraction's partials are summed
 in the dtype the pass executor's DtypeEngine names (`accumulation_dtype`) and stored once in the
 dtype the op's own output was given. None of these launches an autotuned kernel: the stitch holds
@@ -25,8 +25,17 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
-from nbxtensor.ops.axis_slices import accumulate, own, put_slice, store, take_slice, take_slice_cyclic, whole_shape
+from neurobrix.pytorch.strategies.utils.axis_slices import (
+    accumulate,
+    own,
+    put_slice,
+    store,
+    take_slice,
+    take_slice_cyclic,
+    whole_shape,
+)
 from neurobrix.pytorch.prism import chunked_region as _chunked_region, layer_partition as _layer_partition
+from neurobrix.pytorch.prism.chunked_region import TokenAxis
 
 from neurobrix.pytorch.strategies.value_parking import to_device
 from neurobrix.pytorch.strategies.tiled_norm import group_norm_apply, norm_statistics
@@ -38,7 +47,7 @@ class ChunkedPiece:
 
     def __init__(self, dag: Dict[str, Any], holder: Any, chunk: Dict[str, Any],
                  make_executor: Callable[[Dict[str, Any], Any], Any],
-                 axis: Optional["TokenAxis"] = None):
+                 axis: Optional[_chunked_region.TokenAxis] = None):
         """`dag`: the component's graph as Prism cut it. `holder`: the piece's own executor (its
         segment graph), which loads the stretch's weights. `chunk`: the plan's record.
         `make_executor(graph, lender)`: an executor for a pass graph borrowing from `lender`, built

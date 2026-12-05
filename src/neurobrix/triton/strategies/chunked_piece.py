@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from nbxtensor.ops.axis_slices import accumulate, own, put_slice, store, take_slice, take_slice_cyclic, whole_shape
 from neurobrix.triton.prism import chunked_region as _chunked_region, layer_partition as _layer_partition
+from neurobrix.triton.prism.chunked_region import TokenAxis
 
 from neurobrix.triton.strategies.value_parking import to_device
 from neurobrix.triton.strategies.tiled_norm import group_norm_apply, norm_statistics

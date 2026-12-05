@@ -20,9 +20,14 @@ built 2 bytes (red).
 from __future__ import annotations
 
 from neurobrix.pytorch.prism.profiler import ActivationProfiler
-from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_widths
+from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_widths as _pt_widths
+from neurobrix.triton.prism.runtime_widths import runtime_widths as _tr_widths
 
 NONE = conservative_contract("test: no contract")
+
+
+def runtime_widths(dag, c, engine, *a, **kw):
+    return (_tr_widths if engine in ("triton", "triton_sequential") else _pt_widths)(dag, c, engine, *a, **kw)
 
 
 def _t(shape, dtype=None, **kw):
@@ -137,7 +142,8 @@ def test_the_triton_conv3d_is_priced_with_its_folds():
     replaced `tiling_sizes.conv3d_one_shot_peak`, which counted the result twice and missed the matrix unit's copies
     (M3, bdbdeb8c) — this test still pinned that formula, and stood red from bdbdeb8c to its correction.
     Red if the profile adds anything else than the declared figure."""
-    from neurobrix.pytorch.prism import PrismSolver
+    from neurobrix.triton.prism import PrismSolver
+    from neurobrix.triton.prism.profiler import ActivationProfiler as TritonActivationProfiler
     from neurobrix.core.config.loader import vendor_config_for_device
     from nbxtensor.ops import conv_wrappers as _cw
     from nbxtensor.ops.matrix_units import matrix_unit
@@ -152,8 +158,8 @@ def test_the_triton_conv3d_is_priced_with_its_folds():
     prof = SimpleNamespace(devices=[SimpleNamespace(memory_mb=16384, architecture="volta", brand="nvidia", index=0)])
     hook = S._conv3d_workspace(prof)
     w = _widths(g, "triton")
-    base = ActivationProfiler(g).estimate_peak_memory(dtype_bytes=2, widths=w)
-    priced = ActivationProfiler(g).estimate_peak_memory(dtype_bytes=2, widths=w, conv3d_workspace=hook)
+    base = TritonActivationProfiler(g).estimate_peak_memory(dtype_bytes=2, widths=w)
+    priced = TritonActivationProfiler(g).estimate_peak_memory(dtype_bytes=2, widths=w, conv3d_workspace=hook)
     x_width = dict(w.casts.get("conv::0", [])).get("input::x", w["input::x"])                 # the conv reads its cast copy's width
     names = {2: "float16", 4: "float32"}
     cost = _cw.conv3d_cost(Spec.contiguous((1, 4, 6, 8, 8), names[x_width]), Spec.contiguous((4, 4, 3, 3, 3), names[x_width]),

@@ -19,7 +19,7 @@ vendor import.
 
 import numpy as np
 from typing import Any, Optional
-from neurobrix.core.runtime.resolution.flux_video_spec import is_flux_family  # noqa: F401
+from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, is_flux_family  # noqa: F401
 
 from nbxtensor.tensor import NBXTensor
 
@@ -42,17 +42,6 @@ def _resolve_txt(ctx: Any) -> Optional[NBXTensor]:
         if isinstance(v, NBXTensor):
             return v
     return None
-
-
-def conditioning_shapes(b: int, num_tokens: int, packed_dim: int, channels: int, frames: int,
-                        height: int, width: int, txt_seq: int) -> dict:
-    """The shapes `prepare` synthesizes, from the packed state and its packing: the patch side
-    p = sqrt(packed_dim / C); img_ids [b, t*(h/p)*(w/p), 3]; txt_ids [b, txt_seq, 3]; cond
-    [b, num_tokens, (C+1)*p^2]. `prepare` builds with them; the derived census binds with them."""
-    p = int(round((packed_dim / channels) ** 0.5)) or 1
-    lh, lw = height // p, width // p
-    return {"img_ids": [b, frames * lh * lw, 3], "txt_ids": [b, txt_seq, 3],
-            "cond": [b, num_tokens, (channels + 1) * p * p], "p": p, "lh": lh, "lw": lw}
 
 
 def prepare(ctx: Any, packed_state: NBXTensor, packing_info: dict) -> None:

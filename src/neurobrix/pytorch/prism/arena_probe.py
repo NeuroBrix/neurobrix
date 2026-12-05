@@ -12,7 +12,6 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
 
 MARK = "NBX-ARENA-PROBE "
 #: the allocators' refusals, word for word: nbxtensor's (nbxtensor.memory.allocator: "the message is unchanged to the
@@ -84,69 +83,11 @@ def smallest_container(cache: Path) -> Tuple[Path, str]:
     return pairs[0][2], pairs[0][3]
 
 
-def _inputs(dag: Dict[str, Any], scale: int) -> Dict[str, Any]:
-    """Every graph input at its built extent and dtype, zero (an index of any table), each dimension bound to a symbol
-    of `scaled_names` x `scale` — the dimensions the request Prism prices scales, and no other."""
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
-    syms = (dag.get("symbolic_context") or {}).get("symbols") or {}
-    grow = set(scaled_names(dag))
-    out = {}
-    for tid in dag.get("input_tensor_ids") or []:
-        meta = dag["tensors"][tid]
-        dims = [int(x) for x in meta["shape"]]
-        sym_dims = ((meta.get("symbolic_shape") or {}).get("dims") or [])
-        for i, sd in enumerate(sym_dims[:len(dims)]):
-            if isinstance(sd, dict) and (syms.get(sd.get("id")) or {}).get("name") in grow:
-                dims[i] *= scale
-        out[str(tid).split("::", 1)[1]] = NBXTensor.zeros(tuple(dims), parse_dtype(meta["dtype"]), "cuda:0")
-    return out
-
-
-def measure(container_dir: str, component: str, hardware_id: str, scale: int = 1) -> Dict[str, Any]:
-    """One probe: the component's hold and its priced walk, in bytes. The request = the graph's own built extents,
-    named by its symbols, scaled like the inputs: Prism prices the binding the run makes."""
-    from neurobrix.nbx.container import NBXContainer
-    from neurobrix.pytorch.prism.loader import load_profile
-    from neurobrix.pytorch.prism.profiler import InputConfig
-    from neurobrix.pytorch.prism.solver import PrismSolver, ComponentAllocation
-    from neurobrix.core.runtime.factory import ExecutorFactory
-    from neurobrix.triton.dtype import declare_hardware_profile
-    container, profile = NBXContainer.load(container_dir), load_profile(hardware_id)
-    declare_hardware_profile(profile)
-    dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text())
-    field = {"height": "height", "width": "width", "time": "chunk_frames", "seq_len": "seq_len", "batch": "batch_size"}
-    grow = set(scaled_names(dag))
-    req = {field[i["name"]]: i["trace_value"] * (scale if i["name"] in grow else 1)
-           for i in ((dag.get("symbolic_context") or {}).get("symbols") or {}).values()
-           if i.get("name") in field and isinstance(i.get("trace_value"), int)}
-    solver, dev = PrismSolver(), profile.devices[0]
-    solver._mode = "triton"
-    dtypes = solver._resolve_component_dtypes(container.get_neural_components(), profile, container)
-    mem = solver._compute_memory(container, [c for c in container.get_neural_components() if c.name == component],
-                                 InputConfig(**req), dtypes[component], profile, dtypes)[component]
-    walked = int(mem.activation_bytes) - int(getattr(mem, "kv_bytes", 0) or 0)
-    if walked <= 0:
-        raise RuntimeError(f"ZERO FALLBACK: {Path(container_dir).name}:{component} prices no walk to divide by")
-    alloc = ComponentAllocation(name=component, devices=["cuda:0"], dtype=dtypes[component],
-                                memory_mb=mem.weight_bytes / (1 << 20), architecture=dev.architecture,
-                                vendor=getattr(dev.brand, "value", dev.brand))
-    executor = ExecutorFactory.create(component, alloc, str(container_dir), dag, mode="triton")
-    executor.load_weights(str(container_dir), component)
-    executor.run(_inputs(dag, scale))
-    _nbx_memory.give_back_cached(0)
-    inputs = _inputs(dag, scale)
-    token = _nbx_memory.open_window(0)
-    executor.run(inputs)
-    _nbx_device.drain(0)
-    start, peak = _nbx_memory.window_start(token), _nbx_memory.close_window(0, token)
-    return {"container": Path(container_dir).name, "component": component, "hold_bytes": int(peak) - int(start),
-            "walked_bytes": walked}
-
-
 def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n: int = 4) -> Dict[str, Any]:
     """The reload a streamed run times (`layer_streaming`: `load_weights` after `unload_weights`), on `component` n times
     after its first load, each handed to that run's own writer (`_note_reload`: three steady reloads, their median)."""
+    if engine == "triton":
+        raise ValueError("arena_probe: the PyTorch Prism probes compiled reloads only (use triton.prism.arena_probe)")
     import time
     from neurobrix.nbx.container import NBXContainer
     from neurobrix.pytorch.prism import autodetect as AD
@@ -155,13 +96,10 @@ def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n
     from neurobrix.core.runtime.factory import ExecutorFactory
     from neurobrix.pytorch.strategies import layer_streaming as LS
     container, profile, AD.ACTIVE_HARDWARE_ID = NBXContainer.load(container_dir), load_profile(hardware_id), hardware_id
-    if engine == "triton":
-        from neurobrix.triton.dtype import declare_hardware_profile
-        declare_hardware_profile(profile)
     solver, dev = PrismSolver(), profile.devices[0]
     solver._mode = engine
     dtype = solver._resolve_component_dtypes(container.get_neural_components(), profile, container)[component]
-    alloc = ComponentAllocation(name=component, devices=["cuda:0" if engine == "triton" else dev.get_device_string()],
+    alloc = ComponentAllocation(name=component, devices=[dev.get_device_string()],
                                 dtype=dtype, memory_mb=0.0, architecture=dev.architecture,
                                 vendor=getattr(dev.brand, "value", dev.brand))
     dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text())
@@ -185,15 +123,6 @@ def child_env(scale) -> Dict[str, str]:
     if str(scale) in ("triton", "compiled"):
         return dict(os.environ)
     return dict(os.environ, NBX_AUTOTUNE_CERTIFIED_ONLY="1")
-
-
-def serves_nothing_certified(exc: BaseException) -> bool:
-    """Whether the arena measure's certified-only child stopped because the store serves nothing for what it met: a key
-    the certified directory lacks (KeyNotCertified, a CERTIFIED-ONLY refusal) or an element-wise variant no proof table
-    holds (TileUnproven, "a confirmation run met"). Either bounds the measure (ProbeUncertified); any other error stops."""
-    text = str(exc)
-    return (type(exc).__name__ == "KeyNotCertified" or "CERTIFIED-ONLY" in text
-            or (type(exc).__name__ == "TileUnproven" and "a confirmation run met" in text))
 
 
 def child(container_dir: str, component: str, hardware_id: str, scale) -> Dict[str, Any]:
@@ -236,13 +165,15 @@ def factor_on_card(usable_bytes: int, weight_bytes: int, run, reps: int, steady:
 
 
 if __name__ == "__main__":
-    _reload = bool(sys.argv[4:5]) and sys.argv[4] in ("triton", "compiled")  # the reload probe: `<dir> <comp> <hw> <engine>`
-    try:
-        out = (reloads(*sys.argv[1:5]) if _reload
-               else measure(sys.argv[1], sys.argv[2], sys.argv[3], *(int(a) for a in sys.argv[4:5])))
-    except Exception as exc:              # said to the parent by name: the cause, and whether the device was too small
-        print(MARK + json.dumps({"error": f"{type(exc).__name__}: {str(exc)[:600]}",
-                                 "oom": any(t in str(exc) for t in _OOM_TEXTS),
-                                 "uncertified": not _reload and serves_nothing_certified(exc)}), flush=True)
+    if sys.argv[4:5] and sys.argv[4] == "compiled":     # the reload probe: `<dir> <component> <hw> compiled`
+        try:
+            out = reloads(*sys.argv[1:5])
+        except Exception as exc:          # said to the parent by name: the cause, and whether the device was too small
+            print(MARK + json.dumps({"error": f"{type(exc).__name__}: {str(exc)[:600]}",
+                                     "oom": any(t in str(exc) for t in _OOM_TEXTS), "uncertified": False}), flush=True)
+            sys.exit(3)
+        print(MARK + json.dumps(out), flush=True)
+    else:
+        print(MARK + json.dumps({"error": "arena_probe: PyTorch Prism supports compiled reloads only (use triton.prism.arena_probe)",
+                                 "oom": False, "uncertified": False}), flush=True)
         sys.exit(3)
-    print(MARK + json.dumps(out), flush=True)

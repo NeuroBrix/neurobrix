@@ -57,7 +57,17 @@ import pytest
 from neurobrix.pytorch.prism.profiler import ActivationProfiler
 from neurobrix.pytorch.prism.runtime_widths import (
     PrecisionContract, TilingView, conservative_contract, plan_time_contract,
-    runtime_dtypes, runtime_widths)
+    runtime_dtypes as _pt_dtypes, runtime_widths as _pt_widths)
+from neurobrix.triton.prism.runtime_widths import (
+    runtime_dtypes as _tr_dtypes, runtime_widths as _tr_widths)
+
+
+def runtime_dtypes(dag, c, engine, *a, **kw):
+    return (_tr_dtypes if engine in ("triton", "triton_sequential") else _pt_dtypes)(dag, c, engine, *a, **kw)
+
+
+def runtime_widths(dag, c, engine, *a, **kw):
+    return (_tr_widths if engine in ("triton", "triton_sequential") else _pt_widths)(dag, c, engine, *a, **kw)
 
 NONE = conservative_contract("test: no contract")
 
@@ -388,7 +398,7 @@ def test_an_nbx_dtype_is_named_by_its_member_not_its_string(monkeypatch):
     """IntEnum.__str__ is int.__str__ on Python 3.11+ (the Mac's): str(NBXDtype.bfloat16) == "1" there,
     and the pass refused Sana-4K's text encoder at plan time ("unknown dtype name '1'", 2026-09-28 12:16).
     The name is read from the member. RED on 43b307ad: this test forces the 3.11 str() on 3.10."""
-    from neurobrix.pytorch.prism import runtime_widths as RW
+    from neurobrix.triton.prism import runtime_widths as RW
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     monkeypatch.setattr(NBXDtype, "__str__", lambda self: str(int(self)))
     assert str(NBXDtype.bfloat16) == "1"
@@ -667,8 +677,9 @@ def test_a_profile_with_no_device_prices_agreeing_operands_and_refuses_disagreei
 
 
 def test_a_decode_attention_reads_its_keys_and_values_at_the_cache_dtype():
-    """`operand_reads`: at a decode step the KV interceptor hands the self-attention the cache's keys and values (the
-    cache's dtype, fp16) where this step's projections wrote fp32 (an M <= 4 GEMV stores fp32): the operands disagree,
+    """`operand_reads` (the Triton rules, read by the census that derives the Triton keys): at a decode step the KV
+    interceptor hands the self-attention the cache's keys and values (the cache's dtype, fp16) where this step's
+    projections wrote fp32 (an M <= 4 GEMV stores fp32): the operands disagree,
     the attention aligns them as the wrapper does (narrowest) and writes fp16 — and the projection after it reads fp16
     (whisper-large's out-projection at decode, the walk 2026-10-22). Without the reads the pass said fp32 throughout.
     Injection: the reads ignored -> red."""

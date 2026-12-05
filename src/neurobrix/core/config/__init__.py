@@ -18,6 +18,7 @@ from neurobrix.core.config.system import (
     bytes_to_gb,
     mb_to_bytes,
     gb_to_bytes,
+    memory_class_gb,
 )
 
 # Family/Vendor configuration (DATA-DRIVEN model config)
@@ -48,6 +49,7 @@ __all__ = [
     "bytes_to_gb",
     "mb_to_bytes",
     "gb_to_bytes",
+    "memory_class_gb",
     # Family config
     "get_family_config",
     "get_family_defaults",

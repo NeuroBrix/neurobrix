@@ -69,8 +69,9 @@ from typing import Any, Dict, Optional
 def _triton_pure_passes():
     """The triton branch's graph-pure rewrites, in the order `sequence.py` applies them.
 
-    Imported lazily: `pytorch/prism` plans for both engines, and a module-level import of the
-    Triton branch here would put it on the compiled path's import graph for no reason.
+    Imported lazily: `normalize.py` is shared across branches (`pytorch/prism` plans for PyTorch
+    modes, `triton/prism` plans for Triton modes), and a module-level import of `neurobrix.triton`
+    here would pull the Triton branch onto the compiled path's import graph for no reason.
     """
     from neurobrix.triton.sequence import TritonSequence as _TS
     return [

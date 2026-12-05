@@ -128,9 +128,9 @@ def _consumed_weights(comp):
     # set, or the plan under-estimates in the direction the docstring calls
     # unsafe (review of 2026-09-13).
     if sizes is not None:
-        from neurobrix.triton.weight_loader import _BLOCK_RE   # torch-free
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         for name, meta in sizes.items():
-            if name in seen or _BLOCK_RE.search(name):
+            if name in seen or is_block_key(name):
                 continue
             seen.add(name)
             meta = meta or {}
@@ -3528,7 +3528,7 @@ class PrismSolver:
         """Step 7.9 of `_solve_at_rung`: the plan's host footprint on its engine, and the weight reader's ceiling it was
         priced at (`plan.load_ceiling`, declared to the loaders)."""
         from neurobrix.triton.prism.host_footprint import host_footprint, process_footprint_now
-        from neurobrix.triton.weight_loader import is_block_key   # torch-free
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         _engine = engine_of(self._mode)
         _base = (getattr(profile.cpu, "runtime_base_mb", None) or {}).get(_engine) if profile.cpu else None
         _args = (plan, self._weight_sizes_by_component(container), container.get_shard_sizes(), _engine,
@@ -7974,7 +7974,7 @@ class PrismSolver:
         if not getattr(input_config, "guidance_passes", None) or getattr(input_config, "flow", None) is None:
             return []
         topology = self._flow_topology(container)
-        from neurobrix.triton.cfg.engine import guidance_embedding_component
+        from neurobrix.core.cfg_steps import guidance_embedding_component
         if guidance_embedding_component(topology) is not None:
             return []
         return [c for c in ((topology.get("flow") or {}).get("loop") or {}).get("components") or []
@@ -9078,7 +9078,7 @@ class PrismSolver:
             # holding their non-block weights (most of a VAE: `mid_block.resnets.N` is not a block
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
             from neurobrix.triton.prism.layer_partition import flow_reads_by_name
-            from neurobrix.triton.weight_loader import is_block_key   # torch-free
+            from neurobrix.nbx.weight_presence import is_block_key   # torch-free
             _topology = self._flow_topology(container)
             _read = [name for name in streamed
                      if flow_reads_by_name(name, graphs.get(name), _topology)]

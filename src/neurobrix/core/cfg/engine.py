@@ -17,7 +17,7 @@ import torch
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple, TYPE_CHECKING, Union
 
 from neurobrix.core.runtime.debug import DEBUG
-from neurobrix.core.cfg_steps import CFGMode, CFGSteps   # the state and steps both engines share
+from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component   # shared CFG rules
 from neurobrix.core.dtype.config import get_torch_dtype
 from neurobrix.core.runtime.resolution.negative_text_mask import negative_mask_for as _negative_mask_for
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
@@ -131,25 +131,21 @@ class CFGEngine(CFGSteps):
 
         do_cfg = guidance_scale > cfg_threshold
 
-        # Detect guidance-embedding models (Flux-style)
+        # Detect guidance-embedding models (Flux-style) — `guidance_embedding_component`
         if do_cfg:
-            loop_info = ctx.pkg.topology.get("flow", {}).get("loop", {})
-            loop_components = loop_info.get("components", [])
-            components_data = ctx.pkg.topology.get("components", {})
-            for comp_name in loop_components:
-                comp_inputs = components_data.get(comp_name, {}).get("interface", {}).get("inputs", [])
-                if "guidance" in comp_inputs:
-                    # Model uses guidance embedding — inject as tensor, skip batch-2 CFG
-                    ctx.variable_resolver.set(
-                        "global.guidance",
-                        torch.tensor([guidance_scale], dtype=torch.float32)
-                    )
-                    # Synthesize position IDs if needed
-                    comp_shapes = components_data.get(comp_name, {}).get("shapes", {})
-                    _synthesize_position_ids(ctx, comp_inputs, comp_shapes)
-
-                    do_cfg = False
-                    break
+            comp_name = guidance_embedding_component(ctx.pkg.topology)
+            if comp_name is not None:
+                comp_data = ctx.pkg.topology.get("components", {}).get(comp_name, {})
+                comp_inputs = comp_data.get("interface", {}).get("inputs", [])
+                # Model uses guidance embedding — inject as tensor, skip batch-2 CFG
+                ctx.variable_resolver.set(
+                    "global.guidance",
+                    torch.tensor([guidance_scale], dtype=torch.float32)
+                )
+                # Synthesize position IDs if needed
+                comp_shapes = comp_data.get("shapes", {})
+                _synthesize_position_ids(ctx, comp_inputs, comp_shapes)
+                do_cfg = False
 
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
         if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":

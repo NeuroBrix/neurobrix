@@ -1844,7 +1844,7 @@ class GraphExecutor:
         binding is ambiguous the safe direction is to load."""
         if consumed is None:
             return None
-        from neurobrix.triton.weight_loader import is_block_key   # torch-free
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         encodes = encodes or {}
         probe = {wk: encodes.get(wk, wk) for wk in index_keys}
         probed = list(dict.fromkeys(probe.values()))          # index order, once
@@ -1973,7 +1973,7 @@ class GraphExecutor:
         unreadable index is refused: the base cannot be told what the flow reads."""
         import json as _json
         import os as _os
-        from neurobrix.triton.weight_loader import is_block_key   # torch-free
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         index = _os.path.join(str(nbx_path), "components", component, "weights_index.json")
         with open(index) as f:
             return {k for k in (_json.load(f).get("tensors") or {}) if not is_block_key(k)}
@@ -5067,7 +5067,7 @@ class GraphExecutor:
             result = self._sequential_dispatcher.dispatch(op_type, normalized_inputs, attrs)
 
         # AMP: Post-process result (overflow protection, inf clamping)
-        result = self._dtype_engine.amp_cast_result(op_type, result, op_uid=op_uid)
+        result = self._dtype_engine.amp_cast_result(op_type, result, op_uid=op_uid, op_record=op_data)
 
         # === NBX_DUMP_RAW (sequential path, default-off) ===
         # "<dir>:<csv of tid/op_uid substrings>" — saves matching outputs as

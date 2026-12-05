@@ -60,7 +60,7 @@ def load_pin():
     pin = ns.get("PIN", {})
     for k in ("name", "size", "sha256"):
         if k not in pin:
-            raise SystemExit("the pin file %s has no key %r: it needs name, size and sha256" % (path, k))
+            raise SystemExit("the pin file %s has no key %r: it needs name, size and sha256" % (PIN, k))
     return pin
 
 

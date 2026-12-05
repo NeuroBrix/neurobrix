@@ -19,6 +19,7 @@ from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.runtime.resolution import i2v_conditioning
 from neurobrix.core.runtime.resolution import vace_control_conditioning
 from neurobrix.core.runtime.resolution import flux_video_conditioning
+from neurobrix.core.runtime.resolution.flux_video_spec import declared_packing
 from .base import FlowHandler, FlowContext, register_flow
 from neurobrix.core.runtime.progress import StepProgress
 from neurobrix.core.runtime.resolution.negative_pooled_condition import pooled_text_outputs
@@ -1201,14 +1202,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         The dict contains: {'channels': C, 'height': H, 'width': W}
         where C, H, W are the original 4D spatial dimensions.
         """
-        components_data = self.ctx.pkg.topology.get("components", {})
-        for comp_name in loop_components:
-            comp_shapes = components_data.get(comp_name, {}).get("shapes", {})
-            hs_shape = comp_shapes.get("hidden_states", [])
-            # 3D hidden_states shape = [B, seq, dim] means packing is needed
-            if len(hs_shape) == 3:
-                return hs_shape
-        return None
+        return declared_packing(self.ctx.pkg.topology, loop_components)
 
 
     @staticmethod

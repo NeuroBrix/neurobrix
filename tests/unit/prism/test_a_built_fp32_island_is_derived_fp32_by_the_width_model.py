@@ -9,7 +9,16 @@ the conv derived at the compute dtype, its operands cast to it.
 """
 from __future__ import annotations
 
-from neurobrix.pytorch.prism.runtime_widths import runtime_dtypes, runtime_widths, conservative_contract
+from neurobrix.pytorch.prism.runtime_widths import runtime_dtypes as _pt_dtypes, runtime_widths as _pt_widths, conservative_contract
+from neurobrix.triton.prism.runtime_widths import runtime_dtypes as _tr_dtypes, runtime_widths as _tr_widths
+
+
+def runtime_dtypes(dag, c, engine, *a, **kw):
+    return (_tr_dtypes if engine in ("triton", "triton_sequential") else _pt_dtypes)(dag, c, engine, *a, **kw)
+
+
+def runtime_widths(dag, c, engine, *a, **kw):
+    return (_tr_widths if engine in ("triton", "triton_sequential") else _pt_widths)(dag, c, engine, *a, **kw)
 
 NONE = conservative_contract("test: no contract")
 

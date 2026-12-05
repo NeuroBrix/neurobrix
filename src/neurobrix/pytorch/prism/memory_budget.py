@@ -87,16 +87,6 @@ def door_mb() -> Optional[int]:
     return int(v) if v else None
 
 
-def apply_imposed_rung() -> None:
-    """The rung imposed on this process (`NBX_PRISM_BUDGET_MB`: the census, the rung proofs, the gate's class cells)
-    applied to the Triton allocator through the library's public limit (`nbxtensor.memory.set_limit`), so the
-    allocator holds to the card the plan was sized for; no rung, the limit lifted. Applied when the engine starts
-    (`neurobrix._nbxtensor_host.install`); a caller that changes the variable later applies it again."""
-    from nbxtensor.memory import set_limit
-    door = door_mb()
-    set_limit(None if door is None else int(door) << 20)
-
-
 def sized_by_the_moment(r: DeviceReading) -> bool:
     """The pools whose budget is still the FREE reading rounded onto the ladder: host RAM (no profile states what a
     plan may hold of it) and a device whose facts could not be read at all. Every device pool with a declared capacity
@@ -197,7 +187,7 @@ def _read_through_the_runtime(index: int, facts) -> DeviceReading:
 
 
 def host_reading() -> DeviceReading:
-    from nbxtensor.backend.host_memory import memory_state
+    from neurobrix.core.host_memory import memory_state
     st = memory_state()
     return DeviceReading(kind="host", capacity_mb=float(getattr(st, "total_mb", 0) or 0),
                          free_mb=float(getattr(st, "available_mb", 0) or 0),
@@ -272,28 +262,6 @@ def deferred_drain_policy_of(memory: dict, *, profile_label: str = "") -> tuple:
     floor = min(int(floor_raw), cliff)
     interval = max(1, int(mem.get("deferred_drain_freecheck_interval") or 8))
     return (cliff, floor, reserve, interval)
-
-
-def deferred_drain_policy() -> tuple:
-    """The deferred-drain policy of the run in force: `deferred_drain_policy_of` the vendor file of the first device of
-    the hardware profile the run declared (`triton.dtype.declare_hardware_profile`). The Triton hot loops read it
-    (`triton.sequence._resolve_drain_policy`); the queue is the engine's, so the reading is too (nbxtensor holds no
-    drain policy). No profile declared, or a device with no vendor file: refused by name — the library's reader this
-    replaces returned a 2 GB cliff in silence on either (and on any exception)."""
-    from nbxtensor.ops.wrappers import get_hardware_profile
-    from neurobrix.core.config.loader import get_vendor_config
-    prof = get_hardware_profile()
-    devices = getattr(prof, "devices", None) if prof is not None else None
-    if not devices:
-        raise RuntimeError("ZERO FALLBACK: the Triton hot loop sizes its dead-tensor queue from the hardware profile's "
-                           "vendor file, and no profile with a device was declared for this run "
-                           "(triton.dtype.declare_hardware_profile)")
-    brand = getattr(devices[0].brand, "value", devices[0].brand)
-    arch = devices[0].architecture
-    return deferred_drain_policy_of(
-        get_vendor_config(brand, arch).get("memory", {}),
-        profile_label=f"{brand}/{arch}",
-    )
 
 
 def deferred_drain_retained_bytes(memory: dict, *, profile_label: str = "") -> int:

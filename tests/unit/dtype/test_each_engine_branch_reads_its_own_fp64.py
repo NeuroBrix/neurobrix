@@ -199,7 +199,7 @@ def test_the_triton_engine_stores_every_enum_member_the_table_carries(stores_fp6
 
 @pytest.mark.parametrize("stores_fp64", [True, False])
 def test_every_triton_site_asks_its_engine(stores_fp64):
-    from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_dtypes
+    from neurobrix.triton.prism.runtime_widths import conservative_contract, runtime_dtypes
     from nbxtensor.dtype.operands import constant_load_dtype
     from neurobrix.triton.sequence import TritonSequence
     from neurobrix.triton.sequential import TritonSequentialDispatcher
@@ -271,7 +271,10 @@ def test_the_solver_prices_a_cpu_only_profile_in_every_mode(mode):
     missing profile is refused, not priced wide by a branch of its own."""
     from neurobrix.core.dtype.config import architecture_supports_dtype
     from neurobrix.pytorch.prism.loader import load_profile
-    from neurobrix.pytorch.prism.solver import PrismSolver
+    if mode in ("triton", "triton_sequential"):
+        from neurobrix.triton.prism.solver import PrismSolver
+    else:
+        from neurobrix.pytorch.prism.solver import PrismSolver
     solver = PrismSolver()
     solver._mode = mode
     comp = types.SimpleNamespace(name="c", graph=_ONE_CAST)

@@ -50,3 +50,15 @@ class CFGSteps:
     ):
         """Pure CFG formula: uncond + scale * (cond - uncond)."""
         return uncond_output + guidance_scale * (cond_output - uncond_output)
+
+
+def guidance_embedding_component(topology: dict):
+    """The first loop component that takes a `guidance` input (a guidance-embedding model,
+    Flux-style): classifier-free guidance then runs NO batch-2 pass — the scale is embedded. None
+    when no loop component declares one. Both CFG engines and Prism ask it."""
+    loop_components = topology.get("flow", {}).get("loop", {}).get("components", [])
+    components_data = topology.get("components", {})
+    for comp_name in loop_components:
+        if "guidance" in components_data.get(comp_name, {}).get("interface", {}).get("inputs", []):
+            return comp_name
+    return None
