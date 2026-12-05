@@ -34,7 +34,9 @@ def _parsed(name):
     n = 20 if block else 0
     return {"blocks": {i: [f"blocks.{i}.w"] for i in range(n)}, "block_sizes": {i: block for i in range(n)},
             "non_block_keys": ["big", "rest"],
-            "key_sizes": {"big": int(largest * MB), "rest": int((nonblock - largest) * MB)}}
+            "key_sizes": {"big": int(largest * MB), "rest": int((nonblock - largest) * MB),
+                          **{f"blocks.{i}.w": int(block * MB) for i in range(n)}},
+            "key_dtypes": {k: "float16" for k in ["big", "rest", *(f"blocks.{i}.w" for i in range(n))]}}
 
 
 def _solver(branch, monkeypatch, free_mb=FREE_MB):
@@ -123,6 +125,7 @@ def test_zero3_is_priced_at_what_its_pass_moves_onto_the_card(branch, monkeypatc
     """The text encoder's activations (166 MB) fit the 294 MB free; its pass moves a 1 125 MB table: never zero3."""
     solver, container, profile, ic, mode, mod = _solver(branch, monkeypatch)
     solver._mode = mode
+    solver._component_dtypes = {n: "float16" for n in COMPONENTS}       # the solve's run dtypes
     largest, = solver._prepare_devices(profile)
     largest.budget_mb = largest.capacity_mb = FREE_MB
     mem = mod.ComponentMemory(component_name="text_encoder", weight_bytes=int(4986 * MB),
@@ -130,9 +133,9 @@ def test_zero3_is_priced_at_what_its_pass_moves_onto_the_card(branch, monkeypatc
     got = solver._place_component(container, "text_encoder", mem, [largest], {}, profile)
     assert got is None or not str(got[0]).startswith("zero3:"), got
     # the window: one block beside the table while it is not resident; two blocks once the grant holds it
-    assert solver._zero3_window_mb(container, "text_encoder", largest) == 148.5 + 1125.0
-    assert solver._zero3_window_mb(container, "text_encoder", largest, resident_mb=1125.0) == 2 * 148.5
-    assert solver._zero3_window_mb(container, "text_encoder", largest, resident_mb=None) == 2 * 148.5
+    assert solver._zero3_window_mb(container, "text_encoder") == 148.5 + 1125.0
+    assert solver._zero3_window_mb(container, "text_encoder", resident_mb=1125.0) == 2 * 148.5
+    assert solver._zero3_window_mb(container, "text_encoder", resident_mb=None) == 2 * 148.5
 
 
 def test_the_compiled_busy_plan_ends_on_the_cpu(monkeypatch):

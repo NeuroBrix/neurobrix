@@ -1,24 +1,61 @@
 """What a zero3 pass moves onto the card at once beyond its resident part — the streaming window Prism prices beside a
-zero3 component's activations (triton/strategies/zero3.py is the pass it prices).
+zero3 component's activations (triton/strategies/zero3.py is the pass it prices) — and the grant that keeps the rest of
+the card's room resident: ONE window, the one its grant reserves and the one the plan's held figure charges.
 
 The ratchet holds the block it computes and the next one, prefetched: two of the largest blocks. A weight outside every
 block (an embedding, a final norm, a head) is moved op by op while it is not resident — the embedding before the first
 block, the head beside the last — so it sits beside one block. The grant keeps those weights first
 (`_resident_blocks`): once it holds them, the window is the two blocks alone. Unpriced, a V100-16GB another process
 held all but 294 MB of took zero3 for Sana's text encoder on its 166 MB of activations alone; its first op moved its
-1 125 MB embedding table onto the card and the run ran out of memory (2026-12-05)."""
+1 125 MB embedding table onto the card and the run ran out of memory (2026-12-05).
+
+Every size is the weight AS THE LOADER HOLDS IT (`held_blocks`): a float32 table run in float16 crosses at half its
+stored bytes."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional, Tuple
+
+_MIB = 1024 * 1024
 
 
-def zero3_window_mb(blocks: dict, mult: float, resident_mb: Optional[float] = 0.0) -> float:
-    """The window of a component whose weights `blocks` describes (`PrismSolver._parse_blocks`: its blocks' MB, its
-    non-block keys and every key's bytes as stored), at the device's cost `mult` for its dtype. `resident_mb`: what its
-    grant keeps on the card — at or over its non-block weights, or None (the grant's own room, which keeps them first),
-    prices the two blocks alone."""
+def held_blocks(blocks: dict, held_ratio: Callable[[str], float]) -> dict:
+    """`blocks` (`PrismSolver._parse_blocks`: its blocks' keys and MB, its non-block keys, every key's stored bytes and
+    stored dtype) with every size at the dtype the loader HOLDS the key in: `held_ratio(stored dtype)`, the held
+    dtype's width over the stored one's (`PrismSolver._zero3_blocks`, the engine's one rule). A key whose stored dtype
+    is not stated is refused: its held bytes cannot be read."""
     sizes = blocks.get("key_sizes") or {}
-    nonblock = [sizes[k] / (1024 * 1024) for k in blocks.get("non_block_keys") or () if k in sizes]
+    if not sizes:
+        return blocks
+    dtypes = blocks.get("key_dtypes") or {}
+    missing = sorted(k for k in sizes if k not in dtypes)
+    if missing:
+        raise RuntimeError(f"ZERO FALLBACK: weight {missing[0]!r} states no stored dtype; the bytes its loader holds it "
+                           f"in cannot be read")
+    held = {k: sizes[k] * held_ratio(dtypes[k]) for k in sizes}
+    return dict(blocks, key_sizes=held,
+                block_sizes={n: sum(held[k] for k in keys) / _MIB for n, keys in (blocks.get("blocks") or {}).items()})
+
+
+def zero3_window_mb(blocks: dict, resident_mb: Optional[float] = 0.0) -> float:
+    """The window of a component whose weights `blocks` describes AS HELD (`held_blocks`). `resident_mb`: what its
+    grant keeps on the card — at or over its non-block weights, or None (a grant that keeps them), prices the two
+    blocks alone; under them, one block beside the largest non-block weight."""
+    sizes = blocks.get("key_sizes") or {}
+    nonblock = [sizes[k] / _MIB for k in blocks.get("non_block_keys") or () if k in sizes]
     block = max((blocks.get("block_sizes") or {}).values(), default=0.0)
-    held = resident_mb is None or resident_mb >= sum(nonblock) * mult
-    return (block + max(block, 0.0 if held else max(nonblock, default=0.0))) * mult
+    held = resident_mb is None or resident_mb >= sum(nonblock)
+    return block + max(block, 0.0 if held else max(nonblock, default=0.0))
+
+
+def zero3_grant_mb(blocks: dict, room_mb: float, weight_mb: float) -> Tuple[float, float]:
+    """(resident MB, window MB): what a zero3 component keeps resident out of `room_mb` (the usable part less what is
+    held beside it) and its window AT THAT RESIDENCY (`zero3_window_mb`), drawn from the same room. The two-block window
+    first; when the residency it leaves does not hold the non-block weights, the window those weights cross in, and the
+    residency it leaves. Before, the grant kept the two-block room while the held figure charged the wider window: a
+    plan over its usable part by its own arithmetic."""
+    window = zero3_window_mb(blocks, None)
+    resident = float(int(max(0.0, min(room_mb - window, weight_mb))))
+    if zero3_window_mb(blocks, resident) > window:
+        window = zero3_window_mb(blocks, resident)
+        resident = float(int(max(0.0, min(room_mb - window, weight_mb))))
+    return resident, window

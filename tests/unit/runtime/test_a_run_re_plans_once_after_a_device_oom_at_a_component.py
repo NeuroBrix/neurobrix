@@ -35,15 +35,17 @@ class _OOM(RuntimeError):
 
 
 def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None, sink=None, consented=None,
-         consent=None, asked=None):
+         consent=None, asked=None, topology=None):
     """The flow text_encoder -> transformer -> vae over a fake executor; `fails` = {component: calls that raise}; `kv`:
     components whose executor holds a flow's interceptors; `loaded`: components still loaded when the vae runs;
     `persistent`: a serving daemon's warm decision for a plan (the executor starts warm), None: a run's; `consented`,
-    `consent`: the user's consent to a slow plan and its gate (`Replan`); `asked`: a list each solve's kwargs go to."""
+    `consent`: the user's consent to a slow plan and its gate (`Replan`); `asked`: a list each solve's kwargs go to;
+    `topology`: the container's (its flow's phases), none by default."""
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     if sink is not None:
         sink.append(ex)                     # the executor of a run that ends in a refusal
     ex.mode, ex.plan, ex._strategy_name, ex.strategy = "compiled", plans[0], plans[0].strategy, "S0"
+    ex.pkg = types.SimpleNamespace(topology=topology or {})
     ex._persistent_mode = persistent is not None
     ex.executors = {c: types.SimpleNamespace(name=f"exec-{c}-0", _op_uid_interceptors={"sdpa::3": "kv"} if c in kv else {},
                                              _weights_loaded=c in loaded, _persistent=ex._persistent_mode)
@@ -169,7 +171,11 @@ def test_a_warm_daemon_s_refused_re_plan_stays_warm():
 
 
 def test_a_run_s_re_plan_leaves_its_persistence_as_it_was():
-    ex, _, _, _ = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1})
+    ex, _, _, calls = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1})
+    # the re-plan happened (its plan in force, the vae rebuilt and called again), so the persistence read below is
+    # the one the re-plan left — never the run's untouched start
+    assert ex.plan.component_stream == {"vae": {"chunks": 4}} and ex.executors["vae"].name == "exec-vae-1"
+    assert calls["vae"] == 2
     assert ex._persistent_mode is False and ex._flow_ctx.persistent_mode is False
     assert not any(e._persistent for e in ex.executors.values())
 
@@ -242,6 +248,41 @@ def test_what_the_flow_had_loaded_is_loaded_again_under_the_new_plan():
     _, log, _, _ = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1},
                         loaded=("transformer",))
     assert ("load", "transformer") in log and log.index(("load", "transformer")) > log.index(("build", "vae"))
+
+
+_PHASED = {"flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": ["transformer"]},
+                    "post_loop": ["vae"]}}
+
+
+def _reloaded(log):
+    return [e[1] for e in log if isinstance(e, tuple) and e[0] == "load"]
+
+
+@pytest.mark.parametrize("persistent", [None, "cold daemon"])
+def test_a_cold_replacement_reloads_only_what_its_phase_holds_beside_the_failed_component(persistent):
+    """A warm daemon re-planned to a plan priced phase by phase (or a run's cold plan): the text encoder and transformer
+    the warm plan held when the vae failed are not loaded again beside it — the cold plan budgets the vae alone
+    (red: both were reloaded before the retry)."""
+    ex, log, _, calls = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})],
+                             {"vae": 1}, loaded=("text_encoder", "transformer"), topology=_PHASED,
+                             persistent=(lambda plan: plan.component_stream == {}) if persistent else None)
+    assert ex.plan.component_stream == {"vae": {"chunks": 4}} and calls["vae"] == 2     # re-planned and retried
+    assert ex._persistent_mode is False
+    assert _reloaded(log) == []
+
+
+def test_a_cold_replacement_reloads_what_shares_the_failed_component_s_phase():
+    phased = {"flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": []},
+                       "post_loop": ["transformer", "vae"]}}
+    _, log, _, _ = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1},
+                        loaded=("text_encoder", "transformer"), topology=phased)
+    assert _reloaded(log) == ["transformer"]
+
+
+def test_a_warm_replacement_reloads_everything_it_had():
+    _, log, _, _ = _run([_plan("lazy_sequential"), _plan("lazy_sequential", vae_stream={"chunks": 4})], {"vae": 1},
+                        loaded=("text_encoder", "transformer"), topology=_PHASED, persistent=lambda plan: True)
+    assert _reloaded(log) == ["text_encoder", "transformer"]
 
 
 def test_a_component_holding_a_flow_s_state_is_never_run_again_or_rebuilt():

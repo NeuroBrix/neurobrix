@@ -25,7 +25,7 @@ from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
-from neurobrix.triton.prism.zero3_window import zero3_window_mb
+from neurobrix.triton.prism.zero3_window import held_blocks, zero3_grant_mb, zero3_window_mb
 from neurobrix.triton.prism.per_card_kv import (
     compute_fgp_drain_costs_mb, compute_kv_floor_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_card_room_map, load_kv_cache_plan_dict, make_pages_policy_decision,
@@ -1345,7 +1345,6 @@ class PrismSolver:
             held_mb = (self._phase_peak(container, costs, outliving=kv_planned, owner=lm, holding=name)
                        if self._loads_on_demand(plan.strategy) else sum(costs.values())) / mib
             mult = dev.get_cost_multiplier(self._get_component_dtype(container, name))
-            window_mb = 0.0 if unified else self._zero3_window_mb(container, name, dev, resident_mb=None)
             # The Triton hot loop's dead-tensor queue is a plan promise too (the maintainer's rule,
             # 2026-10-13 02:05: never a cache granted on memory the plan has already promised): the usable
             # part is net of the profile's cliff (`_usable_mb`), and the store's device keeps that cliff
@@ -1353,9 +1352,9 @@ class PrismSolver:
             # grant subtracted the cliff a second time from 2026-10-13 and the served KV check, sized against
             # the usable part, took the store's floor: DeepSeek-Coder-V2-Lite served on Apple silicon's profile
             # descended 16 384 -> 8 192 and streamed.
-            room_mb = self._usable_mb(dev) - held_mb - window_mb
+            room_mb = self._usable_mb(dev) - held_mb
             weight_mb = plan.component_memory[name].weight_mb * mult
-            store = self._expert_store_budget(name, weight_mb, room_mb + window_mb, mult)
+            store = self._expert_store_budget(name, weight_mb, room_mb, mult)
             if unified:
                 self._refuse_unheld_expert_files(container, name, alloc)
                 if store is None:
@@ -1384,8 +1383,9 @@ class PrismSolver:
                 if not unified:
                     self._spread_experts(plan, name, alloc, devices, mult, container)
                 continue
-            resident_mb = max(0.0, min(room_mb, weight_mb))
-            alloc.resident_weight_mb = float(int(resident_mb))
+            # the residency and its window from the same room, the window priced AT that residency — the one the
+            # plan's held figure charges (`_held_as_planned_mb`)
+            alloc.resident_weight_mb, window_mb = zero3_grant_mb(self._zero3_blocks(container, name), room_mb, weight_mb)
             granted[name] = int(alloc.resident_weight_mb * mib)
             self.__dict__.setdefault("_zero3_residency", {})[name] = (
                 f"usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB - window {window_mb:.0f} MB")
@@ -2213,7 +2213,7 @@ class PrismSolver:
         and cache (`_held_component_mb`), any other its whole cost. The ONE figure the execution door and the lazy
         plan's phase check read."""
         if str(alloc.strategy) == "zero3":
-            return (r := float(alloc.resident_weight_mb or 0.0)) + self._live_activation_mb(mem, dev) + self._zero3_window_mb(container, comp_name, dev, r)
+            return (r := float(alloc.resident_weight_mb or 0.0)) + self._live_activation_mb(mem, dev) + self._zero3_window_mb(container, comp_name, r)
         if tiling is not None:
             return self._tiled_component_mb(container, comp_name, mem, dev, tiling)
         if stream is not None:
@@ -2221,12 +2221,22 @@ class PrismSolver:
                     + float(stream["activation_bytes"]) / (1024 * 1024))
         return self._held_component_mb(container, comp_name, mem, dev, alloc)
 
-    def _zero3_window_mb(self, container, comp_name: str, dev: "DeviceState", resident_mb: Optional[float] = 0.0) -> float:
-        """What a zero3 pass of `comp_name` moves onto `dev` at once beyond its resident part, at the device's cost for its
-        dtype (`zero3_window.zero3_window_mb`, `resident_mb` as it reads it); none for a component no weight file states."""
-        blocks = self._parse_blocks(container, comp_name)
-        return zero3_window_mb(blocks, dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
-                               if blocks.get("key_sizes") else 1.0, resident_mb)
+    def _zero3_window_mb(self, container, comp_name: str, resident_mb: Optional[float] = 0.0) -> float:
+        """What a zero3 pass of `comp_name` moves onto the card at once beyond its resident part, at the dtype its loader
+        holds each weight in (`zero3_window.zero3_window_mb` over `_zero3_blocks`, `resident_mb` as it reads it); none
+        for a component no weight file states."""
+        return zero3_window_mb(self._zero3_blocks(container, comp_name), resident_mb)
+
+    def _zero3_blocks(self, container, comp_name: str) -> Dict:
+        """`comp_name`'s blocks (`_parse_blocks`) with every weight at the dtype its loader HOLDS it in under the dtype
+        the component runs at (`_run_dtype`): the engine's one rule, `expert_files.held_dtype` (the Triton loader's
+        `stored_dtype_in_compute`, the ATen loader's `compiled_weight_dtype`). The device's cost multiplier for the
+        stored dtype priced a float32 table run in float16 at its stored bytes, twice what crosses."""
+        from neurobrix.core.runtime.expert_files import held_dtype
+        engine, width = engine_of(getattr(self, "_mode", "compiled")), _itemsize.itemsize
+        return held_blocks(self._parse_blocks(container, comp_name),
+                           lambda stored: width(held_dtype(stored, self._run_dtype(comp_name), engine)) / width(stored))
+
 
     def _held_component_mb(self, container, comp_name: str, mem: "ComponentMemory", dev: "DeviceState",
                            alloc: "ComponentAllocation") -> float:
@@ -2944,8 +2954,8 @@ class PrismSolver:
             _kv_only, self._kv_card_left, kv_growth_reserve, _bounded = None, None, 0, plan_bounded_cards(strat_name, strat_allocs, strat_devices, profile, self._unified_store_mb)
 
             # what this rung's host side overshot, or what ran out of device memory in this run (`solve_smart(declined=)`)
-            if strat_name in self._host_declined or strat_name in getattr(self, "_oom_declined", ()):
-                self._rejected.append((strat_name, float(score), "its host side overshot the pool the profile declares (installed RAM less the engine's measured base), at this rung" if strat_name in self._host_declined else "it ran out of device memory in this run"))
+            if (_declined := self._declined_why(strat_name)) is not None:
+                self._rejected.append((strat_name, float(score), _declined))
                 continue
 
             # THE ARENA DOOR, one for every strategy: a component held whole on one accelerator
@@ -7488,7 +7498,7 @@ class PrismSolver:
         # (Sana 4Kpx compiled on mps, torch.cuda.set_device, 2026-09-21).
         # Selection consults the same device door the budget does.
         if (not _device_is_unified(largest.device_string, profile)
-                and self._live_activation_mb(mem, largest) + self._zero3_window_mb(container, comp_name, largest) <= usable):
+                and self._live_activation_mb(mem, largest) + self._zero3_window_mb(container, comp_name) <= usable):
             shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
             return (f"zero3:{largest.device_string}", shard_map)
 
@@ -7790,10 +7800,19 @@ class PrismSolver:
                     1: "streams its weights to the card each pass",
                     2: "holds every component resident on the card"}
 
+    def _declined_why(self, strategy: str) -> Optional[str]:
+        """Why the cascade turns `strategy` down before it is weighed, or None: its host side overshot the pool at this
+        rung (`_host_declined`), or it ran out of device memory in this run (`solve_smart(declined=)`)."""
+        if strategy in self._host_declined:
+            return "its host side overshot the pool the profile declares (installed RAM less the engine's measured base), at this rung"
+        return "it ran out of device memory in this run" if strategy in getattr(self, "_oom_declined", ()) else None
+
     def _plan_class(self, candidates) -> int:
-        """The residency class of the candidate the cascade would choose (the highest score), -1
-        when nothing places."""
-        return self._residency_class(max(candidates, key=lambda c: c[0])) if candidates else -1
+        """The residency class of the candidate the cascade would choose (the highest score among those it does not
+        turn down, `_declined_why`), -1 when nothing places. A declined top candidate read here hid the guidance split
+        of a declined resident plan: the split was never tried, and the cascade fell to a streamed or host plan."""
+        live = [c for c in candidates if self._declined_why(c[1]) is None]
+        return self._residency_class(max(live, key=lambda c: c[0])) if live else -1
 
     #: Solver state a rung writes while it is evaluated. `_split_guidance_batch` re-evaluates the
     #: cascade on another request and puts these back when it does not keep the result, so a
@@ -8501,7 +8520,7 @@ class PrismSolver:
             # Zero3: only activations need GPU memory — against the same usable figure
             # `_place_component`'s zero3 rung reads (it held `capacity_mb * 0.92`, a second
             # literal of the fraction, on the raw capacity instead of the rung).
-            if mem.activation_mb + self._zero3_window_mb(container, comp_name, largest) > self._usable_mb(largest):
+            if mem.activation_mb + self._zero3_window_mb(container, comp_name) > self._usable_mb(largest):
                 return None
 
             shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
@@ -8594,7 +8613,7 @@ class PrismSolver:
         overflow: Dict[str, float] = {}
         for comp_name, mem in sorted_comps:
             whole = (self._whole_component_mb(container, comp_name, mem, largest) if unified
-                     else self._live_activation_mb(mem, largest) + self._zero3_window_mb(container, comp_name, largest))
+                     else self._live_activation_mb(mem, largest) + self._zero3_window_mb(container, comp_name))
             if whole <= whole_usable:
                 continue
             tiling = self._spatial_component_tiling(
@@ -9628,6 +9647,7 @@ class PrismSolver:
         blocks = {}
         non_block_keys = []
         key_sizes = {}
+        key_dtypes = {}
 
         for shard in weights_path.glob('*.safetensors'):
             # Read header only — no tensor data loaded
@@ -9635,24 +9655,13 @@ class PrismSolver:
             for key, meta in header.items():
                 if key == "__metadata__":
                     continue
-                # Compute size from shape × dtype_bytes
-                shape = meta.get("shape", [])
-                # the header's code -> the table's dtype -> its width; an unknown code is refused
-                dtype_bytes = _itemsize.itemsize(_itemsize.from_safetensors(meta["dtype"]))
-                numel = 1
-                for dim in shape:
-                    numel *= dim
-                key_sizes[key] = numel * dtype_bytes
-
-                matched = False
-                for pattern in patterns:
-                    m = re.search(pattern, key)
-                    if m:
-                        blocks.setdefault(int(m.group(1)), []).append(key)
-                        matched = True
-                        break
-                if not matched:
-                    non_block_keys.append(key)
+                # its size from shape x width: the header's code -> the table's dtype -> its width (an unknown code
+                # is refused); the stored dtype kept, the loader's held width is read from it (`_zero3_blocks`)
+                key_dtypes[key] = _itemsize.from_safetensors(meta["dtype"])
+                key_sizes[key] = math.prod(meta.get("shape", [])) * _itemsize.itemsize(key_dtypes[key])
+                # the first block pattern the key matches names its block; none: a weight outside every block
+                m = next(filter(None, (re.search(pattern, key) for pattern in patterns)), None)
+                (blocks.setdefault(int(m.group(1)), []) if m else non_block_keys).append(key)
 
         block_sizes = {n: sum(key_sizes[k] for k in keys) / 1024**2 for n, keys in blocks.items()}
         non_block_mb = sum(key_sizes[k] for k in non_block_keys) / 1024**2
@@ -9664,6 +9673,7 @@ class PrismSolver:
             'non_block_keys': non_block_keys,
             'non_block_mb': non_block_mb,
             'key_sizes': key_sizes,
+            'key_dtypes': key_dtypes,
         }
 
     @staticmethod

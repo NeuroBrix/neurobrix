@@ -1324,12 +1324,30 @@ class RuntimeExecutor:
         self._flow_ctx.plan, self._flow_ctx.strategy = self.plan, self.strategy
         self._input_synthesizer.plan = self.plan
         self._apply_plan_tiling(components=set(changed))
-        for c in loaded:            # what the flow had loaded is loaded again, under the new plan (flows may run it directly)
-            self._ensure_weights_loaded(c)
+        for c in self._held_beside_after_replan(comp_name, loaded):
+            self._ensure_weights_loaded(c)      # loaded again under the new plan (flows may run it directly)
         note = (f"[Prism] re-planned after a device out-of-memory: {said}; plan {old_strategy} -> {new_plan.strategy}, "
                 f"re-placed {', '.join(changed)}; the flow re-enters at {comp_name}, the outputs of "
                 f"{', '.join(sorted(self._completed - {comp_name})) or 'no finished component'} kept")
         logger.warning(note)                # a fact the user must know: shown whatever the level (nbxtensor.terminal)
+
+    def _held_beside_after_replan(self, comp_name: str, loaded: list) -> list:
+        """Which of `loaded` (what the flow had loaded when `comp_name` ran out of device memory) the new plan holds
+        beside `comp_name` as it re-enters: all of them under a warm plan, or a flow that declares no phases (Prism
+        prices them together, the SUM); under a cold plan, those of the phases that hold `comp_name` and those no phase
+        names — the flow's phases Prism priced the plan by (`core/flow/base.py resident_together`, `_phase_peak`). A
+        cold replacement reloaded the warm plan's whole set before the retry: a text encoder and a transformer held
+        beside the VAE that plan budgets alone."""
+        if self._persistent_mode:
+            return list(loaded)
+        from neurobrix.core.flow.base import resident_together
+        engine = _branch_door.module("prism", "host_footprint").engine_of(self.mode)
+        phases = resident_together(self.pkg.topology, engine, served=self.replan.persistent is not None)
+        named = set().union(*phases) if phases else set()
+        if comp_name not in named:
+            return list(loaded)
+        beside = set().union(*(ph for ph in phases if comp_name in ph))
+        return [c for c in loaded if c in beside or c not in named]
 
     def _execute_component_call(self, comp_name: str, phase: str, loop_timestep) -> Optional[Any]:
         """One call of a single component. ZERO HARDCODE."""
