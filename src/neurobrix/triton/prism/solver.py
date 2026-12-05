@@ -36,7 +36,7 @@ from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, Pri
 from nbxtensor.backend.host_memory import MemoryState, memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
-                                                host_budget_mb as _host_budget_mb_read)
+                                                host_budget_mb as _host_budget_mb_read, execution_door)
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
@@ -536,6 +536,9 @@ class ExecutionPlan:
     #: less than the plan places on it. A dry run (--explain-plan, the census) prints it beside the plan; the run raises it
     #: before loading anything. None when the door is open or no live reading was taken.
     execution_door: Optional[str] = None
+    #: the door's figures on the card it refused: {"device", "planned_mb", "free_mb"} — what a busy re-plan says the
+    #: fast plan needs against what is free (`solve_smart`). None when the door is open or refused the unified pool.
+    execution_door_mb: Optional[Dict[str, Any]] = None
     #: The GPUs the machine has and no backend drives (the profile's `refused_devices`), each named with its reason:
     #: the plan was made without them, and says so.
     refused_devices: List[Dict[str, Any]] = field(default_factory=list)
@@ -2456,6 +2459,19 @@ class PrismSolver:
                 f"process holds it) or plan under a smaller profile")
         return plan
 
+    def _shut_door(self, plan, dev, planned_mb: float, label: str) -> bool:
+        """The execution door (`memory_budget.execution_door`) on the card `dev` for the `planned_mb` the plan places
+        there, read against its live free figure: refused, the plan carries the verdict under `label` and the door's
+        figures (`execution_door_mb`, what a busy re-plan says the fast plan needs against what is free). True when
+        it refused. An expert card is never unified (`_spread_experts` takes none): its spec's flag reads False."""
+        why = execution_door(DeviceReading(kind="device", capacity_mb=float(dev.capacity_mb), free_mb=float(dev.live_free_mb),
+            unified=bool(getattr(dev.spec, "has_unified_memory", False)), held_by_others_mb=float(dev.live_held_mb or 0.0),
+            measured=True, source=str(dev.budget_note or "")), planned_mb)
+        if why:
+            plan.execution_door, plan.execution_door_mb = f"{label}: {why}", {
+                "device": dev.device_string, "planned_mb": planned_mb, "free_mb": float(dev.live_free_mb)}
+        return bool(why)
+
     def _solve_at_rung(
         self, container: "NBXContainer", profile: PrismProfile, input_config: Optional[InputConfig] = None,
         serve_mode: bool = False, mode: str = "compiled",
@@ -3356,7 +3372,6 @@ class PrismSolver:
         # THE EXECUTION DOOR (the owner, 2026-10-25 15:16): the plan was sized by each pool's declared fact; what is
         # free NOW decides only whether it runs. A pool holding less than the plan places on it refuses by name — what
         # holds the memory is said — and the plan is never traded for a slower one.
-        from neurobrix.triton.prism.memory_budget import execution_door as _door, DeviceReading as _DR
         def _on_demand_peak_mb(_d) -> float:
             """A plan that loads on demand holds ONE component at a time on `_d`: the dearest of them as it holds it
             — a `zero3:` component its resident part and its activations (its blocks stream), an expert store its
@@ -3385,13 +3400,7 @@ class PrismSolver:
                 _planned = float(_d.used_mb) if _d.used_mb > 0 else _on_demand_peak_mb(_d)
             if getattr(_d, "live_free_mb", None) is None or _planned <= 0:
                 continue
-            _r = _DR(kind="device", capacity_mb=float(_d.capacity_mb), free_mb=float(_d.live_free_mb),
-                     unified=bool(getattr(getattr(_d, "spec", None), "has_unified_memory", False)),
-                     held_by_others_mb=float(getattr(_d, "live_held_mb", None) or 0.0), measured=True,
-                     source=str(getattr(_d, "budget_note", "") or ""))
-            _why = _door(_r, _planned)
-            if _why:
-                plan.execution_door = f"{_d.device_string}: {_why}"
+            if self._shut_door(plan, _d, _planned, _d.device_string):
                 break
         # The cards an expert store holds whole blocks on (`_spread_experts`) are not the plan's devices, and hold its
         # blocks' experts and the live activations of their MoE ops: the same door, card by card.
@@ -3407,12 +3416,7 @@ class PrismSolver:
                 _r_mb = self._moe_op_reserve_mb(_owner, (self._expert_topology or {}).get(_owner).layers)
                 _planned = float(_v["cache_mb"]) + (_r_mb if _r_mb is not None
                                                     else self._live_activation_mb(plan.component_memory[_owner]))
-                _r = _DR(kind="device", capacity_mb=float(_d.capacity_mb), free_mb=float(_d.live_free_mb),
-                         unified=False, held_by_others_mb=float(getattr(_d, "live_held_mb", None) or 0.0),
-                         measured=True, source=str(getattr(_d, "budget_note", "") or ""))
-                _why = _door(_r, _planned)
-                if _why:
-                    plan.execution_door = f"{_c} (experts of blocks {_v['blocks']}): {_why}"
+                if self._shut_door(plan, _d, _planned, f"{_c} (experts of blocks {_v['blocks']})"):
                     break
         _from_rung = getattr(self, "_op_tiling_from_rung", None)
         if _from_rung:
@@ -3926,15 +3930,19 @@ class PrismSolver:
                                    f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
             free_now = host_free if host_free is not None else min(caps.values())
             # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning —
-            # what the fast plan lacks, both plans' honest times, and what the user can do about it.
-            _fp = plan.host_footprint or {}
-            _need = (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20)
-            _short = max(0.0, _need - float(free_now))
-            _t = lambda x: (f"~{x:,.0f} s" if x < 3600 else f"~{x / 3600:.1f} h") if x is not None else "not estimated"
-            note = (f"machine busy: {held:.0f} MB taken by other applications — the fast plan {first[0]} "
-                    f"({_t(getattr(plan, 'estimated_s', None))}) lacks {_short:,.0f} MB of the {free_now:.0f} MB free now; "
-                    f"running {busy.strategy} instead ({_t(getattr(busy, 'estimated_s', None))}); close an application to "
-                    f"get the fast plan back")
+            # what the fast plan needs against what is free, both plans' honest times where they are estimated, and what
+            # the user can do about it. On a card the figures are the door's own (`execution_door_mb`); on a unified
+            # pool the host side the unified door reads. The host side stood for a card too: Sana on a V100-16GB with
+            # 3 452 MB free read "lacks 30,088 MB" on the compiled engine and "lacks 0 MB" on the Triton one.
+            _dm, _fp = (plan.execution_door_mb if host_free is None else None), plan.host_footprint or {}
+            _need, _free, _where = ((_dm["planned_mb"], _dm["free_mb"], f"on {_dm['device']}") if _dm else (
+                (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
+            # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
+            _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
+            note = (f"machine busy: {held:.0f} MB taken by other applications — the fast plan {first[0]}"
+                    f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
+                    f"it lacks {max(0.0, _need - _free):,.0f} MB; running {busy.strategy} instead{_t(getattr(busy, 'estimated_s', None))}, "
+                    f"which fits what is free; close an application to get the fast plan back")
             logging.getLogger(__name__).warning("Prism: %s", note)
             _log.debug(f"   [Prism] {note}")
             busy.selection_reason = f"{note}; {busy.selection_reason}"
@@ -3952,8 +3960,11 @@ class PrismSolver:
             return {}, None, 0.0
         devs = self._prepare_devices(profile)
         caps = {d.device_string: float(d.live_free_mb) for d in devs if getattr(d, "live_free_mb", None) is not None}
-        held = sum(max(0.0, float(d.budget_mb) - float(d.live_free_mb)) for d in devs
-                   if getattr(d, "live_free_mb", None) is not None)
+        # what the reading says other processes hold (`live_held_mb`); the budget less the free figure where it says
+        # nothing — on the Triton engine the budget is net of the runtime's measured growth, and that difference read
+        # 11 482 MB "taken by other applications" where the card's reading said 12 390 (V100-16GB, Sana)
+        held = sum(max(0.0, float(d.budget_mb) - float(d.live_free_mb)) if d.live_held_mb is None else float(d.live_held_mb)
+                   for d in devs if getattr(d, "live_free_mb", None) is not None)
         host = memory_state()
         unified = any(getattr(d, "has_unified_memory", False) for d in (profile.devices or []))
         host_free = float(host.available_mb) if (unified and getattr(host, "measured", False)) else None
