@@ -139,10 +139,10 @@ a debt that bounds it (frames, a card class) rather than blocks it.
 **certified for this card's memory** — of the shapes this model's catalogue
 run met (its own log, directory off), how many the directory certifies for a
 16 GB card and how many for a 32 GB card, read on the day this document was
-rendered. Since 2026-09-13 an entry serves only the memory class it was
-proven on (register 56): a shape proven on a 16 GB card sweeps at runtime on a
-32 GB card until it is certified there, and a shape proven on the rig with the
-card unknown serves no card until re-proven. The two numbers are what a
+rendered. One profile is one die: since 2026-12-05 a proof made on one memory
+class serves the other, except for a key in that class's size-refusal register
+(too large for it), and a shape proven on the rig with the card unknown serves
+no card until re-proven. The two numbers are what a
 request on each SKU of this rack is served without a sweep — not what the
 directory holds. *Proven under* names the code generator (the Triton version)
 each served proof was made with, so a rank reads with its date: a setting stays

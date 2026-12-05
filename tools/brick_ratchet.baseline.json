@@ -38,8 +38,8 @@
     3
    ],
    "src/neurobrix/cli/commands/autotune.py::cmd_autotune": [
-    157,
-    5
+    133,
+    4
    ],
    "src/neurobrix/cli/commands/calibrate.py::cmd_calibrate": [
     66,
