@@ -724,7 +724,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/runtime_widths.py::runtime_dtypes": [
-    77,
+    72,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._build_plan": [

@@ -10,7 +10,8 @@ For each component the tool reads, and computes nothing a run would compute diff
     (no card visible, NBX_CENSUS=1) at the rung's budget: the engine's own planning path;
   * the SYMBOLS at the request — bound with the runtime's `SymbolResolver`; an autoregressive
     prefill's length is the prompt's token count through the container's own tokenizer;
-  * the RUNTIME DTYPES — `runtime_widths.runtime_dtypes` under the plan-time contract;
+  * the RUNTIME DTYPES — `runtime_widths.runtime_dtypes` of the Triton branch (the engine the keys are
+    derived for) under the plan-time contract;
   * the KEYS — `kernels.launch_keys`, the functions the wrappers themselves decide with.
 
 `compare` sets the derived (op, key) pairs against a walked census's `.ops` pairs for the same
@@ -316,7 +317,7 @@ def _widths_at(key, shape, compute, g=None):
     ONLY through `shape_of`, so equal answers give equal widths, exactly. The pass was 76 % of a Qwen3-Coder
     derivation job (py-spy, 2026-10-23), recomputed at each of ~1 200 prompt lengths of one bisection, where it
     reads M <= 4 and an empty extent and nothing more. Returns copies: callers own what they get."""
-    from neurobrix.pytorch.prism.runtime_widths import binding_signature
+    from neurobrix.triton.prism.runtime_widths import binding_signature
     # The pass's results belong to ONE graph: a key names the component, not its graph, and two graphs under one
     # name (a test's synthetic graphs, a container derived again after a change) must never share widths — the entry
     # holds its graph and is served only to that very object (as _FIXED does; the reference keeps its id unreused).
@@ -383,7 +384,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
                skip=(), only=None, axis_values=None, axes=(), out_dtypes=None):
     """`derive_component`'s body at one binding — and, when `axis_values` names value-derived
     axes, at those extents (`only`: the ops to derive, `skip`: the ops not to)."""
-    from neurobrix.pytorch.prism import runtime_widths as RW
+    from neurobrix.triton.prism import runtime_widths as RW
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     g = runtime_graph(model, comp)
@@ -607,7 +608,7 @@ def _contract(model: str, comp: str, g: dict, cdtype: str):
     dtype): it reads the calibration record and the runtime graph, never the request's extents, and an
     extent probe recomputed it over the whole graph each time (openaudio's LM, hundreds of probes per
     extent). The widths that DO read the request (the matmul store rule's M) stay per probe."""
-    from neurobrix.pytorch.prism import runtime_widths as RW
+    from neurobrix.triton.prism import runtime_widths as RW
     key = (model, comp, str(cdtype))
     if key not in _CONTRACTS:
         _CONTRACTS[key] = RW.plan_time_contract(CACHE / model, component_file(comp)[0], g, cdtype)
@@ -1675,7 +1676,7 @@ def sliced_bindings(model: str, comp: str, syms: dict, plan: dict, unhandled) ->
 def plan_tiling(plan: dict, comp: str):
     """(TilingView, {tiled op uid: tile factor}) of a component — the plan's op-level cut as the
     width pass and the tiled launches read it (empty when the component has none)."""
-    from neurobrix.pytorch.prism import runtime_widths as RW_
+    from neurobrix.triton.prism import runtime_widths as RW_
     ot = (plan.get("op_level_tiling_ops") or {}).get(comp) or {}
     fus = ot.get("fusion_pairs", [])
     til = ot.get("tiled_ops", [])
@@ -2414,7 +2415,6 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
     """Every key class of every value-derived extent, by the census's own bisection
     (`census.bisect_extent`) over the derived keys — nothing runs."""
     from neurobrix.kernels import census as _census
-    from neurobrix.pytorch.prism import runtime_widths as RW_
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
     found = set()
     for name, lo, hi, chain in extent_sites(model, topo, defaults, plan, prompt, audio_path,
@@ -2633,7 +2633,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
     from neurobrix.pytorch.prism.profiler import ActivationProfiler
-    from neurobrix.pytorch.prism import runtime_widths as RW_
     if "op_level_tiling_ops" not in plan:
         raise SystemExit("the plan record names no per-op tiling (`op_level_tiling_ops`): this "
                          "tree's --explain-plan predates it, and the widths need the plan's cut")

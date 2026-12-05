@@ -226,9 +226,10 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
 
 
 def binding_signature(shape) -> Tuple:
-    """What the width rules read of a tensor's shape at a binding, and nothing more: `_Rules.rows` feeds only
-    `mm_store`'s "M <= 4" (no M for a tensor without dims), `_Rules.batch_rows` the same for a batched product's M (its
-    second-to-last extent), `_Rules.first_nonempty` only whether an extent is 0.
+    """What the width rules read of a tensor's shape at a binding, and nothing more. These PyTorch rules read one
+    thing: whether an extent is 0 (`_Rules.first_nonempty`, the second field). The two row fields are the Triton
+    branch's matmul store rule ("M <= 4", `triton/prism/runtime_widths.py`), kept here so both branches give one
+    signature for one shape; this branch's widths do not depend on them.
     Two bindings whose every queried tensor has the same signature give the same widths — the census memoises the
     pass on it across the hundreds of extent probes of one derivation (tools/derived_census.py `_widths_at`;
     the pass was 76 % of a Qwen3-Coder job, py-spy 2026-10-23). A rule that reads more of a shape extends this."""
@@ -342,12 +343,8 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                    tiling: Optional[TilingView] = None,
                    shape_of: Optional[Callable[[str], List[int]]] = None,
                    casts: Optional[Dict[str, List[Tuple[str, str]]]] = None,
-                   seams: Optional[Mapping[str, str]] = None,
-                   operand_reads: Optional[Mapping[str, Mapping[str, str]]] = None) -> Dict[str, str]:
-    """{tensor_id: dtype name at runtime}; `operand_reads`: {op uid: {input tid: the dtype the op READS it at}} where
-    the runtime hands an op another buffer than the graph's producer wrote — a decode step's self-attention reads its
-    keys and values from the KV cache, in the cache's dtype (`core/flow/decoder_kv`), not from this step's projections.
-    `casts`, when given, is filled with each op's operand casts
+                   seams: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
+    """{tensor_id: dtype name at runtime}. `casts`, when given, is filled with each op's operand casts
     ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`). `seams`: {seam input tid: the dtype its producer
     runs at}, from the caller that priced the producing graph — a seam enters in that dtype; absent, its built
     one. `shape_of(tid)` answers a tensor's shape at the
@@ -418,10 +415,6 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if t not in out:
                 raise ValueError(f"runtime_widths: op {uid} reads {t!r} before any op produced it")
         result = None
-        seen = out
-        if operand_reads and uid in operand_reads:
-            seen = dict(out)
-            seen.update(operand_reads[uid])
         for tid in outs:
             name = built_dtype(tid)
             if name not in _FLOAT and name not in _COMPLEX:
@@ -431,10 +424,10 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                 out[tid] = rule.complex_dtype(name)
                 continue
             if result is None:
-                result = rule.op_dtype(uid, op, ins, seen)
+                result = rule.op_dtype(uid, op, ins, out)
             out[tid] = result
         if casts is not None:
-            made = rule.operand_casts(uid, op, ins, seen)
+            made = rule.operand_casts(uid, op, ins, out)
             if made:
                 casts[uid] = made
     if engine in ATEN_ENGINES and not stores_fp64:
@@ -559,20 +552,6 @@ class _Rules:
         the engine's constant rule rather than its weight loader; a computable one is computed."""
         meta = self.tensors.get(tid) or {}
         return bool(meta.get("constant") and meta.get("constant_data") and not meta.get("is_computable"))
-
-    def rows(self, tid: str) -> Optional[int]:
-        sh = self.shape_of(tid)
-        if not sh:
-            return None
-        m = 1
-        for d in sh[:-1]:
-            m *= int(d)
-        return m
-
-    def batch_rows(self, tid: str) -> Optional[int]:
-        """A batched product's M: the rows of one batch, the second-to-last extent (`linalg_wrappers.bmm`)."""
-        sh = self.shape_of(tid)
-        return int(sh[-2]) if len(sh) >= 2 else None
 
     def fused_input(self, uid: str) -> Optional[str]:
         """The upsample of a fused conv: the plan's pair when a plan is known, else the
