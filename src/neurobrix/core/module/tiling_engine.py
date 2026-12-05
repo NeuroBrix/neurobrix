@@ -1383,7 +1383,7 @@ class OpLevelTilingEngine:
                 def make_tiled_rms(_tile_factor):
                     def _tiled(x, weight=None, eps=1e-6, *args, **kwargs):
                         return tiled_rms_norm_spatial(
-                            x, weight, eps, tile_factor=_tile_factor,
+                            x, weight, eps, tile_factor=_tile_factor, weight_dtype=kwargs.get("weight_dtype"),
                         )
                     return _tiled
                 interceptors[op_uid] = make_tiled_rms(tf)
