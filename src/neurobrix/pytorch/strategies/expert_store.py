@@ -30,6 +30,7 @@ from __future__ import annotations
 from typing import Any, Dict, Set
 
 from neurobrix.core.runtime.expert_residency import FUSED_OP, ExpertResidency, routed_layers
+from neurobrix.core.workspace import expert_host_compute_max_tokens
 import logging
 _log = logging.getLogger(__name__)
 
@@ -122,11 +123,13 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
                            f"neurobrix.triton.strategies (this is the PyTorch engine's expert store)")
     import torch
     from neurobrix.core.runtime.graph.expert_store import TorchExpertStore
+    unified = holds_expert_files(z3.context.allocations, component_name)
     store = TorchExpertStore(residency, torch.device(z3.exec_device), like,
-                             release=(executor._release_expert_pages
-                                      if holds_expert_files(z3.context.allocations, component_name) else None))
-    seq._expert_store = store
-    executor._expert_store = store
+                             release=executor._release_expert_pages if unified else None,
+                             # an expert not on the card is computed on the host at decode (the system policy,
+                             # threads from the profile); never on a unified device, where nothing crosses a link
+                             host_compute_max_tokens=0 if unified else expert_host_compute_max_tokens())
+    seq._expert_store = executor._expert_store = store
     # the decode's routing, recorded once per model as its reuse curve (core/runtime/routing_reuse.py), read by Prism
     from neurobrix.core.runtime import routing_reuse as _rr
     _model = executor._registry_model_name() if hasattr(executor, "_registry_model_name") else None

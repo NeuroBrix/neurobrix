@@ -2253,12 +2253,12 @@ class CompiledSequence(SequenceSteps):
             if _store is not None:
                 _routed = [e for e in range(_num_experts)
                            if boundaries_cpu[e] != (boundaries_cpu[e - 1] if e else 0)]
-                # ExpertStore 4 (CPU experts in decode, measured first): a call of at most
-                # `cpu_decode_tokens` tokens computes each routed expert NOT in a slot on the host,
-                # from its host weights, instead of copying it in; slotted experts compute on the
-                # device as before, every expert still in ascending order into the same output.
+                # Off-card experts at decode: a call of at most `host_compute_max_tokens` tokens (the
+                # system policy) computes each routed expert NOT in a slot on the host, from its host
+                # weights (pinned or file-held), and only the activations cross; slotted experts
+                # compute on the device as before, every expert in ascending order into the same output.
                 _cpu_set = set()
-                if (_store.cpu_decode_tokens and hidden_states.shape[0] <= _store.cpu_decode_tokens):
+                if _store.host_compute_max_tokens and hidden_states.shape[0] <= _store.host_compute_max_tokens:
                     _cpu_set = {e for e in _routed if _store.residency.slot_of(_layer_key, e) is None}
                     _routed = [e for e in _routed if e not in _cpu_set]
                 _n_slots = _store.residency.n_slots
@@ -2296,7 +2296,7 @@ class CompiledSequence(SequenceSteps):
                     _eo = ((F.silu(_xi @ _w[0].t()) * (_xi @ _w[1].t())) @ _w[2].t())
                     if not _store.cpu_experts:
                         _log.debug(f"[ExpertStore] decode: experts outside the slots compute on the host "
-                                   f"(at most {_store.cpu_decode_tokens} tokens a call)")
+                                   f"(at most {_store.host_compute_max_tokens} tokens a call)")
                     _store.cpu_experts += 1
                     if _store._release is not None:
                         for _t in _w:

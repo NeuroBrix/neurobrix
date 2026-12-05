@@ -33,7 +33,8 @@ Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 
 
 class TorchExpertStore:
-    def __init__(self, residency: ExpertResidency, device: torch.device, like: Triple, release=None):
+    def __init__(self, residency: ExpertResidency, device: torch.device, like: Triple, release=None,
+                 host_compute_max_tokens: int = 0):
         self.residency = residency
         self.trace = None     # an ExpertTrace (core/runtime/routing_reuse.py) the store notes each decode call into
         # A unified device (no CUDA streams): a missed expert is copied through ONE host staging
@@ -53,11 +54,10 @@ class TorchExpertStore:
         # orders a slot's copy after the work that read its former expert (module docstring).
         self._stream = torch.cuda.Stream(device=self.device) if self.device.type == "cuda" else None
         self.bytes_in = 0
-        # ExpertStore 4, measurement switch (NBX_EXPERT_CPU_DECODE_TOKENS, 0 = off): a dispatch of at most this many
-        # tokens computes its unslotted experts on the host (compiled_sequence.moe_fused_dispatch). A vendor key once
-        # measured; counted in `cpu_experts`.
-        import os
-        self.cpu_decode_tokens = int(os.environ.get("NBX_EXPERT_CPU_DECODE_TOKENS", "0"))
+        # A dispatch of at most this many tokens (decode) computes its experts NOT in a slot on the host, from their
+        # host weights; a larger one uploads them (compiled_sequence.moe_fused_dispatch). The strategy hands the policy
+        # value (`experts.host_compute_max_tokens`, config/system.yml); 0 = never. Counted in `cpu_experts`.
+        self.host_compute_max_tokens = int(host_compute_max_tokens)
         self.cpu_experts = 0
         self._inflight: Dict[Tuple, torch.cuda.Event] = {}   # (layer, expert) -> its prefetch copy's event
         self.hosts: Dict = {}                                 # layer -> host expert reader, registered by its call
