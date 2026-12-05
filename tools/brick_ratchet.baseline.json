@@ -756,7 +756,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._place_component": [
-    81,
+    77,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -812,7 +812,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._zero3_resident_budgets": [
-    70,
+    69,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver.solve": [
@@ -1112,7 +1112,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._place_component": [
-    81,
+    77,
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -1168,7 +1168,7 @@
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._zero3_resident_budgets": [
-    70,
+    69,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver.solve": [
@@ -1292,9 +1292,9 @@
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2495,
    "src/neurobrix/core/runtime/graph_executor.py": 3289,
    "src/neurobrix/pytorch/prism/autodetect.py": 1823,
-   "src/neurobrix/pytorch/prism/solver.py": 6060,
+   "src/neurobrix/pytorch/prism/solver.py": 6059,
    "src/neurobrix/triton/prism/autodetect.py": 1814,
-   "src/neurobrix/triton/prism/solver.py": 6194,
+   "src/neurobrix/triton/prism/solver.py": 6193,
    "src/neurobrix/triton/sequence.py": 2452
   },
   "mute": [
@@ -1413,6 +1413,7 @@
    "src/neurobrix/triton/prism/temporal_stream.py": "src/neurobrix/pytorch/prism/temporal_stream.py",
    "src/neurobrix/triton/prism/time_estimate.py": "src/neurobrix/pytorch/prism/time_estimate.py",
    "src/neurobrix/triton/prism/work.py": "src/neurobrix/pytorch/prism/work.py",
+   "src/neurobrix/triton/prism/zero3_window.py": "src/neurobrix/pytorch/prism/zero3_window.py",
    "src/neurobrix/triton/strategies/__init__.py": "src/neurobrix/pytorch/strategies/__init__.py",
    "src/neurobrix/triton/strategies/base.py": "src/neurobrix/pytorch/strategies/base.py",
    "src/neurobrix/triton/strategies/block_scatter.py": "src/neurobrix/pytorch/strategies/block_scatter.py",

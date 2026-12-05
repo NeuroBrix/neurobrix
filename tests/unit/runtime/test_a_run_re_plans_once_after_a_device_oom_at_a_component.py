@@ -34,10 +34,12 @@ class _OOM(RuntimeError):
     pass
 
 
-def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None, sink=None):
+def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None, sink=None, consented=None,
+         consent=None, asked=None):
     """The flow text_encoder -> transformer -> vae over a fake executor; `fails` = {component: calls that raise}; `kv`:
     components whose executor holds a flow's interceptors; `loaded`: components still loaded when the vae runs;
-    `persistent`: a serving daemon's warm decision for a plan (the executor starts warm), None: a run's."""
+    `persistent`: a serving daemon's warm decision for a plan (the executor starts warm), None: a run's; `consented`,
+    `consent`: the user's consent to a slow plan and its gate (`Replan`); `asked`: a list each solve's kwargs go to."""
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     if sink is not None:
         sink.append(ex)                     # the executor of a run that ends in a refusal
@@ -47,7 +49,7 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
                                              _weights_loaded=c in loaded, _persistent=ex._persistent_mode)
                     for c in ("text_encoder", "transformer", "vae")}
     ex._stream_runtime = {"vae": "pieces borrowing exec-vae-0"}
-    ex._completed, ex._replanned = set(), set()
+    ex._completed, ex._replanned, ex._oom_strategies = set(), set(), set()
     ex._flow_ctx = types.SimpleNamespace(plan=ex.plan, strategy=ex.strategy, persistent_mode=ex._persistent_mode)
     ex._input_synthesizer = types.SimpleNamespace(plan=ex.plan)
     log, outputs, calls, refs = [], {}, {}, []
@@ -69,8 +71,10 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
         gc.collect()
         log.append(("release", [r() is None for r in refs]))
 
-    def solve():
+    def solve(**kw):
         log.append("solve")
+        if asked is not None:
+            asked.append(kw)
         nxt = next(solves)
         if isinstance(nxt, Exception):
             raise nxt
@@ -91,7 +95,8 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
         from neurobrix.core.runtime.replan import Replan, in_chain
         ex.replan = Replan(is_device_oom=lambda e: in_chain(e, lambda x: isinstance(x, _OOM)),
                            record_growth=lambda: log.append("record") or 10033.0, solve=solve,
-                           **({"persistent": persistent} if persistent is not None else {}))
+                           **({"persistent": persistent} if persistent is not None else {}),
+                           consented=consented, consent=consent)
     import neurobrix.core.runtime.executor as E
     kept, E._release_device_memory = E._release_device_memory, lambda mode, device, **k: release(device)
     try:

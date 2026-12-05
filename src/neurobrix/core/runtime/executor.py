@@ -43,6 +43,11 @@ from neurobrix.core.runtime.torch_allocator import (configure_torch_allocator, c
 from neurobrix.core.runtime.phase_trace import load_span
 
 
+#: what a run without consent to a slow plan is told when a plan ran out of device memory and Prism has no other on the
+#: card it judges to fit: the consent lets it descend below that plan, down to the CPU (`Replan.consented`)
+_DESCENT_NEEDS_CONSENT = "; consent to a slow plan (--accept-slow) lets the run descend to a slower one, down to the CPU"
+
+
 def _release_device_memory(mode: str, device, component_released: bool = False) -> None:
     """Each engine's own release of `device`: sync, collect, the allocator's cache returned to the driver.
 
@@ -143,6 +148,7 @@ class RuntimeExecutor:
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
+        self._oom_strategies = set()       # the plans' strategies that ran out of device memory in this run
 
     def _get_loop_id(self) -> str:
         """Get loop_id from variables.json contract. ZERO HARDCODE."""
@@ -434,7 +440,7 @@ class RuntimeExecutor:
 
         self._arm_random_streams(inputs, merged_defaults)
         self._flow_ctx = ctx
-        self._completed, self._replanned = set(), set()
+        self._completed, self._replanned, self._oom_strategies = set(), set(), set()
         # Get and execute flow handler
         handler = self._create_flow_handler(flow_type, ctx)
         try:
@@ -1211,11 +1217,13 @@ class RuntimeExecutor:
                 if self.replan is None or not self.replan.is_device_oom(exc):
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
-                if comp_name in self._replanned:
+                # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
+                # ladder is finite (each re-plan declines one more strategy), its end the CPU
+                if comp_name in self._replanned and not self._slow_consented():
                     raise RuntimeError(
                         f"{comp_name} ran out of device memory again after its one re-plan in this run ({failure}); "
                         f"a component is re-planned once, never in a loop: this model cannot run on this machine "
-                        f"under the plan Prism gives it now") from exc
+                        f"under the plan Prism gives it now{_DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self._replan_after_oom(comp_name, failure)
         self._completed.add(comp_name)
@@ -1231,29 +1239,53 @@ class RuntimeExecutor:
         if self._flow_ctx is not None:
             self._flow_ctx.persistent_mode = self._persistent_mode
 
-    def _replanned_plan(self, comp_name: str, said: str, held: dict):
+    def _slow_consented(self) -> bool:
+        """The user consented to a slow plan (`Replan.consented`): a plan that ran out of device memory is then declined
+        and the run descends the ladder, never refused while a slower rung can run it (the owner's rule 11)."""
+        return bool(self.replan is not None and self.replan.consented is not None and self.replan.consented())
+
+    def _replanned_plan(self, comp_name: str, said: str, held: dict, again: bool = False):
         """Prism's plan for the run after `comp_name`'s device out-of-memory, or the run's named refusal: Prism refuses,
-        gives the same plan for the components left, or moves a component that holds state between its calls."""
+        gives the same plan for the components left, or moves a component that holds state between its calls. With the
+        user's consent to a slow plan the same plan is not the end, nor is a component's out-of-memory `again` after its
+        re-plan: Prism is asked below every strategy that failed in this run (`solve(declined=...)`) — one more each
+        time, so the descent is finite — down to CPU offload, then the CPU. The plan given passes the slow-plan consent
+        (`Replan.consent`)."""
         from neurobrix.core.runtime.replan import signature
-        try:
-            new_plan = self.replan.solve()
-        except RuntimeError as refusal:
-            raise RuntimeError(f"{said}; re-planned with it, Prism refuses:\n{refusal}") from refusal
+        self._oom_strategies.add(self.plan.strategy)
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
-        changed = [c for c in self.executors if signature(self.plan, c) != signature(new_plan, c)]
-        if not any(c in changed for c in left):
+
+        def asked(**below):
+            try:
+                plan = self.replan.solve(**below)
+            except RuntimeError as refusal:
+                where = (f"below {', '.join(sorted(self._oom_strategies))} (out of device memory in this run)"
+                         if below else "with it")
+                raise RuntimeError(f"{said}; re-planned {where}, Prism refuses:\n{refusal}") from refusal
+            moved = [c for c in self.executors if signature(self.plan, c) != signature(plan, c)]
+            return plan, moved, not any(c in moved for c in left)
+
+        below = dict(declined=tuple(sorted(self._oom_strategies)))
+        new_plan, changed, same = asked(**(below if again else {}))
+        if same and not again and self._slow_consented():
+            new_plan, changed, same = asked(**below)
+        if same:
             raise RuntimeError(
                 f"{said}; re-planned with it, Prism gives the same plan ({new_plan.strategy}) for the components left "
-                f"({', '.join(left)}): nothing else to try in this run — this model cannot run on this machine as planned")
+                f"({', '.join(left)}): nothing else to try in this run — this model cannot run on this machine as planned"
+                + ("" if self._slow_consented() else _DESCENT_NEEDS_CONSENT))
         if any(c in held for c in changed):
             raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
                                f"which holds state between its calls: not rebuilt mid-run — the next run plans with it")
+        if self.replan.consent is not None:
+            self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
         return new_plan
 
     def _replan_after_oom(self, comp_name: str, failure: str) -> None:
         """Growth recorded, every component unloaded and the cache released, Prism asked again; its plan applied where it
         changes a component left, else (or on Prism's refusal) the run's named refusal."""
         from neurobrix.core.runtime.replan import held_state, signature
+        again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)
         grown = self.replan.record_growth()
         said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
@@ -1273,7 +1305,7 @@ class RuntimeExecutor:
         # every component released: the re-plan reads the card's free memory, the range's free chunks returned
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
         try:
-            new_plan = self._replanned_plan(comp_name, said, held)
+            new_plan = self._replanned_plan(comp_name, said, held, again=again)
         except RuntimeError:
             self.hold_components(was_warm)          # refused: the daemon keeps the decision it had
             raise

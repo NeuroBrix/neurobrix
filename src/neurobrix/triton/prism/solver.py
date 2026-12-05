@@ -25,6 +25,7 @@ from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
+from neurobrix.triton.prism.zero3_window import zero3_window_mb
 from neurobrix.triton.prism.per_card_kv import (
     compute_fgp_drain_costs_mb, compute_kv_floor_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_card_room_map, load_kv_cache_plan_dict, make_pages_policy_decision,
@@ -1344,8 +1345,7 @@ class PrismSolver:
             held_mb = (self._phase_peak(container, costs, outliving=kv_planned, owner=lm, holding=name)
                        if self._loads_on_demand(plan.strategy) else sum(costs.values())) / mib
             mult = dev.get_cost_multiplier(self._get_component_dtype(container, name))
-            window_mb = 0.0 if unified else 2.0 * max(
-                self._parse_blocks(container, name).get("block_sizes", {}).values(), default=0.0) * mult
+            window_mb = 0.0 if unified else self._zero3_window_mb(container, name, dev, resident_mb=None)
             # The Triton hot loop's dead-tensor queue is a plan promise too (the maintainer's rule,
             # 2026-10-13 02:05: never a cache granted on memory the plan has already promised): the usable
             # part is net of the profile's cliff (`_usable_mb`), and the store's device keeps that cliff
@@ -2213,13 +2213,20 @@ class PrismSolver:
         and cache (`_held_component_mb`), any other its whole cost. The ONE figure the execution door and the lazy
         plan's phase check read."""
         if str(alloc.strategy) == "zero3":
-            return float(alloc.resident_weight_mb or 0.0) + self._live_activation_mb(mem, dev)
+            return (r := float(alloc.resident_weight_mb or 0.0)) + self._live_activation_mb(mem, dev) + self._zero3_window_mb(container, comp_name, dev, r)
         if tiling is not None:
             return self._tiled_component_mb(container, comp_name, mem, dev, tiling)
         if stream is not None:
             return (mem.weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                     + float(stream["activation_bytes"]) / (1024 * 1024))
         return self._held_component_mb(container, comp_name, mem, dev, alloc)
+
+    def _zero3_window_mb(self, container, comp_name: str, dev: "DeviceState", resident_mb: Optional[float] = 0.0) -> float:
+        """What a zero3 pass of `comp_name` moves onto `dev` at once beyond its resident part, at the device's cost for its
+        dtype (`zero3_window.zero3_window_mb`, `resident_mb` as it reads it); none for a component no weight file states."""
+        blocks = self._parse_blocks(container, comp_name)
+        return zero3_window_mb(blocks, dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
+                               if blocks.get("key_sizes") else 1.0, resident_mb)
 
     def _held_component_mb(self, container, comp_name: str, mem: "ComponentMemory", dev: "DeviceState",
                            alloc: "ComponentAllocation") -> float:
@@ -2936,8 +2943,9 @@ class PrismSolver:
             score, strat_name, strat_allocs, strat_devices = best
             _kv_only, self._kv_card_left, kv_growth_reserve, _bounded = None, None, 0, plan_bounded_cards(strat_name, strat_allocs, strat_devices, profile, self._unified_store_mb)
 
-            if strat_name in self._host_declined:
-                self._rejected.append((strat_name, float(score), "its host side overshot the pool the profile declares (installed RAM less the engine's measured base), at this rung"))
+            # what this rung's host side overshot, or what ran out of device memory in this run (`solve_smart(declined=)`)
+            if strat_name in self._host_declined or strat_name in getattr(self, "_oom_declined", ()):
+                self._rejected.append((strat_name, float(score), "its host side overshot the pool the profile declares (installed RAM less the engine's measured base), at this rung" if strat_name in self._host_declined else "it ran out of device memory in this run"))
                 continue
 
             # THE ARENA DOOR, one for every strategy: a component held whole on one accelerator
@@ -3892,13 +3900,18 @@ class PrismSolver:
         return shape_of
 
     def solve_smart(self, container, profile, input_config=None, serve_mode: bool = False,
-                    mode: str = "compiled", replan: bool = True):
+                    mode: str = "compiled", replan: bool = True, declined=()):
         """The plan sized by the pool's facts; and when the machine is busy NOW (the execution door: what is free is
         below what that plan places), the plan RE-SOLVED on what is really free — the owner, 2026-10-26 19:21: a user
         who opened a browser gets a slower plan that runs, said in clear ("machine busy: X MB taken by other
         applications, plan A -> plan B"), never a refusal while a plan fits, never a run that swaps. Only when no plan
         fits the free memory is the request refused, naming the shortfall. The re-plan never reaches a census shadow
-        (its readings are the profile's) nor an imposed rung (`NBX_PRISM_BUDGET_MB`)."""
+        (its readings are the profile's) nor an imposed rung (`NBX_PRISM_BUDGET_MB`).
+
+        `declined`: the strategies that ran out of device memory in this run, never given again — a run that consented
+        to a slow plan descends the ladder one rung each time a plan fails it (`RuntimeExecutor._replanned_plan`), down
+        to CPU offload, then the CPU (the owner's rule 11: with the user's consent a run is never refused)."""
+        self._oom_declined = frozenset(declined or ())
         try:
             plan = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
             door = getattr(plan, "execution_door", None)
@@ -3920,9 +3933,13 @@ class PrismSolver:
             try:
                 busy = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
             except RuntimeError as refusal:
+                # the Triton engine computes on the card on every rung, its host ones included: the CPU is the PyTorch
+                # engine's (`_size_host_placement_on_device`), said where no plan fits the card
                 raise RuntimeError(
                     f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by other "
-                    f"applications) — no plan fits it either:\n{str(refusal).splitlines()[0]}") from refusal
+                    f"applications) — no plan fits it either:\n{str(refusal).splitlines()[0]}"
+                    + (" Under the Triton engine every plan computes on the card; `--compiled` runs it on the CPU."
+                       if engine_of(mode) == "triton" else "")) from refusal
             finally:
                 self._busy_caps, self._busy_host_pool_mb, self._settled_fp32 = None, None, False
             if getattr(busy, "execution_door", None):
@@ -3952,6 +3969,7 @@ class PrismSolver:
             return busy
         finally:
             self.__dict__.pop("_declared_fusions", None)      # the fused graphs end with the planning (one graph each)
+            self._oom_declined = frozenset()
 
     def _busy_readings(self, profile):
         """({device: MB free now}, the host's MB free now for a unified pool or None, MB held by others) — the
@@ -7469,8 +7487,8 @@ class PrismSolver:
         # it then dies in zero3's CUDA machinery before an op runs
         # (Sana 4Kpx compiled on mps, torch.cuda.set_device, 2026-09-21).
         # Selection consults the same device door the budget does.
-        if (self._live_activation_mb(mem, largest) <= usable
-                and not _device_is_unified(largest.device_string, profile)):
+        if (not _device_is_unified(largest.device_string, profile)
+                and self._live_activation_mb(mem, largest) + self._zero3_window_mb(container, comp_name, largest) <= usable):
             shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
             return (f"zero3:{largest.device_string}", shard_map)
 
@@ -7574,16 +7592,10 @@ class PrismSolver:
         # CPU at the OS level. The runtime will fail clean if RAM is
         # truly insufficient, with a clearer signal than an OOM-at-conv.
         # P-PRISM-NEVER-REFUSE v2 B.4 — Doctrine R35 cascade per-component.
-        if profile.cpu and profile.cpu.ram_mb > 0:
-            if mem.total_mb <= self._host_budget_mb(profile):
-                shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
-                return ("cpu", shard_map)
-            # RAM accounted and insufficient → genuinely can't place
-            return None
-
-        # No CPU stats → accept (R35 default; runtime validates real RAM)
-        shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
-        return ("cpu", shard_map)
+        if profile.cpu and profile.cpu.ram_mb > 0 and mem.total_mb > self._host_budget_mb(profile):
+            return None                 # RAM accounted and insufficient → genuinely can't place
+        # placed on the host; with no CPU stats, accepted (R35 default; runtime validates real RAM)
+        return ("cpu", {s: "cpu" for s in shard_sizes.get(comp_name, {})})
 
     def _place_component_fgp(
         self,
@@ -8482,17 +8494,14 @@ class PrismSolver:
 
         # Validate CPU RAM budget: the weights must fit the host budget, which is the free
         # reading rounded down onto the ladder (`_host_budget_mb`) — not 70 % of installed RAM.
-        if profile.cpu and profile.cpu.ram_mb > 0:
-            total_weight_mb = sum(mem.weight_mb for _, mem in sorted_comps)
-            available_ram_mb = self._host_budget_mb(profile)
-            if total_weight_mb > available_ram_mb:
-                return None
+        if profile.cpu and profile.cpu.ram_mb > 0 and sum(mem.weight_mb for _, mem in sorted_comps) > self._host_budget_mb(profile):
+            return None
 
         for comp_name, mem in sorted_comps:
             # Zero3: only activations need GPU memory — against the same usable figure
             # `_place_component`'s zero3 rung reads (it held `capacity_mb * 0.92`, a second
             # literal of the fraction, on the raw capacity instead of the rung).
-            if mem.activation_mb > self._usable_mb(largest):
+            if mem.activation_mb + self._zero3_window_mb(container, comp_name, largest) > self._usable_mb(largest):
                 return None
 
             shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
@@ -8532,9 +8541,7 @@ class PrismSolver:
         """
         # Validate CPU RAM if a cpu config is present
         if profile.cpu and profile.cpu.ram_mb > 0:
-            total_required_mb = sum(mem.total_mb for _, mem in sorted_comps)
-            available_ram_mb = self._host_budget_mb(profile)
-            if total_required_mb > available_ram_mb:
+            if sum(mem.total_mb for _, mem in sorted_comps) > self._host_budget_mb(profile):
                 # Genuinely insufficient RAM. Return None so the cascade
                 # can emit a clear error message at _fail_error level —
                 # explicitly mentions hardware (more RAM) instead of
@@ -8587,7 +8594,7 @@ class PrismSolver:
         overflow: Dict[str, float] = {}
         for comp_name, mem in sorted_comps:
             whole = (self._whole_component_mb(container, comp_name, mem, largest) if unified
-                     else self._live_activation_mb(mem, largest))
+                     else self._live_activation_mb(mem, largest) + self._zero3_window_mb(container, comp_name, largest))
             if whole <= whole_usable:
                 continue
             tiling = self._spatial_component_tiling(
@@ -9606,11 +9613,11 @@ class PrismSolver:
         without loading actual tensors. This avoids loading 32GB of weights
         just to determine block structure.
         """
-        cache_path = container.cache_path
+        cache_path = getattr(container, "cache_path", None)      # a cell's placement with no container
         if not cache_path:
             return {'blocks': {}, 'block_sizes': {}, 'non_block_keys': [], 'non_block_mb': 0}
 
-        weights_path = cache_path / 'components' / comp_name / 'weights'
+        weights_path = Path(cache_path) / 'components' / comp_name / 'weights'
         if not weights_path.exists():
             return {'blocks': {}, 'block_sizes': {}, 'non_block_keys': [], 'non_block_mb': 0}
 

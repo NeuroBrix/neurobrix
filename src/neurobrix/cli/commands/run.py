@@ -645,11 +645,22 @@ def compiled_sampler(execution_mode):
     return sampled_device_peak()
 
 
+def _replan_consent(args, hw_profile) -> dict:
+    """A run's consent for `arm_replan`: `--accept-slow` lets it descend below a plan that ran out of device memory, and
+    a plan Prism gives it mid-flight passes the consent the planned one did (`gate_run_plan`)."""
+    from neurobrix.cli.slow_consent import gate_run_plan
+    return {"consented": lambda: bool(getattr(args, "accept_slow", False)),
+            "consent": lambda plan: gate_run_plan(args, plan, hw_profile, tokens=getattr(args, "max_tokens", None),
+                                                  steps=getattr(args, "steps", None))}
+
+
 def arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, sampler, growth,
-               persistent=None) -> None:
+               persistent=None, consented=None, consent=None) -> None:
     """The run's recovery from a device out-of-memory at a component (core/runtime/replan.py) with its engine's facts: its
     OOM (compiled: torch's OutOfMemoryError or the vendor file's untyped message; triton: DeviceOOMError), its growth;
-    `persistent`: a serving daemon's warm or cold decision for a plan (`Replan.persistent`), None for a run."""
+    `persistent`: a serving daemon's warm or cold decision for a plan (`Replan.persistent`), None for a run; `consented`
+    and `consent`: the user's consent to a slow plan (`Replan.consented`, the descent below a plan that failed) and the
+    gate a re-planned plan passes (`Replan.consent`)."""
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
     from neurobrix.core.runtime.replan import Replan, UNTYPED_OOM_KEY, in_chain
     if execution_mode in ("compiled", "sequential"):
@@ -665,13 +676,13 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         is_oom = lambda x: isinstance(x, DeviceOOMError)
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
 
-    def solve():
-        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode)
+    def solve(declined=()):
+        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, declined=declined)
         if getattr(plan, "execution_door", None):
             raise RuntimeError(plan.execution_door)
         return plan
     executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve,
-                             persistent=persistent)
+                             persistent=persistent, consented=consented, consent=consent)
 
 
 def run_command(args):
@@ -1162,7 +1173,7 @@ def cmd_run(args):
         return play_turns(args, turns, executor, pkg, execution_plan, inputs, _drain_device)
 
     _sampled_peak = compiled_sampler(execution_mode)      # MPS keeps no peak counter: its driver is read through the run
-    arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, _sampled_peak, _growth)
+    arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, _sampled_peak, _growth, **_replan_consent(args, hw_profile))
     try:
         _drain_device()
         t_exec_start = time.time()

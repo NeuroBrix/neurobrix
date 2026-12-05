@@ -149,14 +149,23 @@ class InferenceEngine:
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
         plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode)
+        try:
+            self._gate_slow(plan, hw_profile)
+        except SlowPlanConsentRequired:
+            if not self._defer_slow_consent:
+                raise
+            self._prewarm_deferred = True
+        return plan, resolved_cfg
+
+    def _gate_slow(self, plan, hw_profile) -> None:
+        """The slow-plan consent of `plan` (the one served at load, or one a request's re-plan gives, `Replan.consent`):
+        returns when it needs none or the user gave it, else raises `SlowPlanConsentRequired`, the named question."""
+        from neurobrix.core.slow_consent import SlowPlanConsentRequired
         stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
         assessment = stamp_plan(plan, hw_profile)
         self._slow_plan_assessment = assessment
         if assessment.requires_slow_consent and not self._slow_consent_granted:
-            if not self._defer_slow_consent:
-                raise SlowPlanConsentRequired(self.model_name, assessment)
-            self._prewarm_deferred = True
-        return plan, resolved_cfg
+            raise SlowPlanConsentRequired(self.model_name, assessment)
 
     def _maybe_prewarm(self) -> None:
         if not self._prewarm_deferred:
@@ -555,7 +564,9 @@ class InferenceEngine:
         sampler = compiled_sampler(self.mode)
         arm_replan(self._executor, self.mode, self._container, self._hw_profile, self._input_config,
                    self._container._cache_path, sampler, self._growth,
-                   persistent=lambda plan: self._resolve_warm_serving(plan, getattr(self, "_topo_path", None)))
+                   persistent=lambda plan: self._resolve_warm_serving(plan, getattr(self, "_topo_path", None)),
+                   consented=lambda: self._slow_consent_granted,
+                   consent=lambda plan: self._gate_slow(plan, self._hw_profile))
         try:
             return self._executor.execute(inputs, **kwargs)
         finally:
