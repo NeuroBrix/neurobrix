@@ -18,6 +18,8 @@ partitioning is consistent across native and triton modes.
 from pathlib import Path
 from typing import Dict, Optional, Set
 
+import numpy as np
+
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 from nbxtensor.backend.runtime import set_device
@@ -85,7 +87,7 @@ def load_component_weights(
     compute_dtype: NBXDtype = NBXDtype.float16,
     shard_map: Optional[Dict[str, str]] = None,
     only: Optional[Set[str]] = None,
-    krsc: Optional[Set[str]] = None,
+    krsc: Optional[Set[str]] = None, keep: Optional[Dict[str, tuple]] = None,
 ) -> Dict[str, NBXTensor]:
     """Load weights for a component as NBXTensor. Zero torch.
 
@@ -114,6 +116,8 @@ def load_component_weights(
         krsc: loader keys of the convolution weights stored KRSC (`host_weight_layout`), from
             the hardware profile's `conv.weight_layout` and the graph's readers
             (`launch_keys.krsc_conv_weights`). None stores every weight in its file order.
+        keep: a streamed piece Prism holds in host RAM (`GraphExecutor._triton_held`): filled with each weight's
+            host bytes in the form its placement reads (`held_form`), for `place_held_weights` at every later load.
     """
     # The host read and cast buffers: given back to the OS when freed, and never a huge-page request that a
     # fragmented host answers by compacting memory (config/system.yml `io`; the compiled loader does the same).
@@ -243,7 +247,7 @@ def load_component_weights(
             shard_path, header, data_offset,
             weights, device_idx, compute_dtype,
             weight_device, memory, cpu_weights,
-            only=only, krsc=krsc)
+            only=only, krsc=krsc, keep=keep)
     memory.pin_host()        # every host weight written: page-locked in one call, before any transfer reads one
 
     # Store arenas on the dict so they stay alive (prevent GC of GPU memory)
@@ -299,8 +303,9 @@ def _load_shard_into_arenas(
     cpu_weights: set,
     only: Optional[Set[str]] = None,
     krsc: Optional[Set[str]] = None,
+    keep: Optional[Dict[str, tuple]] = None,
 ) -> None:
-    """Load tensors from one shard, sub-allocating from arenas.
+    """Load tensors from one shard, sub-allocating from arenas (`keep`: `load_component_weights`).
 
     Weights listed in cpu_weights skip the GPU arena and land on pinned
     host memory as CPU-backed NBXTensors (zero3 offload), stored in their
@@ -343,12 +348,66 @@ def _load_shard_into_arenas(
                     raw, shape, nbx_dtype, target_dtype, reader.io, memory.host)
                 continue
 
+            if keep is not None:        # a piece held in host RAM: its bytes kept in the form its placement reads
+                raw, nbx_dtype, np_dtype = held_form(raw, shape, nbx_dtype, np_dtype, target_dtype, reader.io)
+                keep[key] = (raw, shape, nbx_dtype)
             target_dev = _weight_target_dev(key, shard_dev, weight_device, device_idx)
             arena = memory.devices[target_dev]
             _nbx_device.select(target_dev)
 
             weights[key] = _sf.place_in_arena(raw, shape, nbx_dtype, np_dtype, target_dtype,
                                               bool(krsc) and key in krsc, arena, target_dev, reader.io)
+
+def held_component_weights(piece, cache_path: str, component: str, device_idx: int, compute_dtype: NBXDtype,
+                           only: Optional[Set[str]], krsc: Optional[Set[str]]) -> Dict[str, NBXTensor]:
+    """A streamed piece Prism holds in host RAM (`piece`: `core/runtime/host_held.HeldPiece`) on `device_idx`: its first
+    load reads it through `load_component_weights`, which keeps each weight's host bytes in the form its placement reads
+    (`keep`, `held_form`); every later load places them from host memory (`place_held_weights`), the container
+    untouched. This engine places from pageable host bytes (`place_in_arena` reads a host buffer), so a piece the plan
+    meant page-locked stays pageable and says so (`HostHeldPieces.page_lock`)."""
+    if piece.host is not None:
+        return place_held_weights(piece.host, device_idx, compute_dtype, krsc)
+    keep: Dict[str, tuple] = {}
+    loaded = load_component_weights(cache_path, component, device_idx, compute_dtype, only=only, krsc=krsc, keep=keep)
+    piece.keep(keep, sum(int(raw.nbytes) for raw, _, _ in keep.values()), None)
+    return loaded
+
+
+def held_form(raw, shape: tuple, nbx_dtype: NBXDtype, np_dtype, target_dtype: NBXDtype, io):
+    """A weight's stored bytes in the form a streamed piece held in host RAM keeps them: (bytes, dtype, numpy dtype)
+    that `place_in_arena` places to the very bytes it places from the stored ones. The host conversions are the
+    placement's own, made once here (fp32 -> half by `cast`, fp32 or fp16 -> bfloat16 by `to_bf16_bits`), so the held
+    bytes are the bytes the device receives; bfloat16 under a float16 compute stays as stored (the placement widens it
+    on the device, `half_in_place`), and a weight stored in its compute dtype stays as read. The host holds what the
+    plan priced (the compute dtype's bytes) and the device gets the disk path's bytes."""
+    if nbx_dtype == target_dtype or nbx_dtype == NBXDtype.bfloat16:
+        return raw, nbx_dtype, np_dtype
+    arr = np.frombuffer(raw, dtype=np_dtype).reshape(shape)
+    if target_dtype == NBXDtype.float16:
+        return _sf.cast(arr, np.float16, io).reshape(-1).view(np.uint8), NBXDtype.float16, np.float16
+    return _sf.to_bf16_bits(arr, io).reshape(-1).view(np.uint8), NBXDtype.bfloat16, None
+
+
+def place_held_weights(held: Dict[str, tuple], device_idx: int, compute_dtype: NBXDtype,
+                       krsc: Optional[Set[str]] = None) -> Dict[str, NBXTensor]:
+    """A streamed piece held in host RAM (`held`: {key: (bytes, shape, dtype)}, `load_component_weights(keep=)`) placed
+    on `device_idx` as its disk load places it — one arena sized by the same rule (`stored_dtype_in_compute`), each
+    weight by `place_in_arena` — with no container read. The current device is the caller's to set."""
+    memory = _nbx_memory.weight_arenas()
+    for raw, shape, nbx_dtype in held.values():
+        memory.reserve(device_idx, numel(shape) * itemsize(stored_dtype_in_compute(nbx_dtype, compute_dtype)))
+    memory.allocate()
+    weights: Dict[str, NBXTensor] = {}
+    for key, (raw, shape, nbx_dtype) in held.items():
+        weights[key] = _sf.place_in_arena(raw, shape, nbx_dtype, _NUMPY_OF.get(nbx_dtype), stored_dtype_in_compute(
+            nbx_dtype, compute_dtype), bool(krsc) and key in krsc, memory.devices[device_idx], device_idx, None)
+    weights['_arenas'] = memory.devices  # type: ignore
+    return weights
+
+
+#: numpy's dtype for a stored safetensors dtype (bfloat16: none, read as its bits)
+_NUMPY_OF = {nbx: np_dtype for np_dtype, nbx, _ in _sf.SF_DTYPE_INFO.values()}
+
 
 def stored_dtype_in_compute(nbx_dtype, compute_dtype):
     """The dtype a stored weight takes in memory under a compute dtype — THE rule, in one place.

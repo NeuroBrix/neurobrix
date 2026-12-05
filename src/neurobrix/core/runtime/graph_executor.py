@@ -336,6 +336,10 @@ class GraphExecutor:
     #: (Janus-Pro-7B streamed on Apple silicon: gen_head's addmm asked M = 102400 / 4096 = 25).
     #: Rebuilt by every streamed run. None: not a streamed base, read this executor's own run.
     _pieces_capture = None
+    #: A `layer_streaming` piece Prism holds in host RAM between its component's runs (`core/runtime/host_held.py`
+    #: `HeldPiece`), as its strategy hands it to this load (`load_weights(host_held=)`): read from the container to
+    #: the host at its first load, uploaded from there at every later one. None: the container serves every load.
+    host_held = None
 
     def __init__(
         self,
@@ -2049,9 +2053,11 @@ class GraphExecutor:
         nbx_path: str,
         component: str,
         shard_map: Optional[Dict[str, str]] = None,
+        host_held: Any = None,
     ) -> None:
         """
-        Load weights from cache (extracted from NBX on first run).
+        Load weights from cache (extracted from NBX on first run). `host_held`: a streamed piece Prism holds in host RAM
+        (the class attribute says how): its weights come from its host copy, read from the container at its first load.
 
         ARCHITECTURE (ZERO HARDCODE):
         - Weights stored as fp32 in cache (preserves precision)
@@ -2064,15 +2070,14 @@ class GraphExecutor:
         if self._component_from is not None:
             # A piece loads under its component's state AS IT IS NOW (`_component_from`).
             src = self._component_from
-            self._runtime_height = src._runtime_height
-            self._runtime_width = src._runtime_width
+            self._runtime_height, self._runtime_width = src._runtime_height, src._runtime_width
             self._component_handler = src._component_handler
         if os.environ.get("NBX_WEIGHTS_LOAD_TRACE"):
             import traceback as _tb_wl
             _log.debug(f"[WEIGHTS_LOAD] component={component} mode={self.mode}")
             _tb_wl.print_stack()
-        self._load_args = {"nbx_path": nbx_path, "component": component,
-                           "shard_map": shard_map}
+        self._load_args = {"nbx_path": nbx_path, "component": component, "shard_map": shard_map}
+        self.host_held = host_held if not shard_map else None
         if self.mode in ("triton", "triton_sequential"):
             self._load_weights_triton(nbx_path, component, shard_map)
         else:
@@ -2205,6 +2210,7 @@ class GraphExecutor:
                     f"next to this variant. (Chantier: compiled-mode "
                     f"encoded-weight execution.)")
         from neurobrix.core.io import WeightLoader
+        from neurobrix.pytorch.strategies.pinned_block import held_weights     # a piece Prism holds in host RAM
         from neurobrix.core.dtype.engine import compute_dtype_for_placement
         # The weights arrive in the dtype the component COMPUTES in — fp32 on
         # a host placement, the plan's dtype on a card — so the engine's
@@ -2220,14 +2226,13 @@ class GraphExecutor:
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
         _only, _mapped = self._split_expert_files(_only, only)
         _t_load = time.perf_counter()
-        with WeightLoader(nbx_path) as loader:
-            if shard_map:
-                loaded = loader.load_component_with_shard_map(
-                    component, shard_map, torch_dtype, only=_only)
-            else:
-                loaded = loader.load_component(
-                    component, self.device, torch_dtype, only=_only)
-        if only is None:
+        def _read(device):          # the container's bytes on `device` (a piece held in host RAM: "cpu", once)
+            with WeightLoader(nbx_path) as loader:
+                return (loader.load_component_with_shard_map(component, shard_map, torch_dtype, only=_only)
+                        if shard_map else loader.load_component(component, device, torch_dtype, only=_only))
+        loaded = (held_weights(self.host_held, lambda: _read("cpu"), self.device)
+                  if self.host_held is not None and only is None else _read(self.device))
+        if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             from neurobrix.core.device_utils import device_sync as _device_sync_l
             for _d in sorted({str(self.device), *map(str, (shard_map or {}).values())}):
@@ -2246,8 +2251,7 @@ class GraphExecutor:
             self._weights = loaded
             self._weights.update(_taken)          # borrowed, not loaded: the lender's copy
         if _taken:
-            _log.debug(f"   [Compiled] '{component}': {len(_taken)} weights borrowed from the "
-                       f"base, not loaded")
+            _log.debug(f"   [Compiled] '{component}': {len(_taken)} weights borrowed from the base, not loaded")
         if _only is not None:
             _log.debug(f"   [Compiled] '{component}': loading {len(_only)} weights "
                        f"the graph or the flow reads")
@@ -2256,7 +2260,7 @@ class GraphExecutor:
 
     def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         """Load weights as NBXTensor (triton mode). Zero torch."""
-        from neurobrix.triton.weight_loader import load_component_weights
+        from neurobrix.triton.weight_loader import held_component_weights, load_component_weights
         from nbxtensor.memory import join_weights
         from nbxtensor.dtype.nbx_dtype import parse_dtype
 
@@ -2309,11 +2313,11 @@ class GraphExecutor:
         if only is None:
             # what the component holds from its load to its release, said by the release line (`_cuda_peak_since_load`)
             self._held_window = (device_idx, _nbx_memory.open_window(device_idx))
-        loaded = load_component_weights(
-            nbx_path, component, device_idx, compute_dtype,
-            shard_map=shard_map, only=_only,
-            krsc=self._krsc_loader_keys(_only) if only is None else None)
-        if only is None:
+        _krsc = self._krsc_loader_keys(_only) if only is None else None
+        loaded = (held_component_weights(self.host_held, nbx_path, component, device_idx, compute_dtype, _only, _krsc)
+                  if self.host_held is not None and only is None else load_component_weights(
+                      nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=_only, krsc=_krsc))
+        if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             _nbx_device.synchronize()
             _host = bool(shard_map) and all(str(v).startswith("cpu") for v in shard_map.values())

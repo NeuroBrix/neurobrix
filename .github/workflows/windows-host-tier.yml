@@ -1,0 +1,32 @@
+name: Windows host tier
+
+# The host tier's bookkeeping (src/neurobrix/core/runtime/host_held.py: the streamed pieces held in host RAM, read once,
+# page-locked or pageable when page-locking is refused) on a Windows runner with neither torch nor a card. The tests
+# import the engine from src/ with the library's published release and nothing CUDA-only; the first test says so.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tier:
+    name: Host tier bookkeeping (Windows, no torch)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the minimal test dependencies (no torch)
+        run: python -m pip install nbxtensor numpy pyyaml pytest
+      - name: Run the host tier tests
+        shell: bash
+        env:
+          PYTHONPATH: src
+        run: python -m pytest -q --noconftest -p no:cacheprovider tests/unit/runtime/test_host_tier_choice_and_pageable_fallback.py

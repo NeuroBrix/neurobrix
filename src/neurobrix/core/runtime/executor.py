@@ -1157,20 +1157,16 @@ class RuntimeExecutor:
             topology=self.pkg.topology,
             runtime_package=self.pkg,
             loading_mode=getattr(self.plan, 'loading_mode', 'lazy'),
-            transient_components=frozenset(
-                getattr(self.plan, "transient_components", None) or ()),
-            layer_segments=dict(
-                getattr(self.plan, "layer_stream_plan", None) or {}),
-            layer_graphs=dict(
-                getattr(self.plan, "layer_stream_graph", None) or {}),
-            layer_moe=dict(
-                getattr(self.plan, "layer_stream_moe", None) or {}),
-            layer_chunks=dict(
-                getattr(self.plan, "layer_stream_chunks", None) or {}),
-            layer_swapped=frozenset(
-                getattr(self.plan, "layer_stream_swapped", None) or ()),
+            transient_components=frozenset(getattr(self.plan, "transient_components", None) or ()),
+            layer_segments=dict(getattr(self.plan, "layer_stream_plan", None) or {}),
+            layer_graphs=dict(getattr(self.plan, "layer_stream_graph", None) or {}),
+            layer_moe=dict(getattr(self.plan, "layer_stream_moe", None) or {}),
+            layer_chunks=dict(getattr(self.plan, "layer_stream_chunks", None) or {}),
+            layer_swapped=frozenset(getattr(self.plan, "layer_stream_swapped", None) or ()),
             layer_resident={k: frozenset(v) for k, v in
                             (getattr(self.plan, "layer_stream_resident", None) or {}).items()},
+            layer_host_held=dict(getattr(self.plan, "layer_stream_host_held", None) or {}),
+            cpu_ram_mb=int(getattr(self.plan, "cpu_ram_mb", 0) or 0),
             mode=self.mode,
             residency_plan=getattr(self.plan, "residency_plan", None),
         )

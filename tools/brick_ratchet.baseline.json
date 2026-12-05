@@ -388,7 +388,7 @@
     2
    ],
    "src/neurobrix/core/runtime/executor.py::RuntimeExecutor._init_strategy": [
-    72,
+    68,
     3
    ],
    "src/neurobrix/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_attention": [

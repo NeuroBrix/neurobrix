@@ -161,6 +161,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         #: Per streamed component, the tids each piece's ops produce, in piece order.
         self._produced: Dict[str, List[set]] = {}
         self._last_read: Dict[str, Dict[str, int]] = {}   # component -> {input name: last piece reading it}
+        self._host_tiers: Dict[str, Any] = {}   # component -> its pieces held in host RAM (`_host_tier`)
 
     # -- segment executors -------------------------------------------------
 
@@ -583,7 +584,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
             # what it consumes.
             if i not in held or not getattr(seg_exec, "_weights_loaded", False):
                 # (the reload a token pays is measured once, at the machine's first launch: arena_probe.reloads)
-                seg_exec.load_weights(nbx_path, component_name)
+                self._load_piece(component_name, i, seg_exec, nbx_path)
             _reset_segment_peak(seg_exec)
             try:
                 out = seg_exec.run(feed, *args, **kwargs) or {}
@@ -648,6 +649,37 @@ class LayerStreamingStrategy(ExecutionStrategy):
                          *(self._installed_pieces.get(component_name) or ())]:
             if getattr(seg_exec, "_weights_loaded", False):
                 seg_exec.unload_weights()
+        self.release_host_tier(component_name)
+
+    def release_host_tier(self, component_name: str) -> None:
+        """The host memory of the component's pieces held in host RAM (`layer_stream_host_held`) given back: the next
+        run reads them from the container again. Called when the component is released (`uninstall_for_executor`:
+        `RuntimeExecutor._unload_component_weights`, and the base's `cleanup` on an executor that does not persist),
+        never at the end of a run."""
+        tier = (getattr(self, "_host_tiers", None) or {}).get(component_name)
+        if tier is not None:
+            tier.release()
+
+    def _host_tier(self, component_name: str):
+        """The component's pieces Prism holds in host RAM between its runs (`core/runtime/host_held.py`), made at its
+        first run from the plan (`layer_stream_host_held`) and the pinned-memory cap of the plan's host RAM
+        (`cpu_config.pinned_cap_mb`, the cap Prism chose the page-locked share within)."""
+        tiers = self.__dict__.setdefault("_host_tiers", {})
+        if component_name not in tiers:
+            from neurobrix.core.runtime.host_held import HostHeldPieces
+            from neurobrix.pytorch.prism.cpu_config import CPUConfig, pinned_cap_mb
+            ram = int(getattr(self.context, "cpu_ram_mb", 0) or 0)
+            cap = int(pinned_cap_mb(CPUConfig("runtime", 1, 1, ram, "")) * 2 ** 20) if ram > 0 else None
+            entry = (getattr(self.context, "layer_host_held", None) or {}).get(component_name) or {}
+            tiers[component_name] = HostHeldPieces(component_name, entry, cap)
+        return tiers[component_name]
+
+    def _load_piece(self, component_name: str, index: int, seg_exec, nbx_path: str) -> None:
+        """Piece `index`'s weights loaded for its run: a piece Prism holds in host RAM (`_host_tier`) from its host copy,
+        read from the container at its first run only (`GraphExecutor.load_weights(host_held=)`); any other from the
+        container."""
+        held = self._host_tier(component_name).piece(index)
+        seg_exec.load_weights(nbx_path, component_name, **({"host_held": held} if held is not None else {}))
 
     def install_for_executor(self, component_name: str, executor) -> bool:
         """Make this component's own executor run segment by segment.
