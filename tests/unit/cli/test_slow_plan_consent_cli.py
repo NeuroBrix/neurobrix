@@ -114,7 +114,7 @@ def test_interactive_tty_yes_proceeds_and_no_or_eof_exits_75(monkeypatch):
         _slow_assessment(),
         accept_slow=False,
     )
-    assert "This may take a very long time." in err_yes.getvalue()
+    assert "(estimated: " in err_yes.getvalue() and "This may take a very long time." not in err_yes.getvalue()
 
     for reply in ("", "n", "no"):
         _console(monkeypatch, tty=True, answer=lambda _prompt, r=reply: r)
@@ -206,7 +206,7 @@ def test_ensure_serving_prompts_on_tty_and_restarts_with_accept_slow(monkeypatch
     action = serve_cmd.ensure_serving("Qwen/Qwen2.5-32B-Instruct", accept_slow=False)
     assert action == "started"
     assert seen_accept_slow == [False, True]
-    assert "This may take a very long time." in err.getvalue()
+    assert "(estimated: " in err.getvalue() and "This may take a very long time." not in err.getvalue()
 
 
 def test_ensure_serving_non_interactive_or_declined_exits_75(monkeypatch):

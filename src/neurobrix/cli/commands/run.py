@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from neurobrix.cli.utils import find_model, refuse_unread_flags
+from neurobrix.cli.utils import find_model, refuse_unread_flags, plan_why_unsaid
 
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
@@ -885,8 +885,8 @@ def cmd_run(args):
     # The choice, said out loud. Prism scores every viable strategy and takes
     # the fastest — invisible unless printed, and an engine that decides
     # without saying so is indistinguishable from one that decides badly.
-    if getattr(execution_plan, "selection_reason", ""):
-        log.debug(f"   Why:      {execution_plan.selection_reason}")
+    if plan_why_unsaid(execution_plan):
+        log.debug(f"   Why:      {plan_why_unsaid(execution_plan)}")
     _cards = sorted({
         d for a in execution_plan.components.values()
         for d in (getattr(a, "devices", None) or [])

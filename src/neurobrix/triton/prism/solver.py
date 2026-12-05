@@ -3972,10 +3972,9 @@ class PrismSolver:
                     f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
                     f"it lacks {max(0.0, _need - _free):,.0f} MB; running {_runs} instead{_t(getattr(busy, 'estimated_s', None))}, "
                     f"which fits what is free; close an application to get the fast plan back")
-            logging.getLogger(__name__).warning("Prism: %s", note)
-            _log.debug(f"   [Prism] {note}")
+            logging.getLogger(__name__).warning("Prism: %s", note)       # said once; the plan's record keeps it
             busy.selection_reason = f"{note}; {busy.selection_reason}"
-            busy.busy_replan = {"from": first[0], "free_now_mb": free_now, "held_by_others_mb": held}
+            busy.busy_replan = {"from": first[0], "free_now_mb": free_now, "held_by_others_mb": held, "said": note}
             return busy
         finally:
             self.__dict__.pop("_declared_fusions", None)      # the fused graphs end with the planning (one graph each)
@@ -8944,8 +8943,7 @@ class PrismSolver:
         # this rung then declines. One figure for both decisions closes the band.
         budget_bytes = int(usable_mb * 1024 * 1024)
         if budget_bytes <= 0:
-            return _decline(f"the usable part of {target.device_string}'s rung is "
-                            f"{usable_mb:.0f} MB: nothing to cut against")
+            return _decline(f"on {target.device_string}, {SP.room_said(usable_mb, None)}: nothing to cut against")
 
         graphs = {}
         try:

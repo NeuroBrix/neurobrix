@@ -205,7 +205,7 @@ def test_a_plan_of_the_engine_itself_keeps_its_answer():
     from neurobrix.triton.prism.slow_plan import SlowPlanAssessment
     own = SlowPlanConsentRequired(MODEL, SlowPlanAssessment(True, "cpu_offload", "CPU offload", 10.0, None, "~10s"))
     assert "engine" not in own.payload() and "engine" not in own.to_record()
-    assert str(own) == f"Loading {MODEL} requires CPU offload (estimated: ~10s). This may take a very long time."
+    assert str(own) == f"Loading {MODEL} requires CPU offload (estimated: ~10s)."
     assert engine_switch_question(own, MODEL) is None
 
 

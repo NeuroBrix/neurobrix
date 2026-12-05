@@ -118,7 +118,7 @@ def test_http_409_flat_json_and_readonly_endpoints_never_409():
             "message": body_chat["message"],
         }
         assert "X-NeuroBrix-Accept-Slow: 1" in body_chat["message"]
-        assert "This may take a very long time." in body_chat["message"]
+        assert "(estimated: " in body_chat["message"] and "This may take a very long time." not in body_chat["message"]
     finally:
         door.close()
 

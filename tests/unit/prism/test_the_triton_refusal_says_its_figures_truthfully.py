@@ -71,3 +71,19 @@ def test_the_forced_engine_s_error_line_is_the_typed_refusal(caplog, monkeypatch
     assert out.value.code == 1
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1 and errors[0].startswith("Error: Re-planned on the memory free now"), errors
+
+
+SOLVERS = ("neurobrix.triton.prism.solver", "neurobrix.pytorch.prism.solver")
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_the_layer_streaming_rung_declines_without_a_negative_figure(solver):
+    """The ladder's record under the refusal (each rung's 'declined' line) read 'the usable part of cuda:0's rung is
+    -1623 MB' on the same busy card: the rung says nothing is usable and why, never a negative figure."""
+    mod = importlib.import_module(solver)
+    s = object.__new__(mod.PrismSolver)
+    card = SimpleNamespace(device_string="cuda:0")
+    assert s._try_layer_streaming_against([], {}, [card], {}, None, None, -1623.0) is None
+    said = s._layer_streaming_declined
+    assert "nothing is usable" in said and "cuda:0" in said
+    assert not re.search(r"-\d", said), said

@@ -59,15 +59,18 @@ def build_slow_consent_message(
     for_http: bool = False,
     engine: Optional[str] = None,
 ) -> str:
-    """Build the human-readable slow-plan warning sentence (a plan without an estimate says "no estimate"); `engine`:
-    the engine the plan runs under when it is not the one the run resolved to (`CpuPlanUnderPyTorch`), named."""
+    """Build the human-readable slow-plan warning sentence; `engine`: the engine the plan runs under when it is not the
+    one the run resolved to (`CpuPlanUnderPyTorch`), named. A plan with an estimate says the estimate only; a plan
+    without one says "no estimate" and that it may take a very long time (`SLOW_CONSENT_WARNING`) — beside a figure
+    of seconds that sentence misled."""
     estimate = f"estimated: {estimate_display}" if estimate_display else "no estimate"
+    caveat = "" if estimate_display else f" {SLOW_CONSENT_WARNING}"
     if engine:
         name, flag = ENGINE_NAMES[engine]
         base = (f"Loading {model} requires {strategy_label} under the {name} engine (--{flag}) ({estimate}): no plan "
-                f"of the Triton engine fits the memory free on the card. {SLOW_CONSENT_WARNING}")
+                f"of the Triton engine fits the memory free on the card.{caveat}")
     else:
-        base = f"Loading {model} requires {strategy_label} ({estimate}). {SLOW_CONSENT_WARNING}"
+        base = f"Loading {model} requires {strategy_label} ({estimate}).{caveat}"
     if for_http:
         return f"{base} Resend with {SLOW_CONSENT_HEADER}: 1 to proceed."
     return base
