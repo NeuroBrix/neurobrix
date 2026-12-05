@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- **A streamed model's plan holds pieces in host RAM when the free memory allows**: when a language model is too large for the card and its pieces are re-read every token, the plan now chooses the streamed pieces the free RAM can hold (the largest first, within the free memory rounded down to its memory rung, less what the plan already needs on the host) and the disk serves only the rest. The plan's host memory line counts them (`held N MB`), `--explain-plan` says how many pieces are held and how much is still read from the disk per run, and the serving residency reads `host_partial` instead of `disk_stream`. This release plans and prices the host tier; the runs still read every streamed piece from the disk until the loaders keep them.
+
 ### Changed
 - **The PyTorch engine's planning reads the host's memory, the storage read rate, the display devices and the weights' value range with the engine's own readers**: these plain system reads no longer go through nbxtensor; what a card is shown in its own process is still decided by nbxtensor's backend, as on the Triton engine.
 - **A mixture-of-experts prompt sorts its routing in linear time on the Triton engine**: grouping a long prompt's tokens by expert cost time in the square of its length (a 32k-token prompt of a 128-expert model spent about 0.4 s per layer on an M4 Pro); it is now a stable counting sort with the same result to the byte (2.5 ms there). The certified settings of the two kernels it replaces are retired; until the new kernels have theirs, a `--triton` run tunes them on first use. Requires the matching nbxtensor change.

@@ -184,16 +184,23 @@ def validate_dtype_isa(cpu: CPUConfig, preferred_dtype: Optional[str]) -> None:
         )
 
 
+def pinned_cap_mb(cpu: CPUConfig) -> float:
+    """The most host memory page-locked for weights: 40 % of the installed RAM (pinning doubles RAM usage while it
+    copies). One figure for zero3's offload (`should_pin_memory`) and the streamed pieces Prism holds on the host
+    (`layer_partition.hold_on_host`). 0 when the profile states no RAM."""
+    return cpu.ram_mb * 0.4 if cpu.ram_mb > 0 else 0.0
+
+
 def should_pin_memory(cpu: CPUConfig, total_weight_mb: float) -> bool:
     """
     Decide whether to use pin_memory for CPU offload weights.
 
-    Pinning doubles RAM usage temporarily. Skip if weights > 40% of RAM.
+    Pinning doubles RAM usage temporarily. Skip if weights > 40% of RAM (`pinned_cap_mb`).
     ZERO HARDCODE: threshold derived from cpu.ram_mb.
     """
     if cpu.ram_mb <= 0:
         return False
-    ram_budget_mb = cpu.ram_mb * 0.4
+    ram_budget_mb = pinned_cap_mb(cpu)
     if total_weight_mb > ram_budget_mb:
         logger.debug(
             f"[CPU] Skipping pin_memory: weights {total_weight_mb:.0f}MB "

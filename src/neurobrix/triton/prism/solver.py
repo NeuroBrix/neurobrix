@@ -513,6 +513,11 @@ class ExecutionPlan:
     # component -> the indices of its pieces held loaded between the component's runs (`Partition.resident`,
     # `LayerPartitioner.hybrid`): a re-entered component streams only the pieces the rung cannot hold beside the window.
     layer_stream_resident: Dict[str, List[int]] = field(default_factory=dict)
+    # component -> the streamed pieces held in HOST memory between the component's runs (`layer_partition.hold_on_host`,
+    # Prism's host tier: the disk serves only what the host RAM cannot hold): {"pieces": [indices], "bytes": their
+    # weight bytes, "pinned": the indices meant page-locked within the pinned-memory cap, "pinned_bytes"}; the rest of a
+    # host-held component's pieces stays pageable. Priced as steady host bytes (`host_footprint`). Empty: none held.
+    layer_stream_host_held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     # Op-level tiling — per-component plan emitted when a single op's
     # output+workspace exceeds the assigned GPU's safe VRAM budget. Picked
     # up by RuntimeExecutor to wire op_uid interceptors on the component's
@@ -3267,12 +3272,10 @@ class PrismSolver:
             plan.layer_stream_swapped = sorted(name for name, part in _parts.items() if part.swapped)
             plan.layer_stream_resident = {name: list(part.resident) for name, part in _parts.items() if part.resident}
             for _rn, _held in plan.layer_stream_resident.items():
-                _p = _parts[_rn]
-                _kept = sum(_p.segments[i].weight_bytes for i in _held)
-                plan.selection_reason = (
-                    f"{plan.selection_reason} — {_rn}: {len(_held)} of {len(_p.segments)} pieces "
-                    f"({_kept / 2 ** 20:,.0f} MB) held between runs, "
-                    f"{(_p.total_weight_bytes - _kept) / 2 ** 20:,.0f} MB streamed per run")
+                _p, _kept = _parts[_rn], sum(_parts[_rn].segments[i].weight_bytes for i in _held)
+                plan.selection_reason = (f"{plan.selection_reason} — {_rn}: {len(_held)} of {len(_p.segments)} pieces "
+                                         f"({_kept / 2 ** 20:,.0f} MB) held between runs, "
+                                         f"{(_p.total_weight_bytes - _kept) / 2 ** 20:,.0f} MB streamed per run")
             if plan.layer_stream_swapped:
                 plan.selection_reason = (
                     f"{plan.selection_reason} — {', '.join(plan.layer_stream_swapped)}: the values between "
@@ -3523,6 +3526,7 @@ class PrismSolver:
         """Step 7.9 of `_solve_at_rung`: the plan's host footprint on its engine, and the weight reader's ceiling it was
         priced at (`plan.load_ceiling`, declared to the loaders)."""
         from neurobrix.triton.prism.host_footprint import host_footprint, process_footprint_now
+        from neurobrix.triton.prism.layer_partition import hold_on_host
         from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         _engine = engine_of(self._mode)
         _base = (getattr(profile.cpu, "runtime_base_mb", None) or {}).get(_engine) if profile.cpu else None
@@ -3535,8 +3539,12 @@ class PrismSolver:
                    **self._streamed_loads(plan))
         # the weight reader's ceiling (its parallel reads grow by their own measure up to it, core.workspace): the most
         # reads in flight whose host bytes this plan can hold, priced here as the loader would hold them
-        load_ceiling.settle(plan, profile, lambda k: host_footprint(*_args, **_kw, load_workers=k),
-                            self._unified_host_pool_mb, self._less_the_system_share)
+        _price = lambda k: host_footprint(*_args, **_kw, load_workers=k)
+        load_ceiling.settle(plan, profile, _price, self._unified_host_pool_mb, self._less_the_system_share)
+        # Prism's host tier: the streamed pieces the host RAM left by this footprint holds between runs, priced again
+        if hold_on_host(plan, getattr(self, "_layer_stream_partitions", None),
+                        lambda: self._reentered_components(container), self._host_budget_mb(profile), profile):
+            load_ceiling.settle(plan, profile, _price, self._unified_host_pool_mb, self._less_the_system_share)
 
     def _streamed_loads(self, plan) -> Dict:
         """The host estimate's view of what a plan loads at a time (`host_footprint.streamed_loads`), from the
@@ -10332,12 +10340,9 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    if getattr(plan, "layer_stream_chunks", None):
-        rec["layer_stream_chunks"] = {k: [dict(c) for c in v] for k, v in plan.layer_stream_chunks.items()}
-    if getattr(plan, "layer_stream_swapped", None):
-        rec["layer_stream_swapped"] = list(plan.layer_stream_swapped)
-    if getattr(plan, "layer_stream_resident", None):
-        rec["layer_stream_resident"] = {k: list(v) for k, v in plan.layer_stream_resident.items()}
+    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held"):
+        if getattr(plan, _key, None):
+            rec[_key] = copy.deepcopy(getattr(plan, _key))
     if plan.host_footprint:
         rec["host_footprint"] = dict(plan.host_footprint)
     if getattr(plan, "refused_devices", None):
