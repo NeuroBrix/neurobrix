@@ -33,7 +33,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 
 import derived_census as D  # noqa: E402
-from neurobrix.pytorch.prism import runtime_widths as RW  # noqa: E402
+from neurobrix.triton.prism import runtime_widths as RW  # noqa: E402
 from neurobrix.kernels import census as _census  # noqa: E402
 
 MODEL, COMP = "synthetic-value-axis", "predictor"
@@ -118,7 +118,7 @@ def graph():
 def _Contract():
     """The plan-time contract empty, as the engine's own object says it (a stand-in class drifted: it lacked `safe`,
     which the key path reads since 2026-10-26, and the whole file stood red)."""
-    from neurobrix.pytorch.prism.runtime_widths import conservative_contract
+    from neurobrix.triton.prism.runtime_widths import conservative_contract
     return conservative_contract("the synthetic graph: no contract")
 
 

@@ -677,8 +677,9 @@ def test_a_profile_with_no_device_prices_agreeing_operands_and_refuses_disagreei
 
 
 def test_a_decode_attention_reads_its_keys_and_values_at_the_cache_dtype():
-    """`operand_reads`: at a decode step the KV interceptor hands the self-attention the cache's keys and values (the
-    cache's dtype, fp16) where this step's projections wrote fp32 (an M <= 4 GEMV stores fp32): the operands disagree,
+    """`operand_reads` (the Triton rules, read by the census that derives the Triton keys): at a decode step the KV
+    interceptor hands the self-attention the cache's keys and values (the cache's dtype, fp16) where this step's
+    projections wrote fp32 (an M <= 4 GEMV stores fp32): the operands disagree,
     the attention aligns them as the wrapper does (narrowest) and writes fp16 — and the projection after it reads fp16
     (whisper-large's out-projection at decode, the walk 2026-10-22). Without the reads the pass said fp32 throughout.
     Injection: the reads ignored -> red."""
@@ -693,10 +694,10 @@ def test_a_decode_attention_reads_its_keys_and_values_at_the_cache_dtype():
     O.insert(1, _op("clone::1", "aten::clone", ["input::k"], ["k"]))
     O.insert(2, _op("clone::2", "aten::clone", ["input::v"], ["v"]))
     dag = _dag(T, O, ["input::q", "input::k", "input::v"], ["x"])
-    plain = runtime_dtypes(dag, "float32", "compiled", attention_operands="narrowest", has_native_bf16=False,
+    plain = runtime_dtypes(dag, "float32", "triton", attention_operands="narrowest", has_native_bf16=False,
                            stores_fp64=False, contract=NONE)
     assert plain["o"] == "float32"
-    read = runtime_dtypes(dag, "float32", "compiled", attention_operands="narrowest", has_native_bf16=False,
+    read = runtime_dtypes(dag, "float32", "triton", attention_operands="narrowest", has_native_bf16=False,
                           stores_fp64=False, contract=NONE,
                           operand_reads={"sdpa::0": {"k": "float16", "v": "float16"}})
     assert read["o"] == "float16" and read["x"] == "float16"
