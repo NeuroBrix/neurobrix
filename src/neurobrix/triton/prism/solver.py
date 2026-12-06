@@ -9569,74 +9569,11 @@ class PrismSolver:
                                     spec.architecture)
 
     def _parse_blocks(self, container: "NBXContainer", comp_name: str) -> Dict:
-        """
-        Parse weight keys to identify transformer block structure.
-
-        Uses safetensors HEADER METADATA (shape + dtype) to compute sizes
-        without loading actual tensors. This avoids loading 32GB of weights
-        just to determine block structure.
-        """
-        cache_path = container.cache_path
-        if not cache_path:
-            return {'blocks': {}, 'block_sizes': {}, 'non_block_keys': [], 'non_block_mb': 0}
-
-        weights_path = cache_path / 'components' / comp_name / 'weights'
-        if not weights_path.exists():
-            return {'blocks': {}, 'block_sizes': {}, 'non_block_keys': [], 'non_block_mb': 0}
-
-        patterns = [r'^blocks?\.(\d+)\.', r'^layers?\.(\d+)\.',
-                    r'\.blocks?\.(\d+)\.', r'\.layers?\.(\d+)\.',
-                    r'^\w+_blocks?\.(\d+)\.', r'^\w+_layers?\.(\d+)\.']
-
-        blocks = {}
-        non_block_keys = []
-        key_sizes = {}
-
-        for shard in weights_path.glob('*.safetensors'):
-            # Read header only — no tensor data loaded
-            header = self._read_safetensors_header(shard)
-            for key, meta in header.items():
-                if key == "__metadata__":
-                    continue
-                # Compute size from shape × dtype_bytes
-                shape = meta.get("shape", [])
-                # the header's code -> the table's dtype -> its width; an unknown code is refused
-                dtype_bytes = _itemsize.itemsize(_itemsize.from_safetensors(meta["dtype"]))
-                numel = 1
-                for dim in shape:
-                    numel *= dim
-                key_sizes[key] = numel * dtype_bytes
-
-                matched = False
-                for pattern in patterns:
-                    m = re.search(pattern, key)
-                    if m:
-                        blocks.setdefault(int(m.group(1)), []).append(key)
-                        matched = True
-                        break
-                if not matched:
-                    non_block_keys.append(key)
-
-        block_sizes = {n: sum(key_sizes[k] for k in keys) / 1024**2 for n, keys in blocks.items()}
-        non_block_mb = sum(key_sizes[k] for k in non_block_keys) / 1024**2
-
-        return {
-            'blocks': blocks,
-            'block_sizes': block_sizes,
-            'avg_block_mb': sum(block_sizes.values()) / len(block_sizes) if block_sizes else 0,
-            'non_block_keys': non_block_keys,
-            'non_block_mb': non_block_mb,
-            'key_sizes': key_sizes,
-        }
-
-    @staticmethod
-    def _read_safetensors_header(path: Path) -> Dict:
-        """Read safetensors header without loading tensor data."""
-        import struct
-        with open(path, 'rb') as f:
-            header_size = struct.unpack('<Q', f.read(8))[0]
-            header_bytes = f.read(header_size)
-        return json.loads(header_bytes)
+        """Parse weight keys to identify transformer block structure."""
+        from neurobrix.triton.prism.block_parser import parse_blocks, parse_blocks_from_index
+        if getattr(container, "has_preloaded_plan_metadata", False):
+            return parse_blocks_from_index(container, comp_name)
+        return parse_blocks(container, comp_name)
 
     def _container_fits_float16(self, container: "NBXContainer") -> bool:
         """

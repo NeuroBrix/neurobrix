@@ -28,6 +28,7 @@ Every command the engine offers is named here. The full options of each are in t
 | `doctor` | Diagnose installation problems (PATH, PyTorch/CUDA, |
 | `validate` | Validate NBX file integrity |
 | `setup` | Install the runtime build this machine needs |
+| `plan` | Compute a Prism execution plan without downloading or loading weights |
 | `upscale` | Upscale an image using a super-resolution model |
 
 ## `coverage` — the command that says whether a test can prove anything
