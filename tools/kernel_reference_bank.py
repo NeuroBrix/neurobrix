@@ -244,7 +244,6 @@ def to_torch64(x, device):
 
 
 def from_nbx(t):
-    import numpy as _np
     if hasattr(t, "numpy"):
         return t.numpy()
     if isinstance(t, (tuple, list)):
