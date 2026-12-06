@@ -1,6 +1,6 @@
 """Orchestrator ruling of 22/11/2026 17:43, line 1: the serving process opens no context on a card its plan does not
 name. A generated profile's runtime card facts (`runtime_total_mb`, `runtime_context_mb`) are READ once in a short child
-that sees ONE card (`nbxtensor.backend.install_help.one_device_env`, the chunk probe's replay child's pattern), through
+that sees ONE card (`neurobrix.pytorch.one_card_env.one_device_env`, torch's runtime's variables, R34), through
 the runtime's own reads (its total, the driver's per-process accounting: torch's and NVML's in the PyTorch twin, R34), written to the profile and read
 from it at every later launch.
 
@@ -18,8 +18,9 @@ from neurobrix.pytorch.prism import facts_probe as P
 
 
 def test_the_child_sees_the_card_alone_and_reads_it_as_its_device_0(monkeypatch):
-    from nbxtensor.backend import runtime as RT
-    monkeypatch.setattr(RT, "backend_table", lambda: {"visible_env": ("CUDA_VISIBLE_DEVICES",)})
+    import torch
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.version, "cuda", "12.6")          # a CUDA build of torch: CUDA's variable hides cards
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1,3")
     seen = []
 
@@ -58,11 +59,12 @@ def test_the_facts_are_the_runtimes_reads_and_nothing_else(monkeypatch):
 
 
 def test_a_cuda_child_is_narrowed_by_cuda_s_variable_whatever_amd_s_variables_say(monkeypatch):
-    # The variables that narrow the child are the ACTIVE backend's, never guessed from what the environment happens to
-    # hold: a CUDA backend with a stale ROCR_VISIBLE_DEVICES and no CUDA_VISIBLE_DEVICES still shows the child the card
+    # The variables that narrow the child are the runtime torch was built for, never guessed from what the environment happens to
+    # hold: a CUDA build with a stale ROCR_VISIBLE_DEVICES and no CUDA_VISIBLE_DEVICES still shows the child the card
     # by CUDA's variable (left unset, the child would see every card and read device 0 of the launch, not this one)
-    from nbxtensor.backend import runtime as RT
-    monkeypatch.setattr(RT, "backend_table", lambda: {"visible_env": ("CUDA_VISIBLE_DEVICES",)})
+    import torch
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.version, "cuda", "12.6")          # a CUDA build of torch: CUDA's variable hides cards
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1")

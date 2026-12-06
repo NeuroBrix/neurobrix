@@ -273,8 +273,8 @@ def weight_load_gbps(root: Path, comp: str, gb: float) -> dict:
 
 
 def card_facts_in_a_child(index: int) -> dict:
-    """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the backend's
-    `visible_env`, `nbxtensor.backend.install_help.one_device_env`): it reads the card
+    """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the variables torch's
+    runtime reads to hide cards, `neurobrix.pytorch.one_card_env.one_device_env`): it reads the card
     as its device 0 and opens no context on any other. Reading what the runtime takes on a card means initialising it,
     and a launch holds a context only on the cards its plan names — neither the launching process nor this child may
     open one on every card of the profile for having completed it. The facts are written to the generated profile
@@ -283,7 +283,7 @@ def card_facts_in_a_child(index: int) -> dict:
     import json
     import subprocess
     import sys
-    from nbxtensor.backend.install_help import one_device_env
+    from neurobrix.pytorch.one_card_env import one_device_env
     code = ("import json; from neurobrix.pytorch.prism import autodetect as A; "
             "print('CARD_FACTS ' + json.dumps(A.runtime_card_facts(0)))")
     env = dict(one_device_env(int(index)), PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
