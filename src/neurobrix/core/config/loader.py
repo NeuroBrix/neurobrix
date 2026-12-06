@@ -95,7 +95,7 @@ def vendor_config_for_device(vendor: str, architecture: Optional[str], compute_c
     (`device_arch_string`: "Apple M4 Pro" -> "apple-m4-pro"), the string the chip files are keyed by."""
     found = _vendor_file_for_device(vendor, compute_capability, model)
     if found is not None:
-        return copy.deepcopy(found[1])          # the parse is shared: a caller never edits it
+        return copy.deepcopy(_vendor_file_in_force(str(found[1])))     # the resolution is shared: never edited
     if not architecture:
         raise UnsupportedArchitectureError(f"no vendor file describes {vendor!r} (compute capability "
                                            f"{compute_capability or '?'}) and the device names no architecture")
@@ -116,8 +116,9 @@ def vendor_profile_for_device(vendor: str, architecture: Optional[str], compute_
 
 
 def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], model: Optional[str]):
-    """(stem, parsed file) of the vendor file describing one device by its capability or model arch string — the exact
-    match first, else the family's — or None."""
+    """(stem, path) of the vendor file describing one device by its capability or model arch string — the exact match
+    first, else the family's — or None. Matched on the parse alone: naming a device's file resolves no key (the prism
+    loaders name the files of a profile's devices before any branch's facts are in force)."""
     wanted = str(compute_capability or "").strip().lower()
     by_model = device_arch_string(model)
     family = None
@@ -129,13 +130,13 @@ def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], mode
                 continue
             declared = str(cfg.get("compute_capability", "")).strip().lower()
             if declared and (declared == wanted or declared == by_model):
-                return path.stem, _vendor_file_in_force(str(path))
+                return path.stem, path
             prefixes = [str(m).strip().lower() for m in (cfg.get("compute_capability_matches") or [])]
             major = declared.split(".")[0] == wanted.split(".")[0] and "." in declared and "." in wanted
             if family is None and (any(w.startswith(m) for m in prefixes for w in (wanted, by_model) if w)
                                    or (declared and major and declared <= wanted)):    # 8.6 is 8.0's, not 8.9's
                 family = (path.stem, path)
-    return (family[0], _vendor_file_in_force(str(family[1]))) if family is not None else None
+    return family
 
 
 def declared_arena_factor(vendor: str, architecture: Optional[str], compute_capability: Optional[str],
@@ -216,11 +217,28 @@ def _parsed_vendor_file(path: str) -> Dict[str, Any]:
     return device_files.merge(device_files.read(p.parent.name, p.stem), engine_half, f"{p.parent.name}/{p.stem}: ")
 
 
+#: the hardware-facts twin a prism loader declared the facts of its profile to, in this process (`declare_facts`)
+_DECLARED_TO: list = [None]
+
+
+def declare_facts(twin: Any, profile: Any) -> Any:
+    """The prism loader's line: the devices of a hardware profile just parsed declared to its branch's hardware-facts
+    module `twin` (`twin.declare`, each device's vendor file named by `vendor_profile_for_device`), and the profile
+    handed back. That twin resolves the vendor files of a process that chose no branch (`_facts_twin`)."""
+    _DECLARED_TO[0] = twin
+    twin.declare(((profile or {}).get("devices") or []) if isinstance(profile, dict) else [], vendor_profile_for_device)
+    return profile
+
+
 def _facts_twin():
-    """The hardware-facts module of the branch this process runs, through the branch door: `neurobrix.pytorch.prism.
-    hardware_facts` (facts read with torch) or `neurobrix.triton.prism.hardware_facts` (facts read by the library). One
-    rule, once per branch (red line 8); the PyTorch branch never reaches the library's reader (red line 34)."""
+    """The hardware-facts module of the branch this process runs: `neurobrix.pytorch.prism.hardware_facts` (facts read
+    with torch) or `neurobrix.triton.prism.hardware_facts` (facts read by the library). One rule, once per branch (red
+    line 8); the PyTorch branch never reaches the library's reader (red line 34). The branch door's chosen side; in a
+    process that chose none (a tool, a census), the twin its prism loader declared the facts to — the door's default
+    would guess a side, and import it, on the profile path of the other (`declare_facts`)."""
     from neurobrix import branch_door
+    if branch_door.chosen() is None and _DECLARED_TO[0] is not None:
+        return _DECLARED_TO[0]
     return branch_door.module("prism", "hardware_facts")
 
 

@@ -230,7 +230,11 @@ def test_a_readable_fact_is_stated_only_where_it_was_measured():
             continue
         cfg = yaml.safe_load(path.read_text()) or {}
         for key in backend_constants.DESCRIPTION_KEYS.values():
-            if hf._value(cfg, key)[0] and (path.parent.name, path.stem) not in MEASURED_FAMILIES:
+            *parents, leaf = key.split(".")
+            node = cfg
+            for part in parents:
+                node = node.get(part) if isinstance(node, dict) else None
+            if isinstance(node, dict) and leaf in node and (path.parent.name, path.stem) not in MEASURED_FAMILIES:
                 stated.append(f"{path.parent.name}/{path.stem}: {key}")
     assert not stated, "a readable fact written from documentation (the read wins there):\n" + "\n".join(stated)
 

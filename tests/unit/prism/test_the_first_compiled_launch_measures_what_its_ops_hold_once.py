@@ -89,7 +89,7 @@ def _launch(hw, name, device, engine="compiled"):
 def test_an_amd_card_without_the_keys_measures_them_at_its_first_compiled_launch(hw, monkeypatch, caplog):
     assert "compiled_op_workspace" not in get_vendor_config("amd", "cdna3")["memory"]      # the file states none
     _device_answers(monkeypatch, ANSWERS)
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.INFO, logger="neurobrix"):    # a quiet terminal set before leaves it at WARNING
         added, profile = _launch(hw, "default-mi300x", MI300X)
     assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace"))]       # ROCm's torch answers on torch.cuda
     memory = profile["devices"][0]["measured"]["memory"]
@@ -142,7 +142,7 @@ def test_a_triton_launch_and_a_stated_family_measure_nothing(hw, monkeypatch):
 def test_an_apple_chip_without_its_private_reserve_measures_it_on_mps(hw, monkeypatch, caplog):
     assert "compiled_private_reserve_mb" not in get_vendor_config("apple", "apple_m1")["memory"]
     _device_answers(monkeypatch, ANSWERS)
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.INFO, logger="neurobrix"):    # a quiet terminal set before leaves it at WARNING
         _, profile = _launch(hw, "default-m1", M1)
     assert CHILD == [("mps", 0, ("private_reserve",))]
     assert profile["devices"][0]["measured"]["memory"] == {"compiled_private_reserve_mb": 301}

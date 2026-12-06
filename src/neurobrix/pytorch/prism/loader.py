@@ -8,7 +8,7 @@ ZERO HARDCODE: All values from hardware profile YAML
 import os
 import yaml
 from neurobrix.pytorch.prism import hardware_facts
-from neurobrix.core.config.loader import vendor_profile_for_device   # each device's vendor file
+from neurobrix.core.config.loader import declare_facts   # the facts in force, declared to this twin
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -318,7 +318,7 @@ def load_profile(hardware_id: str) -> PrismProfile:
         raise FileNotFoundError(msg)
 
     with open(path, "r") as f:
-        data = hardware_facts.declared(yaml.safe_load(f), vendor_profile_for_device)    # the facts in force
+        data = declare_facts(hardware_facts, yaml.safe_load(f))    # the facts in force
 
     # Parse Devices
     devices = []

@@ -2,8 +2,9 @@
 the one table): stated in the file, READ from the machine's driver at first launch (the library's reader answers that
 fact on the platform: torch on the PyTorch branch, the library on the Triton branch), MEASURED ONCE by a first-launch
 probe of the platform (hardware_facts.MEASURED_ONCE: the compiled op and conv3d workspaces on CUDA, ROCm and XPU), or
-a POLICY (config/vendors/policies.yml) — `source_of` of the branch's twin (pytorch/prism/hardware_facts for a
-compiled row, triton/prism/hardware_facts for a Triton row, both for a row of both branches).
+a POLICY (config/vendors/policies.yml) — where the key resolves on the branch's twin (`_torch_source_of`: the tables
+of pytorch/prism/hardware_facts, for a compiled row; `_triton_source_of`: those of triton/prism/hardware_facts and the
+library's own resolution, for a Triton row; both for a row of both branches).
 
 A key a reader refuses by name when absent (ZERO FALLBACK), or reads on an announced uncertified path, is a card the
 engine does not serve as it should: an RTX 40 card on --triton drained its dead-tensor queue at every op, an RTX 20 card
@@ -31,11 +32,11 @@ import yaml
 
 import nbxtensor
 import neurobrix
-from nbxtensor.backend import device_files
+from nbxtensor.backend import backend_constants, device_files
 from neurobrix.core.config.loader import CONFIG_ROOT
 from neurobrix.pytorch.prism import hardware_facts as torch_facts
 from neurobrix.triton.prism import hardware_facts as triton_facts
-from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR, READ_WITH_A_DEFAULT, REQUIRED, owed
+from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR, READ_WITH_A_DEFAULT, REQUIRED
 
 ENGINE_VENDORS = CONFIG_ROOT / "vendors"
 
@@ -62,8 +63,88 @@ KNOWN_GAPS = {
 }
 
 
-#: the twin whose resolution a row's branch reads
-TWINS = {"compiled": (torch_facts,), "triton": (triton_facts,), "both": (torch_facts, triton_facts)}
+def _value(profile, dotted):
+    """(whether the dotted key is present, its value) in a nested mapping."""
+    node = profile
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return False, None
+        node = node[part]
+    return True, node
+
+
+def _measured_once(twin, platform, key):
+    return any(key in probe["keys"] and platform in probe["platforms"] for probe in twin.MEASURED_ONCE.values())
+
+
+def _torch_source_of(platform, cfg, key):
+    """Where `key` of a vendor file (both halves merged, unresolved: `cfg`) resolves on a machine of `platform` on the
+    PyTorch branch: "stated", "read" (torch answers that fact on the platform, or states how it launches there),
+    "measured" (a first-launch probe measures it once on the platform), "policy", or None (refused)."""
+    h = torch_facts
+    if _value(cfg, key)[0]:
+        return "stated"
+    fact = next((f for f, k in h.VENDOR_KEY.items() if k == key), None)
+    if fact is not None and fact in h.TORCH_SOURCES.get(platform, {}):
+        return "read"
+    launch = next((f for f, k in h.LAUNCH_KEY.items() if k == key), None)
+    if launch is not None and launch in (h.TORCH_LAUNCH.get(platform) or {}):
+        return "read"
+    if _measured_once(h, platform, key):
+        return "measured"
+    policy = h.policies().get(key)
+    if policy is not None:
+        if "value" in policy:
+            return "policy"
+        if "per_backend" in policy and h.BACKEND_OF_PLATFORM.get(platform) in (policy["per_backend"] or {}):
+            return "policy"
+        if "fraction_of_device_memory" in policy and platform in h.TORCH_SOURCES:
+            return "policy"     # a running accelerator always knows its memory (read, else its profile's)
+    return None
+
+
+#: The memory a running accelerator always knows (read, else its profile's): a fraction policy applies on every one,
+#: whatever its size (`_triton_source_of` asks the library whether a policy applies, not its value).
+_ANY_MEMORY = {"facts": {"device_memory_budget_bytes": {"value": 1 << 30,
+                                                         "source": "any running accelerator's memory"}}}
+
+
+def _triton_source_of(platform, cfg, key):
+    """Where `key` of a vendor file (`cfg`) resolves on a machine of `platform` on the Triton branch: "stated", "read"
+    (the library's reader answers that fact on the platform's backend, or its backend table states how it launches
+    there), "measured", "policy", or None (refused). The launch and the policy levels are asked of the library's
+    resolution itself (`device_files.merged`)."""
+    h = triton_facts
+    if _value(cfg, key)[0]:
+        return "stated"
+    backend = h.BACKEND_OF_PLATFORM.get(platform)
+    fact = next((f for f, k in backend_constants.DESCRIPTION_KEYS.items() if k == key), None)
+    if fact is not None and backend and (fact in backend_constants.FACT_SOURCES.get(backend, {})
+                                         or fact in backend_constants.DOCUMENTED.get(backend, {})):
+        return "read"
+    if backend and _value(device_files.merged({}, backend=backend), key)[0]:
+        return "read"
+    if _measured_once(h, platform, key):
+        return "measured"
+    policy = h.policies().get(key)
+    if policy is not None and backend and _value(device_files.merged({}, _ANY_MEMORY, policies={key: policy},
+                                                                     backend=backend), key)[0]:
+        return "policy"
+    return None
+
+
+#: where a row's key resolves, by the twin of each branch that reads it
+SOURCES = {"compiled": (_torch_source_of,), "triton": (_triton_source_of,),
+           "both": (_torch_source_of, _triton_source_of)}
+
+
+def owed(vendor, profile):
+    """The rows a vendor file of `vendor` owes, given its own content (its Triton refusal, its `when` keys)."""
+    platform = PLATFORM_OF_VENDOR[vendor]
+    triton_refused = bool((profile.get("memory") or {}).get("triton_refused"))
+    return [row for row in REQUIRED
+            if platform in row.platforms and not (row.branch == "triton" and triton_refused)
+            and (row.when is None or _value(profile, row.when)[1])]
 
 
 def missing(vendor, profile):
@@ -71,7 +152,7 @@ def missing(vendor, profile):
     measured once nor policy)."""
     platform = PLATFORM_OF_VENDOR.get(vendor)
     return [row for row in owed(vendor, profile)
-            if any(twin.source_of(platform, profile, row.key) is None for twin in TWINS[row.branch])]
+            if any(source_of(platform, profile, row.key) is None for source_of in SOURCES[row.branch])]
 
 
 def _devices():

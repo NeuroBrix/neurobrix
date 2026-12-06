@@ -2,12 +2,13 @@
 (`neurobrix.pytorch.prism.hardware_facts.merged`, which never imports nbxtensor: red line 34) and the library's
 (`nbxtensor.backend.device_files.merged`, the Triton branch's). One order on both:
 
-    stated  >  read  >  measured once  >  how the branch launches  >  documented  >  policy  >  refused by name.
+    stated  >  read  >  measured once  >  how the branch launches  >  documented  >  policy.
 
-The same table is fed to both: entries at every rank, a conflict at each adjacent pair of ranks that can share a key,
-and required keys nothing answers. Each rank writes values of its own (stated 1xxx, read 2xxx, measured 3xxx,
+A key no level answers is absent from both; on the PyTorch branch its reader refuses it by name (the twin requires no
+key itself: no caller of the PyTorch branch asks it to). The same table is fed to both: entries at every rank and a
+conflict at each adjacent pair of ranks that can share a key. Each rank writes values of its own (stated 1xxx, read 2xxx, measured 3xxx,
 documented 5xxx, policy 6xxx; the launch fact is the library's `False`), so a resolved value names the rank it came
-from: both resolutions must give the same value from the same rank, and refuse the same key in the same words. This
+from: both resolutions must give the same value from the same rank. This
 test lives outside pytorch/: the PyTorch module itself never imports the library.
 
 How the branch launches and a documented value never share a key (the library's tables map `async_release` to
@@ -72,9 +73,9 @@ def _rank(value):
     return None
 
 
-def _both(stated, facts, measured, policies, required=()):
-    library = device_files.merged(stated, facts, measured, policies, backend=BACKEND, required=required)
-    twin = torch_side.merged(stated, facts, measured, policies, backend=BACKEND, launch=LAUNCH, required=required)
+def _both(stated, facts, measured, policies):
+    library = device_files.merged(stated, facts, measured, policies, backend=BACKEND)
+    twin = torch_side.merged(stated, facts, measured, policies, backend=BACKEND, launch=LAUNCH)
     return library, twin
 
 
@@ -89,24 +90,6 @@ def test_both_resolutions_give_the_same_value_from_the_same_rank(case):
     assert not torch_side._value(twin, "memory.policy_elsewhere")[0]       # a policy for another backend: none
     if "device_memory_budget_bytes" not in (facts.get("facts") or {}):
         assert not torch_side._value(twin, "memory.policy_fraction")[0]    # no memory read: no fraction applies
-
-
-@pytest.mark.parametrize("key,refused", [
-    ("memory.nothing_answers", {}),                                          # no level, no fact
-    ("memory.state_page_granule_bytes", {}),                                 # a fact nothing read
-    ("memory.state_page_granule_bytes", {"state_page_granule_bytes": {"why": "no HSA runtime", "source": "hsa"}}),
-    ("memory.max_shared_memory_per_block", {"*": {"why": "no backend in force", "source": "*"}}),
-])
-def test_both_resolutions_refuse_a_required_key_nothing_answers_in_the_same_words(key, refused):
-    facts = {"facts": {}, "refused": refused}
-    with pytest.raises(device_files.DeviceKeyUnresolved) as library:
-        device_files.merged({}, facts, None, {}, backend=BACKEND, required=(key,))
-    with pytest.raises(torch_side.DeviceKeyUnresolved) as twin:
-        torch_side.merged({}, facts, None, {}, backend=BACKEND, launch=LAUNCH, required=(key,))
-    assert (twin.value.key, twin.value.where, twin.value.why) == \
-        (library.value.key, library.value.where, library.value.why)
-    assert str(twin.value) == str(library.value)
-    assert isinstance(twin.value, LookupError) and isinstance(library.value, LookupError)
 
 
 def test_a_policy_without_its_source_is_refused_by_both():

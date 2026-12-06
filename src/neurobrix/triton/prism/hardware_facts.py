@@ -25,7 +25,8 @@ A readable fact is stated in a vendor file only where it was MEASURED on a card 
 written from documentation for a family never run were deleted, so the read wins there); a stated value that differs
 from the read is kept and the library says the mismatch once as a WARNING naming both. The loader applies the
 resolution of the branch this process runs to every vendor file it hands out (`core/config/loader.py`, through the
-branch door), with the facts of the hardware profile loaded (`declare`, called by the Triton prism loader)."""
+branch door; in a process that chose no branch, the twin the facts were declared to), with the facts of the hardware
+profile loaded (`declare`, through `core/config/loader.declare_facts`, called by the Triton prism loader)."""
 from __future__ import annotations
 
 import json
@@ -84,21 +85,6 @@ def _library_reader():
     if reader is None:
         raise FactsNotRead(NOT_READ)
     return reader
-
-
-def _backend_table():
-    """The library's backend table (`nbxtensor.backend.backend_constants`): which facts each backend answers."""
-    try:
-        from nbxtensor.backend import backend_constants
-    except ImportError as exc:
-        raise FactsNotRead(f"{NOT_READ} (no backend table: {exc})") from exc
-    return backend_constants
-
-
-def answered(backend: Optional[str]) -> frozenset:
-    """The facts the library's reader answers on `backend` (a driver call or the backend's documented constant)."""
-    table = _backend_table()
-    return frozenset(table.FACT_SOURCES.get(backend, {})) | frozenset(table.DOCUMENTED.get(backend, {}))
 
 
 def _refusal():
@@ -349,12 +335,6 @@ def _take_measured(entry: Dict[str, Any], measured: Any) -> None:
         kept.setdefault(leaf, value)
 
 
-def declared(profile: Any, file_of: Callable[..., str]) -> Any:
-    """`declare` the devices of a hardware profile just parsed and hand the profile back (the prism loader's line)."""
-    declare(((profile or {}).get("devices") or []) if isinstance(profile, dict) else [], file_of)
-    return profile
-
-
 def _say_once(message: str) -> None:
     if message not in _SAID:
         _SAID.add(message)
@@ -367,15 +347,6 @@ def policies() -> Dict[str, Dict[str, Any]]:
     only)."""
     import yaml
     return yaml.safe_load(POLICIES.read_text()) or {}
-
-
-def _value(cfg: Dict[str, Any], dotted: str) -> Tuple[bool, Any]:
-    node: Any = cfg
-    for part in dotted.split("."):
-        if not isinstance(node, dict) or part not in node:
-            return False, None
-        node = node[part]
-    return True, node
 
 
 def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]) -> Dict[str, Any]:
@@ -397,32 +368,3 @@ def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]
     measured = {"memory": entry["measured"]} if entry.get("measured") else None
     return device_files.merged(cfg, answer, measured, policies(), backend=BACKEND_OF_PLATFORM.get(platform),
                                where=f"{vendor}/{stem}")
-
-
-#: The memory a running accelerator always knows (read, else its profile's): a fraction policy applies on every one,
-#: whatever its size (`source_of` asks the library whether a policy applies, not its value).
-_ANY_MEMORY = {"facts": {"device_memory_budget_bytes": {"value": 1 << 30, "source": "any running accelerator's memory"}}}
-
-
-def source_of(platform: Optional[str], cfg: Dict[str, Any], key: str) -> Optional[str]:
-    """Where key `key` of a vendor file (both halves merged, unresolved: `cfg`) resolves on a machine of `platform`
-    on the Triton branch: "stated", "read" (the library's reader answers that fact on the platform's backend, or its
-    backend table states how it launches there), "measured" (a first-launch probe measures it once on the platform:
-    `MEASURED_ONCE`), "policy", or None (refused). The launch and the policy levels are asked of the library's
-    resolution itself (`device_files.merged`)."""
-    if _value(cfg, key)[0]:
-        return "stated"
-    from nbxtensor.backend import device_files
-    backend = BACKEND_OF_PLATFORM.get(platform)
-    fact = next((f for f, k in _backend_table().DESCRIPTION_KEYS.items() if k == key), None)
-    if fact is not None and backend and fact in answered(backend):
-        return "read"
-    if backend and _value(device_files.merged({}, backend=backend), key)[0]:
-        return "read"
-    if any(key in probe["keys"] and platform in probe["platforms"] for probe in MEASURED_ONCE.values()):
-        return "measured"
-    policy = policies().get(key)
-    if policy is not None and backend and _value(device_files.merged({}, _ANY_MEMORY, policies={key: policy},
-                                                                     backend=backend), key)[0]:
-        return "policy"
-    return None

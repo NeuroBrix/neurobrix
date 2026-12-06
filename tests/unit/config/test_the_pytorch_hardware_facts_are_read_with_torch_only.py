@@ -131,7 +131,6 @@ def exercise(h):
     h.complete({"devices": [dict(d) for d in profile["devices"]]})
     h.declare([dict(d, facts=h.read_here(1)[0]["facts"]) for d in profile["devices"][:1]], stub_file_of)
     h.resolve("nvidia", "volta", {"memory": {}}, "cuda")
-    h.source_of("cuda", {}, "memory.state_page_granule_bytes")
     h.device_memory_budget_bytes(0)
 
 # 1. the PyTorch twin alone, loaded by its path: what it imports and runs
@@ -385,7 +384,8 @@ def test_on_hip_the_page_granule_is_the_documented_rocm_policy():
     documents, policies.yml), the PyTorch branch's own resolution, nbxtensor never reached."""
     hf.declare([MI300X], vendor_profile_for_device)
     assert get_vendor_config("amd", "cdna3")["memory"]["state_page_granule_bytes"] == 128
-    assert hf.source_of("rocm", {}, "memory.state_page_granule_bytes") == "policy"
+    assert "state_page_granule_bytes" in hf.NOT_IN_TORCH                     # torch states none: the policy answers
+    assert "hip" in hf.policies()["memory.state_page_granule_bytes"]["per_backend"]
     assert "rocm.docs.amd.com" in hf.policies()["memory.state_page_granule_bytes"]["source"]
 
 

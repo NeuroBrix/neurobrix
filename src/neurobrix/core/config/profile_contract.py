@@ -12,12 +12,12 @@ A file that declares `memory.triton_refused` (no Triton code for its compute cap
 
 `READ_WITH_A_DEFAULT` lists the keys read with a default that changes nothing on a card that omits them: not owed.
 
-Read by tests/unit/config/test_every_vendor_profile_declares_what_its_branches_read.py, which also holds that every
-reader named here still reads its key."""
+Read by tests/unit/config/test_every_vendor_profile_declares_what_its_branches_read.py (which rows a file owes, and
+where each resolves), which also holds that every reader named here still reads its key."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Optional, Tuple
 
 #: vendor directory -> the platform its devices run on
 PLATFORM_OF_VENDOR = {"nvidia": "cuda", "amd": "rocm", "intel": "xpu", "apple": "mps", "cpu": "cpu"}
@@ -113,32 +113,3 @@ READ_WITH_A_DEFAULT: Tuple[Tuple[str, str, str], ...] = (
     ("memory.max_shared_memory_per_block", "nbxtensor/ops/_configs.py:_profiles_for", "no tile filtering"),
     ("device_prefix", "neurobrix/core/config/loader.py:get_device_prefix", "cuda"),
 )
-
-
-def _value(profile: Dict[str, Any], dotted: str) -> Tuple[bool, Any]:
-    """(whether the dotted key is present, its value) in a nested mapping."""
-    node: Any = profile
-    for part in dotted.split("."):
-        if not isinstance(node, dict) or part not in node:
-            return False, None
-        node = node[part]
-    return True, node
-
-
-def owed(vendor: str, profile: Dict[str, Any]) -> List[ProfileRead]:
-    """The rows a vendor file of `vendor` owes, given its own content (its Triton refusal, its `when` keys)."""
-    platform = PLATFORM_OF_VENDOR[vendor]
-    triton_refused = bool((profile.get("memory") or {}).get("triton_refused"))
-    rows = []
-    for row in REQUIRED:
-        if platform not in row.platforms or (row.branch == "triton" and triton_refused):
-            continue
-        if row.when is not None and not _value(profile, row.when)[1]:
-            continue
-        rows.append(row)
-    return rows
-
-
-def missing(vendor: str, profile: Dict[str, Any]) -> List[ProfileRead]:
-    """The rows a vendor file owes and does not state."""
-    return [row for row in owed(vendor, profile) if not _value(profile, row.key)[0]]

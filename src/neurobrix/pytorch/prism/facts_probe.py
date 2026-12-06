@@ -360,11 +360,6 @@ def _probe_ops():
             "aten::native_group_norm": lambda x: F.group_norm(x, g)}
 
 
-def _nbytes(out) -> int:
-    outs = out if isinstance(out, (tuple, list)) else (out,)
-    return sum(int(t.numel()) * int(t.element_size()) for t in outs)
-
-
 def _beyond(api, device, run, *tensors) -> int:
     """Bytes the device allocator's peak reached while `run(*tensors)` ran beyond what it held before and the output."""
     api.synchronize(device)
@@ -372,7 +367,7 @@ def _beyond(api, device, run, *tensors) -> int:
     before = int(api.memory_allocated(device))
     out = run(*tensors)
     api.synchronize(device)
-    return int(api.max_memory_allocated(device)) - before - _nbytes(out)
+    return int(api.max_memory_allocated(device)) - before - int(out.nbytes)
 
 
 def _ceil2(x: float) -> float:
@@ -386,7 +381,7 @@ def op_workspace_measured(api, device) -> Dict[str, float]:
     out: Dict[str, float] = {}
     for op_type, run in _probe_ops().items():
         x = torch.randn(COMPILED_MEMORY_PROBE["activation"], device=device, dtype=torch.float32)
-        xbytes = _nbytes(x)
+        xbytes = int(x.nbytes)
         extra = _beyond(api, device, run, x)
         if extra > WORKSPACE_NOISE * xbytes:
             out[op_type] = _ceil2(extra / xbytes)
@@ -404,7 +399,7 @@ def conv3d_workspace_measured(api, device) -> Dict[str, float]:
     for shape in COMPILED_MEMORY_PROBE["conv3d_inputs"]:
         x = torch.randn(shape, device=device, dtype=torch.float32)
         w = torch.randn((shape[1], shape[1], 3, 3, 3), device=device, dtype=torch.float32)
-        taken.append((max(0, _beyond(api, device, lambda a, b: F.conv3d(a, b, padding=1), x, w)), _nbytes(x)))
+        taken.append((max(0, _beyond(api, device, lambda a, b: F.conv3d(a, b, padding=1), x, w)), int(x.nbytes)))
         del x, w
         api.empty_cache()
     (small, _), (large, large_in) = taken
