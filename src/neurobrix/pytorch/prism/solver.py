@@ -4304,8 +4304,10 @@ class PrismSolver:
                         dict(ap.symbol_map or {}), int(dtype_bytes), widths or {})   # its operand casts kept
                     # Second pass (tiling-aware) only when first pass found
                     # overflow_ops AND we have a real budget to reason about.
-                    # this request's decision only: a component priced again starts with no tiled conv
-                    self.__dict__.setdefault("_conv_tiles", {})[comp.name] = {}
+                    # this request's decision only: a component priced again starts with no tiled conv.
+                    # It stays empty unless an op outgrows the card below: with none, no conv runs in
+                    # bands and every conv is priced whole (also when only the in-place adds re-price it).
+                    conv_tiles = self.__dict__.setdefault("_conv_tiles", {})[comp.name] = {}
                     self.__dict__.setdefault("_conv_band_bytes", {})[comp.name] = {}
                     if smallest_gpu_bytes > 0 and ap.overflow_ops:
                         fusion_uids = self._identify_fusion_upsample_uids(
