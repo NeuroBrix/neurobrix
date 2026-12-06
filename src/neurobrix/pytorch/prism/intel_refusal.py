@@ -69,7 +69,7 @@ def _read() -> Dict[str, Dict[str, str]]:
     root = _record_dir()
     for path in sorted(root.glob("*.json")) if root.is_dir() else []:
         try:
-            entry = json.loads(path.read_text())
+            entry = json.loads(path.read_text(encoding="utf-8"))
             out[str(entry["pci_id"])] = {k: str(entry[k]) for k in ("driver", "nbxtensor", "reason")}
         except (ValueError, KeyError, TypeError) as e:
             _log.warning(f"{path} is not an Intel refusal record ({e}): removed")
@@ -97,7 +97,7 @@ def planned_devices(hardware_id: Optional[str]) -> List[Dict[str, Any]]:
     path = Path(HARDWARE_DIR) / f"{hardware_id}.yml"
     if not hardware_id or not path.exists():
         return []
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return [d for d in data.get("devices") or [] if str(d.get("brand")).lower() == "intel" and d.get("pci_id")]
 
 
@@ -130,7 +130,7 @@ def record(devices: List[Dict[str, Any]], reason: str, hardware_id: Optional[str
     for d in devices:
         path = root / f"{str(d['pci_id']).replace(':', '_')}.json"
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(dict(versions, pci_id=str(d["pci_id"]), reason=reason), indent=1, sort_keys=True))
+        tmp.write_text(json.dumps(dict(versions, pci_id=str(d["pci_id"]), reason=reason), indent=1, sort_keys=True), encoding="utf-8")
         os.replace(tmp, path)
     for p in ([Path(autodetect.HARDWARE_DIR) / f"{hardware_id}.yml"] if str(hardware_id or "").startswith("default")
               else []) + [Path(autodetect.DEFAULT_PROFILE_PATH)]:

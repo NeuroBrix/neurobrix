@@ -36,7 +36,7 @@ def load(cache_path: Path, comp: str) -> Optional[Dict[str, Any]]:
     path = d / "stream.json"
     if not path.exists():
         return None
-    decl = json.loads(path.read_text())
+    decl = json.loads(path.read_text(encoding="utf-8"))
     if decl.get("format") != "temporal_stream" or decl.get("version") != 1:
         raise StreamDeclarationError(f"{path}: format {decl.get('format')!r} version {decl.get('version')!r} is not "
                                      f"the temporal_stream v1 this engine reads")
@@ -45,7 +45,7 @@ def load(cache_path: Path, comp: str) -> Optional[Dict[str, Any]]:
         raise StreamDeclarationError(
             f"{path}: derived from a graph of sha256 {decl.get('clip_graph_sha256')}, the component's graph.json is "
             f"{sha} — a stale stream runs another function; re-derive it with the container builder")
-    decl["dags"] = {k: json.loads((d / name).read_text()) for k, name in decl["graphs"].items()}
+    decl["dags"] = {k: json.loads((d / name).read_text(encoding="utf-8")) for k, name in decl["graphs"].items()}
     return decl
 
 
@@ -153,7 +153,7 @@ def load_vendor_tiling(cache_path: Path, comp: str) -> Optional[Dict[str, Any]]:
     path = d / "vendor_tiling.json"
     if not path.exists():
         return None
-    decl = json.loads(path.read_text())
+    decl = json.loads(path.read_text(encoding="utf-8"))
     if decl.get("format") != "vendor_tiling" or decl.get("version") != 1:
         raise StreamDeclarationError(f"{path}: format {decl.get('format')!r} version {decl.get('version')!r} is not "
                                      f"the vendor_tiling v1 this engine reads")

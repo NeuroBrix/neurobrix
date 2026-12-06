@@ -108,7 +108,7 @@ def cmd_upscale(args):
 
     cache_path = container._cache_path
     assert cache_path is not None, "Container cache path must be set"
-    with open(cache_path / "topology.json") as f:
+    with open(cache_path / "topology.json", encoding="utf-8") as f:
         topology = json.load(f)
     input_var = _find_input_variable(topology)
 

@@ -607,7 +607,7 @@ class RuntimeExecutor:
                     io = self._graph_io.get(comp_name)
                     ppath = components_dir / comp_name / "profile.json"
                     if io is not None:
-                        engine = (TilingEngine.from_graph(io, json.loads(ppath.read_text()))
+                        engine = (TilingEngine.from_graph(io, json.loads(ppath.read_text(encoding="utf-8")))
                                   if ppath.exists() else None)
                     else:
                         engine = TilingEngine.from_component_config(
@@ -1020,7 +1020,7 @@ class RuntimeExecutor:
         tokenizer_config_path = cache_path / module_path / "tokenizer_config.json"
         if tokenizer_config_path.exists():
             try:
-                with open(tokenizer_config_path) as f:
+                with open(tokenizer_config_path, encoding="utf-8") as f:
                     tokenizer_config = json.load(f)
                 max_length = tokenizer_config.get("model_max_length")
                 if max_length is not None:
@@ -1842,7 +1842,7 @@ class RuntimeExecutor:
                 f"Model graph invalid. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
             )
 
-        with open(graph_path) as f:
+        with open(graph_path, encoding="utf-8") as f:
             dag = json.load(f)
         # The graph binds by the same names: every `param::`/`buffer::` id the parser can read is its
         # fixed point (a lifted literal, `constant_T_*`, carries no module path and is no name).

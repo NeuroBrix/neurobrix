@@ -270,14 +270,14 @@ def routing_reuse(cache_path, component: str) -> Optional[List[Tuple[float, floa
     curve = None
     f = Path(cache_path) / "components" / component / "profile.json"
     if f.exists():
-        curve = ((json.loads(f.read_text()) or {}).get("routing_reuse") or {}).get("hit_by_slots_per_layer")
+        curve = ((json.loads(f.read_text(encoding="utf-8")) or {}).get("routing_reuse") or {}).get("hit_by_slots_per_layer")
         src = f
     if not curve:
         from neurobrix.core.dtype.calibration import STORE_ROOT
         from neurobrix.core.runtime.precision_contract import registry_model_name
         src = Path(STORE_ROOT) / str(registry_model_name(cache_path)) / f"{component}.routing_reuse.json"
         if src.exists():
-            curve = (json.loads(src.read_text()) or {}).get("curve")
+            curve = (json.loads(src.read_text(encoding="utf-8")) or {}).get("curve")
     if not curve:
         return None
     pts = sorted((float(k), float(v)) for k, v in curve.items())

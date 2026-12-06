@@ -123,7 +123,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         acoustic_cb_size = 1024
 
         st_path = _Path(self.ctx.nbx_path_str) / "modules" / "tokenizer" / "special_tokens.json"
-        special = _json.load(open(st_path)) if st_path.exists() else {}
+        special = _json.load(open(st_path, encoding="utf-8")) if st_path.exists() else {}
         semantic_begin_id = special.get("<|semantic:0|>")
         if semantic_begin_id is None:
             raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")

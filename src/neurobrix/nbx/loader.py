@@ -81,7 +81,7 @@ class FastNBXLoader:
         path = self.cache_path / relative_path
         if not path.exists():
             raise FileNotFoundError(f"JSON file not found: {path}")
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
 
     def load_topology(self) -> Dict[str, Any]:
@@ -98,14 +98,14 @@ class FastNBXLoader:
         runtime_dir = self.cache_path / "runtime"
         if runtime_dir.exists():
             for f in runtime_dir.glob("*.json"):
-                runtime[f.stem] = json.loads(f.read_text())
+                runtime[f.stem] = json.loads(f.read_text(encoding="utf-8"))
         return runtime
 
     def load_component_config(self, component: str) -> Dict[str, Any]:
         """Load component's runtime.json config."""
         config_path = self.cache_path / "components" / component / "runtime.json"
         if config_path.exists():
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 return json.load(f)
         return {}
 

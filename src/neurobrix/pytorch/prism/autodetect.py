@@ -231,7 +231,7 @@ def write_profile_atomically(path: Path, profile_data: dict) -> None:
 
     HARDWARE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         summary = profile_data.get("notes", "Auto-detected hardware profile")
         first_line = summary.strip().split("\n")[0]
         f.write(f"# Hardware Profile: {first_line}\n")
@@ -288,14 +288,29 @@ def _describes_the_whole_machine(profile_data: Dict[str, Any]) -> bool:
     return len(profile_data.get("devices", [])) == machine
 
 
-def _complete_measured_fields(path: Path) -> None:
+def _detect_and_write(path: Path, update_shared: bool = False) -> Dict[str, Any]:
+    """Detect hardware once and atomically write `path` (and `DEFAULT_PROFILE_PATH` if whole-machine)."""
+    return other_card_models.detect_and_write_profile(
+        path, DEFAULT_PROFILE_PATH, detect_hardware, write_profile_atomically,
+        _describes_the_whole_machine, launch_lines.say, _log, update_shared=update_shared)
+
+
+def _read_or_remeasure(path: Path, update_shared: bool = False):
+    """Read a generated profile as UTF-8, or log one line and re-measure on UnicodeDecodeError."""
+    return other_card_models.read_or_remeasure_profile(
+        path, DEFAULT_PROFILE_PATH, detect_hardware, write_profile_atomically,
+        _describes_the_whole_machine, launch_lines.say, _log, update_shared=update_shared)
+
+
+def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
     """A profile written by an older detector lacks what the current one measures, and was returned as
     is forever: the rack's eight auto profiles predated `cpu.runtime_base_mb`, so every plan on them
     priced no engine base (deepseek-moe triton layer_streaming: 1 264 MB priced, 1 347 measured,
     2026-10-10). The missing measurement is taken here and written into the profile; what the file
     already says is kept."""
-    with open(path) as f:
-        data = yaml.safe_load(f) or {}
+    data, remeasured = _read_or_remeasure(path, update_shared=update_shared)
+    if remeasured:
+        return
     cpu = data.get("cpu")
     if not isinstance(cpu, dict):
         return
@@ -352,11 +367,8 @@ def get_or_create_default_profile() -> str:
     if tag is None:
         if DEFAULT_PROFILE_PATH.exists():
             _complete_measured_fields(DEFAULT_PROFILE_PATH)
-            return "default"
-        launch_lines.say("detect")
-        profile_data = detect_hardware()
-        write_profile_atomically(DEFAULT_PROFILE_PATH, profile_data)
-        _log.debug(f"   [Auto-detect] Created profile: {DEFAULT_PROFILE_PATH}")
+        else:
+            _detect_and_write(DEFAULT_PROFILE_PATH)
         return "default"
 
     hardware_id = f"default-{tag}"
@@ -365,23 +377,9 @@ def get_or_create_default_profile() -> str:
     if path.exists() and intel_refusal.stale():       # an Intel refusal recorded under another driver / nbxtensor
         path.unlink()                                  # version: the machine is detected again, the chip tried again
     if path.exists():
-        _complete_measured_fields(path)
-        return hardware_id
-
-    launch_lines.say("detect")
-    _log.debug("   [Auto-detect] No --hardware specified, detecting system hardware...")
-    profile_data = detect_hardware()
-    write_profile_atomically(path, profile_data)
-    if _describes_the_whole_machine(profile_data):
-        # The shared default.yml is the MACHINE's latest detection, so only a
-        # process that sees the whole machine may write it. The condition used
-        # to be `tag != "cpu"`, which fixed the one partial view that had been
-        # caught — a process seeing NO card turned a four-card rack into a CPU
-        # host for every reader (2026-09-13) — and left the privilege with
-        # every other one. A process pinned to two of four cards then wrote a
-        # 2x16GB machine over a 2x16GB+2x32GB rack (2026-09-17).
-        write_profile_atomically(DEFAULT_PROFILE_PATH, profile_data)
-    _log.debug(f"   [Auto-detect] Created profile: {path}")
+        _complete_measured_fields(path, update_shared=True)
+    else:
+        _detect_and_write(path, update_shared=True)
     return hardware_id
 
 
@@ -616,10 +614,10 @@ def _hybrid_cores_linux(sys_root: Path) -> Dict[str, int]:
     classes = {}
     for key, pmu in (("performance_cores", "cpu_core"), ("efficiency_cores", "cpu_atom")):
         f = sys_root / "devices" / pmu / "cpus"
-        cpus = _cpu_list(f.read_text()) if f.is_file() else []
+        cpus = _cpu_list(f.read_text(encoding="utf-8")) if f.is_file() else []
         topo = sys_root / "devices" / "system" / "cpu"
-        classes[key] = len({((topo / f"cpu{n}/topology/physical_package_id").read_text().strip(),
-                             (topo / f"cpu{n}/topology/core_id").read_text().strip()) for n in cpus})
+        classes[key] = len({((topo / f"cpu{n}/topology/physical_package_id").read_text(encoding="utf-8").strip(),
+                             (topo / f"cpu{n}/topology/core_id").read_text(encoding="utf-8").strip()) for n in cpus})
     return classes if all(classes.values()) else {}
 
 
@@ -691,7 +689,7 @@ def _detect_cpu_linux() -> Dict[str, Any]:
 
     # --- /proc/cpuinfo ---
     try:
-        cpuinfo = Path("/proc/cpuinfo").read_text()
+        cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
         # Model name (x86)
         m = re.search(r'^model name\s*:\s*(.+)$', cpuinfo, re.MULTILINE)
         if m:
@@ -720,7 +718,7 @@ def _detect_cpu_linux() -> Dict[str, Any]:
 
     # --- /proc/meminfo ---
     try:
-        meminfo = Path("/proc/meminfo").read_text()
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace")
         m = re.search(r'^MemTotal:\s*(\d+)\s*kB', meminfo, re.MULTILINE)
         if m:
             ram_mb = int(m.group(1)) // 1024
@@ -1223,7 +1221,7 @@ def _pci_platforms() -> Dict[int, Dict[str, Any]]:
     """{vendor id: {device id: platform row}} of `config/vendors/pci_platforms.yml` (the kernel's PCI id tables, each
     row with its source), with each vendor's `no_target` reasons resolved into the rows."""
     from neurobrix.core.config.loader import CONFIG_ROOT
-    data = yaml.safe_load((CONFIG_ROOT / "vendors" / "pci_platforms.yml").read_text()) or {}
+    data = yaml.safe_load((CONFIG_ROOT / "vendors" / "pci_platforms.yml").read_text(encoding="utf-8")) or {}
     out: Dict[int, Dict[str, Any]] = {}
     for vendor in data.values():
         reasons = vendor.get("no_target") or {}
@@ -1865,7 +1863,7 @@ def _detect_amd_interconnect(
         hive_path = card / "device" / "xgmi_hive_id"
         if hive_path.exists():
             try:
-                hive_id = hive_path.read_text().strip()
+                hive_id = hive_path.read_text(encoding="utf-8").strip()
                 if hive_id and hive_id != "0":
                     return {
                         "groups": [{
@@ -1981,7 +1979,7 @@ def _detect_vendor_linux() -> str:
     }
     for path in paths:
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 raw = f.read().strip().lower()
             for keyword, name in known_vendors.items():
                 if keyword in raw:
@@ -2074,7 +2072,7 @@ def _amd_get_vram_mb(gpu_idx: int) -> Optional[int]:
         vram_path = card / "device" / "mem_info_vram_total"
         if vram_path.exists():
             try:
-                vram_bytes = int(vram_path.read_text().strip())
+                vram_bytes = int(vram_path.read_text(encoding="utf-8").strip())
                 if vram_bytes > 1_000_000_000:
                     return vram_bytes // (1024 * 1024)
             except (ValueError, PermissionError):
@@ -2107,7 +2105,7 @@ def _detect_pcie_version_sysfs(pci_addr: str) -> str:
         addr = pci_addr.lower().strip()
         sysfs_path = Path(f"/sys/bus/pci/devices/{addr}/current_link_speed")
         if sysfs_path.exists():
-            speed = sysfs_path.read_text().strip()
+            speed = sysfs_path.read_text(encoding="utf-8").strip()
             gt_match = re.search(r'([\d.]+)\s*GT/s', speed)
             if gt_match:
                 gt_val = gt_match.group(1)
@@ -2478,7 +2476,7 @@ def stored_major(cache_path, component: str) -> Optional[str]:
     if not index.exists():
         return None
     by: Dict[str, int] = {}
-    for v in (_json.loads(index.read_text()).get("tensors") or {}).values():
+    for v in (_json.loads(index.read_text(encoding="utf-8")).get("tensors") or {}).values():
         d = str(v.get("dtype", "")) if isinstance(v, dict) else ""
         if d in STORED_DTYPES:
             by[d] = by.get(d, 0) + int(v.get("size_bytes") or 0)
@@ -2511,11 +2509,11 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     from neurobrix.pytorch.prism.loader import vendor_block
     from neurobrix.pytorch.prism import facts_probe as P
     import time as _time
-    data = yaml.safe_load(path.read_text()) or {}
+    data, _ = _read_or_remeasure(path)
     devices = data.get("devices") or []
     if not devices:
         return {}
-    stamp, q = _time.strftime("%Y-%m-%d %H:%M:%S %Z"), FIRST_LAUNCH
+    stamp, q = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()), FIRST_LAUNCH
     # class facts measured ONCE per card model and machine: what a sibling card set's profile (or an identical card of
     # this one) measured is taken, never measured again (other_card_models.from_siblings)
     # (and a kept fact of another driver or library is dropped first, measured again: qa on 1215)
@@ -2609,7 +2607,7 @@ def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloa
         return False
     from neurobrix.pytorch.prism.loader import vendor_block
     import time as _time
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     kept.drop_stale(data)          # rates of another driver or library are no rates to keep beside (qa on 1215)
     host = data.get("host_measured")
@@ -2617,7 +2615,7 @@ def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloa
     if not kept.reload_may_be_written(host, vendor, engine, st, spread):
         return False
     host = data.setdefault("host_measured", {})           # over the vendor's block key by key (loader.load_profile)
-    stamp = _time.strftime('%Y-%m-%d %H:%M:%S %Z')
+    stamp = _time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())
     gbps = round(reloaded_bytes / seconds / 1e9, 3) if spread is None else round(float(min(spread)), 3)
     how = kept.put_reload(host, engine, st, gbps, spread, stamp)
     host.setdefault("weight_reload_source", []).append(
@@ -2644,7 +2642,7 @@ def note_loader_rate(hardware_id: Optional[str], engine: str, stored: str, where
         return False
     from neurobrix.pytorch.prism.loader import vendor_block
     import time as _time
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     if not devices:
         return False
@@ -2658,7 +2656,7 @@ def note_loader_rate(hardware_id: Optional[str], engine: str, stored: str, where
     tree.setdefault(where, {})[state] = gbps
     measured.setdefault("weight_load_source", []).append(
         f"{engine} {st} {where} {state}: {gbps} GB/s measured by the loader itself at a real load "
-        f"{_time.strftime('%Y-%m-%d %H:%M:%S %Z')}, {what}, {landed_bytes / 1e9:.2f} GB landed")
+        f"{_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())}, {what}, {landed_bytes / 1e9:.2f} GB landed")
     same = devices[0].get("model")
     for d in devices:
         if d.get("model") == same:

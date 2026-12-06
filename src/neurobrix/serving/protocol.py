@@ -241,7 +241,7 @@ class Instance:
         port = int(sock.getsockname()[1])
         if self.port_path is not None:
             self.port_path.parent.mkdir(parents=True, exist_ok=True)
-            self.port_path.write_text(str(port))
+            self.port_path.write_text(str(port), encoding="utf-8")
         return port
 
     def connect_address(self):
@@ -255,7 +255,7 @@ class Instance:
             raise RuntimeError(
                 f"ZERO FALLBACK: no daemon for instance {self.port_path.stem if self.port_path else '?'} "
                 f"(no port file {self.port_path}). Start it first: neurobrix serve --model <name>")
-        return ("127.0.0.1", int(self.port_path.read_text().strip()))
+        return ("127.0.0.1", int(self.port_path.read_text(encoding="utf-8").strip()))
 
     def endpoint(self) -> Dict[str, Any]:
         """Where this instance's daemon listens, as a record (Studio request 1)."""
@@ -263,7 +263,7 @@ class Instance:
             return {"kind": "unix", "path": str(self.socket_path)}
         if self._fixed_port is not None:
             return {"kind": "tcp", "address": "127.0.0.1", "port": self._fixed_port}
-        port = (int(self.port_path.read_text().strip())
+        port = (int(self.port_path.read_text(encoding="utf-8").strip())
                 if self.port_path is not None and self.port_path.exists() else None)
         return {"kind": "tcp", "address": "127.0.0.1", "port": port,
                 "port_file": str(self.port_path)}

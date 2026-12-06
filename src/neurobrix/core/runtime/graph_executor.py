@@ -1078,7 +1078,7 @@ class GraphExecutor:
         Raises:
             GraphStructureError: If format is not tensor_dag v2.x or v3.x
         """
-        with open(graph_path) as f:
+        with open(graph_path, encoding="utf-8") as f:
             self._dag = json.load(f)
 
         # Architectural integer constants of this component (profile.json
@@ -1099,7 +1099,7 @@ class GraphExecutor:
             profile_path = Path(profile_path)
             if not profile_path.exists():
                 return set()
-            with open(profile_path) as _pf:
+            with open(profile_path, encoding="utf-8") as _pf:
                 _cfg = (json.load(_pf) or {}).get("config") or {}
             return {v for v in _cfg.values()
                     if isinstance(v, int) and not isinstance(v, bool) and v > 1}
@@ -1389,7 +1389,7 @@ class GraphExecutor:
         tp = _P(cache_path) / "topology.json"
         if not tp.is_file():
             return
-        with open(tp) as f:
+        with open(tp, encoding="utf-8") as f:
             topo = json.load(f)
         stamp_dag(self._dag, topo, self._dag.get("component_name") or self._component_name)
 
@@ -1928,7 +1928,7 @@ class GraphExecutor:
         import os as _os
         index = _os.path.join(str(nbx_path), "components", component, "weights_index.json")
         try:
-            with open(index) as f:
+            with open(index, encoding="utf-8") as f:
                 tensors = _json.load(f).get("tensors") or {}
         except (OSError, ValueError):
             # No index to read (an archive path, or a container without one):
@@ -1984,7 +1984,7 @@ class GraphExecutor:
         import os as _os
         from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         index = _os.path.join(str(nbx_path), "components", component, "weights_index.json")
-        with open(index) as f:
+        with open(index, encoding="utf-8") as f:
             return {k for k in (_json.load(f).get("tensors") or {}) if not is_block_key(k)}
 
     @staticmethod
@@ -2190,7 +2190,7 @@ class GraphExecutor:
         from pathlib import Path as _P
         _wi = _P(nbx_path) / "components" / component / "weights_index.json"
         if _wi.exists():
-            _enc = _json.loads(_wi.read_text()).get("weight_encoding")
+            _enc = _json.loads(_wi.read_text(encoding="utf-8")).get("weight_encoding")
             if _enc:
                 raise RuntimeError(
                     f"UNSUPPORTED PATH: component '{component}' stores its "
@@ -3545,7 +3545,7 @@ class GraphExecutor:
                             "op_type": op_type,
                             **_TS.nbx_tid_stats(_t),
                         }
-                        with open(_td_path, "a") as _f_td:
+                        with open(_td_path, "a", encoding="utf-8") as _f_td:
                             _json_td.dump({"engine": "triton_seq",
                                            "record": _rec}, _f_td)
                             _f_td.write("\n")
@@ -3631,7 +3631,7 @@ class GraphExecutor:
                             "shape": list(_t.shape), "dtype": str(_t.dtype),
                             "nbytes": _nb, "hashed": _hb,
                             "sha": _inspection_sq.digest(_t, "sha256", _hb)})
-                    with open(_fp_path_sq, "a") as _f_sq:
+                    with open(_fp_path_sq, "a", encoding="utf-8") as _f_sq:
                         for _r in _recs_sq:
                             _json_fp_sq.dump(_r, _f_sq)
                             _f_sq.write("\n")
@@ -5389,7 +5389,7 @@ class GraphExecutor:
                                 for bi in range(_t.shape[0])]
                         except Exception:
                             _bn = None
-                    with open(_dpath_ds, "a") as _f:
+                    with open(_dpath_ds, "a", encoding="utf-8") as _f:
                         _json_ds.dump({"engine": "sequential", "record": {
                             "pass": _pass_ds, "tid": tid, "op_uid": op_uid, "op_type": _ot_ds,
                             "component": self._component_name,

@@ -50,8 +50,8 @@ def sibling_profiles(directory, exclude=None):
         if exclude is not None and p.resolve() == Path(exclude).resolve():
             continue
         try:
-            out.append((p, yaml.safe_load(p.read_text()) or {}))
-        except (OSError, yaml.YAMLError) as exc:
+            out.append((p, yaml.safe_load(p.read_text(encoding="utf-8")) or {}))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             skipped.append(f"{p.name}: {exc}")
     return out, skipped
 
@@ -194,3 +194,28 @@ def shipped_or_sibling_base(device: dict, path, engine: str) -> Optional[int]:
     if shipped is not None and str(block["runtime_base_library"]) == str(nbxtensor.__version__):
         return int(shipped)
     return base_from_siblings(path.parent, exclude=path, engine=engine).get(engine)
+
+
+def detect_and_write_profile(path, default_path, detect_fn, write_fn, whole_machine_fn, say_fn, log,
+                             update_shared: bool = False):
+    """Detect hardware once and atomically write `path` (and `default_path` if whole-machine)."""
+    say_fn("detect")
+    profile_data = detect_fn()
+    write_fn(path, profile_data)
+    if update_shared and whole_machine_fn(profile_data):
+        write_fn(default_path, profile_data)
+    log.debug(f"   [Auto-detect] Created profile: {path}")
+    return profile_data
+
+
+def read_or_remeasure_profile(path, default_path, detect_fn, write_fn, whole_machine_fn, say_fn, log,
+                              update_shared: bool = False):
+    """Read a generated hardware profile as UTF-8, or log one line and re-measure on UnicodeDecodeError."""
+    import yaml
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}, False
+    except UnicodeDecodeError as exc:
+        log.warning(f"Generated hardware profile '{path.name}' cannot be decoded as UTF-8 ({exc}); re-measuring hardware.")
+        return detect_and_write_profile(
+            path, default_path, detect_fn, write_fn, whole_machine_fn, say_fn, log, update_shared=update_shared
+        ), True

@@ -45,13 +45,13 @@ def load_component_config(cache_path: str, component_name: str) -> ComponentConf
             f"at {profile_path}. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
         )
 
-    with open(profile_path) as f:
+    with open(profile_path, encoding="utf-8") as f:
         profile = json.load(f)
 
     # Load runtime.json (OPTIONAL)
     runtime: Dict[str, Any] = {}
     if runtime_path.exists():
-        with open(runtime_path) as f:
+        with open(runtime_path, encoding="utf-8") as f:
             runtime = json.load(f)
 
     # Extract config section from profile

@@ -656,12 +656,12 @@ class ExecutionPlan:
     def save(self, output_path: Path, hardware_profile: str = "unknown") -> None:
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(output_path, 'w') as f:
+        with open(output_path, 'w', encoding="utf-8") as f:
             json.dump(self.to_dict(hardware_profile), f, indent=2)
 
     @classmethod
     def load(cls, plan_path: Path) -> "ExecutionPlan":
-        with open(plan_path, 'r') as f:
+        with open(plan_path, 'r', encoding="utf-8") as f:
             data = json.load(f)
 
         components = {
@@ -2234,7 +2234,7 @@ class PrismSolver:
 
         def read(rel):
             f = root / rel
-            return _json.loads(f.read_text()) if f.exists() else {}
+            return _json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
         declared = vae_scale_factor(read("manifest.json"), read("runtime/defaults.json"),
                                     read("topology.json").get("components") or {})
         return int(declared) if declared else None
@@ -4564,7 +4564,7 @@ class PrismSolver:
         p = container.cache_path / "runtime" / "defaults.json"
         if not p.exists():
             return None
-        with open(p) as f:
+        with open(p, encoding="utf-8") as f:
             return json.load(f)
 
     def _activation_widths(self, comp, container, profiler, input_config,
@@ -5617,7 +5617,7 @@ class PrismSolver:
         topology_path = container.cache_path / "topology.json" if container.cache_path else None
         flow_config = {}
         if topology_path and topology_path.exists():
-            with open(topology_path) as f:
+            with open(topology_path, encoding="utf-8") as f:
                 topo = json.load(f)
                 flow_config = topo.get("flow", {})
 
@@ -6365,7 +6365,7 @@ class PrismSolver:
             return None
         ic = self._input_config
         cache_path = getattr(container, "_cache_path")
-        clip = _json.loads((cache_path / "components" / comp_name / "graph.json").read_text())
+        clip = _json.loads((cache_path / "components" / comp_name / "graph.json").read_text(encoding="utf-8"))
         smap = ActivationProfiler(clip).build_symbol_map(ic)
         frames = smap.get(decl["symbol"])
         if not isinstance(frames, int) or frames < 1:
@@ -6524,7 +6524,7 @@ class PrismSolver:
         decl = self._vendor_tiling_declaration(comp_name)
         ic = self._input_config
         cache_path = getattr(container, "_cache_path")
-        clip = _json.loads((cache_path / "components" / comp_name / "graph.json").read_text())
+        clip = _json.loads((cache_path / "components" / comp_name / "graph.json").read_text(encoding="utf-8"))
         prof = ActivationProfiler(clip)
         smap = prof.build_symbol_map(ic)
         syms = {v.get("name"): k for k, v in (clip.get("symbolic_context") or {}).get("symbols", {}).items()}
@@ -6701,9 +6701,9 @@ class PrismSolver:
                 and _spatial_input(held.graph)[0] is None):
             return self._tiling_decline(comp_name, "its graph has no rank-4 or rank-5 input to tile")
         try:
-            with open(gpath) as _gf:
+            with open(gpath, encoding="utf-8") as _gf:
                 graph = json.load(_gf)
-            with open(ppath) as _pf:
+            with open(ppath, encoding="utf-8") as _pf:
                 profile_j = json.load(_pf)
         except Exception as exc:
             # `return None` stood here: an unreadable or malformed graph.json
@@ -9250,7 +9250,7 @@ class PrismSolver:
             out: Dict[str, str] = {}
             for index in (_P(base) / "components").glob("*/weights_index.json"):
                 by: Dict[str, int] = {}
-                for v in (_json.loads(index.read_text()).get("tensors") or {}).values():
+                for v in (_json.loads(index.read_text(encoding="utf-8")).get("tensors") or {}).values():
                     d = str(v.get("dtype", "")) if isinstance(v, dict) else ""
                     if d.startswith(("float", "bfloat")):
                         by[d] = by.get(d, 0) + int(v.get("size_bytes") or 0)
@@ -9268,7 +9268,7 @@ class PrismSolver:
         import json as _json
         from pathlib import Path as _P
         for index in (_P(base) / "components").glob("*/weights_index.json"):
-            tensors = (_json.loads(index.read_text()).get("tensors") or {})
+            tensors = (_json.loads(index.read_text(encoding="utf-8")).get("tensors") or {})
             out[index.parent.name] = {str(v.get("dtype")) for v in tensors.values()
                                       if isinstance(v, dict) and str(v.get("dtype", "")).startswith(("float", "bfloat"))}
         return out
@@ -9355,7 +9355,7 @@ class PrismSolver:
         import json as _json
         from pathlib import Path as _P
         path = _P(base) / "topology.json"
-        return _json.loads(path.read_text()) if path.exists() else {}
+        return _json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
     def _weight_sizes_by_component(self, container) -> Dict[str, Dict[str, int]]:
         """Per-component {weight_name: stored bytes} from the weights index.
@@ -9378,7 +9378,7 @@ class PrismSolver:
             if not index.is_file():
                 continue
             try:
-                data = _json.loads(index.read_text())
+                data = _json.loads(index.read_text(encoding="utf-8"))
             except Exception:
                 continue
             tensors = data.get("tensors")
@@ -9484,7 +9484,7 @@ class PrismSolver:
                     break
 
             if cache_valid:
-                with open(safety_cache_file) as f:
+                with open(safety_cache_file, encoding="utf-8") as f:
                     cached = json.load(f)
                 result = cached.get("bf16_fp16_safe", False)
                 self._bf16_fp16_safe_cache = result
@@ -9497,13 +9497,13 @@ class PrismSolver:
                   for shard in sorted((comp_dir / "weights").glob("*.safetensors"))]
         scan = fp16_range_scan(shards)
         if not scan.fits:
-            with open(safety_cache_file, 'w') as cf:
+            with open(safety_cache_file, 'w', encoding="utf-8") as cf:
                 json.dump({"bf16_fp16_safe": False, "reason": f"{scan.key}: abs_max={scan.abs_max}"}, cf)
             self._bf16_fp16_safe_cache = False
             return False
 
         result = scan.scanned > 0
-        with open(safety_cache_file, 'w') as cf:
+        with open(safety_cache_file, 'w', encoding="utf-8") as cf:
             json.dump({"bf16_fp16_safe": result, "bf16_params": scan.scanned}, cf)
         self._bf16_fp16_safe_cache = result
         return result
