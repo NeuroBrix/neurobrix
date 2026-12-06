@@ -72,6 +72,13 @@ def installed_container(name: str) -> Path:
 # The engine provides its tensor library with what the library does not own (src/neurobrix/_nbxtensor_host.py): a test
 # that imports nbxtensor alone runs under the engine all the same, whatever test ran before it.
 import neurobrix  # noqa: E402,F401
+try:
+    import nbxtensor as _nbxtensor  # noqa: E402,F401
+except ImportError:
+    pass
+else:
+    import neurobrix._nbxtensor_host as _nbxtensor_host  # noqa: E402
+    _nbxtensor_host.install()
 
 # No test asks the real package index: every `neurobrix` the suite starts (in process or as a child) runs with the
 # update check off; tests/unit/cli/test_the_engine_says_when_it_is_behind_the_index.py turns it on against a fake one.

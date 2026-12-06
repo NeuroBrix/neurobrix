@@ -23,14 +23,17 @@ import importlib.abc
 import sys
 
 
+_blocked_neurobrix_triton = []
+
+
 class _RefuseTritonFinder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if (
-            fullname == "triton"
-            or fullname.startswith("triton.")
-            or fullname == "neurobrix.triton"
-            or fullname.startswith("neurobrix.triton.")
-        ):
+        if fullname == "neurobrix.triton" or fullname.startswith("neurobrix.triton."):
+            _blocked_neurobrix_triton.append(fullname)
+            raise ModuleNotFoundError(
+                f"ZERO TRITON IN COMPILED MODE: blocked import of {fullname!r}"
+            )
+        if fullname == "triton" or fullname.startswith("triton."):
             raise ModuleNotFoundError(
                 f"ZERO TRITON IN COMPILED MODE: blocked import of {fullname!r}"
             )
@@ -146,6 +149,8 @@ dit_dag = {
 
 norm_dit = normalize.normalize_for_branch(dit_dag, "compiled")
 assert norm_dit["execution_order"] == ["aten.view::0", "aten.add::0"]
+norm_dit["execution_order"].append("mutated::0")
+assert dit_dag["execution_order"] == ["aten.view::0", "aten.add::0"]
 
 dit_seq = CompiledSequence(copy.deepcopy(dit_dag), torch.device("cpu"), torch.float32)
 dit_seq.compile()
@@ -338,9 +343,16 @@ kv.update(
 k_read, v_read = kv.get_cache(0)
 assert tuple(k_read.shape) == (1, 2, 3, 4) and tuple(v_read.shape) == (1, 2, 3, 4)
 
-# 4. MoE (expert_files.held_dtype(..., engine="compiled") + compiled execution)
-held = expert_files.held_dtype("bfloat16", "float16", engine="compiled")
-assert held.name == "float16", held
+# 4. MoE (expert_files.held_dtype with PyTorch DtypeReader + compiled execution)
+from neurobrix.core.dtype.config import compiled_weight_dtype
+from neurobrix.pytorch.torch_dtypes import itemsize as _pt_itemsize, parse_dtype as _pt_parse
+_pt_reader = expert_files.DtypeReader(
+    parse=_pt_parse,
+    held=lambda s, c: _pt_parse(compiled_weight_dtype(s, c)),
+    itemsize=_pt_itemsize,
+)
+held = expert_files.held_dtype("bfloat16", "float16", _pt_reader)
+assert held == "float16", held
 
 moe_dag = {
     "torch_dtype": "float32",
@@ -369,12 +381,16 @@ moe_dag = {
 }
 moe_seq = CompiledSequence(moe_dag, torch.device("cpu"), torch.float32)
 moe_seq.compile()
-moe_seq.bind_weights({"param::w": torch.eye(4, dtype=torch.float32)})
+moe_seq.bind_weights({"param::w": torch.diag(torch.tensor([1.0, 2.0, 3.0, 4.0], dtype=torch.float32))})
 moe_seq.bind_inputs({"input::h": torch.ones((2, 4), dtype=torch.float32)})
 moe_seq.run()
 moe_outs = moe_seq.gather_outputs()
-assert torch.allclose(moe_outs["out"], torch.ones((2, 4), dtype=torch.float32))
+assert torch.allclose(
+    moe_outs["out"],
+    torch.tensor([[1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0, 4.0]], dtype=torch.float32),
+)
 
+assert not _blocked_neurobrix_triton, f"blocked neurobrix.triton imports: {_blocked_neurobrix_triton}"
 print("CHILD_OK")
 """
 

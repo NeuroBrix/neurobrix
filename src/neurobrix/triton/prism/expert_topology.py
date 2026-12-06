@@ -322,6 +322,8 @@ def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, co
     if engine == "compiled" and not can_drop_pages():
         return False
     from neurobrix.core.runtime.expert_files import is_stored_in_held_dtype
+    from neurobrix.triton.strategies.expert_store import expert_dtype_reader
+    dtype_reader = expert_dtype_reader()
     base = getattr(container, "cache_path", None) if container is not None else None
     if base is None:
         return False
@@ -337,7 +339,7 @@ def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, co
             entry = index.get(n)
             if not isinstance(entry, dict) or not entry.get("dtype"):
                 return False
-            if not is_stored_in_held_dtype(entry["dtype"], compute_dtype, engine):
+            if not is_stored_in_held_dtype(entry["dtype"], compute_dtype, dtype_reader):
                 return False
     return True
 
@@ -576,5 +578,6 @@ def refuse_unheld_expert_files(topo: Optional[ExpertTopology], container, name: 
         from .host_ram_ledger import HostPageReleaseUnsupportedError
         raise HostPageReleaseUnsupportedError(name)
     from neurobrix.core.runtime.expert_files import refuse_unheld_expert_files as _refuse
+    from neurobrix.triton.strategies.expert_store import expert_dtype_reader
     names = {n for l in (topo.layers if topo else []) for n in l.expert_weight_names}
-    _refuse(names, container, name, alloc.device, alloc.dtype, engine)
+    _refuse(names, container, name, alloc.device, alloc.dtype, engine, expert_dtype_reader())

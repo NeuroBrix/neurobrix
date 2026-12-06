@@ -379,7 +379,7 @@ class RuntimeExecutor:
     def execute(self, inputs: Dict[str, Any], kv_session: Any = None, constraint: Any = None) -> Dict[str, Any]:
         """
         Main execution entry point. `kv_session`: a serving session's KV cache record
-        (core/state/kv_session.KVSession) — the request is one turn of that session, and only an
+        (pytorch/kv_session.KVSession or nbxtensor.memory.kv_session.KVSession) — the request is one turn of that session, and only an
         autoregressive flow takes one.
 
         1. Setup modules & executors (idempotent — skipped if already done)

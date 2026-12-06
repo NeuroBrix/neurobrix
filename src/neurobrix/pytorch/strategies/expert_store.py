@@ -281,10 +281,18 @@ def release_expert_store(state: Dict[str, Any]) -> None:
             holder._expert_store = None
 
 
+def expert_dtype_reader():
+    """Return the PyTorch branch's `DtypeReader` for `expert_files` (zero nbxtensor)."""
+    from neurobrix.core.dtype.config import compiled_weight_dtype
+    from neurobrix.core.runtime.expert_files import DtypeReader
+    from neurobrix.pytorch.torch_dtypes import itemsize, parse_dtype
+    return DtypeReader(parse=parse_dtype, held=compiled_weight_dtype, itemsize=itemsize)
+
+
 def expert_file_view_builder(compute_dtype):
     """Return `(view_builder, note_pages)` for PyTorch mapped expert file views (zero nbxtensor)."""
     import mmap
-    from neurobrix.pytorch.mapped_pages import can_drop_pages
+    from neurobrix.pytorch.mapped_pages import ShardMaps, can_drop_pages
 
     def _builder():
         if not can_drop_pages():
@@ -306,6 +314,6 @@ def expert_file_view_builder(compute_dtype):
             n = span.nbytes // torch.empty((), dtype=dt).element_size()
             return torch.frombuffer(m, dtype=dt, count=n, offset=span.offset).view(span.shape)
 
-        return held_as, build, mmap.ACCESS_COPY
+        return held_as, build, mmap.ACCESS_COPY, ShardMaps
 
     return _builder, True
