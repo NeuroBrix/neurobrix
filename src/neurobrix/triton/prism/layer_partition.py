@@ -101,6 +101,29 @@ class Partition:
         return self.refusal is None
 
 
+def piece_constant_bytes(graph: Dict[str, Any], part: Partition, price: Callable[[Dict[str, Any]], int],
+                         compute: Optional[str] = None) -> int:
+    """The host bytes of the graph constants `part`'s pieces keep DECODED on the host between their
+    loads (`host_held.decoded_constant`), every piece its own copy, held in host RAM or not: the constants its load
+    decodes (`host_held.decoded_constants_of`) on its own graph as the strategy cuts it (`build_segment_graph`: those
+    its ops read, as inputs or from their attributes only). A stretch run in slices keeps one copy, its holder's, which
+    holds every pass's (`host_held._keeper`). Priced from the graph's constant table by `price` (the solver's
+    `_graph_constant_bytes` at the branch's store). At the dtype the decode keeps: under the Triton engine (`compute`,
+    the component's compute dtype) the loader's own rule (`constant_load_dtype`, `GraphExecutor._decode_constant_triton`:
+    a bfloat16 constant at the compute half, else at float32), then the store's narrowing; None (the compiled engine):
+    the stored dtype, narrowed by the store."""
+    from nbxtensor.dtype.operands import constant_load_dtype
+    from neurobrix.core.runtime.host_held import decoded_constants_of
+
+    def kept(t: Dict[str, Any]) -> Dict[str, Any]:
+        return t if compute is None else {**t, "dtype": constant_load_dtype(
+            _itemsize.canonical_name(t.get("dtype")), _itemsize.canonical_name(compute), True)}
+    order_index = {u: i for i, u in enumerate(graph.get("execution_order") or [])}
+    return sum(price({"tensors": {n: kept(t) for n, t in
+                                  decoded_constants_of(build_segment_graph(graph, seg, order_index)).items()}})
+               for seg in part.segments)
+
+
 def host_pieces(partitions: Dict[str, Partition], budget_bytes: int,
                 pinned_cap_bytes: int) -> Dict[str, Dict[str, Any]]:
     """The streamed pieces held in HOST memory between their component's runs, so a run reads them from RAM and not
