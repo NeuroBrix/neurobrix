@@ -13,6 +13,7 @@ is still open in the started command (red); the standard streams are closed with
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 import textwrap
@@ -39,10 +40,11 @@ def test_every_descriptor_is_closed_on_exec_but_the_standard_three(monkeypatch, 
     fd = os.open(tmp_path / "device", os.O_RDWR | os.O_CREAT)
     os.set_inheritable(fd, True)          # as the driver library opens its device files: no close-on-exec
     seen = {}
+    before = _standard_three()
 
     def _exec(path, cmd):
         seen["cmd"], seen["fd"] = list(cmd), os.get_inheritable(fd)
-        seen["std"] = [os.get_inheritable(n) for n in (0, 1, 2) if _open(n)]
+        seen["std"] = _standard_three()
         raise SystemExit(0)
     monkeypatch.setattr(process_restart.os, "execv", _exec)
     monkeypatch.setattr(process_restart, "_exec_replaces_the_process", lambda: True)
@@ -54,15 +56,18 @@ def test_every_descriptor_is_closed_on_exec_but_the_standard_three(monkeypatch, 
         os.close(fd)
     assert seen["cmd"][-1] == "--compiled", seen
     assert seen["fd"] is False, "a descriptor without close-on-exec would outlive the exec, the device context with it"
-    assert all(seen["std"]), "the standard streams are the started command's own"
+    assert seen["std"] == before, "the standard streams are the started command's own, as they were"
 
 
-def _open(fd: int) -> bool:
-    try:
-        os.fstat(fd)
-        return True
-    except OSError:
-        return False
+def _standard_three() -> list:
+    """Each standard descriptor's state: closed (None), else whether it is inheritable."""
+    def state(fd: int):
+        try:
+            os.fstat(fd)
+        except OSError:
+            return None
+        return os.get_inheritable(fd)
+    return [state(n) for n in (0, 1, 2)]
 
 
 def test_a_real_exec_leaves_no_inherited_descriptor(tmp_path):
@@ -70,20 +75,34 @@ def test_a_real_exec_leaves_no_inherited_descriptor(tmp_path):
     default engine is switched by the door, and the started command finds that descriptor closed (the interpreter the
     door starts is a stand-in that only looks)."""
     probe, script, looker = tmp_path / "held", tmp_path / "switch.py", tmp_path / "python"
-    looker.write_text('#!/bin/sh\nif [ -e "/dev/fd/$NBX_HELD_FD" ]; then echo held; else echo closed; fi\n')
+    # the stand-in asks the descriptor itself: held when it is open on the probe's file, closed only when the system
+    # says the number names no open file; any other failure of the look is raised, never read as closed
+    look = ("import errno, os, sys\n"
+            "fd = int(os.environ['NBX_HELD_FD'])\n"
+            "try:\n"
+            "    st = os.fstat(fd)\n"
+            "except OSError as e:\n"
+            "    if e.errno != errno.EBADF:\n"
+            "        raise\n"
+            "    print('closed')\n"
+            "else:\n"
+            "    ref = os.stat(os.environ['NBX_HELD_PATH'])\n"
+            "    print('held' if (st.st_dev, st.st_ino) == (ref.st_dev, ref.st_ino) else 'closed')\n")
+    looker.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -c "$NBX_LOOK"\n')
     looker.chmod(0o755)
     script.write_text(textwrap.dedent(f"""
         import os, sys
         fd = os.open({str(probe)!r}, os.O_RDWR | os.O_CREAT)
         os.set_inheritable(fd, True)
         os.environ["NBX_HELD_FD"] = str(fd)
+        os.environ["NBX_HELD_PATH"] = {str(probe)!r}
         from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
         from neurobrix.cli.slow_consent import offer_the_cpu_plan
         sys.executable = {str(looker)!r}
         offer_the_cpu_plan(CpuPlanUnderPyTorch("refused", strategy="cpu_execution", strategy_label="Full CPU execution"),
                            forced=False, accept_slow=True, model="m", argv=["run", "--accept-slow"])
     """))
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p), NBX_LOOK=look)
     out = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env, timeout=120)
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "closed", (out.stdout, out.stderr)

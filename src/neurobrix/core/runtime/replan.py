@@ -49,6 +49,13 @@ def in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]
     return first_in_chain(exc, test) is not None
 
 
+class Restaged(Exception):
+    """Raised by the executor's component call (`RuntimeExecutor._execute_component(still=)`) when the plan a re-plan
+    after a device out-of-memory adopted no longer runs the call as its caller staged it (a guidance engine's batch of
+    both branches, for a component the adopted plan splits): the caller stages the call again under that plan, never
+    the executor retrying inputs priced for the previous one."""
+
+
 def first_in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]) -> Optional[BaseException]:
     """The first of `exc` and those it was raised from that passes `test`, else None."""
     seen = set()

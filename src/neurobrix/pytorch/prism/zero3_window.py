@@ -2,7 +2,8 @@
 zero3 component's activations (pytorch/strategies/zero3.py is the pass it prices) — and the grant that keeps the rest of
 the card's room resident: ONE window, the one its grant reserves and the one the plan's held figure charges.
 
-The ratchet holds the block it computes and the next one, prefetched: two of the largest blocks. A weight outside every
+The ratchet holds the block it computes and the next one, prefetched — a block already on the card is never copied
+again: the two largest blocks, each once (one block when the component has one). A weight outside every
 block (an embedding, a final norm, a head) is moved op by op while it is not resident — the embedding before the first
 block, the head beside the last — so it sits beside one block. The grant keeps those weights first
 (`_resident_blocks`): once it holds them, the window is the two blocks alone. Unpriced, a V100-16GB another process
@@ -39,12 +40,20 @@ def held_blocks(blocks: dict, held_ratio: Callable[[str], float]) -> dict:
 def zero3_window_mb(blocks: dict, resident_mb: Optional[float] = 0.0) -> float:
     """The window of a component whose weights `blocks` describes AS HELD (`held_blocks`). `resident_mb`: what its
     grant keeps on the card — at or over its non-block weights, or None (a grant that keeps them), prices the two
-    blocks alone; under them, one block beside the largest non-block weight."""
+    largest blocks alone, each once; under them, also one block beside the largest non-block weight."""
     sizes = blocks.get("key_sizes") or {}
     nonblock = [sizes[k] / _MIB for k in blocks.get("non_block_keys") or () if k in sizes]
-    block = max((blocks.get("block_sizes") or {}).values(), default=0.0)
+    largest = sorted((blocks.get("block_sizes") or {}).values(), reverse=True)
+    block = largest[0] if largest else 0.0
     held = resident_mb is None or resident_mb >= sum(nonblock)
-    return block + max(block, 0.0 if held else max(nonblock, default=0.0))
+    return max(sum(largest[:2]), 0.0 if held else block + max(nonblock, default=0.0))
+
+
+def zero3_admission_mb(window_mb: float, store_floor: Optional[Tuple[float, float, float]]) -> float:
+    """What zero3 admission charges beside a component's activations: its window, or — for a routed component its grant
+    can serve as an expert store (no block streamed; `store_floor`: its dense part, the widest `top_k` experts, every
+    routed expert, else None) — the lesser of the window and that store's floor."""
+    return window_mb if store_floor is None else min(window_mb, store_floor[0] + store_floor[1])
 
 
 def zero3_grant_mb(blocks: dict, room_mb: float, weight_mb: float) -> Tuple[float, float]:

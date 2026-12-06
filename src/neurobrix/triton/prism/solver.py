@@ -25,7 +25,7 @@ from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
-from neurobrix.triton.prism.zero3_window import held_blocks, zero3_grant_mb, zero3_window_mb
+from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_grant_mb, zero3_window_mb
 from neurobrix.triton.prism.per_card_kv import (
     compute_fgp_drain_costs_mb, compute_kv_floor_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_card_room_map, load_kv_cache_plan_dict, make_pages_policy_decision,
@@ -38,7 +38,7 @@ from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, Pri
 from nbxtensor.backend.host_memory import MemoryState, memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
-                                                host_budget_mb as _host_budget_mb_read, execution_door)
+                                                host_budget_mb as _host_budget_mb_read, execution_door, host_budget_known)
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
@@ -1301,7 +1301,7 @@ class PrismSolver:
         else: the usable part of the card for a component held on it (`_usable_mb`), less what the
         device holds while the component is loaded — every component of the phases that hold it at
         its plan cost (`_phase_peak(holding=)`; a zero3 component at its activations and overhead,
-        its earlier grant added), the KV cache as planned in place of the estimate priced inside
+        its earlier grant added, or the window of its own pass when it is granted later), the KV cache as planned in place of the estimate priced inside
         the language model — less the streaming window (two of its largest blocks, `_parse_blocks`,
         at the device's cost for its dtype). The components are granted in name order, each grant
         added to its cost before the next is read. A unified device is never zero3 (`_place_component`).
@@ -1331,15 +1331,7 @@ class PrismSolver:
                 continue
             costs: Dict[str, int] = {}
             for n, m in plan.component_memory.items():
-                a = plan.components.get(n)
-                if a is not None and a.strategy in ("zero3", "expert_store"):
-                    c = (int(self._live_activation_mb(m, by_name.get(a.device, dev)) * mib) + int(m.overhead_bytes)
-                         + granted.get(n, 0))
-                    if a.strategy == "expert_store" and _device_is_unified(a.device, profile):
-                        # its graph constants, loaded beside it (`_place_component` Strategy 2.5)
-                        c += int(self._graph_constants_mb(container, n, by_name.get(a.device) or dev) * mib)
-                else:
-                    c = int(m.total_bytes)
+                c = self._granted_beside_bytes(container, plan, n, m, name, dev, by_name, granted, profile)
                 if n == lm:
                     c = max(c - kv_priced, 0) + kv_planned
                 costs[n] = c
@@ -1390,6 +1382,24 @@ class PrismSolver:
             granted[name] = int(alloc.resident_weight_mb * mib)
             self.__dict__.setdefault("_zero3_residency", {})[name] = (
                 f"usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB - window {window_mb:.0f} MB")
+
+    def _granted_beside_bytes(self, container, plan, n: str, m, name: str, dev, by_name: dict, granted: dict,
+                              profile) -> int:
+        """What component `n` (its memory `m`) costs on the card while `name` is granted (`_zero3_resident_budgets`):
+        a zero3 component or an expert store its activations and overhead, its grant when it came first, an expert
+        store on a unified device its graph constants (`_place_component` Strategy 2.5); a zero3 component granted
+        after `name` the window of its own pass too, at no residency (its widest) — granted first, a component took
+        every MB beside the later one's activations and left it a room under its window, over the usable part while it
+        ran; any other component its whole cost."""
+        a, mib = plan.components.get(n), 1024 * 1024
+        if a is None or a.strategy not in ("zero3", "expert_store"):
+            return int(m.total_bytes)
+        c = int(self._live_activation_mb(m, by_name.get(a.device, dev)) * mib) + int(m.overhead_bytes) + granted.get(n, 0)
+        if a.strategy == "expert_store" and _device_is_unified(a.device, profile):
+            c += int(self._graph_constants_mb(container, n, by_name.get(a.device) or dev) * mib)
+        if a.strategy == "zero3" and n != name and n not in granted:
+            c += int(self._zero3_window_mb(container, n, 0.0) * mib)
+        return c
 
     def _spread_experts(self, plan, name: str, alloc, devices, mult: float, container=None) -> None:
         """S3: an expert store whose profile has other cards holds whole blocks' routed experts in THEIR memory
@@ -2538,9 +2548,7 @@ class PrismSolver:
         # Per-SOLVE record of what was tried and why a rung declined, read by every refusal. Reset
         # here, never left to the rung that writes it: a rung the force door filters out never runs,
         # and a reused solver then printed the previous solve's reason.
-        self._strategies_tried = []
-        self._layer_streaming_declined = None
-        self._rejected = []
+        self._strategies_tried, self._layer_streaming_declined, self._rejected = [], None, []
 
         neural_components = container.get_neural_components()
         if not neural_components:
@@ -2663,9 +2671,7 @@ class PrismSolver:
         self._unified_expert_stores = {}
         # The host rungs' own device sizing under the Triton engine (`_size_host_placement_on_device`),
         # per rung: {rung: {component: tiling}} and {rung: (card, usable MB, {component: live MB})}.
-        self._host_device_tilings = {}
-        self._host_device_overflow = {}
-        self._host_device_card = {}
+        self._host_device_tilings, self._host_device_overflow, self._host_device_card = {}, {}, {}
         # Why the tiling engine gave a component no tile ({component: reason}, `_tiling_decline`).
         self._tiling_declined = {}
         self._tiling_declined_by_rung = {}
@@ -2891,7 +2897,7 @@ class PrismSolver:
                 )
 
         if not candidates:
-            self._fail_error(sorted_components, devices, host_mb=self._host_budget_mb(profile))
+            self._fail_error(sorted_components, devices, host_mb=host_budget_known(profile, self._host_budget_mb))
 
         # TILING BEATS OFFLOADING THE SAME COMPONENT.
         #
@@ -2934,15 +2940,16 @@ class PrismSolver:
         # when the profile carries measured facts), then by score — docs/design/prism-fastest-plan-that-fits.md §2b.
         def _priced(group):
             """`group` timed (`_estimate_times`), once what its best rank owes is measured (`owed_facts.measure_owed`)
-            — on a busy re-plan, within what is free now (`_busy_caps`, `solve_smart`)."""
+            — on a busy re-plan, within what is free now (`_busy_caps`, `solve_smart`). A candidate the cascade turns
+            down before it is weighed (`_declined_why`) is neither measured nor timed."""
+            group = OF.eligible(group, self._declined_why)
             OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile, getattr(self, "_busy_caps", None))
             return self._estimate_times(group, container, input_config, profile, target_dtype_str,
                                         component_memory=component_memory, devices=devices)
         self._time_estimates = _priced(order_candidates(candidates, {}))
         ranked = order_candidates(candidates, self._time_estimates)
         self._candidates = [(name, float(score)) for score, name, _, _ in ranked]
-        self._rejected = []
-        self._state_policy = None
+        self._rejected, self._state_policy = [], None
 
         # Strategies ranked by score
 
@@ -7497,9 +7504,10 @@ class PrismSolver:
         # (Sana 4Kpx compiled on mps, torch.cuda.set_device, 2026-09-21).
         # Selection consults the same device door the budget does.
         if (not _device_is_unified(largest.device_string, profile)
-                and self._live_activation_mb(mem, largest) + self._zero3_window_mb(container, comp_name) <= usable):
-            shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
-            return (f"zero3:{largest.device_string}", shard_map)
+                and self._live_activation_mb(mem, largest) + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, real_weight, cost_mult)) <= usable):
+            # charged its window, or a routed component its expert store's floor (`zero3_admission_mb`): the grant
+            # serves it as a store, and charged its full window it left zero3 before the grant could convert it
+            return (f"zero3:{largest.device_string}", {s: "cpu" for s in shard_sizes.get(comp_name, {})})
 
         # Strategy 3.5: spatial component tiling — keep a spatial-overflow
         # component (4D/5D input + scale config) on GPU by tiling its decode
@@ -7810,7 +7818,7 @@ class PrismSolver:
         """The residency class of the candidate the cascade would choose (the highest score among those it does not
         turn down, `_declined_why`), -1 when nothing places. A declined top candidate read here hid the guidance split
         of a declined resident plan: the split was never tried, and the cascade fell to a streamed or host plan."""
-        live = [c for c in candidates if self._declined_why(c[1]) is None]
+        live = OF.eligible(candidates, self._declined_why)
         return self._residency_class(max(live, key=lambda c: c[0])) if live else -1
 
     #: Solver state a rung writes while it is evaluated. `_split_guidance_batch` re-evaluates the
@@ -8519,11 +8527,10 @@ class PrismSolver:
             # Zero3: only activations need GPU memory — against the same usable figure
             # `_place_component`'s zero3 rung reads (it held `capacity_mb * 0.92`, a second
             # literal of the fraction, on the raw capacity instead of the rung).
-            if mem.activation_mb + self._zero3_window_mb(container, comp_name) > self._usable_mb(largest):
+            _mult = largest.get_cost_multiplier(self._get_component_dtype(container, comp_name))
+            if mem.activation_mb + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, mem.weight_mb * _mult, _mult)) > self._usable_mb(largest):
                 return None
-
-            shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
-            allocations[comp_name] = (f"zero3:{largest.device_string}", shard_map)
+            allocations[comp_name] = (f"zero3:{largest.device_string}", {s: "cpu" for s in shard_sizes.get(comp_name, {})})
 
         return allocations, fresh
 
@@ -10263,7 +10270,7 @@ class PrismSolver:
             f"Total required: {total_req:.0f}MB\n\n"
             f"GPUs:\n{dev_info}\n\n"
             f"Total GPU available: {total_avail:.0f}MB\n"
-            + (f"Host RAM available to the last rung: {host_mb:.0f}MB\n\n" if host_mb else "\n") +
+            + (f"Host RAM available to the last rung: {host_mb:.0f}MB\n\n" if host_mb is not None else "\n") +
             f"What would make it run:\n"
             + (f"  1. More memory — the streaming path above says what it lacked\n" if (_unified or _triton) else
                f"  1. More host RAM — the streaming path needs {peak_mb:.0f}MB for that one component\n") +

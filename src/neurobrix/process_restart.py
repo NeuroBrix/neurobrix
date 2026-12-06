@@ -46,23 +46,32 @@ def _exec_replaces_the_process() -> bool:
 
 
 def _closed_on_exec() -> None:
-    """Every descriptor of this process above the standard three made close-on-exec (one the listing itself held, gone
-    by now, is skipped)."""
+    """Every descriptor of this process above the standard three made close-on-exec. One that closed since it was
+    listed (the listing's own) is skipped; any other failure to mark one stops the restart: a descriptor left
+    inheritable would outlive the exec, and the device context with it."""
+    import errno
     for fd in _open_descriptors():
         if fd > 2:
             try:
                 os.set_inheritable(fd, False)
-            except OSError:
-                pass
+            except OSError as exc:
+                if exc.errno != errno.EBADF:
+                    raise
 
 
 def _open_descriptors() -> List[int]:
     """The descriptors this process holds: the kernel's listing (Linux `/proc/self/fd`, macOS and the BSDs `/dev/fd`),
-    else every number below the process's limit."""
+    else every number below the process's limit (`RLIMIT_NOFILE`) — all of them, never a part. A process with no limit
+    and no listing is refused: which of its descriptors survive the exec cannot be established."""
     for where in ("/proc/self/fd", "/dev/fd"):
         try:
             return [int(name) for name in os.listdir(where)]
         except (OSError, ValueError):
             continue
     import resource
-    return list(range(min(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 1 << 16)))
+    soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    if soft == resource.RLIM_INFINITY or soft < 0:
+        raise RuntimeError("The command cannot start again: this system lists no descriptor of the process and sets no "
+                           "limit to their numbers, so the descriptors the refused engine holds cannot all be closed "
+                           "before the exec. Start the command again yourself.")
+    return list(range(int(soft)))

@@ -27,6 +27,11 @@ DOOR = ("cuda:0: ZERO FALLBACK: the plan places 5062 MB on this pool and 284 MB 
         "processes)")
 
 
+# the busy solve's own refusal: its capacity refusal, which established the CPU plan under the PyTorch engine (typed)
+_SOLVE_SAID_CPU_PLAN = CpuPlanUnderPyTorch("No plan fits the card under the Triton engine.", strategy="cpu_execution",
+                                           strategy_label="Full CPU execution")
+
+
 def _capacity(twin: str, usable: float):
     sp = importlib.import_module(twin)
     card = SimpleNamespace(device_string="cuda:0", capacity_mb=284.0, spec=SimpleNamespace(has_unified_memory=False))
@@ -53,7 +58,7 @@ def test_the_busy_refusal_is_the_typed_one_the_door_text_at_debug(twin, caplog):
     sp = importlib.import_module(twin)
     # on the module's own logger: a test before this one may leave the package's logger at the CLI's level, above DEBUG
     caplog.set_level(logging.DEBUG, logger=sp.__name__)
-    refusal = sp.busy_refusal(DOOR, 15558.0, "single_gpu", (5062.0, 284.0, "on cuda:0"), RuntimeError("no plan"), True)
+    refusal = sp.busy_refusal(DOOR, 15558.0, "single_gpu", (5062.0, 284.0, "on cuda:0"), _SOLVE_SAID_CPU_PLAN, True)
     assert isinstance(refusal, CpuPlanUnderPyTorch)
     said = str(refusal)
     assert "ZERO FALLBACK" not in said, said
@@ -66,8 +71,8 @@ def test_the_forced_engine_s_error_line_is_the_typed_refusal(caplog, monkeypatch
     sp = importlib.import_module(TWINS[0])
     caplog.set_level(logging.DEBUG, logger=sp.__name__)
     caplog.set_level(logging.DEBUG, logger="neurobrix.cli.slow_consent")
-    refusal = sp.busy_refusal(DOOR, 15558.0, "single_gpu", (5062.0, 284.0, "on cuda:0"), RuntimeError("no plan"), True)
-    monkeypatch.setattr("neurobrix.cli.slow_consent.os.execv", lambda *_a: pytest.fail("a forced engine is never switched"))
+    refusal = sp.busy_refusal(DOOR, 15558.0, "single_gpu", (5062.0, 284.0, "on cuda:0"), _SOLVE_SAID_CPU_PLAN, True)
+    monkeypatch.setattr("neurobrix.process_restart.os.execv", lambda *_a: pytest.fail("a forced engine is never switched"))
     with pytest.raises(SystemExit) as out:
         offer_the_cpu_plan(refusal, forced=True, accept_slow=True, model="m", argv=["run", "--triton"])
     assert out.value.code == 1

@@ -702,6 +702,20 @@ def run_command(args):
         raise
 
 
+def _pipeline_failed(exc, args, drain) -> None:
+    """The run's failure during its execution, said once (`cli._fail`, exit 1), the device drained first. A re-plan
+    after a device out-of-memory that found no plan of the Triton engine on the card while the PyTorch engine has the
+    CPU plan (`CpuPlanUnderPyTorch`): on the default engine, the CPU plan is offered first, as for a refusal before the
+    run (`offer_the_cpu_plan`: its consent asked, given it the command starts again under that engine; does not
+    return); a forced engine keeps the named refusal, said once by `_fail`."""
+    if explicit_engine_mode(args) is None:
+        from neurobrix.cli.slow_consent import offer_the_cpu_plan
+        offer_the_cpu_plan(exc, forced=False, accept_slow=bool(getattr(args, "accept_slow", False)),
+                           model=getattr(args, "model", None))
+    from neurobrix.cli import _fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
+    _fail(exc, what="the pipeline failed: ", drain=drain)
+
+
 def _execute(executor, inputs, args):
     """The request's execution; asked with --profile-kernels [JSON], inside the library's kernel-time session
     (nbxtensor.profile.kernel_times), its table printed (and written as JSON to the path given)."""
@@ -1179,8 +1193,7 @@ def cmd_run(args):
         t_exec_total = time.time() - t_exec_start
     except Exception as e:
         _record_compiled_growth(_sampled_peak, cache_path, hw_profile)
-        from neurobrix.cli import _fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
-        _fail(e, what="the pipeline failed: ", drain=_drain_device)
+        _pipeline_failed(e, args, _drain_device)
 
     log.info(f"[Timing] Total execution: {t_exec_total:.2f}s")
     # The run's four timings on one parseable line (core/runtime/run_timings.py), read by the gate (NBX_LOG=debug).
