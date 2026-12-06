@@ -99,3 +99,21 @@ def test_the_policies_answer_the_pytorch_side_as_the_library_s_half_did(path, mo
         seen[side] = (device_supports_fp64("gpu", vendor, stem), cfg["precision"]["attention_operands"],
                       memory.get("sdpa_math_min_chunk_rows") if memory.get("compiled_sdpa_full_scores") else None)
     assert seen["pytorch"] == seen["triton"]
+
+
+def test_a_process_that_chose_no_branch_is_refused_its_vendor_files_by_name():
+    """No branch chosen and no prism loader's declaration: which half of a vendor file to read is unknown, so the read
+    is refused by name — never the engine's half alone in silence, never the Triton side by default (ORCH 06/12)."""
+    assert branch_door.chosen() is None and loader._DECLARED_TO[0] is None      # tests/conftest.py resets both
+    with pytest.raises(RuntimeError, match="NO BRANCH CHOSEN"):
+        loader._side()
+    with pytest.raises(RuntimeError, match="NO BRANCH CHOSEN"):
+        loader.get_vendor_config("nvidia", "volta")
+
+
+def test_a_prism_loader_s_declaration_names_the_side(monkeypatch):
+    from neurobrix.pytorch.prism import hardware_facts as torch_side
+    from neurobrix.triton.prism import hardware_facts as triton_side
+    for twin, side in ((torch_side, "pytorch"), (triton_side, "triton")):
+        monkeypatch.setattr(loader, "_DECLARED_TO", [twin])
+        assert loader._side() == side

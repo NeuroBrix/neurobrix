@@ -251,13 +251,20 @@ def _facts_twin():
 
 
 def _side() -> str:
-    """"pytorch" when this process runs the PyTorch side — the branch door's choice, or in a process that chose none,
-    the PyTorch prism loader's declaration (`declare_facts`) — and reads the engine's half of a vendor file alone (red
-    line 34); "triton" else: the Triton side, and a tool that ran no branch's loader, read the device whole."""
+    """The side whose half of a vendor file this process reads: the branch door's choice, else in a process that chose
+    none, the side of the prism loader that declared its profile (`declare_facts`). "pytorch" reads the engine's half
+    alone (red line 34), "triton" the device whole. Neither said: refused by name — a process never reads a vendor
+    file on a side it did not choose (a Triton tool chooses `branch_door.choose("triton")` first)."""
     from neurobrix import branch_door
     if branch_door.chosen() is not None:
         return branch_door.chosen()
-    return "pytorch" if getattr(_DECLARED_TO[0], "__name__", "").startswith("neurobrix.pytorch.") else "triton"
+    declared = getattr(_DECLARED_TO[0], "__name__", "")
+    for side in ("pytorch", "triton"):
+        if declared.startswith(f"neurobrix.{side}."):
+            return side
+    raise RuntimeError("NO BRANCH CHOSEN: a vendor file is read by the side this process runs (the PyTorch side reads "
+                       "the engine's half, the Triton side the library's half with it), and this process chose none: "
+                       "its command or tool calls neurobrix.branch_door.choose(mode) first")
 
 
 @lru_cache(maxsize=256)
@@ -275,8 +282,9 @@ def _resolved_vendor_file(path: str, twin: str, side: str, facts_token: int) -> 
 
 
 def _vendor_file_in_force(path: str) -> Dict[str, Any]:
+    side = _side()                       # refused first when no side is known: the door's default is never taken
     twin = _facts_twin()
-    return _resolved_vendor_file(path, twin.__name__, _side(), twin.token())
+    return _resolved_vendor_file(path, twin.__name__, side, twin.token())
 
 
 _ABSENT = object()
