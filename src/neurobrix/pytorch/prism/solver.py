@@ -5249,9 +5249,9 @@ class PrismSolver:
                 pool = min(pool, declared_host)
             return DeviceReading(kind="device", capacity_mb=pool, free_mb=min(free, pool), unified=True,
                                  measured=bool(getattr(host, "measured", False)), source=str(getattr(host, "source", "")))
-        from nbxtensor.device import NoGpuRuntime
+        from neurobrix.pytorch.torch_device_memory import NoTorchDevice
         try:
-            r = read_device_sharing(dev.index)          # a driver that refuses raises DeviceQueryError: the plan refused
+            r = read_device_sharing(dev.index)          # a driver that refuses raises torch's error: the plan refused
             # A card this process has not touched yet holds no context of ours, and the run creates one there the
             # moment it places anything on it: the profile's measured runtime context (the figure the census shadow
             # reads). Read as 0, every card but the first was budgeted 306 MB over what the run gets — the 4-card
@@ -5280,7 +5280,7 @@ class PrismSolver:
                 over = r.capacity_mb - float(total)
                 r = dataclasses.replace(r, capacity_mb=float(total), free_mb=max(0.0, r.free_mb - over))
             return r
-        except NoGpuRuntime:              # a plan for a target profile on a host with no GPU runtime: its card, unmeasured
+        except NoTorchDevice:             # a plan for a target profile on a host where torch has no device: its card, unmeasured
             return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(capacity),
                                  measured=False, source="no GPU runtime on this host: the profile's capacity, unmeasured")
 

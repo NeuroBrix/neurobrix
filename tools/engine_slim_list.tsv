@@ -3,8 +3,8 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 26c475c20994ee846340d402accc9315d200d77c
-# engine_lines: 113914
-# findings: 145
+# engine_lines: 114006
+# findings: 144
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/module/autoregressive/generator.py	AutoregressiveGenerator.num_generated	a test seam: read by tests/unit/serving/test_both_engines_read_the_stop_at_their_token_seam.py, nothing else
@@ -97,7 +97,6 @@ wrapper	src/neurobrix/core/runtime/graph_executor.py	GraphStructureError	a typed
 wrapper	src/neurobrix/core/runtime/graph_executor.py	_resolve_fp16_activation_policy	the executor's door to its precision contract, called at two compile points and by tests/unit/dtype/test_precision_contract
 wrapper	src/neurobrix/core/runtime/graph_executor.py	execute	the executor interface's name (serving, strategies); run() takes a pre-op callback second, so it is not an alias of run
 wrapper	src/neurobrix/core/runtime/lm_facts.py	decode_sequences(resolved)	the run's resolved values (a CLI cfg_scale) — the tests pass it (tests/unit/prism/test_the_plan_prices_every_cache_its_decoder_opens)
-wrapper	src/neurobrix/core/runtime/nvidia_nvml.py	NvidiaProbeFailed	a typed refusal of the engine's error contract: a failed NVML probe is named in the traceback, never read as "no GPU" (a bare RuntimeError would name nothing)
 wrapper	src/neurobrix/core/runtime/phase_trace.py	first	the ledger's read door: _FIRST is the module's private state
 wrapper	src/neurobrix/core/runtime/shape_resolver.py	ShapeResolutionError	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `Exception` would name nothing
 wrapper	src/neurobrix/core/runtime/symexpr.py	RealInShapeSlot	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `ExpressionError` would name nothing

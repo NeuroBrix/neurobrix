@@ -427,7 +427,6 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
     (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan with 0 drain cliff
     and logs the uncertified drain warning (including 'slower until measured') strictly once."""
     import nbxtensor.backend.host_memory as hm
-    from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.core.config.loader import get_vendor_config
     import neurobrix.triton.prism.host_footprint as tr_hf
     import neurobrix.triton.prism.loader as tr_loader
@@ -455,7 +454,6 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
     monkeypatch.setattr(hm, "memory_state", lambda: st)
     monkeypatch.setattr(tr_hf, "process_footprint_now", lambda: 0)
     monkeypatch.setattr(tr_solver, "read_device_sharing", lambda _i: dr)
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _i: 11694))
 
     container = _build_synthetic_llm_container(tmp_path)
     with caplog.at_level(logging.WARNING, logger="neurobrix.triton.prism.memory_budget"):
@@ -482,7 +480,6 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     synthetic 12 GB Ada (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan
     and logs the uncertified conv3d workspace warning strictly once."""
     import neurobrix.core.host_memory as hm
-    from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.core.config.loader import get_vendor_config
     import neurobrix.pytorch.prism.host_footprint as pt_hf
     import neurobrix.pytorch.prism.loader as pt_loader
@@ -510,7 +507,6 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     monkeypatch.setattr(hm, "memory_state", lambda: st)
     monkeypatch.setattr(pt_hf, "process_footprint_now", lambda: 0)
     monkeypatch.setattr(pt_solver, "read_device_sharing", lambda _i: dr)
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _i: 11694))
 
     container = _build_synthetic_conv3d_video_container(tmp_path)
     with caplog.at_level(logging.WARNING, logger="neurobrix.pytorch.prism.op_workspace"):

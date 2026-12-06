@@ -49,7 +49,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_block   # the generated profiles' one place per machine
 from neurobrix.pytorch.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
-from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -2395,23 +2394,23 @@ def _board_of(index: int, rows: Dict[int, Dict[str, Any]]) -> "Optional[int]":
 
 
 def runtime_card_facts(index: int) -> dict:
-    """{runtime_total_mb, runtime_context_mb} of a dedicated card as the engine's runtime sees it, READ through the
-    library (`nbxtensor.backend.process_memory.measure_runtime_context`): the total its allocator reports
-    (cudaMemGetInfo) and this process's own context on it (exact per-process NVML on Linux/TCC, or device-level NVML
-    used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) — or {} when the
-    runtime cannot answer (the census shadow then refuses the card by name). Never torch, never the engine's own query
-    of the driver's tool."""
-    from nbxtensor.backend.process_memory import measure_runtime_context
+    """{runtime_total_mb, runtime_context_mb} of a dedicated card as the PyTorch run's runtime sees it, READ through
+    torch (`neurobrix.pytorch.torch_device_memory.runtime_context`, red line R34): the total torch's `mem_get_info`
+    reports and this process's own context on the card, the one torch opens at that first device query, as NVIDIA's
+    driver attributes it (exact per-process NVML on Linux/TCC; on Windows WDDM, where NVML gives no per-process figure,
+    the card's used-memory rise around torch opening its context in a fresh child) — or {} when no figure can be read
+    (the census shadow then refuses the card by name). Before 0.7.11 the context was the library's bare runtime context
+    (the Triton twin's reading, nbxtensor's), not torch's: a profile generated since carries torch's. Never the
+    engine's own query of the driver's tool."""
+    from neurobrix.pytorch.torch_device_memory import NoTorchDevice, runtime_context
     try:
-        measured = measure_runtime_context(index)
-        if measured is None:
-            return {}
-        total, own = measured
-        if total <= 0 or not own or own <= 0:
-            return {}
-        return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
-    except _nbx_device.NoGpuRuntime:  # no runtime here: the facts are absent, said by the shadow's refusal
+        measured = runtime_context(index)
+    except NoTorchDevice:  # torch has no device here: the facts are absent, said by the shadow's refusal
         return {}
+    if measured is None:                   # no figure above 0 (runtime_context never answers a context of 0)
+        return {}
+    total, own = measured
+    return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
 
 
 def device_sharing(index: int):

@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from typing import Callable, List, Optional
 
 from neurobrix.core.config.system import PRISM_DEFAULTS
-from nbxtensor import memory as _nbx_memory
+from neurobrix.pytorch.torch_device_memory import card_memory
 
 
 @dataclass(frozen=True)
@@ -156,9 +156,9 @@ def read_device_sharing(index: int) -> DeviceReading:
     """The sharing facts of one card, read from the driver's own tool through the vendor's
     seam (`neurobrix.pytorch.prism.autodetect.device_sharing`): its capacity and free memory, display activity, memory
     other processes hold, the runtime's own context. The tool answers WITHOUT a context on the card: reading a card
-    through the runtime (`DeviceAllocator.free_memory_mb`) creates this process's context there, and a plan that then
-    never names the card kept it — 306 MiB on the second card of a two-card profile for a model planned on the first
-    (2026-11-10). The runtime is asked only when no seam answers; the card is then read as shared
+    through the runtime (torch's `mem_get_info`, `torch_device_memory.card_memory`) creates this process's context
+    there, and a plan that then never names the card kept it — 306 MiB on the second card of a two-card profile for a
+    model planned on the first (2026-11-10). The runtime is asked only when no seam answers; the card is then read as shared
     (`measured=False`) — the plan rounds the free figure down, the safe side."""
     from neurobrix.pytorch.prism import autodetect
     facts = autodetect.device_sharing(index)
@@ -172,10 +172,11 @@ def read_device_sharing(index: int) -> DeviceReading:
 
 
 def _read_through_the_runtime(index: int, facts) -> DeviceReading:
-    """The card's capacity and free memory as the runtime answers (it selects the card: a context), beside whatever
-    sharing facts the seam gave."""
-    free = _nbx_memory.free_memory_mb(index)                       # a refused read rises: never a card of 0 MB (qa)
-    total = _nbx_memory.device_total_bytes(index) / (1024 * 1024)
+    """The card's capacity and free memory as torch's runtime answers (it selects the card: a context), beside
+    whatever sharing facts the seam gave. A host where torch has no device raises `NoTorchDevice`; a refused read
+    rises as torch's error: never a card of 0 MB (qa)."""
+    free_b, total_b = card_memory(index)
+    free, total = free_b / (1024 * 1024), total_b / (1024 * 1024)
     if facts is None:
         return DeviceReading(kind="device", capacity_mb=float(total), free_mb=float(free),
                              measured=False, source="no sharing reading for this device")
