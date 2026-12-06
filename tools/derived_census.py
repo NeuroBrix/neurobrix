@@ -3304,6 +3304,8 @@ def main(argv=None) -> int:
                         "container, a plan, a unit of code the derivation executed or a file it read; the others' "
                         "rows are kept and said unchanged")
     a = ap.parse_args(argv)
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the census derives the Triton launches: their vendor files read whole
     if a.cmd != "table":
         return compare(a)
     _PROGRESS["file"] = a.record

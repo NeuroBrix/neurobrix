@@ -1035,6 +1035,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                              "its members")
     parser.add_argument("--top", type=int, default=15, help="the chains --kernel-times lists (default 15)")
     args = parser.parse_args(argv)
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the fusion count reads the Triton executor's graph: the Triton side
     if args.profile and not args.tokens:
         parser.error("--profile needs --tokens: the decoded tokens of the measured run")
 

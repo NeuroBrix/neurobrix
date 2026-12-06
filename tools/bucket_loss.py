@@ -430,6 +430,8 @@ def main():
     ap.add_argument("--ladder", action="append", default=[])
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the bucket sweep measures the Triton kernels: their vendor files read whole
     if a.evaluate:
         return evaluate(a)
     if not a.out:
