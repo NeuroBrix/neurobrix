@@ -233,21 +233,18 @@ def test_every_dispatch_site_passes_the_op_record():
 
 
 # ─────────────────────────────────────────────────────────────────────
-# The predicate is the library's (nbxtensor/dtype/outputs.py): both branches
-# import that one definition — no twin left to drift.
+# Each branch reads the predicate from its own dtype rules (the PyTorch branch's
+# `pytorch/torch_dtypes`, the Triton branch's tensor library): the two are held
+# equal over every dtype by test_the_pytorch_dtype_rules_equal_the_other_branch_s.py.
 # ─────────────────────────────────────────────────────────────────────
 
 def test_both_branches_read_the_container_identically():
-    """core/dtype/engine.py and triton/dtype.py both hand out the library's
-    `built_output_is_complex` — one definition, torch-free, read the same way
-    on a plain string, a torch.dtype and an NBXDtype.
+    """core/dtype/engine.py (the PyTorch branch's rule) and triton/dtype.py (the
+    Triton branch's) read `built_output_is_complex` the same way on a plain
+    string, a torch.dtype and an NBXDtype.
     """
-    from nbxtensor.dtype import outputs
     from neurobrix.core.dtype.engine import built_output_is_complex as core
     from neurobrix.triton.dtype import built_output_is_complex as triton
-
-    assert core is triton is outputs.built_output_is_complex, (
-        "a branch carries its own copy of the complex-output predicate")
 
     cases = [
         ({"output_dtypes": ["complex64"]}, True),

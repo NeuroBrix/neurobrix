@@ -23,9 +23,8 @@ from neurobrix.core.dtype.built_island import is_built_fp32_island
 from typing import Callable, Optional, Dict, Any, FrozenSet
 
 from neurobrix.core.dtype.config import device_supports_fp64, parse_dtype, strip_aten_prefix
-from nbxtensor.dtype import itemsize as _itemsize
-from nbxtensor.dtype.operands import (  # noqa: E402 — the operand rules both engines read, the library's
-    attention_operand_alignment, attention_operand_dtypes, contraction_accumulator_dtype)
+from neurobrix.pytorch import torch_dtypes as _dtypes   # the PyTorch branch's dtype rules (R34: no nbxtensor)
+from neurobrix.pytorch.torch_dtypes import amp_fp32_output_dtype, built_output_dtype_name, built_output_is_complex
 import logging
 _log = logging.getLogger(__name__)
 
@@ -332,24 +331,14 @@ def cpu_fp32_wrapper(func):
     return wrapper
 
 
-# `built_output_is_complex` and `amp_fp32_output_dtype` are the library's (nbxtensor/dtype/outputs.py).
-from nbxtensor.dtype.outputs import (  # noqa: F401 — the library's rules, one definition for both engines
-    amp_fp32_output_dtype, built_output_dtype_name, built_output_is_complex)
-
-
-
-
-
-
 def _dtype_name(dt) -> Optional[str]:
     """A torch dtype (or None) as the plain name the rule reads."""
     return None if dt is None else str(dt).replace("torch.", "")
 
 
-# The op classes are data of the library's default precision policy (nbxtensor/dtype/policy.yml, DESIGN rule 12),
-# read here once: one fact, one place. The comments below say why each class holds what it holds.
-from nbxtensor.dtype.policy import default_classes as _default_classes  # noqa: E402
-_OP_CLASSES = _default_classes()
+# The op classes are data of the PyTorch branch's dtype rules (config/autocast_op_classes.yml), read here once: one
+# fact, one place. The comments below say why each class holds what it holds.
+_OP_CLASSES = _dtypes.op_classes()
 
 # Ops that MUST run in float32 for numerical stability.
 # Combines AT_FORALL_FP32 + AT_FORALL_FP32_SET_OPT_DTYPE.
@@ -383,7 +372,7 @@ _OP_CLASSES = _default_classes()
 # --- AT_FORALL_FP32_SET_OPT_DTYPE (PyTorch 100% match) ---
 # Reductions (need fp32 accumulation to prevent overflow)
 # Norm variants
-AMP_FP32_OPS: FrozenSet[str] = _OP_CLASSES["float32"]   # nbxtensor/dtype/policy.yml (the library's default policy)
+AMP_FP32_OPS: FrozenSet[str] = _OP_CLASSES["float32"]   # config/autocast_op_classes.yml
 
 # Ops that should run in compute_dtype (fp16/bf16) for performance.
 # From AT_FORALL_LOWER_PRECISION_FP.
@@ -414,7 +403,7 @@ AMP_FP32_OPS: FrozenSet[str] = _OP_CLASSES["float32"]   # nbxtensor/dtype/policy
 # DtypeEngine must not double-wrap SDPA inputs.
 # Activation (PyTorch 100% match)
 # Division — not in PyTorch autocast, but fp16 epsilon underflow needs protection
-AMP_FP16_OPS: FrozenSet[str] = _OP_CLASSES["lower"]   # nbxtensor/dtype/policy.yml (the library's default policy)
+AMP_FP16_OPS: FrozenSet[str] = _OP_CLASSES["lower"]   # config/autocast_op_classes.yml
 
 # Subset of AMP_FP16_OPS that need fp32 on fp16-only hardware (V100).
 # On bf16 hardware, these stay in bf16 (bf16 exponent = fp32 exponent → no overflow).
@@ -431,7 +420,7 @@ _FP16_GEMM_OPS: FrozenSet[str] = frozenset({"mm", "bmm", "addmm"})
 # (vectorized_layer_norm_kernel<Half, float>, RowwiseMoments<Half>,
 # cunn_SoftMaxForward<..., float>): under the contract they take fp16 IO —
 # the vendor's plain-fp16 forward runs exactly these kernels.
-_FP32_OPS_HALF_IO: FrozenSet[str] = _OP_CLASSES["float32_half_io"]   # nbxtensor/dtype/policy.yml (the library's default policy)
+_FP32_OPS_HALF_IO: FrozenSet[str] = _OP_CLASSES["float32_half_io"]   # config/autocast_op_classes.yml
 
 # Ops that promote to widest input type.
 # From AT_FORALL_PROMOTE. (PyTorch 100% match — all 11 ops)
@@ -445,7 +434,7 @@ _FP32_OPS_HALF_IO: FrozenSet[str] = _OP_CLASSES["float32_half_io"]   # nbxtensor
 # float type. First consumer: Qwen3-Omni thinker placeholder scatter
 # (fp16 zeros buffer + AMP-upcast fp32 source crashed
 # "self (Half) and source (Float)").
-AMP_PROMOTE_OPS: FrozenSet[str] = _OP_CLASSES["promote"]   # nbxtensor/dtype/policy.yml (the library's default policy)
+AMP_PROMOTE_OPS: FrozenSet[str] = _OP_CLASSES["promote"]   # config/autocast_op_classes.yml
 
 # Ops that take a Python-SCALAR fill value converted to a tensor's dtype.
 # A graph may carry a bf16/fp32 mask sentinel (e.g. bf16-min ≈ -3.39e38) as
@@ -456,7 +445,7 @@ AMP_PROMOTE_OPS: FrozenSet[str] = _OP_CLASSES["promote"]   # nbxtensor/dtype/pol
 # dtype authority owns this, not the dispatcher). Masked positions are ~0 after
 # softmax whether the sentinel is fp16-min or bf16-min, so this is numerically
 # inert versus the oracle. Surfaced by granite-speech conformer attention.
-AMP_SCALAR_FILL_OPS: FrozenSet[str] = _OP_CLASSES["scalar_fill"]   # nbxtensor/dtype/policy.yml (the library's default policy)
+AMP_SCALAR_FILL_OPS: FrozenSet[str] = _OP_CLASSES["scalar_fill"]   # config/autocast_op_classes.yml
 
 # CREATION ops that carry the fill scalar next to an explicit dtype kwarg
 # (no input tensor to infer from — the AMP_SCALAR_FILL_OPS mechanism above
@@ -469,7 +458,7 @@ AMP_SCALAR_FILL_OPS: FrozenSet[str] = _OP_CLASSES["scalar_fill"]   # nbxtensor/d
 # positions are ~0 after softmax either way). Surfaced by the MiniCPM-o
 # speech-AR LlamaModel causal mask (aten::full, 2026-08-02).
 # What a device without fp64 holds in place of the 64-bit floats (the vendor's own choice on MPS) is
-# the dtype table's `without_fp64` (config/dtypes.yml), read by `DtypeEngine.storage_dtype` alone.
+# the PyTorch dtype rules' `storage_dtype` (pytorch/torch_dtypes), read by `DtypeEngine.storage_dtype` alone.
 _WIDE_NAMES: FrozenSet[str] = frozenset({"float64", "complex128", "double", "cdouble"})
 
 
@@ -478,7 +467,7 @@ def _dtype_name_of(d) -> str:
     return str(d).replace("torch.", "")
 
 
-AMP_CREATION_FILL_OPS: FrozenSet[str] = _OP_CLASSES["creation_fill"]   # nbxtensor/dtype/policy.yml (the library's default policy)
+AMP_CREATION_FILL_OPS: FrozenSet[str] = _OP_CLASSES["creation_fill"]   # config/autocast_op_classes.yml
 
 
 def clamp_creation_fill_args(op_base_name: str, args, kwargs):
@@ -577,17 +566,17 @@ class DtypeEngine:
 
     def storage_dtype(self, dtype: torch.dtype) -> torch.dtype:
         """`dtype` as this device holds it: float64 -> float32 and complex128 -> complex64 where the
-        device has no fp64, unchanged otherwise (config/dtypes.yml `without_fp64`). The ONE owner of
+        device has no fp64, unchanged otherwise (`torch_dtypes.storage_dtype`). The ONE owner of
         the PyTorch branch's storage narrowing: the constant loader and the fp64 ceiling ask it, and
-        Prism prices a compiled plan's constants with the same rule (`_itemsize.storage_dtype`). A
+        Prism prices a compiled plan's constants with the same rule (`torch_dtypes.storage_dtype`). A
         dtype the table does not carry is refused by name."""
-        return getattr(torch, _itemsize.storage_dtype(dtype, self.device_has_fp64))
+        return getattr(torch, _dtypes.storage_dtype(dtype, self.device_has_fp64))
 
     def accumulation_dtype(self, dtype: torch.dtype) -> torch.dtype:
         """The dtype the partials of a contraction split over its reduced axis are summed in
         (`contraction_accumulator_dtype`), for a partial of `dtype` — the stitch of a stretch run
         in slices (`pytorch/strategies/chunked_piece`) asks the engine, never the pass dtype."""
-        return getattr(torch, contraction_accumulator_dtype(_dtype_name(dtype)))
+        return getattr(torch, _dtypes.contraction_accumulator_dtype(_dtype_name(dtype)))
 
     def align_attention_operands(self, q, k, v):
         """q, k, v cast to the dtypes the attention computes with (`attention_operand_dtypes`,
@@ -601,9 +590,9 @@ class DtypeEngine:
                 f"ZERO FALLBACK: attention operands disagree ({q.dtype}, {k.dtype}, {v.dtype}) and "
                 f"this DtypeEngine was given no hardware profile to read precision.attention_operands from")
         from neurobrix.core.config.loader import get_vendor_config
-        t = getattr(torch, attention_operand_dtypes(
+        t = getattr(torch, _dtypes.attention_operand_dtypes(
             _dtype_name(q.dtype), _dtype_name(k.dtype), _dtype_name(v.dtype),
-            attention_operand_alignment(get_vendor_config(*self.hardware)))[0])
+            _dtypes.attention_operand_alignment(get_vendor_config(*self.hardware)))[0])
         return q.to(t), k.to(t), v.to(t)
 
     def compile_op(self, op_type: str, func: Optional[Callable], attrs: Dict[str, Any],

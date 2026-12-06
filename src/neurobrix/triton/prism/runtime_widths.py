@@ -430,7 +430,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                 out[tid] = (seams or {}).get(tid, name)
             else:
                 out[tid] = (_itemsize.storage_dtype(name, stores_fp64)
-                            if enters_at_built_width(_itemsize.itemsize(name), _itemsize.itemsize(c), tensors) else c)
+                            if enters_at_built_width(_itemsize.itemsize(name), _itemsize.itemsize(c), tensors, _itemsize.itemsize) else c)
         else:
             out[tid] = rule.weight_dtype(tid, name)
 
@@ -715,7 +715,6 @@ class _TritonRules(_Rules):
         return r
 
     def _rule(self, uid, op, name, fl, explicit, ins) -> str:
-        c = self.c
         # Casts and creations carry the dtype they are told (sequence.py:2580-2582).
         if explicit is not None and (name in _CASTS or not fl or name.endswith("_like")
                                      or name.startswith("new_")):

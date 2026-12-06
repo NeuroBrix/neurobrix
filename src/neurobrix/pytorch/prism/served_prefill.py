@@ -25,6 +25,7 @@ Contract.
 import dataclasses
 import logging
 from typing import Any, Callable, Tuple
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def chunk_mask_bytes(input_config, mode: str) -> int:
     rows, keys = (int(getattr(input_config, f, 0) or 0) for f in ("seq_len", "prefill_keys"))
     from neurobrix.pytorch.prism.host_footprint import engine_of
     from neurobrix.core.state.price import session_chunk_attention_bytes
-    return (session_chunk_attention_bytes(rows, keys, input_config.prefill_key_dtype, engine_of(mode))
+    return (session_chunk_attention_bytes(rows, keys, input_config.prefill_key_dtype, engine_of(mode), _dtypes().itemsize)
             if rows and keys else 0)
 
 

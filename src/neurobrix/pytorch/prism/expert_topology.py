@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from neurobrix.pytorch.mapped_pages import can_drop_pages
 from neurobrix.pytorch.neurotax import SynonymRegistry as _NeuroTax
 from neurobrix.pytorch.prism.zero3_window import expert_store_takes
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 MB = 1024 * 1024
 
@@ -125,9 +126,8 @@ def _tensor_bytes(tid: str, tensors: Dict[str, Any], sizes: Optional[Dict[str, A
             raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has a symbolic shape {t.get('shape')} "
                                "and no weights_index entry — its bytes cannot be read")
         n *= d
-    from nbxtensor.dtype import itemsize as _itemsize   # the one table (config/dtypes.yml)
     try:
-        width = _itemsize.itemsize(t.get("dtype"))
+        width = _dtypes().itemsize(t.get("dtype"))
     except (KeyError, ValueError) as e:
         raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has dtype {t.get('dtype')!r}, of unknown "
                            f"width ({e})") from e

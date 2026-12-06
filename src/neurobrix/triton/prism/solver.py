@@ -815,7 +815,7 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
     `triton.dtype.stores_fp64`; a device whose profile declares no fp64 under the
     DtypeEngine) holds a float64 as float32 and a complex128 as complex64. The
     width priced is the dtype table's for that stored dtype
-    (`core/dtype/itemsize.storage_dtype`), so the figure is what stays resident
+    (`nbxtensor.dtype.itemsize.storage_dtype`), so the figure is what stays resident
     rather than what the graph declares. The caller answers `stores_fp64` from
     `PrismSolver._constants_store_fp64`.
 
@@ -4821,7 +4821,7 @@ class PrismSolver:
         declared = self._kv_declared(container)
         if declared is None:
             return 0
-        return kv_token_bytes(declared[1], dtype_str, self._kv_sequences(container))
+        return kv_token_bytes(declared[1], dtype_str, self._kv_sequences(container), _itemsize.itemsize)
 
 
     #: How a declared symbol's NAME maps onto the request that will be run.
@@ -5223,7 +5223,7 @@ class PrismSolver:
         from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
         page, _ = P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
                                        get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
-                                       PAGED_DECODE_TILE_CANDIDATES)
+                                       PAGED_DECODE_TILE_CANDIDATES, _itemsize.itemsize)
         rows = P.session_prefill_rows(defaults)
         if untimed:
             # the rows this plan PRICES a served turn's prefill at: the request's when it states them (`served_prefill`

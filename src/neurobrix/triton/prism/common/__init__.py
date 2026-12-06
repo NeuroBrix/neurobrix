@@ -12,7 +12,6 @@ from .dtype_resolver import DtypeResolver, resolve_dtype
 from .block_index import BlockIndexExtractor, extract_block_index
 from .allocation import (
     allocate_sequential_shards,
-    calculate_dtype_multiplier,
     get_device_index,
 )
 
@@ -25,6 +24,5 @@ __all__ = [
     "extract_block_index",
     # Allocation
     "allocate_sequential_shards",
-    "calculate_dtype_multiplier",
     "get_device_index",
 ]

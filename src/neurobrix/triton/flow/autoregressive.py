@@ -6,11 +6,9 @@ native mode uses torch tensors, triton mode uses NBXTensor throughout.
 No torch imports in this file.
 """
 
-import json
-import os
 import numpy as np
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
@@ -126,13 +124,14 @@ def paged_kv_cache(kv_params: Dict[str, Any], kv_plan):
     file (the derivation the compiled engine takes too); a reallocation of its pools retires the replay plans
     recorded against the old addresses (`triton/replay`)."""
     from neurobrix.core.state.price import paged_cache_params
+    from nbxtensor.dtype.itemsize import itemsize
     from nbxtensor.backend.device_files import in_force
     from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
     from nbxtensor.memory.paged_kv import PagedTritonKVCache
     tokens, async_release = paged_cache_params(
         kv_params["num_kv_heads"], kv_params["k_head_dim"], kv_params["v_head_dim"], kv_params["dtype"].name,
         (in_force() or {}).get("memory"), int(getattr(kv_plan, "memory_bytes", 0) or 0),
-        PAGED_DECODE_TILE_CANDIDATES)
+        PAGED_DECODE_TILE_CANDIDATES, itemsize)
     cache = PagedTritonKVCache(page_tokens=tokens, async_release=async_release, **kv_params)
     cache.on_reallocate = retire_replay_plans
     return cache
@@ -543,8 +542,6 @@ class TritonAutoregressiveHandler:
 
     def _create_session(self, gen_info: Dict) -> TritonLMSession:
         """Create TritonLMSession with executor and KV cache."""
-        from neurobrix.triton.sequence import TritonSequence
-
         # Resolve the LM component name against the live executor map, NOT
         # `pkg.components`. `pkg.components` is populated only from component
         # dirs that ship a `runtime.json` (loader.py:72-77) — a build-side

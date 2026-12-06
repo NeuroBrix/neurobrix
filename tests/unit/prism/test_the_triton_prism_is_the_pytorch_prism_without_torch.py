@@ -48,7 +48,7 @@ TRITON_ONLY = {
     "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal"},
     "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
-    "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap"},
+    "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap", "_wider"},
     "solver.py": {"_held_weight_sizes", "_vendor_arch"},
 }
 

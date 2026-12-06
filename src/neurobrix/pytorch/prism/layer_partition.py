@@ -40,23 +40,22 @@ import math
 
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
-
-from nbxtensor.dtype import itemsize as _itemsize
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 
 def tensor_bytes(tensor: Dict[str, Any]) -> Optional[int]:
     """Bytes for one tensor, or None when the graph does not say.
 
     A symbolic or negative dimension means the size is not known: None says
-    so. The width is the dtype table's (config/dtypes.yml); a dtype it does
-    not carry is refused by name, never guessed.
+    so. The width is read by this branch's dtype rules (`pytorch/torch_dtypes`);
+    a dtype they do not carry is refused by name, never guessed.
     """
     n = 1
     for dim in (tensor.get("shape") or []):
         if not isinstance(dim, int) or dim < 0:
             return None
         n *= dim
-    return n * _itemsize.itemsize(tensor.get("dtype"))
+    return n * _dtypes().itemsize(tensor.get("dtype"))
 
 
 @dataclass
@@ -930,10 +929,9 @@ class LayerPartitioner:
     def _accumulator_bytes(self, tid: str, symbol_map: Dict[str, int]) -> int:
         """What summing a contraction's slices holds at once (`chunked_region.accumulate`): the
         running sum and the sum that replaces it, in the accumulator the engines' DtypeEngine
-        names (`nbxtensor/dtype/operands.contraction_accumulator_bytes`, the width form of
+        names (`torch_dtypes.contraction_accumulator_bytes`, the width form of
         `contraction_accumulator_dtype`), plus the partial cast to it when the op stores
         narrower. The store once summed (`chunked_region.store`) is no wider than one of them."""
-        from nbxtensor.dtype.operands import contraction_accumulator_bytes
         store = self._bytes_at(tid, symbol_map)
         numel = 1
         for d in self._resolver._resolve_shape(self.tensors.get(tid) or {}, symbol_map):
@@ -941,7 +939,7 @@ class LayerPartitioner:
         if numel == 0:
             return 0
         width = store // numel
-        acc = contraction_accumulator_bytes(width)
+        acc = _dtypes().contraction_accumulator_bytes(width)
         return numel * (2 * acc + (acc if acc != width else 0))
 
     def _region_peak(self, ax, plan, c: int, host: bool = False) -> int:

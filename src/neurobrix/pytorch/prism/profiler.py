@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, List, Any, Optional, Union
 from dataclasses import dataclass
 
-from nbxtensor.dtype import itemsize as _itemsize
+from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
@@ -1070,7 +1070,7 @@ class ActivationProfiler:
 
         if dtype_bytes is None:
             # a request that names no dtype plans at the widest, float32: over-estimating is the safe direction
-            dtype_bytes = _itemsize.itemsize(input_config.dtype or "float32")
+            dtype_bytes = _dtypes().itemsize(input_config.dtype or "float32")
 
         if binding == "build":
             symbol_map = self.sample_symbol_map()
@@ -1731,7 +1731,7 @@ class ActivationProfiler:
         numel = 1
         for dim in shape:
             numel *= dim
-        return numel * _itemsize.itemsize(dtype)
+        return numel * _dtypes().itemsize(dtype)
 
 
 def profile_component(

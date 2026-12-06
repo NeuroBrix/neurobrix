@@ -19,6 +19,7 @@ Torch-free (Prism imports it).
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 _MIB = 1024 * 1024
 
@@ -113,15 +114,13 @@ def compiled_scratch(memory: Optional[Dict[str, Any]], budget: Optional[int]):
     and the stacked ones are held together, twice the gathered keys and values; once stacked, the attention runs beside
     them. Priced at the dearest key length the chunk meets (`keys_met`). The chunk's dense mask is its own reserve
     (`served_prefill.chunk_mask_bytes`), never here; the Triton engines price their own gather (`triton_scratch`)."""
-    from nbxtensor.dtype import itemsize as _itemsize
-
     def scratch(b, h, tq, tk, D=None, Dv=None, Hk=None, keys_upto=None, key_dtype=None, **_):
         if not keys_upto:
             return scratch_bytes(memory, budget, b, h, tq, tk)
         if key_dtype is None:
             raise ValueError("ZERO FALLBACK: a served prefill chunk over the cached keys states no cache dtype "
                              "(InputConfig.prefill_key_dtype): the keys and values it gathers are priced at it")
-        per_key = int(b) * int(Hk or h) * (int(D) + int(Dv)) * _itemsize.itemsize(key_dtype)
+        per_key = int(b) * int(Hk or h) * (int(D) + int(Dv)) * _dtypes().itemsize(key_dtype)
         lengths = keys_met(tk, keys_upto)
         # beside the scores at each key length it meets; a device that writes none holds the gathered keys alone
         beside = (max(per_key * n + scratch_bytes(memory, budget, b, h, tq, n) for n in lengths)
