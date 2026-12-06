@@ -2551,7 +2551,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     if not first:
         first = {"source": f"measured {stamp} at the first launch on this machine (autodetect, quick: one GEMM size, "
                            f"{q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)",
-                 "matmul_tflops": {t: round(P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"], 1)
+                 "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"]
                                    for t in dtypes},
                  **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}
         added["measured"] = sorted(k for k in first if k != "source")
