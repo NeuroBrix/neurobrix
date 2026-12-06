@@ -123,4 +123,3 @@ def test_http_plan_reports_the_offer_as_data(huge, monkeypatch):
     assert body["schema"] == "neurobrix.plan/1" and body["needs_consent"] is True, body
     assert body["engine_switch"]["engine"] == "pytorch" and body["engine_switch"]["flag"] == "--compiled", body
     assert started == [], "a daemon never starts again under another engine"
-
