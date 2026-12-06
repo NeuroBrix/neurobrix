@@ -72,8 +72,8 @@ def test_the_refusal_says_what_would_close_the_gap():
     with pytest.raises(UnsupportedArchitectureError) as excinfo:
         get_vendor_config("nvidia", "kepler")
     msg = str(excinfo.value)
-    for needed in ("max_shared_memory_per_block", "compute_capability",
-                   "block_sizes", "pipelining.max_num_stages", "volta.yml"):
+    for needed in ("max_shared_memory_per_block", "compute_capability", "max_registers_per_block", "warp_size",
+                   "pipelining.max_num_stages", "volta.yml"):        # the keys the refusal names (no block sizes since 04/12)
         assert needed in msg, f"the refusal does not mention {needed!r}"
 
 
