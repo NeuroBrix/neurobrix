@@ -111,3 +111,16 @@ def test_missing_prism_estimate_is_absent_without_fallback_estimator(mod):
     assert res.estimate_s is None
     assert res.estimate_rate is None
     assert res.estimate_display is None
+
+
+@pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
+def test_a_zero3_plan_is_said_as_gpu_compute_never_as_cpu_offload(mod):
+    """zero3 keeps the weights in system RAM and computes on the GPU: its label never reads "CPU offload" (a reader
+    takes that for a run on the processor), whether the plan or one of its components (`zero3:<device>`) carries it."""
+    whole = mod.assess_slow_plan(_plan("zero3"), hw_profile=_gpu_profile())
+    part = mod.assess_slow_plan(_plan("single_gpu", components={"lm": SimpleNamespace(strategy="", device="zero3:cuda:0")}),
+                                hw_profile=_gpu_profile())
+    for res in (whole, part):
+        assert res.requires_slow_consent is True and res.strategy == "zero3"
+        assert "CPU offload" not in res.strategy_label and "GPU" in res.strategy_label, res.strategy_label
+        assert "system RAM" in res.strategy_label

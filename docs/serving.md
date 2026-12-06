@@ -474,8 +474,11 @@ template's markers: `<tool_call>{"name", "arguments"}</tool_call>` (JSON), `<too
 (`<|tool_call|>[...]`). A template that declares none refuses `tools` by name. In the two forms that write a tool's
 name bare before a marker token, a forced call (`tool_choice: "required"` or a named function) refuses, by name, two
 tools whose names begin the same way (`read` and `read_file`): they cannot be told apart before the marker. Calls come back as
-`message.tool_calls` with `finish_reason: "tool_calls"`; a block that opened like a call but does not parse is kept in
-`content`, never dropped. When the template declares thinking markers (`<think>` … `</think>`), the reasoning is in
+`message.tool_calls` with `finish_reason: "tool_calls"`. Under `tool_choice: "auto"`, a turn that made no call and wrote a
+block that opened like a call but does not parse is asked once more with the call shaped by the grammar engine (as
+`required`), so the unreadable block is never the answer, streamed or not; elsewhere (a second such block, or the
+grammar engine absent and the request refused by name as for `required`) nothing is retried and a block that does not
+parse is kept in `content`, never dropped. When the template declares thinking markers (`<think>` … `</think>`), the reasoning is in
 `reasoning_content` and `content` holds the answer only. Send the history back as OpenAI messages (an assistant's
 `tool_calls`, then `role: "tool"` messages): the template receives the arguments as objects, as it expects.
 
