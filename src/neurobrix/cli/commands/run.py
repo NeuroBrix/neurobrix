@@ -44,8 +44,6 @@ _REQUEST_FLAG = {"num_inference_steps": "steps", "guidance_scale": "cfg"}
 log = logging.getLogger(__name__)      # INFO: the engine and the time; DEBUG: the plan, the gate's lines; result: stdout
 
 
-
-
 def explicit_engine_mode(args):
     """Return the engine mode explicitly requested via CLI flag, or None when no flag was passed."""
     from neurobrix.cli.engine_choice import ENGINE_MODE_FLAGS

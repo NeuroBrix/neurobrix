@@ -98,8 +98,6 @@ def _maybe_log_clamp(site: str, inp: torch.Tensor) -> None:
                    f"src_dtype={inp.dtype} shape={tuple(inp.shape)}")
 
 
-
-
 _FP16_MIN_NORMAL = 6.103515625e-05
 
 
@@ -494,9 +492,6 @@ def clamp_creation_fill_args(op_base_name: str, args, kwargs):
             kwargs = {**kwargs,
                       "fill_value": max(info.min, min(info.max, fv))}
     return args, kwargs
-
-
-
 
 
 class DtypeEngine:

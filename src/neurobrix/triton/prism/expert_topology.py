@@ -49,7 +49,6 @@ _SHARED = _NeuroTax.resolve("shared_experts")
 _BLOCK_OF = re.compile(rf"^(?:param::)?{re.escape(_LAYERS)}\.(\d+)\.")
 
 
-
 @dataclass
 class RoutedLayer:
     """One routed layer, as its fused op reads it."""
@@ -522,8 +521,6 @@ def expert_store_budget(topologies: Mapping[str, ExpertTopology], name: str, wei
     if cache_mb < floor_mb:
         return None
     return dense_mb, cache_mb
-
-
 
 
 def spread_home_experts(

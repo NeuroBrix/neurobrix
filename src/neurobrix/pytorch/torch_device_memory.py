@@ -85,7 +85,8 @@ def _context_rise_in_a_child(index: int) -> Optional[Tuple[int, int]]:
 def runtime_context(index: int) -> Optional[Tuple[int, int]]:
     """(torch's total, this process's own context) in bytes on device `index`, the context opened by the reading
     itself; None when no figure above 0 can be read (no NVML, no per-process accounting and no WDDM rise above 0) —
-    never a context of 0, which no card has."""
+    never a context of 0, which no card has. An NVML that cannot start rises by name
+    (`nvidia_nvml.NvidiaProbeFailed`)."""
     import torch
     _, total = card_memory(index)
     if total <= 0 or torch.version.cuda is None:          # NVML is NVIDIA's: no accounting under ROCm or Intel

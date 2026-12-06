@@ -897,7 +897,6 @@ def untiled_reason(blocking, components) -> str:
             + "; ".join(kinds) + " — no tiled implementation exists for that op, so the rung cannot claim it")
 
 
-
 def _spatial_input(graph) -> tuple:
     """(H, W) of a graph's first rank-4 (NCHW) or rank-5 (NCDHW) input, (None, None) when it has none."""
     tensors = graph.get("tensors", {})

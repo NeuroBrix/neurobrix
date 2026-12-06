@@ -272,7 +272,6 @@ def _held_line(loaded, device) -> str:
     return f"{n} tensors, {nbytes / 2**20:.0f} MB, {on_host} on the host{alloc}"
 
 
-
 class GraphExecutor:
     """
     Execute TensorDAG directly.

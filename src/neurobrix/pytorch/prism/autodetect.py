@@ -671,7 +671,6 @@ def _hybrid_cores_windows() -> Dict[str, int]:
     return {"performance_cores": classes.count(top), "efficiency_cores": len(classes) - classes.count(top)}
 
 
-
 def _canonical_cpu_arch(machine: str) -> str:
     """Normalize platform.machine() to canonical hardware profile architecture names."""
     m = (machine or "").strip().lower()
@@ -1637,7 +1636,6 @@ def _parse_listed() -> Tuple[List[Dict[str, Any]], str]:
     return out, "none"
 
 
-
 # ============================================================================
 # GENERIC SMI PARSER (shared by Moore Threads, Biren, Iluvatar, Cambricon)
 # ============================================================================
@@ -2391,7 +2389,8 @@ def runtime_card_facts(index: int) -> dict:
     reports and this process's own context on the card, the one torch opens at that first device query, as NVIDIA's
     driver attributes it (exact per-process NVML on Linux/TCC; on Windows WDDM, where NVML gives no per-process figure,
     the card's used-memory rise around torch opening its context in a fresh child) — or {} when no figure can be read
-    (the census shadow then refuses the card by name). Before 0.7.11 the context was the library's bare runtime context
+    (the census shadow then refuses the card by name); an NVML that cannot start rises with its status
+    (`nvidia_nvml.NvidiaProbeFailed`). Before 0.7.11 the context was the library's bare runtime context
     (the Triton twin's reading, nbxtensor's), not torch's: a profile generated since carries torch's. Never the
     engine's own query of the driver's tool."""
     from neurobrix.pytorch.torch_device_memory import NoTorchDevice, runtime_context

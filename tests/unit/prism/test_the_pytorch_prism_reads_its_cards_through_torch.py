@@ -162,3 +162,25 @@ def test_the_pytorch_memory_budget_reads_a_card_with_nbxtensor_refused():
     assert res.returncode == 0, f"R34: the PyTorch memory budget failed with nbxtensor refused:\n{res.stderr[-2000:]}"
     data = json.loads(res.stdout.strip().splitlines()[-1])
     assert data == {"nbxtensor": [], "reading": [32768.0, 9216.0, False]}, data
+
+
+class _FailingNvml:
+    """An NVML library that loads and refuses to start with a status other than "no driver" (999: NVML_ERROR_UNKNOWN)."""
+    def __init__(self, _name):
+        pass
+
+    def nvmlInit_v2(self):
+        return 999
+
+
+def test_an_nvml_that_cannot_start_rises_by_name_into_the_launch(monkeypatch):
+    """A broken NVML is no "no reading": its status rises as NvidiaProbeFailed through the per-process reading and the
+    runtime card facts, never read as a card with no context figure."""
+    _torch_cards(monkeypatch, 15845 * MiB, 16151 * MiB)
+    monkeypatch.setattr(nvidia_nvml.ctypes, "CDLL", _FailingNvml)
+    with pytest.raises(nvidia_nvml.NvidiaProbeFailed, match="status 999"):
+        nvidia_nvml.process_held_bytes("0000:3b:00.0", 1)
+    with pytest.raises(nvidia_nvml.NvidiaProbeFailed, match="status 999"):
+        nvidia_nvml.device_used_bytes("0000:3b:00.0")
+    with pytest.raises(nvidia_nvml.NvidiaProbeFailed, match="status 999"):
+        A.runtime_card_facts(0)
