@@ -3,7 +3,6 @@
   "direction": [
    "src/neurobrix/core/runtime/executor.py -> nbxtensor.memory.memory_pool",
    "src/neurobrix/core/runtime/graph_executor.py -> nbxtensor.memory.device_transfer",
-   "src/neurobrix/core/state/kv_tier.py -> nbxtensor.memory.kv_host_pages",
    "src/neurobrix/core/state/kv_tier.py -> neurobrix.serving.session",
    "src/neurobrix/kernels/metadata_ops.py -> torch",
    "src/neurobrix/kernels/metadata_ops.py -> torch.nn.functional",
