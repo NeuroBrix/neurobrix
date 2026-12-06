@@ -1553,17 +1553,15 @@ class PrismSolver:
                          single_component_only: bool = False, layer_stream_host_held: Optional[Dict[str, Any]] = None):
         ops = {"is_unified": _device_is_unified, "engine_of": engine_of, "host_held": host_held_weight_mb,
                "can_read_files": can_read_discrete_expert_files, "floor": self._expert_store_floor,
-               "whole_mb": self._whole_component_mb, "live_act_mb": self._live_activation_mb,
-               "phase_peak": self._phase_peak, "loads_on_demand": self._loads_on_demand,
+               "whole_mb": self._whole_component_mb, "live_act_mb": self._live_activation_mb, "host_mb": self._host_budget_mb,
+               "phase_peak": self._phase_peak, "loads_on_demand": self._loads_on_demand, "usable_mb": self._usable_mb,
                "comp_dtype": self._get_component_dtype, "store_budget": self._expert_store_budget,
-               "usable_mb": self._usable_mb, "host_mb": self._host_budget_mb}
-        held = layer_stream_host_held if layer_stream_host_held is not None else getattr(self, "_layer_stream_host_held", None)
+               "constant_bytes": _graph_constant_bytes, "stores_fp64": self._constants_store_fp64}
         return solver_host_ram_ledger(
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
             exclude=exclude, holding=holding, single_component_only=single_component_only,
-            layer_stream_host_held=held, per_component_extra_mb=getattr(self, "_host_component_extra_mb", None),
-            extra_mb=getattr(self, "_host_extra_mb", None))
+            layer_stream_host_held=layer_stream_host_held, stream_partitions=getattr(self, "_layer_stream_partitions", None))
 
     def _place_discrete_experts(self, container, plan, name: str, alloc, devices, mult: float, profile) -> None:
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
@@ -3399,8 +3397,11 @@ class PrismSolver:
         _price = lambda k: host_footprint(*_args, **_kw, load_workers=k)
         load_ceiling.settle(plan, profile, _price, self._unified_host_pool_mb, self._less_the_system_share)
         # Prism's host tier: the streamed pieces the host RAM left by this footprint holds between runs, priced again
+        # within the host budget less the ledger's holders beside the footprint: the constants its pieces keep decoded
+        _room = self._host_budget_mb(profile) - sum(self._host_ram_ledger(
+            plan.components, plan.component_memory, devices, profile, container, strategy=plan.strategy).extra_mb.values())
         if hold_on_host(plan, getattr(self, "_layer_stream_partitions", None),
-                        lambda: self._reentered_components(container), self._host_budget_mb(profile), profile):
+                        lambda: self._reentered_components(container), _room, profile):
             load_ceiling.settle(plan, profile, _price, self._unified_host_pool_mb, self._less_the_system_share)
 
     def _streamed_loads(self, plan) -> Dict:

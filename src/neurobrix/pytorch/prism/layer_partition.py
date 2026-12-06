@@ -153,9 +153,10 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
 
     The budget is the host RAM Prism plans by (`host_budget_mb`: the measured free memory, at most the installed, rounded
     DOWN onto the memory ladder, `PrismSolver._host_budget_mb` — the law zero3's host check holds, whose rounding is the
-    margin), less what the plan already holds and loads on the host beyond what this process holds now
-    (`plan.host_footprint`: total less resident, the moment's reading already excludes the resident). The page-locked
-    share is bounded by the pinned-memory cap of the profile's CPU (`cpu_config.pinned_cap_mb`).
+    margin, less what the plan's host-RAM ledger counts beside the footprint: the graph constants its pieces keep decoded,
+    `host_ram_ledger.decoded_constants_mb`), less what the plan already holds and loads on the host beyond what this
+    process holds now (`plan.host_footprint`: total less resident, the moment's reading already excludes the resident).
+    The page-locked share is bounded by the pinned-memory cap of the profile's CPU (`cpu_config.pinned_cap_mb`).
 
     Nothing is held for a plan that streams no re-entered component (a piece read once per request gains nothing
     held), on a unified device (the host IS the card's memory, which the rung already prices), or without a priced
