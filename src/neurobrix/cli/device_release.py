@@ -8,8 +8,9 @@ Contract
   starts again after; its traceback's frames hold the refused run (its executors, its weights, its plan) and are
   cleared, then the garbage collector frees what they held, through the library's allocator.
 
-A process that never loaded the tensor library holds no device through it: nothing is given back there (its frames are
-still cleared). A device the library cannot give back (its backend has no reset) is said, once, and the run goes on:
+Only a process that runs the Triton engine gives devices back through the tensor library: a PyTorch-engine process never
+uses it (its frames are still cleared; its devices go with its exit). A process that never loaded the tensor library
+holds no device through it: nothing is given back there either. A device the library cannot give back (its backend has no reset) is said, once, and the run goes on:
 the child starts, the device's context lives until this process exits.
 """
 from __future__ import annotations
@@ -31,6 +32,9 @@ def given_back(exc: Optional[BaseException]) -> Callable[[], None]:
 def give_back(exc: Optional[BaseException]) -> None:
     """The refused run dropped, then every device of the process given back (module docstring)."""
     _drop_the_refused_run(exc)
+    from neurobrix import branch_door
+    if branch_door.side() != "triton":          # the PyTorch branch never uses the tensor library
+        return
     if "nbxtensor" not in sys.modules:          # never loaded: no device held through it
         return
     from nbxtensor import device
