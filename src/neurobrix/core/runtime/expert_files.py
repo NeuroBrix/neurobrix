@@ -23,19 +23,21 @@ miss, which the store's byte-copy contract does not make: it is refused by name,
 silently. Only the fused MoE op reads these weights, through the store (`expert_store.py`); a view
 reaching any kernel is a defect the engines refuse (an mmap address is no device buffer).
 
-Torch-free here; each engine builds its own view from `ExpertFileSpan`, over the library's shard maps
-(`nbxtensor.io.mapped_shards`: each shard mapped once, the views' spans, the pages given back after a copy). `held_dtype` is the one rule
-both engines' views and Prism's plan read (it imports the triton loader's torch-free
-`stored_dtype_in_compute` for the triton engine only).
+Torch-free here; each engine builds its own view from `ExpertFileSpan`, over engine-neutral stdlib-`mmap`
+shard maps (`ShardMaps`: each shard mapped once, the views' spans, the pages given back after a copy).
+`held_dtype` is the one rule both engines' views and Prism's plan read: the compiled engine reads
+`core/dtype/config.compiled_weight_dtype` with zero `nbxtensor` import, and the triton engine lazily
+imports `nbxtensor.dtype.nbx_dtype.parse_dtype` and `triton.weight_loader.stored_dtype_in_compute`.
 """
 from __future__ import annotations
 
+import math
 import mmap
 import os
+import sys
 from dataclasses import dataclass
+from enum import Enum
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
-
-from nbxtensor.io.mapped_shards import ShardMaps
 from neurobrix.core.runtime.expert_residency import FILE, expert_host_homes, routed_layers
 from neurobrix.nbx.weight_presence import AbsentWeightError, read_safetensors_header, read_weights_index
 
@@ -100,6 +102,34 @@ def resolved_cache_path(nbx_path, cached: Optional[str] = None):
     raise FileNotFoundError(f"ZERO FALLBACK: container path does not exist: {nbx_path}")
 
 
+_COMPILED_ITEMSIZE: Dict[str, int] = {
+    "float16": 2, "bfloat16": 2, "float32": 4, "float64": 8,
+    "float8_e4m3fn": 1, "float8_e5m2": 1,
+    "int8": 1, "int16": 2, "int32": 4, "int64": 8,
+    "uint8": 1, "uint16": 2, "uint32": 4, "uint64": 8,
+    "bool": 1, "complex64": 8, "complex128": 16,
+}
+
+
+def _span_held_bytes(sp: Optional[ExpertFileSpan], layer: str, expert: int,
+                     compute_dtype, engine: str) -> int:
+    """Held byte count for one routed expert projection span under `engine`."""
+    if engine == "compiled":
+        if sp is None or not sp.shape or sp.dtype not in _COMPILED_DTYPE_BY_NAME:
+            raise RuntimeError(
+                f"ZERO FALLBACK: routed expert {expert} of {layer!r} has no valid span dtype/shape to price held bytes")
+        hd = held_dtype(_parse_compiled_dtype(sp.dtype), compute_dtype, engine)
+        return int(math.prod(sp.shape)) * _COMPILED_ITEMSIZE[hd.value]
+    from nbxtensor.dtype.nbx_dtype import dtype_size
+    from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO
+    from nbxtensor.shape import numel
+    if sp is None or not sp.shape or sp.dtype not in _SF_DTYPE_INFO:
+        raise RuntimeError(
+            f"ZERO FALLBACK: routed expert {expert} of {layer!r} has no valid span dtype/shape to price held bytes")
+    hd = held_dtype(_SF_DTYPE_INFO[sp.dtype][1], compute_dtype, engine)
+    return int(numel(sp.shape)) * int(dtype_size(hd))
+
+
 def _expert_held_bytes(spans: Dict[str, ExpertFileSpan], layers, binding: Optional[Dict[str, str]],
                        compute_dtype, engine: Optional[str]) -> Dict[Tuple[str, int], int]:
     """Per-(layer, expert) host bytes when held in `compute_dtype` under `engine`."""
@@ -107,22 +137,14 @@ def _expert_held_bytes(spans: Dict[str, ExpertFileSpan], layers, binding: Option
         raise RuntimeError(
             "ZERO FALLBACK: discrete expert file placement requires compute_dtype and engine "
             "to establish each expert's held size safely")
-    from nbxtensor.dtype.nbx_dtype import dtype_size
-    from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO
-    from nbxtensor.shape import numel
-    held_sizes: Dict[Tuple[str, int], int] = {}
-    for layer, (g, u, d) in layers.items():
-        for e in range(len(g)):
-            total = 0
-            for proj in (g, u, d):
-                sp = spans.get(_key_of(proj[e], binding))
-                if sp is None or not sp.shape or sp.dtype not in _SF_DTYPE_INFO:
-                    raise RuntimeError(
-                        f"ZERO FALLBACK: routed expert {e} of {layer!r} has no valid span dtype/shape to price held bytes")
-                hd = held_dtype(_SF_DTYPE_INFO[sp.dtype][1], compute_dtype, engine)
-                total += int(numel(sp.shape)) * int(dtype_size(hd))
-            held_sizes[(layer, e)] = total
-    return held_sizes
+    return {
+        (layer, e): sum(
+            _span_held_bytes(spans.get(_key_of(proj[e], binding)), layer, e, compute_dtype, engine)
+            for proj in (g, u, d)
+        )
+        for layer, (g, u, d) in layers.items()
+        for e in range(len(g))
+    }
 
 
 def file_held_keys(dag: dict, binding: Optional[Dict[str, str]], loader_keys: Iterable[str], nbx_path, component: str,
@@ -151,7 +173,7 @@ def file_held_keys(dag: dict, binding: Optional[Dict[str, str]], loader_keys: It
 def _mapped_from_homes(dag: dict, binding: Optional[Dict[str, str]], component: str,
                        homes: Dict[str, Dict[int, str]]) -> Set[str]:
     layers = routed_layers(dag or {})
-    if set(homes) != set(layers) or any(len(homes[l]) != len(g) for l, (g, _u, _d) in layers.items()):
+    if set(homes) != set(layers) or any(len(homes[layer]) != len(g) for layer, (g, _u, _d) in layers.items()):
         raise RuntimeError(
             f"ZERO FALLBACK: '{component}' plan expert homes disagree with the executed graph's routed layers")
     return {_key_of(ids[e], binding) for layer, ids3 in layers.items() for ids in ids3
@@ -206,38 +228,198 @@ def locate(nbx_path, component: str, keys: Iterable[str]) -> Dict[str, ExpertFil
     return out
 
 
+def can_drop_pages() -> bool:
+    """Whether this OS and Python mmap module can advise the kernel to reclaim mapped file pages."""
+    return hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED")
+
+
+def drop_pages(m: mmap.mmap, offset: int, nbytes: int) -> Tuple[int, int]:
+    """Reclaim the page-aligned range around `nbytes` at `offset` in `m`; returns `(start, length)`."""
+    if not can_drop_pages():
+        raise RuntimeError(
+            "ZERO FALLBACK: this platform's mmap carries no madvise/MADV_DONTNEED — a mapped weight's "
+            "pages cannot be given back after a copy"
+        )
+    page_size = mmap.PAGESIZE
+    aligned_start = (offset // page_size) * page_size
+    span_len = offset + nbytes - aligned_start
+    m.madvise(mmap.MADV_DONTNEED, aligned_start, span_len)
+    return aligned_start, span_len
+
+
+def _view_key(view) -> int:
+    """Address key identifying `view` without requiring `nbxtensor`."""
+    if "torch" in sys.modules:
+        import torch
+        if isinstance(view, torch.Tensor):
+            return int(torch.Tensor.data_ptr(view))
+    if hasattr(view, "storage_address"):
+        return int(view.storage_address())
+    return id(view)
+
+
+class ShardMaps:
+    """Each shard mapped once for the views' lifetime, and the spans its views were built over."""
+
+    def __init__(self, access: int = mmap.ACCESS_COPY):
+        self._access = access
+        self._maps: Dict[str, mmap.mmap] = {}
+        self._spans: Dict[int, Tuple[mmap.mmap, int, int]] = {}
+
+    def map(self, shard: str) -> mmap.mmap:
+        """Return the shared `mmap.mmap` for `shard`, opening it once."""
+        existing = self._maps.get(shard)
+        if existing is not None:
+            return existing
+        with open(shard, "rb") as handle:
+            mapping = mmap.mmap(handle.fileno(), 0, access=self._access)
+        self._maps[shard] = mapping
+        return mapping
+
+    def __len__(self) -> int:
+        return len(self._maps)
+
+    def note(self, view, shard: str, offset: int, nbytes: int) -> None:
+        """Record that `view` covers `nbytes` at `offset` in `shard` so its pages can be reclaimed."""
+        self._spans[_view_key(view)] = (self.map(shard), int(offset), int(nbytes))
+
+    def give_back(self, view) -> Tuple[int, int]:
+        """Reclaim the pages of the span noted for `view` via `drop_pages`."""
+        span = self._spans.get(_view_key(view))
+        if span is None:
+            raise RuntimeError(
+                "ZERO FALLBACK: a copied host tensor is no view of a mapped weight file — nothing to "
+                "give back, and nothing should have been copied from it"
+            )
+        return drop_pages(*span)
+
+
+class CompiledDtype(Enum):
+    """Engine-neutral dtype token for compiled `held_dtype` results (no `nbxtensor` or `torch` import)."""
+
+    float16 = "float16"
+    bfloat16 = "bfloat16"
+    float32 = "float32"
+    float64 = "float64"
+    float8_e4m3fn = "float8_e4m3fn"
+    float8_e5m2 = "float8_e5m2"
+    int8 = "int8"
+    int16 = "int16"
+    int32 = "int32"
+    int64 = "int64"
+    uint8 = "uint8"
+    uint16 = "uint16"
+    uint32 = "uint32"
+    uint64 = "uint64"
+    bool_ = "bool"
+    complex64 = "complex64"
+    complex128 = "complex128"
+
+    def __eq__(self, other):
+        if isinstance(other, CompiledDtype):
+            return self is other
+        if isinstance(other, Enum) and type(other).__name__ == "NBXDtype":
+            return self.name == other.name
+        return NotImplemented
+
+    def __hash__(self):
+        return hash(self.name)
+
+    def __str__(self):
+        return self.value
+
+
+_COMPILED_DTYPE_BY_NAME: Dict[str, CompiledDtype] = {
+    "float16": CompiledDtype.float16,
+    "fp16": CompiledDtype.float16,
+    "half": CompiledDtype.float16,
+    "F16": CompiledDtype.float16,
+    "bfloat16": CompiledDtype.bfloat16,
+    "bf16": CompiledDtype.bfloat16,
+    "BF16": CompiledDtype.bfloat16,
+    "float32": CompiledDtype.float32,
+    "fp32": CompiledDtype.float32,
+    "float": CompiledDtype.float32,
+    "F32": CompiledDtype.float32,
+    "float64": CompiledDtype.float64,
+    "fp64": CompiledDtype.float64,
+    "double": CompiledDtype.float64,
+    "F64": CompiledDtype.float64,
+    "float8_e4m3fn": CompiledDtype.float8_e4m3fn,
+    "F8_E4M3": CompiledDtype.float8_e4m3fn,
+    "float8_e5m2": CompiledDtype.float8_e5m2,
+    "F8_E5M2": CompiledDtype.float8_e5m2,
+    "int8": CompiledDtype.int8,
+    "I8": CompiledDtype.int8,
+    "int16": CompiledDtype.int16,
+    "I16": CompiledDtype.int16,
+    "int32": CompiledDtype.int32,
+    "int": CompiledDtype.int32,
+    "I32": CompiledDtype.int32,
+    "int64": CompiledDtype.int64,
+    "long": CompiledDtype.int64,
+    "I64": CompiledDtype.int64,
+    "uint8": CompiledDtype.uint8,
+    "byte": CompiledDtype.uint8,
+    "U8": CompiledDtype.uint8,
+    "uint16": CompiledDtype.uint16,
+    "uint32": CompiledDtype.uint32,
+    "uint64": CompiledDtype.uint64,
+    "bool": CompiledDtype.bool_,
+    "bool_": CompiledDtype.bool_,
+    "int1": CompiledDtype.bool_,
+    "BOOL": CompiledDtype.bool_,
+    "complex64": CompiledDtype.complex64,
+    "complex128": CompiledDtype.complex128,
+}
+
+
+def _parse_compiled_dtype(d) -> CompiledDtype:
+    """Parse a dtype name, `torch.dtype`, or `Enum` into `CompiledDtype` without importing `nbxtensor`."""
+    if isinstance(d, CompiledDtype):
+        return d
+    if isinstance(d, Enum):
+        return _COMPILED_DTYPE_BY_NAME[d.name]
+    s = d if isinstance(d, str) else str(d)
+    if s.startswith("torch."):
+        s = s[6:]
+    return _COMPILED_DTYPE_BY_NAME[s]
+
+
 def held_dtype(stored, compute, engine: str):
-    """The dtype (an NBXDtype) `engine` holds a weight stored as `stored` in, under the compute dtype
-    `compute` (each anything `parse_dtype` reads: a name, an NBXDtype, a torch dtype) — THE rule a
-    file-backed expert is held to, read by both engines' views (`bind_views`'s `held_as`) and by
-    Prism when it plans a unified expert store (`_refuse_unheld_expert_files`), so the plan refuses
-    exactly what the load would. Triton: `stored_dtype_in_compute`, its loader's one rule. Compiled:
-    `core/dtype/config.compiled_weight_dtype`, the ATen loader's one rule (every floating weight at the
-    placement dtype, the rest as stored)."""
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
-    s, c = parse_dtype(stored), parse_dtype(compute)
+    """The dtype `engine` holds a weight stored as `stored` in, under compute dtype `compute`.
+
+    Triton: returns an `NBXDtype` via `stored_dtype_in_compute`.
+    Compiled: returns a `CompiledDtype` via `core/dtype/config.compiled_weight_dtype` with zero `nbxtensor` import.
+    """
     if engine == "triton":
+        from nbxtensor.dtype.nbx_dtype import parse_dtype
         from neurobrix.triton.weight_loader import stored_dtype_in_compute
-        return stored_dtype_in_compute(s, c)
+        return stored_dtype_in_compute(parse_dtype(stored), parse_dtype(compute))
     if engine == "compiled":
-        from neurobrix.core.dtype.config import compiled_weight_dtype
-        return parse_dtype(compiled_weight_dtype(s.name, c.name))
+        from neurobrix.core.dtype.config import compiled_weight_dtype, graph_dtype_name
+        s = _parse_compiled_dtype(stored)
+        c = _parse_compiled_dtype(compute)
+        return _parse_compiled_dtype(compiled_weight_dtype(graph_dtype_name(s.value), graph_dtype_name(c.value)))
     raise RuntimeError(f"ZERO FALLBACK: no engine named {engine!r} (triton, compiled)")
 
 
 def is_stored_in_held_dtype(stored, compute, engine: str) -> bool:
     """True when `stored` requires no conversion under `compute` on `engine` (file-held views stay byte-exact)."""
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
-    s = parse_dtype(stored)
-    return held_dtype(s, compute, engine) == s
+    if engine == "compiled":
+        s = _parse_compiled_dtype(stored)
+        return held_dtype(s, compute, engine) == s
+    if engine == "triton":
+        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        s = parse_dtype(stored)
+        return held_dtype(s, compute, engine) == s
+    raise RuntimeError(f"ZERO FALLBACK: no engine named {engine!r} (triton, compiled)")
 
 
 def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
                build: Callable[[mmap.mmap, ExpertFileSpan, str], object],
                access: int = mmap.ACCESS_COPY) -> Tuple[Dict[str, object], ShardMaps]:
-    """{key: view} over `spans`. `held_as(stored dtype)` names the dtype the engine would hold the
-    weight in; a view is built only where the two are the same (module docstring), else refused by
-    name. `build(map, span, key)` is the engine's view constructor."""
+    """{key: view} over `spans`, mapped once via `ShardMaps` and checked against `held_as(stored dtype)`."""
     maps = ShardMaps(access)
     views: Dict[str, object] = {}
     for key, span in spans.items():
@@ -265,13 +447,34 @@ def build_expert_file_views(nbx_path, cached: Optional[str], component: str,
     return views, maps, spans, view_ids
 
 
+def compiled_view_builder(compute_dtype):
+    """Return `(held_as, build, access)` for compiled-mode mapped expert file views (lazy torch import)."""
+    import torch
+    from neurobrix.core.dtype.config import compiled_weight_dtype, graph_dtype_name
+
+    sf_of = {torch.bfloat16: "BF16", torch.float16: "F16", torch.float32: "F32", torch.float64: "F64"}
+    torch_of = {v: k for k, v in sf_of.items()}
+    compute_name = graph_dtype_name(_parse_compiled_dtype(compute_dtype).value)
+
+    def held_as(sf):
+        if sf not in torch_of:
+            return sf
+        held_name = compiled_weight_dtype(graph_dtype_name(torch_of[sf]), compute_name)
+        return sf_of[getattr(torch, _parse_compiled_dtype(held_name).value)]
+
 
 def refuse_unheld_expert_files(names: Iterable[str], container, component: str, device: str,
                                alloc_dtype: str, engine: str) -> None:
     """Refuse at plan time a unified expert store whose routed experts cannot be mapped unconverted or released."""
     from pathlib import Path as _P
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
     from neurobrix.nbx.weight_presence import read_weights_index
+
+    if engine == "compiled":
+        parse_dt = _parse_compiled_dtype
+        dt_name = lambda d: d.value
+    else:
+        from nbxtensor.dtype.nbx_dtype import parse_dtype as parse_dt
+        dt_name = lambda d: d.name
 
     names = sorted(set(names))
     if not names:
@@ -284,7 +487,7 @@ def refuse_unheld_expert_files(names: Iterable[str], container, component: str, 
             f"ZERO FALLBACK: '{component}' is planned as an expert store on {device}, whose routed experts "
             f"are mapped from the container's files, and its weights index cannot be read "
             f"(cache path {base}): the experts' stored dtype cannot be checked against the compute dtype")
-    compute = parse_dtype(alloc_dtype)
+    compute = parse_dt(alloc_dtype)
     unheld: Dict[Tuple[str, str], List[str]] = {}
     for n in names:
         entry = index.get(n)
@@ -292,16 +495,16 @@ def refuse_unheld_expert_files(names: Iterable[str], container, component: str, 
             raise RuntimeError(
                 f"ZERO FALLBACK: '{component}' is planned as an expert store on {device} and its routed "
                 f"expert {n!r} has no stored dtype in its weights index")
-        stored = parse_dtype(entry["dtype"])
+        stored = parse_dt(entry["dtype"])
         held = held_dtype(stored, compute, engine)
         if held != stored:
-            unheld.setdefault((stored.name, held.name), []).append(n)
+            unheld.setdefault((dt_name(stored), dt_name(held)), []).append(n)
     if unheld:
         pairs = "; ".join(f"{len(ns)} stored {s_} held as {h_} (e.g. {ns[0]!r})"
                           for (s_, h_), ns in sorted(unheld.items()))
         raise RuntimeError(
             f"ZERO FALLBACK: '{component}' is planned as an expert store on {device} under the {engine} "
-            f"engine at the plan's dtype {compute.name}, and its routed experts are not stored in the "
+            f"engine at the plan's dtype {dt_name(compute)}, and its routed experts are not stored in the "
             f"dtype that engine computes them in: {pairs}. The store maps stored bytes and converts "
             f"none (core/runtime/expert_files.py) — the load would refuse it; a file-backed expert "
             f"must be stored in its compute dtype")

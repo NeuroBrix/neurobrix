@@ -95,8 +95,8 @@ def test_the_store_exposes_host_homes_primes_card_cache_and_releases_file_views_
     ex._weights = weights
 
     advised = []
-    from nbxtensor.io import mapped_shards as MS
-    monkeypatch.setattr(MS, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
+    from neurobrix.core.runtime import expert_files as EF
+    monkeypatch.setattr(EF, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
 
     class _Z3:
         exec_device = "cpu"
@@ -333,8 +333,8 @@ def test_b2_host_decode_reads_file_held_views_and_releases_pages_safely(tmp_path
     views = ex._expert_file_views(root, "language_model", mapped, torch.float32)
 
     advised = []
-    from nbxtensor.io import mapped_shards as MS
-    monkeypatch.setattr(MS, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
+    from neurobrix.core.runtime import expert_files as EF
+    monkeypatch.setattr(EF, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
 
     store = TorchExpertStore(ExpertResidency(1), torch.device("cpu"), fp32_experts[0],
                              release=ex.release_mapped_expert_pages, host_compute_max_tokens=4)

@@ -6,7 +6,7 @@ Two of its settings go through the library's public API instead, at install: its
 (`nbxtensor.memory.set_limit`, through `triton.prism.memory_budget.apply_imposed_rung`).
 
 Every service resolves its engine function AT CALL TIME, in the module that owns it, so a value or a function the
-engine changes later — a test's monkeypatch included — is the one read. Installed once by `neurobrix/__init__.py`.
+engine changes later — a test's monkeypatch included — is the one read. Installed idempotently on the Triton side (`triton/__init__.py`, `kernels/__init__.py`, `branch_door.choose`).
 Torch-free (R33).
 """
 from __future__ import annotations
@@ -48,16 +48,21 @@ class _CensusObserver:
         return importlib.import_module("nbxtensor.memory.shadow").shadow_launch(*args, **kwargs)
 
 
+_INSTALLED = False
+
+
 def install() -> None:
-    """Register the engine's host providers and hooks on `nbxtensor`.
+    """Register the engine's host providers and hooks on `nbxtensor` (idempotent).
 
     When the internal environment variable `NBX_PRISM_BUDGET_MB` is set (used by
     certification census and rung proofs to drive the Triton allocator), this
     function imports `neurobrix.triton.prism.memory_budget` and calls
     `apply_imposed_rung()` so `nbxtensor.memory.set_limit` enforces that rung.
     """
+    global _INSTALLED
+    if _INSTALLED:
+        return
     from nbxtensor.host import provide
-    loader, dtype = "neurobrix.core.config.loader", "neurobrix.triton.dtype"
     provide("vendors_dir", _config_dir("vendors"))
     from nbxtensor.ops.autotune_settings import set_store, set_miss_explainer
     set_store(_config_dir("autotune"))          # the engine's committed certified directory, resolved when asked
@@ -72,3 +77,4 @@ def install() -> None:
     # the engine's planner nor the allocator at `import neurobrix` — the agent package's purity, tests/unit/agent)
     if os.environ.get("NBX_PRISM_BUDGET_MB"):
         importlib.import_module("neurobrix.triton.prism.memory_budget").apply_imposed_rung()
+    _INSTALLED = True
