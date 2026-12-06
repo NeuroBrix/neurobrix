@@ -481,6 +481,11 @@ def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> N
         if nbytes:
             entry["memory_bytes"] = nbytes if entry["memory_bytes"] is None else min(entry["memory_bytes"], nbytes)
     for (vendor, stem), entry in by_file.items():
+        devices, held = entry.pop("devices"), entry.pop("measured_by")
+        for leaf in sorted(leaf for leaf, count in held.items() if count < devices):
+            entry["measured"].pop(leaf)
+            _say_once(f"{vendor}/{stem}: memory.{leaf} was measured on some of its devices only: not taken for the "
+                      f"others")
         for key in entry.pop("conflict"):
             entry["facts"].pop(key, None)
             entry["measured"].pop(key.partition("memory.")[2], None)
@@ -492,14 +497,18 @@ def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> N
 
 def _take_measured(entry: Dict[str, Any], measured: Any) -> None:
     """Into a vendor file's facts in force (`entry`): the measured-once keys a device's `measured.memory` holds; two
-    devices of one file that measured different values give it none (said by `declare`, as for a read fact)."""
-    kept = entry.setdefault("measured", {})
+    devices of one file that measured different values give it none (said by `declare`, as for a read fact), and nor
+    does a key some of its devices did not measure (another card model of the file: it is never priced with this
+    one's measure; said by `declare`)."""
+    kept, held = entry.setdefault("measured", {}), entry.setdefault("measured_by", {})
+    entry["devices"] = entry.get("devices", 0) + 1
     for leaf, value in ((measured or {}).get("memory") or {}).items() if isinstance(measured, dict) else ():
         if f"memory.{leaf}" not in MEASURED_KEYS:
             continue
         if leaf in kept and kept[leaf] != value:
             entry["conflict"].add(f"memory.{leaf}")
         kept.setdefault(leaf, value)
+        held[leaf] = held.get(leaf, 0) + 1
 
 
 def _say_once(message: str) -> None:

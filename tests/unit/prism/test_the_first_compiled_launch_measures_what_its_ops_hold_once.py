@@ -174,6 +174,72 @@ def test_the_keys_owed_follow_the_file_and_what_is_kept():
     assert P._owed(dict(M1, model="Apple M4 Pro", architecture="apple_m4_pro"), {}) == []   # stated
 
 
+MI250X = dict(MI300X, model="AMD Instinct MI250X", architecture="cdna2", compute_capability="gfx90a", index=1)
+MI210 = dict(MI250X, model="AMD Instinct MI210")
+
+
+def test_another_card_model_measures_on_its_own_first_card_and_keeps_its_own_values(hw, monkeypatch):
+    """CodeRabbit PR126: a machine of two card models, the second's vendor file stating no op workspace either. Each
+    model is measured on its own first card, each keeps its own measure, and each vendor file resolves it: the plan on
+    the second model is priced, never refused for good."""
+    _device_answers(monkeypatch, ANSWERS)
+    (hw / "default-mixed.yml").write_text(yaml.safe_dump({"id": "default-mixed",
+                                                          "devices": [dict(MI300X), dict(MI250X)]}))
+    A.ensure_measured_facts("default-mixed", "compiled")
+    assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace")),
+                     ("cuda", 1, ("op_workspace", "conv3d_workspace"))]
+    devices = yaml.safe_load((hw / "default-mixed.yml").read_text())["devices"]
+    both = {**ANSWERS["op_workspace"]["values"], **ANSWERS["conv3d_workspace"]["values"]}
+    assert devices[0]["measured"]["memory"] == devices[1]["measured"]["memory"] == both
+    hf.declare(devices, vendor_profile_for_device)
+    assert op_workspace_fractions(get_vendor_config("amd", "cdna2")["memory"]) == {"aten::linalg_vector_norm": 0.5}
+    CHILD.clear()
+    A.ensure_measured_facts("default-mixed", "compiled")
+    assert CHILD == []                                                     # once per card model
+
+
+@pytest.mark.parametrize("twin", ["pytorch", "triton"])
+def test_one_card_models_measure_is_not_another_models_of_the_same_vendor_file(twin):
+    """CodeRabbit PR126: two card models of one vendor file (cdna2), only the first measured: the file takes no
+    measured value from it, so the unmeasured card is never priced with the other's measure (both twins)."""
+    import importlib
+    h = importlib.import_module(f"neurobrix.{twin}.prism.hardware_facts")
+    try:
+        h.declare([dict(MI250X, index=0, measured={"memory": ANSWERS["op_workspace"]["values"]}), dict(MI210)],
+                  vendor_profile_for_device)
+        assert h._IN_FORCE[("amd", "cdna2")]["measured"] == {}
+        h.declare([dict(MI250X, index=0, measured={"memory": ANSWERS["op_workspace"]["values"]}),
+                   dict(MI210, measured={"memory": ANSWERS["op_workspace"]["values"]})], vendor_profile_for_device)
+        assert h._IN_FORCE[("amd", "cdna2")]["measured"] == ANSWERS["op_workspace"]["values"]
+    finally:
+        h.forget()
+
+
+def test_the_probes_owed_are_those_of_the_profile_launched_not_of_one_loaded_before(hw, monkeypatch):
+    """CodeRabbit PR126: a process that loaded a profile whose MI300X measured its workspaces (its facts in force)
+    launches another profile's MI300X that measured nothing: that card still owes its probes."""
+    _device_answers(monkeypatch, ANSWERS)
+    measured = {**ANSWERS["op_workspace"]["values"], **ANSWERS["conv3d_workspace"]["values"]}
+    hf.declare([dict(MI300X, measured={"memory": measured})], vendor_profile_for_device)
+    _launch(hw, "default-other-mi300x", MI300X)
+    assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace"))]
+
+
+def test_a_policy_refused_by_name_is_not_read_as_nothing_owed(monkeypatch):
+    """CodeRabbit PR126: a vendor file that cannot be resolved (here a policy that states no source) is refused by
+    name where the probes owed are asked, never answered as no probe owed."""
+    from neurobrix.core.config import loader
+    monkeypatch.setattr(hf, "policies", lambda: {"memory.x": {"value": 1}})
+    loader._resolved_vendor_file.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="memory.x.*states no source"):
+            P._owed(MI300X, {})
+    finally:
+        loader._resolved_vendor_file.cache_clear()
+    assert P._owed(dict(MI300X, compute_capability="gfx000", architecture=None), {}) == []   # no vendor file: refused
+                                                                                             # by its own reader
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # The measures, over a stand-in allocator (host tensors)
 # ---------------------------------------------------------------------------------------------------------------------
@@ -244,7 +310,6 @@ def test_the_probing_child_loads_neither_the_engine_nor_the_library(monkeypatch)
     """CodeRabbit PR126 (red line 34): the probing child runs torch's measures with no module of the engine or of
     nbxtensor loaded, isolated (`-I`), as the hardware facts' reading child does: its own code, run as it is started,
     then asked what it loaded."""
-    import json
     import subprocess
     import sys
     started = []

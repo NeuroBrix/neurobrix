@@ -2557,7 +2557,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
-    added.update(P.measure_compiled_memory(devices, first, engine))   # design 1815 §5: what --compiled ops hold, once
+    added.update(P.measure_compiled_memory(devices, first, engine, measured_of))   # design 1815 §5: --compiled ops, once
     # every card model's chunk swept at once, each on its own first card, side by side (`kept.sweep_chunks`)
     chunks = kept.sweep_chunks(devices, first, measured_of, q, replay)
     if owed_chunk:

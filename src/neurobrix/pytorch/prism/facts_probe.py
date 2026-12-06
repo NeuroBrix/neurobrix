@@ -372,46 +372,80 @@ def compiled_memory_in_a_child(kind: str, index: int, probes: Sequence[str]) -> 
 
 def _owed(device: dict, measured: Optional[dict]) -> list:
     """The probes a device of a generated profile (its YAML entry) still owes (`hardware_facts.measurements_owed`) over
-    its vendor file as the loader hands it out; [] for a device with no vendor file (refused elsewhere, by its own
-    reader)."""
-    from neurobrix.core.config.loader import vendor_config_for_device
+    its vendor file as the loader hands it out; [] for a device no vendor file describes (refused elsewhere, by its own
+    reader). A vendor file that cannot be resolved is refused by name here, never read as nothing owed."""
+    from neurobrix.core.config.loader import UnsupportedArchitectureError, vendor_config_for_device
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     from neurobrix.pytorch.prism import hardware_facts
     vendor = str(getattr(device.get("brand"), "value", device.get("brand")) or "")
     try:
         cfg = vendor_config_for_device(vendor, device.get("architecture"), device.get("compute_capability"),
                                        model=device.get("model") or device.get("name"))
-    except (OSError, ValueError):          # UnsupportedArchitectureError is a FileNotFoundError
+    except UnsupportedArchitectureError:
         return []
     return hardware_facts.measurements_owed(PLATFORM_OF_VENDOR.get(vendor), cfg, measured)
 
 
-def measure_compiled_memory(devices, first: dict, engine: Optional[str]) -> dict:
-    """At a --compiled launch on a generated profile: the probes card 0's vendor file owes
-    (`_owed`) run once in a child, each value logged and kept in `first` (card 0's measured
-    block: `memory.<leaf>` and `memory_source.<leaf>`); a refused probe is said by name and writes nothing (its keys
-    stay absent: their readers refuse or run uncertified, as before, and the next --compiled launch measures again).
-    Returns {"compiled_memory": [keys kept]} or {}."""
+def _first_card_of_each_model(devices, first: dict, measured_of):
+    """(card, its model's measured block) for the first card of each card model of a generated profile: card 0 with
+    `first`; another model's first card with its own block, set on that card (`measured_of`: the one `other_card_models.
+    measured_of_others` reads), which needs the card's `index` (refused by name without it)."""
+    yield devices[0], first
+    seen = {devices[0].get("model")}
+    for d in devices[1:]:
+        if d.get("model") in seen:
+            continue
+        seen.add(d.get("model"))
+        if "index" not in d:
+            raise ValueError(f"profile {d.get('model')!r}: a device of this card model has no 'index' fact, so what its "
+                             f"compiled ops hold cannot be measured on its own card; add 'index' to every device of "
+                             f"the profile's devices list")
+        d["measured"] = measured_of(d)
+        yield d, d["measured"]
+
+
+def _measure_on(card: dict, block: dict, owed: list) -> list:
+    """The probes `owed` run once in a child on `card`, each value logged and kept in `block` (its model's measured
+    block: `memory.<leaf>` and `memory_source.<leaf>`); a refused probe is said by name and writes nothing. The keys
+    kept."""
     import logging
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     from neurobrix.pytorch.prism import hardware_facts, launch_lines
-    owed = _owed(devices[0], first) if engine == "compiled" and devices else []
-    if not owed:
-        return {}
     log = logging.getLogger(__name__)
-    kind = TORCH_KIND[PLATFORM_OF_VENDOR[str(getattr(devices[0].get("brand"), "value", devices[0].get("brand")))]]
+    kind = TORCH_KIND[PLATFORM_OF_VENDOR[str(getattr(card.get("brand"), "value", card.get("brand")))]]
+    index = int(card.get("index", 0))
     launch_lines.say("compiled_memory", f" ({', '.join(owed)})")
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     kept = []
-    for name, answer in compiled_memory_in_a_child(kind, int(devices[0].get("index", 0)), owed).items():
+    for name, answer in compiled_memory_in_a_child(kind, index, owed).items():
         if "values" not in answer:
-            log.warning(f"[hardware facts] {name} not measured, refused by name: {answer.get('refused')}; "
-                        f"{', '.join(hardware_facts.MEASURED_ONCE[name]['keys'])} stay absent")
+            log.warning(f"[hardware facts] device {index}: {name} not measured, refused by name: "
+                        f"{answer.get('refused')}; {', '.join(hardware_facts.MEASURED_ONCE[name]['keys'])} stay absent")
             continue
         for leaf, value in answer["values"].items():
-            first.setdefault("memory", {})[leaf] = value
-            first.setdefault("memory_source", {})[leaf] = \
+            block.setdefault("memory", {})[leaf] = value
+            block.setdefault("memory_source", {})[leaf] = \
                 f"measured {stamp} at the first --compiled launch on this machine ({name} probe, {kind})"
-            log.info(f"[hardware facts] device 0: memory.{leaf} = {value}  <- measured once ({name} probe, {kind})")
+            log.info(f"[hardware facts] device {index}: memory.{leaf} = {value}  <- measured once ({name} probe, {kind})")
             kept.append(f"memory.{leaf}")
+    return kept
+
+
+def measure_compiled_memory(devices, first: dict, engine: Optional[str], measured_of) -> dict:
+    """At a --compiled launch on a generated profile: on the first card of each card model, the probes its vendor file
+    owes (`_owed`, over the facts of THIS profile, declared first: a profile loaded before in the process states none of
+    them) run once in a child (`_measure_on`) and kept in that model's measured block (card 0's: `first`; another
+    model's: `_first_card_of_each_model`); a refused probe writes nothing (its keys stay absent: their readers refuse
+    or run uncertified, as before, and the next --compiled launch measures again). Returns {"compiled_memory": [keys
+    kept]} or {}."""
+    from neurobrix.core.config.loader import declare_facts
+    from neurobrix.pytorch.prism import hardware_facts
+    if engine != "compiled" or not devices:
+        return {}
+    declare_facts(hardware_facts, {"devices": devices})
+    kept = []
+    for card, block in _first_card_of_each_model(devices, first, measured_of):
+        owed = _owed(card, block)
+        if owed:
+            kept += _measure_on(card, block, owed)
     return {"compiled_memory": kept} if kept else {}
