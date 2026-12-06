@@ -2,7 +2,8 @@ name: Windows host tier
 
 # The host tier's bookkeeping (src/neurobrix/core/runtime/host_held.py: the streamed pieces held in host RAM, read once,
 # page-locked or pageable when page-locking is refused) on a Windows runner with neither torch nor a card. The tests
-# import the engine from src/ with the library's published release and nothing CUDA-only; the first test says so.
+# import the engine from src/ with the library at the commit pyproject.toml pins (tools/library_pin.py) and nothing
+# CUDA-only; the first test says so.
 
 on:
   pull_request:
@@ -20,11 +21,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
       - name: Install the minimal test dependencies (no torch)
-        run: python -m pip install nbxtensor numpy pyyaml pytest
+        run: >-
+          python -m pip install numpy pyyaml pytest
+          "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@6f2f7e582d9b5d3f269fa61c98ebd637655b95bf"
       - name: Run the host tier tests
         shell: bash
         env:

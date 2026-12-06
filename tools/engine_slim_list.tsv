@@ -2,8 +2,8 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: 0.1.17
-# engine_lines: 110671
+# nbxtensor: 6f2f7e582d9b5d3f269fa61c98ebd637655b95bf
+# engine_lines: 111029
 # findings: 166
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
@@ -48,10 +48,10 @@ fact	src/neurobrix/kernels/metadata_ops.py	_native_layer_norm	the PyTorch branch
 fact	src/neurobrix/kernels/metadata_ops.py	_parse_dtype	the PyTorch branch's ATen handler for a call's dtype keyword (a torch.dtype) (torch tensors in, torch tensors out); the scan matched the name of the library's dtype parser, not its work
 fact	src/neurobrix/kernels/metadata_ops.py	_softmax	the PyTorch branch's ATen handler for _softmax (torch tensors in, torch tensors out); the scan matched the name of the library's cost declaration, not its work
 fact	src/neurobrix/pytorch/prism/plan_advice.py	what_would_have_fit	a name collision: the plan's advice over its component verdicts, where the library's answers an allocator refusal — two facts, one name
-fact	src/neurobrix/triton/prism/runtime_widths.py	_aligned	a name collision: whether an op's operands are dtype-aligned as its wrapper launches them, where the library's rounds a byte count to an alignment
 fact	src/neurobrix/pytorch/prism/structure.py	memory_gb	a name collision: a profile device's raw memory in GB, where the library's is the rounded memory class a certified entry is keyed by
 fact	src/neurobrix/pytorch/strategies/base.py	transfer_tensor	the strategy's method takes a DEVICE STRING (cpu, cuda:N, mps:N) and passes a non-tensor value through; the library's function takes a device index and an NBXTensor only — a different contract, not a copy (2026-11-02)
 fact	src/neurobrix/triton/dtype.py	storage_dtype	already reads nbxtensor's itemsize.storage_dtype at this branch's fp64 fact and returns the NBXDtype member: the engine's dtype-engine method over the library's table
+fact	src/neurobrix/triton/prism/runtime_widths.py	_aligned	a name collision: whether an op's operands are dtype-aligned as its wrapper launches them, where the library's rounds a byte count to an alignment
 fact	src/neurobrix/triton/sequence.py	_parse_dtype	parses through the library's parse_dtype, then remaps bf16<->fp16 to the plan's compute dtype (Prism's decision, the engine's) (2026-11-02)
 wrapper	src/neurobrix/_nbxtensor_host.py	active	a host service registered into nbxtensor.host: it imports its engine module when the library first calls it, not at registration (no engine import, no torch, at nbxtensor's load)
 wrapper	src/neurobrix/_nbxtensor_host.py	record	a host service registered into nbxtensor.host: it imports its engine module when the library first calls it, not at registration (no engine import, no torch, at nbxtensor's load)
