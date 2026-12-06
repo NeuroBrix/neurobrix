@@ -341,9 +341,16 @@ kv.update(
 k_read, v_read = kv.get_cache(0)
 assert tuple(k_read.shape) == (1, 2, 3, 4) and tuple(v_read.shape) == (1, 2, 3, 4)
 
-# 4. MoE (expert_files.held_dtype(..., engine="compiled") + compiled execution)
-held = expert_files.held_dtype("bfloat16", "float16", engine="compiled")
-assert held.name == "float16", held
+# 4. MoE (expert_files.held_dtype with PyTorch DtypeReader + compiled execution)
+from neurobrix.core.dtype.config import compiled_weight_dtype
+from neurobrix.pytorch.torch_dtypes import itemsize as _pt_itemsize, parse_dtype as _pt_parse
+_pt_reader = expert_files.DtypeReader(
+    parse=_pt_parse,
+    held=lambda s, c: _pt_parse(compiled_weight_dtype(s, c)),
+    itemsize=_pt_itemsize,
+)
+held = expert_files.held_dtype("bfloat16", "float16", _pt_reader)
+assert held == "float16", held
 
 moe_dag = {
     "torch_dtype": "float32",
