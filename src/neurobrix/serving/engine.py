@@ -24,6 +24,7 @@ from typing import Any, Dict, Optional
 from neurobrix.serving.session import ConversationSession, compaction_policy, fit_conversation, play_turn, reuse_folds
 import logging
 from neurobrix import branch_door as _branch_door
+from neurobrix.nbx.completeness import whole_manifest
 _log = logging.getLogger(__name__)
 
 
@@ -242,7 +243,7 @@ class InferenceEngine:
 
         # 2. Load container
         self._container = NBXContainer.load(str(nbx_path))
-        manifest = self._container.get_manifest() or {}
+        manifest = whole_manifest(self._container)        # a partial install is refused by name before any plan
         self._family = manifest.get("family")
         neural_components = self._container.get_neural_components()
 

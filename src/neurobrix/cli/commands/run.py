@@ -23,6 +23,7 @@ from neurobrix.cli.utils import find_model, refuse_unread_flags, plan_why_unsaid
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
 from neurobrix import branch_door as _branch_door
+from neurobrix.nbx.completeness import whole_manifest
 
 
 def _rt(name, args, container, family, **kw):
@@ -797,7 +798,7 @@ def plan_container(
     from neurobrix.processors import open_declared
 
     container = container_or_path if isinstance(container_or_path, NBXContainer) else NBXContainer.load(str(container_or_path))
-    manifest = container.get_manifest() or {}
+    manifest = whole_manifest(container)        # a partial install is refused by name before any plan
     label = model_label or manifest.get("model_name") or str(container.cache_path)
     family = manifest.get("family")
     if family is None:
