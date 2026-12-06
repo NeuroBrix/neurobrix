@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.triton.promotion import promote_seq_len_scalars
+from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
 from neurobrix.triton.symbols import SymbolResolver
 
 HEADS, HEAD_DIM = 70, 32

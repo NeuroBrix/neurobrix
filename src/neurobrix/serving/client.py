@@ -65,7 +65,7 @@ class DaemonClient:
             return False
 
         try:
-            pid = int(PID_PATH.read_text().strip())
+            pid = int(PID_PATH.read_text(encoding="utf-8").strip())
         except (ValueError, OSError):
             return False
         return DaemonClient.process_alive(pid)
@@ -75,7 +75,7 @@ class DaemonClient:
         """The start time of process `pid` as the kernel counts it (Linux: field 22 of `/proc/<pid>/stat`), or None
         where it cannot be read. Read with the pid, it tells the daemon from a later process that reuses its pid."""
         try:
-            with open(f"/proc/{int(pid)}/stat") as f:
+            with open(f"/proc/{int(pid)}/stat", encoding="utf-8", errors="replace") as f:
                 stat = f.read()
             return stat[stat.rindex(")") + 2:].split()[19]
         except (OSError, ValueError, IndexError, TypeError):
@@ -120,7 +120,7 @@ class DaemonClient:
             return False
         try:
             # Linux: the state letter follows the command name's closing parenthesis; Z is a zombie
-            with open(f"/proc/{pid}/stat") as f:
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
                 stat = f.read()
             if stat[stat.rindex(")") + 2:][:1] != "Z":
                 return True
@@ -171,7 +171,7 @@ class DaemonClient:
         if not PID_PATH.exists():
             return None
         try:
-            return int(PID_PATH.read_text().strip())
+            return int(PID_PATH.read_text(encoding="utf-8").strip())
         except (ValueError, OSError):
             return None
 

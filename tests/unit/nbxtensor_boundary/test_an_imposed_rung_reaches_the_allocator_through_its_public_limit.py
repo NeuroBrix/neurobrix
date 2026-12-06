@@ -8,6 +8,7 @@ stays after the rung is lifted (red)."""
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -26,7 +27,8 @@ print("LIMIT", D._imposed_bytes(0))
 
 def _limit_seen(**env):
     out = subprocess.run([sys.executable, "-c", _PROBE], cwd=REPO, capture_output=True, text=True, timeout=300,
-                         env=child_env(PYTHONPATH=f"{REPO / 'src'}", PYTHONNOUSERSITE="1",
+                         env=child_env(PYTHONPATH=os.pathsep.join([str(REPO / 'src'), *filter(None, [os.environ.get('PYTHONPATH')])]),
+                                       PYTHONNOUSERSITE="1",
                                        CUDA_VISIBLE_DEVICES="", **env))
     return out.stdout + out.stderr
 

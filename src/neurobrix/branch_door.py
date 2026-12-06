@@ -22,7 +22,7 @@ Nothing here holds tensor or memory logic; nothing here imports either side at i
 from __future__ import annotations
 
 import importlib
-from typing import Any, Tuple
+from typing import Any, Optional, Tuple
 
 #: the modes that run the Triton branch, and those that run the PyTorch branch; any other mode is refused by name
 TRITON_MODES = frozenset({"triton", "triton_sequential"})
@@ -39,6 +39,14 @@ def side_of(mode: str) -> str:
     if str(mode) in PYTORCH_MODES:
         return "pytorch"
     raise ValueError(f"branch door: unknown engine mode {mode!r}: one of {sorted(TRITON_MODES | PYTORCH_MODES)}")
+
+
+_SIDE_ENGINE = {"triton": "triton", "pytorch": "compiled"}
+
+
+def engine_of(mode: str) -> str:
+    """The runtime engine name (`"triton"` or `"compiled"`) for `mode`, delegated to `side_of`."""
+    return _SIDE_ENGINE[side_of(mode)]
 
 
 def choose(mode: str) -> str:
@@ -59,18 +67,23 @@ def choose(mode: str) -> str:
     return side
 
 
+def chosen():
+    """The branch a command chose for this process ("triton" or "pytorch"), None before any choice."""
+    return _CHOSEN[0]
+
+
 def side() -> str:
     """The branch this process runs: the chosen one, else the one a run that names no mode would take."""
-    if _CHOSEN[0] is not None:
-        return _CHOSEN[0]
+    if chosen() is not None:
+        return chosen()
     from neurobrix.core.runtime.engines import default_mode
     return side_of(default_mode()[0])
 
 
-def module(brick: str, sub: str = "") -> Any:
-    """`neurobrix.<side>.<brick>[.<sub>]` imported, for this process's branch; a branch whose directory this install
-    does not hold is refused by name (review finding-1), never a bare ModuleNotFoundError."""
-    where = side()
+def module(brick: str, sub: str = "", *, mode: Optional[str] = None) -> Any:
+    """`neurobrix.<side>.<brick>[.<sub>]` imported, for `mode` (or this process's branch); a branch whose directory
+    this install does not hold is refused by name (review finding-1), never a bare ModuleNotFoundError."""
+    where = side_of(mode) if mode is not None else side()
     try:
         return importlib.import_module(f"neurobrix.{where}.{brick}" + (f".{sub}" if sub else ""))
     except ModuleNotFoundError as exc:
@@ -82,9 +95,9 @@ def module(brick: str, sub: str = "") -> Any:
         raise
 
 
-def names(brick: str, sub: str, *members: str) -> Tuple[Any, ...]:
+def names(brick: str, sub: str, *members: str, mode: Optional[str] = None) -> Tuple[Any, ...]:
     """The members `members` of `module(brick, sub)`, in order; a member that is a submodule is imported."""
-    mod = module(brick, sub)
+    mod = module(brick, sub, mode=mode)
     out = []
     for name in members:
         if hasattr(mod, name):

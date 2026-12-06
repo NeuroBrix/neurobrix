@@ -102,7 +102,7 @@ def _fields_of(container: Path, key: str):
     hits = []
     for meta in list(container.glob("*.json")) + list(container.rglob("runtime/*.json")):
         try:
-            doc = json.loads(meta.read_text())
+            doc = json.loads(meta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         stack = [doc]

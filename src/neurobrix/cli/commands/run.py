@@ -234,7 +234,7 @@ def load_turns(args):
     if getattr(args, "prompt", None):
         raise SystemExit("ERROR: --turns plays its own messages; --prompt beside it would be ignored. Give one.")
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             turns = json.load(f)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"ERROR: --turns {path!r}: {exc}")
@@ -355,7 +355,7 @@ def binned_size(args, topo_path, height: int, width: int) -> tuple:
     (`binning_line`, the vendor's default; both branches pass here)."""
     from neurobrix.core.runtime.resolution.resolution_binning import bin_request, binning_line
     hw = {"height": height, "width": width}
-    line = binning_line(bin_request(json.load(open(topo_path)), hw, binning_asked(args)))
+    line = binning_line(bin_request(json.load(open(topo_path, encoding="utf-8")), hw, binning_asked(args)))
     if line:
         log.info(line)
     return hw["height"], hw["width"]
@@ -403,7 +403,7 @@ def _request_image_hw(args, cache_path):
         return None
     from neurobrix.core.module.vision.input_processor import conditioning_image_size, is_conditioning_image
     _topo_path = Path(cache_path) / "topology.json"
-    if is_conditioning_image(json.loads(_topo_path.read_text()) if _topo_path.exists() else {}, cache_path):
+    if is_conditioning_image(json.loads(_topo_path.read_text(encoding="utf-8")) if _topo_path.exists() else {}, cache_path):
         return conditioning_image_size(cache_path, _img_path, getattr(args, 'height', None),
                                        getattr(args, 'width', None))
     if getattr(args, 'height', None) or getattr(args, 'width', None):
@@ -425,7 +425,7 @@ def _request_image_hw(args, cache_path):
 def container_defaults(cache_path) -> dict:
     """The container's runtime/defaults.json, {} when it carries none."""
     defaults_path = Path(cache_path) / "runtime" / "defaults.json"
-    return json.load(open(defaults_path)) if defaults_path.exists() else {}
+    return json.load(open(defaults_path, encoding="utf-8")) if defaults_path.exists() else {}
 
 
 def note_the_size(cached_defaults: dict, args) -> None:
@@ -446,7 +446,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     anything."""
     InputConfig = _branch_door.names("prism", "", "InputConfig")[0]
     defaults_path = cache_path / "runtime" / "defaults.json"
-    cached_defaults = json.loads(defaults_path.read_text()) if defaults_path.exists() else {}
+    cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
     # Resolution for the Prism activation estimate MUST match the resolution the
     # executor actually generates at — otherwise Prism over/under-estimates the VAE
@@ -476,7 +476,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The topology as the executor reads it: the cache path's own file (the container
     # object answers an empty topology for an extracted directory).
     _topo_path = cache_path / "topology.json"
-    _topo_components = (json.load(open(_topo_path)).get("components") or {}) if _topo_path.exists() else {}
+    _topo_components = (json.load(open(_topo_path, encoding="utf-8")).get("components") or {}) if _topo_path.exists() else {}
     _cos = container_output_size(manifest, cached_defaults, _topo_components)
     height = _rt("height", args, cached_defaults, _fam_defaults,
                  extra=[("the input image's height", _img_hw[0] if _img_hw else None),
@@ -547,7 +547,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # text axis, a FLUX denoiser's packed inputs) — `pytorch.prism.flow_bindings`, one for the plan
     # and the derived census.
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
-    _flow = (FlowBindings(json.load(open(_topo_path)), cache_path, manifest.get("model_name"),
+    _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None))
              if _topo_path.exists() else None)
 
@@ -685,7 +685,7 @@ def _check_build_mode_gates(cache_path: Path, model_label: str, family: str, mod
     topo_path = cache_path / "topology.json"
     if not topo_path.exists():
         return
-    with open(topo_path) as f:
+    with open(topo_path, encoding="utf-8") as f:
         topo = json.load(f)
     refusal = build_refuses_mode(topo, mode)
     if refusal:

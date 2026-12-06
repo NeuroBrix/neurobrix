@@ -35,7 +35,7 @@ def _vae_latent_stats(ctx: Any) -> tuple:
     the vendor applies after vae.encode — ``latent = (latent - mean) * (1/std)``.
     """
     prof_path = ctx.pkg.cache_path / "components" / "vae" / "profile.json"
-    prof = json.loads(prof_path.read_text())
+    prof = json.loads(prof_path.read_text(encoding="utf-8"))
     cfg = prof.get("config") if isinstance(prof.get("config"), dict) else prof
     mean = cfg.get("latents_mean") or prof.get("latents_mean")
     std = cfg.get("latents_std") or prof.get("latents_std")

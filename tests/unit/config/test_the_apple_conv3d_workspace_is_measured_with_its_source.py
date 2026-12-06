@@ -12,5 +12,7 @@ def test_the_m4_pro_states_its_conv3d_workspace_law_and_where_it_was_measured():
     mem = (yaml.safe_load(APPLE.read_text()) or {}).get("memory") or {}
     assert float(mem["compiled_conv3d_workspace_input_fraction"]) >= 1.0
     assert int(mem["compiled_conv3d_workspace_floor_bytes"]) > 0
-    src = str(mem.get("compiled_conv3d_workspace_source") or "")
+    # the measurement that gave them is a comment beside the two values (a provenance text no code reads)
+    text = APPLE.read_text()
+    src = text[text.index("compiled_conv3d_workspace_floor_bytes:"):text.index("compiled_op_workspace:")]
     assert "measured" in src and "law.jsonl" in src, f"the conv3d workspace has no measurement named: {src!r}"

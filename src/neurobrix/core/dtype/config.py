@@ -225,3 +225,32 @@ def profile_device_supports_fp64(profile) -> bool:
                          f"fp64 ({answers!r}); one plan prices one answer, so a mixed profile is "
                          f"refused rather than decided by its first device")
     return next(iter(answers.values()))
+
+
+def graph_dtype_name(graph_dtype) -> Optional[str]:
+    """The component's graph dtype as a plain name ("bfloat16"), from what the container
+    carries (`torch_dtype`, "torch."-prefixed or not); None when it states none."""
+    if graph_dtype is None or graph_dtype == "":
+        return None
+    if hasattr(graph_dtype, "name") and type(graph_dtype).__name__ == "NBXDtype":
+        return graph_dtype.name
+    return str(graph_dtype).rsplit(".", 1)[-1]
+
+
+def profile_attention_operand_alignment(profile, alignment_reader) -> Optional[str]:
+    """`precision.attention_operands` of the hardware profile a plan TARGETS (a PrismProfile),
+    read via `alignment_reader(vendor_cfg)` from every device's vendor profile and refused if
+    they disagree; None for a profile with no device."""
+    if profile is None or not getattr(profile, "devices", None):
+        return None
+    from neurobrix.core.config import loader
+    answers = {}
+    for dev in profile.devices:
+        key = (getattr(dev.brand, "value", dev.brand), dev.architecture)
+        answers[key] = alignment_reader(loader.get_vendor_config(*key))
+    if len(set(answers.values())) > 1:
+        raise ValueError(f"ZERO FALLBACK: the profile's devices disagree on "
+                         f"precision.attention_operands ({answers!r}); one plan prices one "
+                         f"answer, so a mixed profile is refused rather than decided by its "
+                         f"first device")
+    return next(iter(answers.values()))

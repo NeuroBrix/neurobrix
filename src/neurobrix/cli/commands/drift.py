@@ -73,7 +73,7 @@ def cmd_drift(args) -> int:
         output = out / f"{name}_output"
         cmd = nbx + ["run", "--model", one_name] + request + flags + ["--output", str(output)]
         log = out / f"{name}.log"
-        with open(log, "w") as fh:
+        with open(log, "w", encoding="utf-8") as fh:
             fh.write("$ " + shlex.join(cmd) + "\n")      # the record is replayed with shlex.split: POSIX quoting
             fh.flush()
             rc = subprocess.run(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT).returncode
@@ -84,7 +84,7 @@ def cmd_drift(args) -> int:
     report = D.detect(arms[0][2], arms[1][2], bound=args.bound, top=args.top)
     text = D.describe(report)
     print(text)
-    (out / "drift.txt").write_text(text + "\n")
+    (out / "drift.txt").write_text(text + "\n", encoding="utf-8")
     (out / "drift.json").write_text(json.dumps({"model": args.model, "oracle": args.oracle, "request": request,
-                                                **report.to_dict()}, indent=1))
+                                                **report.to_dict()}, indent=1), encoding="utf-8")
     return 0

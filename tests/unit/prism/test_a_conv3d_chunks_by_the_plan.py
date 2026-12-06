@@ -17,11 +17,10 @@ import inspect
 
 import pytest
 
-from nbxtensor.ops import tiling_sizes as C3
+from neurobrix.pytorch import tiling_sizes as C3      # the PyTorch branch's sizes: its Prism and its chunked path
 
 
 def test_the_wrapper_no_longer_reads_the_drivers_free_bytes():
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
     assert "device_free_bytes" not in inspect.getsource(_nbx_conv_wrappers._conv3d_via_conv2d)
 
@@ -60,7 +59,9 @@ def test_the_plan_lists_exactly_the_conv3d_over_its_budget():
 def test_the_torch_chunked_path_equals_one_shot_conv3d(monkeypatch):
     torch = pytest.importorskip("torch")
     import torch.nn.functional as F
+    from neurobrix import branch_door
     from neurobrix.core.module.tiling_engine import conv3d_chunked
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["pytorch"])        # a torch tensor runs on the PyTorch branch
     monkeypatch.setattr(C3, "conv3d_chunk_bytes", lambda: 1)          # one output frame per chunk: every seam tested
     g = torch.Generator().manual_seed(0)
     for (st, pt, dt, kt) in [(1, 1, 1, 3), (2, 1, 1, 3), (1, 0, 2, 3), (1, 2, 1, 5)]:

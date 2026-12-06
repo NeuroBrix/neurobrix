@@ -667,7 +667,7 @@ def save_embeddings(outputs: Dict[str, Any], output_path: str, executor) -> str:
     import json
     result = extract_embeddings(outputs, executor)
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(output_path).write_text(json.dumps(result))
+    Path(output_path).write_text(json.dumps(result), encoding="utf-8")
     return output_path
 
 

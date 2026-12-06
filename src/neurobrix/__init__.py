@@ -7,7 +7,7 @@ import re as _re
 # Works in both dev mode (PYTHONPATH=src) and pip-installed mode.
 _pyproject = _Path(__file__).resolve().parents[2] / "pyproject.toml"
 if _pyproject.exists():
-    _m = _re.search(r'^version\s*=\s*"([^"]+)"', _pyproject.read_text(), _re.MULTILINE)
+    _m = _re.search(r'^version\s*=\s*"([^"]+)"', _pyproject.read_text(encoding="utf-8"), _re.MULTILINE)
     __version__ = _m.group(1) if _m else "0.0.0-dev"
 else:
     # pip-installed: pyproject.toml not available, use package metadata

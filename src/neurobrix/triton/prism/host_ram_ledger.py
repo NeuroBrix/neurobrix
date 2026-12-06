@@ -14,9 +14,35 @@ One ledger, no second budget:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
-from neurobrix.triton.prism.zero3_window import Zero3GrantRefused
+from neurobrix.triton.prism.zero3_window import Zero3GrantRefused, zero3_grant_mb, zero3_window_mb as _zw_window_mb
+
+
+class HostDenseBudgetError(RuntimeError):
+    """Refusal when a discrete expert store's dense weights exceed the remaining host budget."""
+
+    def __init__(self, component: str, dense_mb: float, room_mb: float, others_mb: float = 0.0):
+        self.component, self.dense_mb, self.room_mb, self.others_mb = component, dense_mb, room_mb, others_mb
+        super().__init__(
+            f"ZERO FALLBACK: '{component}' needs {dense_mb:.0f} MB on the host for its dense weights, "
+            f"leaving {room_mb:.0f} MB against the host budget (already holding {others_mb:.0f} MB)"
+        )
+
+
+class HostPageReleaseUnsupportedError(RuntimeError):
+    """Refusal when compiled file-backed experts are needed on a platform lacking mmap.madvise(MADV_DONTNEED)."""
+
+    def __init__(self, component: str):
+        self.component = component
+        super().__init__(
+            f"ZERO FALLBACK: '{component}' cannot map file-backed experts on this platform without "
+            "mmap.madvise(MADV_DONTNEED)"
+        )
+
+
+class UnifiedExpertStoreRoomError(RuntimeError):
+    """Refusal when a unified expert store's remaining card room falls below its dense + top_k floor."""
 
 
 @dataclass
@@ -122,6 +148,8 @@ def decoded_constants_mb(
 def discrete_entry_host_mb(
     allocations, comp_mem, devices, profile, container, strategy: str, name: str, alloc, *,
     ops: Mapping[str, Callable], topologies: Mapping, mode: str,
+    component_dtypes: Optional[Mapping[str, str]] = None,
+    target_dtype: Optional[str] = None,
 ) -> float:
     """MB of host RAM held by component `name` for entry checks or settled plan ledger."""
     mem = comp_mem[name]
@@ -157,7 +185,8 @@ def discrete_entry_host_mb(
     dtype_str = ops["comp_dtype"](container, name)
     mult = dev.get_cost_multiplier(dtype_str)
     store = ops["store_budget"](name, mem.weight_mb * mult, ops["usable_mb"](dev) - held_mb, mult)
-    can_read = ops["can_read_files"](topologies.get(name), container, dtype_str, ops["engine_of"](mode))
+    compute_dtype = (component_dtypes or {}).get(name) or target_dtype or dtype_str
+    can_read = ops["can_read_files"](topologies.get(name), container, compute_dtype, ops["engine_of"](mode))
     if store is not None and can_read:
         return floor[0]
     return ops["host_held"](floor, mem.weight_mb, None)
@@ -166,6 +195,8 @@ def discrete_entry_host_mb(
 def solver_host_ram_ledger(
     allocations, comp_mem, devices, profile, container, *,
     strategy: str, ops: Mapping[str, Callable], topologies: Mapping, mode: str,
+    component_dtypes: Optional[Mapping[str, str]] = None,
+    target_dtype: Optional[str] = None,
     exclude: Optional[str] = None, holding: Optional[str] = None,
     single_component_only: bool = False,
     layer_stream_host_held: Optional[Mapping[str, Any]] = None,
@@ -178,6 +209,7 @@ def solver_host_ram_ledger(
         name: discrete_entry_host_mb(
             allocations, comp_mem, devices, profile, container, strategy, name, alloc,
             ops=ops, topologies=topologies, mode=mode,
+            component_dtypes=component_dtypes, target_dtype=target_dtype,
         )
         for name, alloc in allocations.items()
         if name in comp_mem
@@ -204,13 +236,10 @@ def zero3_device_costs(
     plan, by_name: Mapping[str, Any], dev, profile, granted: Mapping[str, int],
     lm: Optional[str], kv_priced: int, kv_planned: int, *,
     is_unified: Callable, live_act_mb: Callable, graph_constants_mb: Callable, container,
-    holding: Optional[str] = None, window_mb: Optional[Callable[[str], float]] = None,
 ) -> Dict[str, int]:
-    """Per-component device byte costs while settling a zero3/expert_store component (`holding`): a zero3 component or
+    """Per-component device byte costs while settling a zero3/expert_store component: a zero3 component or
     an expert store its activations and overhead, its grant when it came first, an expert store on a unified device its
-    graph constants; a zero3 component granted after `holding` the window of its own pass too (`window_mb`, at no
-    residency: its widest) — granted first, a component took every MB beside the later one's activations and left it a
-    room under its window, over the usable part while it ran; any other component its whole cost."""
+    graph constants; any other component its whole cost."""
     mib = 1024 * 1024
     costs: Dict[str, int] = {}
     for n, m in plan.component_memory.items():
@@ -219,8 +248,6 @@ def zero3_device_costs(
             c = int(live_act_mb(m, by_name.get(a.device, dev)) * mib) + int(m.overhead_bytes) + granted.get(n, 0)
             if a.strategy == "expert_store" and is_unified(a.device, profile):
                 c += int(graph_constants_mb(container, n, by_name.get(a.device) or dev) * mib)
-            if a.strategy == "zero3" and window_mb is not None and n != holding and n not in granted:
-                c += int(window_mb(n) * mib)
         else:
             c = int(m.total_bytes)
         if n == lm:
@@ -257,12 +284,10 @@ def settle_candidate_host_budget(
 
     try:
         settle_zero3(container, plan, strat_devices, profile)
-    except Zero3GrantRefused as exc:
+    # Typed refusals make this zero3/unified placement infeasible here; declining records the reason
+    # in _rejected and lets Prism step down cleanly.
+    except (Zero3GrantRefused, HostDenseBudgetError, HostPageReleaseUnsupportedError, UnifiedExpertStoreRoomError) as exc:
         return _decline(str(exc))
-    except RuntimeError as exc:
-        if "needs" in str(exc) and "for its dense weights" in str(exc):
-            return _decline(str(exc))
-        raise
     ledger = host_ledger(
         plan.components, plan.component_memory, strat_devices, profile, container,
         strategy=plan.strategy,
@@ -272,3 +297,387 @@ def settle_candidate_host_budget(
     if not ledger.fits:
         return _decline(f"settled host RAM {ledger.total_mb:.0f} MB exceeds host budget {ledger.budget_mb:.0f} MB")
     return plan, cand_mem, None
+
+
+def peer_store_device_floors(
+    z3, current_name: str, plan, by_name: Mapping[str, Any], dev, container, *,
+    granted: Mapping[str, int], floor_fn: Callable, comp_dtype_fn: Callable,
+) -> Dict[str, int]:
+    """Minimum device byte floors for store-capable `z3` peers on the same device not yet granted."""
+    import math
+    mib = 1024 * 1024
+    cur_dev = plan.components[current_name].device
+    idx = z3.index(current_name)
+    peers: Dict[str, int] = {}
+    for peer in z3[idx + 1:]:
+        if peer in granted:
+            continue
+        p_alloc = plan.components[peer]
+        if p_alloc.device != cur_dev:
+            continue
+        p_dev = by_name.get(p_alloc.device, dev)
+        p_mult = p_dev.get_cost_multiplier(comp_dtype_fn(container, peer))
+        p_floor = floor_fn(peer, plan.component_memory[peer].weight_mb * p_mult, p_mult)
+        if p_floor is not None:
+            peers[peer] = int(math.ceil((p_floor[0] + p_floor[1]) * mib))
+    return peers
+
+
+def streaming_window_mb(ops: Mapping[str, Callable], container, name: str, dev, profile) -> float:
+    """Streaming window MB on `dev` for `name` (0 on unified devices)."""
+    if ops["is_unified"](dev.device_string, profile):
+        return 0.0
+    return float(ops["window_mb"](container, name, dev, profile))
+
+
+def _resolve_granted_windows(
+    ops: Mapping[str, Callable], plan, dev, profile, container,
+    granted: Mapping[str, int], granted_windows: Optional[Mapping[str, int]],
+) -> Mapping[str, int]:
+    """Return `{component: window_bytes}` on `dev` for granted ordinary zero3 peers that stream blocks."""
+    if granted_windows is not None:
+        return granted_windows
+    if not granted:
+        return {}
+    import math
+    mib = 1024 * 1024
+    out: Dict[str, int] = {}
+    for g, g_bytes in granted.items():
+        a = plan.components.get(g)
+        m = plan.component_memory.get(g)
+        if a is None or m is None or a.strategy != "zero3" or a.device != dev.device_string:
+            continue
+        g_mult = dev.get_cost_multiplier(ops["comp_dtype"](container, g))
+        if g_bytes < int(m.weight_mb * g_mult * mib):
+            w_mb = streaming_window_mb(ops, container, g, dev, profile)
+            if w_mb > 0:
+                out[g] = int(math.ceil(w_mb * mib))
+    return out
+
+
+def _ungranted_peer_windows(
+    ops: Mapping[str, Callable], plan, dev, profile, container,
+    granted: Mapping[str, int], name: str,
+) -> Dict[str, int]:
+    """Return `{component: window_bytes}` on `dev` for ungranted non-store zero3 peers."""
+    import math
+    mib = 1024 * 1024
+    out: Dict[str, int] = {}
+    floor_fn = ops.get("floor")
+    for u, a in plan.components.items():
+        if u == name or u in granted or a.strategy != "zero3" or a.device != dev.device_string:
+            continue
+        if floor_fn is not None and u in plan.component_memory:
+            u_mult = dev.get_cost_multiplier(ops["comp_dtype"](container, u))
+            if floor_fn(u, plan.component_memory[u].weight_mb * u_mult, u_mult) is not None:
+                continue
+        w_mb = streaming_window_mb(ops, container, u, dev, profile)
+        if w_mb > 0:
+            out[u] = int(math.ceil(w_mb * mib))
+    return out
+
+
+def zero3_device_peak_mb(
+    ops: Mapping[str, Callable], plan, container, dev, costs: Mapping[str, int],
+    lm: Optional[str], kv_planned: int, name: str, *,
+    granted_windows: Optional[Mapping[str, int]] = None,
+    self_window_mb: float = 0.0,
+    ungranted_windows: Optional[Mapping[str, int]] = None,
+) -> float:
+    """Peak device MB around `name`, charging `self_window_mb` and any co-resident zero3 peer windows."""
+    mib = 1024 * 1024
+    dev_str = dev.device_string
+    def _dev_costs(c_map: Mapping[str, int]) -> Dict[str, int]:
+        return {
+            comp: c for comp, c in c_map.items()
+            if plan.components.get(comp) is not None and plan.components[comp].device == dev_str
+        }
+    lm_alloc = plan.components.get(lm) if lm is not None else None
+    lm_on_dev = lm_alloc is not None and lm_alloc.device == dev_str
+    kv_outliving = kv_planned if lm_on_dev else 0
+    on_demand = ops["loads_on_demand"](plan.strategy)
+    def _peak(c_map: Mapping[str, int]) -> int:
+        local = _dev_costs(c_map)
+        if on_demand:
+            return int(ops["phase_peak"](container, local, outliving=kv_outliving, owner=lm if lm_on_dev else None, holding=name))
+        return sum(local.values())
+    best_mb = _peak(costs) / mib + max(0.0, float(self_window_mb))
+    for w_map in (granted_windows, ungranted_windows):
+        for g, win_b in (w_map or {}).items():
+            if win_b <= 0 or g not in costs or g == name:
+                continue
+            a = plan.components.get(g)
+            if a is not None and a.device == dev.device_string:
+                best_mb = max(best_mb, _peak({**costs, g: costs[g] + int(win_b)}) / mib)
+    return best_mb
+
+
+def zero3_device_room(
+    ops: Mapping[str, Callable], plan, by_name: Mapping[str, Any], dev, profile, container,
+    granted: Mapping[str, int], lm: Optional[str], kv_priced: int, kv_planned: int,
+    name: str, window_mb: float, granted_windows: Optional[Mapping[str, int]] = None,
+) -> Tuple[float, float]:
+    """Return `(held_mb, room_mb)` for `name`, charging co-resident granted zero3 windows on `dev`."""
+    costs = zero3_device_costs(
+        plan, by_name, dev, profile, granted, lm, kv_priced, kv_planned,
+        is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
+        graph_constants_mb=ops["graph_constants_mb"], container=container,
+    )
+    windows = _resolve_granted_windows(ops, plan, dev, profile, container, granted, granted_windows)
+    ungranted = _ungranted_peer_windows(ops, plan, dev, profile, container, granted, name)
+    held_mb = zero3_device_peak_mb(
+        ops, plan, container, dev, costs, lm, kv_planned, name,
+        granted_windows=windows, self_window_mb=0.0, ungranted_windows=ungranted,
+    )
+    peak_mb = zero3_device_peak_mb(
+        ops, plan, container, dev, costs, lm, kv_planned, name,
+        granted_windows=windows, self_window_mb=window_mb, ungranted_windows=ungranted,
+    )
+    return held_mb, ops["usable_mb"](dev) - peak_mb
+
+
+def _peer_held_mb(
+    ops: Mapping[str, Callable], z3, name: str, plan, by_name: Mapping[str, Any], dev, profile, container,
+    granted: Mapping[str, int], lm: Optional[str], kv_priced: int, kv_planned: int,
+    granted_windows: Optional[Mapping[str, int]] = None, self_window_mb: float = 0.0,
+    include_peer_windows: bool = True,
+    peer_floors: Optional[Mapping[str, int]] = None,
+    extra_windows: Optional[Mapping[str, int]] = None,
+) -> Optional[float]:
+    """Device MB held around `name` when ungranted store-capable peers reserve their minimum device floors."""
+    peers = peer_floors if peer_floors is not None else peer_store_device_floors(
+        z3, name, plan, by_name, dev, container,
+        granted=granted, floor_fn=ops["floor"], comp_dtype_fn=ops["comp_dtype"],
+    )
+    if not peers:
+        return None
+    p_granted = {**granted, **peers}
+    p_costs = zero3_device_costs(
+        plan, by_name, dev, profile, p_granted, lm, kv_priced, kv_planned,
+        is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
+        graph_constants_mb=ops["graph_constants_mb"], container=container,
+    )
+    windows = _resolve_granted_windows(ops, plan, dev, profile, container, granted, granted_windows) if include_peer_windows else {}
+    if include_peer_windows:
+        ungranted = extra_windows if extra_windows is not None else _ungranted_peer_windows(ops, plan, dev, profile, container, p_granted, name)
+    else:
+        ungranted = {}
+    return zero3_device_peak_mb(
+        ops, plan, container, dev, p_costs, lm, kv_planned, name,
+        granted_windows=windows, self_window_mb=self_window_mb, ungranted_windows=ungranted,
+    )
+
+
+def _solo_store_avail_mb(
+    ops: Mapping[str, Callable], plan, by_name: Mapping[str, Any], dev, profile, container,
+    granted: Mapping[str, int], lm: Optional[str], kv_priced: int, kv_planned: int,
+    name: str, room_mb: float, window_mb: float, windows: Mapping[str, int],
+) -> float:
+    """Room available on `dev` for `name`'s store before peer store floor reservations."""
+    avail = room_mb + window_mb
+    ungranted = _ungranted_peer_windows(ops, plan, dev, profile, container, granted, name)
+    if not windows and not ungranted:
+        return avail
+    _, w_room = zero3_device_room(
+        ops, plan, by_name, dev, profile, container, granted, lm, kv_priced, kv_planned,
+        name, 0.0, granted_windows=windows,
+    )
+    return min(avail, w_room)
+
+
+def store_budget_with_peers(
+    ops: Mapping[str, Callable], z3, name: str, plan, by_name: Mapping[str, Any], dev, profile, container,
+    granted: Mapping[str, int], lm: Optional[str], kv_priced: int, kv_planned: int,
+    room_mb: float, window_mb: float, weight_mb: float, mult: float,
+    granted_windows: Optional[Mapping[str, int]] = None,
+):
+    """Size `name`'s expert store reserving peer store minimum device floors on the same card first."""
+    windows = _resolve_granted_windows(ops, plan, dev, profile, container, granted, granted_windows)
+    avail = _solo_store_avail_mb(
+        ops, plan, by_name, dev, profile, container, granted, lm, kv_priced, kv_planned,
+        name, room_mb, window_mb, windows,
+    )
+    store = ops["store_budget"](name, weight_mb, avail, mult)
+    if store is None:
+        return None
+    p_held = _peer_held_mb(
+        ops, z3, name, plan, by_name, dev, profile, container, granted, lm, kv_priced, kv_planned,
+        granted_windows=windows, self_window_mb=0.0,
+    )
+    floor = ops["floor"](name, weight_mb, mult)
+    if p_held is None:
+        return None if (floor is not None and store[1] < floor[1]) else store
+    p_store = ops["store_budget"](name, weight_mb, ops["usable_mb"](dev) - p_held, mult)
+    if p_store is None or (floor is not None and p_store[1] < floor[1]):
+        return None
+    return p_store
+
+
+def _feasible_peer_routes(
+    ops: Mapping[str, Callable], z3, name: str, plan, by_name: Mapping[str, Any], dev, profile, container,
+    granted: Mapping[str, int], lm: Optional[str], kv_priced: int, kv_planned: int,
+    windows: Mapping[str, int], window_mb: float,
+) -> Tuple[Dict[str, int], Dict[str, int]]:
+    """Split ungranted store-capable peers into feasible store floors and ordinary-window fallbacks."""
+    import math
+    mib = 1024 * 1024
+    usable = ops["usable_mb"](dev)
+    extra_windows = _ungranted_peer_windows(ops, plan, dev, profile, container, granted, name)
+    peer_floors = peer_store_device_floors(
+        z3, name, plan, by_name, dev, container,
+        granted=granted, floor_fn=ops["floor"], comp_dtype_fn=ops["comp_dtype"],
+    )
+    feasible: Dict[str, int] = {}
+    for peer, floor_b in peer_floors.items():
+        p_costs = zero3_device_costs(
+            plan, by_name, dev, profile, {**granted, **feasible, peer: floor_b}, lm, kv_priced, kv_planned,
+            is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
+            graph_constants_mb=ops["graph_constants_mb"], container=container,
+        )
+        peak_mb = zero3_device_peak_mb(
+            ops, plan, container, dev, p_costs, lm, kv_planned, name,
+            granted_windows=windows, self_window_mb=window_mb, ungranted_windows=extra_windows,
+        )
+        if peak_mb <= usable:
+            feasible[peer] = floor_b
+        else:
+            w_mb = streaming_window_mb(ops, container, peer, dev, profile)
+            if w_mb > 0:
+                extra_windows[peer] = int(math.ceil(w_mb * mib))
+    return feasible, extra_windows
+
+
+def zero3_room_with_peers(
+    ops: Mapping[str, Callable], z3, name: str, plan, by_name: Mapping[str, Any], dev, profile, container,
+    granted: Mapping[str, int], lm: Optional[str], kv_priced: int, kv_planned: int,
+    held_mb: float, room_mb: float, window_mb: float, weight_mb: float, mult: float,
+    granted_windows: Optional[Mapping[str, int]] = None,
+) -> Tuple[float, float, float, float]:
+    """Return `(base_held_mb, base_room_mb, peer_held_mb, peer_room_mb)` for zero3 fallback."""
+    windows = _resolve_granted_windows(ops, plan, dev, profile, container, granted, granted_windows)
+    feasible, extra_windows = _feasible_peer_routes(
+        ops, z3, name, plan, by_name, dev, profile, container,
+        granted, lm, kv_priced, kv_planned, windows, window_mb,
+    )
+    usable = ops["usable_mb"](dev)
+    if feasible:
+        p_base = _peer_held_mb(
+            ops, z3, name, plan, by_name, dev, profile, container, granted, lm, kv_priced, kv_planned,
+            granted_windows=windows, self_window_mb=0.0, include_peer_windows=False,
+            peer_floors=feasible, extra_windows=extra_windows,
+        )
+        p_held = _peer_held_mb(
+            ops, z3, name, plan, by_name, dev, profile, container, granted, lm, kv_priced, kv_planned,
+            granted_windows=windows, self_window_mb=0.0, include_peer_windows=True,
+            peer_floors=feasible, extra_windows=extra_windows,
+        )
+        p_peak = _peer_held_mb(
+            ops, z3, name, plan, by_name, dev, profile, container, granted, lm, kv_priced, kv_planned,
+            granted_windows=windows, self_window_mb=window_mb, include_peer_windows=True,
+            peer_floors=feasible, extra_windows=extra_windows,
+        )
+        return p_base, usable - p_base, p_held, usable - p_peak
+    costs = zero3_device_costs(
+        plan, by_name, dev, profile, granted, lm, kv_priced, kv_planned,
+        is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
+        graph_constants_mb=ops["graph_constants_mb"], container=container,
+    )
+    base_held = zero3_device_peak_mb(ops, plan, container, dev, costs, lm, kv_planned, name)
+    if not windows and not extra_windows:
+        return base_held, usable - base_held, held_mb, room_mb
+    w_held = zero3_device_peak_mb(
+        ops, plan, container, dev, costs, lm, kv_planned, name,
+        granted_windows=windows, self_window_mb=0.0, ungranted_windows=extra_windows,
+    )
+    w_peak = zero3_device_peak_mb(
+        ops, plan, container, dev, costs, lm, kv_planned, name,
+        granted_windows=windows, self_window_mb=window_mb, ungranted_windows=extra_windows,
+    )
+    return base_held, usable - base_held, max(held_mb, w_held), min(room_mb, usable - w_peak)
+
+
+def discrete_store_can_read_files(
+    container, topologies: Mapping, component_dtypes: Optional[Mapping[str, str]], target_dtype: Optional[str],
+    mode: str, comp_name: str, comp_alloc, can_read_fn: Callable, engine_of_fn: Callable,
+) -> bool:
+    """True when `comp_name` can read file-backed experts without conversion."""
+    topo = (topologies or {}).get(comp_name)
+    comp_dtype = (component_dtypes or {}).get(comp_name) or target_dtype or comp_alloc.dtype
+    return bool(can_read_fn(topo, container, comp_dtype, engine_of_fn(mode)))
+
+
+def place_discrete_stores(
+    discrete_stores, profile, place_fn: Callable,
+    container=None, topologies: Optional[Mapping] = None,
+    component_dtypes: Optional[Mapping[str, str]] = None,
+    target_dtype: Optional[str] = None, mode: str = "compiled",
+    can_read_fn: Optional[Callable] = None, engine_of_fn: Optional[Callable] = None,
+) -> None:
+    """Reserve dense host weights only for file-compatible stores before assigning host pinning;
+    incompatible stores keep full routed-weight reservations until pinned."""
+    cpu = getattr(profile, "cpu", None)
+    if cpu and cpu.ram_mb > 0:
+        for name, alloc, _mult in discrete_stores:
+            if can_read_fn is None or discrete_store_can_read_files(
+                container, topologies or {}, component_dtypes, target_dtype, mode, name, alloc,
+                can_read_fn, engine_of_fn,
+            ):
+                alloc.expert_host_pinned_mb = 0.0
+    for name, alloc, mult in discrete_stores:
+        place_fn(name, alloc, mult)
+
+
+def apply_unified_expert_files(
+    alloc, plan, name: str, store, usable_mb: float, held_mb: float, room_mb: float,
+    consts_mb: float, mib: int = 1024 * 1024,
+) -> None:
+    """Validate card room and update plan memory for a unified file-backed expert store."""
+    if store is None:
+        raise UnifiedExpertStoreRoomError(
+            f"ZERO FALLBACK: '{name}' was placed as an expert store on {alloc.device} and its "
+            f"room is {room_mb:.0f} MB (usable {usable_mb:.0f} MB - held "
+            f"{held_mb:.0f} MB with the KV cache as planned), below its dense part and the "
+            f"widest top_k experts — the floor it was accepted at"
+        )
+    alloc.expert_files = True
+    m = plan.component_memory[name]
+    before_mb = alloc.memory_mb
+    alloc.memory_mb = m.activation_mb + m.overhead_bytes / mib + store[0] + store[1] + consts_mb
+    plan.total_memory_mb += alloc.memory_mb - before_mb
+
+
+def apply_zero3_residency(
+    ops: Mapping[str, Callable], z3, name: str, plan, by_name: Mapping[str, Any], dev, profile, container,
+    granted: Dict[str, int], residency: Dict[str, str], lm: Optional[str], kv_priced: int, kv_planned: int,
+    held_mb: float, room_mb: float, window_mb: float, weight_mb: float, mult: float, mib: int = 1024 * 1024,
+    granted_windows: Optional[Mapping[str, int]] = None,
+) -> None:
+    """Grant ordinary zero3 residency leaving room for peer floors, co-resident windows, and non-block weights."""
+    import math
+    base_held, base_room, peer_held, peer_room = zero3_room_with_peers(
+        ops, z3, name, plan, by_name, dev, profile, container,
+        granted, lm, kv_priced, kv_planned, held_mb, room_mb, window_mb, weight_mb, mult,
+        granted_windows=granted_windows,
+    )
+    alloc = plan.components[name]
+    usable = ops["usable_mb"](dev)
+    peer_cap = usable - peer_held
+    blocks = ops["zero3_blocks"](container, name)
+    who = f"'{name}' on {alloc.device} (usable {usable:.0f} MB - held {base_held:.0f} MB with the KV cache as planned)"
+    resident, eff_win = zero3_grant_mb(blocks, base_room, weight_mb, who)
+    if resident > peer_cap:
+        resident = float(int(max(0.0, peer_cap)))
+        eff_win = _zw_window_mb(blocks, resident)
+        if resident + eff_win > base_room:
+            resident = float(int(max(0.0, min(resident, base_room - eff_win))))
+            eff_win = _zw_window_mb(blocks, resident)
+        if resident + eff_win > base_room:
+            raise Zero3GrantRefused(
+                f"zero3 grant refused: {who} streams its weights through a {eff_win:.0f} MB window and its "
+                f"room there is {max(base_room, 0.0):.0f} MB: nothing of it stays resident and the window does not fit"
+            )
+    alloc.resident_weight_mb = resident
+    granted[name] = int(alloc.resident_weight_mb * mib)
+    if isinstance(granted_windows, dict) and alloc.strategy == "zero3" and eff_win > 0 and alloc.resident_weight_mb < weight_mb:
+        granted_windows[name] = int(math.ceil(eff_win * mib))
+    residency[name] = f"usable {usable:.0f} MB - held {base_held:.0f} MB - window {eff_win:.0f} MB"

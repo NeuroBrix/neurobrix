@@ -42,7 +42,7 @@ def _component_dag(ctx: Any, comp_name: str) -> Optional[Dict[str, Any]]:
         gp = cache_path / "components" / comp_name / "graph.json"
         if gp.exists():
             try:
-                return json.loads(gp.read_text())
+                return json.loads(gp.read_text(encoding="utf-8"))
             except Exception:
                 return None
     return None

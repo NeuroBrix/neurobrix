@@ -45,10 +45,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 
-from neurobrix.core.dtype.config import compiled_constant_dtype, compiled_weight_dtype
+from nbxtensor.dtype import outputs as _nbx_outputs
+from neurobrix.core.dtype.config import (
+    compiled_constant_dtype,
+    compiled_weight_dtype,
+    graph_dtype_name,
+)
 from neurobrix.core.dtype.entry_width import enters_at_built_width
 from neurobrix.pytorch.prism.layer_partition import is_seam_tensor
-from neurobrix.triton import dtype as _tdt
 from neurobrix.core.dtype.built_island import is_built_fp32_island   # the engines' one predicate
 from nbxtensor.dtype import itemsize as _itemsize
 
@@ -459,7 +463,7 @@ class _Rules:
         # The component's GRAPH dtype — the container's built `torch_dtype`, the source
         # both engines read (TritonSequence / TritonSequentialDispatcher / DtypeEngine
         # `graph_dtype`): the AMP_FP32 cast-back rule reads it under bf16 compute.
-        self.graph_dtype = _tdt.graph_dtype_name(dag.get("torch_dtype"))
+        self.graph_dtype = graph_dtype_name(dag.get("torch_dtype"))
         self.native_bf16 = bool(has_native_bf16)
         self.contract = contract
         self.tiling = tiling
@@ -702,9 +706,9 @@ class _AtenRules(_Rules):
                 # (the library's rule, nbxtensor/dtype/outputs.py, which both engines import):
                 # bf16 -> bf16 on a bf16 graph (unless built float32 and not narrowed), fp32 on another;
                 # fp16 -> C only when narrowed (and built float32 keeps fp32 unless narrowed).
-                return _tdt.amp_fp32_output_dtype(
+                return _nbx_outputs.amp_fp32_output_dtype(
                     c, self.graph_dtype, False, contract and uid in self.contract.narrow_op_uids,
-                    _tdt.built_output_dtype_name(op))
+                    _nbx_outputs.built_output_dtype_name(op))
             if name in ATEN_AMP_FP16_OPS:                                   # :754-791
                 if is_built_fp32_island(op, self.graph_dtype):
                     return "float32"        # the build's own fp32 island: `_make_fp32_wrapper`, fp32 kept

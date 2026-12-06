@@ -85,7 +85,7 @@ def _snapshot(ops):
 
 def runtime_rewrites(dag) -> int:
     """How many shape args the engine's promotion pass turns symbolic."""
-    from neurobrix.triton.promotion import _spatial_promotion_pass
+    from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
     ops = copy.deepcopy(dag["ops"])
     symbols = (dag.get("symbolic_context") or {}).get("symbols") or {}
     before = _snapshot(ops)

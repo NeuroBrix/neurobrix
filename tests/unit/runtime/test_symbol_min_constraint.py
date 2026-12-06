@@ -112,8 +112,8 @@ def test_the_triton_binder_has_exactly_one_write_site():
     import pathlib
 
     path = (pathlib.Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-            / "triton" / "symbols.py")
-    assert path.is_file(), f"triton symbol resolver not found at {path}"
+            / "core" / "runtime" / "symbols.py")
+    assert path.is_file(), f"symbol resolver not found at {path}"
     tree = ast.parse(path.read_text(), filename=str(path))
     writes = [
         node.lineno
@@ -132,7 +132,6 @@ def test_the_real_vace_table_refuses_the_extent_that_failed():
     """Integration pin on the container that exposed this: the vae_encoder's
     `time` symbol declares min 1, and the run that failed bound it to 0."""
     import json
-    import os
 
     from neurobrix.core.runtime.shape_resolver import (
         ShapeResolutionError, SymbolicShapeResolver)

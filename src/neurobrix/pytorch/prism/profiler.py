@@ -687,7 +687,7 @@ class ActivationProfiler:
         if not graph_path.exists():
             raise FileNotFoundError(f"Graph not found: {graph_path}")
 
-        with open(graph_path, 'r') as f:
+        with open(graph_path, 'r', encoding="utf-8") as f:
             dag = json.load(f)
 
         return cls(dag)
@@ -941,7 +941,7 @@ class ActivationProfiler:
         (`tiling_sizes.tiled_conv2d_band_bytes`), at the request's shapes: the band's input copied at the conv's output
         width (the wrappers cast the band to the output's dtype) and the band's output at that width. One rule for the
         activation walk and the layer partitioner (`LayerPartitioner(op_extra=...)`)."""
-        from nbxtensor.ops.tiling_sizes import tiled_conv2d_band_bytes
+        from neurobrix.pytorch.tiling_sizes import tiled_conv2d_band_bytes
         x_tid, w_tid = op["input_tensor_ids"][0], op["input_tensor_ids"][1]
         out_tid = op["output_tensor_ids"][0]
         x_shape = self._resolve_shape(self.tensors.get(x_tid, {}), symbol_map)
@@ -1449,7 +1449,7 @@ class ActivationProfiler:
             _name = str(self.dag.get("component_name") or "component")
             _path = os.path.join(_curve_dir, f"{_name}.{mode}.{os.getpid()}.{id(_curve_dump)}.jsonl")
             os.makedirs(_curve_dir, exist_ok=True)
-            with open(_path, "w") as _fh:
+            with open(_path, "w", encoding="utf-8") as _fh:
                 _fh.write(_json.dumps({"component": _name, "mode": mode, "binding": binding,
                                        "symbols": {k: (v if isinstance(v, (int, float)) else str(v)) for k, v in symbol_map.items()},
                                        "widths": widths is not None, "peak_bytes": peak_bytes, "peak_op": peak_op_uid,
@@ -1481,7 +1481,7 @@ class ActivationProfiler:
             # 20-45 GB against the same line and clears it with or without the
             # resident term.
             if safety is None:
-                from nbxtensor.ops.tiling_sizes import op_budget_fraction
+                from neurobrix.pytorch.tiling_sizes import op_budget_fraction
                 safety = op_budget_fraction()
             threshold = int(vram_per_gpu_bytes * safety) - max(0, int(resident_bytes))
             for op_uid in self.execution_order:

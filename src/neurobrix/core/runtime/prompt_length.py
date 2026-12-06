@@ -150,7 +150,7 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
 
 def generation_type(root: Path) -> Optional[str]:
     """The flow's generation type the container declares (`topology.json` flow.generation.type), or None."""
-    topo = json.loads((Path(root) / "topology.json").read_text())
+    topo = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
     return ((topo.get("flow") or {}).get("generation") or {}).get("type")
 
 
@@ -158,7 +158,7 @@ def container_tokenizer(root: Path):
     """The container's tokenizer module, where the executor loads it from; a named refusal when it has none."""
     from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
     root = Path(root)
-    topo = json.loads((root / "topology.json").read_text())
+    topo = json.loads((root / "topology.json").read_text(encoding="utf-8"))
     tok = (topo.get("modules") or {}).get("tokenizer")
     path = ((tok.get("path") if isinstance(tok, dict) else tok) or "modules/tokenizer")   # the executor's default
     if not (root / str(path).rstrip("/")).exists():
@@ -172,7 +172,7 @@ def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = 
     root = Path(root)
     if defaults is None:
         p = root / "runtime" / "defaults.json"
-        defaults = json.loads(p.read_text()) if p.exists() else {}
+        defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     return len(prompt_token_ids(container_tokenizer(root), prompt, defaults,
                                 generation_type(root) == "autoregressive_image",
                                 declared_chat_mode(defaults)))

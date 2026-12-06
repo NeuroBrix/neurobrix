@@ -243,12 +243,12 @@ def _write_component_files(comp_path: Path, cname: str, spec: Dict[str, Any]) ->
         for fname, cfg_obj in cfg_files.items():
             target = _safe_child_path(comp_path, fname, field="config_filename")
             if isinstance(cfg_obj, dict):
-                target.write_text(json.dumps(cfg_obj, allow_nan=False))
+                target.write_text(json.dumps(cfg_obj, allow_nan=False), encoding="utf-8")
     elif isinstance(spec.get("config"), dict):
-        (comp_path / "config.json").write_text(json.dumps(spec["config"], allow_nan=False))
+        (comp_path / "config.json").write_text(json.dumps(spec["config"], allow_nan=False), encoding="utf-8")
     for key in ("profile", "graph", "runtime", "stream", "stream_first", "stream_next"):
         if isinstance(spec.get(key), dict):
-            (comp_path / f"{key}.json").write_text(json.dumps(spec[key], allow_nan=False))
+            (comp_path / f"{key}.json").write_text(json.dumps(spec[key], allow_nan=False), encoding="utf-8")
 
 
 def materialize_plan_inputs(plan_inputs: Dict[str, Any], root_dir: Path) -> Tuple[NBXContainer, Path]:
@@ -288,12 +288,12 @@ def materialize_plan_inputs(plan_inputs: Dict[str, Any], root_dir: Path) -> Tupl
         rt_dir = _safe_child_path(cdir, "runtime", field="runtime_dir")
 
     cdir.mkdir(parents=True, exist_ok=True)
-    (cdir / "manifest.json").write_text(json.dumps(manifest, allow_nan=False))
+    (cdir / "manifest.json").write_text(json.dumps(manifest, allow_nan=False), encoding="utf-8")
     if plan_inputs.get("topology") is not None:
-        (cdir / "topology.json").write_text(json.dumps(plan_inputs["topology"], allow_nan=False))
+        (cdir / "topology.json").write_text(json.dumps(plan_inputs["topology"], allow_nan=False), encoding="utf-8")
     if rt_dir is not None:
         rt_dir.mkdir(exist_ok=True)
-        (rt_dir / "defaults.json").write_text(json.dumps(plan_inputs["runtime_defaults"], allow_nan=False))
+        (rt_dir / "defaults.json").write_text(json.dumps(plan_inputs["runtime_defaults"], allow_nan=False), encoding="utf-8")
 
     shard_sizes_all: Dict[str, Dict[str, int]] = {}
     weight_paths_all: Dict[str, List[str]] = {}
@@ -301,7 +301,7 @@ def materialize_plan_inputs(plan_inputs: Dict[str, Any], root_dir: Path) -> Tupl
         comp_path.mkdir(parents=True, exist_ok=True)
         _write_component_files(comp_path, cname, spec)
         if wi_obj is not None:
-            (comp_path / "weights_index.json").write_text(json.dumps(wi_obj, allow_nan=False))
+            (comp_path / "weights_index.json").write_text(json.dumps(wi_obj, allow_nan=False), encoding="utf-8")
         if shards_rel:
             shard_sizes_all[cname] = shards_rel
             weight_paths_all[cname] = sorted(shards_rel)

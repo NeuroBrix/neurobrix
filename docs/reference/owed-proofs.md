@@ -1098,7 +1098,7 @@ PIXEL-UNSHUFFLE upscaler. `aten.view::0` targets `[s0, 3, 32, 2, 32, 2]` (32 = b
 and `aten._unsafe_view::0` targets `[s0, 12, 32, 32]` — the spatial dims enter as H/2, W/2
 at the pixel-unshuffle positions, NOT as H, W. The census confirms s1/s2 (height/width) are
 `never_carried`, first broken here. The spatial-promotion pass
-(`triton/promotion._spatial_promotion_pass`) matches H/W at shape positions [-1]/[-2]
+(`core/runtime/graph/promotion._spatial_promotion_pass`) matches H/W at shape positions [-1]/[-2]
 against the BUILD-TIME H/W (64); the pixel-unshuffle `32` (=64/2) matches neither, so it is left
 frozen (MEASURED: view::0 args byte-identical before and after the pass). With the spatial
 frozen at 32, the batch symbol `s0` (build-time value 1) inflates to 49 to absorb the runtime

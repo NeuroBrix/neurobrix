@@ -14,7 +14,7 @@ import torch.nn.functional as F
 
 from neurobrix.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
 import logging
-from typing import List, Any, Dict, Optional, Callable
+from typing import List, Any, Dict, Optional
 
 from neurobrix.core.dtype.config import parse_dtype
 from neurobrix.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
@@ -230,8 +230,7 @@ class NativeATenDispatcher:
                 return inp
 
             # Check for graph capture bug: expected scalar/empty but got tensor
-            # Compare graph-recorded shapes (what builder expected) vs actual input shape
-            graph_input_shapes = attributes.get("input_shapes", [])
+            # Compare the graph-recorded output shapes (what the builder expected) with the actual input shape
             graph_output_shapes = attributes.get("output_shapes", [])
 
             if not graph_output_shapes:
@@ -503,7 +502,6 @@ class NativeATenDispatcher:
 
                         if len(valid_tensors) == 0:
                             # All tensors were filtered - return empty tensor
-                            dim = inputs[1] if len(inputs) > 1 else 0
                             return torch.tensor([], device=tensor_tuple[0].device if tensor_tuple else 'cpu')
                         elif len(valid_tensors) == 1:
                             # Only one tensor remains - no cat needed
@@ -587,13 +585,12 @@ class NativeATenDispatcher:
             # remedy the compiled engine applies (CUDA inputs pass through).
             if cpu_lacks_half_kernel(base_name):
                 op_fn = cpu_fp32_wrapper(op_fn)
+            # A device without fp64: the build's float64 / complex128 request narrowed by the DtypeEngine's one
+            # rule, as the compiled path's `compile_op` does.
+            if self._dtype_engine is not None:
+                op_fn = self._dtype_engine.fp64_ceiling(op_fn, attributes)
 
-            if kwargs:
-                result = op_fn(*inputs, **kwargs)
-            else:
-                result = op_fn(*inputs)
-
-            return result
+            return op_fn(*inputs, **kwargs)
 
         except Exception as e:
             logger.error(f"[Sandbox Error] Failed to dispatch {op_type}")

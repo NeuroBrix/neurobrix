@@ -22,7 +22,18 @@ import pytest
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 #: what the Triton twin drops: the compiled engine's own measures, which the PyTorch Prism keeps
-DROPPED = {"facts_probe.py": {"_compiled_loader"}}
+DROPPED = {"facts_probe.py": {"_compiled_loader",
+                               # what --compiled ops hold beyond their tensors, measured once (design 1815 §5)
+                               "compiled_memory_in_a_child", "measure_compiled_memory", "_owed",
+                               "_first_card_of_each_model", "_measure_on"},
+           # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own, and
+           # their torch measures, which its probing child runs with this file alone; it resolves with its own twin of
+           # the library's rule (`merged`, its refusal and its helpers), where the Triton branch calls the library's
+           # `device_files.merged`
+           "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
+                                 "merged", "_policy_value", "_set", "_value",
+                                 "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
+                                 "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
@@ -32,6 +43,9 @@ TRITON_ONLY = {
     "attention_scratch.py": {"triton_scratch"},
     "autodetect.py": {"_measure_arena_factor"},
     "facts_probe.py": {"_triton_loader"},
+    # the Triton branch reads its hardware facts through the library (its reader, its backend table, its version, its
+    # named refusal)
+    "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal"},
     "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap"},
@@ -111,3 +125,31 @@ def test_a_branch_this_install_does_not_hold_is_refused_by_name(monkeypatch):
     monkeypatch.setattr(branch_door.importlib, "import_module", missing)
     with pytest.raises(RuntimeError, match="BRANCH NOT INSTALLED: the pytorch branch is not installed here"):
         branch_door.module("prism", "autodetect")
+
+
+CAN_DROP_PAGES_TWIN = (
+    "neurobrix.pytorch.mapped_pages",
+    "nbxtensor.io.mapped_shards",
+)
+
+
+def test_can_drop_pages_twin_pair_matches_without_drift(monkeypatch):
+    """PyTorch's stdlib mmap check and Triton's nbxtensor check are a registered twin pair that cannot drift."""
+    import importlib
+    import mmap
+    from neurobrix.pytorch.prism import expert_topology as pt_topo
+    from neurobrix.triton.prism import expert_topology as tr_topo
+
+    pt_mod, tr_mod = (importlib.import_module(m) for m in CAN_DROP_PAGES_TWIN)
+    assert pt_topo.can_drop_pages is pt_mod.can_drop_pages
+    assert tr_topo.can_drop_pages is tr_mod.can_drop_pages
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages()
+    with monkeypatch.context() as mp:
+        mp.setattr(mmap, "MADV_DONTNEED", 4, raising=False)
+        mp.setattr(mmap, "mmap", type("_MadviseMmap", (), {"madvise": lambda self, *a: None}))
+        assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is True
+    monkeypatch.delattr(mmap, "MADV_DONTNEED", raising=False)
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is False
+    monkeypatch.undo()
+    monkeypatch.setattr(mmap, "mmap", type("_NoMadviseMmap", (), {}))
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is False

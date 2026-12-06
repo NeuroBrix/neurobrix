@@ -148,7 +148,7 @@ def test_the_interceptor_decides_size_at_call_time(monkeypatch):
 
     This is the half the DAG cannot answer, so it is the half worth pinning.
     Driven with a real NBXTensor when a card is present -- the threshold is
-    lowered through `tiling_sizes.inplace_min_bytes` rather than allocating a gigabyte.
+    lowered through the branch's `tiling_sizes.inplace_min_bytes` rather than allocating a gigabyte.
     """
     pytest.importorskip("nbxtensor.tensor")
     from nbxtensor.tensor import NBXTensor
@@ -159,7 +159,9 @@ def test_the_interceptor_decides_size_at_call_time(monkeypatch):
 
     x = np.linspace(-2, 2, 4096).astype(np.float32)
 
-    from nbxtensor.ops import tiling_sizes as _tsz
+    from neurobrix import branch_door
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])         # an NBXTensor runs on the Triton branch
+    _tsz = branch_door.module("tiling_sizes")                       # the sizes the TilingEngine reads on it
     monkeypatch.setattr(_tsz, "inplace_min_bytes", lambda: 10 ** 12)     # nothing qualifies
     fn, _ = _interceptor_for(_dag())
     t = NBXTensor.from_numpy(x.copy())

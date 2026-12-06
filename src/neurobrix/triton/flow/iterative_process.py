@@ -1298,7 +1298,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 import json as _json
                 gp = self.ctx.pkg.cache_path / "components" / comp_name / "graph.json"
                 if gp.exists():
-                    with open(gp) as _f:
+                    with open(gp, encoding="utf-8") as _f:
                         ops = _json.load(_f).get("ops", {})
             if ops:
                 lo, hi = num_train * 0.5, num_train * 2.0

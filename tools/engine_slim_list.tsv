@@ -3,12 +3,11 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 26c475c20994ee846340d402accc9315d200d77c
-# engine_lines: 113914
-# findings: 145
+# engine_lines: 115948
+# findings: 144
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/module/autoregressive/generator.py	AutoregressiveGenerator.num_generated	a test seam: read by tests/unit/serving/test_both_engines_read_the_stop_at_their_token_seam.py, nothing else
-dead	src/neurobrix/core/module/tiling_engine.py	OpLevelTilingPlan.add_inplace_unary	a test seam: read by tests/unit/prism/test_the_tiling_rung_s_reason_reaches_a_reader.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
 dead	src/neurobrix/core/state/mps_fence.py	MpsStateFence	a test seam: read by tests/unit/core/test_a_metal_page_comes_back_only_after_the_kernels_that_read_it.py, nothing else
 dead	src/neurobrix/nbx/cache.py	NBXCache.list_cached	used by the build toolchain, which reads the engine's package from its own repository (outside this scan's roots)
@@ -100,6 +99,8 @@ wrapper	src/neurobrix/core/runtime/lm_facts.py	decode_sequences(resolved)	the ru
 wrapper	src/neurobrix/core/runtime/nvidia_nvml.py	NvidiaProbeFailed	a typed refusal of the engine's error contract: a failed NVML probe is named in the traceback, never read as "no GPU" (a bare RuntimeError would name nothing)
 wrapper	src/neurobrix/core/runtime/phase_trace.py	first	the ledger's read door: _FIRST is the module's private state
 wrapper	src/neurobrix/core/runtime/shape_resolver.py	ShapeResolutionError	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `Exception` would name nothing
+wrapper	src/neurobrix/core/runtime/symbols.py	UnboundSymbolError	a typed refusal of the engine's error contract (162 references): callers and tests name it, where a bare RuntimeError would name nothing
+wrapper	src/neurobrix/core/runtime/symbols.py	get	the symbol table's accessor (6 403 call sites): the bindings dict stays private, `is_bound` decides boundness
 wrapper	src/neurobrix/core/runtime/symexpr.py	RealInShapeSlot	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `ExpressionError` would name nothing
 wrapper	src/neurobrix/core/runtime/symint.py	__radd__	Python's reflected-operator protocol: 2 + s calls it, never by name
 wrapper	src/neurobrix/core/runtime/symint.py	__rmul__	Python's reflected-operator protocol: 2 * s calls it, never by name
@@ -149,8 +150,6 @@ wrapper	src/neurobrix/triton/kv_cache.py	replay_restore	the KV wrapper is the ha
 wrapper	src/neurobrix/triton/kv_cache.py	skip_positions	the KV wrapper is the handle the Triton flows hold (triton/flow/*); the paged cache behind it is the wrapper's to replace — a caller reaching `.cache` would bind to that internal
 wrapper	src/neurobrix/triton/sequential.py	bind_inputs	the interface every sequence implements (TritonSequence.bind_inputs, CompiledSequence.bind_inputs): the flows bind through it
 wrapper	src/neurobrix/triton/session.py	use_branch	the session is the flows' handle; the KV wrapper behind it is the session's to replace
-wrapper	src/neurobrix/triton/symbols.py	UnboundSymbolError	a typed refusal of the engine's error contract (162 references): callers and tests name it, where a bare RuntimeError would name nothing
-wrapper	src/neurobrix/triton/symbols.py	get	the symbol table's accessor (6 403 call sites): the bindings dict stays private, `is_bound` decides boundness
 ## CALLER PENDING: a definition whose caller a named hand-in brings (written from the code's markers,
 ## never by hand; not a finding; EMPTY at the release gate: --release). pending, path, symbol, hand-in, date
 pending	src/neurobrix/pytorch/neurotax/tie.py	read_tie	1365	2026-11-24

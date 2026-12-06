@@ -132,7 +132,7 @@ class EncoderDecoderEngine(ComponentFlowHandler):
                 try:
                     import numpy as _np
                     _eo = encoder_output.detach().float().cpu().numpy()
-                    with open(_prog0, "w") as _pf:
+                    with open(_prog0, "w", encoding="utf-8") as _pf:
                         _pf.write(f"ENCODER shape={_eo.shape} l2={float(_np.linalg.norm(_eo)):.3f} "
                                   f"mean={float(_eo.mean()):.5f} std={float(_eo.std()):.5f} "
                                   f"nan={bool(_np.isnan(_eo).any())} "
@@ -289,7 +289,7 @@ class EncoderDecoderEngine(ComponentFlowHandler):
                              f" dec_head={_np.round(_lt[:4],4).tolist()}")
                 except Exception as _e:
                     _stat = f" (dec-stat err: {_e})"
-                with open(_prog, "a") as _pf:
+                with open(_prog, "a", encoding="utf-8") as _pf:
                     _pf.write(f"step={step} last={next_token}{_stat}\n")
                     _pf.flush()
             if next_token == eos_token_id:

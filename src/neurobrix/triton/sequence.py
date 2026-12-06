@@ -186,7 +186,7 @@ def _watermark_sample(path: str, op_idx: int, op, arena, deferred_bytes) -> None
                # counted as live"), so what no allocator holds is used minus live — subtracting the
                # pool again read 6-7 GB below zero in Wan2.1-I2V's tiled encoder (2026-10-03)
                "untracked_mb": (drv_total - drv_free - live) / mb}
-        with open(path, "a") as f:
+        with open(path, "a", encoding="utf-8") as f:
             f.write(_json.dumps(rec) + "\n")
     except Exception as e:                                   # said, never silent
         _log.debug(f"[LIVE_WATERMARK_TRACE error] {e}")
@@ -556,8 +556,8 @@ class TritonSequence(SequenceSteps):
             self._fuse_rope_ops(tensors, ops_by_uid, exec_order)
 
         # Phase 0: Promote build-time seq_len scalars to symbolic references.
-        # Shared logic in triton/promotion.py — used by both compiled and sequential.
-        from .promotion import promote_seq_len_scalars
+        # Shared logic in core/runtime/graph/promotion.py — used by compiled, sequential, and triton.
+        from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
         promote_seq_len_scalars(self.dag, tensors, ops_by_uid,
                                 config_constants=self._config_constants)
 
@@ -3293,7 +3293,7 @@ class TritonSequence(SequenceSteps):
                 # JSONL append-mode write — O(1) IO per call vs the
                 # earlier O(N²) read-then-append. Each record is one
                 # JSON line; bit-diff readers consume line-by-line.
-                with open(dump_path, "a") as f:
+                with open(dump_path, "a", encoding="utf-8") as f:
                     _json_d.dump({"engine": "triton",
                                   "record": new_record}, f)
                     f.write("\n")
@@ -3404,7 +3404,7 @@ class TritonSequence(SequenceSteps):
                     "shape": list(t.shape), "dtype": str(t.dtype),
                     "nbytes": nb, "hashed": hb,
                     "sha": _inspection.digest(t, "sha256", hb)})
-            with open(path, "a") as f:
+            with open(path, "a", encoding="utf-8") as f:
                 for r in recs:
                     _json_f.dump(r, f)
                     f.write("\n")

@@ -87,7 +87,7 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     from neurobrix.pytorch.prism.loader import vendor_block
     from nbxtensor.backend import host_measure as H      # the library's measures (review finding-4: numpy measures are its own)
     import time as _time
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     stated = {**((vendor_block(devices[0], "host_measured") if devices else None) or {}), **(data.get("host_measured") or {})}
     if "host_matmul_gflops" in stated:
@@ -95,7 +95,7 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     launch_lines.say("host")
     q = A.FIRST_LAUNCH
     data.setdefault("host_measured", {}).update({
-        "source": f"measured {_time.strftime('%Y-%m-%d %H:%M:%S %Z')} when a host-held plan was first priced on this "
+        "source": f"measured {_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())} when a host-held plan was first priced on this "
                   f"machine (autodetect, quick)",
         "host_matmul_gflops": round(H.host_matmul_gflops(q["host_gemm_n"])),
         "host_memory_gbps": round(H.host_memory_gbps(q["host_copy_bytes"]))})
@@ -121,7 +121,7 @@ def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=
     if path is None:
         return []
     from neurobrix.pytorch.prism.loader import vendor_block
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     if not devices:
         return []

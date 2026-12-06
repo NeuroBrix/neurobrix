@@ -25,10 +25,6 @@
 device_prefix: "cuda"
 
 memory:
-  # A state page row is read in global-memory transactions of 32-byte segments of 128-byte lines.
-  # SOURCE: https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html, read 2026-11-17, "Coalesced Access to Global Memory": "the number of required
-  # transactions is equal to the number of required 128-byte aligned segments".
-  state_page_granule_bytes: 128
   # A released page returns to the pool at once: kernels on one stream run in issue order.
   # SOURCE: https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html, read 2026-11-17: "The order of execution of operations in a stream is sequential and the
   # operations are executed in the order they are enqueued into the stream."
