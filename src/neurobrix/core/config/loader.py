@@ -13,7 +13,6 @@ Usage:
 """
 
 import copy
-import os
 import yaml
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
@@ -78,9 +77,9 @@ class UnsupportedArchitectureError(FileNotFoundError):
     """
 
 
-# The arch string of a device's model name is nbxtensor's rule (one rule for the library's Metal backend, the census
-# and the vendor files keyed by it).
-from nbxtensor.backend.device_names import arch_string as device_arch_string  # noqa: E402
+# The arch string of a device's model name: one engine-neutral rule for the vendor files keyed by it (core/device_utils),
+# the library's own rule on the Triton side (a drift test in tests/unit/runtime holds them equal).
+from neurobrix.core.device_utils import device_arch_string  # noqa: E402
 
 
 def vendor_config_for_device(vendor: str, architecture: Optional[str], compute_capability: Optional[str],
