@@ -346,7 +346,7 @@ def test_a_80_gb_card_without_its_own_measure_reserves_a_tenth_and_volta_keeps_i
     h100 = {"brand": "nvidia", "model": "NVIDIA H100 80GB HBM3", "architecture": "hopper", "compute_capability": "9.0",
             "memory_mb": 80 << 10}
     from neurobrix.core.config import loader
-    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / "nvidia" / "hopper.yml"))
+    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / "nvidia" / "hopper.yml"), "triton")
     assert "deferred_drain_pressure_reserve_bytes" not in (stated.get("memory") or {})
     hf.declare([h100], vendor_profile_for_device)
     reserve = get_vendor_config("nvidia", "hopper")["memory"]["deferred_drain_pressure_reserve_bytes"]
