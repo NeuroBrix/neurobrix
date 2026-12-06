@@ -19,10 +19,12 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import re
 import subprocess
 import sys
 import types
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 
@@ -386,7 +388,9 @@ def test_on_hip_the_page_granule_is_the_documented_rocm_policy():
     assert get_vendor_config("amd", "cdna3")["memory"]["state_page_granule_bytes"] == 128
     assert "state_page_granule_bytes" in hf.NOT_IN_TORCH                     # torch states none: the policy answers
     assert "hip" in hf.policies()["memory.state_page_granule_bytes"]["per_backend"]
-    assert "rocm.docs.amd.com" in hf.policies()["memory.state_page_granule_bytes"]["source"]
+    source = hf.policies()["memory.state_page_granule_bytes"]["source"]
+    hosts = {urlparse(u).hostname for u in re.findall(r"https?://\S+", source)}
+    assert "rocm.docs.amd.com" in hosts                                   # the hip policy cites ROCm's own page
 
 
 def test_devices_of_one_file_that_read_differently_give_it_no_read():
