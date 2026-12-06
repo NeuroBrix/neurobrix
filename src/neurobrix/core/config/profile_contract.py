@@ -1,5 +1,6 @@
 """The vendor-profile contract: which keys of a device's vendor file (`config/vendors/<vendor>/<name>.yml` merged with the
-library's half, `nbxtensor/backend/devices/<vendor>/<name>.yml`) each engine branch READS such that their absence stops
+library's half, `nbxtensor/backend/devices/<vendor>/<name>.yml`, on the Triton branch; the PyTorch branch reads the engine's
+half and the policies of `vendors/policies.yml`) each engine branch READS such that their absence stops
 or degrades a run on that device's platform. One table, each row naming the reader that holds it.
 
 A row's `absent` says what the reader does when the key is missing:

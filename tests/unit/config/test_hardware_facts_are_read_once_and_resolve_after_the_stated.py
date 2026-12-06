@@ -167,7 +167,7 @@ def test_an_older_profile_is_completed_once(monkeypatch):
 def test_a_family_with_no_card_here_takes_the_read_granule_and_the_policies(which):
     from neurobrix.core.config import loader
     vendor, stem, device, answer = fx.DEVICES[which]
-    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / vendor / f"{stem}.yml"))
+    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / vendor / f"{stem}.yml"), "triton")
     assert "state_page_granule_bytes" not in (stated.get("memory") or {})     # neither half states it
     hf.declare([fx.device(device, answer)], vendor_profile_for_device)
     mem = get_vendor_config(vendor, stem)["memory"]

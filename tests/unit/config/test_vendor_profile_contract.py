@@ -23,6 +23,14 @@ from neurobrix.core.config.loader import (
     list_vendors,
 )
 
+
+@pytest.fixture(autouse=True)
+def _triton_side(monkeypatch):
+    """These keys are the device whole, the library's half included: the Triton side's read (the PyTorch side reads the
+    engine's half alone, red line 34)."""
+    from neurobrix import branch_door
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
+
 # Every architecture Prism autodetect can emit and for which a profile must
 # exist, because real hardware in use today maps to it.
 SHIPPED = [

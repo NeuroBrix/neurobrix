@@ -116,19 +116,23 @@ def vendor_profile_for_device(vendor: str, architecture: Optional[str], compute_
 
 def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], model: Optional[str]):
     """(stem, path) of the vendor file describing one device by its capability or model arch string — the exact match
-    first, else the family's — or None. Matched on the parse alone: naming a device's file resolves no key (the prism
-    loaders name the files of a profile's devices before any branch's facts are in force)."""
+    first (the capability its file declares, else the file the arch string names: `apple_m4_pro.yml` for
+    `apple-m4-pro`), else the family's — or None. Matched on the parse alone: naming a device's file resolves no key
+    (the prism loaders name the files of a profile's devices before any branch's facts are in force). The PyTorch side
+    reads the engine's half alone, which declares no capability (`_parsed_vendor_file`): its device is matched by the
+    name of its file, else by its architecture (`vendor_config_for_device`)."""
     wanted = str(compute_capability or "").strip().lower()
     by_model = device_arch_string(model)
     family = None
     if wanted or by_model:
+        side = _facts_twin().__name__.split(".")[1]   # the branch door's side (`neurobrix.<side>.prism.hardware_facts`)
         for path in sorted((CONFIG_ROOT / "vendors" / vendor).glob("*.yml")):
             try:
-                cfg = _parsed_vendor_file(str(path))   # parsed once per process, never edited
+                cfg = _parsed_vendor_file(str(path), side)   # parsed once per process and side, never edited
             except Exception:  # noqa: BLE001 — an unreadable vendor file is not this device's
                 continue
             declared = str(cfg.get("compute_capability", "")).strip().lower()
-            if declared and (declared == wanted or declared == by_model):
+            if (declared and (declared == wanted or declared == by_model)) or path.stem.replace("_", "-") == by_model:
                 return path.stem, path
             prefixes = [str(m).strip().lower() for m in (cfg.get("compute_capability_matches") or [])]
             major = declared.split(".")[0] == wanted.split(".")[0] and "." in declared and "." in wanted
@@ -198,19 +202,24 @@ def get_vendor_config(vendor: str, architecture: str) -> Dict[str, Any]:
 
 
 def vendor_file(path) -> Dict[str, Any]:
-    """The device a vendor file describes, whole: the engine's file at `path` merged with the library's half of the same
-    device (nbxtensor/backend/devices) — what a reader of `config/vendors/<vendor>/<name>.yml` means (a copy)."""
+    """The device a vendor file describes as this process's branch reads it: the engine's file at `path`, merged with
+    the library's half of the same device (nbxtensor/backend/devices) on the Triton side (`_parsed_vendor_file`),
+    resolved — what a reader of `config/vendors/<vendor>/<name>.yml` means (a copy)."""
     return copy.deepcopy(_vendor_file_in_force(str(path)))
 
 
-@lru_cache(maxsize=64)
-def _parsed_vendor_file(path: str) -> Dict[str, Any]:
-    """One vendor file, parsed once per process. Never handed out: callers get a copy (`get_vendor_config`) or one
-    leaf value (`vendor_param`), so no caller can alter what the next one reads."""
+@lru_cache(maxsize=128)
+def _parsed_vendor_file(path: str, side: str) -> Dict[str, Any]:
+    """One vendor file as the branch `side` reads it, parsed once per process and side: the engine's file; on the
+    Triton side only, merged with the library's half of the same device (nbxtensor/backend/devices/<vendor>/<name>.yml,
+    API.md section 11: its launch facts, the keys the library reads; a key written in both refused by name). The
+    PyTorch side never reaches the library (red line 34): what it reads of the library's half answers there by policy
+    (vendors/policies.yml). Never handed out: callers get a copy (`get_vendor_config`) or one leaf value
+    (`vendor_param`), so no caller can alter what the next one reads."""
     with open(path, encoding="utf-8") as f:
         engine_half = yaml.safe_load(f) or {}
-    # The device's kernel-relevant half lives in the library (nbxtensor/backend/devices/<vendor>/<name>.yml, API.md
-    # section 11): the engine reads the two merged, a key written in both refused by name.
+    if side != "triton":
+        return engine_half
     from nbxtensor.backend import device_files
     p = Path(path)
     return device_files.merge(device_files.read(p.parent.name, p.stem), engine_half, f"{p.parent.name}/{p.stem}: ")
@@ -243,15 +252,15 @@ def _facts_twin():
 
 @lru_cache(maxsize=256)
 def _resolved_vendor_file(path: str, twin: str, facts_token: int) -> Dict[str, Any]:
-    """One vendor file as the engine reads it: stated (both halves) > read from this machine > measured once > launch
-    > documented (Triton) > policy (the branch's `hardware_facts.resolve`, module `twin`: the library's
-    `device_files.merged` on the Triton branch, torch's twin of it on the PyTorch branch), once per file, branch and set
-    of facts in force.
+    """One vendor file as the engine reads it: stated (`_parsed_vendor_file`, the side's) > read from this machine >
+    measured once > launch > documented (Triton) > policy (the branch's `hardware_facts.resolve`, module `twin`: the
+    library's `device_files.merged` on the Triton branch, torch's twin of it on the PyTorch branch), once per file,
+    branch and set of facts in force.
     Never handed out, like the parse."""
     import importlib
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     p = Path(path)
-    return importlib.import_module(twin).resolve(p.parent.name, p.stem, _parsed_vendor_file(path),
+    return importlib.import_module(twin).resolve(p.parent.name, p.stem, _parsed_vendor_file(path, twin.split(".")[1]),
                                                  PLATFORM_OF_VENDOR.get(p.parent.name))
 
 

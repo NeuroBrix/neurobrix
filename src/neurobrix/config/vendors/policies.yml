@@ -3,7 +3,7 @@
 # A vendor file key a reader needs is resolved in this order, the same rule once per branch (the Triton branch through
 # the library's `nbxtensor.backend.device_files.merged`, from triton/prism/hardware_facts.resolve; the PyTorch branch by
 # its own twin, pytorch/prism/hardware_facts.resolve, which never reaches nbxtensor):
-#   1. stated in the device's vendor file (the engine's half or the library's half);
+#   1. stated in the device's vendor file (the engine's half; on the Triton branch, the library's half too);
 #   2. read from the machine at first launch (the generated hardware profile's `facts:` block: torch's own calls on the
 #      PyTorch branch, the library's driver reader on the Triton branch);
 #   3. measured once at the first launch that needs it;
@@ -71,3 +71,25 @@ memory.state_page_granule_bytes:
   #   (oneAPI GPU Optimization Guide, Prefetching: 64-byte cache lines)
   per_backend: {cuda: 128, hip: 128, xpu: 64}
   source: "documented: cuda https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory (128-byte segments); hip https://rocm.docs.amd.com/projects/rocprofiler-compute/en/docs-7.2.3/conceptual/l2-cache.html (128-byte L2 line on CDNA2, the largest ROCm documents); xpu https://www.intel.com/content/www/us/en/docs/oneapi/optimization-guide-gpu/2025-2/prefetching.html (64-byte cache lines)"
+
+# THE PYTORCH BRANCH'S ANSWERS TO KEYS ONLY THE LIBRARY'S HALF STATES. That half (nbxtensor/backend/devices) is merged
+# on the Triton branch alone (core/config/loader._parsed_vendor_file, red line 34), where it states each key below and
+# wins over these lines; the PyTorch branch reads the engine's half, and these answer it. The host CPU, which has no
+# backend, gets none of them (it had no library half either).
+precision.kernels_carry_fp64.compiled:
+  # Whether ATen's kernels compute float64 there (core/dtype/config.device_supports_fp64, ANDed with the device's own
+  # precision.supports_fp64 and the compiled storage policy, so a device without float64 runs none whatever this says).
+  per_backend: {cuda: true, hip: true, xpu: true, metal: false}
+  source: "ATen dispatches its floating kernels for float64 on CUDA, ROCm and XPU (AT_DISPATCH_FLOATING_TYPES includes kDouble, aten/src/ATen/Dispatch.h, v2.14.0); torch's MPS backend refuses a float64 tensor (\"Cannot convert a MPS Tensor to float64 dtype\")"
+
+precision.attention_operands:
+  # Attention operands that disagree in dtype all take the narrowest of the three: the compiled engine's alignment
+  # (ATen's scaled_dot_product_attention takes q, k and v of one dtype), read by the compiled DtypeEngine and Prism.
+  per_backend: {cuda: narrowest, hip: narrowest, xpu: narrowest, metal: narrowest}
+  source: "the compiled engine's alignment: aligned narrowest a half attention stays on the matrix unit (V100, 2026-10-08: 1.16 s/op aligned narrowest against 22.0 s/op on the scalar flash aligned widest)"
+
+memory.sdpa_math_min_chunk_rows:
+  # The row block a compiled attention that writes its full scores is cut in (pytorch/prism/attention_scratch.chunk_plan:
+  # the query rows of a chunk are a multiple of it). Only MPS writes them (memory.compiled_sdpa_full_scores).
+  per_backend: {metal: 128}
+  source: "the row block the compiled MPS attention has been cut in since 2026-10-15 (Allegro 720x1280 on an M4 Pro, apple_m4_pro.yml compiled_sdpa_* keys), the library's math-prefill row block"

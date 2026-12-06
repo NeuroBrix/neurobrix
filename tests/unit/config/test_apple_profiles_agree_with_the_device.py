@@ -25,8 +25,16 @@ It is written before the first per-variant file, deliberately.
 from pathlib import Path
 
 import pytest
-import yaml
-from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
+from neurobrix.core.config.loader import vendor_file  # the device whole on the Triton side: engine file + library half
+
+
+@pytest.fixture(autouse=True)
+def _triton_side(monkeypatch):
+    """These keys are the device whole, the library's half included: the Triton side's read (the PyTorch side reads the
+    engine's half alone, red line 34)."""
+    from neurobrix import branch_door
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
+
 
 APPLE = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "config" / "vendors" / "apple"
 

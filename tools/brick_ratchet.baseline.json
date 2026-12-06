@@ -24,14 +24,12 @@
    "src/neurobrix/pytorch/prism/layer_partition.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/layer_partition.py -> nbxtensor.dtype.operands",
    "src/neurobrix/pytorch/prism/memory_estimator.py -> nbxtensor.dtype.itemsize",
-   "src/neurobrix/pytorch/prism/profiler.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/profiler.py -> nbxtensor.ops.tiling_sizes",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.nbx_dtype",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.promotion",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.ops",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> neurobrix.triton",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.dtype.nbx_dtype",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.ops",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.ops.tiling_sizes",
@@ -718,7 +716,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._encode_component_tiling": [
-    108,
+    107,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._estimate_times": [
@@ -758,7 +756,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._temporal_stream": [
-    117,
+    116,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_block_scatter": [
@@ -786,7 +784,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._vendor_tiling": [
-    68,
+    67,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver.solve": [
@@ -1258,7 +1256,7 @@
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
    "src/neurobrix/core/runtime/graph_executor.py": 3251,
    "src/neurobrix/pytorch/prism/autodetect.py": 1781,
-   "src/neurobrix/pytorch/prism/solver.py": 6007,
+   "src/neurobrix/pytorch/prism/solver.py": 5998,
    "src/neurobrix/triton/prism/autodetect.py": 1808,
    "src/neurobrix/triton/prism/solver.py": 6141,
    "src/neurobrix/triton/sequence.py": 2452

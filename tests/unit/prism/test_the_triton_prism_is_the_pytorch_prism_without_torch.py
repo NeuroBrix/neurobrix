@@ -31,7 +31,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
            # resolves with its own twin of the library's rule (`merged`, its refusal and its helpers), where the Triton
            # branch calls the library's `device_files.merged`
            "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
-                                 "merged", "_policy_value", "_set", "_value"}}
+                                 "merged", "_policy_value", "_set", "_value"},
+           # the PyTorch Prism imports the library's widths and tiles where a plan prices them, never at its import
+           # (red line 34); the Triton Prism imports them at its top
+           "memory_estimator.py": {"library_widths"}, "solver.py": {"_ts"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {

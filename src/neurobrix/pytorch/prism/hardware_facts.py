@@ -437,7 +437,7 @@ def merged(file: Dict[str, Any], facts: Optional[Dict[str, Any]] = None, measure
         stated in its file  >  read  >  measured once  >  how the branch launches  >  documented  >  policy
         >  absent (its reader refuses it by name).
 
-    `file`: the description (both halves merged; not edited). `facts`: `{"facts", "documented"}`, each
+    `file`: the description (the engine's half: this branch never reads the library's; not edited). `facts`: `{"facts", "documented"}`, each
     `{fact: entry}` (torch reads no documented value today; the rank is kept). `measured`: `{"memory": {leaf: value}}`,
     each measured key taken whole. `launch`: `{fact: {value, source}}`, how this branch launches on the device (torch's
     issue order, `TORCH_LAUNCH`). `backend`: the backend a `per_backend` policy is keyed by. A stated value that differs
@@ -480,7 +480,7 @@ def merged(file: Dict[str, Any], facts: Optional[Dict[str, Any]] = None, measure
 
 
 def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]) -> Dict[str, Any]:
-    """Vendor file `vendor/stem` (both halves merged, `cfg`, not edited) of a device of `platform` (cuda, rocm, xpu,
+    """Vendor file `vendor/stem` (the engine's half, `cfg`, not edited) of a device of `platform` (cuda, rocm, xpu,
     mps, cpu) resolved by this branch's twin of the rule (`merged`) with the facts in force and the policies: stated >
     read with torch > measured once > how torch launches > documented > policy. A copy.
 
