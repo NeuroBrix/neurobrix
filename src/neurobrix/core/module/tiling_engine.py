@@ -1197,7 +1197,6 @@ class OpLevelTilingEngine:
             halo_total = 0
             cur_uid = chain_start_uid
             spatial_h = int(fork_oshape[2]) if len(fork_oshape) >= 3 else 0
-            spatial_w = int(fork_oshape[3]) if len(fork_oshape) >= 4 else 0
             chain_ok = False
             for _ in range(32):  # Safety bound — chain length << 32
                 cur_op = ops_by_uid.get(cur_uid, {})

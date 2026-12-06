@@ -30,7 +30,7 @@ def tiling_table() -> Dict[str, Any]:
     import yaml
     if not _FILE.is_file():
         raise FileNotFoundError(f"ZERO FALLBACK: the PyTorch branch's tiling table is not found: {_FILE}")
-    return yaml.safe_load(_FILE.read_text()) or {}
+    return yaml.safe_load(_FILE.read_text(encoding="utf-8")) or {}
 
 
 def _stated(*path: str) -> Any:

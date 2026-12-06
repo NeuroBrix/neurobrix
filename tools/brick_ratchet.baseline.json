@@ -295,7 +295,7 @@
     4
    ],
    "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine._detect_residual_chains": [
-    140,
+    139,
     4
    ],
    "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor": [
