@@ -592,12 +592,7 @@ class NativeATenDispatcher:
             if self._dtype_engine is not None:
                 op_fn = self._dtype_engine.fp64_ceiling(op_fn, attributes)
 
-            if kwargs:
-                result = op_fn(*inputs, **kwargs)
-            else:
-                result = op_fn(*inputs)
-
-            return result
+            return op_fn(*inputs, **kwargs)
 
         except Exception as e:
             logger.error(f"[Sandbox Error] Failed to dispatch {op_type}")
