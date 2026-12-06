@@ -87,18 +87,19 @@ from neurobrix.core.runtime import expert_files
 
 assert CompiledSequence is not None
 assert callable(_set_torch_device)
-held = expert_files.held_dtype("bfloat16", "float16", "compiled")
-assert held.name == "float16"
-assert expert_files.is_stored_in_held_dtype("float16", "float16", "compiled") is True
-assert expert_files.is_stored_in_held_dtype("bfloat16", "float16", "compiled") is False
 import importlib.util as _ilu, os as _os
 _es_path = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(expert_files.__file__))), "pytorch", "strategies", "expert_store.py")
 _es_spec = _ilu.spec_from_file_location("_isolated_expert_store", _es_path)
 _es_mod = _ilu.module_from_spec(_es_spec)
 _es_spec.loader.exec_module(_es_mod)
+_dr = _es_mod.expert_dtype_reader()
+held = expert_files.held_dtype("bfloat16", "float16", _dr)
+assert _dr.name(held) == "float16"
+assert expert_files.is_stored_in_held_dtype("float16", "float16", _dr) is True
+assert expert_files.is_stored_in_held_dtype("bfloat16", "float16", _dr) is False
 expert_file_view_builder = _es_mod.expert_file_view_builder
 _vb, _note = expert_file_view_builder(torch.float16)
-held_as, _build, _access = _vb()
+held_as, _build, _access, _shard_maps = _vb()
 assert held_as("BF16") == "F16"
 assert held_as("F16") == "F16"
 assert "nbxtensor.dtype.nbx_dtype" not in sys.modules

@@ -20,7 +20,6 @@ COMMON_AND_PYTORCH_UNHOOKED_MODULES = [
     "neurobrix.serving.session",
     "neurobrix.core.state.kv_session",
     "neurobrix.core.state.kv_tier",
-    "neurobrix.core.state.price",
     "neurobrix.core.flow.shared_steps",
     "neurobrix.core.flow.speech",
     "neurobrix.core.flow.speech_cfm",
@@ -31,14 +30,13 @@ COMMON_AND_PYTORCH_UNHOOKED_MODULES = [
     "neurobrix.pytorch.kv_host_tier",
     "neurobrix.pytorch.kv_session",
     "neurobrix.pytorch.mapped_pages",
-    "neurobrix.pytorch.oom_advice",
     "neurobrix.pytorch.seeded_draw",
 ]
 
 
 def test_discovered_module_list_covers_pytorch_and_common_packages():
     names = discover_modules(SRC)
-    assert "neurobrix.pytorch.oom_advice" in names
+    assert "neurobrix.pytorch.device" in names
     assert "neurobrix.cli" in names
     assert "neurobrix.serving.session" in names
     assert all(not n.startswith(("neurobrix.triton", "neurobrix.kernels")) for n in names)
