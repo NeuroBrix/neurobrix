@@ -51,7 +51,8 @@ def test_a_positive_usable_figure_is_said_as_before(twin):
 @pytest.mark.parametrize("twin", TWINS)
 def test_the_busy_refusal_is_the_typed_one_the_door_text_at_debug(twin, caplog):
     sp = importlib.import_module(twin)
-    caplog.set_level(logging.DEBUG)
+    # on the module's own logger: a test before this one may leave the package's logger at the CLI's level, above DEBUG
+    caplog.set_level(logging.DEBUG, logger=sp.__name__)
     refusal = sp.busy_refusal(DOOR, 15558.0, "single_gpu", (5062.0, 284.0, "on cuda:0"), RuntimeError("no plan"), True)
     assert isinstance(refusal, CpuPlanUnderPyTorch)
     said = str(refusal)
@@ -63,7 +64,8 @@ def test_the_busy_refusal_is_the_typed_one_the_door_text_at_debug(twin, caplog):
 
 def test_the_forced_engine_s_error_line_is_the_typed_refusal(caplog, monkeypatch):
     sp = importlib.import_module(TWINS[0])
-    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger=sp.__name__)
+    caplog.set_level(logging.DEBUG, logger="neurobrix.cli.slow_consent")
     refusal = sp.busy_refusal(DOOR, 15558.0, "single_gpu", (5062.0, 284.0, "on cuda:0"), RuntimeError("no plan"), True)
     monkeypatch.setattr("neurobrix.cli.slow_consent.os.execv", lambda *_a: pytest.fail("a forced engine is never switched"))
     with pytest.raises(SystemExit) as out:
@@ -87,3 +89,37 @@ def test_the_layer_streaming_rung_declines_without_a_negative_figure(solver):
     said = s._layer_streaming_declined
     assert "nothing is usable" in said and "cuda:0" in said
     assert not re.search(r"-\d", said), said
+
+
+def _ladder_refusal(solver: str, usable: float) -> str:
+    """`_fail_error`'s ladder lines on the busy card (284 MB free): a host-placed component the card cannot hold, and
+    a rung's tiling declines beside the figure it held them to — both read the usable part of the rung."""
+    mod = importlib.import_module(solver)
+    s = object.__new__(mod.PrismSolver)
+    s._strategies_tried, s._layer_streaming_declined = ["cpu_streaming"], None
+    s._host_device_overflow = {"cpu_streaming": ("cuda:0", usable, {"vae": 2102.0})}
+    s._tiling_declined_by_rung = {"cpu_streaming": {"vae": "no axis"}, "zero3": {"transformer": "no axis"}}
+    s._tiling_rung_figure = {"zero3": ("cuda:0", usable)}
+    s._tiled_components, s._tiling_declined = {}, {}
+    card = SimpleNamespace(device_string="cuda:0", capacity_mb=284.0, spec=SimpleNamespace(has_unified_memory=False))
+    comps = [("vae", SimpleNamespace(total_mb=2102.0, weight_mb=300.0, activation_mb=1802.0,
+                                       weight_bytes=300 << 20, activation_bytes=1802 << 20, overhead_bytes=0))]
+    try:
+        return str(s._fail_error(comps, [card], host_mb=196608.0))
+    except RuntimeError as refusal:
+        return str(refusal)
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_the_ladder_lines_say_no_negative_usable_figure(solver):
+    said = _ladder_refusal(solver, -1623.0)
+    assert not re.search(r"-\d", said), said
+    assert said.count("nothing is usable there: 284 MB are free and the run keeps 1,907 MB aside") == 2, said
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_the_ladder_lines_say_a_positive_usable_figure(solver):
+    said = _ladder_refusal(solver, 150.0)
+    assert "within its" not in said and "(150 MB usable)" not in said, said
+    assert "no component tile on cuda:0 (150 MB are usable there)" in said, said
+    assert "activations (2,102 MB untiled; no tile: no axis) while 150 MB are usable there" in said, said

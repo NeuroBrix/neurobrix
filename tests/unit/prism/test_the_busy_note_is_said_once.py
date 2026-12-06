@@ -22,7 +22,8 @@ BRANCHES = ("pytorch", "triton")
 def _busy_plan(branch, monkeypatch, caplog):
     """The proof's busy V100-16GB (294 MB free), Sana's components: the compiled plan is re-planned busy."""
     solver, container, profile, ic, mode, _mod = _solver(branch, monkeypatch)
-    with caplog.at_level(logging.DEBUG):
+    # on the package's logger: a test before this one may leave it at the CLI's level, where a debug copy goes unseen
+    with caplog.at_level(logging.DEBUG, logger="neurobrix"):
         plan = solver.solve_smart(container, profile, ic, mode=mode)
     assert plan.busy_replan is not None, plan.strategy
     return plan

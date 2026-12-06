@@ -10149,6 +10149,8 @@ class PrismSolver:
         for _c, _why in (getattr(self, "_arena_declined", {}) or {}).items():
             tried_str += f"\n  not held whole: {_why}"
         _why_by_rung = getattr(self, "_tiling_declined_by_rung", {}) or {}
+        # a rung's usable part is said as a user reads it, never a negative figure (`slow_plan.room_said`, card's free)
+        _free = {d.device_string: d.capacity_mb for d in devices}
         for _rung, (_card, _usable, _comps) in (getattr(self, "_host_device_overflow", {}) or {}).items():
             _why_untiled = _why_by_rung.get(_rung, {})
             tried_str += (f"\n  {_rung} declined: under the Triton engine a host-placed component computes on "
@@ -10157,19 +10159,18 @@ class PrismSolver:
                               + (f"no tile: {_why_untiled[c]}" if c in _why_untiled
                                  else "the tiling engine returned no tile") + ")"
                               for c, mb in _comps.items())
-                          + f" within its {_usable:,.0f} MB usable — `--compiled` computes it on the host")
+                          + f" while {SP.room_said(_usable, _free.get(_card))} — `--compiled` computes it on the host")
         # The rungs no Triton host line above carries: their components' tiling reasons, each rung's own,
         # beside the figure it held them to. Those lines exist only where a host placement is sized on
         # the card; under the compiled engine a component the tiling engine declined went to the host
         # and the refusal said nothing of the tile it did not get — Allegro-TI2V's re-propagated encoder
         # at 720x1280, whose time map still folds the batch, was refused with no word of it (2026-10-04).
-        _host_rungs = set(getattr(self, "_host_device_overflow", {}) or {})
-        _figure = getattr(self, "_tiling_rung_figure", {}) or {}
+        _host_rungs, _figure = set(getattr(self, "_host_device_overflow", {}) or {}), getattr(self, "_tiling_rung_figure", {}) or {}
         for _rung, _whys in _why_by_rung.items():
             if _rung in _host_rungs or not _whys or _rung not in _figure:
                 continue
             _card, _usable = _figure[_rung]
-            tried_str += (f"\n  {_rung}: no component tile on {_card} ({_usable:,.0f} MB usable) — "
+            tried_str += (f"\n  {_rung}: no component tile on {_card} ({SP.room_said(_usable, _free.get(_card))}) — "
                           + "; ".join(f"{c}: {why}" for c, why in _whys.items()))
         # Reaching here now means REAL impossibility, not a gap in the
         # cascade. The ladder ends in `cpu_streaming`, which needs only the

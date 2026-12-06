@@ -276,6 +276,7 @@ def _run(door, handler, method: str, work, deliver=None, on_op=None) -> Tuple[An
     except ValueError as e:
         raise errors.ApiError(400, str(e), code="op_id")
     handler.op_id = op.op_id
+    op.accept_slow = handler.accept_slow      # this request's consent to a slow plan, for its own work only
     if on_op is not None:
         on_op(op)
     door.watch(handler, op)

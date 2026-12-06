@@ -5,8 +5,10 @@ to enforce the v1 Slow-Plan Consent Contract without duplicating wire formats.
 """
 from __future__ import annotations
 
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 
 EXIT_SLOW_PLAN_CONSENT_REQUIRED: int = 75
 SLOW_CONSENT_ERROR_CODE: str = "slow_plan_consent_required"
@@ -30,6 +32,28 @@ class SlowPlanSummary:
     estimate_rate: Optional[Dict[str, Any]]
     estimate_display: Optional[str]     # None: no estimate (null on the wire)
     requires_slow_consent: bool = True
+
+
+# one request's consent to a slow plan, on the thread that runs that request (the serving daemon's worker): bound around
+# its work only (`request_consent`), so it never reaches the request after it; read with the daemon's own grant by the
+# serving engine's re-plan (`InferenceEngine._slow_consented`)
+_request = threading.local()
+
+
+@contextmanager
+def request_consent(given: bool) -> Iterator[None]:
+    """Bind this request's consent to a slow plan on the current thread for the duration of its work, then restore."""
+    before = getattr(_request, "given", False)
+    _request.given = bool(given)
+    try:
+        yield
+    finally:
+        _request.given = before
+
+
+def request_consented() -> bool:
+    """Whether the request running on this thread consented to a slow plan (`request_consent`)."""
+    return bool(getattr(_request, "given", False))
 
 
 def header_grants_slow_consent(value: Optional[str]) -> bool:

@@ -163,6 +163,7 @@ def test_b2_completions_nonstream_and_stream_honor_stop():
 
     class _FakeHandler:
         op_id = "op1"
+        accept_slow = False
         def __init__(self):
             self.sse = _FakeSSE()
         def requested_op_id(self):

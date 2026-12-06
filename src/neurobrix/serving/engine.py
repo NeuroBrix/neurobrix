@@ -164,8 +164,14 @@ class InferenceEngine:
         stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
         assessment = stamp_plan(plan, hw_profile)
         self._slow_plan_assessment = assessment
-        if assessment.requires_slow_consent and not self._slow_consent_granted:
+        if assessment.requires_slow_consent and not self._slow_consented():
             raise SlowPlanConsentRequired(self.model_name, assessment)
+
+    def _slow_consented(self) -> bool:
+        """Whether a slow plan may run now: the daemon's grant (started with `--accept-slow`, or its planned slow plan
+        consented to) or the consent of the request running on this thread (`core.slow_consent.request_consent`)."""
+        from neurobrix.core.slow_consent import request_consented
+        return self._slow_consent_granted or request_consented()
 
     def _maybe_prewarm(self) -> None:
         if not self._prewarm_deferred:
@@ -565,7 +571,7 @@ class InferenceEngine:
         arm_replan(self._executor, self.mode, self._container, self._hw_profile, self._input_config,
                    self._container._cache_path, sampler, self._growth,
                    persistent=lambda plan: self._resolve_warm_serving(plan, getattr(self, "_topo_path", None)),
-                   consented=lambda: self._slow_consent_granted,
+                   consented=self._slow_consented,
                    consent=lambda plan: self._gate_slow(plan, self._hw_profile))
         try:
             return self._executor.execute(inputs, **kwargs)
