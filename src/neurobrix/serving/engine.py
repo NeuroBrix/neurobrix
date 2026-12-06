@@ -752,7 +752,7 @@ class InferenceEngine:
         tokenizer = self._executor.modules["tokenizer"]
         from neurobrix.core.runtime.prompt_length import bound_note
         if self._agent_kv is None:
-            from nbxtensor.memory.kv_session import KVSession
+            from neurobrix.core.state.kv_session import KVSession
             ceiling, source = self.session_reach()
             self._agent_kv = KVSession(ceiling, source)
         # a history this door already folded is folded again with the same summary (a client that re-sends what it was
