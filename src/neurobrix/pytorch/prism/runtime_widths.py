@@ -46,7 +46,11 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 
 from neurobrix.pytorch import dtype_rules as _dtypes
-from neurobrix.core.dtype.config import compiled_constant_dtype, compiled_weight_dtype
+from neurobrix.core.dtype.config import (
+    compiled_constant_dtype,
+    compiled_weight_dtype,
+    graph_dtype_name,
+)
 from neurobrix.core.dtype.entry_width import enters_at_built_width
 from neurobrix.pytorch.prism.layer_partition import is_seam_tensor
 from neurobrix.core.dtype.built_island import is_built_fp32_island   # the engines' one predicate
@@ -451,7 +455,7 @@ class _Rules:
         # The component's GRAPH dtype — the container's built `torch_dtype`, the source
         # both engines read (TritonSequence / TritonSequentialDispatcher / DtypeEngine
         # `graph_dtype`): the AMP_FP32 cast-back rule reads it under bf16 compute.
-        self.graph_dtype = _dtypes().graph_dtype_name(dag.get("torch_dtype"))
+        self.graph_dtype = graph_dtype_name(dag.get("torch_dtype"))
         self.native_bf16 = bool(has_native_bf16)
         self.contract = contract
         self.tiling = tiling

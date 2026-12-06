@@ -557,8 +557,8 @@ class TritonSequence(SequenceSteps):
             self._fuse_rope_ops(tensors, ops_by_uid, exec_order)
 
         # Phase 0: Promote build-time seq_len scalars to symbolic references.
-        # Shared logic in triton/promotion.py — used by both compiled and sequential.
-        from .promotion import promote_seq_len_scalars
+        # Shared logic in core/runtime/graph/promotion.py — used by compiled, sequential, and triton.
+        from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
         promote_seq_len_scalars(self.dag, tensors, ops_by_uid,
                                 config_constants=self._config_constants)
 

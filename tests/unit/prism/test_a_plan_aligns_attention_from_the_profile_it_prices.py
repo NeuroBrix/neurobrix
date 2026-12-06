@@ -60,3 +60,19 @@ def test_devices_that_disagree_are_refused(monkeypatch):
     spec["devices"] = [V100_16GB["devices"][0], dict(APPLE_M4_PRO["devices"][0], index=1)]
     with pytest.raises(ValueError, match="disagree on precision.attention_operands"):
         profile_attention_operand_alignment(profile(spec))
+
+
+
+def test_pytorch_attention_operand_alignment_matches_library():
+    import pytest
+    from nbxtensor.dtype.operands import attention_operand_alignment as triton_reader
+    from neurobrix.pytorch.torch_dtypes import attention_operand_alignment as pytorch_reader
+
+    for word in ("narrowest", "widest"):
+        cfg = {"architecture": "test", "precision": {"attention_operands": word}}
+        assert pytorch_reader(cfg) == triton_reader(cfg) == word
+    for bad in ({"architecture": "test", "precision": {}}, {"architecture": "test", "precision": {"attention_operands": "other"}}):
+        with pytest.raises(ValueError):
+            triton_reader(bad)
+        with pytest.raises(ValueError):
+            pytorch_reader(bad)

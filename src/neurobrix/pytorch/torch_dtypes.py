@@ -8,7 +8,8 @@ name, width, promotion, operand rules and op classes from, each computed with to
 - promotion: `binary_result`, torch's own `promote_types`; a pair torch does not promote is refused by name.
 - operand rules: `contraction_accumulator_dtype` / `_bytes`, `attention_operand_alignment`,
   `attention_operand_dtypes`.
-- output rules: `graph_dtype_name`, `built_output_dtype_name`, `built_output_is_complex`, `amp_fp32_output_dtype`.
+- output rules: `built_output_dtype_name`, `built_output_is_complex`, `amp_fp32_output_dtype` (a graph dtype's
+  plain name is the engine's one reader, `core/dtype/config.graph_dtype_name`).
 - op classes: `op_classes`, the data of `config/autocast_op_classes.yml`.
 
 The Triton branch reads the same rules from its library; tests in tests/unit/dtype hold the two equal over every
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 import torch
+
+from neurobrix.core.dtype.config import graph_dtype_name as _graph_dtype_name
 
 _TORCH_PREFIX = "torch."
 
@@ -206,21 +209,13 @@ def attention_operand_dtypes(q: str, k: str, v: str, alignment: str, q_round: Op
     return chosen, chosen, chosen, None
 
 
-def graph_dtype_name(graph_dtype: Any) -> Optional[str]:
-    """A component's graph dtype as a plain name ("bfloat16"), from what the container carries (`torch_dtype`,
-    "torch."-prefixed or not); None when it states none."""
-    if graph_dtype is None or graph_dtype == "":
-        return None
-    return str(graph_dtype).rsplit(".", 1)[-1]
-
-
 def built_output_dtype_name(record: Optional[Dict[str, Any]]) -> Optional[str]:
     """The plain name of the op's first built output dtype (`output_dtypes[0]` at the record's TOP level), or None
     when the record states none."""
     if not isinstance(record, dict):
         return None
     built = record.get("output_dtypes") or ()
-    return graph_dtype_name(str(built[0])) if built else None
+    return _graph_dtype_name(str(built[0])) if built else None
 
 
 #: the complex dtypes a built graph names (torch's complex32 / 64 / 128 and their alternate spellings)

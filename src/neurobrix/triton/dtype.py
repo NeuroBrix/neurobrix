@@ -248,41 +248,15 @@ def profile_triton_stores_fp64(profile) -> bool:
     return _profile_fp64(profile, triton_stores_fp64)
 
 
+from neurobrix.core.dtype.config import (  # noqa: E402,F401 — engine-neutral helpers, one definition
+    graph_dtype_name,
+    profile_attention_operand_alignment as _profile_attention_operand_alignment,
+)
+
+
 def profile_attention_operand_alignment(profile) -> Optional[str]:
-    """`precision.attention_operands` of the hardware profile a plan TARGETS (a PrismProfile),
-    read from every device's vendor profile and refused if they disagree; None for a profile with
-    no device (it places on the host, where no vendor profile declares one, and a width pass that
-    then meets operands that disagree refuses by name).
-
-    The plan's answer, never the process's: the launcher's `active_vendor_profile()` is the card
-    THIS process drives — nothing at all on a host with no visible card — while Prism prices the
-    hardware it was handed (a census of the other machine, the 16 GB card planned from the 32 GB
-    one, a Mac profile planned on the rack). Read off the driver, the plan's width estimate
-    depended on which card the planning process could see (2026-10-12: 30 plans refused under
-    CUDA_VISIBLE_DEVICES='', "hardware profile None")."""
-    if profile is None or not getattr(profile, "devices", None):
-        return None
-    from neurobrix.core.config import loader
-    answers = {}
-    for dev in profile.devices:
-        key = (getattr(dev.brand, "value", dev.brand), dev.architecture)
-        answers[key] = attention_operand_alignment(loader.get_vendor_config(*key))
-    if len(set(answers.values())) > 1:
-        raise ValueError(f"ZERO FALLBACK: the profile's devices disagree on "
-                         f"precision.attention_operands ({answers!r}); one plan prices one "
-                         f"answer, so a mixed profile is refused rather than decided by its "
-                         f"first device")
-    return next(iter(answers.values()))
-
-
-def graph_dtype_name(graph_dtype) -> Optional[str]:
-    """The component's graph dtype as a plain name ("bfloat16"), from what the container
-    carries (`torch_dtype`, "torch."-prefixed or not); None when it states none."""
-    if graph_dtype is None or graph_dtype == "":
-        return None
-    if isinstance(graph_dtype, NBXDtype):
-        return graph_dtype.name
-    return str(graph_dtype).rsplit(".", 1)[-1]
+    """The Triton branch's `precision.attention_operands` for `profile`, read via nbxtensor."""
+    return _profile_attention_operand_alignment(profile, attention_operand_alignment)
 
 
 def declared_input_dtype(op_record: Optional[dict], index: int) -> Optional[NBXDtype]:

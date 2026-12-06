@@ -63,7 +63,7 @@ class _Values(_Shape):
 def bind_from_shapes(dag: Dict[str, Any], inputs: Dict[str, Any]) -> Dict[str, int]:
     """{symbol: value} of a graph fed `inputs` {input name: shape, or an array whose values bind symbols}
     — the runtime's own binder."""
-    from neurobrix.triton.symbols import SymbolResolver
+    from neurobrix.core.runtime.symbols import SymbolResolver
     res = SymbolResolver(dag.get("symbolic_context") or {})
     feed = {f"input::{k}": (v if isinstance(v, _Shape) else
                             _Values(v) if hasattr(v, "dtype") else _Shape(v)) for k, v in inputs.items()}
@@ -341,7 +341,7 @@ class FlowBindings:
         if vae is None:
             return None
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
-        from neurobrix.triton.symbols import SymbolResolver
+        from neurobrix.core.runtime.symbols import SymbolResolver
         gv = self.graph(vae)
         bv = ActivationProfiler(gv).build_symbol_map(input_config, placement_floor=False, flow=False)
         rv = SymbolResolver(gv.get("symbolic_context") or {})

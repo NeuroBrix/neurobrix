@@ -155,13 +155,14 @@ def test_a_built_output_is_read_alike():
 
 
 def test_a_graph_dtype_is_named_alike():
+    from neurobrix.core.dtype.config import graph_dtype_name    # the one reader, which both branches import
     from neurobrix.triton.dtype import graph_dtype_name as triton_graph_dtype_name
+    assert triton_graph_dtype_name is graph_dtype_name and not hasattr(PT, "graph_dtype_name")
     for name in list(NAMES) + ["half"]:
         for value in (name, "torch." + name):
-            assert PT.graph_dtype_name(value) == triton_graph_dtype_name(value) == name
-    assert PT.graph_dtype_name(None) is None and triton_graph_dtype_name(None) is None
-    assert PT.graph_dtype_name("") is None and triton_graph_dtype_name("") is None
-    assert PT.graph_dtype_name(torch.bfloat16) == "bfloat16"
+            assert graph_dtype_name(value) == name
+    assert graph_dtype_name(None) is None and graph_dtype_name("") is None
+    assert graph_dtype_name(torch.bfloat16) == "bfloat16"
 
 
 def test_every_op_class_holds_the_same_ops():
