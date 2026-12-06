@@ -7,7 +7,7 @@ when a machine with an accelerator falls back to CPU execution (`cpu_execution`,
 Prism's estimated wall-clock duration reaches at least 3600 seconds (1 hour).
 On a CPU-only machine (no accelerator devices), only the 1-hour threshold triggers
 consent. Estimates come strictly from Prism's own `plan.estimated_s` and report
-`"unknown"` whenever Prism has no estimate.
+no estimate (`None`, said as "no estimate") whenever Prism has none.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ CPU_STRATEGIES = frozenset({"full_cpu", "cpu_only", "cpu_execution", "cpu_stream
 
 STRATEGY_LABELS: Dict[str, str] = {
     "cpu_offload": "CPU offload (weights streamed from system RAM)",
-    "zero3": "CPU offload (weights streamed from system RAM)",
+    "zero3": "GPU compute with its weights streamed from system RAM",
     "layer_streaming": "Layer streaming (weights streamed from disk)",
     "full_cpu": "Full CPU execution",
     "cpu_only": "Full CPU execution",
@@ -143,7 +143,7 @@ def _slow_component_strategy(plan: Any) -> Optional[str]:
         if alloc_strat in SLOW_STRATEGIES:
             return alloc_strat
         if dev.startswith("zero3:"):
-            return "cpu_offload"
+            return "zero3"
         if dev == "cpu":
             return "full_cpu"
     return None
