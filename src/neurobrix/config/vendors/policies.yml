@@ -1,0 +1,43 @@
+# ENGINE POLICIES, stated once — not hardware facts.
+#
+# A vendor file key a reader needs is resolved in this order (core/config/hardware_facts.resolve):
+#   1. stated in the device's vendor file (the engine's half or the library's half);
+#   2. read from the machine's driver at first launch (the generated hardware profile's `facts:` block), or how the
+#      library launches on the device's backend (its backend table: the KV page release rule);
+#   3. a policy below;
+#   4. refused by name by its reader.
+# A policy is the engine's choice of how to use a card, not a property of the card. Each line names its rationale and
+# the measurement it was validated by. A family that measured its own figure states it in its vendor file, and the
+# stated figure wins.
+#
+# Forms:
+#   fraction_of_device_memory: the key's bytes = int(fraction x the device's memory), the device's memory being its
+#                              read `device_memory_budget_bytes`, else the memory its hardware profile declares; with
+#                              neither (no device known) the policy does not apply.
+#   per_platform:              the value on each platform (cuda, rocm, xpu, mps, cpu); a platform not listed gets none.
+
+memory.deferred_drain_cliff_bytes:
+  # The Triton dead-tensor queue drains at this many bytes (triton/prism/memory_budget.deferred_drain_policy_of).
+  # DERIVED FROM VOLTA: the V100's measured 2 GB on its 16 GiB, 2e9 / 17179869184 (volta.yml states its own 2 GB).
+  fraction_of_device_memory: 0.11641532182693481
+
+memory.deferred_drain_pressure_reserve_bytes:
+  # The queue drains early when the device's free memory falls within this reserve (same reader).
+  # DERIVED FROM VOLTA: the V100's measured 6 GiB on its 16 GiB, 6 / 16 (volta.yml states its own 6 GiB).
+  fraction_of_device_memory: 0.375
+
+memory.compiled_conv3d_workspace_input_fraction:
+  # The compiled engine's conv3d workspace beside its input, as a fraction of the input (pytorch/prism/op_workspace).
+  # cuDNN: none to price — on an out-of-memory it halves its workspace and drops the plans that need more (PyTorch
+  # aten/src/ATen/native/cudnn/Conv_v8.cpp, generate_and_filter_plans / try_plans, read at v2.14.0). Validated on
+  # V100 16 GB (mochi and Wan causal-VAE chunks ran beside their price, 2026-10-17).
+  per_platform: {cuda: 0.0}
+
+memory.compiled_conv3d_workspace_floor_bytes:
+  # Its floor: none on cuDNN, for the same reason (same validation).
+  per_platform: {cuda: 0}
+
+memory.compiled_allocator_low_watermark_ratio:
+  # The MPS allocator's low watermark, as a ratio of the device's working set. Validated on the M4 Pro (apple_m4_pro.yml
+  # states its own).
+  per_platform: {mps: 0.2}

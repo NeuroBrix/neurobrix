@@ -129,13 +129,13 @@ def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], mode
                 continue
             declared = str(cfg.get("compute_capability", "")).strip().lower()
             if declared and (declared == wanted or declared == by_model):
-                return path.stem, cfg
+                return path.stem, _vendor_file_in_force(str(path))
             prefixes = [str(m).strip().lower() for m in (cfg.get("compute_capability_matches") or [])]
             major = declared.split(".")[0] == wanted.split(".")[0] and "." in declared and "." in wanted
             if family is None and (any(w.startswith(m) for m in prefixes for w in (wanted, by_model) if w)
                                    or (declared and major and declared <= wanted)):    # 8.6 is 8.0's, not 8.9's
-                family = (path.stem, cfg)
-    return family
+                family = (path.stem, path)
+    return (family[0], _vendor_file_in_force(str(family[1]))) if family is not None else None
 
 
 def declared_arena_factor(vendor: str, architecture: Optional[str], compute_capability: Optional[str],
@@ -194,13 +194,13 @@ def get_vendor_config(vendor: str, architecture: str) -> Dict[str, Any]:
     # A copy of the file parsed ONCE per process: the vendor files do not change while an engine runs, and this
     # reader sits under per-op paths (kernels/wrappers._arch_param, read by every attention launch). Parsed at every
     # call it cost whisper-large's Triton decode 4.9 s a token instead of 0.13 (2026-10-26).
-    return copy.deepcopy(_parsed_vendor_file(str(config_path)))
+    return copy.deepcopy(_vendor_file_in_force(str(config_path)))
 
 
 def vendor_file(path) -> Dict[str, Any]:
     """The device a vendor file describes, whole: the engine's file at `path` merged with the library's half of the same
     device (nbxtensor/backend/devices) — what a reader of `config/vendors/<vendor>/<name>.yml` means (a copy)."""
-    return copy.deepcopy(_parsed_vendor_file(str(path)))
+    return copy.deepcopy(_vendor_file_in_force(str(path)))
 
 
 @lru_cache(maxsize=64)
@@ -216,6 +216,20 @@ def _parsed_vendor_file(path: str) -> Dict[str, Any]:
     return device_files.merge(device_files.read(p.parent.name, p.stem), engine_half, f"{p.parent.name}/{p.stem}: ")
 
 
+@lru_cache(maxsize=256)
+def _resolved_vendor_file(path: str, facts_token: int) -> Dict[str, Any]:
+    """One vendor file as the engine reads it: stated (both halves) > read from this machine > policy
+    (`hardware_facts.resolve`), once per file and per set of facts in force. Never handed out, like the parse."""
+    from neurobrix.core.config import hardware_facts
+    p = Path(path)
+    return hardware_facts.resolve(p.parent.name, p.stem, _parsed_vendor_file(path))
+
+
+def _vendor_file_in_force(path: str) -> Dict[str, Any]:
+    from neurobrix.core.config import hardware_facts
+    return _resolved_vendor_file(path, hardware_facts.token())
+
+
 _ABSENT = object()
 
 
@@ -226,7 +240,7 @@ def vendor_param(vendor: str, architecture: str, section: str, key: str, default
     path = CONFIG_ROOT / "vendors" / vendor / f"{architecture}.yml"
     if not path.exists():
         get_vendor_config(vendor, architecture)          # the refusal that names the missing profile
-    value = (_parsed_vendor_file(str(path)).get(section) or {}).get(key, _ABSENT)
+    value = (_vendor_file_in_force(str(path)).get(section) or {}).get(key, _ABSENT)
     if value is _ABSENT:
         return default
     return copy.deepcopy(value) if isinstance(value, (dict, list)) else value

@@ -7,6 +7,7 @@ ZERO HARDCODE: All values from hardware profile YAML
 
 import os
 import yaml
+from neurobrix.core.config import hardware_facts
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -316,7 +317,7 @@ def load_profile(hardware_id: str) -> PrismProfile:
         raise FileNotFoundError(msg)
 
     with open(path, "r") as f:
-        data = yaml.safe_load(f)
+        data = hardware_facts.declared(yaml.safe_load(f))   # the vendor files resolve with this machine's read facts
 
     # Parse Devices
     devices = []

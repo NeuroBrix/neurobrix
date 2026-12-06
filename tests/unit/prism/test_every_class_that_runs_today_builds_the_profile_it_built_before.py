@@ -39,17 +39,73 @@ def _sha(obj) -> str:
 #: Named, justified diff since main (GitHub issue #6): nbxtensor now declares autotune.buckets on ada/turing/blackwell.
 _ADDED_AUTOTUNE_BUCKETS_VENDORS = frozenset({("nvidia", "ada"), ("nvidia", "turing"), ("nvidia", "blackwell")})
 
+#: Named, justified diffs of the hardware facts read at first launch (core/config/hardware_facts):
+#: - keys read by nothing, deleted from every file (a provenance text became a comment);
+_DEAD_KEYS = ("sdpa_smem_safety", "gpu_family", "memory.compiled_conv3d_workspace_source")
+#: - the keys a class now resolves from a policy (config/vendors/policies.yml) or no longer states, by class: the
+#:   Volta queue figures copied into every AMD and Intel file are deleted (the policy holds them, as a fraction of the
+#:   device's memory), the release rule comes from the policy there; cuDNN's conv3d workspace (none) is the CUDA policy
+#:   on the NVIDIA classes that stated none; the MPS low watermark and the release rule are the Apple policies on the chips that stated neither.
+_COPIED_DRAIN = ("memory.deferred_drain_cliff_bytes", "memory.deferred_drain_floor_bytes",
+                 "memory.deferred_drain_pressure_reserve_bytes", "memory.deferred_drain_freecheck_interval")
+_RESOLVED_ANEW = {
+    "amd": _COPIED_DRAIN + ("memory.async_release",),
+    "intel": _COPIED_DRAIN + ("memory.async_release",),
+    "nvidia": ("memory.compiled_conv3d_workspace_input_fraction", "memory.compiled_conv3d_workspace_floor_bytes"),
+    "apple": ("memory.compiled_allocator_low_watermark_ratio", "memory.async_release"),
+}
+#: The classes whose resolved config must stay byte-identical with no diff named but the dead keys: the families
+#: measured on a real card (V100, M4 Pro) and the two NVIDIA data-centre classes the fingerprint has always held.
+_UNCHANGED = {("nvidia", "volta"), ("nvidia", "ampere"), ("nvidia", "hopper"), ("apple", "apple_m4_pro"),
+              ("apple", "apple_silicon")}
+def _drop(cfg, dotted):
+    *parents, leaf = dotted.split(".")
+    node = cfg
+    for part in parents:
+        node = node.get(part) if isinstance(node, dict) else None
+    if isinstance(node, dict):
+        node.pop(leaf, None)
+
 
 def _vendor_fingerprint(vendor, arch):
-    """The fingerprint of one vendor class: its merged profile, its file by capability and its arena factor."""
+    """The fingerprint of one vendor class: its merged profile as the engine resolves it on a card of the class (the
+    driver's read facts declared), its file by capability and its arena factor."""
     import copy
+    from neurobrix.core.config import hardware_facts
     from neurobrix.core.config.loader import declared_arena_factor, get_vendor_config, vendor_profile_for_device
-    cfg = copy.deepcopy(get_vendor_config(vendor, arch))
+    cfg0 = get_vendor_config(vendor, arch)
+    cc = str(cfg0.get("compute_capability", ""))
+    # what a CUDA driver answers for the page granule: the backend's documented constant, every NVIDIA family (the
+    # library's backend table), the fact a first launch writes
+    from nbxtensor.backend import backend_constants
+    facts = dict(backend_constants.DOCUMENTED["cuda"]) if vendor == "nvidia" else {}
+    hardware_facts.declare([{"brand": vendor, "architecture": arch, "compute_capability": cc, "facts": facts}])
+    try:
+        cfg = copy.deepcopy(get_vendor_config(vendor, arch))
+    finally:
+        hardware_facts.forget()
     if (vendor, arch) in _ADDED_AUTOTUNE_BUCKETS_VENDORS and isinstance(cfg.get("autotune"), dict):
         cfg["autotune"].pop("buckets", None)
-    cc = str(cfg.get("compute_capability", ""))
+    for key in _DEAD_KEYS + (() if (vendor, arch) in _UNCHANGED else _RESOLVED_ANEW.get(vendor, ())):
+        _drop(cfg, key)
     return _sha({"config": cfg, "by_capability": vendor_profile_for_device(vendor, arch, cc),
                  "arena": declared_arena_factor(vendor, arch, cc)})
+
+
+#: The library's own pick of the device in force (nbxtensor ops/_configs._ACTIVE_PROFILE, the profile its kernels read),
+#: by arch string, for the classes measured or always held. Named diff: the dead keys, and the page granule (read by no
+#: library code: the engine's paged cache reads it, resolved with the read fact, core/state/price.paged_cache_params).
+ACTIVE_ARCHES = ("7.0", "8.0", "9.0", "apple-m4-pro")
+
+
+def _active_fingerprint(arch):
+    import copy
+    import neurobrix.core.config.loader  # noqa: F401 — the application's vendor directory, given to the library
+    from nbxtensor.ops import _configs
+    cfg = copy.deepcopy(_configs.vendor_profile_for_arch(arch))
+    for key in _DEAD_KEYS + ("memory.state_page_granule_bytes",):
+        _drop(cfg, key)
+    return _sha(cfg)
 
 
 def _detected_fingerprint(twin, name, memory_mb, cc):
@@ -92,6 +148,7 @@ def fingerprints() -> dict:
     out.update({f"detected {t} {cc}": _detected_fingerprint(t, n, m, cc)
                 for t in ("pytorch", "triton") for n, m, cc in NVIDIA_CARDS})
     out.update({f"shipped {h}": _shipped_fingerprint(h) for h in shipped_profiles()})
+    out.update({f"active {a}": _active_fingerprint(a) for a in ACTIVE_ARCHES})
     return out
 
 

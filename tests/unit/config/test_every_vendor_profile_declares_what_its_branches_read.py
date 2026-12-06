@@ -1,4 +1,6 @@
-"""Every vendor file states every key its platform's branches read (core/config/profile_contract.py, the one table).
+"""Every key a platform's branches read resolves on every vendor file of the platform (core/config/profile_contract.py,
+the one table): stated in the file, READ from the machine's driver at first launch (the library's reader answers that
+fact on the platform), or a POLICY (config/vendors/policies.yml) — core/config/hardware_facts.source_of.
 
 A key a reader refuses by name when absent (ZERO FALLBACK), or reads on an announced uncertified path, is a card the
 engine does not serve as it should: an RTX 40 card on --triton drained its dead-tensor queue at every op, an RTX 20 card
@@ -28,26 +30,35 @@ import nbxtensor
 import neurobrix
 from nbxtensor.backend import device_files
 from neurobrix.core.config.loader import CONFIG_ROOT
-from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR, READ_WITH_A_DEFAULT, REQUIRED, missing
+from neurobrix.core.config.hardware_facts import source_of
+from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR, READ_WITH_A_DEFAULT, REQUIRED, owed
 
 ENGINE_VENDORS = CONFIG_ROOT / "vendors"
 
 #: The Apple files' contract is the Apple platform's own test, not this one.
 APPLE_CONTRACT = "tests/unit/config/test_every_apple_family_declares_its_profile_keys.py"
 
-#: KNOWN GAPS on main, by family: each is a strict expected failure, its keys named, until a value with its source is
-#: written into the family file. A gap not listed here fails; a listed gap that is filled fails until it leaves the list.
-_CONV3D = ("memory.compiled_conv3d_workspace_input_fraction", "memory.compiled_conv3d_workspace_floor_bytes")
-_DRAIN = ("memory.deferred_drain_cliff_bytes", "memory.deferred_drain_floor_bytes")
-_PAGED_AND_COMPILED = ("memory.state_page_granule_bytes", "memory.async_release", "memory.compiled_op_workspace",
-                       "memory.compiled_allocator_retention") + _CONV3D
+#: KNOWN GAPS, by family: each is a strict expected failure, its keys named. What remains after the facts read at first
+#: launch and the policies is MEASURED ONCE on a card of the family (design 1815 §5), not yet measured: the Triton
+#: queue's pressure floor (a drain-cost probe at first launch) and, on AMD and Intel, the compiled engine's op workspace,
+#: allocator retention and conv3d workspace (a probe at the first --compiled launch). A gap not listed fails; a listed
+#: gap that is filled fails until it leaves the list.
+_FLOOR = ("memory.deferred_drain_floor_bytes",)
+_COMPILED_MEASURED_ONCE = ("memory.compiled_op_workspace", "memory.compiled_allocator_retention",
+                           "memory.compiled_conv3d_workspace_input_fraction",
+                           "memory.compiled_conv3d_workspace_floor_bytes")
 KNOWN_GAPS = {
-    **{("nvidia", n): frozenset(_CONV3D + _DRAIN) for n in ("ada", "turing", "blackwell", "blackwell_consumer")},
-    **{("nvidia", n): frozenset(_CONV3D) for n in ("pascal", "maxwell")},
-    **{("amd", n): frozenset(_PAGED_AND_COMPILED) for n in ("cdna", "cdna2", "cdna3", "cdna4", "rdna3", "rdna4")},
-    **{("intel", n): frozenset(_PAGED_AND_COMPILED)
+    **{("nvidia", n): frozenset(_FLOOR) for n in ("ada", "turing", "blackwell", "blackwell_consumer")},
+    **{("amd", n): frozenset(_FLOOR + _COMPILED_MEASURED_ONCE)
+       for n in ("cdna", "cdna2", "cdna3", "cdna4", "rdna3", "rdna4")},
+    **{("intel", n): frozenset(_FLOOR + _COMPILED_MEASURED_ONCE)
        for n in ("arl_h", "arl_s", "bmg", "dg2", "lnl", "mtl", "ptl_h", "ptl_u", "pvc", "wcl", "xe_lp")},
 }
+
+
+def missing(vendor, profile):
+    """The rows a file of `vendor` owes and that resolve nowhere (neither stated, read nor policy)."""
+    return [row for row in owed(vendor, profile) if source_of(vendor, profile, row.key) is None]
 
 
 def _devices():
@@ -78,12 +89,12 @@ def test_every_vendor_profile_declares_what_its_branches_read(vendor, name):
     gaps = missing(vendor, _merged(vendor, name))
     known = KNOWN_GAPS.get((vendor, name), frozenset())
     unknown = [row for row in gaps if row.key not in known]
-    assert not unknown, f"{vendor}/{name} states no:\n" + "\n".join(
+    assert not unknown, f"{vendor}/{name} resolves no:\n" + "\n".join(
         f"  {row.key}  ({row.branch}; absent -> {row.absent} by {row.reader})" for row in unknown)
     closed = sorted(known - {row.key for row in gaps})
     assert not closed, f"{vendor}/{name} now states {closed}: remove them from KNOWN_GAPS"
     if gaps:
-        pytest.xfail(f"{vendor}/{name}: known gap, no sourced value yet: " + ", ".join(row.key for row in gaps))
+        pytest.xfail(f"{vendor}/{name}: known gap, measured once, not yet measured: " + ", ".join(row.key for row in gaps))
 
 
 def _reader_source(reader: str) -> str:

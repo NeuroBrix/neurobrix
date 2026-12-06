@@ -126,3 +126,18 @@ def workshop_roles(monkeypatch, tmp_path):
     before = set(sys.modules)
     yield pinned_roles(monkeypatch, tmp_path)
     forget_the_tools_imported(before)
+
+
+@pytest.fixture(autouse=True)
+def _hardware_facts_of_no_machine(request, monkeypatch):
+    """No unit test reads this machine's driver, and none sees the facts another test declared: the reading child of a
+    first launch says the facts are not read (as a library with no reader would), and the facts in force are forgotten
+    after each test (core/config/hardware_facts). The tests of the reader itself install their own answers."""
+    from neurobrix.core.config import hardware_facts
+
+    def _not_read(_count):
+        raise hardware_facts.FactsNotRead("facts not read: a unit test reads no driver")
+    if "hardware_facts" not in request.module.__name__:
+        monkeypatch.setattr(hardware_facts, "_read_in_child", _not_read)
+    yield
+    hardware_facts.forget()

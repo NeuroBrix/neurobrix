@@ -110,13 +110,15 @@ def test_a_hardware_profile_is_built_from_the_detected_card(monkeypatch, tmp_pat
     assert device_supports_fp64("gpu", vendor, dev.architecture) is True
     assert get_vendor_config(vendor, dev.architecture)["memory"]["compiled_allocator_settings"]
     # the Triton branch's dead-tensor queue: ampere's measured policy on 8.6; below sm_70 the branch has no code,
-    # refused with the remedy; 12.x states none, refused by name as ada is
+    # refused with the remedy; 12.x states none: the policy's fraction of the card's memory (config/vendors/policies.yml)
     memory = get_vendor_config(vendor, dev.architecture)["memory"]
     if arch in ("maxwell", "pascal"):
         with pytest.raises(KeyError, match=r"the PyTorch branch runs on this card \(--compiled\)"):
             deferred_drain_policy_of(memory)
     elif arch == "blackwell_consumer":
-        assert deferred_drain_policy_of(memory) == (0, 0, 0, 1 << 30)
+        fraction = __import__("neurobrix.core.config.hardware_facts", fromlist=["policies"]).policies()[
+            "memory.deferred_drain_cliff_bytes"]["fraction_of_device_memory"]
+        assert deferred_drain_policy_of(memory)[0] == int(fraction * (written["memory_mb"] << 20))
     else:
         assert deferred_drain_policy_of(memory)[0] > 0
 
@@ -164,15 +166,16 @@ def test_an_rtx30_triton_plan_reads_amperes_values(monkeypatch, tmp_path):
         declared_arena_factor("nvidia", "ampere", "8.6")[0])
 
 
-def test_an_rtx50_triton_plan_runs_on_uncertified_path_without_refusal(monkeypatch, tmp_path):
-    """12.x states no Triton dead-tensor queue (as nvidia/ada.yml): never refused; runs on the uncertified
-    path with 0 MB retained drain cliff."""
+def test_an_rtx50_triton_plan_runs_on_the_drain_policy_without_refusal(monkeypatch, tmp_path):
+    """12.x states no Triton dead-tensor queue (as nvidia/ada.yml): never refused; its cliff is the policy's fraction of
+    the card's memory (config/vendors/policies.yml), its pressure floor (measured once, not yet) the cliff."""
     import types
     (spec,) = _triton_profile(monkeypatch, tmp_path, "12.0").devices
     assert spec.architecture == "blackwell_consumer"
     dev = types.SimpleNamespace(device_string="cuda:0", spec=spec)
-    assert _triton_solver()._deferred_drain_mb(dev) == 0.0
-    assert _triton_solver()._deferred_drain_floor_mb(dev) == 0.0
+    from neurobrix.core.config import hardware_facts
+    fraction = hardware_facts.policies()["memory.deferred_drain_cliff_bytes"]["fraction_of_device_memory"]
+    assert _triton_solver()._deferred_drain_mb(dev) == pytest.approx(int(fraction * (spec.memory_mb << 20)) / (1 << 20))
     remedy = "The default branch where\n#     PyTorch is installed (--compiled) reads none of them."
     for arch in ("ada", "blackwell_consumer"):
         assert remedy in (ENGINE / f"{arch}.yml").read_text(), arch
