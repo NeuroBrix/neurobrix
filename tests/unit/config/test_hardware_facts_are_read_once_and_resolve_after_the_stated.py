@@ -73,14 +73,39 @@ def test_a_library_without_the_reader_is_said_by_name_and_no_fact_is_written(mon
     assert "facts not read: this nbxtensor has no device_facts.read" in caplog.text
 
 
-def test_the_reading_child_runs_the_same_reader():
-    """The child really runs: with a library that has no reader it says so by name; with one, it answers a list."""
+def test_the_reading_child_runs_the_same_reader(monkeypatch):
+    """The child really runs and answers what the library's reader answers in this process for one device (no card
+    seen by either: a refusal, per fact or whole, named the same); with a library that has no reader it says so by
+    name. A child that answered nothing would differ from the reader."""
     from nbxtensor.backend import device_facts
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     if hasattr(device_facts, "read"):
-        assert isinstance(hf._read_in_child(0), list)
+        here = hf.read_here(1)
+        assert len(here) == 1 and hf._read_in_child(1) == here
     else:
         with pytest.raises(hf.FactsNotRead, match="this nbxtensor has no device_facts.read"):
             hf._read_in_child(1)
+
+
+def test_a_reading_child_that_crashes_fails_the_launch_and_is_never_a_fact_not_read(monkeypatch):
+    """CodeRabbit PR126: an error of the library in the child (its exit is not 0) is not the library's named refusal:
+    it propagates out of `stamp`, the launch fails loudly, and nothing is stamped; the named `not_read` answer stays
+    the recoverable one."""
+    import subprocess
+
+    def crashed(argv, **_):
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="Traceback ...\nKeyError: 'a bug, not a refusal'")
+    monkeypatch.setattr(hf.subprocess, "run", crashed)
+    profile = {"devices": [{"model": "x"}]}
+    with pytest.raises(RuntimeError, match="KeyError: 'a bug, not a refusal'") as exc:
+        hf.stamp(profile)
+    assert not isinstance(exc.value, hf.FactsNotRead) and "facts_read" not in profile
+
+    def named(argv, **_):
+        return subprocess.CompletedProcess(argv, 0, stdout='{"not_read": "facts not read: no reader"}', stderr="")
+    monkeypatch.setattr(hf.subprocess, "run", named)
+    with pytest.raises(hf.FactsNotRead, match="no reader"):
+        hf._read_in_child(1)
 
 
 def test_a_device_the_library_refuses_gets_no_facts_and_the_refusal_is_said(monkeypatch, caplog):

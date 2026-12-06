@@ -145,15 +145,19 @@ _CHILD = ("import json, sys\n"
 
 
 def _read_in_child(count: int) -> List[Dict[str, Any]]:
-    """`read_here` in a child process of this interpreter (the driver's context stays there)."""
+    """`read_here` in a child process of this interpreter (the driver's context stays there). The child answers its
+    devices or the library's named `not_read` (FactsNotRead here); a child that exits otherwise met an error of the
+    library, never a refusal: it propagates (RuntimeError), as it would in this process (`_read_one`)."""
     try:
         r = subprocess.run([sys.executable, "-c", _CHILD, str(int(count))], capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as exc:
         raise FactsNotRead(f"facts not read: the reading child did not run ({exc})") from exc
+    if r.returncode != 0:
+        raise RuntimeError(f"the hardware facts' reading child failed (exit {r.returncode}), an error of the library "
+                           f"and not its named refusal: {(r.stderr or r.stdout).strip()[-400:]}")
     lines = [line for line in r.stdout.strip().splitlines() if line.startswith("{")]
-    if r.returncode != 0 or not lines:
-        raise FactsNotRead(f"facts not read: the reading child failed (exit {r.returncode}): "
-                           f"{(r.stderr or r.stdout).strip()[-400:]}")
+    if not lines:
+        raise FactsNotRead(f"facts not read: the reading child answered nothing: {r.stdout.strip()[-400:]}")
     answer = json.loads(lines[-1])
     if "not_read" in answer:
         raise FactsNotRead(answer["not_read"])
