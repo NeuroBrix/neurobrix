@@ -352,12 +352,11 @@ def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
     _log.debug(f"   [Auto-detect] Completed {path.name}: {added}")
 
 
-def work_said(probes, replay, replays: int) -> str:
-    """The time this launch expects, from what this machine measured: `replays` more chunk-probe children at what the
-    first cost (`replay`: replay s, child s), each reload probe at that cost plus its five loads at this storage's rate."""
+def work_said(probes) -> str:
+    """The time this launch expects, from what this machine measured: each reload probe's five loads at this storage's
+    rate."""
     from neurobrix.core.runtime.io_rate import read_seconds
-    child_s = replay[1] if replay else 0.0
-    s = child_s * replays + sum(child_s + read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
+    s = sum(read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
     took = f"{s / 60:.0f} min" if s >= 90 else f"{s:.0f} s"
     return f", up to about {took} (from what one measure took here; first kernel compiles add to it)" if s else ""
 
@@ -2460,14 +2459,8 @@ def device_sharing(index: int):
 #: the quick first-launch probe (`facts_probe`): one GEMM size, 256 MB copies
 FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_bytes": 256 << 20, "copy_reps": 5,
                 "host_gemm_n": 2048, "host_copy_bytes": 256 << 20,
-                # the expandable pool's chunk (facts_probe.vmm_chunk_bytes): the multiples of the granularity tried,
-                # ascending, and the repetitions of each timing
-                "vmm_ks": (1, 2, 4, 8, 16, 32, 64), "vmm_reps": 3,
                 # one decode step's linear (a 7B model's MLP: x[1, 4096] @ W[14336, 4096]^T), timed over 50 launches
-                "gemv_kn": (4096, 14336), "gemv_reps": 50,
-                # the expert store's miss copy (moe_device_residency.measure_miss_copy): copy_bytes as that many experts
-                "expert_copy_blocks": (1024, 2048, 4096, 8192, 16384), "expert_copy_warps": (2, 4, 8, 16),
-                "expert_copy_reps": 5, "expert_copy_experts": 8}
+                "gemv_kn": (4096, 14336), "gemv_reps": 50}
 #: a load smaller than this is not a loader rate (its fixed costs dominate)
 LOADER_RATE_MIN_BYTES = 256 << 20
 #: draws of one measure agree when their spread is within this share of their median: the steadiness gate the
@@ -2531,8 +2524,8 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # the runtime's card facts, READ in this process when it sees one card (`card_facts_reader`), are read FIRST: the
     # context the driver attributes to this process is the launch's own only before any measure of this process holds
     # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
-    # 306 in a child); the child, which holds nothing of this process, keeps its place after the chunk is written
-    now, after_chunk = P.card_facts_readers(devices)
+    # 306 in a child); the child, which holds nothing of this process, keeps its place after the measures
+    now, after = P.card_facts_readers(devices)
     added.update(P.complete_runtime_card_facts(devices, now))
     if engine in _BASE_PROBES and isinstance(cpu := data.get("cpu"), dict):
         # the launched engine's runtime base, lazily (line 3 of the ruling of 22/11/2026 17:43): a sibling's measure
@@ -2546,11 +2539,9 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
             if mb is not None:
                 cpu["runtime_base_mb"] = {**base, engine: int(mb)}
                 added["runtime_base_mb"] = [engine]
-    # the chunk is READ from the library's rule where it answers the card's class (kept.chunk_owed); swept once else
-    owed_chunk = kept.chunk_owed(devices[0], first, 0)
-    replay = P.vmm_first_replay(0) if owed_chunk else None    # made ahead: it prices the rest
-    if not first or owed_chunk:
-        launch_lines.say("measure", work_said([], replay, q["vmm_reps"] * (1 + len(q["vmm_ks"])) - 1 if replay else 0))
+    # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none and sweeps none
+    if not first:
+        launch_lines.say("measure")
     dtypes = [t for t in (devices[0].get("supports_dtypes") or []) if t in ("float16", "float32", "bfloat16")]
     if not first:
         first = {"source": f"measured {stamp} at the first launch on this machine (autodetect, quick: one GEMM size, "
@@ -2562,30 +2553,18 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
-    # every card model's chunk swept at once, each on its own first card, side by side (`kept.sweep_chunks`)
-    chunks = kept.sweep_chunks(devices, first, measured_of, q, replay)
-    if owed_chunk:
-        # the expandable pool's chunk on this machine's card (R16; 0: the device has no VMM, the pool keeps segments)
-        kept.set_chunk(first, chunks[devices[0].get("model")])
-        added["vmm_chunk_bytes"] = first["vmm_chunk_bytes"]
-    # written BEFORE any child probe reads the profile: on a clean machine the first child refused the vmm_chunk_bytes
-    # measured above and not yet written (the stable's install test, 2026-11-05)
-    added.update(P.complete_runtime_card_facts(devices, after_chunk))
-    # another card model's chunk swept here is written too, when nothing else was measured (it rode on the host
-    # facts' write until those left the first launch)
-    if added or chunks:
-        _write_first(path, data, devices, first, measured_of, added, q, chunks)
+    added.update(P.complete_runtime_card_facts(devices, after))
     if not added:
         return {}
-    _write_first(path, data, devices, first, measured_of, added, q, chunks)
+    _write_first(path, data, devices, first, measured_of)
     _log.debug(f"   [Auto-detect] measured on this machine and written into {path.name}: {added}")
     return added
 
 
-def _write_first(path, data, devices, first, measured_of, added, q, chunks=None) -> None:
+def _write_first(path, data, devices, first, measured_of) -> None:
     """The first launch's device facts onto every card of card 0's model (they share what card 0 measured), and each
-    other model's own facts onto its cards (`other_card_models`: a second write finds their chunk in the blocks and measures nothing), written."""
-    other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of, added, q, chunks))
+    other model's own facts onto its cards (`other_card_models`), written."""
+    other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of))
     write_profile_atomically(path, data)
 
 

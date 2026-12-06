@@ -130,8 +130,6 @@ def test_pytorch_modes_never_touch_triton_only_profile_keys_on_bucketless_profil
     monkeypatch.setattr(autodetect.other_card_models, "from_siblings", lambda path, data, devices: {})
     monkeypatch.setattr(P, "card_facts_readers", lambda devices: ({}, {}))
     monkeypatch.setattr(P, "complete_runtime_card_facts", lambda devices, now: {})
-    monkeypatch.setattr(autodetect.kept, "chunk_owed", lambda dev, first, idx: False)
-    monkeypatch.setattr(autodetect.kept, "sweep_chunks", lambda devices, first, measured_of, q, replay: {})
     monkeypatch.setattr(P, "copies", lambda copy_bytes, copy_reps: {"h2d_gbps": 12.0, "d2h_gbps": 12.0})
     monkeypatch.setattr(P, "gemv_gbps", lambda t, eng, k, n, reps: 100.0)
     monkeypatch.setattr(

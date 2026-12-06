@@ -36,15 +36,12 @@ def test_a_slow_device_s_measured_gemm_rate_is_kept_whole(tmp_path, monkeypatch)
         raise AssertionError("Triton matmul_tflops must not be called for PyTorch engine!")
 
     monkeypatch.setattr(device_measure, "matmul_tflops", _boom)
-    monkeypatch.setattr(P, "matmul_tflops", _boom)
     # a device slower than 0.05 TFLOP/s (a loaded CPU, a small integrated GPU): its rate is real and not zero
     monkeypatch.setattr(P, "matmul_tflops_for_engine", lambda t, sizes, warmup, rep, engine=None: {"best": 0.03})
     monkeypatch.setattr(autodetect, "generated_profile", lambda hid: prof_path if hid == hw_id else None)
     monkeypatch.setattr(autodetect.other_card_models, "from_siblings", lambda path, data, devices: {})
     monkeypatch.setattr(P, "card_facts_readers", lambda devices: ({}, {}))
     monkeypatch.setattr(P, "complete_runtime_card_facts", lambda devices, now: {})
-    monkeypatch.setattr(autodetect.kept, "chunk_owed", lambda dev, first, idx: False)
-    monkeypatch.setattr(autodetect.kept, "sweep_chunks", lambda devices, first, measured_of, q, replay: {})
     monkeypatch.setattr(P, "copies", lambda copy_bytes, copy_reps: {"h2d_gbps": 12.0, "d2h_gbps": 12.0})
     monkeypatch.setattr(P, "gemv_gbps", lambda t, eng, k, n, reps: 100.0)
     monkeypatch.setattr(

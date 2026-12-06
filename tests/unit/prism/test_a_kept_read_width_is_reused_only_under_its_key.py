@@ -8,12 +8,19 @@ What each test would do if the code were wrong: the width of another library or 
 starting at the old width (red), the new key written over the old one (red), a width kept with no key reused (red)."""
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import kept_launch_facts as K
 from tests.unit.prism.test_class_facts_are_measured_once_per_card_model import (  # noqa: F401 — the fixture
     C16, _read, _write, hw)
+
+@pytest.fixture(autouse=True)
+def _the_pytorch_prism_s_home(hw, monkeypatch):
+    """The shared fixture's profiles are the Triton Prism's; the widths here are kept and read by the PyTorch one."""
+    monkeypatch.setattr(A, "HARDWARE_DIR", hw)
+
 
 SETTLED = {"workers": 8, "settled": True, "start": None, "rates": {4: 3e9, 8: 3.5e9, 16: 3.4e9},
            "draws": {8: [3.5e9, 3.3e9]}, "spread": (3.3e9, 3.5e9)}
