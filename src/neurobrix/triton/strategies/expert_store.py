@@ -282,12 +282,33 @@ def release_expert_store(state: Dict[str, Any]) -> None:
             holder._expert_store = None
 
 
+def expert_dtype_reader():
+    """Return the Triton branch's `DtypeReader` for `expert_files` (zero torch)."""
+    from nbxtensor.dtype.nbx_dtype import dtype_size, parse_dtype
+    from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO
+    from neurobrix.core.runtime.expert_files import DtypeReader
+    from neurobrix.triton.weight_loader import stored_dtype_in_compute
+
+    def _parse(d):
+        if isinstance(d, str) and d in _SF_DTYPE_INFO:
+            return _SF_DTYPE_INFO[d][1]
+        return parse_dtype(d)
+
+    return DtypeReader(
+        parse=_parse,
+        held=stored_dtype_in_compute,
+        itemsize=lambda d: int(dtype_size(d)),
+        name=lambda d: d.name,
+    )
+
+
 def expert_file_view_builder(compute_dtype):
     """Return `(view_builder, note_pages)` for Triton mapped expert file views (zero torch)."""
     import mmap
 
     def _builder():
         from nbxtensor.dtype.nbx_dtype import parse_dtype
+        from nbxtensor.io.mapped_shards import ShardMaps
         from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO, mapped_view
         from neurobrix.triton.weight_loader import stored_dtype_in_compute
         by_nbx = {info[1]: sf for sf, info in _SF_DTYPE_INFO.items()}
@@ -299,6 +320,6 @@ def expert_file_view_builder(compute_dtype):
         def build(m, span, key):
             return mapped_view(m, span.offset, span.shape, span.dtype)
 
-        return held_as, build, mmap.ACCESS_READ
+        return held_as, build, mmap.ACCESS_READ, ShardMaps
 
     return _builder, False
