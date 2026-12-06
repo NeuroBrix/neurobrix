@@ -4989,10 +4989,10 @@ class GraphExecutor:
             # empty_cache in a compute hot loop.
             return
 
-        attrs = op_data.get("attributes", {})
-        attrs = dict(attrs)  # Copy to avoid mutating source
-        attrs["input_shapes"] = op_data.get("input_shapes", [])
-        attrs["output_shapes"] = op_data.get("output_shapes", [])
+        # A copy, with the shapes and the build's output dtypes (read by the DtypeEngine as on the compiled path)
+        attrs = {**op_data.get("attributes", {}), "input_shapes": op_data.get("input_shapes", []),
+                 "output_shapes": op_data.get("output_shapes", []),
+                 **({"output_dtypes": op_data["output_dtypes"]} if "output_dtypes" in op_data else {})}
 
         # Resolve inputs via TensorResolver
         assert self._resolver is not None
@@ -5046,12 +5046,8 @@ class GraphExecutor:
                 resolved_kwargs.setdefault(_k, _v)
             result = _fn(*normalized_inputs, **resolved_kwargs)
         elif op_type == "aten::_to_copy":
-            # DtypeEngine handles _to_copy with Prism override and complex protection
-            # Include output_dtypes from op_data (graph captures dtype conversions there)
-            to_copy_attrs = dict(attrs)
-            if "output_dtypes" in op_data:
-                to_copy_attrs["output_dtypes"] = op_data["output_dtypes"]
-            to_copy_fn = self._dtype_engine.compile_op(op_type, None, to_copy_attrs)
+            # DtypeEngine handles _to_copy with Prism override and complex protection (attrs carry output_dtypes)
+            to_copy_fn = self._dtype_engine.compile_op(op_type, None, attrs)
             result = to_copy_fn(normalized_inputs[0]) if normalized_inputs else None
         else:
             # Execute via PyTorch native
