@@ -449,6 +449,12 @@ def test_the_two_twins_resolve_by_the_same_rule():
         got = [twin.resolve("nvidia", "ada", cfg, PLATFORM_OF_VENDOR["nvidia"]) for twin in (hf, triton_side)]
     finally:
         triton_side.forget()
+    from nbxtensor.backend.backend_constants import POLICIES   # the library's own policies: the Triton branch's keys
+    for key in POLICIES:                                    # a key the PyTorch branch never reads, answered by no file
+        if not hf._value(got[0], key)[0]:
+            assert hf._value(got[1], key)[0], key           # the library still answers it
+            head, _, leaf = key.rpartition(".")
+            (hf._value(got[1], head)[1] if head else got[1]).pop(leaf)
     assert got[0] == got[1]
 
 

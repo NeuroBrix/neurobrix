@@ -75,7 +75,10 @@ def _rank(value):
 
 def _both(stated, facts, measured, policies):
     library = device_files.merged(stated, facts, measured, policies, backend=BACKEND)
-    twin = torch_side.merged(stated, facts, measured, policies, backend=BACKEND, launch=LAUNCH)
+    # the library applies its own policies (`backend_constants.POLICIES`, the Triton branch's) under the caller's; the
+    # twin is handed them, as it is handed how the branch launches
+    twin = torch_side.merged(stated, facts, measured, {**backend_constants.POLICIES, **(policies or {})},
+                             backend=BACKEND, launch=LAUNCH)
     return library, twin
 
 
