@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Import PyTorch/common engine modules with `nbxtensor`, `neurobrix.triton`, `neurobrix.kernels`, and `triton` BLOCKED.
 
-Copies `src/` (unless `--no-copy` is passed) to a temporary directory, removes `neurobrix/triton/` and
+Copies `src/` (unless `--in-place` is passed) to a temporary directory, removes `neurobrix/triton/` and
 `neurobrix/kernels/`, places a MetaPathFinder blocker at the head of `sys.meta_path`, and imports every
 target module so any hidden reach into the Triton branch or `nbxtensor` fails loudly with its call site.
 """
@@ -16,9 +16,6 @@ import sys
 import tempfile
 import traceback
 from pathlib import Path
-
-BLOCKED_PREFIXES = ("nbxtensor", "neurobrix.triton", "neurobrix.kernels", "triton")
-
 
 class _Blocker(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
