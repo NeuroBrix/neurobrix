@@ -144,6 +144,8 @@ dit_dag = {
 
 norm_dit = normalize.normalize_for_branch(dit_dag, "compiled")
 assert norm_dit["execution_order"] == ["aten.view::0", "aten.add::0"]
+norm_dit["execution_order"].append("mutated::0")
+assert dit_dag["execution_order"] == ["aten.view::0", "aten.add::0"]
 
 dit_seq = CompiledSequence(copy.deepcopy(dit_dag), torch.device("cpu"), torch.float32)
 dit_seq.compile()
@@ -367,11 +369,14 @@ moe_dag = {
 }
 moe_seq = CompiledSequence(moe_dag, torch.device("cpu"), torch.float32)
 moe_seq.compile()
-moe_seq.bind_weights({"param::w": torch.eye(4, dtype=torch.float32)})
+moe_seq.bind_weights({"param::w": torch.diag(torch.tensor([1.0, 2.0, 3.0, 4.0], dtype=torch.float32))})
 moe_seq.bind_inputs({"input::h": torch.ones((2, 4), dtype=torch.float32)})
 moe_seq.run()
 moe_outs = moe_seq.gather_outputs()
-assert torch.allclose(moe_outs["out"], torch.ones((2, 4), dtype=torch.float32))
+assert torch.allclose(
+    moe_outs["out"],
+    torch.tensor([[1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0, 4.0]], dtype=torch.float32),
+)
 
 print("CHILD_OK")
 """
