@@ -56,7 +56,14 @@ def choose(mode: str) -> str:
         raise RuntimeError(f"BRANCH ALREADY CHOSEN: this process runs the {_CHOSEN[0]} branch; mode {mode!r} asks for the {side} "
                                   f"branch: one process runs one branch (start another process for it)")
     first, _CHOSEN[0] = _CHOSEN[0] is None, side
-    if first and side == "pytorch":
+    if first and side == "triton":
+        try:
+            import neurobrix._nbxtensor_host as _nbxtensor_host
+            _nbxtensor_host.install()
+        except BaseException:
+            _CHOSEN[0] = None          # a refused choice chooses nothing
+            raise
+    elif first and side == "pytorch":
         # the PyTorch branch runs the torch it is validated with: refused at the CHOICE, before any Prism solve, probe
         # or weight load of a first launch (review finding-1); the Triton branch never imports torch and never reaches it
         try:

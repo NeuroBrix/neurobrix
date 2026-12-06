@@ -40,7 +40,7 @@ from typing import Any, Dict, List
 import numpy as np
 import torch
 
-from nbxtensor.random.seeded_draw import SeededDrawStream, seeded_gaussian
+from neurobrix.pytorch.seeded_draw import SeededDrawStream, seeded_gaussian
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
@@ -182,7 +182,6 @@ class SpeechCFMLeg(FlowLeg):
                               device=device)
         fix_emb = self._run(c_temb, input=_fix_t)           # [1, 2, H]
         prefix = torch.cat([merged, fix_emb.to(device)], dim=1).to(dtype)
-        T0 = int(prefix.shape[1])
 
         # ── 3. codec AR loop (shared seeded frontier) ────────────────
         stream = SeededDrawStream(seed)

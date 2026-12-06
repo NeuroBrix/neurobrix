@@ -21,13 +21,15 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               R34 TORCH READER: a module under `pytorch/` that imports torch and never nbxtensor computes its facts
               from torch, because the PyTorch branch never reaches the library (red line R34): its definitions are the
               facts' torch twins, not findings (`_torch_branch_reader`);
-              R34 TWIN, the one reading of `duplicate` for the PyTorch branch: a definition in a module under
-              `pytorch/` that imports no nbxtensor, whose body ONLY library definitions also hold, is the branch's own
-              copy of a library rule (the one cure the duplicate rule asks, importing the library's, is the one R34
-              forbids: `pytorch/prism/hardware_facts._value` beside the library's `device_files._at`, the PyTorch
-              tiling table beside `nbxtensor.ops.tiling_sizes`) when a test under `tests/` imports both the module and
-              each library module it copies, the drift test holding them equal (`_r34_twin`). Without that test,
-              beside an nbxtensor import, outside `pytorch/`, or equal to another engine body, it stays a duplicate;
+              R34 TWIN, the one reading of `duplicate` and `fact` for the PyTorch branch: a definition in a module under
+              `pytorch/` that imports no nbxtensor, whose body ONLY library definitions also hold (or whose name matches
+              a library fact of `facts[lib]`), is the branch's own copy of a library rule (the one cure the rule asks,
+              importing the library's, is the one R34 forbids: `pytorch/prism/hardware_facts._value` beside the
+              library's `device_files._at`, the PyTorch tiling table beside `nbxtensor.ops.tiling_sizes`,
+              `pytorch/kv_session.chunk_rows` beside `nbxtensor.memory.kv_session`) when a test under `tests/` imports
+              both the module and each library module it copies, the drift test holding them equal (`_r34_twin` /
+              `_r34_twin_modules`). Without that test, beside an nbxtensor import, outside `pytorch/`, or equal to
+              another engine body, it stays a finding;
 and, beside them, `pending`: a CALLER PENDING marker the stale rule no longer holds (CALLER PENDING, below).
 
 Two readings keep a definition the code uses through no name of the scanned code out of the findings (ruling on #125,
@@ -727,11 +729,10 @@ def _drift_pairs(repo: Path) -> Set[Tuple[str, str]]:
     return pairs
 
 
-def _r34_twin(p: Path, t: ast.Module, others, engine: Path, library: Path, repo: Path, drift) -> bool:
-    """Whether a definition of `p` whose body equals `others` [(path, name)] is an R34 TWIN (module docstring): `p`
-    under `pytorch/` importing no nbxtensor, every other body the library's, each library module held to `p`'s by a
-    test importing both (`drift`, `_drift_pairs`)."""
-    if not p.is_relative_to(engine / "pytorch") or not all(q.is_relative_to(library) for q, _ in others):
+def _r34_twin_modules(p: Path, t: ast.Module, lib_modules, engine: Path, library: Path, repo: Path, drift) -> bool:
+    """Whether `p` under `pytorch/` imports no nbxtensor and every library module in `lib_modules` is held to `p`'s
+    module by a drift test in `drift` (`_drift_pairs`)."""
+    if not p.is_relative_to(engine / "pytorch"):
         return False
     for n in ast.walk(t):
         if isinstance(n, ast.Import) and any(a.name.split(".")[0] == "nbxtensor" for a in n.names):
@@ -739,7 +740,15 @@ def _r34_twin(p: Path, t: ast.Module, others, engine: Path, library: Path, repo:
         if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "nbxtensor" and not n.level:
             return False
     mine = _module_name(p, repo, library)
-    return all((mine, _module_name(q, repo, library)) in drift for q, _ in others)
+    return all((mine, lib_mod) in drift for lib_mod in lib_modules)
+
+
+def _r34_twin(p: Path, t: ast.Module, others, engine: Path, library: Path, repo: Path, drift) -> bool:
+    """Whether a definition of `p` whose body equals `others` [(path, name)] is an R34 TWIN (module docstring)."""
+    if not all(q.is_relative_to(library) for q, _ in others):
+        return False
+    return _r34_twin_modules(p, t, [_module_name(q, repo, library) for q, _ in others],
+                             engine, library, repo, drift)
 
 
 def _role(p: Path) -> str:
@@ -916,6 +925,10 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                                      "same body as " + ", ".join(f"{_rel(q, repo, library)}::{m}" for q, m in others)))
 
     # 3. wrapper
+    lib_classes: Dict[str, Set[str]] = {
+        _module_name(q, repo, library): {n.name for n in ast.walk(qt) if isinstance(n, ast.ClassDef)}
+        for q, qt in lib_trees.items() if qt is not None
+    }
     lib_names_by_module: Dict[str, Set[str]] = {}
     for p, t in eng_trees.items():
         mod = _module_name(p, repo, library)
@@ -946,6 +959,12 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
             if isinstance(node, ast.ClassDef):
                 body = _docstring_dropped(node.body)
                 if len(node.bases) == 1 and all(isinstance(s, ast.Pass) for s in body) and node.name not in caught:
+                    engine_dir = repo / "src" / "neurobrix"
+                    if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
+                        drift = _drift_pairs(repo) if drift is None else drift
+                        paired = [l for e, l in drift if e == mod and node.name in lib_classes.get(l, ())]
+                        if paired and _r34_twin_modules(p, t, paired, engine_dir, library, repo, drift):
+                            continue
                     findings.append(("wrapper", _rel(p, repo, library), node.name, f"only renames {ast.unparse(node.bases[0])}"))
         for n in t.body:
             if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
@@ -973,6 +992,11 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 bare = node.name.lstrip("_")
                 lib = bare if bare in facts else SYNONYMS.get(bare)
                 if lib and lib in facts and _names_the_fact(lib, p, homes) and pass_through(node) is None:
+                    engine_dir = repo / "src" / "neurobrix"
+                    if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
+                        drift = _drift_pairs(repo) if drift is None else drift
+                        if _r34_twin_modules(p, t, (facts[lib],), engine_dir, library, repo, drift):
+                            continue
                     findings.append(("fact", _rel(p, repo, library), node.name, f"nbxtensor exposes {facts[lib]}.{lib}"))
             if isinstance(node, ast.Dict) and _dtype_size_table(node):
                 findings.append(("fact", _rel(p, repo, library), f"dtype size table at line {node.lineno}",

@@ -154,3 +154,46 @@ def test_a_twin_grown_past_its_original_shows_in_the_twin_aware_line_count(tmp_p
     spec.loader.exec_module(bricks)
     twin_lines = sum(len(bricks.code_lines(p.read_text())) for p in twin_files)
     assert aware == S.engine_lines(r) - twin_lines + (n - base)
+
+
+def test_r34_twin_clears_a_pytorch_fact_only_when_a_drift_test_imports_both(tmp_path):
+    r = _repo(tmp_path)
+    lib_kv = r / "site" / "nbxtensor" / "memory" / "kv_session.py"
+    lib_kv.parent.mkdir(parents=True, exist_ok=True)
+    lib_kv.write_text("def chunk_rows(n):\n    return n\n")
+    pt_kv = r / "src" / "neurobrix" / "pytorch" / "kv_session.py"
+    pt_kv.write_text("def chunk_rows(n):\n    return n + 1\n")
+    (r / "src" / "neurobrix" / "cli.py").write_text(
+        (r / "src" / "neurobrix" / "cli.py").read_text() + "\nfrom neurobrix.pytorch.kv_session import chunk_rows\n"
+    )
+    assert ("fact", "src/neurobrix/pytorch/kv_session.py", "chunk_rows") in _scan(r)
+    (r / "tests").mkdir(exist_ok=True)
+    (r / "tests" / "test_kv_drift.py").write_text(
+        "import neurobrix.pytorch.kv_session\nimport nbxtensor.memory.kv_session\n"
+    )
+    assert ("fact", "src/neurobrix/pytorch/kv_session.py", "chunk_rows") not in _scan(r)
+
+
+def test_r34_twin_clears_a_pytorch_refusal_class_only_with_same_named_library_class_and_drift_test(tmp_path):
+    r = _repo(tmp_path)
+    lib_mod = r / "site" / "nbxtensor" / "random" / "seeded_draw.py"
+    lib_mod.parent.mkdir(parents=True, exist_ok=True)
+    lib_mod.write_text("class OtherError(ValueError):\n    pass\n")
+    pt_mod = r / "src" / "neurobrix" / "pytorch" / "seeded_draw.py"
+    pt_mod.write_text("class UnusableDistribution(ValueError):\n    pass\n")
+    (r / "src" / "neurobrix" / "cli.py").write_text(
+        (r / "src" / "neurobrix" / "cli.py").read_text() + "\nfrom neurobrix.pytorch.seeded_draw import UnusableDistribution\n"
+    )
+    assert ("wrapper", "src/neurobrix/pytorch/seeded_draw.py", "UnusableDistribution") in _scan(r)
+    (r / "tests").mkdir(exist_ok=True)
+    drift = r / "tests" / "test_draw_drift.py"
+    drift.write_text("import neurobrix.pytorch.seeded_draw\nimport nbxtensor.random.seeded_draw\n")
+    # Drift test without same-named class in library still flags the wrapper
+    assert ("wrapper", "src/neurobrix/pytorch/seeded_draw.py", "UnusableDistribution") in _scan(r)
+    # Same-named class in library without drift test still flags the wrapper
+    drift.unlink()
+    lib_mod.write_text("class UnusableDistribution(ValueError):\n    pass\n")
+    assert ("wrapper", "src/neurobrix/pytorch/seeded_draw.py", "UnusableDistribution") in _scan(r)
+    # Cleared only when both same-named library class and drift test exist
+    drift.write_text("import neurobrix.pytorch.seeded_draw\nimport nbxtensor.random.seeded_draw\n")
+    assert ("wrapper", "src/neurobrix/pytorch/seeded_draw.py", "UnusableDistribution") not in _scan(r)

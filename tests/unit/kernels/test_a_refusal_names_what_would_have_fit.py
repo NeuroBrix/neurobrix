@@ -132,8 +132,7 @@ def test_EVERY_op_failure_seam_goes_through_it():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-    for path in (root / "triton" / "sequence.py",
-                 root / "core" / "runtime" / "graph" / "compiled_sequence.py"):
+    for path in (root / "triton" / "sequence.py",):
         text = path.read_text()
         # Each op-failure seam is a `raise RuntimeError(` whose message begins
         # with "Failed at". Find them and require the annotate call in between.
@@ -149,20 +148,15 @@ def test_EVERY_op_failure_seam_goes_through_it():
             f"{path.name} is matching on the allocator's message text")
 
 
-def test_the_three_triton_seams_and_the_six_compiled_ones_are_all_there():
+def test_the_three_triton_seams_are_all_there():
     """A count, so that losing a seam is as visible as adding an unwired one."""
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-    counts = {}
-    for path in (root / "triton" / "sequence.py",
-                 root / "core" / "runtime" / "graph" / "compiled_sequence.py"):
-        text = path.read_text()
-        counts[path.name] = len([
-            m for m in re.finditer(r'raise RuntimeError\(_oom_annotate\(', text)])
-    assert counts["sequence.py"] == 2 and counts["compiled_sequence.py"] == 6, counts
+    triton = (root / "triton" / "sequence.py").read_text()
+    count = len([m for m in re.finditer(r'raise RuntimeError\(_oom_annotate\(', triton)])
+    assert count == 2, count
     # The third triton seam builds its message into `_msg` first, so it is counted
     # separately rather than pretending the shapes are uniform.
-    triton = (root / "triton" / "sequence.py").read_text()
     assert "_msg = _oom_annotate(" in triton and "raise RuntimeError(_msg)" in triton

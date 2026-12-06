@@ -28,7 +28,8 @@ def test_the_experts_past_the_pinned_budget_are_read_from_the_files(tmp_path):
     tensors = _tensors(torch.bfloat16, N)
     root = _write_component(tmp_path, tensors)
     from neurobrix.core.runtime.expert_files import file_held_keys
-    mapped, homes = file_held_keys(_dag(N), None, tensors, root, "language_model", 2 * ONE_EXPERT + 1, compute_dtype=torch.bfloat16, engine="compiled")
+    from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader
+    mapped, homes = file_held_keys(_dag(N), None, tensors, root, "language_model", 2 * ONE_EXPERT + 1, compute_dtype=torch.bfloat16, dtype_reader=expert_dtype_reader())
     assert homes == {LAYER: {0: "pinned", 1: "pinned", 2: "file", 3: "file"}}
     assert mapped == _keys(2) | _keys(3)
 
@@ -37,8 +38,9 @@ def test_the_most_routed_experts_are_the_pinned_ones(tmp_path):
     tensors = _tensors(torch.bfloat16, N)
     root = _write_component(tmp_path, tensors)
     from neurobrix.core.runtime.expert_files import file_held_keys
+    from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader
     mapped, homes = file_held_keys(_dag(N), None, tensors, root, "language_model", 2 * ONE_EXPERT,
-                                   {LAYER: [0, 7, 1, 9]}, compute_dtype=torch.bfloat16, engine="compiled")
+                                   {LAYER: [0, 7, 1, 9]}, compute_dtype=torch.bfloat16, dtype_reader=expert_dtype_reader())
     assert homes == {LAYER: {3: "pinned", 1: "pinned", 2: "file", 0: "file"}}
     assert mapped == _keys(0) | _keys(2)
 
@@ -95,8 +97,8 @@ def test_the_store_exposes_host_homes_primes_card_cache_and_releases_file_views_
     ex._weights = weights
 
     advised = []
-    from nbxtensor.io import mapped_shards as MS
-    monkeypatch.setattr(MS, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
+    from neurobrix.pytorch import mapped_pages as MP
+    monkeypatch.setattr(MP, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
 
     class _Z3:
         exec_device = "cpu"
@@ -333,8 +335,8 @@ def test_b2_host_decode_reads_file_held_views_and_releases_pages_safely(tmp_path
     views = ex._expert_file_views(root, "language_model", mapped, torch.float32)
 
     advised = []
-    from nbxtensor.io import mapped_shards as MS
-    monkeypatch.setattr(MS, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
+    from neurobrix.pytorch import mapped_pages as MP
+    monkeypatch.setattr(MP, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
 
     store = TorchExpertStore(ExpertResidency(1), torch.device("cpu"), fp32_experts[0],
                              release=ex.release_mapped_expert_pages, host_compute_max_tokens=4)
@@ -380,13 +382,14 @@ def test_b2_host_decode_reads_file_held_views_and_releases_pages_safely(tmp_path
 
 def test_file_held_keys_prices_experts_at_held_dtype_and_refuses_unspecified(tmp_path):
     from neurobrix.core.runtime.expert_files import file_held_keys
+    from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader
     # Stored F16 (24*2=48 B per expert), held as F32 (24*4=96 B per expert) under compiled F32
     tensors = _tensors(torch.float16, N)
     root = _write_component(tmp_path, tensors)
     f32_expert_bytes = 2 * ONE_EXPERT
     mapped, homes = file_held_keys(
         _dag(N), None, tensors, root, "language_model", f32_expert_bytes,
-        compute_dtype=torch.float32, engine="compiled",
+        compute_dtype=torch.float32, dtype_reader=expert_dtype_reader(),
     )
     assert homes == {LAYER: {0: "pinned", 1: "file", 2: "file", 3: "file"}}
     assert mapped == _keys(1) | _keys(2) | _keys(3)
@@ -547,12 +550,16 @@ def test_branch_door_mode_lookup_and_held_bytes_uses_held_dtype(tmp_path, monkey
     assert pt_builder.__module__ == "neurobrix.pytorch.strategies.expert_store"
     assert tr_builder.__module__ == "neurobrix.triton.strategies.expert_store"
 
+    pt_reader_fn, = branch_door.names("strategies", "expert_store", "expert_dtype_reader", mode="compiled")
+    tr_reader_fn, = branch_door.names("strategies", "expert_store", "expert_dtype_reader", mode="triton")
+    pt_reader, tr_reader = pt_reader_fn(), tr_reader_fn()
+
     seen_calls = []
     real_held_dtype = expert_files.held_dtype
 
-    def _spy_held_dtype(stored, compute, engine):
-        seen_calls.append((stored, compute, engine))
-        return real_held_dtype(stored, compute, engine)
+    def _spy_held_dtype(stored, compute, dtype_reader):
+        seen_calls.append((stored, compute, dtype_reader))
+        return real_held_dtype(stored, compute, dtype_reader)
 
     monkeypatch.setattr(expert_files, "held_dtype", _spy_held_dtype)
     tensors = _tensors(torch.float16, N)
@@ -560,16 +567,16 @@ def test_branch_door_mode_lookup_and_held_bytes_uses_held_dtype(tmp_path, monkey
     f32_expert_bytes = 2 * ONE_EXPERT
     mapped_c, homes_c = expert_files.file_held_keys(
         _dag(N), None, tensors, root, "language_model", f32_expert_bytes,
-        compute_dtype=torch.float32, engine="compiled",
+        compute_dtype=torch.float32, dtype_reader=pt_reader,
     )
     assert homes_c == {LAYER: {0: "pinned", 1: "file", 2: "file", 3: "file"}}
     assert mapped_c == _keys(1) | _keys(2) | _keys(3)
     # Triton engine holds fp16 stored under fp32 compute as fp16 (half the compiled fp32 bytes) -> 2 experts fit
     mapped_t, homes_t = expert_files.file_held_keys(
         _dag(N), None, tensors, root, "language_model", f32_expert_bytes,
-        compute_dtype="float32", engine="triton",
+        compute_dtype="float32", dtype_reader=tr_reader,
     )
     assert homes_t == {LAYER: {0: "pinned", 1: "pinned", 2: "file", 3: "file"}}
     assert mapped_t == _keys(2) | _keys(3)
-    assert any(eng == "compiled" for _, _, eng in seen_calls)
-    assert any(eng == "triton" for _, _, eng in seen_calls)
+    assert any(r is pt_reader for _, _, r in seen_calls)
+    assert any(r is tr_reader for _, _, r in seen_calls)

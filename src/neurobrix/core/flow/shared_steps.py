@@ -5,12 +5,12 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 """
 from __future__ import annotations
 
+import logging
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from nbxtensor.tensor import NBXTensor
 from neurobrix import branch_door as _branch_door
-import logging
 
 
 class VLMSteps:
@@ -71,7 +71,7 @@ class VLMSteps:
             segments.append(("text", seq_len - cursor, None))
         return segments
 
-    def _get_embed_weight(self, comp_name: str) -> Optional[NBXTensor]:
+    def _get_embed_weight(self, comp_name: str) -> Optional[Any]:
         executor = self.ctx.executors.get(comp_name)
         if executor is None:
             return None
@@ -392,20 +392,29 @@ def _maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
         f.write("\n")
 
 
+def _nbx_tensor_cls():
+    """Return NBXTensor class if already loaded in this process, without importing nbxtensor."""
+    mod = sys.modules.get("nbxtensor.tensor")
+    return getattr(mod, "NBXTensor", None) if mod is not None else None
+
+
 # The Triton dual_ar and tts_llm handlers' tensor test (an NBXTensor, or anything shaped and typed).
 def _is_tensor(val) -> bool:
     """Check if val is any tensor type."""
-    return isinstance(val, NBXTensor) or (hasattr(val, 'shape') and hasattr(val, 'dtype'))
+    cls = _nbx_tensor_cls()
+    if cls is not None and isinstance(val, cls):
+        return True
+    return hasattr(val, "shape") and hasattr(val, "dtype")
 
 
-# The Triton dual_ar and tts_llm handlers' host read: an NBXTensor is read as float32 through the library.
+# The Triton dual_ar and tts_llm handlers' host read: an NBXTensor is read as float32 through its `.to()` method.
 def float32_host(value):
-    """`value` as a numpy array: an NBXTensor cast to float32 by the library then read with `numpy()`, a numpy array
-    as it is, an object with `detach` through `.detach().cpu().numpy()`, anything else through `np.array`."""
+    """`value` as a numpy array: an NBXTensor cast to float32 then read with `numpy()`, a numpy array as it is,
+    a torch Tensor via `.detach().cpu().numpy()`, or anything else via `np.array`."""
     import numpy as np
-    if isinstance(value, NBXTensor):
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        return value.to(NBXDtype.float32).numpy()
+    cls = _nbx_tensor_cls()
+    if cls is not None and isinstance(value, cls):
+        return value.to("float32").numpy()
     if isinstance(value, np.ndarray):
         return value
     return value.detach().cpu().numpy() if hasattr(value, "detach") else np.array(value)

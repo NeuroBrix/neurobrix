@@ -36,6 +36,8 @@ from neurobrix.triton.prism.runtime_widths import runtime_dtypes as _tr_dtypes
 def runtime_dtypes(dag, c, engine, *a, **kw):
     return (_tr_dtypes if engine in ("triton", "triton_sequential") else _pt_dtypes)(dag, c, engine, *a, **kw)
 from neurobrix.core.runtime.expert_files import held_dtype
+from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader as _pt_expert_dtype_reader
+from neurobrix.triton.strategies.expert_store import expert_dtype_reader as _tr_expert_dtype_reader
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from neurobrix.triton.weight_loader import stored_dtype_in_compute
 
@@ -80,7 +82,7 @@ def test_an_fp16_weight_under_an_fp32_plan_is_priced_as_the_compiled_loader_hold
         assert w["param::w"] == held, (engine, stored, c)
         assert w["e0"] == held                       # the activation it feeds follows it
     # The expert-file views read the same rule.
-    assert held_dtype(stored, c, "compiled").name == held
+    assert _name(held_dtype(stored, c, _pt_expert_dtype_reader())) == held
 
 
 @pytest.mark.parametrize("stored,c", [("float16", "float32"), ("bfloat16", "float32"),
@@ -89,7 +91,7 @@ def test_the_triton_engine_keeps_its_own_loader_s_rule(stored, c):
     held = stored_dtype_in_compute(parse_dtype(stored), parse_dtype(c)).name
     for engine in ("triton", "triton_sequential"):
         assert _widths(_dag(stored), engine, c)["param::w"] == held
-    assert held_dtype(stored, c, "triton").name == held
+    assert held_dtype(stored, c, _tr_expert_dtype_reader()).name == held
 
 
 def test_the_two_engines_differ_where_their_loaders_do():

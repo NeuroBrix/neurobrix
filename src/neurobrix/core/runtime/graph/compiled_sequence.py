@@ -34,7 +34,7 @@ from .compiled_ops import CompiledOpResolver
 # it. A torch OOM passes through untouched, deliberately: torch's own message
 # already carries the free and total figures, and re-deriving them from its prose
 # is exactly the string-parsing this design exists to avoid.
-from nbxtensor.memory.oom_advice import annotate as _oom_annotate
+from neurobrix.pytorch.device import set_torch_device as _set_torch_device
 import logging
 from neurobrix import branch_door as _branch_door
 _log = logging.getLogger(__name__)
@@ -3579,8 +3579,8 @@ class CompiledSequence(SequenceSteps):
                             continue
                     else:
                         _live_dump_on_oom(e, locals().get('arena'), getattr(self, '_tid_of_slot', None) or {})
-                        raise RuntimeError(_oom_annotate(
-                        f"Failed at op {op.op_uid} ({op.op_type}): {e}", e)) from e
+                        raise RuntimeError(
+                        f"Failed at op {op.op_uid} ({op.op_type}): {e}") from e
                 else:
                     import os as _os_fe
                     if _os_fe.environ.get("NBX_DEBUG") == "1":
@@ -3605,8 +3605,8 @@ class CompiledSequence(SequenceSteps):
                                    f"resolver_is={id(self._shape_resolver)} "
                                    f"re-resolved_args={_ras}")
                     _live_dump_on_oom(e, locals().get('arena'), getattr(self, '_tid_of_slot', None) or {})
-                    raise RuntimeError(_oom_annotate(
-                        f"Failed at op {op.op_uid} ({op.op_type}): {e}", e)) from e
+                    raise RuntimeError(
+                        f"Failed at op {op.op_uid} ({op.op_type}): {e}") from e
 
             # ================================================================
             # NaN/Inf-GUARD (OFF by default — engine.py inf-fix handles overflow)
@@ -3911,13 +3911,11 @@ class CompiledSequence(SequenceSteps):
         the prefetch of the block after that. The callback is skipped
         entirely (no branch cost beyond the None check) when None.
         """
-        import torch
-        from neurobrix.kernels.torch_interop import set_torch_device
         _current_device_idx = self.device.index if self.device.index is not None else 0
-        # Routed by declared capability, like `torch_device_str`: on a
-        # single-device backend there is no selection to make, and asking
+        # Routed by declared backend capability in `neurobrix.pytorch.device.set_torch_device`:
+        # on a single-device backend there is no selection to make, and asking
         # torch for one it was not built with raises.
-        set_torch_device(_current_device_idx)
+        _set_torch_device(_current_device_idx)
         _defer = getattr(self, "_deferred_at", None)
         for op_idx, op in enumerate(self._ops):
             if _defer and op_idx in _defer:
@@ -3951,7 +3949,7 @@ class CompiledSequence(SequenceSteps):
                 # means anything is the backend's declared capability.
                 if op.device is not None and op.device.index is not None \
                         and op.device.index != _current_device_idx:
-                    set_torch_device(op.device)
+                    _set_torch_device(op.device)
                     _current_device_idx = op.device.index
                     # Triton mode: also set CUDA runtime device (Triton uses runtime, not PyTorch)
                 try:
@@ -3980,12 +3978,12 @@ class CompiledSequence(SequenceSteps):
                                 continue
                         else:
                             _live_dump_on_oom(e, locals().get('arena'), getattr(self, '_tid_of_slot', None) or {})
-                            raise RuntimeError(_oom_annotate(
-                        f"Failed at op {op.op_uid} ({op.op_type}): {e}{_placement_of(op, args, self._ops)}", e)) from e
+                            raise RuntimeError(
+                        f"Failed at op {op.op_uid} ({op.op_type}): {e}{_placement_of(op, args, self._ops)}") from e
                     else:
                         _live_dump_on_oom(e, locals().get('arena'), getattr(self, '_tid_of_slot', None) or {})
-                        raise RuntimeError(_oom_annotate(
-                        f"Failed at op {op.op_uid} ({op.op_type}): {e}{_placement_of(op, args, self._ops)}", e)) from e
+                        raise RuntimeError(
+                        f"Failed at op {op.op_uid} ({op.op_type}): {e}{_placement_of(op, args, self._ops)}") from e
             else:
                 # ── SLOW PATH: GPU boundary — device alignment needed ──
                 # Rule: CUDA always wins over CPU — compute happens on GPU
@@ -4053,7 +4051,7 @@ class CompiledSequence(SequenceSteps):
 
                 if target is not None and target.index is not None \
                         and target.index != _current_device_idx:
-                    set_torch_device(target)
+                    _set_torch_device(target)
                     _current_device_idx = target.index
 
                 try:
@@ -4082,12 +4080,12 @@ class CompiledSequence(SequenceSteps):
                                 continue
                         else:
                             _live_dump_on_oom(e, locals().get('arena'), getattr(self, '_tid_of_slot', None) or {})
-                            raise RuntimeError(_oom_annotate(
-                        f"Failed at op {op.op_uid} ({op.op_type}): {e}", e)) from e
+                            raise RuntimeError(
+                        f"Failed at op {op.op_uid} ({op.op_type}): {e}") from e
                     else:
                         _live_dump_on_oom(e, locals().get('arena'), getattr(self, '_tid_of_slot', None) or {})
-                        raise RuntimeError(_oom_annotate(
-                        f"Failed at op {op.op_uid} ({op.op_type}): {e}", e)) from e
+                        raise RuntimeError(
+                        f"Failed at op {op.op_uid} ({op.op_type}): {e}") from e
                 # A boundary op's outputs live on the device the plan gave it — the device the forward
                 # propagation of compute_op_devices recorded for its output slots, so the ops after it take the
                 # fast path. An op that reads the arena itself (the fused MoE, its experts held on another card)

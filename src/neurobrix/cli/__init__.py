@@ -763,7 +763,7 @@ def _utf8_streams(*streams) -> None:
                 pass
 
 
-#: the loggers the engine's command line owns (nbxtensor/terminal.py configures them)
+#: the loggers the engine's command line owns (neurobrix/cli/terminal.py configures them)
 LOGGERS = ("neurobrix", "nbxtensor")
 
 
@@ -803,7 +803,7 @@ def _build_parser(show_dev: bool):
 def main():
     """Main entry point."""
     _utf8_streams(sys.stdout, sys.stderr)
-    from nbxtensor import terminal
+    from neurobrix.cli import terminal
     from neurobrix.core.paths import PathNotConfigured
 
     def _configure(verbose: int, as_json: bool) -> None:
@@ -902,15 +902,20 @@ def _fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str =
     """An error said once on stderr, `Error: <cause>` (its remedy in the cause's text, or a missing compiler named:
     nbxtensor's install_help); the traceback under -vv. Exit 1. `drain`: the engine's device drained first, so a device
     error reported late (Metal) is said here, once, not raised by torch's allocator at exit (SIGABRT)."""
-    try: drain and drain()
-    except Exception as late: e = RuntimeError(f"{e} — the device then reported: {late}")
+    try:
+        drain and drain()
+    except Exception as late:
+        e = RuntimeError(f"{e} — the device then reported: {late}")
     from neurobrix.core.slow_consent import engine_switch_question
     if not isinstance(e, str) and engine_switch_question(e, "model") is not None:
         e, trace, unexpected = str(e), False, False      # a named refusal (the CPU plan is another engine's), said once
-    from nbxtensor import terminal
-    from nbxtensor.backend.install_help import compiler_missing
-    log = __import__("logging").getLogger("neurobrix.cli")
-    named = None if isinstance(e, str) else compiler_missing(e)
+    import logging
+    from neurobrix.cli import terminal
+    log = logging.getLogger("neurobrix.cli")
+    named = None
+    if not isinstance(e, str) and "nbxtensor" in sys.modules:
+        from nbxtensor.backend.install_help import compiler_missing
+        named = compiler_missing(e)
     log.error(f"Error: {named or what + (type(e).__name__ + ': ' if unexpected and not isinstance(e, str) else '') + str(e)}")
     if terminal.tracebacks() and (exc or not isinstance(e, str)):
         log.debug("Traceback:", exc_info=exc or e)

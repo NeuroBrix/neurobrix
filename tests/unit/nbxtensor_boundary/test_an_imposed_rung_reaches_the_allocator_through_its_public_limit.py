@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[3]
 LIB = Path(importlib.util.find_spec("nbxtensor").origin).parent
 
 _PROBE = r"""
-import neurobrix
+import neurobrix.triton
 from nbxtensor.memory.allocator import DeviceAllocator as D
 print("LIMIT", D._imposed_bytes(0))
 """
