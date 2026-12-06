@@ -14,9 +14,7 @@ This test loads every vendor file — the engine's half (config/vendors/<vendor>
 what the contract says its platform owes. A second test holds the table to the code: every reader it names still reads
 its key, so a key renamed or a reader moved leaves the table red, never silently stale.
 
-Apple: skipped here. The Apple platform's files are held by their own, wider contract
-(tests/unit/config/test_every_apple_family_declares_its_profile_keys.py: every key the M4 Pro reference declares), kept
-by the Apple side; one platform, one contract.
+Apple is held here like every platform: its files' gaps are listed below by name, never skipped.
 
 Today's gaps (KNOWN_GAPS) are expected failures, by family and key: the file passes the day its values are written
 with their sources, and the entry leaves the list in the same change.
@@ -40,9 +38,6 @@ from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR, READ_WITH
 
 ENGINE_VENDORS = CONFIG_ROOT / "vendors"
 
-#: The Apple files' contract is the Apple platform's own test, not this one.
-APPLE_CONTRACT = "tests/unit/config/test_every_apple_family_declares_its_profile_keys.py"
-
 #: KNOWN GAPS, by family: each is a strict expected failure, its keys named. What remains after the facts read at first
 #: launch, the probes measured once at first launch and the policies has no probe yet: the Triton queue's pressure
 #: floor (a drain-cost tradeoff measured on model runs, design 1815 §5: no first-launch probe measures it) and, on AMD
@@ -50,7 +45,8 @@ APPLE_CONTRACT = "tests/unit/config/test_every_apple_family_declares_its_profile
 #: A gap not listed fails; a listed gap that is filled fails until it leaves the list.
 #: Ampere and Hopper join them: the queue figures they stated were Volta's, copied, never measured there (deleted).
 #: AMD's page granule on the PyTorch branch is no gap: torch states none, and policies.yml states the documented ROCm
-#: line for hip (128 B, the largest line ROCm documents).
+#: line for hip (128 B, the largest line ROCm documents). Apple's is no gap either: on the PyTorch branch it is the
+#: machine's page size, read at first launch (os.sysconf SC_PAGE_SIZE), so no Apple file needs a hand value.
 _FLOOR = ("memory.deferred_drain_floor_bytes",)
 _COMPILED_NOT_MEASURED = ("memory.compiled_allocator_retention",)
 KNOWN_GAPS = {
@@ -169,15 +165,7 @@ def _merged(vendor: str, name: str) -> dict:
     return device_files.merge(device_files.read(vendor, name), engine_half, f"{vendor}/{name}: ")
 
 
-def _param(device):
-    vendor, name = device
-    marks = []
-    if vendor == "apple":
-        marks.append(pytest.mark.skip(reason=f"the Apple platform's files are held by {APPLE_CONTRACT}"))
-    return pytest.param(vendor, name, id=f"{vendor}/{name}", marks=marks)
-
-
-@pytest.mark.parametrize("vendor,name", [_param(d) for d in _devices()])
+@pytest.mark.parametrize("vendor,name", [pytest.param(*d, id="/".join(d)) for d in _devices()])
 def test_every_vendor_profile_declares_what_its_branches_read(vendor, name):
     assert vendor in PLATFORM_OF_VENDOR, f"{vendor}: a vendor directory the contract names no platform for"
     gaps = missing(vendor, _merged(vendor, name))

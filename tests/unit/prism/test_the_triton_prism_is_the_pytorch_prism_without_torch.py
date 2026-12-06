@@ -24,14 +24,16 @@ TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 #: what the Triton twin drops: the compiled engine's own measures, which the PyTorch Prism keeps
 DROPPED = {"facts_probe.py": {"_compiled_loader",
                                # what --compiled ops hold beyond their tensors, measured once (design 1815 §5)
-                               "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
-                               "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here",
-                               "compiled_memory_in_a_child", "measure_compiled_memory", "_owed"},
-           # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own; it
-           # resolves with its own twin of the library's rule (`merged`, its refusal and its helpers), where the Triton
-           # branch calls the library's `device_files.merged`
+                               "compiled_memory_in_a_child", "measure_compiled_memory", "_owed",
+                               "_first_card_of_each_model", "_measure_on"},
+           # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own, and
+           # their torch measures, which its probing child runs with this file alone; it resolves with its own twin of
+           # the library's rule (`merged`, its refusal and its helpers), where the Triton branch calls the library's
+           # `device_files.merged`
            "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
-                                 "merged", "_policy_value", "_set", "_value"}}
+                                 "merged", "_policy_value", "_set", "_value",
+                                 "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
+                                 "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
