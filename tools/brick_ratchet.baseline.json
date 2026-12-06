@@ -408,12 +408,12 @@
     5
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op": [
-    272,
+    270,
     3
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op.moe_fused_dispatch": [
-    168,
-    4
+    166,
+    3
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_op": [
     71,
@@ -1289,7 +1289,7 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2495,
+   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2493,
    "src/neurobrix/core/runtime/graph_executor.py": 3289,
    "src/neurobrix/pytorch/prism/autodetect.py": 1823,
    "src/neurobrix/pytorch/prism/solver.py": 6060,
@@ -1367,7 +1367,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 506,
+  "reach": 504,
   "tensor_logic": {},
   "twins": {
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",
