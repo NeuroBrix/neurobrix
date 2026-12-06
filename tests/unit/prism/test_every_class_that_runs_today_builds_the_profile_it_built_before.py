@@ -39,17 +39,99 @@ def _sha(obj) -> str:
 #: Named, justified diff since main (GitHub issue #6): nbxtensor now declares autotune.buckets on ada/turing/blackwell.
 _ADDED_AUTOTUNE_BUCKETS_VENDORS = frozenset({("nvidia", "ada"), ("nvidia", "turing"), ("nvidia", "blackwell")})
 
+#: Named, justified diffs of the hardware facts read at first launch (pytorch/prism/hardware_facts with torch,
+#: triton/prism/hardware_facts through the library; each class is fingerprinted on both branches and both must agree):
+#: - keys read by nothing, deleted from every file (a provenance text became a comment);
+_DEAD_KEYS = ("sdpa_smem_safety", "gpu_family", "memory.compiled_conv3d_workspace_source")
+#: - the keys a class now resolves from a policy (config/vendors/policies.yml) or no longer states, by class: the
+#:   Volta queue figures copied into every AMD and Intel file are deleted (the policy holds them, as a fraction of the
+#:   device's memory), the release rule comes from the policy there; cuDNN's conv3d workspace (none) is the CUDA policy
+#:   on the NVIDIA classes that stated none; the MPS low watermark and the release rule are the Apple policies on the chips that stated neither;
+#:   the page granule is the documented ROCm line on AMD (policies.yml for hip, below the HSA read on the Triton branch).
+_COPIED_DRAIN = ("memory.deferred_drain_cliff_bytes", "memory.deferred_drain_floor_bytes",
+                 "memory.deferred_drain_pressure_reserve_bytes", "memory.deferred_drain_freecheck_interval")
+_RESOLVED_ANEW = {
+    "amd": _COPIED_DRAIN + ("memory.async_release", "memory.state_page_granule_bytes"),   # the documented ROCm 128 B
+    "intel": _COPIED_DRAIN + ("memory.async_release", "memory.state_page_granule_bytes"),   # the documented 64 B
+    "nvidia": ("memory.compiled_conv3d_workspace_input_fraction", "memory.compiled_conv3d_workspace_floor_bytes"),
+    "apple": ("memory.compiled_allocator_low_watermark_ratio", "memory.async_release"),
+}
+#: The classes whose resolved config must stay byte-identical with no diff named but the dead keys: the families
+#: measured on a real card (V100, M4 Pro) and the two NVIDIA data-centre classes the fingerprint has always held.
+_UNCHANGED = {("nvidia", "volta"), ("nvidia", "ampere"), ("nvidia", "hopper"), ("apple", "apple_m4_pro"),
+              ("apple", "apple_silicon")}
+#: - BY DESIGN (ORCH, 1815): Ampere and Hopper stated the four Volta queue figures byte for byte (cliff 2 GB, floor
+#:   256 MiB, reserve 6 GiB, interval 8; commit b9e6ff8c0), never measured on those cards: deleted. The cliff and the
+#:   reserve now resolve from the policies (a fraction of the card's memory), the floor and the interval are owed by a
+#:   measure; their fingerprints are main's less those four keys. Volta keeps its own.
+_VOLTA_COPIES_DELETED = {("nvidia", "ampere"): _COPIED_DRAIN, ("nvidia", "hopper"): _COPIED_DRAIN}
+_VOLTA_COPIES_DELETED_ARCH = {"8.0": _COPIED_DRAIN, "9.0": _COPIED_DRAIN}
+def _drop(cfg, dotted):
+    *parents, leaf = dotted.split(".")
+    node = cfg
+    for part in parents:
+        node = node.get(part) if isinstance(node, dict) else None
+    if isinstance(node, dict):
+        node.pop(leaf, None)
 
-def _vendor_fingerprint(vendor, arch):
-    """The fingerprint of one vendor class: its merged profile, its file by capability and its arena factor."""
+
+def _vendor_fingerprint_on(branch, vendor, arch):
+    """The fingerprint of one vendor class on one branch: its merged profile as that branch's twin resolves it on a card
+    of the class (the facts a first launch reads declared), its file by capability and its arena factor."""
     import copy
+    import importlib
+    from neurobrix import branch_door
     from neurobrix.core.config.loader import declared_arena_factor, get_vendor_config, vendor_profile_for_device
-    cfg = copy.deepcopy(get_vendor_config(vendor, arch))
+    twin = importlib.import_module(f"neurobrix.{branch}.prism.hardware_facts")
+    before, branch_door._CHOSEN[0] = branch_door._CHOSEN[0], branch
+    try:
+        cfg0 = get_vendor_config(vendor, arch)
+        cc = str(cfg0.get("compute_capability", ""))
+        # the page granule a CUDA card's first launch gives the Triton branch: the library's documented constant (its
+        # backend table, the profile's `facts_documented:`); torch reads none (the PyTorch branch takes the same
+        # documented figure from policies.yml)
+        device = {"brand": vendor, "architecture": arch, "compute_capability": cc, "facts": {}}
+        if branch == "triton" and vendor == "nvidia":
+            from nbxtensor.backend import backend_constants
+            device["facts_documented"] = dict(backend_constants.DOCUMENTED["cuda"])
+        twin.declare([device], vendor_profile_for_device)
+        try:
+            cfg = copy.deepcopy(get_vendor_config(vendor, arch))
+        finally:
+            twin.forget()
+        by_capability, arena = vendor_profile_for_device(vendor, arch, cc), declared_arena_factor(vendor, arch, cc)
+    finally:
+        branch_door._CHOSEN[0] = before
     if (vendor, arch) in _ADDED_AUTOTUNE_BUCKETS_VENDORS and isinstance(cfg.get("autotune"), dict):
         cfg["autotune"].pop("buckets", None)
-    cc = str(cfg.get("compute_capability", ""))
-    return _sha({"config": cfg, "by_capability": vendor_profile_for_device(vendor, arch, cc),
-                 "arena": declared_arena_factor(vendor, arch, cc)})
+    for key in _DEAD_KEYS + (() if (vendor, arch) in _UNCHANGED else _RESOLVED_ANEW.get(vendor, ())):
+        _drop(cfg, key)
+    for key in _VOLTA_COPIES_DELETED.get((vendor, arch), ()):
+        _drop(cfg, key)
+    return _sha({"config": cfg, "by_capability": by_capability, "arena": arena})
+
+
+def _vendor_fingerprint(vendor, arch):
+    """The fingerprint of one vendor class, the same on both branches (the one rule, once per branch); two branches
+    that resolve the class differently give both fingerprints, which match no main figure."""
+    torch_side, triton_side = (_vendor_fingerprint_on(b, vendor, arch) for b in ("pytorch", "triton"))
+    return torch_side if torch_side == triton_side else f"branches differ: pytorch {torch_side}, triton {triton_side}"
+
+
+#: The library's own pick of the device in force (nbxtensor ops/_configs._ACTIVE_PROFILE, the profile its kernels read),
+#: by arch string, for the classes measured or always held. Named diff: the dead keys, and the page granule (read by no
+#: library code: the engine's paged cache reads it, resolved with the read fact, core/state/price.paged_cache_params).
+ACTIVE_ARCHES = ("7.0", "8.0", "9.0", "apple-m4-pro")
+
+
+def _active_fingerprint(arch):
+    import copy
+    import neurobrix.core.config.loader  # noqa: F401 — the application's vendor directory, given to the library
+    from nbxtensor.ops import _configs
+    cfg = copy.deepcopy(_configs.vendor_profile_for_arch(arch))
+    for key in _DEAD_KEYS + ("memory.state_page_granule_bytes",) + _VOLTA_COPIES_DELETED_ARCH.get(arch, ()):
+        _drop(cfg, key)
+    return _sha(cfg)
 
 
 def _detected_fingerprint(twin, name, memory_mb, cc):
@@ -92,6 +174,7 @@ def fingerprints() -> dict:
     out.update({f"detected {t} {cc}": _detected_fingerprint(t, n, m, cc)
                 for t in ("pytorch", "triton") for n, m, cc in NVIDIA_CARDS})
     out.update({f"shipped {h}": _shipped_fingerprint(h) for h in shipped_profiles()})
+    out.update({f"active {a}": _active_fingerprint(a) for a in ACTIVE_ARCHES})
     return out
 
 

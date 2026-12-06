@@ -476,7 +476,7 @@
     4
    ],
    "src/neurobrix/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
-    245,
+    243,
     7
    ],
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
@@ -508,7 +508,7 @@
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
-    112,
+    111,
     2
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed": [
@@ -524,15 +524,15 @@
     6
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._prepare_execution": [
-    95,
+    94,
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton": [
-    90,
+    89,
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton_sequential_ops": [
-    323,
+    321,
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._store_op_outputs": [
@@ -1266,10 +1266,10 @@
   },
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
-   "src/neurobrix/core/runtime/graph_executor.py": 3274,
-   "src/neurobrix/pytorch/prism/autodetect.py": 1801,
+   "src/neurobrix/core/runtime/graph_executor.py": 3264,
+   "src/neurobrix/pytorch/prism/autodetect.py": 1795,
    "src/neurobrix/pytorch/prism/solver.py": 6007,
-   "src/neurobrix/triton/prism/autodetect.py": 1809,
+   "src/neurobrix/triton/prism/autodetect.py": 1808,
    "src/neurobrix/triton/prism/solver.py": 6141,
    "src/neurobrix/triton/sequence.py": 2452
   },
@@ -1364,6 +1364,7 @@
    "src/neurobrix/triton/prism/expert_topology.py": "src/neurobrix/pytorch/prism/expert_topology.py",
    "src/neurobrix/triton/prism/facts_probe.py": "src/neurobrix/pytorch/prism/facts_probe.py",
    "src/neurobrix/triton/prism/flow_bindings.py": "src/neurobrix/pytorch/prism/flow_bindings.py",
+   "src/neurobrix/triton/prism/hardware_facts.py": "src/neurobrix/pytorch/prism/hardware_facts.py",
    "src/neurobrix/triton/prism/host_footprint.py": "src/neurobrix/pytorch/prism/host_footprint.py",
    "src/neurobrix/triton/prism/host_ram_ledger.py": "src/neurobrix/pytorch/prism/host_ram_ledger.py",
    "src/neurobrix/triton/prism/intel_refusal.py": "src/neurobrix/pytorch/prism/intel_refusal.py",

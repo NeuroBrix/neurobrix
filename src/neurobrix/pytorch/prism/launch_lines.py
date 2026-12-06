@@ -26,6 +26,10 @@ LINES = {"detect": "First launch on this machine: detecting its hardware once...
          "base": "First launch of this engine on this machine: measuring its runtime base once{what}...",
          # a plan placing a component on the host, priced for the first time here: the host's GEMM and copy, once
          "host": "Measuring this machine's host compute and memory once, for a plan that runs on the host...",
+         # the first --compiled launch on a device whose vendor file does not state what its compiled ops hold beyond
+         # the priced tensors: measured once in a child (facts_probe.measure_compiled_memory)
+         "compiled_memory": "First compiled launch on this machine: measuring once what its compiled ops hold beyond "
+                            "their tensors{what}...",
          # what the weight reader measured on this launch's own loads (core.workspace.weight_reader): no read count is
          # measured ahead or kept, so the launch says what its loads found
          "loaded": "Weights loaded: {what}."}
