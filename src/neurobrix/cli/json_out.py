@@ -21,7 +21,7 @@ from typing import Any, Dict
 SCHEMAS: Dict[str, int] = {
     "info": 2, "list": 2, "hub": 1, "inspect": 1, "coverage": 1, "doctor": 1,
     "autotune.status": 1, "autotune.check": 1, "explain-plan": 1, "validate": 1,
-    "import": 1, "remove": 1, "clean": 1, "config": 1,
+    "import": 1, "remove": 1, "clean": 1, "config": 1, "plan": 1,
 }
 
 

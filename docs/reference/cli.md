@@ -26,6 +26,7 @@ A default of `—` means the value comes from elsewhere: the model's container, 
 | [`doctor`](#doctor) | Diagnose installation problems (PATH, PyTorch/CUDA, GPU visibility) |
 | [`validate`](#validate) | Validate NBX file integrity |
 | [`setup`](#setup) | Install the runtime build this machine needs |
+| [`plan`](#plan) | Compute a Prism execution plan without downloading or loading weights |
 | [`upscale`](#upscale) | Upscale an image using a super-resolution model |
 
 Developer commands (`neurobrix --help -v`):
@@ -480,6 +481,44 @@ neurobrix setup [options]
 | `--plan-only` | off | Print plan and exit without installing |
 | `--json` | off | Emit the resolved plan as JSON on stdout |
 | `--force-detect` | off | Re-probe hardware and refresh cache |
+| `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
+
+## plan
+
+Compute a Prism execution plan without downloading or loading weights.
+
+Plan memory placement and strategy from a local .nbx, installed model, plan-inputs JSON, or Hub model slug.
+
+```
+neurobrix plan [options] [target]
+```
+
+| argument | default | description |
+|---|---|---|
+| `target` | — | Local .nbx path, installed model, plan-inputs JSON, or Hub org/name slug |
+| `--plan-inputs` `PATH_OR_URL` | — | Path or URL to a compact plan-inputs JSON payload |
+| `--registry` `REGISTRY` | — | Registry base URL (default: https://neurobrix.org) |
+| `--hub` | off | Fetch plan-inputs from the Hub even if the model is installed locally |
+| `--hardware` `HARDWARE` | — | Target hardware profile ID (default: auto-detect) |
+| `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
+| `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
+| `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
+| `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
+| `--height` `HEIGHT` | — | Planned output height in pixels |
+| `--width` `WIDTH` | — | Planned output width in pixels |
+| `--steps` `STEPS` | — | Planned denoising/inference steps |
+| `--num-frames` `NUM_FRAMES` | — | Planned video frame count |
+| `--fps` `FPS` | — | Planned video fps |
+| `--max-tokens` `MAX_TOKENS` | — | Planned max decode tokens |
+| `--max-context` `MAX_CONTEXT` | — | Planned max KV context |
+| `--batch-size` `BATCH_SIZE` | — | Planned batch size |
+| `--mode` `MODE` | — | Planned execution mode for multimodal models |
+| `--dtype` `DTYPE` | — | Planned compute dtype override |
+| `--prompt` `PROMPT` | — | Optional prompt for prompt-token sizing |
+| `--input-image` `INPUT_IMAGE` | — | Optional input image path |
+| `--audio` `AUDIO` | — | Optional input audio path |
+| `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
+| `--json` | off | Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## upscale

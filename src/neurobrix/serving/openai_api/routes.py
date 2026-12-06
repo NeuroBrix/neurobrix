@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import shutil
 import struct
 import time
@@ -29,6 +30,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
+
+_log = logging.getLogger(__name__)
 from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_reasoning, typed_arguments
 
 # -- what each endpoint reads -------------------------------------------------------------------------------
@@ -1011,3 +1014,140 @@ def embeddings(door, handler, body) -> Dict[str, Any]:
         data.append({"object": "embedding", "index": i, "embedding": vec if fmt == "float" else
                      base64.b64encode(struct.pack(f"<{len(vec)}f", *vec)).decode("ascii")})
     return {"object": "list", "data": data, "model": model, "usage": {"prompt_tokens": tokens, "total_tokens": tokens}}
+
+
+_PLAN_INT_KEYS = ("height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context", "batch_size")
+_PLAN_BOOL_KEYS = ("no_resolution_binning",)
+_PLAN_STR_KEYS = ("mode", "dtype", "prompt")
+_PLAN_ALLOWED_KEYS = frozenset({
+    "target", "model", "hub", "mode_engine", "engine_mode",
+    *_PLAN_INT_KEYS, *_PLAN_BOOL_KEYS, *_PLAN_STR_KEYS,
+})
+
+
+def _parse_plan_bool(raw: Any, key: str, *, from_query: bool) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if from_query and isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in ("true", "1", "yes"):
+            return True
+        if low in ("false", "0", "no"):
+            return False
+    raise errors.ApiError(400, f"`{key}` must be a boolean.", param=key)
+
+
+def _parse_plan_int(raw: Any, key: str, *, from_query: bool) -> int:
+    if isinstance(raw, bool):
+        raise errors.ApiError(400, f"`{key}` must be an integer.", param=key)
+    if isinstance(raw, int):
+        val = raw
+    elif from_query and isinstance(raw, str) and raw.strip() != "":
+        try:
+            val = int(raw.strip())
+        except ValueError as exc:
+            raise errors.ApiError(400, f"`{key}` must be an integer.", param=key) from exc
+    else:
+        raise errors.ApiError(400, f"`{key}` must be an integer.", param=key)
+    if val <= 0:
+        raise errors.ApiError(400, f"`{key}` must be positive.", param=key)
+    return val
+
+
+def _parse_plan_request(params: Dict[str, Any], *, from_query: bool) -> Tuple[str, Dict[str, Any], Optional[str]]:
+    if not isinstance(params, dict):
+        raise errors.ApiError(400, "Plan request parameters must be a JSON object.")
+    for key in params:
+        if key not in _PLAN_ALLOWED_KEYS:
+            raise errors.ApiError(400, f"Parameter `{key}` is not supported on HTTP /v1/plan.", param=key)
+    if "hub" in params and params["hub"] is not None:
+        if not _parse_plan_bool(params["hub"], "hub", from_query=from_query):
+            raise errors.ApiError(400, "HTTP /v1/plan only plans Hub models; local planning is CLI-only.", param="hub")
+    target = params.get("target")
+    model = params.get("model")
+    if target is not None and model is not None and target != model:
+        raise errors.ApiError(400, "`target` and `model` must match when both are provided.", param="target")
+    slug = target if target is not None else model
+    from neurobrix.nbx.plan_inputs import validate_hub_slug
+    try:
+        validate_hub_slug(slug)
+    except ValueError as exc:
+        raise errors.ApiError(400, "Invalid Hub model slug; expected <org>/<name>.", param="target") from exc
+
+    overrides: Dict[str, Any] = {}
+    for k in _PLAN_INT_KEYS:
+        if params.get(k) is not None:
+            overrides[k] = _parse_plan_int(params[k], k, from_query=from_query)
+    for k in _PLAN_BOOL_KEYS:
+        if params.get(k) is not None:
+            overrides[k] = _parse_plan_bool(params[k], k, from_query=from_query)
+    for k in _PLAN_STR_KEYS:
+        if params.get(k) is not None:
+            if not isinstance(params[k], str):
+                raise errors.ApiError(400, f"`{k}` must be a string.", param=k)
+            overrides[k] = params[k]
+    asked_mode = params.get("mode_engine") or params.get("engine_mode")
+    if asked_mode is not None and not isinstance(asked_mode, str):
+        raise errors.ApiError(400, "`mode_engine` must be a string.", param="mode_engine")
+    return str(slug), overrides, asked_mode
+
+
+def _daemon_plan_context(door, asked_mode: Optional[str]) -> Tuple[Any, str]:
+    from neurobrix import branch_door as _branch_door
+
+    daemon = door.daemon
+    engine = getattr(daemon, "_engine", None)
+    daemon_mode = getattr(engine, "mode", None) or getattr(daemon, "_mode", None)
+    if daemon_mode is None:
+        daemon_mode = "triton" if _branch_door.side() == "triton" else "compiled"
+    if asked_mode is not None:
+        try:
+            asked_side = _branch_door.side_of(asked_mode)
+            daemon_side = _branch_door.side_of(daemon_mode)
+        except ValueError as exc:
+            raise errors.ApiError(400, str(exc), param="mode_engine") from exc
+        if asked_side != daemon_side:
+            raise errors.ApiError(
+                400, f"Serving daemon runs the {daemon_side} branch; cannot plan {asked_mode!r}.", param="mode_engine"
+            )
+        execution_mode = asked_mode
+    else:
+        execution_mode = str(daemon_mode)
+
+    hw_profile = getattr(engine, "_hw_profile", None) or getattr(daemon, "_hw_profile", None)
+    if hw_profile is None:
+        hw_id = getattr(engine, "hardware_id", None)
+        if hw_id:
+            load_profile = _branch_door.names("prism", "loader", "load_profile")[0]
+            hw_profile = load_profile(hw_id)
+        else:
+            raise errors.ApiError(503, "Serving daemon hardware profile is not loaded.")
+    return hw_profile, execution_mode
+
+
+def plan(door, handler, params: Dict[str, Any], *, from_query: bool = False) -> Dict[str, Any]:
+    """Compute a Hub `neurobrix.plan/1` record using the daemon's read-only profile and active mode."""
+    import zipfile
+    import requests
+    from neurobrix import __version__
+    from neurobrix.cli.commands.plan import plan_hub_slug
+    from neurobrix.cli.commands.registry import HubUnanswered
+    from neurobrix.cli.json_out import SCHEMAS
+
+    slug, overrides, asked_mode = _parse_plan_request(params, from_query=from_query)
+    hw_profile, execution_mode = _daemon_plan_context(door, asked_mode)
+    try:
+        rec = plan_hub_slug(slug, execution_mode=execution_mode, hw_profile=hw_profile, overrides=overrides)
+    except HubUnanswered as exc:
+        raise errors.ApiError(502, "Hub service unavailable.", type_="server_error", code="hub_unavailable") from exc
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else 0
+        if status == 404:
+            raise errors.ApiError(404, "Model plan-inputs not found on Hub.", param="target") from exc
+        raise errors.ApiError(400, "Hub rejected plan-inputs lookup.", param="target") from exc
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise errors.ApiError(400, "Invalid Hub plan-inputs payload.", param="target") from exc
+    except (ValueError, RuntimeError) as exc:
+        _log.warning("HTTP /v1/plan failed for %s: %s", slug, exc)
+        raise errors.ApiError(400, "Cannot compute placement plan for the requested model.", param="target") from exc
+    return {"schema": f"neurobrix.plan/{SCHEMAS['plan']}", "engine": __version__, **rec}

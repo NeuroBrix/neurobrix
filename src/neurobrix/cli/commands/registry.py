@@ -126,24 +126,60 @@ class HubUnanswered(RuntimeError):
         super().__init__(self.lines[0])
 
 
-def hub_json(registry, url, **kw):
-    """GET `url` on the hub and return its JSON body. A hub that does not answer raises HubUnanswered;
-    a 4xx stays the HTTPError the caller reads."""
-    import requests
+def _read_bounded_json(registry, resp, max_bytes: int):
+    """Read at most `max_bytes` from a streamed HTTP response before JSON decoding."""
+    headers = getattr(resp, "headers", None) or {}
+    raw_len = headers.get("Content-Length") or headers.get("content-length")
+    if raw_len is not None and str(raw_len).isdigit() and int(raw_len) > max_bytes:
+        raise ValueError(f"Hub JSON response exceeds maximum size ({int(raw_len)} > {max_bytes} bytes).")
+    buf = bytearray()
+    iter_fn = getattr(resp, "iter_content", None)
+    if callable(iter_fn):
+        for chunk in iter_fn(chunk_size=65536):
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise ValueError(f"Hub JSON response exceeds maximum size ({len(buf)} > {max_bytes} bytes).")
+        raw = bytes(buf)
+    else:
+        raw = getattr(resp, "content", b"")
+        if len(raw) > max_bytes:
+            raise ValueError(f"Hub JSON response exceeds maximum size ({len(raw)} > {max_bytes} bytes).")
     try:
-        resp = requests.get(url, **kw)
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise HubUnanswered(registry, "the reply is not JSON") from None
+
+
+def hub_json(registry, url, max_bytes: Optional[int] = None, **kw):
+    """GET `url` on the hub and return its JSON body. A hub that does not answer raises HubUnanswered;
+    a 4xx stays the HTTPError the caller reads. When `max_bytes` is set, enforces a streaming byte cap."""
+    import requests
+    req_kw = dict(kw)
+    if max_bytes is not None:
+        req_kw["stream"] = True
+    try:
+        resp = requests.get(url, **req_kw)
     except (requests.ConnectionError, requests.Timeout):
         raise HubUnanswered(registry, "no connection or no reply in time") from None
     try:
-        resp.raise_for_status()
-    except requests.HTTPError as e:
-        if e.response is not None and e.response.status_code >= 500:
-            raise HubUnanswered(registry, f"HTTP {e.response.status_code}") from None
-        raise
-    try:
-        return resp.json()
-    except ValueError:
-        raise HubUnanswered(registry, "the reply is not JSON") from None
+        try:
+            resp.raise_for_status()
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code >= 500:
+                raise HubUnanswered(registry, f"HTTP {e.response.status_code}") from None
+            raise
+        if max_bytes is not None:
+            return _read_bounded_json(registry, resp, int(max_bytes))
+        try:
+            return resp.json()
+        except ValueError:
+            raise HubUnanswered(registry, "the reply is not JSON") from None
+    finally:
+        close_fn = getattr(resp, "close", None)
+        if callable(close_fn):
+            close_fn()
 
 
 def _json_object(resp):
