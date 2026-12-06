@@ -117,7 +117,7 @@ def test_the_plan_says_WHAT_it_tiles_not_merely_that_it_does():
     p = OpLevelTilingPlan("model")
     p.add_upsample_conv_fusion("aten.upsample_nearest2d::2", "aten.convolution::349", 64)
     p.add_tiled_op("aten.convolution::350", "aten::convolution", 64)
-    p.add_inplace_unary("aten.leaky_relu::278", "aten::leaky_relu")
+    p.inplace_unary.append(("aten.leaky_relu::278", "aten::leaky_relu"))
 
     text = explain_plan(_plan(runtime_op_tiling={"model": p}))
     assert "1 fused upsample+conv" in text
