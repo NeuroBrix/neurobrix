@@ -209,9 +209,9 @@ def vendor_file(path) -> Dict[str, Any]:
 
 
 @lru_cache(maxsize=128)
-def _parsed_vendor_file(path: str, side: str) -> Dict[str, Any]:
+def _parsed_vendor_file(path: str, side: Optional[str]) -> Dict[str, Any]:
     """One vendor file as the branch `side` (`_side`) reads it, parsed once per process and side: the engine's file;
-    off the PyTorch side, merged with the library's half of the same device (nbxtensor/backend/devices/<vendor>/<name>.yml,
+    on the Triton side, merged with the library's half of the same device (nbxtensor/backend/devices/<vendor>/<name>.yml,
     API.md section 11: its launch facts, the keys the library reads; a key written in both refused by name). The
     PyTorch side never reaches the library (red line 34): what it reads of the library's half answers there by policy
     (vendors/policies.yml). Never handed out: callers get a copy (`get_vendor_config`) or one leaf value
@@ -250,14 +250,19 @@ def _facts_twin():
     return branch_door.module("prism", "hardware_facts")
 
 
-def _side() -> str:
-    """"pytorch" when this process runs the PyTorch side — the branch door's choice, or in a process that chose none,
-    the PyTorch prism loader's declaration (`declare_facts`) — and reads the engine's half of a vendor file alone (red
-    line 34); "triton" else: the Triton side, and a tool that ran no branch's loader, read the device whole."""
+def _side() -> Optional[str]:
+    """The side whose half of a vendor file this process reads: the branch door's choice, else in a process that chose
+    none, the side of the prism loader that declared its profile (`declare_facts`); None when neither says. "triton"
+    alone merges the library's half (`_parsed_vendor_file`); "pytorch" and None read the engine's half alone (red line
+    34): a process never reads the library's half because it did not choose."""
     from neurobrix import branch_door
     if branch_door.chosen() is not None:
         return branch_door.chosen()
-    return "pytorch" if getattr(_DECLARED_TO[0], "__name__", "").startswith("neurobrix.pytorch.") else "triton"
+    declared = getattr(_DECLARED_TO[0], "__name__", "")
+    for side in ("pytorch", "triton"):
+        if declared.startswith(f"neurobrix.{side}."):
+            return side
+    return None
 
 
 @lru_cache(maxsize=256)

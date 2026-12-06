@@ -99,3 +99,14 @@ def test_the_policies_answer_the_pytorch_side_as_the_library_s_half_did(path, mo
         seen[side] = (device_supports_fp64("gpu", vendor, stem), cfg["precision"]["attention_operands"],
                       memory.get("sdpa_math_min_chunk_rows") if memory.get("compiled_sdpa_full_scores") else None)
     assert seen["pytorch"] == seen["triton"]
+
+
+def test_a_process_that_chose_no_branch_merges_no_library_half():
+    """No branch chosen and no prism loader's declaration (a tool, a census, a command before its engine choice): the
+    side is unknown, so the vendor file is read as the engine states it, never with the library's half merged by
+    default (ORCH 06/12: `_side` never answers "triton" for a process that did not choose it)."""
+    assert branch_door.chosen() is None and loader._DECLARED_TO[0] is None      # tests/conftest.py resets both
+    assert loader._side() is None
+    loader._parsed_vendor_file.cache_clear()
+    assert loader._parsed_vendor_file(VOLTA, loader._side()) == loader._parsed_vendor_file(VOLTA, "pytorch")
+    assert loader._parsed_vendor_file(VOLTA, "triton")["compute_capability"] == "7.0"   # the Triton side still merges it
