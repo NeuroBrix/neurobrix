@@ -733,7 +733,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._temporal_stream": [
-    116,
+    115,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_block_scatter": [
@@ -761,7 +761,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._vendor_tiling": [
-    67,
+    66,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver.solve": [
@@ -1077,7 +1077,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._temporal_stream": [
-    117,
+    116,
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_block_scatter": [
@@ -1105,7 +1105,7 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._vendor_tiling": [
-    68,
+    67,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver.solve": [

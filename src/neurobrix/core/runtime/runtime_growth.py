@@ -106,3 +106,21 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
         tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
         tmp.replace(p)
     return grown
+
+
+def kept_aside_mb(growth_mb: Optional[float], rung_mb: float, whole_component_fraction: float) -> float:
+    """What a run keeps aside on a card for the runtime's growth during a run, in MB, fixed by the card's FACTS: the
+    measured growth (`growth_mb`: the model's record or the vendor's envelope), or, where it is not measured, the part
+    of the facts' rung `rung_mb` the whole-component fraction holds back for it. It does not shrink when other
+    applications hold the card: the runtime grows by the same bytes on a busy card as on an idle one."""
+    return float(growth_mb) if growth_mb is not None else float(rung_mb) * (1.0 - float(whole_component_fraction))
+
+
+def rung_on_the_free_now_mb(rung_mb: float, free_now_mb: float, kept_mb: float) -> float:
+    """The rung a busy card is re-planned on, every rung that computes on it alike: what is free now less what the run
+    keeps aside there (`kept_aside_mb`), never above the rung the plan was given. Below zero when what is kept aside
+    exceeds what is free: nothing is usable there, and only a plan that computes on the host fits. Taken from the free
+    reading alone, a V100-16GB with 284 MB free planned zero3 under the PyTorch engine against 284 MB and ran out of
+    memory streaming its first blocks, where the Triton engine, which kept its reserves aside, found no plan on the
+    card (2026-12-06)."""
+    return min(float(rung_mb), float(free_now_mb) - float(kept_mb))

@@ -197,8 +197,11 @@ def no_door(monkeypatch) -> None:
 def pin_shared_card(monkeypatch, driver_total_mb: int, held_by_others_mb: int, own_context_mb: int,
                     why: str) -> None:
     """Every discrete card reads as SHARED: another process holds `held_by_others_mb` of it, so the
-    law rounds the free reading down onto the ladder and the rung sits below the capacity."""
+    law rounds the free reading down onto the ladder and the rung sits below the capacity. Both twins read it."""
+    from neurobrix.triton.prism import solver as triton_solver_mod
+    from neurobrix.triton.prism.memory_budget import DeviceReading as TritonDeviceReading
     free = driver_total_mb - own_context_mb - held_by_others_mb
-    monkeypatch.setattr(solver_mod, "read_device_sharing", lambda _index: DeviceReading(
-        kind="device", capacity_mb=driver_total_mb, free_mb=free, held_by_others_mb=held_by_others_mb,
-        own_context_mb=own_context_mb, measured=True, source=f"injected: {why}"))
+    for mod, reading in ((solver_mod, DeviceReading), (triton_solver_mod, TritonDeviceReading)):
+        monkeypatch.setattr(mod, "read_device_sharing", lambda _index, reading=reading: reading(
+            kind="device", capacity_mb=driver_total_mb, free_mb=free, held_by_others_mb=held_by_others_mb,
+            own_context_mb=own_context_mb, measured=True, source=f"injected: {why}"))

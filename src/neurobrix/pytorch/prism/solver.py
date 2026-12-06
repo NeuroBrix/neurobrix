@@ -50,6 +50,7 @@ from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _
                                                 execution_door, host_budget_known)
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.core.runtime_values import MissingRuntimeValue
+from neurobrix.core.runtime import runtime_growth
 _log = logging.getLogger(__name__)
 
 
@@ -1425,7 +1426,6 @@ class PrismSolver:
         activation inputs and outputs, and its own intermediates — every routed token's gate and up projections
         (2 x intermediate) and its down product (hidden) at the compute width — the largest over `layers`. None when
         the request's sizing or the op's shapes are not known (the caller then reserves the component's live peak)."""
-        from neurobrix.pytorch.prism.profiler import ActivationProfiler
         graph = (self.__dict__.get("_executed_graphs") or {}).get(name)
         sizing = (self.__dict__.get("_request_sizing") or {}).get(name)
         if graph is None or sizing is None:
@@ -1698,7 +1698,8 @@ class PrismSolver:
         Elsewhere — the compiled engine, a device whose growth is not measured — the whole-component fraction (0.92,
         its provenance never recorded) stands, said in the budget's note: it is what holds those terms there."""
         if spec is None or self._runtime_growth_fact(spec) is None:
-            return float(rung_mb) * self.whole_component_fraction
+            busy = spec is not None and spec.get_device_string() in (getattr(self, "_busy_kept_mb", None) or {})
+            return float(rung_mb) * (1.0 if busy else self.whole_component_fraction)   # busy: its share kept aside
         if not spec.has_unified_memory or engine_of(getattr(self, "_mode", "compiled")) != "triton":
             # the compiled engine whose growth is a fact on this device: the budget holds it (`_runtime_growth`), and
             # its loader's copies are not the Triton loader's (`triton_load_copies_bytes`): the whole rung
@@ -1790,7 +1791,6 @@ class PrismSolver:
         arch = getattr(spec, "architecture", None)
         if arch is None or str(spec.get_device_string()).startswith("cpu"):
             return None
-        from neurobrix.core.runtime import runtime_growth
         measured = runtime_growth.load(getattr(self, "_growth_model", None), engine, arch)
         if measured is not None:
             return measured, (f"less the {engine} runtime's growth during this model's run, {measured:.0f} MB "
@@ -2013,7 +2013,6 @@ class PrismSolver:
         """The bytes of a component's graph outputs at this request (`work.component_work`'s `output_bytes`)."""
         cache = self.__dict__.setdefault("_output_bytes_cache", {})
         if name not in cache:
-            from neurobrix.pytorch.prism.profiler import ActivationProfiler
             from neurobrix.pytorch.prism.work import component_work
             comp = next((c for c in (getattr(self, "_neural_components", None) or []) if c.name == name), None)
             ic = getattr(self, "_input_config", None)
@@ -2095,6 +2094,9 @@ class PrismSolver:
         the same request sees 5-14 GB, is bounded by the 4-12 GB rungs, and
         descends to the tiling rung by itself.
         """
+        _kept = (getattr(self, "_busy_kept_mb", None) or {}).get(dev.device_string)
+        if _kept is not None:      # a busy re-plan (`solve_smart`): every rung that computes on the card reads it
+            return runtime_growth.rung_on_the_free_now_mb(dev.budget_mb, self._busy_caps[dev.device_string], _kept)
         if dev.budget_mb > 0:
             return float(dev.budget_mb)
         # A state built by hand (a cell testing one rung): the law from the state itself —
@@ -3699,7 +3701,6 @@ class PrismSolver:
         merge add fell under the in-place threshold for a 3072x4096 decode)."""
         if input_config is None:
             return None
-        from neurobrix.pytorch.prism.profiler import ActivationProfiler
         profiler = ActivationProfiler(graph)
         smap = profiler.build_symbol_map(input_config, placement_floor=True)
         tensors = graph.get("tensors", {})
@@ -3739,7 +3740,7 @@ class PrismSolver:
             # The host pool is set against a plan's whole host side, the process's resident memory included; the free
             # reading excludes what this process already holds, so that is given back to it (`_unified_host_pool_mb`).
             resident_mb = int((plan.host_footprint or {}).get("resident_bytes", 0)) / (1 << 20)
-            self._busy_caps = caps
+            self._busy_caps, self._busy_kept_mb = caps, self._kept_aside(profile, caps)
             self._busy_host_pool_mb = None if host_free is None else host_free + resident_mb
             self._settled_fp32 = bool(getattr(self, "_fell_back_fp32", False))
             free_now = host_free if host_free is not None else min(caps.values())
@@ -3762,7 +3763,7 @@ class PrismSolver:
                 raise SP.busy_refusal(door, held, first[0], (_need, _free, _where), refusal,
                                       engine_of(mode) == "triton") from refusal
             finally:
-                self._busy_caps, self._busy_host_pool_mb, self._settled_fp32 = None, None, False
+                self._busy_caps, self._busy_kept_mb, self._busy_host_pool_mb, self._settled_fp32 = None, None, None, False
             if getattr(busy, "execution_door", None):
                 raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
                                    f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
@@ -3780,6 +3781,13 @@ class PrismSolver:
         finally:
             self.__dict__.pop("_declared_fusions", None)      # the fused graphs end with the planning (one graph each)
             self._oom_declined = frozenset()
+
+    def _kept_aside(self, profile, caps) -> Dict[str, float]:
+        """{device: MB the run keeps aside there} for each card a busy re-plan reads (`caps`), fixed by its facts'
+        budget (`runtime_growth.kept_aside_mb`); `_effective_capacity_mb` takes it off what is free now."""
+        return {d.device_string: runtime_growth.kept_aside_mb((self._runtime_growth_fact(d.spec) or (None,))[0],
+                                                              d.budget_mb, self.whole_component_fraction)
+                for d in self._prepare_devices(profile) if d.device_string in caps}
 
     def _busy_readings(self, profile):
         """({device: MB free now}, the host's MB free now for a unified pool or None, MB held by others) — the
@@ -4028,7 +4036,6 @@ class PrismSolver:
         Mismatch → estimator and runtime disagree about which upsamples
         are "free" → estimate says "fits" but runtime won't fuse.
         """
-        from neurobrix.pytorch.prism.profiler import ActivationProfiler
         if comp_vram_bytes <= 0:
             return set()
         profiler = ActivationProfiler(graph)
@@ -6284,7 +6291,6 @@ class PrismSolver:
         import dataclasses
         from types import SimpleNamespace
         from neurobrix.pytorch.prism import temporal_stream as _ts
-        from neurobrix.pytorch.prism.profiler import ActivationProfiler
         decl = self._stream_declaration(container, comp_name)
         if decl is None:
             return None
@@ -6448,7 +6454,6 @@ class PrismSolver:
         import dataclasses
         from types import SimpleNamespace
         from neurobrix.pytorch.prism import temporal_stream as _ts
-        from neurobrix.pytorch.prism.profiler import ActivationProfiler
         from neurobrix.core.runtime import symexpr as _symexpr
         decl = self._vendor_tiling_declaration(comp_name)
         ic = self._input_config
@@ -7932,7 +7937,6 @@ class PrismSolver:
         host-read stretches +3.3 / +3.6 s of cuts and assembly; MPS convolutions on slabs run as fast as whole."""
         from neurobrix.pytorch.prism import time_estimate as TE
         from neurobrix.pytorch.prism.chunked_region import slice_reads
-        from neurobrix.pytorch.prism.profiler import ActivationProfiler
         from neurobrix.pytorch.prism.work import component_work
         total_s = 0.0
         comps = {c.name: c for c in (getattr(self, "_neural_components", None) or [])}
@@ -8550,7 +8554,6 @@ class PrismSolver:
         their bands, the TilingEngine's residual chains streamed and the adds it runs in place — the figures the
         runtime holds (`_compute_memory` keeps the same profile for the plan's memory) — under the widths the
         plan's own tiling view gives. Returns (bytes, the op the peak sits at)."""
-        from neurobrix.pytorch.prism.profiler import ActivationProfiler
         from neurobrix.pytorch.prism.runtime_widths import TilingView
         comp = next(c for c in (getattr(self, "_neural_components", None) or []) if c.name == comp_name)
         comp_dtype = (getattr(self, "_component_dtypes", None) or {}).get(comp_name) or self._target_dtype_str
