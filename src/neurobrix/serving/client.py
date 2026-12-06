@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional
 
 from neurobrix.serving.protocol import (
     SOCKET_PATH, PID_PATH,
-    IPC_FAMILY, IPC_ADDRESS, IS_WINDOWS, INSTANCE,
+    IPC_FAMILY, IS_WINDOWS, INSTANCE,
     send_message, recv_message,
     make_request,
 )
@@ -30,7 +30,7 @@ def _a_thread_runs(pid: int) -> bool:
         return False
     for tid in tids:
         try:
-            with open(f"/proc/{pid}/task/{tid}/stat") as f:
+            with open(f"/proc/{pid}/task/{tid}/stat", encoding="utf-8", errors="replace") as f:
                 stat = f.read()
         except FileNotFoundError:
             continue

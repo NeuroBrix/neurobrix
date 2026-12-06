@@ -715,7 +715,7 @@ def model_context(cache_path, components, args) -> Optional[dict]:
     from neurobrix.core.runtime.lm_facts import declared_context
     from neurobrix.core.state.price import effective_kv_window, validate_max_context
     topo_path = Path(cache_path) / "topology.json"
-    topology = json.loads(topo_path.read_text()) if topo_path.exists() else {}
+    topology = json.loads(topo_path.read_text(encoding="utf-8")) if topo_path.exists() else {}
     declared = declared_context(container_defaults(cache_path), topology, [c.name for c in components])
     if not declared:
         return None
