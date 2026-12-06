@@ -227,7 +227,10 @@ def test_measured_profile_timestamps_are_iso8601_utc(branch, tmp_path, monkeypat
     monkeypatch.setattr(kept, "chunk_owed", lambda *_a, **_kw: False)
     monkeypatch.setattr(kept, "sweep_chunks", lambda *_a, **_kw: {})
     if branch == "triton":
-        import nbxtensor.ops.moe_device_residency as mdr
+        mdr = pytest.importorskip(
+            "nbxtensor.ops.moe_device_residency",
+            reason="the Triton branch needs nbxtensor.ops.moe_device_residency (with triton), not installed here",
+        )
         monkeypatch.setattr(mdr, "measure_miss_copy", lambda *_a, **_kw: {"gbps": 10.0})
 
     profile_path = hw_dir / "default-abcd1234.yml"
