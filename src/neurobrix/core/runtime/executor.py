@@ -1113,56 +1113,39 @@ class RuntimeExecutor:
             return self.plan.components.get(comp_name)
         return None
 
+    @staticmethod
+    def _allocation_entry(alloc) -> Dict[str, Any]:
+        if hasattr(alloc, 'device'):
+            return {
+                'device': str(alloc.device),
+                'shard_map': getattr(alloc, 'shard_map', {}),
+                'dtype': getattr(alloc, 'dtype', None),
+                'strategy': getattr(alloc, 'strategy', 'single_gpu'),
+                'resident_weight_mb': float(getattr(alloc, 'resident_weight_mb', 0.0)),
+                'expert_cache_mb': float(getattr(alloc, 'expert_cache_mb', 0.0)),
+                'expert_files': bool(getattr(alloc, 'expert_files', False)),
+                'expert_host_pinned_mb': getattr(alloc, 'expert_host_pinned_mb', None),
+                'expert_host_homes': getattr(alloc, 'expert_host_homes', None),
+                'expert_frequency': getattr(alloc, 'expert_frequency', None),
+                'expert_cards': {k: dict(v) for k, v in (getattr(alloc, 'expert_cards', None) or {}).items()},
+            }
+        is_pair = isinstance(alloc, tuple) and len(alloc) >= 2
+        return {
+            'device': alloc[0] if is_pair else str(alloc),
+            'shard_map': alloc[1] if is_pair else {},
+            'dtype': (alloc[2] if len(alloc) > 2 else None) if is_pair else None,
+            'strategy': (alloc[3] if len(alloc) > 3 else 'single_gpu') if is_pair else 'single_gpu',
+            'resident_weight_mb': 0.0, 'expert_cache_mb': 0.0, 'expert_files': False,
+            'expert_host_pinned_mb': None, 'expert_host_homes': None, 'expert_frequency': None, 'expert_cards': {},
+        }
+
     def _init_strategy(self) -> None:
         """Initialize execution strategy from Prism's allocation decision."""
         allocations = {}
         for comp_name in self.executors:
             alloc = self._get_allocation(comp_name)
             if alloc is not None:
-                if hasattr(alloc, 'device'):
-                    device = str(alloc.device)
-                    # FIX: Use correct field name 'shard_map' (not 'shard_allocations')
-                    shard_map = getattr(alloc, 'shard_map', {})
-                    # FIX: Propagate dtype from allocation
-                    dtype = getattr(alloc, 'dtype', None)
-                    # FIX: Get strategy from allocation
-                    strategy = getattr(alloc, 'strategy', 'single_gpu')
-                    # zero3: the weights Prism keeps resident on the card across passes
-                    resident_weight_mb = float(getattr(alloc, 'resident_weight_mb', 0.0))
-                    # expert_store: the expert cache Prism sizes on the card beside the dense part
-                    expert_cache_mb = float(getattr(alloc, 'expert_cache_mb', 0.0))
-                    # expert_store on a unified device: the experts are mapped from the files
-                    expert_files = bool(getattr(alloc, 'expert_files', False))
-                    # expert_store on several cards (S3): {card: {"blocks", "cache_mb", "experts"}} held whole there
-                    expert_cards = {k: dict(v) for k, v in (getattr(alloc, 'expert_cards', None) or {}).items()}
-                elif isinstance(alloc, tuple) and len(alloc) >= 2:
-                    device, shard_map = alloc[0], alloc[1]
-                    dtype = alloc[2] if len(alloc) > 2 else None
-                    strategy = alloc[3] if len(alloc) > 3 else 'single_gpu'
-                    resident_weight_mb = 0.0
-                    expert_cache_mb = 0.0
-                    expert_files = False
-                    expert_cards = {}
-                else:
-                    device = str(alloc)
-                    shard_map = {}
-                    dtype = None
-                    strategy = 'single_gpu'
-                    resident_weight_mb = 0.0
-                    expert_cache_mb = 0.0
-                    expert_files = False
-                    expert_cards = {}
-                # Store all allocation info including dtype and strategy
-                allocations[comp_name] = {
-                    'device': device,
-                    'shard_map': shard_map,
-                    'dtype': dtype,
-                    'strategy': strategy,
-                    'resident_weight_mb': resident_weight_mb,
-                    'expert_cache_mb': expert_cache_mb,
-                    'expert_files': expert_files,
-                    'expert_cards': expert_cards,
-                }
+                allocations[comp_name] = self._allocation_entry(alloc)
 
         for _n, _a in allocations.items():     # what each component executes under, as the strategy will read it
             logger.debug(f"[Strategy] {_n}: {_a['strategy']} on {_a['device']}"

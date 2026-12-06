@@ -23,6 +23,7 @@ class NBXExpertStore(ExpertSlotStore):
     def __init__(self, residency, device_idx: int, like, in_place: bool = False):
         self.trace = None     # an ExpertTrace (core/runtime/routing_reuse.py) the store notes each decode call into
         self.hosts = {}       # layer -> host expert reader, registered by its call
+        self.host_homes = {}  # {layer: {expert: "pinned" | "file"}}, set by its strategy: plan text and log only
         super().__init__(residency, device_idx, like, in_place=in_place)
 
     def _acquire(self, layer, routed, n_experts: int, host):
