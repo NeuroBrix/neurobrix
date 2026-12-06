@@ -242,6 +242,47 @@ _REPROVE_EPOCH_HELP = ('re-prove, into the draft tree --out (required, apart fro
                        '(tools/certified_epoch_stamp.py replaces a shipped file from the draft)')
 
 
+def _add_plan_subparser(subparsers):
+    """Register `neurobrix plan <target>` (pre-download & weight-free Prism plan)."""
+    p = subparsers.add_parser(
+        'plan',
+        help='Compute a Prism execution plan without downloading or loading weights',
+        description='Plan memory placement and strategy from a local .nbx, installed model, '
+                    'plan-inputs JSON, or Hub model slug.',
+    )
+    p.add_argument('target', nargs='?', default=None,
+                   help='Local .nbx path, installed model, plan-inputs JSON, or Hub org/name slug')
+    p.add_argument('--plan-inputs', default=None, dest='plan_inputs', metavar='PATH_OR_URL',
+                   help='Path or URL to a compact plan-inputs JSON payload')
+    p.add_argument('--registry', default=None, help='Registry base URL (default: https://neurobrix.org)')
+    p.add_argument('--hub', action='store_true', default=False,
+                   help='Fetch plan-inputs from the Hub even if the model is installed locally')
+    p.add_argument('--hardware', default=None, help='Target hardware profile ID (default: auto-detect)')
+    add_engine_flags(p)
+    p.add_argument('--height', type=int, default=None, help='Planned output height in pixels')
+    p.add_argument('--width', type=int, default=None, help='Planned output width in pixels')
+    p.add_argument('--steps', type=int, default=None, help='Planned denoising/inference steps')
+    p.add_argument('--num-frames', type=int, default=None, dest='num_frames', help='Planned video frame count')
+    p.add_argument('--fps', type=int, default=None, help='Planned video fps')
+    p.add_argument('--max-tokens', type=int, default=None, dest='max_tokens', help='Planned max decode tokens')
+    p.add_argument('--max-context', type=int, default=None, dest='max_context', help='Planned max KV context')
+    p.add_argument('--batch-size', type=int, default=None, dest='batch_size', help='Planned batch size')
+    p.add_argument('--mode', default=None, help='Planned execution mode for multimodal models')
+    p.add_argument('--dtype', default=None, help='Planned compute dtype override')
+    p.add_argument('--prompt', default=None, help='Optional prompt for prompt-token sizing')
+    p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')
+    p.add_argument('--audio', default=None, help='Optional input audio path')
+    p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
+                   help='Disable vendor resolution binning when sizing')
+    p.add_argument('--json', action='store_true',
+                   help='Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr')
+
+def _add_extra_subparsers(subparsers):
+    _add_setup_subparser(subparsers)
+    _add_plan_subparser(subparsers)
+    _add_upscale_subparser(subparsers)
+
+
 def _add_setup_subparser(subparsers):
     """Register `neurobrix setup` (hardware-aware PyTorch / Triton Metal runtime installer)."""
     p = subparsers.add_parser(
@@ -256,7 +297,6 @@ def _add_setup_subparser(subparsers):
     p.add_argument('--plan-only', action='store_true', dest='plan_only', help='Print plan and exit without installing')
     p.add_argument('--json', action='store_true', help='Emit the resolved plan as JSON on stdout')
     p.add_argument('--force-detect', action='store_true', dest='force_detect', help='Re-probe hardware and refresh cache')
-
 
 
 def _add_clean_subparser(subparsers):
@@ -699,9 +739,7 @@ Validation levels:
     validate_parser.add_argument('--json', action='store_true', help='Output results as JSON')
     validate_parser.add_argument('--verbose', '-v', action='store_true', help='Show detailed info')
 
-    _add_setup_subparser(subparsers)
-
-    _add_upscale_subparser(subparsers)
+    _add_extra_subparsers(subparsers)
     for name, sub in subparsers.choices.items():
         if not any('-v' in a.option_strings for a in sub._actions):    # `validate` keeps its own -v
             _add_verbose(sub)
@@ -738,6 +776,7 @@ CALLED = {
     'stop': ('serve', 'cmd_stop'),
     'validate': ('validate', 'cmd_validate'),
     'setup': ('setup', 'cmd_setup'),
+    'plan': ('plan', 'cmd_plan'),
     'upscale': ('upscale', 'cmd_upscale'),
 }
 

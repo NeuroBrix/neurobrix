@@ -342,6 +342,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._require_slow_consent(body=body)
             self._send_bytes(200, routes.audio_speech(door, self, body), "audio/wav")
             return None
+        if path == "/v1/plan":
+            return routes.plan(door, self, self._json(), from_query=False)
         if path.startswith("/v1/videos/"):
             body = self._json()
             self._require_slow_consent(body=body)
@@ -365,6 +367,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"status": "ok", "model": door.daemon.served_name()})
             if verb == "GET" and path == "/v1/models":
                 return self._send_json(200, routes.models(door))
+            if verb == "GET" and path == "/v1/plan":
+                from urllib.parse import parse_qs, urlparse
+                qs = {k: v[-1] for k, v in parse_qs(urlparse(self.path).query).items() if v}
+                return self._send_json(200, routes.plan(door, self, qs, from_query=True))
             if verb == "GET" and path.startswith("/v1/models/"):
                 asked = path[len("/v1/models/"):]
                 if asked != door.daemon.served_name():
