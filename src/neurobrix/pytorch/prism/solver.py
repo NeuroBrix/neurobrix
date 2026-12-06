@@ -2224,15 +2224,16 @@ class PrismSolver:
         (the engine never refuses — the owner, 2026-10-03 22:35); a lower rung no strategy fits keeps
         the rung above, said. Behind the census door the rung is imposed and this is not done.
         """
+        from neurobrix.pytorch.prism.runtime_widths import TRITON_ENGINES
+        if mode in TRITON_ENGINES:     # refused before any plan is built: a graphless component never reaches the deeper refusals
+            raise ValueError(f"PrismSolver.solve: PyTorch Prism does not plan Triton engine {mode!r} "
+                             f"(use neurobrix.triton.prism.solver)")
         from neurobrix.pytorch.prism.memory_budget import memory_ladder_mb
-        self._unified_rung_cap_mb = None
-        self._host_declined = set()      # strategies whose host side overshot the reading at this rung
+        self._unified_rung_cap_mb, self._host_declined = None, set()   # strategies whose host side overshot the reading at this rung
         host = memory_state()
         unified = [d for d in profile.devices if d.has_unified_memory]
-        descends = bool(unified and host.measured and not _census_shadow_active()
-                        and not os.environ.get("NBX_PRISM_BUDGET_MB"))
-        log = logging.getLogger(__name__)
-        tried = []
+        descends = bool(unified and host.measured and not _census_shadow_active() and not os.environ.get("NBX_PRISM_BUDGET_MB"))
+        log, tried = logging.getLogger(__name__), []
         try:
             plan = self._solve_at_rung(container, profile, input_config, serve_mode=serve_mode, mode=mode)
         except RuntimeError as refusal:
@@ -2245,8 +2246,7 @@ class PrismSolver:
             # no lower rung fits either: each lower solve resets it.
             _said = (list(self._rejected), self._layer_streaming_declined, list(self._strategies_tried))
             rung = min(d.budget_mb for d in self._prepare_devices(profile) if d.spec.has_unified_memory)
-            plan = None
-            last = refusal                # the refusal of the rung named beside it, not the first one's
+            plan, last = None, refusal   # the refusal of the rung named beside it, not the first one's
             for lower in reversed([r for r in memory_ladder_mb() if r < rung]):
                 tried.append((int(rung), "refused", None))
                 self._unified_rung_cap_mb = float(lower)

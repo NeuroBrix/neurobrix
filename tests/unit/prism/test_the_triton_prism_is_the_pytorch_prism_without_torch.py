@@ -25,8 +25,12 @@ TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 DROPPED = {"facts_probe.py": {"_compiled_loader"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
-    "arena_probe.py": {"_inputs", "measure", "serves_nothing_certified"},
+    "arena_probe.py": {
+        "_component_bytes", "_inputs", "factor_on_card", "measure", "scaled_names",
+        "serves_nothing_certified", "smallest_container",
+    },
     "attention_scratch.py": {"triton_scratch"},
+    "autodetect.py": {"_measure_arena_factor"},
     "facts_probe.py": {"_triton_loader"},
     "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},

@@ -12,7 +12,9 @@ Text is only released once it is STABLE: the decode of the ids so far and the de
 it ends on a complete character. So the only text held back is what the last token may still change (a byte-level
 piece, a merged space) plus any suffix that could be the start of a marker — a few tokens, never the turn. A block
 that opened like a tool call but does not parse is released as content, never dropped (an opening marker the turn
-ended on, with no body, is not text and is not released).
+ended on, with no body, is not text and is not released) — or, for a turn that may be decoded once more as a forced
+call (`hold_unparsed`), kept back with the answer after it until the route releases it (`release_held`) or drops the
+turn for its retry.
 
 Which markers: read from the chat template's text, never from a model name (the parser's own `start_marker` /
 `end_marker`; the thinking pairs in `REASONING_MARKERS`).
@@ -82,8 +84,11 @@ class TurnReader:
     """Feed token ids with `push`; read the released deltas; `finish` releases the rest and returns the Turn."""
 
     def __init__(self, tokenizer: Any, parser=None, reasoning: Optional[Tuple[str, str]] = None,
-                 opens_in_reasoning: bool = False, gap: str = "") -> None:
+                 opens_in_reasoning: bool = False, gap: str = "", hold_unparsed: bool = False) -> None:
         self._parser = parser
+        self._hold_unparsed = hold_unparsed
+        self._holding = False       # an unparsed block was met: the answer from it on waits for release_held
+        self._held: List[Delta] = []
         self._reasoning = reasoning
         keep = []
         if parser is not None:
@@ -128,6 +133,12 @@ class TurnReader:
             self._released = len(full)
         return self._consume(final=True)
 
+    def release_held(self) -> List[Delta]:
+        """The answer kept back from the first unparsed block on (`hold_unparsed`), once the turn is not decoded
+        again; it is already in `turn.content`."""
+        out, self._held = self._held, []
+        return out
+
     # -- the state machine ---------------------------------------------------
     def _emit(self, out: List[Delta], channel: str, text: str) -> None:
         if not text:
@@ -142,7 +153,7 @@ class TurnReader:
             self.turn.content += text
         elif channel == "reasoning":
             self.turn.reasoning += text
-        out.append(Delta(channel, text=text))
+        (self._held if (self._holding and channel == "content") else out).append(Delta(channel, text=text))
 
     def _consume(self, final: bool) -> List[Delta]:
         out: List[Delta] = []
@@ -222,6 +233,7 @@ class TurnReader:
         # Opened like a tool call and did not parse: the model's text, kept as the answer — unless the turn ended on
         # the opening marker alone: a marker with no body is protocol, not text (recorded, not released).
         self.turn.malformed.append(block)
+        self._holding = self._hold_unparsed
         self._emit(out, "content", "" if block.strip() in self._parser.openings() else block)
 
 

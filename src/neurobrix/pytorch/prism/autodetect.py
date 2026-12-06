@@ -2465,7 +2465,7 @@ FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_
 LOADER_RATE_MIN_BYTES = 256 << 20
 #: draws of one measure agree when their spread is within this share of their median: the steadiness gate the
 #: maintainer set for profile facts a neighbour can disturb (2026-11-02 09:50) — the reload rate's three runs
-#: (`layer_streaming._note_reload`) and the arena factor's (`_measure_arena_factor`); a policy, not a measure
+#: (`layer_streaming._note_reload`); a policy, not a measure
 STEADY_SPREAD = 0.05
 #: the hardware profile this process runs under (set by the run once it resolved it): the one its loaders write into
 ACTIVE_HARDWARE_ID: Optional[str] = None
@@ -2489,9 +2489,9 @@ STORED_DTYPES = {"bfloat16": "BF16", "float32": "F32", "float16": "F16"}
 def generated_profile(hardware_id: Optional[str]) -> Optional[Path]:
     """The generated profile (`default-*`) of `hardware_id` that a first-launch or owed measure writes, or None: a
     committed profile is never written, and no file has nothing to complete
-    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures. Relies on the CLI door
-    (`cli/commands/run.py`) refusing `NBX_CENSUS=1` in PyTorch modes (`--compiled`, `--sequential`), so no census
-    shadow ever reaches this PyTorch-branch guard."""
+    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures. No census shadow reaches this
+    PyTorch-branch guard: `core/runtime/engines.require_engine` refuses `NBX_CENSUS=1` in the PyTorch modes
+    (`--compiled`, `--sequential`) when the command chooses its engine, before any profile is read or measured."""
     if not str(hardware_id).startswith("default"):
         return None
     path = HARDWARE_DIR / f"{hardware_id}.yml"
@@ -2583,28 +2583,6 @@ def _write_first(path, data, devices, first, measured_of, added, q, chunks=None)
     other model's own facts onto its cards (`other_card_models`: a second write finds their chunk in the blocks and measures nothing), written."""
     other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of, added, q, chunks))
     write_profile_atomically(path, data)
-
-
-def _measure_arena_factor(hardware_id: str, device: dict) -> float:
-    """The arena factor of `device` (the generated profile's card 0), measured on the cache's smallest container
-    (`arena_probe`); refused by name when the runs disagree — never a value carried from another card."""
-    from neurobrix.core.paths import cache_dir
-    from neurobrix.pytorch.prism import arena_probe as A
-    total, ctx = device.get("runtime_total_mb"), device.get("runtime_context_mb")
-    unified = device.get("memory_mb") if device.get("unified_memory") else None   # the card as the planner reads it
-    if unified is None and (total is None or ctx is None):
-        raise RuntimeError("ZERO FALLBACK: no runtime_total_mb / runtime_context_mb (nor memory_mb on a unified device)")
-    steady = STEADY_SPREAD
-    root, comp = A.smallest_container(cache_dir())
-    weights = sum(f.stat().st_size for f in (root / "components" / comp).rglob("*.safetensors"))
-    import json as _json
-    grows = bool(A.scaled_names(_json.loads((root / "components" / comp / "graph.json").read_text())))
-    factor, runs = A.factor_on_card(int(unified or int(total) - int(ctx)) << 20, weights,
-                                    lambda k: A.child(str(root), comp, hardware_id, k), 3, steady, grows)
-    if factor is None:
-        raise RuntimeError(f"ZERO FALLBACK: the arena probe's runs on {root.name}:{comp} disagree "
-                           f"({[round(r['hold_bytes'] / r['walked_bytes'], 3) for r in runs]}): no factor written")
-    return round(float(factor), 3)
 
 
 def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloaded_bytes: int, seconds: float,

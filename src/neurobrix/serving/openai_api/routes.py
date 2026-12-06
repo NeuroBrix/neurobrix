@@ -118,6 +118,14 @@ def _constrained(body, tokenizer, forced, tools, parser, named, reasoning):
     return grammar if call is want else _compiled(call, tokenizer, "call")
 
 
+def _retried(body, tokenizer, tools, parser, reasoning, turn):
+    """The grammar of the one retry of an unconstrained turn that wrote a call block its dialect could not read (the
+    call forced, as tool_choice required: constraint_policy.retry_an_unparsed_call), or None: no retry."""
+    reasoning_end, gap = (reasoning[1], reasoning_gap(tokenizer, reasoning)) if reasoning else (None, None)
+    want = policy.retry_an_unparsed_call(turn, tools, parser, body.get("parallel_tool_calls"), reasoning_end, gap)
+    return None if want is None else _compiled(want, tokenizer, "call")
+
+
 def _is_neutral(key: str, value: Any) -> bool:
     if key == "response_format" and isinstance(value, dict):
         return value == {"type": "text"}
@@ -466,11 +474,12 @@ def _context_length(engine) -> Optional[int]:
     return int(reach()[0])
 
 
-def _turn_reader(tokenizer, parser, reasoning, opens) -> TurnReader:
-    """The reader of one chat turn, told the gap the template writes before a reply (core/runtime/reply_boundary)."""
+def _turn_reader(tokenizer, parser, reasoning, opens, hold_unparsed=False) -> TurnReader:
+    """The reader of one chat turn, told the gap the template writes before a reply (core/runtime/reply_boundary);
+    `hold_unparsed`: the turn may be decoded once more, so an unparsed call block is kept back until released."""
     from neurobrix.core.runtime.reply_boundary import reply_gap
     return TurnReader(tokenizer, parser=parser, reasoning=reasoning, opens_in_reasoning=opens,
-                      gap=reply_gap(tokenizer))
+                      gap=reply_gap(tokenizer), hold_unparsed=hold_unparsed)
 
 
 def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer):
@@ -577,8 +586,9 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
                 kwargs["tools"] = tools
             prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
             opens = prompt.rstrip().endswith(reasoning[0])
-        reader = _turn_reader(tokenizer, parser, reasoning, opens)
         grammar = _constrained(body, tokenizer, forced, tools, parser, named, reasoning if opens else None)
+        again = _retry_of(grammar is not None, body, engine, messages, tools, parser, reasoning, opens, ctk, decode)
+        reader = _turn_reader(tokenizer, parser, reasoning, opens, hold_unparsed=again is not None)
         extra = {"grammar": grammar} if grammar is not None else {}
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, ConversationNotKept
         try:          # a prompt that alone fills what a served session holds: refused before it runs (OpenAI's code)
@@ -589,30 +599,71 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         spool = None
     else:
         spool, reader, work, tools = _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
+        again = None
 
     created = int(time.time())
     method = "complete" if "agent" in served.supported else "generate"
     try:
         if stream:
-            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops=stops)
-        from neurobrix.serving.openai_api.stop_buffer import make_nonstream_stopper, apply_stop_to_content
-        stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
-        op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
+            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops, again)
+        op, result, turn, stopper = _run_nonstream(door, handler, method, reader, work, stops, again)
     finally:
         if spool is not None:
             shutil.rmtree(spool, ignore_errors=True)
-    return _finalize_nonstream_chat(op, result, reader, stop_deliver, stopper, tools, created, model)
+    return _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model)
 
 
-def _finalize_nonstream_chat(op, result, reader, stop_deliver, stopper, tools, created, model):
+def _retry_of(constrained, body, engine, messages, tools, parser, reasoning, opens, ctk, decode):
+    """The one retry of a turn whose call block did not parse: the turn -> the reader and the work of the same request
+    decoded again with the call forced by the grammar, or None (no retry for that turn); None for a request whose turn
+    is never retried (constraint_policy.an_unparsed_call_is_retried)."""
+    if not policy.an_unparsed_call_is_retried(constrained, tools, parser):
+        return None
+    tokenizer = engine.tokenizer
+
+    def again(turn):
+        forced_call = _retried(body, tokenizer, tools, parser, reasoning if opens else None, turn)
+        if forced_call is None:
+            return None
+        return (_turn_reader(tokenizer, parser, reasoning, opens),
+                lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None,
+                                             grammar=forced_call, **decode))
+    return again
+
+
+def _run_nonstream(door, handler, method, reader, work, stops, again):
+    """A non-streamed chat operation, its caller stops matched as it runs, then its turn read; a turn `again` retries
+    (an unparsed call block) runs once more. Returns (op, result, turn, stop matcher)."""
+    from neurobrix.serving.openai_api.stop_buffer import make_nonstream_stopper
+    stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
+    op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
+    turn = _read_turn(reader, result, stop_deliver)
+    retried = again(turn) if (again is not None and turn is not None and not stopper.stopped) else None
+    if retried is not None:                     # the unparsed block is not the answer: the turn, once more, forced
+        reader, work = retried
+        stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
+        op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
+        turn = _read_turn(reader, result, stop_deliver)
+    return op, result, turn, stopper
+
+
+def _read_turn(reader, result, stop_deliver):
+    """The finished turn of a non-streamed result (its ids pushed here unless the stop matcher pushed them while it
+    ran), or None when there is no reader or no ids (the text is the answer)."""
+    ids = result.get("token_ids")
+    if reader is None or ids is None:
+        return None
+    if stop_deliver is None:
+        for t in ids:
+            reader.push(t)
+    reader.finish()
+    return reader.turn
+
+
+def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model):
     from neurobrix.serving.openai_api.stop_buffer import apply_stop_to_content
     ids = result.get("token_ids")
-    if reader is not None and ids is not None:
-        if stop_deliver is None:
-            for t in ids:
-                reader.push(t)
-        reader.finish()
-        turn = reader.turn
+    if turn is not None:
         content, reasoning_text, calls = turn.content, turn.reasoning, turn.calls
     else:
         content, reasoning_text, calls = result.get("text", ""), "", []
@@ -672,11 +723,13 @@ def _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, deltas):
             state["calls"] += 1
 
 
-def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops: Optional[List[str]] = None) -> None:
+def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage,
+                 stops: Optional[List[str]] = None, again=None) -> None:
+    """`again`: the turn -> the reader and work of its one retry (an unparsed call block, chat_completions), or None."""
     from neurobrix.serving.openai_api.stop_buffer import StopBuffer
     stopper = StopBuffer(stops or [])
     sse = handler.start_sse()
-    state: Dict[str, Any] = {"id": None, "calls": 0, "op": None}
+    state: Dict[str, Any] = {"id": None, "calls": 0, "op": None, "reader": reader}
     chunk = lambda delta, finish=None: {"id": state["id"], "object": "chat.completion.chunk", "created": created, "model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
 
     def deliver(step, n, token_id, done):
@@ -685,11 +738,23 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         if state["id"] is None:
             state["id"] = f"chatcmpl-{handler.op_id}"
             sse.send(chunk({"role": "assistant", "content": ""}))
-        if reader is not None:
-            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.push(token_id))
+        if state["reader"] is not None:
+            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, state["reader"].push(token_id))
 
+    last = None                                 # the finished turn's last deltas, once read before the end
     try:
         op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a), on_op=lambda o: state.__setitem__("op", o))
+        if reader is not None and again is not None and not stopper.stopped:
+            last = reader.finish()
+            retried = again(reader.turn)
+            if retried is None:                 # no retry: the answer kept back goes out after the rest
+                last += reader.release_held()
+            else:                               # the unparsed block is not the answer: the turn, once more, forced
+                _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, last)
+                last, (reader, work) = None, retried
+                state["reader"] = reader
+                op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a),
+                                  on_op=lambda o: state.__setitem__("op", o))
     except errors.ApiError as e:
         if not sse.started:
             raise
@@ -702,7 +767,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
     ids = result.get("token_ids")
     if reader is not None:
         if not stopper.stopped:
-            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.finish())
+            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.finish() if last is None else last)
             tail = stopper.flush()
             if tail:
                 sse.send(chunk({"content": tail}))

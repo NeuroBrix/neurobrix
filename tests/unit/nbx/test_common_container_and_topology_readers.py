@@ -74,6 +74,29 @@ def test_flux_packing_and_conditioning_shape_helpers():
     }
 
 
+def _imported_names(path: Path, tree: ast.AST):
+    """Every module name `tree` imports, a relative import resolved against the file's own package (`from .. import
+    triton` in neurobrix/core/x.py is `neurobrix.triton`), each imported name included (`from neurobrix import triton`
+    imports `neurobrix.triton`)."""
+    package = path.relative_to(REPO / "src").with_suffix("").parts[:-1]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = list(package[:len(package) - node.level + 1]) if node.level else []
+            module = ".".join(base + ([node.module] if node.module else []))
+            yield module
+            yield from (f"{module}.{alias.name}" for alias in node.names)
+
+
+def test_the_import_guard_resolves_relative_imports(tmp_path):
+    # a forbidden import written relative, inside a function body (the subprocess below never runs a body): seen
+    leaf = REPO / "src/neurobrix/core/cfg_steps.py"
+    tree = ast.parse("def f():\n    from .. import triton\n    from ..pytorch import prism\n")
+    names = set(_imported_names(leaf, tree))
+    assert {"neurobrix.triton", "neurobrix.pytorch.prism"} <= names, names
+
+
 def test_common_readers_have_no_branch_or_tensor_imports():
     targets = [
         REPO / "src/neurobrix/nbx/weight_presence.py",
@@ -82,13 +105,8 @@ def test_common_readers_have_no_branch_or_tensor_imports():
     ]
     forbidden = ("torch", "nbxtensor", "triton", "neurobrix.triton", "neurobrix.pytorch", "neurobrix.kernels")
     for path in targets:
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert not alias.name.startswith(forbidden), f"{path}: imports {alias.name}"
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                assert not node.module.startswith(forbidden), f"{path}: imports {node.module}"
+        for name in _imported_names(path, ast.parse(path.read_text())):
+            assert not name.startswith(forbidden), f"{path}: imports {name}"
 
     code = """
 import importlib.util, sys

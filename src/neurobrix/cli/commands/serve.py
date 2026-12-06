@@ -50,7 +50,8 @@ def _resolve_serve_mode(args) -> str:
             sys.exit(1)
     try:
         engines.require_engine(mode)
-    except (engines.PyTorchBranchNotInstalledError, engines.TritonBranchNotInstalledError) as exc:
+    except (engines.PyTorchBranchNotInstalledError, engines.TritonBranchNotInstalledError,
+            engines.CensusShadowNotCoveredError) as exc:
         log.error(f"Error: {exc}")
         sys.exit(1)
     return mode

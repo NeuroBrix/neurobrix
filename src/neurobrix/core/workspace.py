@@ -124,6 +124,18 @@ def pinned_uploads_in_flight() -> int:
     return n
 
 
+def expert_host_compute_max_tokens() -> int:
+    """The most tokens an expert store's call may carry for a routed expert that is not on the card to be computed on
+    the host instead of uploaded (`experts.host_compute_max_tokens` in config/system.yml; 0 = never)."""
+    cfg = yaml.safe_load(SYSTEM_YML.read_text()) or {}
+    n = (cfg.get("experts") or {}).get("host_compute_max_tokens")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise RuntimeError(
+            f"ZERO FALLBACK: no host-compute threshold for off-card experts is configured: looked at {SYSTEM_YML} "
+            f"under `experts.host_compute_max_tokens` (got {n!r}; an integer >= 0).")
+    return n
+
+
 _mmap_threshold_set = False
 
 
