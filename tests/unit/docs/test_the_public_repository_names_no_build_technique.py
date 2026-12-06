@@ -65,7 +65,6 @@ DECLARED = {
     "trace_replay": _B, "load_trace": _B, "TRACES_DIR": _B,
     "test_the_library_carries_a_trace_that_names_its_card": _B, "test_the_carried_trace_replays_on_a_card": _B,
     "test_several_traces_are_named_never_picked": _B, "test_a_trace_without_its_card_is_refused": _B,
-    "test_the_first_launch_probe_measures_on_the_trace": _B,
     "ExpertTrace": "(c) the decode's routing record",
     "test_a_trace_notes_decode_calls_only_and_writes_once": "(c) the decode's routing record",
     "phase_trace": _C + ": the run's phase ledger module", "NBX_PHASE_TRACE": _C, "NBX_MALLOC_TRACE": _C,
@@ -96,7 +95,6 @@ EXCEPTIONS = (
     ("docs/reference/vacuous-gates-register.md", "node's `trace`", "(a) the format key, quoted as the format names it"),
     ("tools/public_vocabulary.allow.tsv", "`trace`", "(a) the allow-list's own entry for the quoted format key"),
     # (b) the library's allocation trace
-    ("src/neurobrix/pytorch/prism/facts_probe.py", "recorded allocation trace", "(b) nbxtensor.memory.trace_replay"),
     ("src/neurobrix/triton/prism/facts_probe.py", "recorded allocation trace", "(b) nbxtensor.memory.trace_replay"),
     ("tests/unit/kernels/test_the_chunk_is_measured_on_a_real_trace.py", "trace",
      "(b) the library's carried allocation trace, replayed by the chunk probe"),
