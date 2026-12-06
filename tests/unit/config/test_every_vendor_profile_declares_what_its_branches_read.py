@@ -48,14 +48,14 @@ APPLE_CONTRACT = "tests/unit/config/test_every_apple_family_declares_its_profile
 #: and Intel, the compiled engine's allocator retention (no probe: it was read from model runs on Volta and the M4 Pro).
 #: A gap not listed fails; a listed gap that is filled fails until it leaves the list.
 #: Ampere and Hopper join them: the queue figures they stated were Volta's, copied, never measured there (deleted).
-#: On AMD, the PyTorch branch's page granule: torch states none and no verified AMD document does (policies.yml).
+#: AMD's page granule on the PyTorch branch is no gap: torch states none, and policies.yml states the documented ROCm
+#: line for hip (128 B, the largest line ROCm documents).
 _FLOOR = ("memory.deferred_drain_floor_bytes",)
 _COMPILED_NOT_MEASURED = ("memory.compiled_allocator_retention",)
-_TORCH_GRANULE = ("memory.state_page_granule_bytes",)
 KNOWN_GAPS = {
     **{("nvidia", n): frozenset(_FLOOR) for n in ("ampere", "hopper", "ada", "turing", "blackwell",
                                                   "blackwell_consumer")},
-    **{("amd", n): frozenset(_FLOOR + _COMPILED_NOT_MEASURED + _TORCH_GRANULE)
+    **{("amd", n): frozenset(_FLOOR + _COMPILED_NOT_MEASURED)
        for n in ("cdna", "cdna2", "cdna3", "cdna4", "rdna3", "rdna4")},
     **{("intel", n): frozenset(_FLOOR + _COMPILED_NOT_MEASURED)
        for n in ("arl_h", "arl_s", "bmg", "dg2", "lnl", "mtl", "ptl_h", "ptl_u", "pvc", "wcl", "xe_lp")},

@@ -378,7 +378,15 @@ def test_the_policies_and_torchs_launch_fill_what_nothing_states():
     hf.declare([MI300X], vendor_profile_for_device)
     amd = get_vendor_config("amd", "cdna3")["memory"]
     assert amd["async_release"] is False                     # torch's issue order on ROCm
-    assert "state_page_granule_bytes" not in amd             # no torch call, no verified document: absent by name
+
+
+def test_on_hip_the_page_granule_is_the_documented_rocm_policy():
+    """Torch states no cache line: on ROCm the page granule is the policy for hip (128 B, the largest line ROCm
+    documents, policies.yml), the PyTorch branch's own resolution, nbxtensor never reached."""
+    hf.declare([MI300X], vendor_profile_for_device)
+    assert get_vendor_config("amd", "cdna3")["memory"]["state_page_granule_bytes"] == 128
+    assert hf.source_of("rocm", {}, "memory.state_page_granule_bytes") == "policy"
+    assert "rocm.docs.amd.com" in hf.policies()["memory.state_page_granule_bytes"]["source"]
 
 
 def test_devices_of_one_file_that_read_differently_give_it_no_read():

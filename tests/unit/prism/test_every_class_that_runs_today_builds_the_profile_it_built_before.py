@@ -46,11 +46,12 @@ _DEAD_KEYS = ("sdpa_smem_safety", "gpu_family", "memory.compiled_conv3d_workspac
 #: - the keys a class now resolves from a policy (config/vendors/policies.yml) or no longer states, by class: the
 #:   Volta queue figures copied into every AMD and Intel file are deleted (the policy holds them, as a fraction of the
 #:   device's memory), the release rule comes from the policy there; cuDNN's conv3d workspace (none) is the CUDA policy
-#:   on the NVIDIA classes that stated none; the MPS low watermark and the release rule are the Apple policies on the chips that stated neither.
+#:   on the NVIDIA classes that stated none; the MPS low watermark and the release rule are the Apple policies on the chips that stated neither;
+#:   the page granule is the documented ROCm line on AMD (policies.yml for hip, below the HSA read on the Triton branch).
 _COPIED_DRAIN = ("memory.deferred_drain_cliff_bytes", "memory.deferred_drain_floor_bytes",
                  "memory.deferred_drain_pressure_reserve_bytes", "memory.deferred_drain_freecheck_interval")
 _RESOLVED_ANEW = {
-    "amd": _COPIED_DRAIN + ("memory.async_release",),
+    "amd": _COPIED_DRAIN + ("memory.async_release", "memory.state_page_granule_bytes"),   # the documented ROCm 128 B
     "intel": _COPIED_DRAIN + ("memory.async_release", "memory.state_page_granule_bytes"),   # the documented 64 B
     "nvidia": ("memory.compiled_conv3d_workspace_input_fraction", "memory.compiled_conv3d_workspace_floor_bytes"),
     "apple": ("memory.compiled_allocator_low_watermark_ratio", "memory.async_release"),
@@ -86,14 +87,14 @@ def _vendor_fingerprint_on(branch, vendor, arch):
     try:
         cfg0 = get_vendor_config(vendor, arch)
         cc = str(cfg0.get("compute_capability", ""))
-        # the page granule a CUDA card's first launch reads on the Triton branch: the library's documented constant
-        # (its backend table); torch reads none (the PyTorch branch takes the same documented figure from policies.yml)
-        facts = {}
+        # the page granule a CUDA card's first launch gives the Triton branch: the library's documented constant (its
+        # backend table, the profile's `facts_documented:`); torch reads none (the PyTorch branch takes the same
+        # documented figure from policies.yml)
+        device = {"brand": vendor, "architecture": arch, "compute_capability": cc, "facts": {}}
         if branch == "triton" and vendor == "nvidia":
             from nbxtensor.backend import backend_constants
-            facts = dict(backend_constants.DOCUMENTED["cuda"])
-        twin.declare([{"brand": vendor, "architecture": arch, "compute_capability": cc, "facts": facts}],
-                     vendor_profile_for_device)
+            device["facts_documented"] = dict(backend_constants.DOCUMENTED["cuda"])
+        twin.declare([device], vendor_profile_for_device)
         try:
             cfg = copy.deepcopy(get_vendor_config(vendor, arch))
         finally:

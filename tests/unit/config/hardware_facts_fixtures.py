@@ -1,5 +1,6 @@
 """Answers of `nbxtensor.backend.device_facts.read(index)` (the 1815 contract), one per platform, as a first launch
-receives them: `{fact: {"value", "source"}}`.
+receives them: `{"facts", "documented", "refused"}`, each `{fact: entry}` (`device`: the profile device entry a first
+launch writes from one).
 
 RECORDED on a real card: the V100 (the rack's V100-SXM2-16GB: attribute 97 = 98304, 80 SMs, NVML total
 16945512448 B, VMM granularity 2 MiB) and the M4 Pro (the Mac's Metal reads of 2026-12-05: heap align 256 for
@@ -21,7 +22,29 @@ class Recorded:
         if name.startswith("_") or name not in self._answers:
             raise AttributeError(name)
         value = self._answers[name]
+        if isinstance(value, Exception):          # the driver call failed here: that fact's refusal alone
+
+            def refuse():
+                raise value
+            return refuse
         return lambda: value
+
+
+def device(entry, answer):
+    """The profile device `entry` as a first launch writes it from the library's `answer`: `facts:` (read),
+    `facts_documented:` and `facts_refused:` (triton/prism/hardware_facts.ANSWER_BLOCKS)."""
+    out = dict(entry, facts=answer["facts"])
+    if answer["documented"]:
+        out["facts_documented"] = answer["documented"]
+    if answer["refused"]:
+        out["facts_refused"] = answer["refused"]
+    return out
+
+
+def granule(answer):
+    """The page granule an answer gives the Triton branch: the read, else the documented (None: neither)."""
+    entry = answer["facts"].get("state_page_granule_bytes") or answer["documented"].get("state_page_granule_bytes")
+    return None if entry is None else entry["value"]
 
 
 # recorded
@@ -30,9 +53,9 @@ V100_SXM2_16GB = facts_from("cuda", Recorded(integrated=0, shared_memory_per_blo
 # shaped (Ada, cc 8.9)
 RTX_4090 = facts_from("cuda", Recorded(integrated=0, shared_memory_per_block=101376, multiprocessor_count=128,
                                        vmm_granularity=2097152, total_bytes=25757220864))
-# shaped (HIP / ROCm, CDNA3)
+# shaped (HIP / ROCm, CDNA3; the HSA agent's cache line)
 MI300X = facts_from("hip", Recorded(integrated=0, shared_memory_per_block=65536, multiprocessor_count=304,
-                                    total_bytes=206141652992))
+                                    cache_line_size=128, total_bytes=206141652992))
 # shaped (Level Zero, Battlemage; a driver with the cache-line extension)
 ARC_B580 = facts_from("xpu", Recorded(integrated=False, shared_memory_per_block=131072, multiprocessor_count=20,
                                       cache_line_size=64, total_bytes=12868124672))

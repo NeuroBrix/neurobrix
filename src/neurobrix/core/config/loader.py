@@ -227,7 +227,9 @@ def _facts_twin():
 @lru_cache(maxsize=256)
 def _resolved_vendor_file(path: str, twin: str, facts_token: int) -> Dict[str, Any]:
     """One vendor file as the engine reads it: stated (both halves) > read from this machine > measured once > launch
-    > policy (the branch's `hardware_facts.resolve`, module `twin`), once per file, branch and set of facts in force.
+    > documented (Triton) > policy (the branch's `hardware_facts.resolve`, module `twin`: the library's
+    `device_files.merged` on the Triton branch, torch's twin of it on the PyTorch branch), once per file, branch and set
+    of facts in force.
     Never handed out, like the parse."""
     import importlib
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR

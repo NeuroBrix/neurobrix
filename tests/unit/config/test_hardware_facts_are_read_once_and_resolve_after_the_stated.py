@@ -1,12 +1,12 @@
-"""THE TRITON BRANCH's hardware facts: read once at first launch through the library's one reader, written into the
-generated profile, and resolved stated > read > policy (triton/prism/hardware_facts.py; the process runs the Triton
+"""THE TRITON BRANCH's hardware facts: read once at first launch through the library's one reader (read, documented
+and refused per fact), written into the generated profile, and resolved by the library's `device_files.merged`
+(stated > read > measured > launch > documented > policy; triton/prism/hardware_facts.py; the process runs the Triton
 branch, so the loader resolves with this twin). Over recorded driver answers (hardware_facts_fixtures.py), no card: the
 library's `device_facts.read` is monkeypatched. The PyTorch twin's own test:
 test_the_pytorch_hardware_facts_are_read_with_torch_only.py.
 
-Injection: make `resolve` prefer the read over the stated -> the Volta mismatch test is red; drop the `facts_read`
-stamp -> the completion test reads twice; drop policies.yml's async_release -> the HIP/Level Zero paged cache test is
-red."""
+Injection: hand `merged` no policies -> the HIP refused-granule test is red; drop the `facts_read` stamp -> the
+completion test reads twice; catch every error in `_read_one` -> the unexpected-error test is red."""
 from __future__ import annotations
 
 import copy
@@ -24,8 +24,10 @@ from tests.unit.config import hardware_facts_fixtures as fx
 def _clean():
     from neurobrix import branch_door
     branch_door._CHOSEN[0] = "triton"        # this process runs the Triton branch (the door's choice, without its probe)
+    from nbxtensor.backend import device_files
     hf.forget()
     hf._SAID.clear()
+    device_files._SAID.clear()            # the library says a stated/read mismatch once per process
     yield
     hf.forget()
 
@@ -50,9 +52,10 @@ def test_a_first_launch_writes_each_devices_facts_stamped_and_logs_each_once(mon
     with caplog.at_level(logging.INFO, logger=hf.__name__):
         hf.stamp(profile)
     assert profile["facts_read"] == hf._engine_version()
-    assert all(d["facts"] == fx.V100_SXM2_16GB for d in profile["devices"])
+    assert all(d == fx.device({"model": "Tesla V100-SXM2-16GB"}, fx.V100_SXM2_16GB) for d in profile["devices"])
+    assert "state_page_granule_bytes" not in profile["devices"][0]["facts"]     # documented, never a read fact
     lines = [r.getMessage() for r in caplog.records if "device 0:" in r.getMessage()]
-    assert len(lines) == len(fx.V100_SXM2_16GB)
+    assert len(lines) == sum(len(part) for part in fx.V100_SXM2_16GB.values())
     assert any("state_page_granule_bytes = 128" in l and "UNVERIFIED" in l for l in lines)
 
 
@@ -81,14 +84,66 @@ def test_the_reading_child_runs_the_same_reader():
 
 
 def test_a_device_the_library_refuses_gets_no_facts_and_the_refusal_is_said(monkeypatch, caplog):
-    class DeviceFactUnreadable(RuntimeError):
-        pass
-    _library_answers(monkeypatch, [DeviceFactUnreadable("state_page_granule_bytes on hip: HSA not loaded")])
+    from nbxtensor.backend.device_facts import DeviceFactUnreadable
+    _library_answers(monkeypatch, [DeviceFactUnreadable("*", "hip", "no HIP runtime loaded")])
     profile = {"devices": [{"model": "AMD Instinct MI300X"}]}
     with caplog.at_level(logging.WARNING, logger=hf.__name__):
         hf.stamp(profile)
-    assert "facts" not in profile["devices"][0]
-    assert "DeviceFactUnreadable" in caplog.text and "HSA not loaded" in caplog.text
+    assert not set(hf.ANSWER_BLOCKS.values()) & set(profile["devices"][0])
+    assert "DeviceFactUnreadable" in caplog.text and "no HIP runtime loaded" in caplog.text
+
+
+def test_an_unexpected_library_error_in_the_read_propagates(monkeypatch):
+    """Only the library's named refusal is a refusal (m1): any other error is a bug, never stamped as one."""
+    _library_answers(monkeypatch, [KeyError("a bug, not a refusal")])
+    with pytest.raises(KeyError):
+        hf.read_here(1)
+
+
+def _hip(cache_line):
+    """A HIP card's answer whose HSA cache line reads `cache_line` (an exception: the HSA call refused here)."""
+    from nbxtensor.backend.device_facts import facts_from
+    return facts_from("hip", fx.Recorded(integrated=0, shared_memory_per_block=65536, multiprocessor_count=304,
+                                         cache_line_size=cache_line, total_bytes=206141652992))
+
+
+def test_a_refused_fact_is_stamped_per_fact_with_its_reason_and_the_others_are_kept(monkeypatch, caplog):
+    _library_answers(monkeypatch, [_hip(OSError("libhsa-runtime64.so: cannot open shared object file"))])
+    profile = {"devices": [{"model": "AMD Instinct MI300X"}]}
+    with caplog.at_level(logging.WARNING, logger=hf.__name__):
+        hf.stamp(profile)
+    (dev,) = profile["devices"]
+    assert profile["facts_read"] == hf._engine_version()
+    assert set(dev["facts_refused"]) == {"state_page_granule_bytes"}
+    assert "libhsa-runtime64.so" in dev["facts_refused"]["state_page_granule_bytes"]["why"]
+    assert dev["facts_refused"]["state_page_granule_bytes"]["source"].startswith("hsa_agent_get_info")
+    assert {"shared_memory_per_block_bytes", "compute_units", "device_memory_budget_bytes"} <= set(dev["facts"])
+    assert "state_page_granule_bytes refused by the library" in caplog.text
+
+
+@pytest.mark.parametrize("cache_line,expected", [(64, 64), (OSError("no HSA runtime on this host"), 128)])
+def test_hip_takes_the_hsa_read_when_present_and_the_policy_when_it_is_refused(cache_line, expected):
+    """The HSA cache line when the card answers it (64 here, apart from the policy's 128 to tell them apart); refused,
+    the documented ROCm figure policies.yml states for hip (128 B, the largest line ROCm documents)."""
+    vendor, stem, entry, _ = fx.DEVICES["hip cdna3"]
+    hf.declare([fx.device(entry, _hip(cache_line))], vendor_profile_for_device)
+    assert get_vendor_config(vendor, stem)["memory"]["state_page_granule_bytes"] == expected
+    assert hf.policies()["memory.state_page_granule_bytes"]["per_backend"]["hip"] == 128
+
+
+def test_a_read_fact_beats_the_policy_through_the_librarys_merged(monkeypatch):
+    """ONE resolution: the Triton twin resolves through `device_files.merged`, which ranks the read above the policy."""
+    from nbxtensor.backend import device_files
+    calls = []
+    real = device_files.merged
+    monkeypatch.setattr(device_files, "merged", lambda *a, **k: calls.append((a, k)) or real(*a, **k))
+    vendor, stem, entry, _ = fx.DEVICES["hip cdna3"]
+    hf.declare([fx.device(entry, _hip(256))], vendor_profile_for_device)
+    out = hf.resolve(vendor, stem, {}, "rocm")
+    assert out["memory"]["state_page_granule_bytes"] == 256
+    assert calls and calls[-1][1]["backend"] == "hip"
+    assert calls[-1][0][1]["facts"]["state_page_granule_bytes"]["value"] == 256
+    assert calls[-1][0][3] is hf.policies()
 
 
 def test_an_answer_outside_the_contract_is_refused(monkeypatch):
@@ -105,7 +160,7 @@ def test_an_older_profile_is_completed_once(monkeypatch):
     profile = {"devices": [{"model": "AMD Instinct MI300X"}]}
     assert hf.complete(profile) is True
     assert hf.complete(profile) is False
-    assert calls == [1] and profile["devices"][0]["facts"] == fx.MI300X
+    assert calls == [1] and profile["devices"][0] == fx.device({"model": "AMD Instinct MI300X"}, fx.MI300X)
 
 
 @pytest.mark.parametrize("which", ["hip cdna3", "level zero bmg", "cuda ada"])
@@ -114,11 +169,11 @@ def test_a_family_with_no_card_here_takes_the_read_granule_and_the_policies(whic
     vendor, stem, device, answer = fx.DEVICES[which]
     stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / vendor / f"{stem}.yml"))
     assert "state_page_granule_bytes" not in (stated.get("memory") or {})     # neither half states it
-    hf.declare([dict(device, facts=answer)], vendor_profile_for_device)
+    hf.declare([fx.device(device, answer)], vendor_profile_for_device)
     mem = get_vendor_config(vendor, stem)["memory"]
-    assert mem["state_page_granule_bytes"] == answer["state_page_granule_bytes"]["value"]
+    assert mem["state_page_granule_bytes"] == fx.granule(answer)
     assert mem["async_release"] is False
-    budget = answer["device_memory_budget_bytes"]["value"]
+    budget = answer["facts"]["device_memory_budget_bytes"]["value"]
     assert mem["deferred_drain_cliff_bytes"] == int(hf.policies()["memory.deferred_drain_cliff_bytes"]
                                                     ["fraction_of_device_memory"] * budget)
 
@@ -133,27 +188,28 @@ def test_the_drain_fractions_reproduce_volta_16_gb():
 def test_a_measured_family_keeps_what_it_states_when_the_read_agrees(which):
     vendor, stem, device, answer = fx.DEVICES[which]
     before = get_vendor_config(vendor, stem)
-    hf.declare([dict(device, facts=answer)], vendor_profile_for_device)
+    hf.declare([fx.device(device, answer)], vendor_profile_for_device)
     assert get_vendor_config(vendor, stem) == before
 
 
 def test_a_measured_familys_mismatch_is_a_warning_naming_both_and_the_stated_is_kept(caplog):
     vendor, stem, device, answer = fx.DEVICES["cuda volta"]
-    odd = dict(answer, state_page_granule_bytes={"value": 256, "source": "documented:elsewhere"})
+    odd = dict(answer["facts"], state_page_granule_bytes={"value": 256, "source": "a driver elsewhere"})
     hf.declare([dict(device, facts=odd)], vendor_profile_for_device)
-    with caplog.at_level(logging.WARNING, logger=hf.__name__):
+    with caplog.at_level(logging.WARNING):
         mem = get_vendor_config(vendor, stem)["memory"]
     assert mem["state_page_granule_bytes"] == 128
     assert "stated 128 (kept), read 256" in caplog.text
 
 
 def test_a_shared_vendor_file_takes_no_fact_its_devices_read_differently():
-    """Neither read is taken: the file falls to the documented CUDA figure (policies.yml), the one a lone read gives."""
+    """Neither read is taken: the file falls to the documented CUDA figure (the library's, policies.yml's), the one a
+    lone answer without a read gives."""
     vendor, stem, device, answer = fx.DEVICES["cuda ada"]
-    one = dict(answer, state_page_granule_bytes={"value": 256, "source": "x"})
-    odd = dict(answer, state_page_granule_bytes={"value": 64, "source": "x"})
+    one = dict(answer["facts"], state_page_granule_bytes={"value": 256, "source": "x"})
+    odd = dict(answer["facts"], state_page_granule_bytes={"value": 64, "source": "x"})
     hf.declare([dict(device, facts=one), dict(device, facts=odd)], vendor_profile_for_device)
-    documented = hf.policies()["memory.state_page_granule_bytes"]["per_platform"]["cuda"]
+    documented = hf.policies()["memory.state_page_granule_bytes"]["per_backend"]["cuda"]
     assert get_vendor_config(vendor, stem)["memory"]["state_page_granule_bytes"] == documented == 128
 
 
@@ -165,13 +221,14 @@ MEASURED_FAMILIES = {("nvidia", "volta"), ("apple", "apple_m4_pro"), ("apple", "
 
 def test_a_readable_fact_is_stated_only_where_it_was_measured():
     import yaml
+    from nbxtensor.backend import backend_constants
     from neurobrix.core.config.loader import CONFIG_ROOT
     stated = []
     for path in sorted((CONFIG_ROOT / "vendors").glob("*/*.yml")):
         if path.parent.name == "cpu":       # the host CPU: no driver reader, its files state what its path reads
             continue
         cfg = yaml.safe_load(path.read_text()) or {}
-        for key in hf.VENDOR_KEY.values():
+        for key in backend_constants.DESCRIPTION_KEYS.values():
             if hf._value(cfg, key)[0] and (path.parent.name, path.stem) not in MEASURED_FAMILIES:
                 stated.append(f"{path.parent.name}/{path.stem}: {key}")
     assert not stated, "a readable fact written from documentation (the read wins there):\n" + "\n".join(stated)
@@ -196,9 +253,9 @@ def test_a_device_file_whose_documented_value_is_deleted_still_resolves_through_
     try:
         assert "max_shared_memory_per_block" not in get_vendor_config("nvidia", "ada")["memory"]
         vendor, stem, device, answer = fx.DEVICES["cuda ada"]
-        hf.declare([dict(device, facts=answer)], vendor_profile_for_device)
+        hf.declare([fx.device(device, answer)], vendor_profile_for_device)
         assert get_vendor_config("nvidia", "ada")["memory"]["max_shared_memory_per_block"] == \
-            answer["shared_memory_per_block_bytes"]["value"]
+            answer["facts"]["shared_memory_per_block_bytes"]["value"]
     finally:
         loader._parsed_vendor_file.cache_clear()
         loader._resolved_vendor_file.cache_clear()
@@ -237,26 +294,7 @@ def test_a_new_engine_version_or_a_library_that_gains_the_reader_reads_again(mon
     hf.complete(profile)
     _library_answers(monkeypatch, [fx.V100_SXM2_16GB])       # the library now has the reader
     assert hf.complete(profile) is True
-    assert profile["facts_read"] == "next" and profile["devices"][0]["facts"] == fx.V100_SXM2_16GB
-
-
-def test_an_unexpected_library_error_in_the_launch_fact_propagates(monkeypatch):
-    from nbxtensor.backend import device_facts
-
-    def boom(backend):
-        raise KeyError("a bug, not a refusal")
-    monkeypatch.setattr(device_facts, "launch_facts", boom)
-    with pytest.raises(KeyError):
-        hf._launch_fact("hip", "async_release")
-
-
-def test_the_librarys_named_refusal_of_a_launch_fact_is_no_launch_fact(monkeypatch):
-    from nbxtensor.backend import device_facts
-
-    def refuse(backend):
-        raise device_facts.DeviceFactUnreadable("async_release", backend, "no table")
-    monkeypatch.setattr(device_facts, "launch_facts", refuse)
-    assert hf._launch_fact("hip", "async_release") is None
+    assert profile["facts_read"] == "next" and profile["devices"][0] == fx.device({"model": "x"}, fx.V100_SXM2_16GB)
 
 
 @pytest.mark.parametrize("which", ["hip cdna3", "level zero bmg", "cuda ada"])
@@ -264,8 +302,8 @@ def test_a_card_that_measured_no_pressure_reserve_gets_a_tenth_of_its_memory_not
     """The 0.375 share is the V100's own measurement (6 GiB of 16); another card's reserve, until it is measured, is the
     vLLM `gpu_memory_utilization` default 0.9, a 10 % reserve (policies.yml)."""
     vendor, stem, device, answer = fx.DEVICES[which]
-    hf.declare([dict(device, facts=answer)], vendor_profile_for_device)
-    budget = answer["device_memory_budget_bytes"]["value"]
+    hf.declare([fx.device(device, answer)], vendor_profile_for_device)
+    budget = answer["facts"]["device_memory_budget_bytes"]["value"]
     mem = get_vendor_config(vendor, stem)["memory"]
     assert mem["deferred_drain_pressure_reserve_bytes"] == int(0.1 * budget)
     assert "vLLM" in open(hf.POLICIES).read()

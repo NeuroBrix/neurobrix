@@ -18,8 +18,10 @@ torch version. An older profile is completed once through autodetect's `_complet
 RESOLVED ONCE. A vendor-file key resolves as
   stated in the device's file  >  read with torch (this block)  >  measured once  >  how torch launches  >  policy
   >  refused by name by its reader,
-the rule of the Triton twin (whose read and launch facts are the library's). A stated value that differs from the read
-is kept and the mismatch is logged as a WARNING naming both (`resolve`). The loader applies the resolution of the
+the rule the Triton twin resolves through the library (`nbxtensor.backend.device_files.merged`), kept here as this
+branch's own twin fed by torch's reads; the policies are read in the same forms (`value`, `fraction_of_device_memory`,
+`per_backend` keyed cuda, hip, xpu, metal). A stated value that differs from the read is kept and the mismatch is logged
+as a WARNING naming both (`resolve`). The loader applies the resolution of the
 branch this process runs to every vendor file it hands out (`core/config/loader.py`, through the branch door), with the
 facts of the hardware profile loaded (`declare`, called by the PyTorch prism loader).
 
@@ -40,7 +42,7 @@ _log = logging.getLogger(__name__)
 
 #: The facts of the 1815 contract, by their profile key names (the Triton twin's).
 FACT_KEYS = ("state_page_granule_bytes", "unified_memory", "shared_memory_per_block_bytes", "compute_units",
-             "vmm_granularity_bytes", "device_memory_budget_bytes")
+             "vmm_granularity_bytes", "device_memory_budget_bytes", "max_buffer_bytes")
 
 #: The vendor-file key each read fact answers. The other facts are kept in the profile's `facts:` block only (the
 #: device's memory budget feeds the policies stated as a fraction of it).
@@ -98,6 +100,8 @@ MEASURED_ONCE = {
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
 POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"     # engine data
+#: The backend a platform's devices run on: the keys of a `per_backend` policy (policies.yml). The host CPU has none.
+BACKEND_OF_PLATFORM = {"cuda": "cuda", "rocm": "hip", "xpu": "xpu", "mps": "metal"}
 
 
 class FactsNotRead(RuntimeError):
@@ -420,47 +424,110 @@ def _set(cfg: Dict[str, Any], dotted: str, value: Any) -> None:
     node[leaf] = value
 
 
-def _policy_value(policy: Dict[str, Any], platform: Optional[str], memory_bytes: Optional[int]) -> Tuple[bool, Any]:
-    if "per_platform" in policy:
-        table = policy["per_platform"] or {}
-        return (platform in table, table.get(platform))
+def _policy_value(key: str, policy: Dict[str, Any], backend: Optional[str],
+                  memory_bytes: Optional[int]) -> Tuple[bool, Any]:
+    """One policy as it applies here, in the forms the Triton twin's resolution (the library's) reads: `value`,
+    `fraction_of_device_memory` (of the device's memory; not applied when none is known) or `per_backend` (not applied
+    on a backend it does not name). Each states its `source`; a policy of no known form is refused by name."""
+    if not isinstance(policy, dict) or not policy.get("source"):
+        raise ValueError(f"policies.yml {key}: {policy!r} states no source (each policy says where it comes from)")
+    if "value" in policy:
+        return True, policy["value"]
     if "fraction_of_device_memory" in policy:
         if not memory_bytes:
             return False, None
         return True, int(float(policy["fraction_of_device_memory"]) * int(memory_bytes))
-    raise ValueError(f"policies.yml: a policy of no known form: {policy!r}")
+    if "per_backend" in policy:
+        table = policy["per_backend"] or {}
+        return (backend in table, table.get(backend))
+    raise ValueError(f"policies.yml {key}: {policy!r} is none of value, fraction_of_device_memory, per_backend")
+
+
+class DeviceKeyUnresolved(LookupError):
+    """A key a caller requires that no level answers (`merged`): `key`, `where`, and `why` (what each level said). The
+    twin of the library's refusal of the same name, said in the same words (this module never imports the library)."""
+
+    def __init__(self, key: str, where: str, why: str) -> None:
+        super().__init__(f"ZERO FALLBACK: {where}: {key} is stated in no device file, read from no driver, measured "
+                         f"by no application, launched by no rule, documented by no vendor page and set by no policy "
+                         f"({why})")
+        self.key, self.where, self.why = key, where, why
+
+
+def merged(file: Dict[str, Any], facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict[str, Any]] = None,
+           policies: Optional[Dict[str, Any]] = None, *, backend: Optional[str] = None,
+           launch: Optional[Dict[str, Any]] = None, required=(), where: str = "the device's description") -> Dict[str, Any]:
+    """THE PYTORCH BRANCH's twin of the library's resolution (`nbxtensor.backend.device_files.merged`, which this module
+    never imports: red line 34), in the SAME order:
+
+        stated in its file  >  read  >  measured once  >  how the branch launches  >  documented  >  policy
+        >  absent (refused by name, `DeviceKeyUnresolved`, for a key in `required`).
+
+    `file`: the description (both halves merged; not edited). `facts`: `{"facts", "documented", "refused"}`, each
+    `{fact: entry}` (torch reads no documented value today; the rank is kept). `measured`: `{"memory": {leaf: value}}`,
+    each measured key taken whole. `launch`: `{fact: {value, source}}`, how this branch launches on the device (torch's
+    issue order, `TORCH_LAUNCH`). `backend`: the backend a `per_backend` policy is keyed by. A stated value that differs
+    from the read is kept and the difference said once. Held to the library's by
+    tests/unit/config/test_the_two_resolutions_resolve_one_table_alike.py. A copy."""
+    out = copy.deepcopy(dict(file or {}))
+    answer = facts or {}
+    read_facts, documented, refused = (answer.get(k) or {} for k in ("facts", "documented", "refused"))
+    stated = {key for key in VENDOR_KEY.values() if _value(out, key)[0]}
+    for fact, key in VENDOR_KEY.items():                            # read
+        entry = read_facts.get(fact)
+        if entry is None:
+            continue
+        if key in stated:
+            value = _value(out, key)[1]
+            if value != entry["value"]:
+                _say_once(f"{where}: {key} stated {value!r} (kept), read {entry['value']!r} from {entry['source']}")
+            continue
+        _set(out, key, copy.deepcopy(entry["value"]))
+    for section, leaves in (measured or {}).items():                # measured once
+        for leaf, value in (leaves or {}).items():
+            if not _value(out, f"{section}.{leaf}")[0]:
+                _set(out, f"{section}.{leaf}", copy.deepcopy(value))
+    for fact, key in LAUNCH_KEY.items():                            # how the branch launches
+        entry = (launch or {}).get(fact)
+        if entry is not None and not _value(out, key)[0]:
+            _set(out, key, entry["value"])
+    for fact, key in VENDOR_KEY.items():                            # documented
+        entry = documented.get(fact)
+        if entry is not None and not _value(out, key)[0]:
+            _set(out, key, copy.deepcopy(entry["value"]))
+    budget = (read_facts.get("device_memory_budget_bytes") or {}).get("value")
+    for key, policy in (policies or {}).items():                    # policy
+        if _value(out, key)[0]:
+            continue
+        applies, value = _policy_value(key, policy, backend, budget)
+        if applies:
+            _set(out, key, copy.deepcopy(value))
+    for key in required:
+        if not _value(out, key)[0]:
+            fact = next((f for f, k in VENDOR_KEY.items() if k == key), None)
+            said = refused.get(fact) or refused.get("*")
+            why = (f"the driver refused it: {said['why']}" if said else
+                   "no fact read answers it" if fact else "no level answers this key")
+            raise DeviceKeyUnresolved(key, where, why)
+    return out
 
 
 def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]) -> Dict[str, Any]:
     """Vendor file `vendor/stem` (both halves merged, `cfg`, not edited) of a device of `platform` (cuda, rocm, xpu,
-    mps, cpu) resolved with the facts in force and the policies: stated > read with torch > measured once > how torch
-    launches > policy. A copy."""
-    out = copy.deepcopy(cfg)
+    mps, cpu) resolved by this branch's twin of the rule (`merged`) with the facts in force and the policies: stated >
+    read with torch > measured once > how torch launches > documented > policy. A copy.
+
+    The memory a fraction policy applies to is the least of the file's devices' (each one's read
+    `device_memory_budget_bytes`, else the memory its profile declares), handed to `merged` as that fact."""
     entry = _IN_FORCE.get((vendor, stem)) or {}
-    for fact, key in VENDOR_KEY.items():
-        read = (entry.get("facts") or {}).get(fact)
-        if read is None:
-            continue
-        stated, value = _value(out, key)
-        if not stated:
-            _set(out, key, read["value"])
-        elif value != read["value"]:
-            _say_once(f"{vendor}/{stem}: {key} stated {value!r} (kept), read {read['value']!r} "
-                      f"from {read['source']}")
-    for leaf, value in (entry.get("measured") or {}).items():
-        if not _value(out, f"memory.{leaf}")[0]:
-            _set(out, f"memory.{leaf}", copy.deepcopy(value))
-    for fact, key in LAUNCH_KEY.items():
-        launch = None if _value(out, key)[0] else _launch_fact(platform, fact)
-        if launch is not None:
-            _set(out, key, launch["value"])
-    for key, policy in policies().items():
-        if _value(out, key)[0]:
-            continue
-        applies, value = _policy_value(policy, platform, entry.get("memory_bytes"))
-        if applies:
-            _set(out, key, value)
-    return out
+    facts = dict(entry.get("facts") or {})
+    if entry.get("memory_bytes"):
+        facts["device_memory_budget_bytes"] = {"value": int(entry["memory_bytes"]),
+                                               "source": "the least memory of the file's devices: read, else declared "
+                                                         "by its hardware profile"}
+    measured = {"memory": entry["measured"]} if entry.get("measured") else None
+    return merged(cfg, {"facts": facts}, measured, policies(), backend=BACKEND_OF_PLATFORM.get(platform),
+                  launch=TORCH_LAUNCH.get(platform), where=f"{vendor}/{stem}")
 
 
 def source_of(platform: Optional[str], cfg: Dict[str, Any], key: str) -> Optional[str]:
@@ -480,7 +547,9 @@ def source_of(platform: Optional[str], cfg: Dict[str, Any], key: str) -> Optiona
         return "measured"
     policy = policies().get(key)
     if policy is not None:
-        if "per_platform" in policy and platform in (policy["per_platform"] or {}):
+        if "value" in policy:
+            return "policy"
+        if "per_backend" in policy and BACKEND_OF_PLATFORM.get(platform) in (policy["per_backend"] or {}):
             return "policy"
         if "fraction_of_device_memory" in policy and accelerator:
             return "policy"     # a running accelerator always knows its memory (read, else its profile's)
