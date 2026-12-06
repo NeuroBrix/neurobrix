@@ -20,6 +20,18 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               `device_facts.py` defining `read`), never by the bare name alone (`AMBIGUOUS FACT NAMES`, below);
 and, beside them, `pending`: a CALLER PENDING marker the stale rule no longer holds (CALLER PENDING, below).
 
+Two readings keep a definition the code uses through no name of the scanned code out of the findings (ruling on #125,
+06/12; each proven red-first in tests/unit/nbxtensor_boundary/):
+  CAUGHT BY TYPE: a class that only renames its base is no wrapper when an `except` clause of the scanned code (tests
+              excluded) names it, alone or in a tuple, bare or as an attribute (`_Refs.caught`): a named refusal
+              its catcher tells from every other failure of the base (`except Zero3GrantRefused` turns one candidate
+              down; `except RuntimeError` would turn down every failure). A rename nothing catches stays a finding;
+  STANDARD-LIBRARY PROTOCOL: a method overriding one that a standard-library base of its class defines (the base
+              resolved through its file's imports, `io.RawIOBase` or `from io import RawIOBase`) is not dead: the
+              standard library calls it through that base's contract, from code outside the scanned roots
+              (`RemoteZipReader(io.RawIOBase).seekable`, read by `zipfile`). A method no such base defines, or one
+              of a class whose base is not the standard library's, keeps the dead rule (`_overrides_stdlib`).
+
 Every finding ends deleted, or stays with its reason in one sentence: the engine's list of them is
 `tools/engine_slim_list.tsv` (kind, path, symbol, why it stays), whose header records the nbxtensor release it was scanned
 against, the engine's code-line count and the number of findings. The findings count can only go down
@@ -504,6 +516,14 @@ class _Refs(ast.NodeVisitor):
         #: name -> the expressions that hand a definition of that name on AS A VALUE (an argument of a call,
         #: `fuse(..., fuse_one_fn=_fuse_one)`): the callee calls it under its own parameter's name
         self.handed: Dict[str, List[ast.expr]] = defaultdict(list)
+        #: the class names an `except` clause catches by type (CAUGHT BY TYPE, the module docstring)
+        self.caught: Set[str] = set()
+
+    def visit_ExceptHandler(self, n):
+        for e in (n.type.elts if isinstance(n.type, ast.Tuple) else [n.type] if n.type is not None else []):
+            if isinstance(e, (ast.Name, ast.Attribute)):
+                self.caught.add(e.id if isinstance(e, ast.Name) else e.attr)
+        self.generic_visit(n)
 
     def visit_Name(self, n):
         self.names.add(n.id)
@@ -742,6 +762,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
             if target and target not in door:
                 door.add(target)
                 todo.append(target)
+    caught: Set[str] = set().union(*(r.caught for r in refs.values()))   # the classes an except clause names
     calls: Dict[str, List[Tuple[Path, ast.Call]]] = defaultdict(list)     # name -> (file, call site)
     handed: Dict[str, List[Tuple[Path, ast.expr]]] = defaultdict(list)   # name -> (file, the value handed on)
     for q, r in refs.items():
@@ -857,7 +878,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                                          f"no call site passes it: always its default {default}"))
             if isinstance(node, ast.ClassDef):
                 body = _docstring_dropped(node.body)
-                if len(node.bases) == 1 and all(isinstance(s, ast.Pass) for s in body):
+                if len(node.bases) == 1 and all(isinstance(s, ast.Pass) for s in body) and node.name not in caught:
                     findings.append(("wrapper", _rel(p, repo, library), node.name, f"only renames {ast.unparse(node.bases[0])}"))
         for n in t.body:
             if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
@@ -908,6 +929,8 @@ def _is_dead(p, t, node, owner, own, self_refs, naming, door, data_words, twins,
         return False
     if owner is None and (_module_name(p, repo, library), name) in door:
         return False                                   # named through the branch door: alive on both sides
+    if owner is not None and _overrides_stdlib(t, owner, name):
+        return False                                   # the standard library calls it through its base's protocol
     # used elsewhere: another file names it (the other side of its brick is not a use); or this file names it
     # outside its own body
     other = twins.other_side(p)
@@ -915,6 +938,47 @@ def _is_dead(p, t, node, owner, own, self_refs, naming, door, data_words, twins,
         return False
     body_names = self_refs.get(id(node), set())
     return not (name in own.names and (name not in body_names or _count_name(t, name) > _count_name(node, name)))
+
+
+def _stdlib_bases(t: ast.Module, cls: ast.ClassDef) -> List[type]:
+    """The bases of `cls` that are classes of the standard library, resolved through the imports of its file `t`
+    (`import io` then `io.RawIOBase`; `from io import RawIOBase [as B]` then `RawIOBase`). A base the file does not
+    import from a standard-library module (the engine's own, the library's, a third party's) is not one."""
+    modules: Dict[str, str] = {}                 # a name the file binds -> the module it is (`import a.b`: `a` -> `a`)
+    names: Dict[str, Tuple[str, str]] = {}       # a name the file binds -> (module, attribute)
+    for n in ast.walk(t):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                modules[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            for a in n.names:
+                names[a.asname or a.name] = (n.module, a.name)
+    out = []
+    for b in cls.bases:
+        dotted = ast.unparse(b).split(".")
+        if len(dotted) == 1 and dotted[0] in names:
+            mod, attr = names[dotted[0]]
+        elif len(dotted) > 1 and dotted[0] in modules:
+            mod, attr = ".".join([modules[dotted[0]]] + dotted[1:-1]), dotted[-1]
+        else:
+            continue
+        if mod.split(".")[0] not in sys.stdlib_module_names:
+            continue
+        try:
+            base = getattr(importlib.import_module(mod), attr)
+        except (ImportError, AttributeError):
+            continue
+        if isinstance(base, type):
+            out.append(base)
+    return out
+
+
+def _overrides_stdlib(t: ast.Module, cls: ast.ClassDef, name: str) -> bool:
+    """STANDARD-LIBRARY PROTOCOL (#125, `RemoteZipReader(io.RawIOBase).seekable`, read by `zipfile`): method `name`
+    of `cls` overrides a method a standard-library base of `cls` defines (`_stdlib_bases`). The standard library calls
+    it through that base's contract, from code outside the scanned roots: not dead. A method no such base defines
+    keeps the dead rule."""
+    return any(callable(getattr(base, name, None)) for base in _stdlib_bases(t, cls))
 
 
 def _fold_twins(findings: List[Finding], twins: Twins, repo: Path, library: Path) -> List[Finding]:
