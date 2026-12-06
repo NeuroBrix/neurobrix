@@ -128,7 +128,7 @@
     4
    ],
    "src/neurobrix/core/dtype/engine.py::DtypeEngine.compile_op": [
-    64,
+    63,
     5
    ],
    "src/neurobrix/core/flow/audio.py::AudioEngine._execute_forward_stage": [
@@ -476,7 +476,7 @@
     4
    ],
    "src/neurobrix/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
-    245,
+    243,
     7
    ],
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
@@ -506,10 +506,6 @@
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native": [
     125,
     3
-   ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_native_op": [
-    64,
-    4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
     111,
@@ -1270,7 +1266,7 @@
   },
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
-   "src/neurobrix/core/runtime/graph_executor.py": 3268,
+   "src/neurobrix/core/runtime/graph_executor.py": 3264,
    "src/neurobrix/pytorch/prism/autodetect.py": 1795,
    "src/neurobrix/pytorch/prism/solver.py": 6007,
    "src/neurobrix/triton/prism/autodetect.py": 1808,
