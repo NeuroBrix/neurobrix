@@ -1729,7 +1729,7 @@ class GraphExecutor:
     def _apply_sequential_spatial_promotion(self) -> None:
         """R30: give the pytorch op-by-op sequential dispatcher the same
         spatial-symbol promotion that CompiledSequence (compiled) and
-        triton/promotion.py (triton / triton_sequential) already apply.
+        core/runtime/graph/promotion.py (triton / triton_sequential) already apply.
 
         Without it, view/reshape/expand/_unsafe_view shape args keep the FROZEN
         build spatial dims (e.g. the Mochi VAE unflatten target
@@ -1746,7 +1746,7 @@ class GraphExecutor:
         """
         if self.mode != "sequential" or not isinstance(self._dag, dict):
             return
-        from neurobrix.triton.promotion import _spatial_promotion_pass
+        from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
         sc = self._dag.get("symbolic_context", {}) or {}
         _spatial_promotion_pass(
             self._dag,
@@ -3185,7 +3185,7 @@ class GraphExecutor:
 
     def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: int):
         """The op-by-op loop of `_run_triton_sequential`, inside the dispatcher's run."""
-        from neurobrix.triton.symbols import SymbolResolver
+        from neurobrix.core.runtime.symbols import SymbolResolver
 
         tensors = self._dag.get("tensors", {})
         ops_meta = self._dag.get("ops", {})
@@ -3199,7 +3199,7 @@ class GraphExecutor:
         # bind on the FIRST forward — prefill is exactly the forward
         # where an unbound rope-length symbol reads the table OOB.
         if not hasattr(self, '_seq_promotion_done'):
-            from neurobrix.triton.promotion import promote_seq_len_scalars
+            from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
             promote_seq_len_scalars(self._dag, tensors, ops_meta,
                                     config_constants=self._resolve_config_constants())
             self._seq_promotion_done = True

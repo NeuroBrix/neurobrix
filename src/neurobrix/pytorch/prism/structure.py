@@ -542,8 +542,9 @@ class PrismProfile:
         is no alignment, so an attention whose operands agree is priced unchanged and one whose
         operands disagree is refused by name at the decision — as the compiled DtypeEngine
         refuses when it was given no hardware."""
-        from neurobrix.triton.dtype import profile_attention_operand_alignment
-        said = profile_attention_operand_alignment(self)     # the one reader; a mixed answer refused
+        from neurobrix.core.dtype.config import profile_attention_operand_alignment
+        from neurobrix.pytorch.torch_dtypes import attention_operand_alignment
+        said = profile_attention_operand_alignment(self, attention_operand_alignment)     # the one reader; a mixed answer refused
         if said is None:
             return f"undeclared (hardware profile {self.id!r} has no device)"
         return said
