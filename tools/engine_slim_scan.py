@@ -13,8 +13,27 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               a module-level alias of an imported name, a name the engine imports from nbxtensor for other modules to
               import from it (a re-export), and a parameter no call site ever passes (it is always its default);
   fact        engine code computing a fact nbxtensor exposes: a definition carrying the name of a public nbxtensor fact
-              function (or one of its synonyms, `SYNONYMS`), and a literal table of dtype sizes;
+              function (or one of its synonyms, `SYNONYMS`), and a literal table of dtype sizes. A name the library
+              itself gives to public functions of more than one of its modules (`read`: backend/device_facts.py,
+              backend/device_files.py, ops/certified_index.py) names no one fact, only a verb: it is matched from
+              an engine module of the same role only, one whose stem is the stem of the fact's module (an engine
+              `device_facts.py` defining `read`), never by the bare name alone (`AMBIGUOUS FACT NAMES`, below);
+              R34 TORCH READER: a module under `pytorch/` that imports torch and never nbxtensor computes its facts
+              from torch, because the PyTorch branch never reaches the library (red line R34): its definitions are the
+              facts' torch twins, not findings (`_torch_branch_reader`);
 and, beside them, `pending`: a CALLER PENDING marker the stale rule no longer holds (CALLER PENDING, below).
+
+Two readings keep a definition the code uses through no name of the scanned code out of the findings (ruling on #125,
+06/12; each proven red-first in tests/unit/nbxtensor_boundary/):
+  CAUGHT BY TYPE: a class that only renames its base is no wrapper when an `except` clause of the scanned code (tests
+              excluded) names it, alone or in a tuple, bare or as an attribute (`_Refs.caught`): a named refusal
+              its catcher tells from every other failure of the base (`except Zero3GrantRefused` turns one candidate
+              down; `except RuntimeError` would turn down every failure). A rename nothing catches stays a finding;
+  STANDARD-LIBRARY PROTOCOL: a method overriding one that a standard-library base of its class defines (the base
+              resolved through its file's imports, `io.RawIOBase` or `from io import RawIOBase`) is not dead: the
+              standard library calls it through that base's contract, from code outside the scanned roots
+              (`RemoteZipReader(io.RawIOBase).seekable`, read by `zipfile`). A method no such base defines, or one
+              of a class whose base is not the standard library's, keeps the dead rule (`_overrides_stdlib`).
 
 Every finding ends deleted, or stays with its reason in one sentence: the engine's list of them is
 `tools/engine_slim_list.tsv` (kind, path, symbol, why it stays), whose header records the nbxtensor release it was scanned
@@ -500,6 +519,14 @@ class _Refs(ast.NodeVisitor):
         #: name -> the expressions that hand a definition of that name on AS A VALUE (an argument of a call,
         #: `fuse(..., fuse_one_fn=_fuse_one)`): the callee calls it under its own parameter's name
         self.handed: Dict[str, List[ast.expr]] = defaultdict(list)
+        #: the class names an `except` clause catches by type (CAUGHT BY TYPE, the module docstring)
+        self.caught: Set[str] = set()
+
+    def visit_ExceptHandler(self, n):
+        for e in (n.type.elts if isinstance(n.type, ast.Tuple) else [n.type] if n.type is not None else []):
+            if isinstance(e, (ast.Name, ast.Attribute)):
+                self.caught.add(e.id if isinstance(e, ast.Name) else e.attr)
+        self.generic_visit(n)
 
     def visit_Name(self, n):
         self.names.add(n.id)
@@ -637,6 +664,55 @@ def _dtype_size_table(node: ast.Dict) -> bool:
     return len(set(keys) & DTYPE_NAMES) >= 3 and len(vals) == len(node.values) and len(vals) >= 3
 
 
+def _library_homes(library: Path = LIBRARY) -> Dict[str, Set[str]]:
+    """{public module-level function name: the stems of every library module defining one} — the library's whole
+    package, fact module or not.
+
+    AMBIGUOUS FACT NAMES (qa 1282, B3): a fact is named by its function, and the scan reads a definition of that name
+    in the engine as the fact recomputed. When the library gives the name to public functions of MORE THAN ONE of its
+    modules, the name is a verb the library uses for several things (`read`: a device's facts, a device file, a
+    certified index; `softmax`: a cost declaration and the operation's wrapper), and a bare-name match says nothing
+    of which. Such a name is matched only from an engine module of the same role: its file's stem is the stem of one
+    of the modules defining it (an `__init__.py`: its package's name). A name one library module defines (`itemsize`, `numel`, `aligned`) keeps the bare-name
+    rule. The rule reads the library, never a list of names."""
+    homes: Dict[str, Set[str]] = {}
+    for p in _py_files(library):
+        tree = _parse(p)
+        for n in (tree.body if tree else []):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_"):
+                homes.setdefault(n.name, set()).add(_role(p))
+    return homes
+
+
+def _torch_branch_reader(p: Path, t: ast.Module, engine: Path) -> bool:
+    """Whether `p` is a TORCH READER of the PyTorch branch (red line R34): a module under `pytorch/` that imports torch
+    and never nbxtensor. The PyTorch branch never reaches the library, not even through a fact; a fact it needs is read
+    from torch itself (`pytorch/torch_dtypes.py`: a weight's width from `torch.dtype.itemsize`), so a definition there
+    carrying a library fact's name is that fact's torch twin, not the fact recomputed. A module under `pytorch/` that
+    also imports nbxtensor, or imports no torch, keeps the fact rule (`R34 TORCH READER`, module docstring)."""
+    if not p.is_relative_to(engine / "pytorch"):
+        return False
+    roots = set()
+    for n in ast.walk(t):
+        if isinstance(n, ast.Import):
+            roots |= {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            roots.add(n.module.split(".")[0])
+    return "torch" in roots and "nbxtensor" not in roots
+
+
+def _role(p: Path) -> str:
+    """A module's role, as its file names it: its stem, or its package's name for an `__init__.py`."""
+    return p.parent.name if p.stem == "__init__" else p.stem
+
+
+def _names_the_fact(lib_name: str, engine_file: Path, homes: Dict[str, Set[str]]) -> bool:
+    """Whether an engine definition in `engine_file` matching the library fact `lib_name` names that fact: always for
+    a name one library module defines; for an ambiguous one, only from a module of the same stem (`_library_homes`)."""
+    stems = homes.get(lib_name, set())
+    return len(stems) <= 1 or _role(engine_file) in stems
+
+
 def _library_facts(repo: Path = REPO, library: Path = LIBRARY) -> Dict[str, str]:
     """{public fact function name: its library module} from FACT_MODULES and every `*_cost` declaration."""
     out = {}
@@ -706,6 +782,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
             if target and target not in door:
                 door.add(target)
                 todo.append(target)
+    caught: Set[str] = set().union(*(r.caught for r in refs.values()))   # the classes an except clause names
     calls: Dict[str, List[Tuple[Path, ast.Call]]] = defaultdict(list)     # name -> (file, call site)
     handed: Dict[str, List[Tuple[Path, ast.expr]]] = defaultdict(list)   # name -> (file, the value handed on)
     for q, r in refs.items():
@@ -821,7 +898,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                                          f"no call site passes it: always its default {default}"))
             if isinstance(node, ast.ClassDef):
                 body = _docstring_dropped(node.body)
-                if len(node.bases) == 1 and all(isinstance(s, ast.Pass) for s in body):
+                if len(node.bases) == 1 and all(isinstance(s, ast.Pass) for s in body) and node.name not in caught:
                     findings.append(("wrapper", _rel(p, repo, library), node.name, f"only renames {ast.unparse(node.bases[0])}"))
         for n in t.body:
             if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
@@ -840,13 +917,15 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                                          "a library name imported through an engine module (a re-export)"))
 
     # 4. fact
-    facts = _library_facts(repo, library)
+    facts, homes = _library_facts(repo, library), _library_homes(library)
     for p, t in eng_trees.items():
+        if _torch_branch_reader(p, t, ENGINE):
+            continue
         for node in ast.walk(t):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 bare = node.name.lstrip("_")
                 lib = bare if bare in facts else SYNONYMS.get(bare)
-                if lib and lib in facts and pass_through(node) is None:
+                if lib and lib in facts and _names_the_fact(lib, p, homes) and pass_through(node) is None:
                     findings.append(("fact", _rel(p, repo, library), node.name, f"nbxtensor exposes {facts[lib]}.{lib}"))
             if isinstance(node, ast.Dict) and _dtype_size_table(node):
                 findings.append(("fact", _rel(p, repo, library), f"dtype size table at line {node.lineno}",
@@ -872,6 +951,8 @@ def _is_dead(p, t, node, owner, own, self_refs, naming, door, data_words, twins,
         return False
     if owner is None and (_module_name(p, repo, library), name) in door:
         return False                                   # named through the branch door: alive on both sides
+    if owner is not None and _overrides_stdlib(t, owner, name):
+        return False                                   # the standard library calls it through its base's protocol
     # used elsewhere: another file names it (the other side of its brick is not a use); or this file names it
     # outside its own body
     other = twins.other_side(p)
@@ -879,6 +960,47 @@ def _is_dead(p, t, node, owner, own, self_refs, naming, door, data_words, twins,
         return False
     body_names = self_refs.get(id(node), set())
     return not (name in own.names and (name not in body_names or _count_name(t, name) > _count_name(node, name)))
+
+
+def _stdlib_bases(t: ast.Module, cls: ast.ClassDef) -> List[type]:
+    """The bases of `cls` that are classes of the standard library, resolved through the imports of its file `t`
+    (`import io` then `io.RawIOBase`; `from io import RawIOBase [as B]` then `RawIOBase`). A base the file does not
+    import from a standard-library module (the engine's own, the library's, a third party's) is not one."""
+    modules: Dict[str, str] = {}                 # a name the file binds -> the module it is (`import a.b`: `a` -> `a`)
+    names: Dict[str, Tuple[str, str]] = {}       # a name the file binds -> (module, attribute)
+    for n in ast.walk(t):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                modules[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            for a in n.names:
+                names[a.asname or a.name] = (n.module, a.name)
+    out = []
+    for b in cls.bases:
+        dotted = ast.unparse(b).split(".")
+        if len(dotted) == 1 and dotted[0] in names:
+            mod, attr = names[dotted[0]]
+        elif len(dotted) > 1 and dotted[0] in modules:
+            mod, attr = ".".join([modules[dotted[0]]] + dotted[1:-1]), dotted[-1]
+        else:
+            continue
+        if mod.split(".")[0] not in sys.stdlib_module_names:
+            continue
+        try:
+            base = getattr(importlib.import_module(mod), attr)
+        except (ImportError, AttributeError):
+            continue
+        if isinstance(base, type):
+            out.append(base)
+    return out
+
+
+def _overrides_stdlib(t: ast.Module, cls: ast.ClassDef, name: str) -> bool:
+    """STANDARD-LIBRARY PROTOCOL (#125, `RemoteZipReader(io.RawIOBase).seekable`, read by `zipfile`): method `name`
+    of `cls` overrides a method a standard-library base of `cls` defines (`_stdlib_bases`). The standard library calls
+    it through that base's contract, from code outside the scanned roots: not dead. A method no such base defines
+    keeps the dead rule."""
+    return any(callable(getattr(base, name, None)) for base in _stdlib_bases(t, cls))
 
 
 def _fold_twins(findings: List[Finding], twins: Twins, repo: Path, library: Path) -> List[Finding]:

@@ -113,6 +113,8 @@ def _start_with_slow_consent(build_daemon, start_daemon, *, accept_slow: bool) -
     try:
         start_daemon(build_daemon(accept_slow))
     except SlowPlanConsentRequired as exc:
+        if exc.engine:
+            raise           # another engine's plan: this process runs one branch, its door starts another (offer_the_cpu_plan)
         enforce_cli_slow_consent(exc.model, exc.assessment, accept_slow=False)
         start_daemon(build_daemon(True))
 
@@ -163,18 +165,27 @@ def cmd_serve(args):
         log.error(f"Error: {', '.join(_http_flags)} configure the HTTP API: add --http to open it.")
         sys.exit(1)
 
-    _start_with_slow_consent(
-        lambda allow_slow: ServingDaemon(
-            model_name=args.model, hardware_id=hardware_id, mode=mode,
-            idle_timeout=float(timeout), http=http, max_context=max_context,
-            keep_alive=keep_alive, accept_slow=allow_slow,
-        ),
-        lambda daemon: daemon.start(
-            foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
-            ready_file=getattr(args, 'ready_file', None),
-        ),
-        accept_slow=bool(getattr(args, 'accept_slow', False)),
-    )
+    try:
+        _start_with_slow_consent(
+            lambda allow_slow: ServingDaemon(
+                model_name=args.model, hardware_id=hardware_id, mode=mode,
+                idle_timeout=float(timeout), http=http, max_context=max_context,
+                keep_alive=keep_alive, accept_slow=allow_slow,
+            ),
+            lambda daemon: daemon.start(
+                foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
+                ready_file=getattr(args, 'ready_file', None),
+            ),
+            accept_slow=bool(getattr(args, 'accept_slow', False)),
+        )
+    except Exception as exc:
+        # the engine has no plan that fits the card, another engine has the CPU plan: refused when a flag forced the
+        # engine, else its consent asked and `serve` started again under it (does not return)
+        from neurobrix.cli.commands.run import explicit_engine_mode
+        from neurobrix.cli.slow_consent import offer_the_cpu_plan
+        offer_the_cpu_plan(exc, forced=explicit_engine_mode(args) is not None,
+                           accept_slow=bool(getattr(args, 'accept_slow', False)), model=args.model)
+        raise
 
 
 

@@ -169,7 +169,7 @@ def test_the_remaining_refusal_names_the_blocking_component(solver):
     with pytest.raises(RuntimeError) as excinfo:
         solver._fail_error(comps, [])
     message = str(excinfo.value)
-    assert "cannot run on this machine" in message
+    assert message.startswith("No plan fits") and "cannot run" not in message
     assert "enormous" in message, "must name the component that blocks it"
     assert "90000MB" in message.replace(",", "")
     assert "cpu_streaming" in message, "must show the ladder was exhausted"
@@ -185,16 +185,30 @@ def test_the_one_refusal_names_the_card_and_the_host_memory():
     with pytest.raises(RuntimeError) as excinfo:
         solver._fail_error(comps, [], host_mb=24576)
     message = str(excinfo.value)
-    assert "This model cannot run on this machine" in message
+    assert message.startswith("No plan fits the memory free: the last rung, the CPU plan, needs 90,000 MB of host RAM "
+                              "for enormous"), message
+    assert "24,576 MB are available" in message.split("\n\n")[0], message
     assert "Host RAM available to the last rung: 24576MB" in message
 
 
 def test_the_capacity_refusal_is_raised_from_one_place_only():
-    """One place PER BRANCH emits "cannot run on this machine" (`PrismSolver._fail_error`, in each branch's own Prism,
-    RED_LINES line 16): a second in one branch would be a refusal above the bottom of the ladder."""
+    """One place PER BRANCH opens the capacity refusal "No plan fits" (`slow_plan.capacity_refusal`, raised by
+    `PrismSolver._fail_error` alone, in each branch's own Prism, RED_LINES line 16): a second in one branch would be a
+    refusal above the bottom of the ladder."""
+    import ast
     import pathlib
     src = pathlib.Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-    raised = 'f"This model cannot run on this machine.'      # the message as raised (comments may name it)
-    sites = [(str(p.relative_to(src)), p.read_text(errors="replace").count(raised)) for p in src.rglob("*.py")
-             if raised in p.read_text(errors="replace")]
-    assert sorted(sites) == [("pytorch/prism/solver.py", 1), ("triton/prism/solver.py", 1)], sites
+
+    def inside(text, needle, func):
+        defs = [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.FunctionDef) and n.name == func]
+        lines = [i for i, line in enumerate(text.splitlines(), 1) if needle in line]
+        return all(any(f.lineno <= i <= f.end_lineno for f in defs) for i in lines)
+    opened, called = {}, {}
+    for p in src.rglob("*.py"):
+        text, name = p.read_text(errors="replace"), str(p.relative_to(src))
+        if 'f"No plan fits' in text:
+            opened[name] = inside(text, 'f"No plan fits', "capacity_refusal")
+        if "capacity_refusal(" in text and "def capacity_refusal(" not in text:
+            called[name] = inside(text, "capacity_refusal(", "_fail_error")
+    assert opened == {"pytorch/prism/slow_plan.py": True, "triton/prism/slow_plan.py": True}, opened
+    assert called == {"pytorch/prism/solver.py": True, "triton/prism/solver.py": True}, called

@@ -56,7 +56,8 @@ def test_the_arena_allocates_where_the_layout_says(monkeypatch):
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(lambda i: None))
     monkeypatch.setattr(DeviceAllocator, "malloc_cuda",
                         staticmethod(lambda n, dev_idx=None, pooled=True: asked.append((n, pooled)) or 1 << 30))
-    monkeypatch.setattr(DeviceAllocator, "free_cuda", staticmethod(lambda p: None))
+    # the library's signature: an owner frees with its device and the generation it allocated in
+    monkeypatch.setattr(DeviceAllocator, "free_cuda", staticmethod(lambda ptr, device=None, generation=None: None))
     sizes = [6, 0, 70, 512, 1, 257]
     layout = arena_layout(sizes)
     arena = ComponentArena(layout.total_bytes, 0)

@@ -86,10 +86,16 @@ def test_plan_never_refuses_huge_model_and_marks_slow_consent(tmp_path, monkeypa
     _write_synthetic_llm_nbx(nbx_path, weight_bytes=40_000_000_000, model_name="Huge-LLM")
 
     branch_door._CHOSEN[0] = None
-    rec, _ = _plan_json(["plan", str(nbx_path), "--triton", "--json"])
+    rec, _ = _plan_json(["plan", str(nbx_path), "--compiled", "--json"])
     assert rec["strategy"] in ("zero3", "layer_streaming", "lazy_sequential", "cpu_execution", "cpu_streaming")
     assert rec["strategy_tier"] == "slow_consent"
     assert rec["needs_consent"] is True
+
+    # the Triton engine computes on the card in every plan: forced, it names the PyTorch engine's CPU plan, as `run`
+    branch_door._CHOSEN[0] = None
+    out, err, rc = _run_cli(["plan", str(nbx_path), "--triton", "--json"])
+    assert rc == 1, f"exit {rc}; stderr={err}\nstdout={out}"
+    assert "The CPU plan runs under the PyTorch engine (`--compiled`)" in err
 
 
 def test_plan_from_plan_inputs_file_and_hub_slug(tmp_path, monkeypatch):

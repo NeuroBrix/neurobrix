@@ -148,7 +148,7 @@ def test_a_plan_refused_below_the_top_rung_is_not_a_failed_model(monkeypatch, tm
     def fake_shadow(model, req, mode, hw, n_dev, timeout, log_dir, rung_mb=0, tag="", walk_extents=False):
         if rung_mb == 4096:
             return {"mode": mode, "rung_mb": rung_mb, "rc": 1, "wall_s": 0.0, "keys": [], "op_keys": [],
-                    "error": "UNEXPECTED ERROR: This model cannot run on this machine.", "command": ""}
+                    "error": "Error: No plan fits the card under the Triton engine: ...", "command": ""}
         return {"mode": mode, "rung_mb": rung_mb, "rc": 0, "wall_s": 0.0, "keys": ["k::(1,)"], "op_keys": [],
                 "error": "", "command": ""}
 
@@ -163,5 +163,5 @@ def test_a_plan_refused_below_the_top_rung_is_not_a_failed_model(monkeypatch, tm
     row = CC2.census_model("M", "hw", ["triton"], [], [["--prompt", "x"]], 60, tmp_path, rungs=[4096, 8192])
     assert row["status"] == "ok", row["status"]
     monkeypatch.setattr(CC2, "shadow", lambda *a, **k: {**fake_shadow(*a, **k), "rc": 1,
-                                                        "error": "UNEXPECTED ERROR: This model cannot run on this machine."})
+                                                        "error": "Error: No plan fits the card under the Triton engine: ..."})
     assert CC2.census_model("M", "hw", ["triton"], [], [["--prompt", "x"]], 60, tmp_path, rungs=[4096, 8192])["status"] == "failed"

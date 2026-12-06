@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from neurobrix.cli.utils import find_model, refuse_unread_flags
+from neurobrix.cli.utils import find_model, refuse_unread_flags, plan_why_unsaid
 
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
@@ -98,7 +98,12 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 accept_slow=bool(getattr(args, "accept_slow", False)),
             )
         except Exception as exc:
-            from neurobrix.cli.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired
+            from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
+                                                    offer_the_cpu_plan)
+            # the served engine has no plan that fits the card, another engine has the CPU plan: refused when the
+            # engine was forced, else its consent asked and the command started again under it (does not return)
+            offer_the_cpu_plan(exc, forced=explicit_engine_mode(args) is not None,
+                               accept_slow=bool(getattr(args, "accept_slow", False)), model=args.model)
             if isinstance(exc, SlowPlanConsentRequired):
                 sys.stderr.write(f"Warning: {exc}\nRe-run with --accept-slow to proceed.\n")
                 sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
@@ -146,29 +151,10 @@ def _try_warm_path(args) -> bool:
 
     log.info(f"Using the running daemon (PID {DaemonClient.get_pid()})")
 
-    kwargs = {}
-    if args.steps is not None:
-        kwargs["steps"] = args.steps
-    if args.height is not None:
-        kwargs["height"] = args.height
-    if args.width is not None:
-        kwargs["width"] = args.width
-    if args.cfg is not None:
-        kwargs["cfg"] = args.cfg
-    if args.temperature is not None:
-        kwargs["temperature"] = args.temperature
-    if args.repetition_penalty is not None:
-        kwargs["repetition_penalty"] = args.repetition_penalty
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
-    if args.top_k is not None:
-        kwargs["top_k"] = args.top_k
-    if args.top_p is not None:
-        kwargs["top_p"] = args.top_p
-    if args.max_tokens is not None:
-        kwargs["max_tokens"] = args.max_tokens
-    if args.chat_mode is not None:
-        kwargs["chat_mode"] = args.chat_mode
+    kwargs = {k: getattr(args, k) for k in ("steps", "height", "width", "cfg", "temperature", "repetition_penalty",
+                                            "top_k", "top_p", "max_tokens", "chat_mode") if getattr(args, k) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
     # cold path ships them to the flow. Mode resolves once, here — the
@@ -188,6 +174,9 @@ def _try_warm_path(args) -> bool:
         kwargs["speaker"] = args.speaker
     if args.seed is not None:
         kwargs["seed"] = args.seed
+    # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
+    if getattr(args, "accept_slow", False):
+        kwargs["accept_slow"] = True
 
     # Audio models: pass audio_path to daemon
     if getattr(args, 'audio', None):
@@ -645,9 +634,22 @@ def compiled_sampler(execution_mode):
     return sampled_device_peak()
 
 
-def arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, sampler, growth) -> None:
+def _replan_consent(args, hw_profile) -> dict:
+    """A run's consent for `arm_replan`: `--accept-slow` lets it descend below a plan that ran out of device memory, and
+    a plan Prism gives it mid-flight passes the consent the planned one did (`gate_run_plan`)."""
+    from neurobrix.cli.slow_consent import gate_run_plan
+    return {"consented": lambda: bool(getattr(args, "accept_slow", False)),
+            "consent": lambda plan: gate_run_plan(args, plan, hw_profile, tokens=getattr(args, "max_tokens", None),
+                                                  steps=getattr(args, "steps", None))}
+
+
+def arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, sampler, growth,
+               persistent=None, consented=None, consent=None) -> None:
     """The run's recovery from a device out-of-memory at a component (core/runtime/replan.py) with its engine's facts: its
-    OOM (compiled: torch's OutOfMemoryError or the vendor file's untyped message; triton: DeviceOOMError), its growth."""
+    OOM (compiled: torch's OutOfMemoryError or the vendor file's untyped message; triton: DeviceOOMError), its growth;
+    `persistent`: a serving daemon's warm or cold decision for a plan (`Replan.persistent`), None for a run; `consented`
+    and `consent`: the user's consent to a slow plan (`Replan.consented`, the descent below a plan that failed) and the
+    gate a re-planned plan passes (`Replan.consent`)."""
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
     from neurobrix.core.runtime.replan import Replan, UNTYPED_OOM_KEY, in_chain
     if execution_mode in ("compiled", "sequential"):
@@ -663,12 +665,13 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         is_oom = lambda x: isinstance(x, DeviceOOMError)
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
 
-    def solve():
-        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode)
+    def solve(declined=()):
+        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, declined=declined)
         if getattr(plan, "execution_door", None):
             raise RuntimeError(plan.execution_door)
         return plan
-    executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve)
+    executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve,
+                             persistent=persistent, consented=consented, consent=consent)
 
 
 class _PlanGateRefusal(RuntimeError):
@@ -847,11 +850,31 @@ def run_command(args):
     try:
         return cmd_run(args)
     except Exception as exc:
+        # the Triton engine has no plan that fits the card, the PyTorch engine has the CPU plan: refused by name when
+        # the engine was forced, else its consent asked and the request started again under it (does not return)
+        from neurobrix.cli.slow_consent import offer_the_cpu_plan
+        offer_the_cpu_plan(exc, forced=explicit_engine_mode(args) is not None,
+                           accept_slow=bool(getattr(args, "accept_slow", False)), model=getattr(args, "model", None))
         # does not return when it starts the request again; a profile given with --hardware is never replaced, and
         # a refusal before any profile was chosen names no device: the error stands
+        from neurobrix.cli.device_release import given_back
         intel_refusal.handle(exc, autodetect.ACTIVE_HARDWARE_ID, bool(getattr(args, "hardware", None)),
-                             ["-m", "neurobrix"] + sys.argv[1:])
+                             ["-m", "neurobrix"] + sys.argv[1:], release=given_back(exc))
         raise
+
+
+def _pipeline_failed(exc, args, drain) -> None:
+    """The run's failure during its execution, said once (`cli._fail`, exit 1), the device drained first. A re-plan
+    after a device out-of-memory that found no plan of the Triton engine on the card while the PyTorch engine has the
+    CPU plan (`CpuPlanUnderPyTorch`): on the default engine, the CPU plan is offered first, as for a refusal before the
+    run (`offer_the_cpu_plan`: its consent asked, given it the command starts again under that engine; does not
+    return); a forced engine keeps the named refusal, said once by `_fail`."""
+    if explicit_engine_mode(args) is None:
+        from neurobrix.cli.slow_consent import offer_the_cpu_plan
+        offer_the_cpu_plan(exc, forced=False, accept_slow=bool(getattr(args, "accept_slow", False)),
+                           model=getattr(args, "model", None))
+    from neurobrix.cli import _fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
+    _fail(exc, what="the pipeline failed: ", drain=drain)
 
 
 def _execute(executor, inputs, args):
@@ -967,8 +990,8 @@ def cmd_run(args):
     # The choice, said out loud. Prism scores every viable strategy and takes
     # the fastest — invisible unless printed, and an engine that decides
     # without saying so is indistinguishable from one that decides badly.
-    if getattr(execution_plan, "selection_reason", ""):
-        log.debug(f"   Why:      {execution_plan.selection_reason}")
+    if plan_why_unsaid(execution_plan):
+        log.debug(f"   Why:      {plan_why_unsaid(execution_plan)}")
     _cards = sorted({
         d for a in execution_plan.components.values()
         for d in (getattr(a, "devices", None) or [])
@@ -1209,7 +1232,7 @@ def cmd_run(args):
         return play_turns(args, turns, executor, pkg, execution_plan, inputs, _drain_device)
 
     _sampled_peak = compiled_sampler(execution_mode)      # MPS keeps no peak counter: its driver is read through the run
-    arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, _sampled_peak, _growth)
+    arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, _sampled_peak, _growth, **_replan_consent(args, hw_profile))
     try:
         _drain_device()
         t_exec_start = time.time()
@@ -1220,8 +1243,7 @@ def cmd_run(args):
         t_exec_total = time.time() - t_exec_start
     except Exception as e:
         _record_compiled_growth(_sampled_peak, cache_path, hw_profile)
-        from neurobrix.cli import _fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
-        _fail(e, what="the pipeline failed: ", drain=_drain_device)
+        _pipeline_failed(e, args, _drain_device)
 
     log.info(f"[Timing] Total execution: {t_exec_total:.2f}s")
     # The run's four timings on one parseable line (core/runtime/run_timings.py), read by the gate (NBX_LOG=debug).

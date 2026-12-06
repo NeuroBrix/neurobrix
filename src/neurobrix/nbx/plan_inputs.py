@@ -51,6 +51,8 @@ __all__ = [
 MAX_HUB_JSON_BYTES = 64 * 1024 * 1024
 MAX_REMOTE_RANGE_READ_BYTES = 64 * 1024 * 1024
 MAX_CENTRAL_DIR_BYTES = 32 * 1024 * 1024
+#: the seconds a plan-inputs fetch (hub JSON, remote `.nbx` Range read) waits for an answer
+FETCH_TIMEOUT_S = 15.0
 
 _SLUG_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -88,7 +90,7 @@ class RemoteZipReader(io.RawIOBase):
     def __init__(
         self,
         url: str,
-        timeout: float = 15.0,
+        timeout: float = FETCH_TIMEOUT_S,
         headers: Optional[Dict[str, str]] = None,
         max_read_bytes: int = MAX_REMOTE_RANGE_READ_BYTES,
     ) -> None:
@@ -175,8 +177,8 @@ class RemoteZipReader(io.RawIOBase):
         return chunk
 
 
-def _validate_zip_eocd_limits(reader: RemoteZipReader, max_cd_bytes: int = MAX_CENTRAL_DIR_BYTES) -> None:
-    """Verify EOCD central-directory byte size is within `max_cd_bytes` before opening `ZipFile`."""
+def _validate_zip_eocd_limits(reader: RemoteZipReader) -> None:
+    """Verify EOCD central-directory byte size is within `MAX_CENTRAL_DIR_BYTES` before opening `ZipFile`."""
     tail_len = min(reader.size, 65536 + 22)
     reader.seek(reader.size - tail_len)
     tail = reader.read(tail_len)
@@ -184,13 +186,13 @@ def _validate_zip_eocd_limits(reader: RemoteZipReader, max_cd_bytes: int = MAX_C
     if idx < 0 or idx + 22 > len(tail):
         raise ValueError("Remote resource is not a valid ZIP archive (missing EOCD).")
     cd_size = struct.unpack_from("<I", tail, idx + 12)[0]
-    if cd_size != 0xFFFFFFFF and cd_size > max_cd_bytes:
-        raise ValueError(f"ZIP central directory size {cd_size} exceeds cap ({max_cd_bytes} bytes).")
+    if cd_size != 0xFFFFFFFF and cd_size > MAX_CENTRAL_DIR_BYTES:
+        raise ValueError(f"ZIP central directory size {cd_size} exceeds cap ({MAX_CENTRAL_DIR_BYTES} bytes).")
     z64_idx = tail.rfind(b"PK\x06\x06", 0, idx)
     if z64_idx >= 0 and z64_idx + 56 <= len(tail):
         z64_cd_size = struct.unpack_from("<Q", tail, z64_idx + 40)[0]
-        if z64_cd_size > max_cd_bytes:
-            raise ValueError(f"ZIP64 central directory size {z64_cd_size} exceeds cap ({max_cd_bytes} bytes).")
+        if z64_cd_size > MAX_CENTRAL_DIR_BYTES:
+            raise ValueError(f"ZIP64 central directory size {z64_cd_size} exceeds cap ({MAX_CENTRAL_DIR_BYTES} bytes).")
     reader.seek(0)
 
 
@@ -318,45 +320,29 @@ def _unwrap_hub_plan_payload(body: Any) -> Tuple[Dict[str, Any], Optional[int]]:
     return payload, dl_size
 
 
-def fetch_hub_plan_inputs(
-    registry: str,
-    slug: str,
-    *,
-    timeout: float = 15.0,
-    max_bytes: int = MAX_HUB_JSON_BYTES,
-) -> Tuple[Dict[str, Any], Optional[int]]:
+def fetch_hub_plan_inputs(registry: str, slug: str) -> Tuple[Dict[str, Any], Optional[int]]:
     """Fetch plan-inputs for a validated `<org>/<name>` slug via `registry.hub_json`."""
     from neurobrix.cli.commands.registry import hub_json
 
     org, name = validate_hub_slug(slug)
     base = str(registry).rstrip("/")
     url = f"{base}/api/models/{org}/{name}/plan-inputs"
-    body = hub_json(base, url, max_bytes=max_bytes, timeout=timeout)
+    body = hub_json(base, url, max_bytes=MAX_HUB_JSON_BYTES, timeout=FETCH_TIMEOUT_S)
     return _unwrap_hub_plan_payload(body)
 
 
-def fetch_remote_nbx_plan_inputs(
-    url: str,
-    *,
-    timeout: float = 15.0,
-    max_cd_bytes: int = MAX_CENTRAL_DIR_BYTES,
-) -> Tuple[Dict[str, Any], Optional[int]]:
+def fetch_remote_nbx_plan_inputs(url: str) -> Tuple[Dict[str, Any], Optional[int]]:
     """CLI-only: extract plan-inputs from a Range-capable remote `.nbx` URL without downloading weights."""
-    reader = RemoteZipReader(url, timeout=timeout)
-    _validate_zip_eocd_limits(reader, max_cd_bytes=max_cd_bytes)
+    reader = RemoteZipReader(url)
+    _validate_zip_eocd_limits(reader)
     with zipfile.ZipFile(reader, "r") as zf:
         pi = extract_plan_inputs_from_zip(zf, download_size_bytes=reader.size)
     return pi, reader.size
 
 
-def fetch_plan_inputs_url(
-    url: str,
-    *,
-    timeout: float = 15.0,
-    max_bytes: int = MAX_HUB_JSON_BYTES,
-) -> Tuple[Dict[str, Any], Optional[int]]:
+def fetch_plan_inputs_url(url: str) -> Tuple[Dict[str, Any], Optional[int]]:
     """CLI-only: fetch a bounded compact `plan-inputs` JSON document from an explicit URL."""
     from neurobrix.cli.commands.registry import hub_json
 
-    body = hub_json(url, url, max_bytes=max_bytes, timeout=timeout)
+    body = hub_json(url, url, max_bytes=MAX_HUB_JSON_BYTES, timeout=FETCH_TIMEOUT_S)
     return _unwrap_hub_plan_payload(body)
