@@ -14,8 +14,7 @@ equal to this one by tests/unit/prism/test_the_one_card_child_env_is_the_library
 """
 from __future__ import annotations
 
-import os
-from typing import Dict, Mapping, Optional, Tuple
+from typing import Dict, Mapping, Tuple
 
 #: {runtime: (its visibility variables outermost first, the ones it reads as alternatives in their order of precedence)}
 VISIBLE_ENV: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
@@ -40,15 +39,14 @@ def torch_runtime() -> str:
                        f"ROCm, Level Zero): a child cannot be shown one card alone")
 
 
-def one_device_env(device: int, environ: Optional[Mapping[str, str]] = None, runtime: Optional[str] = None) -> dict:
-    """The environment of a child that sees ONE card: this process's `device` (an index in what THIS process sees),
-    through the variables `runtime` (torch's, `torch_runtime`, when not named) reads to hide cards (module docstring).
+def one_device_env(device: int, environ: Mapping[str, str], runtime: str) -> dict:
+    """The environment of a child that sees ONE card: `device` (an index in what `environ`, this process's environment,
+    lets it see), through the variables `runtime` (torch's: `torch_runtime`) reads to hide cards (module docstring).
     A runtime with no such variable, or a `device` this process does not see, is refused by name."""
-    runtime = torch_runtime() if runtime is None else runtime
     if runtime not in VISIBLE_ENV:
         raise RuntimeError(f"ZERO FALLBACK: the {runtime} runtime names no variable that hides devices: a child cannot "
                            f"be shown device {device} alone")
-    env = dict(os.environ if environ is None else environ)
+    env = dict(environ)
     names, either = VISIBLE_ENV[runtime]
     chosen = next((n for n in either if env.get(n)), None)
     read = [n for n in names if (n == chosen if n in either else env.get(n) is not None)]

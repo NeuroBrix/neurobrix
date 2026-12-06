@@ -318,7 +318,7 @@ measured:
   # the 05:16 run measured float16 6.0 / float32 5.2, 224, 58.4, 65.1, 65.3 — within 3 % of this one, which adds the
   # bf16 GEMM the compute dtype of this device needs (the time estimate refused every accelerator strategy without it)
   source: "measured 2026-10-25 18:37:27 CET on the M4 Pro (card 0), alone, the Windows VM off (tools/profile_facts.py --dtypes float16,float32,bfloat16)"
-  matmul_tflops: {float16: 6.0, float32: 5.3, bfloat16: 5.9}
+  matmul_tflops: {compiled: {float16: 6.0, float32: 5.3, bfloat16: 5.9}, triton: {float16: 6.0, float32: 5.3, bfloat16: 5.9}}
   # the runtime's own footprint per engine (MB the process holds before a model), READ at a first launch instead of a
   # child that measures it (owner reset 22/11 point 1; first-launch step 4): measured 2026-11-23 on the M4 Pro alone,
   # engine 13990e561 + nbxtensor def527d, fresh homes (runs seq_compiled 184, goc 187 -> 187 kept; seq_triton 354)
@@ -327,10 +327,10 @@ measured:
   # the expandable pool's chunk: 0 = no VMM on this device (Metal maps no virtual range; the first launch's own sweep
   # wrote 0 into every generated profile of this Mac) — READ, so no first launch sweeps it (first-launch step 1)
   vmm_chunk_bytes: 0
-  memory_gbps: 230
-  h2d_gbps: 59.3
-  d2h_gbps: 66.1
-  h2d_pageable_gbps: 66.3
+  memory_gbps: {compiled: 230, triton: 230}
+  h2d_gbps: {compiled: 59.3, triton: 59.3}
+  d2h_gbps: {compiled: 66.1, triton: 66.1}
+  h2d_pageable_gbps: {compiled: 66.3, triton: 66.3}
   # the engines' loaders, GB/s landed — measured 2026-10-27 21:48 CET on the M4 Pro by Apple silicon, alone (loader-rates-tool 6a8e1175 + eb15e505 cold drop msync MS_INVALIDATE): Janus-Pro-7B:language_model BF16 3.1 GB, CogVideoX-2b:transformer F16 3.0 GB, F32 re-measured 2026-10-28 01:1x on stable 58b39d7e on PixArt-XL-2-1024-MS:transformer F32 2.4 GB (Apple silicon, results/loader_f32_2026_10_28/run.log); compiled F16 host predates the pin fix 8d294144
   weight_load_gbps:
     triton:
@@ -349,8 +349,8 @@ measured:
     compiled: {float16: 247.3, bfloat16: 260.3, float32: 256.0}
 host_measured:
   source: "measured 2026-10-25 18:37:27 CET on the M4 Pro host, alone (tools/profile_facts.py)"
-  host_matmul_gflops: 3125
-  host_memory_gbps: 132
+  host_matmul_gflops: {compiled: 3125, triton: 3125}
+  host_memory_gbps: {compiled: 132, triton: 132}
   # what the loader takes to RELOAD a streamed piece's weights onto the device (container read through the page cache,
   # decode, bf16->fp16 conversion, upload), measured on Janus-Pro-7B triton 2026-10-27 19:0x on stable f8def0b9: the
   # language model's 2 segments (13.8 GB together, fp16) re-read 716 times in 2 348 s -> 3.28 s per 6.9 GB segment

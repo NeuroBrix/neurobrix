@@ -47,6 +47,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # ============================================================================
 
 from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_block   # the generated profiles' one place per machine
+from neurobrix.core.config import engine_facts
 from neurobrix.pytorch.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
 from neurobrix.pytorch.prism import hardware_facts
@@ -669,7 +670,6 @@ def _hybrid_cores_windows() -> Dict[str, int]:
         return {}
     top = max(classes)
     return {"performance_cores": classes.count(top), "efficiency_cores": len(classes) - classes.count(top)}
-
 
 
 def _canonical_cpu_arch(machine: str) -> str:
@@ -1637,7 +1637,6 @@ def _parse_listed() -> Tuple[List[Dict[str, Any]], str]:
     return out, "none"
 
 
-
 # ============================================================================
 # GENERIC SMI PARSER (shared by Moore Threads, Biren, Iluvatar, Cambricon)
 # ============================================================================
@@ -2519,7 +2518,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
     # 306 in a child); the child, which holds nothing of this process, keeps its place after the measures
     now, after = P.card_facts_readers(devices)
-    added.update(P.complete_runtime_card_facts(devices, now))
+    added.update(engine_facts.complete_runtime_card_facts(devices, now, kept.OWN_ENGINE))
     if engine in _BASE_PROBES and isinstance(cpu := data.get("cpu"), dict):
         # the launched engine's runtime base, lazily (line 3 of the ruling of 22/11/2026 17:43): a sibling's measure
         # of this engine, else one child of this engine now; the other engine's waits for its own first launch
@@ -2533,21 +2532,18 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
                 cpu["runtime_base_mb"] = {**base, engine: int(mb)}
                 added["runtime_base_mb"] = [engine]
     # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none and sweeps none
-    if not first:
-        launch_lines.say("measure")
     dtypes = [t for t in (devices[0].get("supports_dtypes") or []) if t in ("float16", "float32", "bfloat16")]
-    if not first:
-        first = {"source": f"measured {stamp} at the first launch on this machine (autodetect, quick: one GEMM size, "
-                           f"{q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)",
-                 "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"]
-                                   for t in dtypes},
-                 **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}
-        added["measured"] = sorted(k for k in first if k != "source")
+    if engine_facts.device_speeds_owed(first, kept.OWN_ENGINE):     # the compiled engine's own, never the other's
+        launch_lines.say("measure")
+        added["measured"] = engine_facts.put_device_speeds(first, kept.OWN_ENGINE, {
+            "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"] for t in dtypes},
+            **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}, f"measured {stamp} at the first "
+            f"launch on this machine (autodetect, quick: one GEMM size, {q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)")
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
     added.update(P.measure_compiled_memory(devices, first, engine, measured_of))   # design 1815 §5: --compiled ops, once
-    added.update(P.complete_runtime_card_facts(devices, after))
+    added.update(engine_facts.complete_runtime_card_facts(devices, after, kept.OWN_ENGINE))
     if not added:
         return {}
     _write_first(path, data, devices, first, measured_of)

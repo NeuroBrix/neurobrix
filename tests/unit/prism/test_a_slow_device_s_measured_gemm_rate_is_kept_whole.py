@@ -7,6 +7,7 @@ import yaml
 
 def test_a_slow_device_s_measured_gemm_rate_is_kept_whole(tmp_path, monkeypatch):
     from nbxtensor.backend import device_measure
+    from neurobrix.core.config import engine_facts
     from neurobrix.pytorch.prism import autodetect, facts_probe as P, host_footprint
 
     # Generated profile for an architecture with NO autotune.buckets in its vendor block
@@ -41,7 +42,7 @@ def test_a_slow_device_s_measured_gemm_rate_is_kept_whole(tmp_path, monkeypatch)
     monkeypatch.setattr(autodetect, "generated_profile", lambda hid: prof_path if hid == hw_id else None)
     monkeypatch.setattr(autodetect.other_card_models, "from_siblings", lambda path, data, devices: {})
     monkeypatch.setattr(P, "card_facts_readers", lambda devices: ({}, {}))
-    monkeypatch.setattr(P, "complete_runtime_card_facts", lambda devices, now: {})
+    monkeypatch.setattr(engine_facts, "complete_runtime_card_facts", lambda devices, now, engine: {})
     monkeypatch.setattr(P, "copies", lambda copy_bytes, copy_reps: {"h2d_gbps": 12.0, "d2h_gbps": 12.0})
     monkeypatch.setattr(P, "gemv_gbps", lambda t, eng, k, n, reps: 100.0)
     monkeypatch.setattr(
@@ -62,5 +63,5 @@ def test_a_slow_device_s_measured_gemm_rate_is_kept_whole(tmp_path, monkeypatch)
     added = autodetect.ensure_measured_facts(hw_id, engine=engine)
     assert "measured" in added
     saved = yaml.safe_load(prof_path.read_text(encoding="utf-8"))
-    assert saved["devices"][0]["measured"]["matmul_tflops"]["float32"] == 0.03
+    assert saved["devices"][0]["measured"]["matmul_tflops"]["compiled"]["float32"] == 0.03
 

@@ -47,6 +47,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # ============================================================================
 
 from neurobrix.triton.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_block   # the generated profiles' one place per machine
+from neurobrix.core.config import engine_facts
 from neurobrix.triton.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
 from neurobrix.triton.prism import hardware_facts
@@ -660,7 +661,6 @@ def _hybrid_cores_windows() -> Dict[str, int]:
         return {}
     top = max(classes)
     return {"performance_cores": classes.count(top), "efficiency_cores": len(classes) - classes.count(top)}
-
 
 
 def _canonical_cpu_arch(machine: str) -> str:
@@ -1628,7 +1628,6 @@ def _parse_listed() -> Tuple[List[Dict[str, Any]], str]:
     return out, "none"
 
 
-
 # ============================================================================
 # GENERIC SMI PARSER (shared by Moore Threads, Biren, Iluvatar, Cambricon)
 # ============================================================================
@@ -2514,7 +2513,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
     # 306 in a child); the child, which holds nothing of this process, keeps its place after the chunk is written
     now, after_chunk = P.card_facts_readers(devices)
-    added.update(P.complete_runtime_card_facts(devices, now))
+    added.update(engine_facts.complete_runtime_card_facts(devices, now, kept.OWN_ENGINE))
     if engine in _BASE_PROBES and isinstance(cpu := data.get("cpu"), dict):
         # the launched engine's runtime base, lazily (line 3 of the ruling of 22/11/2026 17:43): a sibling's measure
         # of this engine, else one child of this engine now; the other engine's waits for its own first launch
@@ -2530,16 +2529,14 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # the chunk is READ from the library's rule where it answers the card's class (kept.chunk_owed); swept once else
     owed_chunk = kept.chunk_owed(devices[0], first, 0)
     replay = P.vmm_first_replay(0) if owed_chunk else None    # made ahead: it prices the rest
-    if not first or owed_chunk:
+    if (owed_speeds := engine_facts.device_speeds_owed(first, kept.OWN_ENGINE)) or owed_chunk:  # the Triton engine's own
         launch_lines.say("measure", work_said([], replay, q["vmm_reps"] * (1 + len(q["vmm_ks"])) - 1 if replay else 0))
     dtypes = [t for t in (devices[0].get("supports_dtypes") or []) if t in ("float16", "float32", "bfloat16")]
-    if not first:
-        first = {"source": f"measured {stamp} at the first launch on this machine (autodetect, quick: one GEMM size, "
-                           f"{q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)",
-                 "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"]
-                                   for t in dtypes},
-                 **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}
-        added["measured"] = sorted(k for k in first if k != "source")
+    if owed_speeds:
+        added["measured"] = engine_facts.put_device_speeds(first, kept.OWN_ENGINE, {
+            "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"] for t in dtypes},
+            **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}, f"measured {stamp} at the first "
+            f"launch on this machine (autodetect, quick: one GEMM size, {q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)")
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
@@ -2551,7 +2548,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
         added["vmm_chunk_bytes"] = first["vmm_chunk_bytes"]
     # written BEFORE any child probe reads the profile: on a clean machine the first child refused the vmm_chunk_bytes
     # measured above and not yet written (the stable's install test, 2026-11-05)
-    added.update(P.complete_runtime_card_facts(devices, after_chunk))
+    added.update(engine_facts.complete_runtime_card_facts(devices, after_chunk, kept.OWN_ENGINE))
     # another card model's chunk swept here is written too, when nothing else was measured (it rode on the host
     # facts' write until those left the first launch)
     if added or chunks:
@@ -2591,7 +2588,8 @@ def _measure_arena_factor(hardware_id: str, device: dict) -> float:
     (`arena_probe`); refused by name when the runs disagree — never a value carried from another card."""
     from neurobrix.core.paths import cache_dir
     from neurobrix.triton.prism import arena_probe as A
-    total, ctx = device.get("runtime_total_mb"), device.get("runtime_context_mb")
+    own = engine_facts.of_engine(device, engine_facts.CARD_KEYED, kept.OWN_ENGINE, f"card {device.get('index', 0)}")
+    total, ctx = own.get("runtime_total_mb"), own.get("runtime_context_mb")
     unified = device.get("memory_mb") if device.get("unified_memory") else None   # the card as the planner reads it
     if unified is None and (total is None or ctx is None):
         raise RuntimeError("ZERO FALLBACK: no runtime_total_mb / runtime_context_mb (nor memory_mb on a unified device)")

@@ -17,8 +17,11 @@ from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import owed_facts as OF
 
 DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch", "supports_dtypes": ["float16"],
-       "memory_mb": 16384, "runtime_total_mb": 16000, "runtime_context_mb": 300,
-       "measured": {"matmul_tflops": {"float16": 10.0}, "memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0,
+       "memory_mb": 16384, "runtime_total_mb": 16000,
+       "runtime_context_mb": {"compiled": 300, "triton": 300},
+       "measured": {"matmul_tflops": {"compiled": {"float16": 10.0}, "triton": {"float16": 10.0}},
+                    "memory_gbps": {"compiled": 500.0, "triton": 500.0},
+                    "h2d_gbps": {"compiled": 10.0, "triton": 10.0}, "d2h_gbps": {"compiled": 9.0, "triton": 9.0},
                     "vmm_chunk_bytes": 2 << 20, "gemv_gbps": {"compiled": {"float16": 100.0}}}}
 
 
@@ -40,7 +43,8 @@ def home(tmp_path, monkeypatch):
                         {"container": d, "component": comp, "draws": []})
     (tmp_path / "default-abc.yml").write_text(yaml.safe_dump({
         "id": "default-abc", "cpu": {"model": "x"}, "devices": [dict(DEV)],
-        "host_measured": {"host_matmul_gflops": 300, "host_memory_gbps": 20}}))
+        "host_measured": {"host_matmul_gflops": {"compiled": 300, "triton": 300},
+                          "host_memory_gbps": {"compiled": 20, "triton": 20}}}))
     return cache / "M", probed
 
 

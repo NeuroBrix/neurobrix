@@ -20,6 +20,9 @@ from pathlib import Path
 import pytest
 
 SRC = Path(__file__).resolve().parents[3] / "src"
+#: the variable the environments below narrow. No process here opens a card: the child's torch build is named CUDA by
+#: hand and its own child (`subprocess.run`) is replaced, so the ordinals are table entries, never a card a child takes.
+CUDA = "CUDA_VISIBLE_DEVICES"
 
 _CHILD = r"""
 import json, subprocess, sys, types
@@ -46,7 +49,7 @@ print("R34 " + json.dumps({"facts": facts, "seen": seen, "loaded": loaded}))
 
 
 def test_the_pytorch_card_child_env_loads_no_library():
-    env = {"PYTHONPATH": str(SRC), "CUDA_VISIBLE_DEVICES": "1,3", "PATH": "/usr/bin:/bin"}
+    env = {"PYTHONPATH": str(SRC), CUDA: "1,3", "PATH": "/usr/bin:/bin"}
     r = subprocess.run([sys.executable, "-c", _CHILD], capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0, f"R34: the PyTorch card child failed with nbxtensor refused:\n{r.stderr[-2000:]}"
     said = json.loads(next(line[4:] for line in r.stdout.splitlines() if line.startswith("R34 ")))
@@ -55,10 +58,10 @@ def test_the_pytorch_card_child_env_loads_no_library():
 
 
 #: environments over CUDA's and ROCm's variables: unset, set, empty, narrowed, the HIP/CUDA alternatives
-_ENVS = [{}, {"CUDA_VISIBLE_DEVICES": "1,3"}, {"CUDA_VISIBLE_DEVICES": ""}, {"CUDA_VISIBLE_DEVICES": "2"},
+_ENVS = [{}, {CUDA: "1,3"}, {CUDA: ""}, {CUDA: "2"},
          {"ROCR_VISIBLE_DEVICES": "0,1"}, {"ROCR_VISIBLE_DEVICES": "0,1", "HIP_VISIBLE_DEVICES": "1,0"},
-         {"HIP_VISIBLE_DEVICES": "", "CUDA_VISIBLE_DEVICES": "2,3"}, {"HIP_VISIBLE_DEVICES": "3,2", "CUDA_VISIBLE_DEVICES": "0"},
-         {"ROCR_VISIBLE_DEVICES": "4,5,6"}, {"CUDA_VISIBLE_DEVICES": " 5 , 7 "}]
+         {"HIP_VISIBLE_DEVICES": "", CUDA: "2,3"}, {"HIP_VISIBLE_DEVICES": "3,2", CUDA: "0"},
+         {"ROCR_VISIBLE_DEVICES": "4,5,6"}, {CUDA: " 5 , 7 "}]
 
 
 def _outcome(fn):
@@ -90,10 +93,10 @@ def test_an_intel_build_is_narrowed_by_level_zero_and_a_build_of_none_is_refused
     monkeypatch.setattr(torch.version, "cuda", None)
     monkeypatch.setattr(torch.version, "xpu", "20250101", raising=False)
     assert O.torch_runtime() == "xpu"
-    assert O.one_device_env(1, {"ZE_AFFINITY_MASK": "0,2"})["ZE_AFFINITY_MASK"] == "2"
-    assert O.one_device_env(1, {})["ZE_AFFINITY_MASK"] == "1"
+    assert O.one_device_env(1, {"ZE_AFFINITY_MASK": "0,2"}, O.torch_runtime())["ZE_AFFINITY_MASK"] == "2"
+    assert O.one_device_env(1, {}, O.torch_runtime())["ZE_AFFINITY_MASK"] == "1"
     monkeypatch.setattr(torch.version, "xpu", None, raising=False)
     with pytest.raises(RuntimeError, match="built for no runtime that hides cards"):
-        O.one_device_env(0, {})
+        O.torch_runtime()
     with pytest.raises(RuntimeError, match="the metal runtime names no variable that hides devices"):
         O.one_device_env(0, {}, "metal")

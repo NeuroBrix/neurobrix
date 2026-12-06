@@ -74,7 +74,8 @@ def test_runtime_card_facts_returns_empty_when_device_nvml_unavailable(monkeypat
 
 def test_ada_12gb_wddm_profile_avoids_profile_fact_missing_in_prism_solver(monkeypatch):
     """End-to-end: WDDM runtime_card_facts -> complete_runtime_card_facts -> DeviceSpec -> PrismSolver._device_reading."""
-    from neurobrix.pytorch.prism import autodetect, facts_probe
+    from neurobrix.core.config import engine_facts
+    from neurobrix.pytorch.prism import autodetect
     from neurobrix.pytorch.prism.memory_budget import DeviceReading
     from neurobrix.pytorch.prism.solver import PrismSolver
     from neurobrix.pytorch.prism.structure import DeviceSpec, PrismProfile
@@ -82,10 +83,10 @@ def test_ada_12gb_wddm_profile_avoids_profile_fact_missing_in_prism_solver(monke
     _wddm_card(monkeypatch, "pytorch", 10720 * MiB, 12000 * MiB, [12000 * MiB, 280 * MiB])
 
     dev_dict = {"index": 0, "type": "cuda", "model": "NVIDIA GeForce RTX 4070", "memory_mb": 12282}
-    added = facts_probe.complete_runtime_card_facts([dev_dict], autodetect.runtime_card_facts)
+    added = engine_facts.complete_runtime_card_facts([dev_dict], autodetect.runtime_card_facts, "compiled")
     assert added == {"runtime_card_facts": [0]}
     assert dev_dict["runtime_total_mb"] == 12000
-    assert dev_dict["runtime_context_mb"] == 280
+    assert dev_dict["runtime_context_mb"] == {"compiled": 280}
 
     dev = DeviceSpec(
         index=0,
@@ -95,7 +96,7 @@ def test_ada_12gb_wddm_profile_avoids_profile_fact_missing_in_prism_solver(monke
         supports_dtypes=["float32", "float16", "bfloat16"],
         architecture="ada",
         runtime_total_mb=dev_dict["runtime_total_mb"],
-        runtime_context_mb=dev_dict["runtime_context_mb"],
+        runtime_context_mb=dev_dict["runtime_context_mb"]["compiled"],
     )
     profile = PrismProfile(
         id="default-rtx4070-wddm",

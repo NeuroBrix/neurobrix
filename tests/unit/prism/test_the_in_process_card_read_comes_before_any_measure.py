@@ -46,7 +46,7 @@ def test_the_in_process_read_comes_before_every_measure_of_this_process(hw, monk
     assert CALLS and CALLS[0] == "read", CALLS
     assert {"gemm", "copies", "gemv"} <= set(CALLS), CALLS                  # the measures did run, after it
     dev = yaml.safe_load((hw / "default-one16.yml").read_text())["devices"][0]
-    assert dev["runtime_context_mb"] == 306
+    assert dev["runtime_context_mb"] == {"compiled": 306}
 
 
 def test_the_child_is_asked_after_the_measures(hw, monkeypatch):
