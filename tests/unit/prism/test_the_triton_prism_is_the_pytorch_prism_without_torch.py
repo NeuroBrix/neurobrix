@@ -22,7 +22,16 @@ import pytest
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 #: what the Triton twin drops: the compiled engine's own measures, which the PyTorch Prism keeps
-DROPPED = {"facts_probe.py": {"_compiled_loader"}}
+DROPPED = {"facts_probe.py": {"_compiled_loader",
+                               # what --compiled ops hold beyond their tensors, measured once (design 1815 §5)
+                               "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
+                               "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here",
+                               "compiled_memory_in_a_child", "measure_compiled_memory", "_owed"},
+           # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own; it
+           # resolves with its own twin of the library's rule (`merged`, its refusal and its helpers), where the Triton
+           # branch calls the library's `device_files.merged`
+           "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
+                                 "merged", "_policy_value", "_set", "_value"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
@@ -32,6 +41,9 @@ TRITON_ONLY = {
     "attention_scratch.py": {"triton_scratch"},
     "autodetect.py": {"_measure_arena_factor"},
     "facts_probe.py": {"_triton_loader"},
+    # the Triton branch reads its hardware facts through the library (its reader, its backend table, its version, its
+    # named refusal)
+    "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal"},
     "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap", "_wider"},

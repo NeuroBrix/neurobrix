@@ -47,10 +47,9 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Any, Optional, Sequence, Union, TYPE_CHECKING
 
-from neurobrix.core.device_utils import device_empty_cache
 from neurobrix.core.runtime.card_handoff import to_card
 from neurobrix.core.dtype.config import get_torch_dtype
-from neurobrix.kernels.classification import OpExecution, get_execution_type
+from neurobrix.kernels.classification import OpExecution
 
 if TYPE_CHECKING:
     from neurobrix.core.components.base import ComponentHandler
@@ -1166,7 +1165,6 @@ class GraphExecutor:
         if self.mode not in ("triton", "triton_sequential"):
             from neurobrix.core.dtype.engine import DtypeEngine
             from neurobrix.core.dtype.config import parse_dtype as _cfg_parse_dtype
-            import torch
             self._graph_dtype = _cfg_parse_dtype(graph_dtype_str) if graph_dtype_str else None
             amp_enabled = self._should_enable_amp()
             compute_dtype = self._placement_torch_dtype()
@@ -2201,7 +2199,6 @@ class GraphExecutor:
                     f"encoded-weight execution.)")
         from neurobrix.core.io import WeightLoader
         from neurobrix.pytorch.strategies.pinned_block import held_weights     # a piece Prism holds in host RAM
-        from neurobrix.core.dtype.engine import compute_dtype_for_placement
         # The weights arrive in the dtype the component COMPUTES in — fp32 on
         # a host placement, the plan's dtype on a card — so the engine's
         # compute dtype and its operands never disagree (see the function).
@@ -2925,7 +2922,6 @@ class GraphExecutor:
         """
         import time as _time
         from nbxtensor.tensor import NBXTensor
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
 
         start = _time.perf_counter()
         device_idx = self._triton_device_index()
@@ -3171,8 +3167,6 @@ class GraphExecutor:
             self._seq_dump_pass = getattr(self, "_seq_dump_pass", -1) + 1
         del skip_kills  # unused, kept for signature parity
         from neurobrix.triton.sequential import TritonSequentialDispatcher
-        from neurobrix.triton.symbols import SymbolResolver
-        from nbxtensor.tensor import NBXTensor
         from nbxtensor.dtype.nbx_dtype import parse_dtype
 
         # Precision contract of THIS component for the triton-sequential
@@ -3192,8 +3186,6 @@ class GraphExecutor:
     def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: int):
         """The op-by-op loop of `_run_triton_sequential`, inside the dispatcher's run."""
         from neurobrix.triton.symbols import SymbolResolver
-        from nbxtensor.tensor import NBXTensor
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
 
         tensors = self._dag.get("tensors", {})
         ops_meta = self._dag.get("ops", {})
@@ -3973,7 +3965,6 @@ class GraphExecutor:
         Returns:
             ExecutionContext ready for execution
         """
-        import torch  # the ATen branch's path
         # Create context with immutable dag and settings
         assert self._dag is not None
         assert isinstance(self._component_name, str)
@@ -4408,7 +4399,6 @@ class GraphExecutor:
         tensor materialization on host. Tuple outputs sample first
         element only. Non-float dtypes return "ints".
         P-SANA-4KPX-RUNTIME 2026-05-07."""
-        import numpy as _np
         if t is None:
             return "None"
         if isinstance(t, tuple):
@@ -4989,10 +4979,10 @@ class GraphExecutor:
             # empty_cache in a compute hot loop.
             return
 
-        attrs = op_data.get("attributes", {})
-        attrs = dict(attrs)  # Copy to avoid mutating source
-        attrs["input_shapes"] = op_data.get("input_shapes", [])
-        attrs["output_shapes"] = op_data.get("output_shapes", [])
+        # A copy, with the shapes and the build's output dtypes (read by the DtypeEngine as on the compiled path)
+        attrs = {**op_data.get("attributes", {}), "input_shapes": op_data.get("input_shapes", []),
+                 "output_shapes": op_data.get("output_shapes", []),
+                 **({"output_dtypes": op_data["output_dtypes"]} if "output_dtypes" in op_data else {})}
 
         # Resolve inputs via TensorResolver
         assert self._resolver is not None
@@ -5046,12 +5036,8 @@ class GraphExecutor:
                 resolved_kwargs.setdefault(_k, _v)
             result = _fn(*normalized_inputs, **resolved_kwargs)
         elif op_type == "aten::_to_copy":
-            # DtypeEngine handles _to_copy with Prism override and complex protection
-            # Include output_dtypes from op_data (graph captures dtype conversions there)
-            to_copy_attrs = dict(attrs)
-            if "output_dtypes" in op_data:
-                to_copy_attrs["output_dtypes"] = op_data["output_dtypes"]
-            to_copy_fn = self._dtype_engine.compile_op(op_type, None, to_copy_attrs)
+            # DtypeEngine handles _to_copy with Prism override and complex protection (attrs carry output_dtypes)
+            to_copy_fn = self._dtype_engine.compile_op(op_type, None, attrs)
             result = to_copy_fn(normalized_inputs[0]) if normalized_inputs else None
         else:
             # Execute via PyTorch native
