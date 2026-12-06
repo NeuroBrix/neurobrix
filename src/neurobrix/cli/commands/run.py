@@ -671,6 +671,104 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
     executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve)
 
 
+class _PlanGateRefusal(RuntimeError):
+    """Refusal at container/mode validation before Prism planning."""
+
+
+def _check_build_mode_gates(cache_path: Path, model_label: str, family: str, mode: Optional[str]) -> None:
+    from neurobrix.core.runtime.build_modes import build_refuses_mode
+    from neurobrix.core.runtime.output_dispatch import get_family_config
+
+    topo_path = cache_path / "topology.json"
+    if not topo_path.exists():
+        return
+    with open(topo_path) as f:
+        topo = json.load(f)
+    refusal = build_refuses_mode(topo, mode)
+    if refusal:
+        raise _PlanGateRefusal(f"'{model_label}': {refusal}. Re-import a container built for that mode to use it.")
+    mm_strict = get_family_config(family).get("modes", {}).get("multimodal_strict", False)
+    if mm_strict and mode == "audio" and not topo.get("flow", {}).get("speech"):
+        raise _PlanGateRefusal(
+            f"this '{model_label}' build carries no generative-speech contract (topology.flow.speech). "
+            "--mode audio requires a speech-declaring build (P-OMNI-GEN speech leg)."
+        )
+
+
+def _resolve_plan_hw_profile(args, execution_mode: str, cache_path: Path):
+    get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
+    launch_profile = _branch_door.names("prism", "loader", "launch_profile")[0]
+    hardware_id = getattr(args, "hardware", None) or get_or_create_default_profile()
+    return launch_profile(hardware_id, execution_mode, container_dir=cache_path)
+
+
+def plan_container(
+    container_or_path,
+    args,
+    execution_mode: str,
+    *,
+    model_label: Optional[str] = None,
+    hw_profile=None,
+    validate_inputs: bool = True,
+    replan: bool = False,
+    open_processors: bool = True,
+    check_execution_door: bool = False,
+) -> dict:
+    """Shared planning brick used by `neurobrix run --explain-plan`, `neurobrix run`, and `neurobrix plan`."""
+    from neurobrix.core.runtime.output_dispatch import resolve_mode, validate_required_inputs
+    from neurobrix.nbx import NBXContainer
+    from neurobrix.processors import open_declared
+
+    PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
+
+    container = container_or_path if isinstance(container_or_path, NBXContainer) else NBXContainer.load(str(container_or_path))
+    manifest = container.get_manifest() or {}
+    label = model_label or manifest.get("model_name") or str(container.cache_path)
+    family = manifest.get("family")
+    if family is None:
+        raise _PlanGateRefusal(f"'family' missing in manifest for '{label}'.")
+
+    try:
+        if validate_inputs:
+            validate_required_inputs(family, args)
+        mode = resolve_mode(family, args)
+    except RuntimeError as e:
+        raise _PlanGateRefusal(str(e)) from e
+
+    cache_path = container._cache_path
+    assert cache_path is not None
+    _check_build_mode_gates(cache_path, str(label), family, mode)
+
+    neural_components = container.get_neural_components()
+    log.debug(f"   Components: {[c.name for c in neural_components]}")
+    if open_processors:
+        open_declared(manifest, cache_path, [c.name for c in neural_components])
+
+    log.debug("[2/4] Solving hardware allocation...")
+    if hw_profile is None:
+        hw_profile = _resolve_plan_hw_profile(args, execution_mode, cache_path)
+    log.debug(f"   Profile: {hw_profile.id} ({hw_profile.total_vram_gb:.1f} GB)")
+
+    cached_defaults = container_defaults(cache_path)
+    note_the_size(cached_defaults, args)
+    input_config = request_input_config(args, manifest, family, cache_path)
+
+    execution_plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, replan=replan)
+    if check_execution_door and getattr(execution_plan, "execution_door", None):
+        raise RuntimeError(execution_plan.execution_door)
+    return {
+        "container": container,
+        "manifest": manifest,
+        "family": family,
+        "mode": mode,
+        "cache_path": cache_path,
+        "hw_profile": hw_profile,
+        "cached_defaults": cached_defaults,
+        "input_config": input_config,
+        "execution_plan": execution_plan,
+    }
+
+
 def run_command(args):
     """`neurobrix run` as the command line enters it. An Intel GPU's refusal at run time (the experimental Level Zero
     backend) is said by name, recorded, and the request started again once on the CPU (pytorch/prism/intel_refusal.py);
@@ -704,12 +802,8 @@ def _execute(executor, inputs, args):
 
 def cmd_run(args):
     """Generate output using NeuroBrix Runtime."""
-    from neurobrix.nbx import NBXContainer
-    PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")
-    get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
     from neurobrix.core.runtime.executor import RuntimeExecutor
-    from neurobrix.core.config import get_output_processing
 
     # A confirmation run serves the certified directory only (the owner's method, 2026-09-28):
     # said to the engine before any kernel is defined, and never answered by a daemon, whose
@@ -762,105 +856,37 @@ def cmd_run(args):
         from nbxtensor.backend.launcher import prewarm_compiler
         prewarm_compiler()          # Triton's 1.3 s cache key, computed while the model loads
 
-    # 1. Load NBX Container
+    # 1-2. Load NBX Container, validate mode/gates, and solve hardware allocation (shared with `neurobrix plan`)
     log.debug("[1/4] Loading NBX container...")
     from neurobrix.core.runtime import run_timings
     run_timings.open_container()
-    container = NBXContainer.load(str(nbx_path))
-
-    # DATA-DRIVEN: Validate inputs against family YAML inputs.required spec
-    manifest = container.get_manifest() or {}
-
-    # CHAIN OF CUSTODY. The runtime cache is keyed by model NAME, so a local
-    # re-build silently replaces the graph of a published model under an
-    # unchanged name — and nothing in the run said which container had
-    # actually executed. That produced a wrong verdict on 2026-09-02: a probe
-    # reported "fails at HEAD on the hub container" while running a build that
-    # had overwritten it eight hours earlier. Naming the container on every
-    # run is what makes that impossible to repeat silently.
+    try:
+        planned = plan_container(
+            nbx_path,
+            args,
+            execution_mode,
+            model_label=args.model,
+            validate_inputs=True,
+            replan=not getattr(args, "explain_plan", False),
+            open_processors=True,
+            check_execution_door=not getattr(args, "explain_plan", False),
+        )
+    except _PlanGateRefusal as e:
+        log.error(f"Error: {e}")
+        sys.exit(1)
+    container = planned["container"]
+    manifest = planned["manifest"]
     _built = manifest.get("created_at")
     if _built:
         log.debug(f"Container: built {_built}  ({nbx_path})")
-
-    family = manifest.get("family")
-    if family is None:
-        log.error(f"Error: 'family' missing in manifest for '{args.model}'.")
-        sys.exit(1)
-
-    from neurobrix.core.runtime.output_dispatch import validate_required_inputs, resolve_mode, get_family_config
-    try:
-        validate_required_inputs(family, args)
-        mode = resolve_mode(family, args)
-    except RuntimeError as e:
-        log.error(f"Error: {e}")
-        sys.exit(1)
-
-    # Multimodal-strict build/mode coherence: a Janus-style .nbx is built
-    # for ONE generation_type at build time. If the user asks for a mode the
-    # build cannot serve, error clearly here instead of running the image AR
-    # path and writing image tokens to a .txt.
-    cache_path = container._cache_path
-    assert cache_path is not None
-    _topo_path = cache_path / "topology.json"
-    if _topo_path.exists():
-        with open(_topo_path) as f:
-            _topo = json.load(f)
-        from neurobrix.core.runtime.build_modes import build_refuses_mode
-        _refusal = build_refuses_mode(_topo, mode)
-        if _refusal:
-            log.error(f"Error: '{args.model}': {_refusal}. Re-import a container built for that mode to use it.")
-            sys.exit(1)
-        # Speech capability gates — scoped to multimodal_strict families
-        # (the generative-speech leg: builds where --mode audio routes
-        # through topology.flow.speech). Audio-native families (tts, stt,
-        # audio_llm) serve mode "audio" through their own flow handlers,
-        # closed in both engines — these gates must never fire for them.
-        _mm_strict = get_family_config(family).get("modes", {}).get("multimodal_strict", False)
-        if _mm_strict and mode == "audio":
-            # All four engines serve --mode audio: the compiled leg
-            # (core/flow/speech.py) and its R33-pure triton mirror
-            # (triton/flow/speech.py) consume the same contract and the
-            # same graphs (P-OMNI-GEN §1, R30).
-            # --mode audio requires the generative-speech contract in the
-            # container (topology.flow.speech, emitted from the model's
-            # declared registry contract). Builds without it refuse HERE.
-            if not _topo.get("flow", {}).get("speech"):
-                log.error(f"Error: this '{args.model}' build carries no generative-speech contract (topology.flow.speech). "
-                          f"--mode audio requires a speech-declaring build (P-OMNI-GEN speech leg).")
-                sys.exit(1)
-
-    neural_components = container.get_neural_components()
-    log.debug(f"   Components: {[c.name for c in neural_components]}")
-    # The sub-components the container declares (neurobrix/processors), present and verified before anything is
-    # planned: fetched once at a first run, said in two lines; nothing at all for a container that declares none
-    from neurobrix.processors import open_declared
-    open_declared(manifest, cache_path, [c.name for c in neural_components])
-
-    # 2. Prism Allocation
-    log.debug("[2/4] Solving hardware allocation...")
-    hardware_id = args.hardware or get_or_create_default_profile()
-    # A generated profile measures, once, the device and host facts Prism's time estimate reads and neither it nor its
-    # vendor file states; the loader's rate is measured by the loader itself at its first real load (S2, 2026-10-27)
-    launch_profile = _branch_door.names("prism", "loader", "launch_profile")[0]
-    hw_profile = launch_profile(hardware_id, execution_mode, container_dir=cache_path)
-    log.debug(f"   Profile: {hw_profile.id} ({hw_profile.total_vram_gb:.1f} GB)")
-
-    # Build InputConfig for activation profiling (cache_path: the container's, read and asserted above)
-    cached_defaults = container_defaults(cache_path)
-    note_the_size(cached_defaults, args)              # the vendor size note, when the request names another size
-    input_config = request_input_config(args, manifest, family, cache_path)
-    # The resolved request the inputs below are built from — the same values Prism plans with.
+    family = planned["family"]
+    mode = planned["mode"]
+    cache_path = planned["cache_path"]
+    hw_profile = planned["hw_profile"]
+    cached_defaults = planned["cached_defaults"]
+    input_config = planned["input_config"]
     height, width, num_frames = input_config.height, input_config.width, input_config.num_frames
-
-    solver = PrismSolver()
-    # The mode reaches Prism: `layer_streaming` cuts the graph the EXECUTOR will run, and
-    # the two branches rewrite it differently before running.
-    execution_plan = solver.solve_smart(container, hw_profile, input_config, mode=execution_mode,
-                                        replan=not getattr(args, "explain_plan", False))
-    # The execution door (the owner, 2026-10-25): a plan sized by the pool's facts whose pool holds less NOW is
-    # refused by name here, before anything is loaded; a dry run (--explain-plan) prints the plan and the door's verdict.
-    if getattr(execution_plan, "execution_door", None) and not getattr(args, "explain_plan", False):
-        raise RuntimeError(execution_plan.execution_door)
+    execution_plan = planned["execution_plan"]
 
     # Apply CPU optimizations from hardware profile
     if hw_profile.cpu:

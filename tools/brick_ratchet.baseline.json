@@ -60,7 +60,7 @@
     0
    ],
    "src/neurobrix/cli/__init__.py::create_parser": [
-    319,
+    318,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [
@@ -104,7 +104,7 @@
     2
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    327,
+    299,
     4
    ],
    "src/neurobrix/cli/commands/run.py::request_input_config": [
@@ -622,10 +622,6 @@
    "src/neurobrix/nbx/cache.py::NBXCache._extract_into": [
     74,
     2
-   ],
-   "src/neurobrix/nbx/container.py::NBXContainer.get_shard_sizes": [
-    25,
-    5
    ],
    "src/neurobrix/nbx/container.py::NBXContainer.load": [
     58,
@@ -1288,9 +1284,9 @@
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
    "src/neurobrix/core/runtime/graph_executor.py": 3278,
    "src/neurobrix/pytorch/prism/autodetect.py": 1799,
-   "src/neurobrix/pytorch/prism/solver.py": 6051,
+   "src/neurobrix/pytorch/prism/solver.py": 6006,
    "src/neurobrix/triton/prism/autodetect.py": 1813,
-   "src/neurobrix/triton/prism/solver.py": 6185,
+   "src/neurobrix/triton/prism/solver.py": 6140,
    "src/neurobrix/triton/sequence.py": 2452
   },
   "mute": [
@@ -1374,6 +1370,7 @@
    "src/neurobrix/triton/prism/arena_probe.py": "src/neurobrix/pytorch/prism/arena_probe.py",
    "src/neurobrix/triton/prism/attention_scratch.py": "src/neurobrix/pytorch/prism/attention_scratch.py",
    "src/neurobrix/triton/prism/autodetect.py": "src/neurobrix/pytorch/prism/autodetect.py",
+   "src/neurobrix/triton/prism/block_parser.py": "src/neurobrix/pytorch/prism/block_parser.py",
    "src/neurobrix/triton/prism/chunked_region.py": "src/neurobrix/pytorch/prism/chunked_region.py",
    "src/neurobrix/triton/prism/common/__init__.py": "src/neurobrix/pytorch/prism/common/__init__.py",
    "src/neurobrix/triton/prism/common/allocation.py": "src/neurobrix/pytorch/prism/common/allocation.py",
