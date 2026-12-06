@@ -1985,11 +1985,9 @@ class GraphExecutor:
         if mode not in ("triton", "triton_sequential"):
             return None
         from nbxtensor.quant.quantized_tensor import STORAGE_LEAVES
-        for leaf in STORAGE_LEAVES:
-            if key.endswith("." + leaf):
-                name = key[: -len(leaf) - 1] + ".weight"
-                return name if name in weights else None
-        return None
+        leaf = next((lf for lf in STORAGE_LEAVES if key.endswith("." + lf)), None)
+        name = None if leaf is None else key[: -len(leaf) - 1] + ".weight"
+        return name if name is not None and name in weights else None
 
     def _borrow(self, only):
         """Split a load set: the keys this executor's lender already holds (taken by reference,
