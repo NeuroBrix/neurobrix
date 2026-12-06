@@ -19,6 +19,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -273,7 +274,9 @@ def test_rocm_xpu_and_mps_are_read_with_their_own_torch_calls(monkeypatch):
     _stand_in_mps(monkeypatch)
     (mps,) = hf.read_here(1)
     assert mps["facts"] == {"device_memory_budget_bytes": {"value": 19069665280,
-                                                           "source": "torch.mps.recommended_max_memory"}}
+                                                           "source": "torch.mps.recommended_max_memory"},
+                            "state_page_granule_bytes": {"value": os.sysconf("SC_PAGE_SIZE"),
+                                                         "source": "os.sysconf.SC_PAGE_SIZE"}}
 
 
 def test_a_torch_that_sees_no_accelerator_is_marked_once_per_engine_and_torch(monkeypatch):
@@ -407,6 +410,20 @@ def test_on_hip_the_page_granule_is_the_documented_rocm_policy():
     source = hf.policies()["memory.state_page_granule_bytes"]["source"]
     hosts = {urlparse(u).hostname for u in re.findall(r"https?://\S+", source)}
     assert any(host == "rocm.docs.amd.com" for host in hosts)           # the hip policy cites ROCm's own page
+
+
+def test_on_apple_the_page_granule_is_the_machines_page_read_at_first_launch(monkeypatch):
+    """CodeRabbit PR126 m2: an Apple chip whose vendor file states no page granule (the M1: no hand value) takes, on
+    the PyTorch branch, the machine's page size read at first launch (os.sysconf SC_PAGE_SIZE, macOS's vm_page_size),
+    which the compiled paged KV cache reads (core/module/cache/factory.paged_params); never a policy, never a default."""
+    _stand_in_mps(monkeypatch)
+    monkeypatch.setattr(os, "sysconf", lambda name: 16384 if name == "SC_PAGE_SIZE" else pytest.fail(name))
+    (mps,) = hf.read_here(1)
+    m1 = {"brand": "apple", "architecture": "apple_silicon", "compute_capability": "apple-m1", "model": "Apple M1",
+          "memory_mb": 10922}
+    hf.declare([dict(m1, torch_facts=mps["facts"])], vendor_profile_for_device)
+    assert get_vendor_config("apple", "apple_m1")["memory"]["state_page_granule_bytes"] == 16384
+    assert "metal" not in hf.policies()["memory.state_page_granule_bytes"]["per_backend"]   # read, not a policy
 
 
 def test_devices_of_one_file_that_read_differently_give_it_no_read():

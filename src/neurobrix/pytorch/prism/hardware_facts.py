@@ -4,9 +4,10 @@ per branch); this one never reaches nbxtensor, not in this process, not in its r
 
 TORCH'S OWN READS. `torch.cuda.get_device_properties` (shared memory per block, multiprocessor count, total memory,
 integrated: CUDA and ROCm), `torch.xpu.get_device_properties` (shared local memory, subslices, total memory,
-integrated), `torch.mps.recommended_max_memory` (Metal's recommendedMaxWorkingSetSize). Each fact keeps the key of the
+integrated), `torch.mps.recommended_max_memory` (Metal's recommendedMaxWorkingSetSize), and on Apple silicon the machine's page size
+(`os.sysconf("SC_PAGE_SIZE")`, the page of the memory the GPU shares). Each fact keeps the key of the
 1815 contract and `{"value", "source"}`, `source` naming the torch call (`TORCH_SOURCES`). A fact torch has no call
-for is absent by name (`NOT_IN_TORCH`: the page granule, the VMM granularity); a vendor file states it, else a policy
+for is absent by name (`NOT_IN_TORCH`: the page granule off Apple, the VMM granularity); a vendor file states it, else a policy
 (`config/vendors/policies.yml`, engine data), else its reader refuses it by name.
 
 WRITTEN ONCE. At first launch every device of the generated hardware profile gains a `torch_facts:` block, the profile
@@ -73,10 +74,13 @@ TORCH_SOURCES = {
             "shared_memory_per_block_bytes": "torch.xpu.get_device_properties.local_mem_size",
             "compute_units": "torch.xpu.get_device_properties.gpu_subslice_count",
             "device_memory_budget_bytes": "torch.xpu.get_device_properties.total_memory"},
-    "mps": {"device_memory_budget_bytes": "torch.mps.recommended_max_memory"},
+    "mps": {"device_memory_budget_bytes": "torch.mps.recommended_max_memory",
+            "state_page_granule_bytes": "os.sysconf.SC_PAGE_SIZE"},
 }
 
-#: The facts torch has no call for: absent on the PyTorch branch, said by name.
+#: The facts torch has no call for: absent on the PyTorch branch, said by name. On Apple silicon the page granule is
+#: read all the same, from the host: the GPU shares the machine's memory, mapped in its VM pages (os.sysconf
+#: SC_PAGE_SIZE, macOS's vm_page_size; `TORCH_SOURCES["mps"]`).
 NOT_IN_TORCH = {
     "state_page_granule_bytes": "torch states no memory transaction, cache line or page granule of a device",
     "vmm_granularity_bytes": "torch exposes no cuMemGetAllocationGranularity / hipMemGetAllocationGranularity / "
@@ -160,8 +164,11 @@ def _torch_facts(torch, platform: str, index: int) -> Dict[str, Any]:
     if platform == "xpu":
         return _props_facts(platform, torch.xpu.get_device_properties(int(index)))
     if platform == "mps":
+        import os
+
         class _Mps:
             recommended_max_memory = int(torch.mps.recommended_max_memory())
+            SC_PAGE_SIZE = int(os.sysconf("SC_PAGE_SIZE"))       # the unified memory's page: macOS's vm_page_size
         return _props_facts(platform, _Mps)
     raise FactsNotRead(f"facts not read: no torch reader for platform {platform!r}")
 

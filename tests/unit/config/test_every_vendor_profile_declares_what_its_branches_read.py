@@ -45,7 +45,8 @@ ENGINE_VENDORS = CONFIG_ROOT / "vendors"
 #: A gap not listed fails; a listed gap that is filled fails until it leaves the list.
 #: Ampere and Hopper join them: the queue figures they stated were Volta's, copied, never measured there (deleted).
 #: AMD's page granule on the PyTorch branch is no gap: torch states none, and policies.yml states the documented ROCm
-#: line for hip (128 B, the largest line ROCm documents).
+#: line for hip (128 B, the largest line ROCm documents). Apple's is no gap either: on the PyTorch branch it is the
+#: machine's page size, read at first launch (os.sysconf SC_PAGE_SIZE), so no Apple file needs a hand value.
 _FLOOR = ("memory.deferred_drain_floor_bytes",)
 _COMPILED_NOT_MEASURED = ("memory.compiled_allocator_retention",)
 KNOWN_GAPS = {
@@ -55,12 +56,6 @@ KNOWN_GAPS = {
        for n in ("cdna", "cdna2", "cdna3", "cdna4", "rdna3", "rdna4")},
     **{("intel", n): frozenset(_FLOOR + _COMPILED_NOT_MEASURED)
        for n in ("arl_h", "arl_s", "bmg", "dg2", "lnl", "mtl", "ptl_h", "ptl_u", "pvc", "wcl", "xe_lp")},
-    # Apple chips other than the M4 Pro (measured) and the family file: no page granule is stated, and no policy states
-    # one for metal (the PyTorch branch reads none from torch)
-    **{("apple", n): frozenset(("memory.state_page_granule_bytes",))
-       for n in ("apple_m1", "apple_m1_max", "apple_m1_pro", "apple_m1_ultra", "apple_m2", "apple_m2_max",
-                 "apple_m2_pro", "apple_m2_ultra", "apple_m3", "apple_m3_max", "apple_m3_pro", "apple_m3_ultra",
-                 "apple_m4", "apple_m4_max", "apple_m5", "apple_m5_max", "apple_m5_pro", "apple_m5_ultra", "apple_m6")},
 }
 
 
