@@ -146,7 +146,8 @@ def test_corrupt_cp1252_generated_profile_is_logged_and_remeasured(branch, tmp_p
     monkeypatch.setattr(loader, "HARDWARE_DIR", tmp_path / "pkg_hw")
     monkeypatch.setattr(loader, "GENERATED_DIR", hw_dir)
     monkeypatch.setattr(autodetect, "_visible_set_tag", lambda: "abcd1234")
-    monkeypatch.setattr(intel_refusal, "stale", lambda: False)
+    if branch == "triton":                    # the PyTorch side drops no Intel refusal record (its twin has no stale)
+        monkeypatch.setattr(intel_refusal, "stale", lambda: False)
     monkeypatch.setattr(autodetect, "_describes_the_whole_machine", lambda _data: False)
 
     detect_calls = []

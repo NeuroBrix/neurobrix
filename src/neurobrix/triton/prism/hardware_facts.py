@@ -244,12 +244,23 @@ def _stamped(profile: Dict[str, Any]) -> bool:
 
 def complete(profile: Dict[str, Any]) -> bool:
     """An older generated profile (no `facts_read`, or another engine version's): its devices read once, in place.
-    True when the profile changed (the caller writes it atomically)."""
+    An Intel device the PyTorch side detected carries no largest single allocation (torch.xpu states none): the bound
+    of this engine's arena is asked of Level Zero, the device matched by its runtime index and its PCI id (one not
+    matched stays without it: the loader refuses a unified one by name). True when the profile changed (the caller
+    writes it atomically)."""
+    intel = [d for d in profile.get("devices") or [] if d.get("brand") == "intel" and "max_allocation_mb" not in d]
+    if intel:
+        from nbxtensor.backend import level_zero
+        ze = level_zero.gpu_facts() or []
+        for d in (d for d in intel if isinstance(d.get("index"), int) and d["index"] < len(ze)):
+            if str(d.get("pci_id")).endswith(f":{ze[d['index']]['pci_device_id']:04x}"):
+                d["max_allocation_mb"] = ze[d["index"]]["max_allocation_bytes"] >> 20
+    allocated = any("max_allocation_mb" in d for d in intel)
     if _stamped(profile) or not profile.get("devices"):
-        return False
+        return allocated
     before = profile.get(MARK)
     stamp(profile)
-    return profile.get(MARK) != before
+    return profile.get(MARK) != before or allocated
 
 
 def device_memory_budget_bytes(index: int = 0) -> int:

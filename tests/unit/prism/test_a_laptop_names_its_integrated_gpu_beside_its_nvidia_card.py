@@ -31,6 +31,8 @@ def laptop(monkeypatch):
         monkeypatch.setattr(A, "_listed_gpus", lambda: listed)
         monkeypatch.setattr(A, "_parse_nvidia_smi", lambda: [dict(RTX)])
         monkeypatch.setattr(A, "_device_mask", lambda: None)
+        import torch
+        monkeypatch.setattr(torch.xpu, "is_available", lambda: False)    # a CUDA build of torch: no XPU
         for name in ("_parse_rocm", "_parse_tenstorrent", "_parse_moore_threads", "_parse_biren", "_parse_iluvatar",
                      "_parse_cambricon"):
             monkeypatch.setattr(A, name, lambda: [])
@@ -50,7 +52,7 @@ def test_an_intel_integrated_gpu_is_named_beside_the_nvidia_card(laptop, os_type
     assert brand == "nvidia" and A._driven(devices) == [RTX]
     (igpu,) = A._refusals(devices)
     assert igpu["pci_id"] == "8086:9a60" and igpu["integrated"] is True and igpu["platform"].startswith("Tiger Lake")
-    assert "Level Zero loader" in igpu["refused"]          # Gen12 is tried since 2026-11-10; here its runtime is absent
+    assert "torch.xpu" in igpu["refused"]          # Gen12 is tried since 2026-11-10; here torch drives no XPU
 
 
 @pytest.mark.parametrize("os_type", ["Linux", "Windows"])

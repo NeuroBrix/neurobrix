@@ -14,7 +14,7 @@ Supports:
   CPU        — x86_64 (AVX2/AVX512/AMX), ARM64 (NEON), RISC-V
   NVIDIA     — nvidia-smi
   AMD        — rocm-smi / rocminfo
-  Intel      — the PCI bus (sysfs / Win32_VideoController) + Level Zero
+  Intel      — the PCI bus (sysfs / Win32_VideoController) + torch.xpu
   Apple      — system_profiler / MPS
   Tenstorrent — tt-smi
   Moore Threads — mtsmi
@@ -390,9 +390,6 @@ def get_or_create_default_profile() -> str:
 
     hardware_id = f"default-{tag}"
     path = HARDWARE_DIR / f"{hardware_id}.yml"
-    from neurobrix.pytorch.prism import intel_refusal
-    if path.exists() and intel_refusal.stale():       # an Intel refusal recorded under another driver / nbxtensor
-        path.unlink()                                  # version: the machine is detected again, the chip tried again
     if path.exists():
         _complete_measured_fields(path, update_shared=True)
     else:
@@ -979,7 +976,7 @@ def _detect_gpus(os_type: str) -> Tuple[List[Dict[str, Any]], str]:
 def _detect_gpus_linux() -> Tuple[List[Dict[str, Any]], str]:
     """
     Linux GPU detection cascade:
-    nvidia-smi → rocm → Intel (the PCI bus + Level Zero) → tt-smi → chinese SMI → the PCI bus → no device.
+    nvidia-smi → rocm → Intel (the PCI bus + torch.xpu) → tt-smi → chinese SMI → the PCI bus → no device.
 
     A detector's answer stands when it drives one device; the GPUs it found and could not drive ride with it, refused
     by name (`_refused`). When none drives anything, every GPU the PCI bus lists is refused by name and the machine
@@ -1032,7 +1029,7 @@ def _detect_gpus_darwin() -> Tuple[List[Dict[str, Any]], str]:
 def _detect_gpus_windows() -> Tuple[List[Dict[str, Any]], str]:
     """
     Windows GPU detection cascade:
-    nvidia-smi → rocm-smi → Intel (Win32_VideoController + Level Zero) → Win32_VideoController → no device
+    nvidia-smi → rocm-smi → Intel (Win32_VideoController + torch.xpu) → Win32_VideoController → no device
     """
     for detector, brand in [
         (_parse_nvidia_smi, "nvidia"),
@@ -1234,7 +1231,9 @@ def _refusals(devices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 @functools.lru_cache(maxsize=1)
 def _pci_platforms() -> Dict[int, Dict[str, Any]]:
     """{vendor id: {device id: platform row}} of `config/vendors/pci_platforms.yml` (the kernel's PCI id tables, each
-    row with its source), with each vendor's `no_target` reasons resolved into the rows."""
+    row with its source), with each vendor's `no_target` reasons resolved into the rows, and the device file that
+    drives an id (its `targets`: `target`, the file's name, and `compute_capability`, its compiler target) into that
+    id's row. A target id no platform row lists is refused by name: the table is malformed."""
     from neurobrix.core.config.loader import CONFIG_ROOT
     data = yaml.safe_load((CONFIG_ROOT / "vendors" / "pci_platforms.yml").read_text(encoding="utf-8")) or {}
     out: Dict[int, Dict[str, Any]] = {}
@@ -1244,6 +1243,12 @@ def _pci_platforms() -> Dict[int, Dict[str, Any]]:
         for row in vendor.get("platforms") or []:
             row = dict(row, no_target=reasons[row["no_target"]] if row.get("no_target") else None)
             rows.update({int(i): row for i in row["ids"]})
+        for name, target in (vendor.get("targets") or {}).items():
+            for i in target["ids"]:
+                if int(i) not in rows:
+                    raise ValueError(f"config/vendors/pci_platforms.yml: target {name} lists {int(i):#06x}, which no "
+                                     f"platform row lists")
+                rows[int(i)] = dict(rows[int(i)], target=name, compute_capability=str(target["compute_capability"]))
     return out
 
 
@@ -1261,66 +1266,62 @@ def _refused(gpu: Dict[str, Any], why: str) -> Dict[str, Any]:
 
 
 def _parse_xpu() -> List[Dict[str, Any]]:
-    """The Intel GPUs the operating system lists (`_listed_gpus`), each driven or refused by name. One is DRIVEN when a
-    device file lists its PCI id (nbxtensor/backend/devices/intel, `pci_device_ids`: the architecture Intel's compiler
-    targets) and the Level Zero loader reports it; its facts are then the device's own (`level_zero.gpu_facts`): its
-    integration with the host, the memory it may hold and its largest single allocation. No oneAPI tool is asked
-    (xpu-smi and sycl-ls are absent from an ordinary machine: they made every Intel laptop a GPU of architecture
-    "unknown", whose plan was refused)."""
+    """The Intel GPUs the operating system lists (`_listed_gpus`), each driven or refused by name. One is DRIVEN when the
+    engine's PCI table names the device file of its PCI id (`config/vendors/pci_platforms.yml`, `intel.targets`: the
+    architecture Intel's compiler targets, held equal to the library's device files by a test) and torch reports it
+    (`torch.xpu.get_device_properties`); its facts are then the device's own as torch states them: its name, its
+    integration with the host and the memory it may hold. Torch states no largest single allocation: this side writes
+    none (its compiled engine allocates each tensor apart; the Triton side, whose arena it bounds, asks Level Zero for
+    it). No oneAPI tool is asked (xpu-smi and sycl-ls are absent from an ordinary machine: they made every Intel laptop
+    a GPU of architecture "unknown", whose plan was refused)."""
     intel = [g for g in _listed_gpus() if _PCI_VENDOR_MAP.get(f"{g['vendor_id']:04x}") == "intel"]
     if not intel:
         return []
-    from nbxtensor.backend import device_files, level_zero
-    facts = level_zero.gpu_facts()
+    import torch
+    props = ([torch.xpu.get_device_properties(i) for i in range(torch.xpu.device_count())]
+             if torch.xpu.is_available() else None)
     taken: set = set()
     out = []
     for gpu in intel:
         row = _pci_platforms().get(gpu["vendor_id"], {}).get(gpu["device_id"]) or {}
-        found = device_files.for_pci_id("intel", gpu["device_id"])
-        if found is None:
-            out.append(_refused(gpu, row.get("no_target") or "no device file lists its PCI id (nbxtensor/backend/"
-                                                              "devices/intel/*.yml, pci_device_ids)"))
+        if not row.get("target"):
+            out.append(_refused(gpu, row.get("no_target") or "no device file lists its PCI id (config/vendors/"
+                                                              "pci_platforms.yml, intel.targets)"))
             continue
-        if facts is None:
-            out.append(_refused(gpu, f"the Level Zero loader ({', '.join(level_zero.LIBS)}), through which Intel GPUs "
-                                     f"are driven, is not installed — `neurobrix doctor` names the packages; then "
-                                     f"delete the generated hardware profile to detect the machine again"))
+        if props is None:
+            out.append(_refused(gpu, f"this torch {torch.__version__} drives no Intel GPU (torch.xpu.is_available() is "
+                                     f"False: it takes an XPU build of torch and Intel's GPU driver) — install them, "
+                                     f"then delete the generated hardware profile to detect the machine again"))
             continue
-        index = next((i for i, f in enumerate(facts) if f["pci_device_id"] == gpu["device_id"] and i not in taken),
-                     None)
+        index = next((i for i, p in enumerate(props) if int(p.device_id) == gpu["device_id"] and i not in taken), None)
         if index is None:
-            out.append(_refused(gpu, "the Level Zero loader reports no such GPU (the Intel compute runtime is not "
-                                     "installed for it) — `neurobrix doctor` names the packages"))
+            out.append(_refused(gpu, "torch.xpu reports no such GPU (the Intel compute runtime is not installed for "
+                                     "it) — `neurobrix doctor` names the packages"))
             continue
         taken.add(index)
-        from neurobrix.pytorch.prism import intel_refusal
-        why = intel_refusal.recorded(f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}")
-        if why:                              # refused at run time under these versions: planned without, said
-            out.append(_refused(gpu, why))
-            continue
-        out.append(_intel_device(index, facts[index], found, gpu))
+        out.append(_intel_device(index, props[index], row, gpu))
     return out
 
 
-def _intel_device(index: int, fact: Dict[str, Any], found: Tuple[str, Dict[str, Any]],
-                  gpu: Dict[str, Any]) -> Dict[str, Any]:
-    """The profile's device of an Intel GPU Level Zero reports: its architecture is its device file's (the compiler's
-    target), its precision the engine's half of that file, its memory the device's. An integrated GPU draws on the
-    host's memory: it is described as unified (`memory_mb` what the driver lets it hold, `host_memory_mb` the machine's,
-    `max_allocation_mb` its largest single allocation) and Prism plans it as one pool with the host."""
-    name, desc = found
+def _intel_device(index: int, props: Any, row: Dict[str, Any], gpu: Dict[str, Any]) -> Dict[str, Any]:
+    """The profile's device of an Intel GPU torch reports (`props`: torch.xpu.get_device_properties): its architecture
+    is its device file's (`row`, the engine's PCI table: the compiler's target), its precision the engine's half of that
+    file, its memory the device's. An integrated GPU draws on the host's memory: it is described as unified
+    (`memory_mb` what the driver lets it hold, `host_memory_mb` the machine's) and Prism plans it as one pool with the
+    host."""
+    name = row["target"]
     from neurobrix.core.config.loader import get_vendor_config
     precision = get_vendor_config("intel", name, side="pytorch").get("precision") or {}
     dtypes = ["float32"] + [d for d, key in (("float16", "supports_fp16"), ("bfloat16", "supports_bf16"))
                             if precision.get(key)]
+    integrated = bool(props.is_integrated_gpu)
     dev: Dict[str, Any] = {
-        "index": index, "brand": "intel", "model": fact["name"], "memory_mb": fact["memory_bytes"] >> 20,
-        "compute_capability": str(desc["compute_capability"]), "supports_dtypes": dtypes, "architecture": name,
-        "pcie_version": "N/A" if fact["integrated"] else _detect_pcie_version_sysfs(gpu.get("bus") or ""),
+        "index": index, "brand": "intel", "model": str(props.name), "memory_mb": int(props.total_memory) >> 20,
+        "compute_capability": row["compute_capability"], "supports_dtypes": dtypes, "architecture": name,
+        "pcie_version": "N/A" if integrated else _detect_pcie_version_sysfs(gpu.get("bus") or ""),
         "pci_id": f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}",
-        "max_allocation_mb": fact["max_allocation_bytes"] >> 20,
     }
-    if fact["integrated"]:
+    if integrated:
         dev["unified_memory"] = True
     return dev
 

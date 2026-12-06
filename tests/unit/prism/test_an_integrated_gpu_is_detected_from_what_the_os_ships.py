@@ -16,19 +16,23 @@ No Intel machine is in the lab. Every output below is a REAL one, cited:
   — the values of that dump in ConvertTo-Json's form.
 - Iris Xe on Windows: the dxdiag card name of a Dell XPS 17 (https://www.dell.com/community/en/conversations/xps/drop-in-vram-clk-from-9001mhz-to-405mhz/677ced26db356218a151c1df)
   and the hardware id PCI\\VEN_8086&DEV_9A49&SUBSYS_3F9B17AA&REV_01 (driveridentifier.com, a search snippet).
-The Level Zero facts of a driven chip are not an observed output (none was found): they follow compute-runtime's own
-formula for an integrated GPU's global memory, min(RAM, GTT) x 0.94 - 450 MB (shared/source/device/device.cpp,
+The facts of a driven chip are not an observed output (none was found): they follow compute-runtime's own formula for
+an integrated GPU's global memory, min(RAM, GTT) x 0.94 - 450 MB (shared/source/device/device.cpp,
 drm_memory_manager.cpp), and its 4 GB default single allocation (programmers-guide/ALLOCATIONS_GREATER_THAN_4GB.md).
+The PyTorch side reads them through torch.xpu (`get_device_properties`: device_id, name, total_memory,
+is_integrated_gpu), which states no largest single allocation; the Triton side through Level Zero (`gpu_facts`). This
+file runs the PyTorch twin; the same machine is faked to both.
 
 What this file does if the code were wrong: an Intel GPU written as "unknown", an invented memory, a vendor tool asked,
-a chip no backend drives planned on, the machine refused whole, a driven integrated chip not unified or without its
-largest allocation, a refusal without its reason, the Display-controller class (0x0380) missed — red.
+a chip no backend drives planned on, the machine refused whole, a driven integrated chip not unified, a unified profile
+without its largest allocation loaded by the Triton loader, a refusal without its reason, the Display-controller class (0x0380) missed — red.
 """
 from __future__ import annotations
 
 import functools
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -66,7 +70,9 @@ def _lspci_rows(text):
 
 def _machine(monkeypatch, tmp_path, *, lspci="", windows=None, level_zero=None, klass=None):
     """A machine seen through its operating system: its sysfs PCI tree (from the lspci lines), its lspci, its
-    PowerShell CIM answer on Windows, its Level Zero loader (None: not installed). Every vendor tool is absent."""
+    PowerShell CIM answer on Windows, its Intel GPUs' runtime (`level_zero`: their facts, None when not installed) as
+    Level Zero states them to the Triton side and torch.xpu to the PyTorch side. Every vendor tool is absent."""
+    import torch
     from nbxtensor.backend import level_zero as ze
     from neurobrix.core.runtime import pci
     root = tmp_path / "sys_bus_pci_devices"
@@ -95,6 +101,11 @@ def _machine(monkeypatch, tmp_path, *, lspci="", windows=None, level_zero=None, 
         raise AssertionError(f"detection asked {cmd!r}")
     monkeypatch.setattr(autodetect.subprocess, "run", run)
     monkeypatch.setattr(ze, "gpu_facts", lambda lib=None: level_zero)
+    props = [SimpleNamespace(device_id=f["pci_device_id"], name=f["name"], is_integrated_gpu=f["integrated"],
+                             total_memory=f["memory_bytes"]) for f in level_zero or []]
+    monkeypatch.setattr(torch.xpu, "is_available", lambda: bool(props))
+    monkeypatch.setattr(torch.xpu, "device_count", lambda: len(props))
+    monkeypatch.setattr(torch.xpu, "get_device_properties", lambda index=None: props[int(index or 0)])
     monkeypatch.setattr(autodetect.platform, "system", lambda: "Windows" if windows is not None else "Linux")
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     return asked
@@ -108,15 +119,16 @@ def _profile(monkeypatch, os_type="Linux", ram_mb=32 * 1024):
     return autodetect.detect_hardware()
 
 
-def _loaded(monkeypatch, tmp_path, data):
-    from neurobrix.pytorch.prism import loader
+def _loaded(monkeypatch, tmp_path, data, side="pytorch"):
+    import importlib
+    loader = importlib.import_module(f"neurobrix.{side}.prism.loader")
     monkeypatch.setattr(loader, "GENERATED_DIR", tmp_path)
     (tmp_path / "default-igpu.yml").write_text(yaml.safe_dump(data, sort_keys=False))
     return loader.load_profile("default-igpu")
 
 
 def _ze(device_id, name, ram_mb=32 * 1024, integrated=True):
-    """Level Zero's facts of one integrated GPU, by compute-runtime's formula (module docstring)."""
+    """The facts of one integrated GPU, by compute-runtime's formula (module docstring)."""
     return [{"pci_device_id": device_id, "name": name, "integrated": integrated,
              "memory_bytes": int(ram_mb * (1 << 20) * 0.94) - 450 * (1 << 20), "max_allocation_bytes": 4 * GIB}]
 
@@ -130,9 +142,9 @@ def test_a_tiger_lake_laptop_is_refused_by_name_and_plans_on_its_cpu(monkeypatch
     assert tgl["model"] == "Intel Corporation TigerLake-LP GT2 [Iris Xe Graphics]" and tgl["bus"] == "0000:00:02.0"
     assert (tgl["platform"], tgl["integrated"]) == ("Tiger Lake (Gen12, Xe-LP)", True)
     assert (dg1["platform"], dg1["integrated"]) == ("DG1 (Gen12, Xe-LP)", False)
-    # Gen12 is TRIED since 2026-11-10 (the owner's order: devices/intel/xe_lp.yml, experimental); this laptop has no
-    # Level Zero loader, and THAT is the reason it is refused, with what to install
-    assert "Level Zero loader" in tgl["refused"] and "Level Zero loader" in dg1["refused"]
+    # Gen12 is TRIED since 2026-11-10 (the owner's order: devices/intel/xe_lp.yml, experimental); this laptop's torch
+    # drives no XPU, and THAT is the reason it is refused, with what it needs
+    assert "torch.xpu" in tgl["refused"] and "torch.xpu" in dg1["refused"]
     assert not {"xpu-smi", "sycl-ls"} & set(asked)                                       # no oneAPI tool is asked
     hw = _loaded(monkeypatch, tmp_path, profile)
     assert hw.devices == [] and [d["pci_id"] for d in hw.refused_devices] == ["8086:9a49", "8086:4905"]
@@ -148,11 +160,11 @@ def test_the_plan_of_a_machine_whose_gpu_is_refused_says_it_and_its_cpu_threads(
                          refused_devices=list(hw.refused_devices))
     said = explain_plan(plan)
     assert "device refused  Intel Corporation TigerLake-LP GT2 [Iris Xe Graphics] (8086:9a49, Tiger Lake (Gen12, " \
-           "Xe-LP), integrated): the Level Zero loader" in said
+           "Xe-LP), integrated): this torch" in said
     assert [d["pci_id"] for d in plan_record(plan)["refused_devices"]] == ["8086:9a49", "8086:4905"]
 
 
-def test_a_meteor_lake_laptop_with_level_zero_is_driven_as_unified_memory(monkeypatch, tmp_path):
+def test_a_meteor_lake_laptop_with_its_xpu_runtime_is_driven_as_unified_memory(monkeypatch, tmp_path):
     _machine(monkeypatch, tmp_path, lspci=METEOR_LAKE, level_zero=_ze(0x7D55, "Intel(R) Arc(TM) Graphics"))
     profile = _profile(monkeypatch)
     (dev,) = profile["devices"]
@@ -160,17 +172,17 @@ def test_a_meteor_lake_laptop_with_level_zero_is_driven_as_unified_memory(monkey
     assert (dev["brand"], dev["architecture"], dev["compute_capability"]) == ("intel", "mtl", "mtl")
     assert dev["unified_memory"] is True and dev["host_memory_mb"] == 32 * 1024
     assert dev["memory_mb"] == (int(32 * 1024 * (1 << 20) * 0.94) - 450 * (1 << 20)) >> 20     # the device's figure
-    assert dev["max_allocation_mb"] == 4096 and dev["pci_id"] == "8086:7d55"
+    assert "max_allocation_mb" not in dev and dev["pci_id"] == "8086:7d55"          # torch states none
     assert dev["supports_dtypes"] == ["float32", "float16"]          # mtl.yml: no bf16 declared (Xe-LPG, no XMX)
     spec = _loaded(monkeypatch, tmp_path, profile).devices[0]
-    assert spec.has_unified_memory and spec.get_device_string() == "xpu:0" and spec.max_allocation_mb == 4096
+    assert spec.has_unified_memory and spec.get_device_string() == "xpu:0" and spec.max_allocation_mb is None
 
 
-def test_a_chip_a_device_file_describes_is_refused_when_its_loader_is_missing(monkeypatch, tmp_path):
+def test_a_chip_a_device_file_describes_is_refused_when_torch_drives_no_xpu(monkeypatch, tmp_path):
     _machine(monkeypatch, tmp_path, lspci=METEOR_LAKE, level_zero=None)
     profile = _profile(monkeypatch)
     (refused,) = profile["refused_devices"]
-    assert profile["devices"] == [] and "Level Zero loader" in refused["refused"] and "doctor" in refused["refused"]
+    assert profile["devices"] == [] and "torch.xpu.is_available() is False" in refused["refused"]
     assert refused["platform"] == "Meteor Lake (Xe-LPG)" and refused["integrated"] is True
 
 
@@ -196,7 +208,7 @@ def test_a_windows_laptop_is_read_from_win32_videocontroller_and_refused_by_name
     devices, brand = autodetect._detect_gpus("Windows")
     (refused,) = devices
     assert brand == "none" and refused["platform"] == platform and refused["model"] == listed[0]["Name"]
-    assert "Level Zero loader" in refused["refused"] and "wmic" not in asked     # tried once its runtime is there
+    assert "torch.xpu" in refused["refused"] and "wmic" not in asked     # tried once its runtime is there
 
 
 def test_a_windows_laptop_whose_chip_a_backend_drives_is_unified(monkeypatch, tmp_path):
@@ -226,12 +238,15 @@ def test_windows_states_its_memory_through_cim_or_the_profile_is_refused(monkeyp
         autodetect._detect_cpu_windows()
 
 
-def test_a_unified_profile_without_its_largest_allocation_is_refused_whatever_its_vendor(monkeypatch, tmp_path):
+def test_a_unified_profile_without_its_largest_allocation_is_refused_by_the_triton_loader(monkeypatch, tmp_path):
+    """The PyTorch side's Intel profile carries no largest allocation (torch states none); the Triton loader, whose
+    engine's arena it bounds, refuses it by name — unless the Triton side completed it first (`hardware_facts.complete`,
+    test_the_triton_side_completes_the_largest_allocation_the_pytorch_side_could_not_read)."""
     _machine(monkeypatch, tmp_path, lspci=METEOR_LAKE, level_zero=_ze(0x7D55, "Intel(R) Arc(TM) Graphics"))
     profile = _profile(monkeypatch)
-    profile["devices"][0].pop("max_allocation_mb")
+    assert "max_allocation_mb" not in profile["devices"][0]
     with pytest.raises(ValueError, match="maxMemAllocSize"):
-        _loaded(monkeypatch, tmp_path, profile)
+        _loaded(monkeypatch, tmp_path, profile, side="triton")
 
 
 def test_the_platform_table_and_the_device_files_agree():
@@ -264,13 +279,14 @@ def test_a_profile_unified_only_through_its_architecture_is_asked_the_same():
     (`DeviceSpec.has_unified_memory`, the table of structure.py). The loader's door asks the device's answer, not the
     key (the Mac's review, 2026-11-08 21:20)."""
     import copy
+    from neurobrix.triton.prism import loader as triton_loader
     from tests.unit.prism._pinned_machine import APPLE_M4_PRO, profile
     old = copy.deepcopy(APPLE_M4_PRO)
     old["devices"][0].pop("unified_memory", None)
     old["devices"][0].pop("max_allocation_mb", None)
     assert old["devices"][0]["architecture"] == "apple_silicon"
     with pytest.raises(ValueError, match="max_allocation_mb"):
-        profile(old)
+        profile(old, loader=triton_loader)
 
 
 def test_an_intel_macs_integrated_gpu_is_refused_by_name_and_the_mac_plans_on_its_cpu(monkeypatch):
@@ -321,3 +337,29 @@ def test_a_tiger_lake_laptop_with_its_level_zero_runtime_is_tried(monkeypatch, t
     (dev,) = devices
     assert brand == "intel" and "refused" not in dev and dev["architecture"] == "xe_lp"
 
+
+
+@pytest.mark.parametrize("ze_id, completed", [(0x7D55, 4096), (0x56A0, None)])
+def test_the_triton_side_completes_the_largest_allocation_the_pytorch_side_could_not_read(monkeypatch, tmp_path,
+                                                                                         ze_id, completed):
+    """A profile the PyTorch side generated (no `max_allocation_mb`: torch.xpu states none) gains its Intel device's
+    largest allocation from Level Zero on the Triton side's first read (`triton/prism/hardware_facts.complete`, through
+    `_complete_measured_fields`), the device matched by its index and PCI id; a
+    device Level Zero reports under another PCI id gains nothing, and the Triton loader refuses it by name."""
+    from neurobrix.triton.prism import autodetect as triton_autodetect
+    _machine(monkeypatch, tmp_path, lspci=METEOR_LAKE, level_zero=_ze(0x7D55, "Intel(R) Arc(TM) Graphics"))
+    profile = _profile(monkeypatch)
+    path = tmp_path / "default-igpu.yml"
+    path.write_text(yaml.safe_dump(profile, sort_keys=False))
+    from nbxtensor.backend import level_zero as ze
+    monkeypatch.setattr(ze, "gpu_facts", lambda lib=None: _ze(ze_id, "Intel(R) Arc(TM) Graphics"))
+    monkeypatch.setattr(triton_autodetect.hardware_facts, "_stamped", lambda data: True)     # no facts child
+    triton_autodetect._complete_measured_fields(path)
+    dev = yaml.safe_load(path.read_text())["devices"][0]
+    assert dev.get("max_allocation_mb") == completed
+    if completed is None:
+        with pytest.raises(ValueError, match="maxMemAllocSize"):
+            _loaded(monkeypatch, tmp_path, yaml.safe_load(path.read_text()), side="triton")
+    else:
+        assert _loaded(monkeypatch, tmp_path, yaml.safe_load(path.read_text()), side="triton").devices[0] \
+            .max_allocation_mb == 4096

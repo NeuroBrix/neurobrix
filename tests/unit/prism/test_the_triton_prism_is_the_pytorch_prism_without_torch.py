@@ -48,6 +48,12 @@ TRITON_ONLY = {
     # the Triton branch reads its hardware facts through the library (its reader, its backend table, its version, its
     # named refusal)
     "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal"},
+    # a Level Zero refusal is a verdict on the Triton kernels, which torch XPU never builds: the PyTorch side meets
+    # none, so it says, records, applies and drops none (R34, card 1877)
+    "intel_refusal.py": {"_versions", "refused_devices", "sentence", "record", "recorded", "stale"},
+    # the largest single allocation bounds the Triton engine's arena only (`solver._max_allocation_mb`): the PyTorch
+    # loader does not refuse a unified device whose profile lacks it (torch states none for an Intel GPU)
+    "loader.py": {"_refuse_unified_without_largest_allocation"},
     "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap", "_wider"},

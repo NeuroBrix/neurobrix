@@ -11,9 +11,6 @@
    "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch",
    "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch.nn.functional",
    "src/neurobrix/kernels/torch_interop.py -> torch",
-   "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor.backend",
-   "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor",
-   "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor.backend",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion",
@@ -1223,7 +1220,7 @@
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2484,
    "src/neurobrix/core/runtime/graph_executor.py": 3247,
-   "src/neurobrix/pytorch/prism/autodetect.py": 1778,
+   "src/neurobrix/pytorch/prism/autodetect.py": 1774,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1807,
    "src/neurobrix/triton/prism/solver.py": 6093,

@@ -1,5 +1,5 @@
-"""The restart after an Intel GPU's refusal (`pytorch/prism/intel_refusal.handle` and its Triton twin) gives the card
-back before the request starts again, as the door's engine switch does: both go through one brick,
+"""The restart after an Intel GPU's refusal (`triton/prism/intel_refusal.handle`; its PyTorch twin meets no refusal:
+torch XPU raises no Level Zero error, and its `handle` returns) gives the card back before the request starts again, as the door's engine switch does: both go through one brick,
 `process_restart.start_again`.
 
 Before: `handle` re-executed the command its own way, `os.execve` without the close-on-exec step, so a device file the
@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-TWINS = ("neurobrix.pytorch.prism.intel_refusal", "neurobrix.triton.prism.intel_refusal")
+TWINS = ("neurobrix.triton.prism.intel_refusal",)
 
 
 def _refused(monkeypatch, mod):
@@ -70,3 +70,12 @@ def test_without_an_exec_the_caller_s_release_comes_before_the_child(monkeypatch
                    release=lambda: events.append(("release",)))
     assert out.value.code == 4
     assert events == [("release",), ("child", sys.executable, "the Intel GPU refused")], events
+
+
+def test_the_pytorch_twin_starts_nothing_again(monkeypatch):
+    """The PyTorch side meets no Intel refusal: its `handle` returns, the caller raises the error as it is."""
+    from neurobrix.pytorch.prism import intel_refusal as P
+    from neurobrix import process_restart
+    monkeypatch.setattr(process_restart, "start_again", lambda *a, **k: pytest.fail("started again"))
+    assert P.intel_error(RuntimeError("zeModuleCreate failed")) is None
+    assert P.handle(RuntimeError("zeModuleCreate failed"), "default_test", False, ["-m", "neurobrix", "run"]) is None

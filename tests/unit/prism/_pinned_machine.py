@@ -105,16 +105,17 @@ V100_32GB = {           # the rack's `default-5ca6057c`, one V100-SXM2-32GB (car
     "pcie_fallback": {"version": "3.0", "lanes": 16, "bandwidth_gbps": 32},
 }
 
-def profile(spec: dict):
-    """Load `spec` through the engine's own profile loader, from a file this call writes."""
+def profile(spec: dict, loader=profile_loader):
+    """Load `spec` through the engine's own profile loader (the PyTorch twin's unless `loader` names the Triton one),
+    from a file this call writes."""
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / f"{spec['id']}.yml").write_text(yaml.safe_dump(spec))
-        saved = profile_loader.HARDWARE_DIR
-        profile_loader.HARDWARE_DIR = Path(d)
+        saved = loader.HARDWARE_DIR
+        loader.HARDWARE_DIR = Path(d)
         try:
-            return profile_loader.load_profile(spec["id"])
+            return loader.load_profile(spec["id"])
         finally:
-            profile_loader.HARDWARE_DIR = saved
+            loader.HARDWARE_DIR = saved
 
 
 # ─────────────────────────────── the readings ───────────────────────────────

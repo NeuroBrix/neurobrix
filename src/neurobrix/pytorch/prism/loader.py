@@ -260,25 +260,6 @@ def _over(under, over):
     return {**under, **{k: _over(under.get(k), v) for k, v in over.items()}}
 
 
-def _refuse_unified_without_largest_allocation(spec: DeviceSpec, path) -> None:
-    """A unified device's profile carries `max_allocation_mb` (the largest single allocation its backend grants, asked
-    of the device at generation: Metal's MTLDevice.maxBufferLength, Level Zero's maxMemAllocSize), or the profile is
-    refused by name. Silence would read as "no limit below memory_mb" — true of a CUDA card, false of the unified
-    devices this engine drives, whose single buffer is capped below their working set (13 639 of 18 186 MB on an
-    M4 Pro). Apple silicon, 2026-11-08: a profile regenerated without the key let a 13 912.6 MiB arena through to
-    Open-Sora-v2's Triton cell, which failed at weight loading. Keyed on the device's own answer
-    (`DeviceSpec.has_unified_memory`: its `unified_memory` fact, else its architecture's), never a brand — a profile
-    unified only through its architecture (an older hand-written `apple_silicon` one) is asked the same."""
-    if not spec.has_unified_memory or spec.max_allocation_mb:
-        return
-    raise ValueError(
-        f"ZERO FALLBACK: {path} describes the unified GPU '{spec.name}' without max_allocation_mb (its largest single "
-        f"allocation: Metal's MTLDevice.maxBufferLength, Level Zero's maxMemAllocSize): Prism would plan arenas the "
-        f"device refuses. Remove this generated profile and run again: it is regenerated from the device, which is "
-        f"asked for the fact (on a Mac, `python -m nbxtensor install-metal` first if pyobjc-framework-Metal is "
-        f"missing).")
-
-
 def launch_profile(hardware_id: str, mode: str, container_dir=None) -> PrismProfile:
     """The profile a launch that loads a model on a device plans with: THE one path of every such entry point (`run`,
     the serve daemon's engine, `upscale`). This launch's profile named for the loaders' own rates
@@ -350,7 +331,6 @@ def load_profile(hardware_id: str) -> PrismProfile:
     devices = []
     for d_data in data.get("devices", []):
         devices.append(_device_spec(d_data, len(devices), path))
-        _refuse_unified_without_largest_allocation(devices[-1], path)
 
     # Parse Interconnect Topology
     topology = _parse_interconnect(data)
