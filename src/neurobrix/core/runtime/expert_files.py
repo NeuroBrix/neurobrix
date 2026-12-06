@@ -23,8 +23,8 @@ miss, which the store's byte-copy contract does not make: it is refused by name,
 silently. Only the fused MoE op reads these weights, through the store (`expert_store.py`); a view
 reaching any kernel is a defect the engines refuse (an mmap address is no device buffer).
 
-Torch-free here; each engine builds its own view from `ExpertFileSpan`, over engine-neutral stdlib-`mmap`
-shard maps (`ShardMaps`: each shard mapped once, the views' spans, the pages given back after a copy).
+Torch-free here; each engine builds its own view from `ExpertFileSpan` over its branch's shard maps
+(`pytorch/mapped_pages.py` on compiled, `nbxtensor.io.mapped_shards` on triton: each shard mapped once, the pages given back after a copy).
 `held_dtype` is the one rule both engines' views and Prism's plan read: the compiled engine reads
 `core/dtype/config.compiled_weight_dtype` with zero `nbxtensor` import, and the triton engine lazily
 imports `nbxtensor.dtype.nbx_dtype.parse_dtype` and `triton.weight_loader.stored_dtype_in_compute`.
@@ -34,7 +34,7 @@ from __future__ import annotations
 import math
 import mmap
 import os
-import sys
+import weakref
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
@@ -228,72 +228,6 @@ def locate(nbx_path, component: str, keys: Iterable[str]) -> Dict[str, ExpertFil
     return out
 
 
-def can_drop_pages() -> bool:
-    """Whether this OS and Python mmap module can advise the kernel to reclaim mapped file pages."""
-    return hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED")
-
-
-def drop_pages(m: mmap.mmap, offset: int, nbytes: int) -> Tuple[int, int]:
-    """Reclaim the page-aligned range around `nbytes` at `offset` in `m`; returns `(start, length)`."""
-    if not can_drop_pages():
-        raise RuntimeError(
-            "ZERO FALLBACK: this platform's mmap carries no madvise/MADV_DONTNEED — a mapped weight's "
-            "pages cannot be given back after a copy"
-        )
-    page_size = mmap.PAGESIZE
-    aligned_start = (offset // page_size) * page_size
-    span_len = offset + nbytes - aligned_start
-    m.madvise(mmap.MADV_DONTNEED, aligned_start, span_len)
-    return aligned_start, span_len
-
-
-def _view_key(view) -> int:
-    """Address key identifying `view` without requiring `nbxtensor`."""
-    if "torch" in sys.modules:
-        import torch
-        if isinstance(view, torch.Tensor):
-            return int(torch.Tensor.data_ptr(view))
-    if hasattr(view, "storage_address"):
-        return int(view.storage_address())
-    return id(view)
-
-
-class ShardMaps:
-    """Each shard mapped once for the views' lifetime, and the spans its views were built over."""
-
-    def __init__(self, access: int = mmap.ACCESS_COPY):
-        self._access = access
-        self._maps: Dict[str, mmap.mmap] = {}
-        self._spans: Dict[int, Tuple[mmap.mmap, int, int]] = {}
-
-    def map(self, shard: str) -> mmap.mmap:
-        """Return the shared `mmap.mmap` for `shard`, opening it once."""
-        existing = self._maps.get(shard)
-        if existing is not None:
-            return existing
-        with open(shard, "rb") as handle:
-            mapping = mmap.mmap(handle.fileno(), 0, access=self._access)
-        self._maps[shard] = mapping
-        return mapping
-
-    def __len__(self) -> int:
-        return len(self._maps)
-
-    def note(self, view, shard: str, offset: int, nbytes: int) -> None:
-        """Record that `view` covers `nbytes` at `offset` in `shard` so its pages can be reclaimed."""
-        self._spans[_view_key(view)] = (self.map(shard), int(offset), int(nbytes))
-
-    def give_back(self, view) -> Tuple[int, int]:
-        """Reclaim the pages of the span noted for `view` via `drop_pages`."""
-        span = self._spans.get(_view_key(view))
-        if span is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: a copied host tensor is no view of a mapped weight file — nothing to "
-                "give back, and nothing should have been copied from it"
-            )
-        return drop_pages(*span)
-
-
 class CompiledDtype(Enum):
     """Engine-neutral dtype token for compiled `held_dtype` results (no `nbxtensor` or `torch` import)."""
 
@@ -416,10 +350,18 @@ def is_stored_in_held_dtype(stored, compute, engine: str) -> bool:
     raise RuntimeError(f"ZERO FALLBACK: no engine named {engine!r} (triton, compiled)")
 
 
+_COMPILED_VIEW_PREDICATES: weakref.WeakSet = weakref.WeakSet()
+
+
 def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
                build: Callable[[mmap.mmap, ExpertFileSpan, str], object],
-               access: int = mmap.ACCESS_COPY) -> Tuple[Dict[str, object], ShardMaps]:
-    """{key: view} over `spans`, mapped once via `ShardMaps` and checked against `held_as(stored dtype)`."""
+               access: int = mmap.ACCESS_COPY) -> Tuple[Dict[str, object], object]:
+    """{key: view} over `spans`, mapped once via the active branch's `ShardMaps` and checked against `held_as`."""
+    from neurobrix import branch_door as _branch_door
+    if held_as in _COMPILED_VIEW_PREDICATES or _branch_door.side() == "pytorch":
+        from neurobrix.pytorch.mapped_pages import ShardMaps
+    else:
+        from nbxtensor.io.mapped_shards import ShardMaps
     maps = ShardMaps(access)
     views: Dict[str, object] = {}
     for key, span in spans.items():
@@ -450,17 +392,16 @@ def build_expert_file_views(nbx_path, cached: Optional[str], component: str,
 def compiled_view_builder(compute_dtype):
     """Return `(held_as, build, access)` for compiled-mode mapped expert file views (lazy torch import)."""
     import torch
-    from neurobrix.core.dtype.config import compiled_weight_dtype, graph_dtype_name
 
     sf_of = {torch.bfloat16: "BF16", torch.float16: "F16", torch.float32: "F32", torch.float64: "F64"}
     torch_of = {v: k for k, v in sf_of.items()}
-    compute_name = graph_dtype_name(_parse_compiled_dtype(compute_dtype).value)
 
     def held_as(sf):
         if sf not in torch_of:
             return sf
-        held_name = compiled_weight_dtype(graph_dtype_name(torch_of[sf]), compute_name)
-        return sf_of[getattr(torch, _parse_compiled_dtype(held_name).value)]
+        return sf_of[getattr(torch, held_dtype(torch_of[sf], compute_dtype, "compiled").value)]
+
+    _COMPILED_VIEW_PREDICATES.add(held_as)
 
 
 def refuse_unheld_expert_files(names: Iterable[str], container, component: str, device: str,

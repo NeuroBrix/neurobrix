@@ -71,7 +71,7 @@ blocker.block_triton = True
 
 from neurobrix.pytorch.oom_advice import annotate as _oom_annotate
 from neurobrix.pytorch.device import set_torch_device
-from neurobrix.core.runtime import expert_files
+from neurobrix.pytorch import mapped_pages
 
 class _OOM(RuntimeError):
     def __init__(self):
@@ -85,7 +85,7 @@ msg = _oom_annotate("Failed at op x", _OOM())
 assert "what would have fit:" in msg and "3 bands" in msg, msg
 set_torch_device(torch.device("cpu"))
 set_torch_device(0)
-assert isinstance(expert_files.ShardMaps(), expert_files.ShardMaps)
+assert isinstance(mapped_pages.ShardMaps(), mapped_pages.ShardMaps)
 assert "nbxtensor" not in sys.modules
 assert "triton" not in sys.modules
 print("PYTORCH_HELPERS_OK")
@@ -182,3 +182,23 @@ print("HOST_IDEMPOTENT_OK")
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=env, check=False)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     assert "HOST_IDEMPOTENT_OK" in proc.stdout
+
+
+
+def test_pytorch_mapped_pages_matches_library(tmp_path):
+    import mmap
+    import torch
+    from nbxtensor.io import mapped_shards as lib_shards
+    from neurobrix.pytorch import mapped_pages as pt_pages
+
+    assert pt_pages.can_drop_pages() == lib_shards.can_drop_pages()
+    shard = tmp_path / "weights.bin"
+    shard.write_bytes(b"\x00" * 8192)
+
+    m_pt = pt_pages.ShardMaps(mmap.ACCESS_COPY)
+    m_lib = lib_shards.ShardMaps(mmap.ACCESS_COPY)
+    t = torch.empty(16, dtype=torch.float32)
+    m_pt.note(t, str(shard), 0, 64)
+    m_lib.note(t, str(shard), 0, 64)
+    assert len(m_pt) == len(m_lib) == 1
+    assert m_pt.give_back(t) == m_lib.give_back(t)
