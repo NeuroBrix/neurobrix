@@ -9621,8 +9621,8 @@ class PrismSolver:
         """Parse weight keys to identify transformer block structure."""
         from neurobrix.triton.prism.block_parser import parse_blocks, parse_blocks_from_index
         if getattr(container, "has_preloaded_plan_metadata", False):
-            return parse_blocks_from_index(container, comp_name)
-        return parse_blocks(container, comp_name)
+            return parse_blocks_from_index(container, comp_name, _itemsize)
+        return parse_blocks(container, comp_name, _itemsize)
 
     def _container_fits_float16(self, container: "NBXContainer") -> bool:
         """

@@ -728,22 +728,28 @@ sys.meta_path.insert(0, RefuseNBXTensor())
 spec = importlib.util.spec_from_file_location("pytorch_block_parser_r34", {str(bp_path)!r})
 block_parser = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(block_parser)
+loaded_nbxtensor = sorted(m for m in sys.modules if m == "nbxtensor" or m.startswith("nbxtensor."))
+sys.meta_path.pop(0)
+# the dtype table's one reader, handed in by its solver: the brick itself holds none
+from nbxtensor.dtype import itemsize as dtypes
 
 wi = json.loads((Path({str(model_dir)!r}) / "components" / "model" / "weights_index.json").read_text())
 comp = SimpleNamespace(weights_index=wi)
 c = SimpleNamespace(cache_path=Path({str(model_dir)!r}), get_component=lambda _n: comp)
-from_shards = block_parser.parse_blocks(c, "model")
-from_idx = block_parser.parse_blocks_from_index(c, "model")
-loaded_nbxtensor = sorted(m for m in sys.modules if m == "nbxtensor" or m.startswith("nbxtensor."))
-print(json.dumps({{"nbxtensor": loaded_nbxtensor, "shards": from_shards["key_sizes"], "idx": from_idx["key_sizes"]}}))
+from_shards = block_parser.parse_blocks(c, "model", dtypes)
+from_idx = block_parser.parse_blocks_from_index(c, "model", dtypes)
+print(json.dumps({{"nbxtensor": loaded_nbxtensor, "shards": from_shards["key_dtypes"], "idx": from_idx["key_dtypes"]}}))
 """
     res = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, check=True)
     data = json.loads(res.stdout)
     assert data["nbxtensor"] == [], f"R34 violation: nbxtensor imported: {{data['nbxtensor']}}"
+    assert data["shards"]["layers.0.bf16"] == data["idx"]["layers.0.bf16"] == "bfloat16"
+    assert data["shards"]["layers.0.f16"] == data["idx"]["layers.0.f16"] == "float16"
 
     from neurobrix.pytorch.prism import block_parser as pt_bp
     from neurobrix.triton.prism import block_parser as tr_bp
+    from nbxtensor.dtype import itemsize as dtypes
 
     c = NBXContainer.load(str(model_dir))
-    assert pt_bp.parse_blocks(c, "model") == tr_bp.parse_blocks(c, "model")
-    assert pt_bp.parse_blocks_from_index(c, "model") == tr_bp.parse_blocks_from_index(c, "model")
+    assert pt_bp.parse_blocks(c, "model", dtypes) == tr_bp.parse_blocks(c, "model", dtypes)
+    assert pt_bp.parse_blocks_from_index(c, "model", dtypes) == tr_bp.parse_blocks_from_index(c, "model", dtypes)
