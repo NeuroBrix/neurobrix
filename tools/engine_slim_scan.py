@@ -13,7 +13,11 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               a module-level alias of an imported name, a name the engine imports from nbxtensor for other modules to
               import from it (a re-export), and a parameter no call site ever passes (it is always its default);
   fact        engine code computing a fact nbxtensor exposes: a definition carrying the name of a public nbxtensor fact
-              function (or one of its synonyms, `SYNONYMS`), and a literal table of dtype sizes;
+              function (or one of its synonyms, `SYNONYMS`), and a literal table of dtype sizes. A name the library
+              itself gives to public functions of more than one of its modules (`read`: backend/device_facts.py,
+              backend/device_files.py, ops/certified_index.py) names no one fact, only a verb: it is matched from
+              an engine module of the same role only, one whose stem is the stem of the fact's module (an engine
+              `device_facts.py` defining `read`), never by the bare name alone (`AMBIGUOUS FACT NAMES`, below);
 and, beside them, `pending`: a CALLER PENDING marker the stale rule no longer holds (CALLER PENDING, below).
 
 Every finding ends deleted, or stays with its reason in one sentence: the engine's list of them is
@@ -637,6 +641,38 @@ def _dtype_size_table(node: ast.Dict) -> bool:
     return len(set(keys) & DTYPE_NAMES) >= 3 and len(vals) == len(node.values) and len(vals) >= 3
 
 
+def _library_homes(library: Path = LIBRARY) -> Dict[str, Set[str]]:
+    """{public module-level function name: the stems of every library module defining one} — the library's whole
+    package, fact module or not.
+
+    AMBIGUOUS FACT NAMES (qa 1282, B3): a fact is named by its function, and the scan reads a definition of that name
+    in the engine as the fact recomputed. When the library gives the name to public functions of MORE THAN ONE of its
+    modules, the name is a verb the library uses for several things (`read`: a device's facts, a device file, a
+    certified index; `softmax`: a cost declaration and the operation's wrapper), and a bare-name match says nothing
+    of which. Such a name is matched only from an engine module of the same role: its file's stem is the stem of one
+    of the modules defining it (an `__init__.py`: its package's name). A name one library module defines (`itemsize`, `numel`, `aligned`) keeps the bare-name
+    rule. The rule reads the library, never a list of names."""
+    homes: Dict[str, Set[str]] = {}
+    for p in _py_files(library):
+        tree = _parse(p)
+        for n in (tree.body if tree else []):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_"):
+                homes.setdefault(n.name, set()).add(_role(p))
+    return homes
+
+
+def _role(p: Path) -> str:
+    """A module's role, as its file names it: its stem, or its package's name for an `__init__.py`."""
+    return p.parent.name if p.stem == "__init__" else p.stem
+
+
+def _names_the_fact(lib_name: str, engine_file: Path, homes: Dict[str, Set[str]]) -> bool:
+    """Whether an engine definition in `engine_file` matching the library fact `lib_name` names that fact: always for
+    a name one library module defines; for an ambiguous one, only from a module of the same stem (`_library_homes`)."""
+    stems = homes.get(lib_name, set())
+    return len(stems) <= 1 or _role(engine_file) in stems
+
+
 def _library_facts(repo: Path = REPO, library: Path = LIBRARY) -> Dict[str, str]:
     """{public fact function name: its library module} from FACT_MODULES and every `*_cost` declaration."""
     out = {}
@@ -840,13 +876,13 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                                          "a library name imported through an engine module (a re-export)"))
 
     # 4. fact
-    facts = _library_facts(repo, library)
+    facts, homes = _library_facts(repo, library), _library_homes(library)
     for p, t in eng_trees.items():
         for node in ast.walk(t):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 bare = node.name.lstrip("_")
                 lib = bare if bare in facts else SYNONYMS.get(bare)
-                if lib and lib in facts and pass_through(node) is None:
+                if lib and lib in facts and _names_the_fact(lib, p, homes) and pass_through(node) is None:
                     findings.append(("fact", _rel(p, repo, library), node.name, f"nbxtensor exposes {facts[lib]}.{lib}"))
             if isinstance(node, ast.Dict) and _dtype_size_table(node):
                 findings.append(("fact", _rel(p, repo, library), f"dtype size table at line {node.lineno}",
