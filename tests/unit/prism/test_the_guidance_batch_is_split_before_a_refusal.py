@@ -167,7 +167,7 @@ def _cfg_run(split: bool):
                           plan=SimpleNamespace(cfg_split_components=["transformer"] if split else []))
     passes = []
 
-    def execute(comp, label):
+    def execute(comp, label, still=None):    # the executor's call (`still`: its restaging test)
         # a per-sample nonlinear denoiser: every op reads its own sample only, as a denoiser's do
         x = res.get("global.latents")
         txt = res.get("text_encoder.hidden_state")

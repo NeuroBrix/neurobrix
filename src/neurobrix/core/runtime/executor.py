@@ -17,7 +17,7 @@ import json
 import gc
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from neurobrix.core.runtime.loader import RuntimePackage
 
@@ -1205,10 +1205,14 @@ class RuntimeExecutor:
         self,
         comp_name: str,
         phase: str = "default",
-        loop_timestep: Optional[torch.Tensor] = None
+        loop_timestep: Optional[torch.Tensor] = None,
+        still: Optional[Callable[[], bool]] = None,
     ) -> Optional[Any]:
         """Execute a single component, the one component boundary of both engines' flows: a device out-of-memory there,
-        the recovery armed (`self.replan`), re-plans once and calls it again from this frame, finished outputs kept."""
+        the recovery armed (`self.replan`), re-plans once and calls it again from this frame, finished outputs kept.
+        `still`: the caller's test that the adopted plan still runs the call as the caller staged it (a guidance
+        engine's batch of both branches); False after a re-plan, the call is not retried here: `replan.Restaged` is
+        raised and the caller stages it again."""
         while True:
             try:
                 output = self._execute_component_call(comp_name, phase, loop_timestep)
@@ -1226,6 +1230,9 @@ class RuntimeExecutor:
                         f"re-planned once, never in a loop{_DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self._replan_after_oom(comp_name, failure)
+            if still is not None and not still():
+                from neurobrix.core.runtime.replan import Restaged
+                raise Restaged(f"{comp_name}: the adopted plan runs this call as its caller stages it again")
         self._completed.add(comp_name)
         return output
 

@@ -886,6 +886,7 @@ class ServingDaemon:
                     self._check_sticky_fault(e)
                     error = f"{error}; device sync failed: {e}" if error else f"device sync failed: {e}"
                     api_code = None                                # an engine failure: never answered as the request's 400
+                    failure = e                                    # nor as the consent the request was asked (409)
                     honoured = None   # an unsynced device is never an acknowledged stop
                 self._last_activity = time.monotonic()
                 if self._keep_alive == 0.0:

@@ -74,6 +74,9 @@ def console(monkeypatch, capsys):
         raise SystemExit(0)
     monkeypatch.setattr("neurobrix.process_restart.os.execv", _exec)
     monkeypatch.setattr("neurobrix.process_restart._exec_replaces_the_process", lambda: True)
+    # the dispatch only: the descriptors' marking is test_the_engine_switch_gives_the_card_back's (and a system with
+    # no exec has no descriptor listing to read)
+    monkeypatch.setattr("neurobrix.process_restart._closed_on_exec", lambda: None)
     return SimpleNamespace(err=_Said(capsys), started=started)
 
 

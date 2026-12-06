@@ -51,6 +51,13 @@ def measure_owed(mode, ranked, container, profile, busy_caps=None) -> None:
         profile.host_measured = load_profile(hw).host_measured
 
 
+def eligible(candidates, declined_why) -> list:
+    """`candidates` less those the cascade turns down before they are weighed (`declined_why(name)` not None: the
+    solver's `_declined_why`) — what is priced. A declined streamed candidate priced first ran its reload probe on a busy
+    card, and a probe that failed stopped the selection before the CPU plan the descent was for."""
+    return [c for c in candidates if declined_why(c[1]) is None]
+
+
 def each_rank_priced(ranked, priced, estimates):
     """`ranked` (rank by rank, `order_candidates`) yielded in order, except that a rank the selection reaches after the
     best one is priced before it is ordered: what that rank owes is measured and its candidates timed (`priced(group)`,

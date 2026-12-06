@@ -852,6 +852,43 @@ def test_a_history_compacted_before_the_ceiling_is_announced_in_the_reply(make):
     assert "compaction" not in none
 
 
+def _asks_consent_mid_request(engine):
+    """The request's work asks the slow-plan consent mid-way (a re-plan's slower plan, `Replan.consent`)."""
+    from neurobrix.core.slow_consent import SlowPlanConsentRequired, SlowPlanSummary
+
+    def asks(*a, **k):
+        raise SlowPlanConsentRequired("fake-model", SlowPlanSummary(
+            strategy="cpu_offload", strategy_label="CPU offload", estimate_s=None, estimate_rate=None,
+            estimate_display=None))
+    engine.complete_turn = asks
+
+
+def test_a_consent_asked_mid_request_is_the_409(make):
+    engine = FakeEngine()
+    _asks_consent_mid_request(engine)
+    _, base = make(engine)
+    status, body, _ = _post(base + "/v1/chat/completions",
+                            {"model": "fake-model", "messages": [{"role": "user", "content": "x"}]})
+    assert status == 409, (status, body)
+
+
+def test_a_device_sync_failure_after_a_consent_asked_is_the_500_with_both(make):
+    """A consent asked mid-request, then the device sync failing: an engine failure — the 500 saying both, never the
+    consent-only 409 (the consent's record does not survive a second, engine-side failure)."""
+    engine = FakeEngine()
+    _asks_consent_mid_request(engine)
+
+    def sync_fails():
+        raise RuntimeError("device sync failed on cuda:0")
+    engine.sync_devices = sync_fails
+    _, base = make(engine)
+    status, body, _ = _post(base + "/v1/chat/completions",
+                            {"model": "fake-model", "messages": [{"role": "user", "content": "x"}]})
+    _assert_error(status, body, 500, code="engine_error")
+    said = body["error"]["message"]
+    assert "device sync failed" in said and "CPU offload" in said, body
+
+
 def test_an_engine_failure_after_a_request_refusal_is_a_500_not_the_requests_400(make, monkeypatch):
     """A refusal for the request's own fault followed by an engine failure (the device sync) is an engine failure:
     the 500, never the request's 400 (the refusal's code does not survive a second, engine-side failure)."""

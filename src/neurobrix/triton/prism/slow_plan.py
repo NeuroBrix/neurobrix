@@ -222,10 +222,15 @@ def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: Bas
     """The refusal of a busy re-plan that found no plan on the memory free now. `need`: (MB the fast plan `fast` needs,
     MB free, where). `on_card`: the engine computes on the card in every plan (the Triton engine): its figures and the
     engine whose CPU plan runs it, typed (`cpu_plan_refusal`), never a sentence saying the model does not run on the
-    machine — it runs, under the PyTorch engine. The typed refusal is what the user reads: the door's own text (the
+    machine — it runs, under the PyTorch engine — where `refusal` (the solve's) established that plan; any other
+    refusal stays what it is. The typed refusal is what the user reads: the door's own text (the
     pool's figures) stays at the debug level."""
     said = f"Re-planned on the memory free now (machine busy: {held_mb:.0f} MB taken by other applications)"
-    if not on_card:
+    from neurobrix.core.runtime.replan import first_in_chain
+    from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
+    # the engine switch only where the failed solve established the CPU plan (its capacity refusal, typed): a refusal
+    # that found the CPU plan over the host RAM, or any other, stays what it is
+    if not on_card or first_in_chain(refusal, lambda e: isinstance(e, CpuPlanUnderPyTorch)) is None:
         return RuntimeError(f"{door}\n{said} — no plan fits it either:\n{str(refusal).splitlines()[0]}")
     _log.debug(f"   [Prism] the plan's door before the re-plan: {door}")
     return cpu_plan_refusal(
@@ -262,13 +267,14 @@ def capacity_refusal(details: str, *, on_card: bool, unified: bool, devices: lis
     binds against what is free there and the path that runs it — never that the model does not run on this machine
     (it runs, where the other engine runs it). `on_card`: the engine computes on the card in every plan, its host rungs
     included (the Triton engine); `overflow`: what a host-placed component needs on the card, per rung (card, MB
-    usable, {component: MB}); `biggest`: (name, MB) of the largest component the plan did not tile; `details`: the
+    usable, {component: MB}); `host_mb`: the host budget, None where nothing gives it (a budget read as zero is
+    known: the CPU plan does not fit it); `biggest`: (name, MB) of the largest component the plan did not tile; `details`: the
     ladder's record, after the headline. Under the Triton engine on a discrete card, with the PyTorch engine's CPU plan
     within the host RAM (one component at a time there), typed (`cpu_plan_refusal`): the command's door answers it."""
     card = max(devices, key=lambda d: d.capacity_mb) if devices else None
     name = card.device_string if card is not None else "the device"
     peak_comp, peak = max(((n, m.total_mb) for n, m in sorted_comps), key=lambda x: x[1], default=("?", 0.0))
-    host = f"{host_mb:,.0f} MB are available" if host_mb else "the host RAM available is not measured"
+    host = f"{host_mb:,.0f} MB are available" if host_mb is not None else "the host RAM available is not measured"
     cpu_plan = f"{peak:,.0f} MB of host RAM for {peak_comp}, the CPU plan's largest component, and {host}"
     if unified:      # the host IS the device's memory: no host rung frees a byte of it
         return RuntimeError(
@@ -283,7 +289,7 @@ def capacity_refusal(details: str, *, on_card: bool, unified: bool, devices: lis
     free = next((d.capacity_mb for d in devices if d.device_string == on), None)
     head = (f"No plan fits the card under the Triton engine: it computes on the card in every plan, its host rungs "
             f"included, and {comp} needs {need:,.0f} MB on {on} while {room_said(usable, free)}.")
-    if not host_mb or peak <= host_mb:
+    if host_mb is None or peak <= host_mb:
         return cpu_plan_refusal(f"{head} Under the PyTorch engine the CPU plan needs {cpu_plan}.", details)
     return RuntimeError(f"{head} The PyTorch engine's CPU plan (`--compiled`) needs {cpu_plan}: it runs with that "
                         f"much host RAM free, a card with more memory or a smaller input.{details}")

@@ -104,7 +104,7 @@
     2
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    339,
+    338,
     4
    ],
    "src/neurobrix/cli/commands/run.py::request_input_config": [
@@ -120,8 +120,8 @@
     5
    ],
    "src/neurobrix/core/cfg/engine.py::CFGEngine._execute_batched_cfg": [
-    137,
-    3
+    122,
+    2
    ],
    "src/neurobrix/core/dtype/engine.py::DtypeEngine.amp_cast_inputs": [
     101,
@@ -756,7 +756,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._place_component": [
-    77,
+    76,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -768,7 +768,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    582,
+    578,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -810,10 +810,6 @@
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._vendor_tiling": [
     68,
     3
-   ],
-   "src/neurobrix/pytorch/prism/solver.py::PrismSolver._zero3_resident_budgets": [
-    67,
-    4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver.solve": [
     83,
@@ -872,8 +868,8 @@
     3
    ],
    "src/neurobrix/triton/cfg/engine.py::TritonCFGEngine._execute_batched_cfg": [
-    155,
-    3
+    139,
+    2
    ],
    "src/neurobrix/triton/flow/audio.py::TritonAudioEngine._execute_forward_stage": [
     40,
@@ -1112,7 +1108,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._place_component": [
-    77,
+    76,
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -1124,7 +1120,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    582,
+    578,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -1166,10 +1162,6 @@
    "src/neurobrix/triton/prism/solver.py::PrismSolver._vendor_tiling": [
     68,
     3
-   ],
-   "src/neurobrix/triton/prism/solver.py::PrismSolver._zero3_resident_budgets": [
-    67,
-    4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver.solve": [
     83,
@@ -1292,9 +1284,9 @@
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2495,
    "src/neurobrix/core/runtime/graph_executor.py": 3289,
    "src/neurobrix/pytorch/prism/autodetect.py": 1823,
-   "src/neurobrix/pytorch/prism/solver.py": 6051,
+   "src/neurobrix/pytorch/prism/solver.py": 6050,
    "src/neurobrix/triton/prism/autodetect.py": 1814,
-   "src/neurobrix/triton/prism/solver.py": 6185,
+   "src/neurobrix/triton/prism/solver.py": 6184,
    "src/neurobrix/triton/sequence.py": 2452
   },
   "mute": [
