@@ -60,10 +60,10 @@ def host_tier_pages(budget_bytes: int, num_layers: int, k_page_bytes: int, v_pag
 
 
 class _Node:
-    __slots__ = ("parent", "ids", "where", "page", "refs", "stamp", "children")
+    __slots__ = ("parent", "ids", "where", "page", "stamp", "children")
 
     def __init__(self, parent: Optional["_Node"], ids: Tuple[int, ...], where: str, page: int, stamp: int):
-        self.parent, self.ids, self.where, self.page, self.refs, self.stamp = parent, ids, where, page, 0, stamp
+        self.parent, self.ids, self.where, self.page, self.stamp = parent, ids, where, page, stamp
         self.children: Dict[Tuple[int, ...], "_Node"] = {}
 
 
@@ -131,14 +131,14 @@ class PrefixIndex:
         """Up to `n` LRU host leaves eligible to drop."""
         leaves = (
             nd for nd in self._nodes()
-            if nd.where == HOST and nd.refs == 0 and not nd.children
+            if nd.where == HOST and not nd.children
         )
         return sorted(leaves, key=lambda nd: nd.stamp)[:n]
 
     def drop(self, node: _Node) -> int:
         """Forget a host leaf; return its host page."""
-        if node.where != HOST or node.children or node.refs:
-            raise RuntimeError("PrefixIndex.drop: only a host leaf no request holds is dropped")
+        if node.where != HOST or node.children:
+            raise RuntimeError("PrefixIndex.drop: only a host leaf is dropped")
         del node.parent.children[node.ids]
         return node.page
 
@@ -207,7 +207,7 @@ def _host_decode_partial(
     n_tokens: int,
     groups: int,
     scale: float,
-    scores_bytes: int,
+    scores_bytes: Optional[int] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Compute split-KV attention partial (acc, m, l) over host-spilled float32 K/V."""
     heads, d = q.shape
@@ -230,12 +230,16 @@ def _host_decode_partial(
         )
     qg = q.astype(np.float32, copy=False).reshape(kv_heads, groups, d)
     sc = np.float32(scale)
-    block = int(scores_bytes) // (4 * heads)
-    if block < 1:
-        raise RuntimeError(
-            f"ZERO FALLBACK: the host partial's scores for {heads} query rows need "
-            f"{4 * heads} bytes a position; {scores_bytes} bytes are left in the host budget"
-        )
+    n_threads = max(1, int(torch.get_num_threads()))
+    block: Optional[int] = None
+    if scores_bytes is not None:
+        block = int(scores_bytes) // (4 * heads * n_threads)
+        if block < 1:
+            raise RuntimeError(
+                f"ZERO FALLBACK: the host partial's scores for {heads} query rows need "
+                f"{4 * heads * n_threads} bytes a position across {n_threads} threads; "
+                f"{scores_bytes} bytes are left in the host budget"
+            )
 
     def _one(a: int, b: int):
         s = np.matmul(qg, k[:, a:b].transpose(0, 2, 1)) * sc
@@ -243,14 +247,17 @@ def _host_decode_partial(
         p = np.exp(s - m_part[..., None])
         return np.matmul(p, v[:, a:b]), m_part, p.sum(axis=2)
 
-    acc, m, l_acc = _one(0, min(block, n_tokens))
-    for pos in range(block, n_tokens, block):
-        a2, m2, l2 = _one(pos, min(pos + block, n_tokens))
-        mn = np.maximum(m, m2)
-        c1, c2 = np.exp(m - mn), np.exp(m2 - mn)
-        acc = acc * c1[..., None] + a2 * c2[..., None]
-        l_acc = l_acc * c1 + l2 * c2
-        m = mn
+    if block is None or n_tokens <= block:
+        acc, m, l_acc = _one(0, n_tokens)
+    else:
+        acc, m, l_acc = _one(0, block)
+        for pos in range(block, n_tokens, block):
+            a2, m2, l2 = _one(pos, min(pos + block, n_tokens))
+            mn = np.maximum(m, m2)
+            c1, c2 = np.exp(m - mn), np.exp(m2 - mn)
+            acc = acc * c1[..., None] + a2 * c2[..., None]
+            l_acc = l_acc * c1 + l2 * c2
+            m = mn
     return acc.reshape(heads, d_v), m.reshape(heads), l_acc.reshape(heads)
 
 
@@ -308,11 +315,13 @@ class HostSpill:
     def partial(self, layer: int, q: np.ndarray, groups: int, scale: float):
         """Return `(acc, m, l)` attention partial over `layer`'s spilled positions."""
         if self.k[layer] is None:
-            heads = q.shape[0]
-            return (
-                np.zeros((heads, self.v_dim), np.float32),
-                np.full(heads, -np.inf, np.float32),
-                np.zeros(heads, np.float32),
+            return _host_decode_partial(
+                q,
+                np.zeros((self.kv_heads, 0, self.k_dim), np.float32),
+                np.zeros((self.kv_heads, 0, self.v_dim), np.float32),
+                0,
+                groups,
+                scale,
             )
         return _host_decode_partial(
             q,
