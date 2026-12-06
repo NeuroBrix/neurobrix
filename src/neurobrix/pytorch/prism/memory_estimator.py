@@ -107,7 +107,7 @@ def compute_tensor_bytes(shape: List[int], dtype: str) -> int:
     """
     Compute memory for a tensor in bytes.
 
-    ZERO HARDCODE: the width from config/dtypes.yml; an unknown dtype is refused by name.
+    ZERO HARDCODE: the width from the library table nbxtensor/dtype/dtypes.yml; an unknown dtype is refused by name.
 
     Args:
         shape: Tensor shape as list of integers

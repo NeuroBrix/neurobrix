@@ -4,7 +4,7 @@ NeuroBrix System Configuration
 Universal constants for memory and dtype calculations.
 These are mathematical constants, not configuration that varies.
 
-Dtype widths are NOT here: they are config/dtypes.yml, read through core/dtype/itemsize.py.
+Dtype widths are NOT here: they are the library table nbxtensor/dtype/dtypes.yml, read through nbxtensor.dtype.itemsize.
 """
 
 from typing import Any, Dict, Optional

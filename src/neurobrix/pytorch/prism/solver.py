@@ -800,7 +800,7 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
         if not shape or not all(isinstance(d, int) and d > 0 for d in shape):
             continue
         # ZERO FALLBACK: a dtype the table does not know is not silently halved or
-        # assumed 4 bytes — the caller gets a refusal naming it (config/dtypes.yml).
+        # assumed 4 bytes — the caller gets a refusal naming it (nbxtensor/dtype/dtypes.yml).
         width = library_widths().itemsize(library_widths().storage_dtype(tdata.get("dtype"), stores_fp64))
         n = 1
         for d in shape:
@@ -4159,7 +4159,7 @@ class PrismSolver:
                 # Default-off diagnostic (rules/debugging-and-known-issues.md): the two
                 # strings that decide the weight multiplier, printed where they are USED.
                 # `compute_dtype_factor` once defaulted a miss to source=2/target=4 (2.0 for ANY
-                # pair); a name config/dtypes.yml does not carry is now refused by name.
+                # pair); a name nbxtensor/dtype/dtypes.yml does not carry is now refused by name.
                 _log.debug(f"[DTYPE_RESOLVE] {comp.name}: source_dtype={source_dtype!r} "
                            f"comp_dtype_str={comp_dtype_str!r} -> dtype_mult={dtype_mult} "
                            f"| target_dtype_str={target_dtype_str!r} "

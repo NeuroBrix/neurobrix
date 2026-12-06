@@ -43,7 +43,7 @@ prism:
 experts:
   host_compute_max_tokens: 32
 
-# Dtype widths: config/dtypes.yml (one table, read by core/dtype/itemsize.py and triton/itemsize.py).
+# Dtype widths: the library table nbxtensor/dtype/dtypes.yml (one table, read through nbxtensor.dtype.itemsize).
 
 # Numerical Stability
 precision: {}
