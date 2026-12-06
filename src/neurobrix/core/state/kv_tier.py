@@ -1,5 +1,4 @@
-"""The KV cache's host tier, the engine's policy (reste_apres_064 point 10; the mechanism and the bookkeeping are
-nbxtensor's: memory/kv_host_tier.py, kv_host_pages.py, the caches' `tier_*` protocol).
+"""The KV cache's host tier, the engine's policy (reste_apres_064 point 10).
 
 A serving daemon's cache holds one conversation at a time. When its positions are about to be dropped — another session
 takes the cache (`park` before the clear), or a request's ids leave the held ones (`prepare` before the truncation) —
@@ -9,13 +8,32 @@ then prefills only what follows. A page enters whole and its bytes are copied: a
 
 The budget is the machine's (`budget_mb`, the serving layer's from the profile and the user's optional cap); below one
 page the tier is off and said. Host pages are page-locked on a discrete card and pageable on unified memory or with no card (`pinned`).
+
+Imports neither `nbxtensor` nor `torch` at module load; dispatches lazily by `branch_door.side()`.
 """
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from types import SimpleNamespace
+from typing import Any, List, Optional, Sequence
 
-from nbxtensor.memory.kv_host_tier import HostPagePool, PrefixIndex, host_tier_pages, sequence_pages
 from neurobrix import branch_door as _branch_door
+
+
+def _tier_backend():
+    """Return the branch-appropriate host-tier implementation without importing the other branch."""
+    if _branch_door.side() == "pytorch":
+        from neurobrix.pytorch import kv_host_tier
+        return kv_host_tier
+    from nbxtensor.memory import host_spill, kv_host_pages, kv_host_tier
+    return SimpleNamespace(
+        HostPagePool=kv_host_tier.HostPagePool,
+        PrefixIndex=kv_host_tier.PrefixIndex,
+        host_tier_pages=kv_host_tier.host_tier_pages,
+        sequence_pages=kv_host_tier.sequence_pages,
+        HostPages=kv_host_pages.HostPages,
+        HostSpill=host_spill.HostSpill,
+        spill_bytes_per_position=host_spill.spill_bytes_per_position,
+    )
 
 
 class KVTier:
@@ -24,8 +42,8 @@ class KVTier:
         self.slice_positions = int(slice_positions)     # host memory grows by one conversation of the plan at a time
         self.pinned = bool(pinned)
         self.source = source
-        self.index: Optional[PrefixIndex] = None
-        self.pool: Optional[HostPagePool] = None
+        self.index: Optional[Any] = None
+        self.pool: Optional[Any] = None
         self.host = None
         self.parked_pages = 0
         self.restored_pages = 0
@@ -35,14 +53,14 @@ class KVTier:
         the memory grows by slices as parks need it (`_host_page`). False when the budget holds no page."""
         if self.host is not None:
             return True
-        from nbxtensor.memory.kv_host_pages import HostPages
+        backend = _tier_backend()
         layers, kb, vb = cache.tier_layout()
-        pages = host_tier_pages(self.budget_bytes, layers, kb, vb)
+        pages = backend.host_tier_pages(self.budget_bytes, layers, kb, vb)
         if pages == 0:
             return False
         slice_pages = max(1, -(-self.slice_positions // cache.page_tokens))
-        self.index, self.pool = PrefixIndex(cache.page_tokens), HostPagePool(0)
-        self.host = HostPages(slice_pages, pages, layers, kb, vb, self.pinned)
+        self.index, self.pool = backend.PrefixIndex(cache.page_tokens), backend.HostPagePool(0)
+        self.host = backend.HostPages(slice_pages, pages, layers, kb, vb, self.pinned)
         return True
 
     def _host_page(self, keep: Sequence) -> Optional[int]:
@@ -64,9 +82,9 @@ class KVTier:
         return 0 if self.host is None else self.host.nbytes()
 
     def spill_budget(self) -> int:
-        """The bytes a decoding sequence's mid-decode spill (nbxtensor memory/host_spill.py) may hold now: the same host
-        budget, less what the parked pages hold — one budget for both, never twice it. A spilled sequence is not parked
-        (below), so the tier grows only once its spill is cleared."""
+        """The bytes a decoding sequence's mid-decode spill may hold now: the same host budget, less what the parked
+        pages hold — one budget for both, never twice it. A spilled sequence is not parked, so the tier grows only once
+        its spill is cleared."""
         return max(0, self.budget_bytes - self.host_bytes())
 
     def park(self, ids: Sequence[int], cache) -> int:
@@ -79,7 +97,7 @@ class KVTier:
         if whole == 0 or not self._ready(cache):
             return 0
         known = self.index.match(list(ids[:whole * tpp]))
-        pages = sequence_pages(cache.tables, cache.batch)
+        pages = _tier_backend().sequence_pages(cache.tables, cache.batch)
         todo: List[tuple] = []
         for i in range(len(known), whole):
             hp = self._host_page(known)
@@ -117,7 +135,7 @@ class KVTier:
         first = common // tpp
         cache.truncate(min(common, cache.tier_length()))
         cache.tier_resume(end)
-        pages = sequence_pages(cache.tables, cache.batch)
+        pages = _tier_backend().sequence_pages(cache.tables, cache.batch)
         cache.tier_restore(self.host, [n.page for n in chain[first:]], pages[first:len(chain)])
         kv_session.token_ids = [int(t) for t in prompt_ids[:end]]
         self.restored_pages += len(chain) - first
@@ -141,9 +159,10 @@ def served_reach(kv_plan, tier: Optional[KVTier], window: int) -> "tuple[int, st
     card, source = session_ceiling(kv_plan)
     if tier is None or not window or window <= card:
         return card, source
-    from nbxtensor.memory.host_spill import spill_bytes_per_position
-    host = tier.spill_budget() // spill_bytes_per_position(kv_plan.num_layers, kv_plan.num_kv_heads,
-                                                           kv_plan.k_head_dim, kv_plan.v_head_dim)
+    spill_bpp = _tier_backend().spill_bytes_per_position(
+        kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim
+    )
+    host = tier.spill_budget() // spill_bpp
     total = min(int(window), card + host)
     return total, (f"{card} positions on the card ({source}) + {total - card} in host memory (the mid-decode spill on "
                    f"the KV host tier's share of {tier.budget_bytes / 2 ** 20:.0f} MB), the model's window {window}")
@@ -164,7 +183,7 @@ def session_chunk_reserve(kv_plan, itemsize) -> Optional[int]:
 def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     """A served session's cache past the plan's: when the model's window exceeds what the plan's cache holds on the
     card (residency first, c957cee3), the cache keeps at most the plan's pages per sequence on the card and spills its
-    oldest pages to host memory past them (nbxtensor memory/host_spill.py) on the tier's share of the one host budget.
+    oldest pages to host memory past them on the tier's share of the one host budget.
     Off (said) without a tier, or when the plan's cache already reaches the window. Returns the sentence that says it."""
     if tier is None or kv_plan is None:
         return "KV mid-decode spill: off (no KV host tier)"
@@ -174,7 +193,7 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     card = session_ceiling(kv_plan)[0]                 # the card's figure the served reach adds the host's to
     if not window or window <= card:
         return f"KV mid-decode spill: off (the plan's cache of {card} positions reaches the model's window {window})"
-    from nbxtensor.memory.host_spill import HostSpill
+    HostSpill = _tier_backend().HostSpill
     cache.card_pages = -(-card // cache.page_tokens)
     cache.host_spill = HostSpill(kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
                                  tier.spill_budget)

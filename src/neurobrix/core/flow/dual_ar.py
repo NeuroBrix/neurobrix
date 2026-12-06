@@ -14,7 +14,7 @@ import torch
 import numpy as np
 from typing import Any, Dict, List
 
-from nbxtensor.random.seeded_draw import draw_from_probabilities   # the host draw both engines share (R30)
+from neurobrix.pytorch.seeded_draw import draw_from_probabilities   # PyTorch twin of the seeded draw frontier (R30/R34)
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from .base import ComponentFlowHandler, register_flow
@@ -100,14 +100,13 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         # Slow model input shape [B, N+1, T]
         dag = getattr(slow_exec, '_dag', None)
-        n_rows, build_seq_len = 11, 64
+        n_rows = 11
         if dag:
             for _tid, spec in dag.get("tensors", {}).items():
                 if spec.get("input_name") == "inp":
                     shape = spec.get("shape", [])
                     if len(shape) >= 3:
                         n_rows = shape[1] if isinstance(shape[1], int) else 11
-                        build_seq_len = shape[2] if isinstance(shape[2], int) else 64
                     break
         num_codebooks = n_rows - 1  # acoustic codebooks (semantic + residual)
         acoustic_cb_size = 1024     # residual codebook size (codec quantizer)

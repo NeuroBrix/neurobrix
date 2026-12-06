@@ -25,11 +25,10 @@ import time
 from neurobrix import decode_stop
 import numpy as np
 import torch
-from neurobrix.core.device_utils import device_multinomial
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from nbxtensor.random.seeded_draw import draw_from_masked_logits   # the host draw both engines share (R30)
+from neurobrix.pytorch.seeded_draw import draw_from_masked_logits   # PyTorch twin of the seeded draw frontier (R30/R34)
 
 from .base import ComponentFlowHandler, register_flow
 from .table_gather import gather_rows

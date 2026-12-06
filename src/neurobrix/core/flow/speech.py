@@ -25,9 +25,8 @@ leg mirrors the vendor pipeline op-for-op:
     -> resolved["global.output_audio"]  (the CLI writes the WAV; the
        flow never writes files)
 
-Sampling runs on the shared seeded CPU fp64 draw frontier
-(nbxtensor/random/seeded_draw.py) — ONE code path for both engines (R30); the
-triton mirror consumes the same module.
+Sampling runs on the PyTorch seeded CPU fp64 draw frontier
+(pytorch/seeded_draw.py) — mirror of the Triton seeded_draw frontier (R30/R34).
 
 Every quantity is read from topology.flow.speech / pkg.defaults — no
 model names, no literals (ZERO FALLBACK on missing contract keys).
@@ -39,7 +38,7 @@ from typing import Any, Dict, List, Optional
 
 import torch
 
-from nbxtensor.random.seeded_draw import SeededDrawStream
+from neurobrix.pytorch.seeded_draw import SeededDrawStream
 from .table_gather import gather_rows
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.shared_steps import require_contract
