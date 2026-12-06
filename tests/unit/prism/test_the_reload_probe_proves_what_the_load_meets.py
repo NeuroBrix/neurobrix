@@ -1,7 +1,8 @@
 """The reload probe of a first launch proves what the load meets (register 23/11 21:12): its child ran certified-only,
 so in a fresh home a bf16 container's load (bf16_to_fp16_kernel, an element-wise variant no table holds yet) was
 refused before the serve was ready (DeepSeek-Coder-V2-Lite, deepseek-moe-16b-chat on --triton). The reload child now
-runs as the run does; only the arena measure keeps its certified-only bound; a confirmation run stays one.
+runs as the run does; only the arena measure keeps its certified-only bound, where only a key the directory lacks bounds
+it (an unproven element-wise variant is proven at its first launch, certified-only too); a confirmation run stays one.
 
 What it would do if the claim were wrong: the reload child's environment forces NBX_AUTOTUNE_CERTIFIED_ONLY (red, both
 twins); the arena measure loses its bound (red); a --certified-only parent no longer passes its refusal on (red)."""
@@ -62,13 +63,13 @@ class KeyNotCertified(RuntimeError):
 
 
 @pytest.mark.parametrize("twin", ("neurobrix.triton.prism.arena_probe",))
-def test_an_unproven_variant_in_the_arena_measure_bounds_it_and_stops_nothing(twin):
-    """The register 23/11 21:27: in the certified-only arena child an element-wise variant no table holds fell through
-    to a plain RuntimeError and stopped the serve; it is the store serving nothing, like a missing key: it bounds."""
+def test_only_a_key_the_directory_lacks_bounds_the_arena_measure(twin):
+    """A key the certified directory lacks bounds the certified-only arena measure (the store serves nothing for it).
+    An element-wise variant no table holds is proven at its first launch even certified-only (the library since its
+    PR 41), so a TileUnproven there is a failed proof, as the library words it, and stops like any other error."""
     A = importlib.import_module(twin)
-    met = TileUnproven("ZERO FALLBACK: a confirmation run met element-wise variant bf16_to_fp16_kernel at tile "
-                       "(256, 8, 3), which no proof table holds (stamp 93281ee799e5cd85)")
-    assert A.serves_nothing_certified(met)
     assert A.serves_nothing_certified(KeyNotCertified("addmm M_BUCKET=9216"))
+    assert not A.serves_nothing_certified(TileUnproven("ZERO FALLBACK: element-wise variant bf16_to_fp16_kernel is "
+                                                        "not proven: unguarded (kept; stamp 93281ee799e5cd85)"))
     assert not A.serves_nothing_certified(TileUnproven("ZERO FALLBACK: element-wise class c: no candidate passes"))
     assert not A.serves_nothing_certified(RuntimeError("CUDA error: an illegal memory access"))
