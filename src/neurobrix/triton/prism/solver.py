@@ -16,8 +16,6 @@ import logging
 import math
 import os
 import re
-from typing import TYPE_CHECKING
-
 from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -49,7 +47,7 @@ from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, Pri
 from nbxtensor.backend.host_memory import MemoryState, memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
-                                                host_budget_mb as _host_budget_mb_read, execution_door, host_budget_known)
+                                                execution_door, host_budget_known)
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
