@@ -152,7 +152,7 @@
     4
    ],
    "src/neurobrix/core/flow/dual_ar.py::DualAREngine.execute": [
-    175,
+    174,
     4
    ],
    "src/neurobrix/core/flow/encoder_decoder.py::EncoderDecoderEngine._decode_one_window": [
@@ -216,7 +216,7 @@
     3
    ],
    "src/neurobrix/core/flow/speech_cfm.py::SpeechCFMLeg.run": [
-    215,
+    214,
     2
    ],
    "src/neurobrix/core/flow/tts_llm.py::TTSLLMEngine.execute": [
@@ -416,7 +416,7 @@
     8
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner_multi_device": [
-    201,
+    199,
     8
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence.compute_op_devices": [
@@ -1233,7 +1233,7 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2486,
+   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2484,
    "src/neurobrix/core/runtime/graph_executor.py": 3260,
    "src/neurobrix/pytorch/prism/autodetect.py": 1794,
    "src/neurobrix/pytorch/prism/solver.py": 5957,
@@ -1249,7 +1249,6 @@
    "src/neurobrix/core/runtime/resolution/variable_resolver.py"
   ],
   "private": [
-   "src/neurobrix/__init__.py <- neurobrix._nbxtensor_host",
    "src/neurobrix/cli/commands/calibrate.py <- nbxtensor.ops.autotune_cache._arch_fingerprint",
    "src/neurobrix/cli/commands/run.py <- neurobrix.cli._fail",
    "src/neurobrix/cli/commands/run.py <- neurobrix.core.runtime.output_dispatch._extract_text",

@@ -168,15 +168,15 @@ def _held_weight_sizes(comp, compute_dtype, exclude=frozenset()) -> Optional[Lis
     if entries is None:
         return None
     from neurobrix.core.runtime.expert_files import held_dtype
+    from neurobrix.triton.strategies.expert_store import expert_dtype_reader
     from nbxtensor.memory.layout import tensor_nbytes
     sizes = []
     for name, _stored, shape, dtype in entries:
         if name in exclude:
             continue
         if shape is None or dtype is None:
-            raise RuntimeError(f"ZERO FALLBACK: weight {name!r} states no shape or dtype; the bytes it is held in "
-                               f"cannot be read")
-        sizes.append(tensor_nbytes(shape, held_dtype(dtype, compute_dtype, "triton")))
+            raise RuntimeError(f"ZERO FALLBACK: weight {name!r} states no shape or dtype; the bytes it is held in cannot be read")
+        sizes.append(tensor_nbytes(shape, held_dtype(dtype, compute_dtype, expert_dtype_reader())))
     return sizes
 
 
@@ -2188,9 +2188,9 @@ class PrismSolver:
         `stored_dtype_in_compute`, the ATen loader's `compiled_weight_dtype`). The device's cost multiplier for the
         stored dtype priced a float32 table run in float16 at its stored bytes, twice what crosses."""
         from neurobrix.core.runtime.expert_files import held_dtype
-        engine, width = engine_of(getattr(self, "_mode", "compiled")), _itemsize.itemsize
-        return held_blocks(self._parse_blocks(container, comp_name),
-                           lambda stored: width(held_dtype(stored, self._run_dtype(comp_name), engine)) / width(stored))
+        from neurobrix.triton.strategies.expert_store import expert_dtype_reader
+        width = _itemsize.itemsize
+        return held_blocks(self._parse_blocks(container, comp_name), lambda stored: width(held_dtype(stored, self._run_dtype(comp_name), expert_dtype_reader())) / width(stored))
 
 
     def _held_component_mb(self, container, comp_name: str, mem: "ComponentMemory", dev: "DeviceState",

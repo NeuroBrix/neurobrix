@@ -164,7 +164,7 @@ def test_main_says_a_named_refusal_without_a_traceback_under_vv(monkeypatch, cap
         raise _refusal()
     monkeypatch.setattr(run_mod, "run_command", _raises)
     monkeypatch.setattr(sys, "argv", ["neurobrix", "-vv", "run", "--model", MODEL, "--triton", "--ephemeral"])
-    from nbxtensor import terminal
+    from neurobrix.cli import terminal
     was = terminal.tracebacks()
     kept = {n: (lg.handlers[:], lg.level, lg.propagate) for n in ["", *cli.LOGGERS] for lg in [logging.getLogger(n)]}
     handler = terminal._HANDLER

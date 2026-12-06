@@ -53,3 +53,7 @@ __all__ = [
 from nbxtensor.backend.launcher import install as _install_launcher  # noqa: E402
 
 _install_launcher()
+
+import neurobrix._nbxtensor_host as _nbxtensor_host  # noqa: E402
+
+_nbxtensor_host.install()

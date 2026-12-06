@@ -231,7 +231,7 @@ class GraphLMSession:
             cache.truncate(start)
         device = self._graph_device()
         self.executor.enable_hidden_states_capture()
-        from nbxtensor.memory.kv_session import chunk_rows
+        from neurobrix.core.state.kv_session import chunk_rows
         rows_planned = int(chunk) if chunk else total - start
         s, rows_run = start, 0
         # a card bounded to its pages (a served session's host spill past them, core/state/kv_tier.attach_spill): every
@@ -871,7 +871,7 @@ class AutoregressiveHandler(FlowHandler):
             self._unload_component_weights(_lm_name(gen_info, self.ctx.executors))
         session.cleanup(keep_cache=kv_session is not None)
         if kv_session is not None:
-            from nbxtensor.memory.kv_session import held_ids
+            from neurobrix.core.state.kv_session import held_ids
             generated = [int(t) for t in generated_tokens.flatten().tolist()] \
                 if hasattr(generated_tokens, "flatten") else [int(t) for t in generated_tokens]
             kv_session.record(held_ids(prompt_ids, generated, cache_len), start, len(prompt_ids),

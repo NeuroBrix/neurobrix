@@ -100,6 +100,13 @@ def from_safetensors(code: str) -> str:
     return _torch_name(torch_dtype)
 
 
+def parse_dtype(dtype: Any) -> str:
+    """Parse a dtype name, torch dtype, enum member, or safetensors code into its canonical name."""
+    if isinstance(dtype, str) and dtype in _SAFETENSORS_TORCH_DTYPES:
+        return from_safetensors(dtype)
+    return canonical_name(dtype)
+
+
 def itemsize(dtype: Any) -> int:
     """Bytes per element of `dtype`, read from torch; refused by name when the table does not carry it."""
     return _TORCH_DTYPE_NAMES[canonical_name(dtype)].itemsize

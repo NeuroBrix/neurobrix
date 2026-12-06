@@ -72,7 +72,7 @@ from neurobrix.serving.fault_watchdog import abort_on_sticky_fault
 from neurobrix.serving.worker import InferenceWorker
 from neurobrix.serving.protocol import (
     SOCKET_PATH, PID_PATH, LOG_PATH, DAEMON_DIR,
-    IPC_FAMILY, IPC_ADDRESS, IS_WINDOWS, INSTANCE,
+    IPC_FAMILY, IS_WINDOWS, INSTANCE,
     send_message, recv_message, MalformedFrame, version_refusal,
     make_response,
 )
@@ -474,8 +474,7 @@ class ServingDaemon:
             os.dup2(log_fd, sys.stderr.fileno())
             os.close(log_fd)
             import logging                                   # the daemon's log holds every line
-            from nbxtensor import terminal
-            from neurobrix.cli import LOGGERS
+            from neurobrix.cli import LOGGERS, terminal
             terminal.set_level(logging.DEBUG, LOGGERS, tracebacks=True)
 
             # Redirect stdin from /dev/null

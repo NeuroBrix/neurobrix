@@ -16,3 +16,7 @@ Flow handlers (ported from core/flow/):
     TritonDualAREngine — DualAR (OpenAudio)
     TritonStaticGraphHandler — single forward pass
 """
+
+import neurobrix._nbxtensor_host as _nbxtensor_host
+
+_nbxtensor_host.install()
