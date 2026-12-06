@@ -4,9 +4,11 @@ Strategy 3, `_try_zero3`) saw the usable part less the component's own activatio
 could meet a grant-time room under its window. `zero3_grant_mb` then kept nothing resident and streamed a window wider
 than the room — a plan over the card by its own figures, out of memory at run, routed or not.
 
-Now the grant refuses that window by name (`zero3_window.Zero3GrantRefused`, "zero3 grant refused"), and the candidate loop of `_solve_at_rung` prices the grant
-with the candidate's own KV cache before it takes the candidate (`_residency_priced(kv_cache_plan=)`): a refused grant
-is turned down there like the KV check, and the next candidate is tried; none left, the solver's refusal names it.
+Now the grant refuses that window by name (`zero3_window.Zero3GrantRefused`, "zero3 grant refused"), and the candidate
+loop of `_solve_at_rung` settles the grant with the candidate's own KV cache before it takes the candidate
+(`host_ram_ledger.settle_candidate_host_budget`, which settles the host side through the one ledger after it): a refused
+grant is turned down there like the KV check, the solver's state put back, and the next candidate is tried; none left,
+the solver's refusal names it.
 
 What each test would do if the code were wrong: a plan with resident 0 and a window wider than its room (red); the
 loop's grant priced without the KV cache, so the candidate is taken and refused only after it (red); the loop never
@@ -87,27 +89,36 @@ def test_a_window_the_room_holds_is_granted_as_before(branch):
     assert alloc.strategy == "zero3" and alloc.resident_weight_mb == 1_040 - 800   # never 0 with a wider window
 
 
+def _settle(branch, s, mod, devs, prof, kv_mb):
+    led = importlib.import_module(f"neurobrix.{branch}.prism.host_ram_ledger")
+    allocs = {"lm": ("zero3:cuda:0", {}), "head": ("cuda:0", {})}
+    mem = _plan(mod, None).component_memory
+    fits = lambda *a, **k: NS(fits=True, total_mb=0.0, budget_mb=0.0)       # the host side is not this test's
+    return led.settle_candidate_host_budget(
+        lambda allocs, mem, devices, dtypes, profile, strategy: _plan(mod, None), s._zero3_resident_budgets, fits,
+        s.__dict__, None, "lazy_sequential", allocs, devs, mem, {}, NS(memory_bytes=int(kv_mb * MB)), prof, None)
+
+
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_the_loop_prices_the_grant_with_the_candidate_s_kv_cache(branch):
     s, mod, prof, devs = _solver(branch, USABLE)
-    s._build_plan = lambda allocs, mem, devices, dtypes, profile, strategy: _plan(mod, None)
-    allocs = {"lm": ("zero3:cuda:0", {}), "head": ("cuda:0", {})}
-    mem = _plan(mod, None).component_memory
-    assert s._residency_priced(None, "lazy_sequential", allocs, mem, devs, prof,
-                               kv_cache_plan=NS(memory_bytes=int(100 * MB))) == {"lm": 240.0}
-    zw = importlib.import_module(f"neurobrix.{branch}.prism.zero3_window")
-    with pytest.raises(zw.Zero3GrantRefused, match="zero3 grant refused: 'lm'"):
-        s._residency_priced(None, "lazy_sequential", allocs, mem, devs, prof,
-                            kv_cache_plan=NS(memory_bytes=int(500 * MB)))
+    plan, _mem_taken, why = _settle(branch, s, mod, devs, prof, 100)
+    assert why is None and plan.components["lm"].resident_weight_mb == 240.0
+    s.__dict__["_zero3_residency"] = {"before": "kept"}
+    plan, _mem_taken, why = _settle(branch, s, mod, devs, prof, 500)
+    assert plan is None and why.startswith("zero3 grant refused: 'lm'"), why
+    assert s.__dict__["_zero3_residency"] == {"before": "kept"}       # a declined candidate leaves no grant behind
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_a_refused_grant_steps_the_loop_down(branch):
     mod = importlib.import_module(f"neurobrix.{branch}.prism.solver")
     src = inspect.getsource(mod.PrismSolver._solve_at_rung)
-    loop = src[src.index("for best in OF.each_rank_priced("):src.index("allocations = strat_allocs")]
-    after = loop[loop.index("self._residency_priced(container, strat_name, strat_allocs, component_memory, "
-                            "strat_devices, profile, kv_cache_plan)"):]
-    # refused, the candidate is turned down as the KV check turns one down, and the loop tries the next
-    assert after.index("except Zero3GrantRefused as exc:") < after.index(
-        "self._rejected.append((strat_name, float(score), str(exc)))") < after.index("continue")
+    loop = src[src.index("for best in OF.each_rank_priced("):]
+    loop = loop[:loop.index("allocations, chosen_strategy, chosen_devices")]
+    after = loop[loop.index("settle_candidate_host_budget("):]
+    # with the candidate's KV cache; declined, the candidate is turned down as the KV check turns one down, and the
+    # loop tries the next
+    assert "cand_kv_plan, profile" in after[:after.index(")\n")]
+    assert after.index("if plan is None:") < after.index(
+        "self._rejected.append((strat_name, float(score), _settled_why))") < after.index("continue")

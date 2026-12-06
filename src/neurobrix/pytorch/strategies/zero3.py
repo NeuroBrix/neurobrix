@@ -171,6 +171,16 @@ class Zero3Strategy(ExecutionStrategy):
                 return 0
         return 0
 
+    @staticmethod
+    def _pin_host_weights(weights: Dict[str, Any], skip=()):
+        """Pin unpinned CPU torch tensors of `weights` in one registered block, leaving `skip` in place."""
+        from .pinned_block import pin_in_one_block
+        held = {k: weights.pop(k) for k in list(skip) if k in weights}
+        try:
+            return pin_in_one_block(weights)
+        finally:
+            weights.update(held)
+
     def _pin_cpu_weights(self, component_name: str, executor: Any) -> None:
         """Pin CPU weights in-place for non_blocking DMA.
 
@@ -188,9 +198,11 @@ class Zero3Strategy(ExecutionStrategy):
         if holds_expert_files(self.context.allocations, component_name):
             return  # its host experts are views of the container's files (expert_store.py)
 
+        # an expert store's experts read from the container's files stay views of them (expert_store.py)
+        file_held = getattr(executor, "_expert_file_keys", None) or ()
         total_mb = 0.0
-        for t in weights.values():
-            if is_torch_tensor(t) and t.device.type == "cpu":
+        for n, t in weights.items():
+            if n not in file_held and is_torch_tensor(t) and t.device.type == "cpu":
                 total_mb += t.numel() * t.element_size()
         total_mb /= (1024 * 1024)
         if total_mb == 0:
@@ -215,12 +227,14 @@ class Zero3Strategy(ExecutionStrategy):
             return
 
         pinned = 0
-        if any(is_torch_tensor(t) for t in weights.values()):
-            from .pinned_block import pin_in_one_block           # the PyTorch engine: one registered block, in place
-            block = pin_in_one_block(weights)
+        from .pinned_block import page_locks   # the PyTorch engine: one registered block, in place
+        if any(is_torch_tensor(t) for t in weights.values()) and page_locks(self.exec_device):
+            block = self._pin_host_weights(weights, file_held)
             if block is not None:
                 executor._pinned_host_block = block
-                pinned += 1
+                pinned += int(block.pinned)
+                if not block.pinned:
+                    logger.debug(f"[Zero3] {component_name}: pageable host weights ({block.reason})")
         if pinned:
             logger.debug(
                 f"[Zero3] {component_name}: pinned {pinned} weights "

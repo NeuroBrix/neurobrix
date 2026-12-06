@@ -387,10 +387,6 @@
     240,
     2
    ],
-   "src/neurobrix/core/runtime/executor.py::RuntimeExecutor._init_strategy": [
-    72,
-    3
-   ],
    "src/neurobrix/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_attention": [
     76,
     1
@@ -408,11 +404,11 @@
     5
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op": [
-    270,
+    264,
     3
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op.moe_fused_dispatch": [
-    166,
+    160,
     3
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_op": [
@@ -688,8 +684,8 @@
     4
    ],
    "src/neurobrix/pytorch/prism/host_footprint.py::host_footprint": [
-    123,
-    4
+    102,
+    3
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._chunk_regions": [
     68,
@@ -756,7 +752,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._place_component": [
-    76,
+    79,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -768,7 +764,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    577,
+    573,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -820,11 +816,11 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::explain_plan": [
-    113,
+    111,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
-    74,
+    69,
     2
    ],
    "src/neurobrix/pytorch/prism/time_estimate.py::plan_seconds": [
@@ -1040,8 +1036,8 @@
     4
    ],
    "src/neurobrix/triton/prism/host_footprint.py::host_footprint": [
-    123,
-    4
+    102,
+    3
    ],
    "src/neurobrix/triton/prism/layer_partition.py::LayerPartitioner._chunk_regions": [
     68,
@@ -1108,7 +1104,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._place_component": [
-    76,
+    79,
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -1120,7 +1116,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    577,
+    573,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -1172,11 +1168,11 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::explain_plan": [
-    113,
+    111,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::plan_record": [
-    74,
+    69,
     2
    ],
    "src/neurobrix/triton/prism/time_estimate.py::plan_seconds": [
@@ -1264,7 +1260,7 @@
     5
    ],
    "src/neurobrix/triton/strategies/expert_store.py::build_expert_store_state": [
-    96,
+    93,
     3
    ],
    "src/neurobrix/triton/strategies/layer_streaming.py::LayerStreamingStrategy._run_pieces": [
@@ -1281,12 +1277,12 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2493,
-   "src/neurobrix/core/runtime/graph_executor.py": 3289,
+   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
+   "src/neurobrix/core/runtime/graph_executor.py": 3278,
    "src/neurobrix/pytorch/prism/autodetect.py": 1805,
-   "src/neurobrix/pytorch/prism/solver.py": 6047,
+   "src/neurobrix/pytorch/prism/solver.py": 6043,
    "src/neurobrix/triton/prism/autodetect.py": 1814,
-   "src/neurobrix/triton/prism/solver.py": 6181,
+   "src/neurobrix/triton/prism/solver.py": 6177,
    "src/neurobrix/triton/sequence.py": 2452
   },
   "mute": [
@@ -1380,6 +1376,7 @@
    "src/neurobrix/triton/prism/facts_probe.py": "src/neurobrix/pytorch/prism/facts_probe.py",
    "src/neurobrix/triton/prism/flow_bindings.py": "src/neurobrix/pytorch/prism/flow_bindings.py",
    "src/neurobrix/triton/prism/host_footprint.py": "src/neurobrix/pytorch/prism/host_footprint.py",
+   "src/neurobrix/triton/prism/host_ram_ledger.py": "src/neurobrix/pytorch/prism/host_ram_ledger.py",
    "src/neurobrix/triton/prism/intel_refusal.py": "src/neurobrix/pytorch/prism/intel_refusal.py",
    "src/neurobrix/triton/prism/kept_launch_facts.py": "src/neurobrix/pytorch/prism/kept_launch_facts.py",
    "src/neurobrix/triton/prism/launch_lines.py": "src/neurobrix/pytorch/prism/launch_lines.py",

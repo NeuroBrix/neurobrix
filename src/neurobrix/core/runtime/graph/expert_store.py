@@ -65,6 +65,26 @@ class TorchExpertStore:
         self.cpu_experts = 0
         self._inflight: Dict[Tuple, torch.cuda.Event] = {}   # (layer, expert) -> its prefetch copy's event
         self.hosts: Dict = {}                                 # layer -> host expert reader, registered by its call
+        self.host_homes: Dict = {}    # {layer: {expert: "pinned" | "file"}}, set by its strategy: plan text and log only
+
+    def release_views(self, triple: Triple) -> None:
+        """Give mapped host pages of `triple` back when this store tracks file-held views."""
+        if self._release is not None:
+            for t in triple:
+                self._release(t)
+
+    def run_host_expert(self, weights: Triple, hs_host, token_ids, scores_slice,
+                        w_dtype, compute_dev, output, to_card) -> None:
+        """Compute one off-card expert on the host from its mapped/pinned triple and release file views."""
+        xi = hs_host[token_ids.to("cpu")]
+        eo = (torch.nn.functional.silu(xi @ weights[0].t()) * (xi @ weights[1].t())) @ weights[2].t()
+        self.release_views(weights)
+        if not self.cpu_experts:
+            logging.getLogger(__name__).debug(
+                f"[ExpertStore] decode: experts outside the slots compute on the host "
+                f"(at most {self.host_compute_max_tokens} tokens a call)")
+        self.cpu_experts += 1
+        output.index_add_(0, token_ids, to_card(eo, compute_dev) * scores_slice.to(w_dtype))
 
     def note_routing(self, layer, routed) -> None:
         """The call's FULL routed set into the routing reuse curve (core/runtime/routing_reuse.py), once per call and
