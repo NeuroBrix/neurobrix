@@ -229,7 +229,7 @@ _MAY_OMIT.update({
         "nothing there — Apple's lowering bounds a reduced extent itself (backend.capabilities.reduced_extent_max)",
     "memory.deferred_drain_cliff_bytes":
         "stated where measured (V100, M4 Pro); elsewhere the engine policy's fraction of the device's memory "
-        "(config/vendors/policies.yml, derived from Volta; core/config/hardware_facts.resolve)",
+        "(config/vendors/policies.yml, derived from Volta; the branch twin hardware_facts.resolve)",
     "memory.deferred_drain_pressure_reserve_bytes": "the same: stated where measured, else the policy's fraction",
     "memory.deferred_drain_floor_bytes":
         "MEASURED once on a card of the family; unmeasured, the reader drains at the cliff and says so "

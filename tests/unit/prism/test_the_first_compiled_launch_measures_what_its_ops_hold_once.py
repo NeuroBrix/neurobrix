@@ -1,7 +1,7 @@
 """What the compiled engine's ops hold beyond the tensors a plan prices, MEASURED ONCE at the first --compiled launch on
 a device whose vendor file does not state it (design 1815 §5, RL15: once, announced, kept): the op workspace and the
 conv3d workspace on CUDA, ROCm and XPU, the MPS private reserve on Apple (`pytorch/prism/facts_probe.
-measure_compiled_memory`, its keys and platforms in `core/config/hardware_facts.MEASURED_ONCE`).
+measure_compiled_memory`, its keys and platforms in `pytorch/prism/hardware_facts.MEASURED_ONCE`).
 
 No card: the probing child is a stand-in that answers as the device would, and the measures themselves run on host
 tensors against a stand-in allocator (`torch.cuda`'s and `torch.mps`'s counters). The MPS reading is UNVERIFIED on
@@ -11,9 +11,9 @@ What each test would do if the code were wrong: a profile without the key launch
 value not kept under `measured.memory` or not logged (red), a second launch measuring again (red), a failed measure
 writing a default (red), a measured value beating a stated one (red), the measure miscounting the device's bytes (red).
 
-Injection: in `hardware_facts.resolve`, apply the measured values after the policies instead of before -> the CUDA
-conv3d test still passes but `test_a_measured_value_resolves_after_the_stated_and_before_the_policy` is red; drop the
-`not in kept` guard of `measurements_owed` -> the second-launch test is red."""
+Injection: in the PyTorch twin's `hardware_facts.resolve`, apply the measured values after the policies instead of
+before -> the CUDA conv3d test still passes but `test_a_measured_value_resolves_after_the_stated_and_before_the_policy`
+is red; drop the `not in kept` guard of `measurements_owed` -> the second-launch test is red."""
 from __future__ import annotations
 
 import logging
@@ -21,8 +21,8 @@ import logging
 import pytest
 import yaml
 
-from neurobrix.core.config import hardware_facts as hf
-from neurobrix.core.config.loader import get_vendor_config
+from neurobrix.core.config.loader import get_vendor_config, vendor_profile_for_device
+from neurobrix.pytorch.prism import hardware_facts as hf
 from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import facts_probe as P
 from neurobrix.pytorch.prism import launch_lines
@@ -44,6 +44,8 @@ CHILD = []
 
 @pytest.fixture(autouse=True)
 def _clean():
+    from neurobrix import branch_door
+    branch_door._CHOSEN[0] = "pytorch"       # the compiled engine's process (the door's choice, without its probe)
     hf.forget()
     hf._SAID.clear()
     launch_lines.SAID.discard("compiled_memory")
@@ -100,7 +102,7 @@ def test_an_amd_card_without_the_keys_measures_them_at_its_first_compiled_launch
     assert "measuring once what its compiled ops hold" in said
     assert "memory.compiled_op_workspace = {'aten::linalg_vector_norm': 0.5}  <- measured once" in said
     # the profile loaded: the vendor file resolves with what was measured, and the reader that refused prices it
-    hf.declare(profile["devices"])
+    hf.declare(profile["devices"], vendor_profile_for_device)
     resolved = get_vendor_config("amd", "cdna3")["memory"]
     assert op_workspace_fractions(resolved) == {"aten::linalg_vector_norm": 0.5}
     assert resolved["compiled_conv3d_workspace_floor_bytes"] == 1048576
@@ -121,7 +123,7 @@ def test_a_failed_measure_is_refused_by_name_and_writes_no_default(hw, monkeypat
         added, profile = _launch(hw, "default-mi300x", MI300X)
     assert "memory" not in profile["devices"][0]["measured"] and "compiled_memory" not in added
     assert "op_workspace not measured, refused by name: OutOfMemoryError: HIP out of memory" in caplog.text
-    hf.declare(profile["devices"])
+    hf.declare(profile["devices"], vendor_profile_for_device)
     with pytest.raises(KeyError, match="ZERO FALLBACK: the vendor file states no memory.compiled_op_workspace"):
         op_workspace_fractions(get_vendor_config("amd", "cdna3")["memory"])                 # absent, as before
     CHILD.clear()
@@ -145,29 +147,31 @@ def test_an_apple_chip_without_its_private_reserve_measures_it_on_mps(hw, monkey
     assert CHILD == [("mps", 0, ("private_reserve",))]
     assert profile["devices"][0]["measured"]["memory"] == {"compiled_private_reserve_mb": 301}
     assert "memory.compiled_private_reserve_mb = 301  <- measured once" in caplog.text
-    hf.declare(profile["devices"])
+    hf.declare(profile["devices"], vendor_profile_for_device)
     assert get_vendor_config("apple", "apple_m1")["memory"]["compiled_private_reserve_mb"] == 301
 
 
 def test_a_measured_value_resolves_after_the_stated_and_before_the_policy():
     hf.declare([dict(V100, measured={"memory": {"compiled_op_workspace": {"aten::_softmax": 0.3},
-                                                "compiled_conv3d_workspace_floor_bytes": 7}})])
+                                                "compiled_conv3d_workspace_floor_bytes": 7}})],
+               vendor_profile_for_device)
     volta = get_vendor_config("nvidia", "volta")["memory"]
     assert volta["compiled_op_workspace"] == {} and volta["compiled_conv3d_workspace_floor_bytes"] == 0   # stated wins
     ada = dict(V100, model="NVIDIA GeForce RTX 4090", architecture="ada", compute_capability="8.9")
     hf.declare([dict(ada, measured={"memory": {"compiled_conv3d_workspace_floor_bytes": 7,
-                                               "compiled_conv3d_workspace_input_fraction": 0.5}})])
+                                               "compiled_conv3d_workspace_input_fraction": 0.5}})],
+               vendor_profile_for_device)
     memory = get_vendor_config("nvidia", "ada")["memory"]
     assert memory["compiled_conv3d_workspace_floor_bytes"] == 7                # measured beats the cuDNN policy (0)
     assert memory["compiled_conv3d_workspace_input_fraction"] == 0.5
 
 
 def test_the_keys_owed_follow_the_file_and_what_is_kept():
-    assert hf.measurements_owed(MI300X, {}) == ["op_workspace", "conv3d_workspace"]
-    assert hf.measurements_owed(MI300X, {"memory": ANSWERS["op_workspace"]["values"]}) == ["conv3d_workspace"]
-    assert hf.measurements_owed(V100, {}) == []
-    assert hf.measurements_owed(M1, {}) == ["private_reserve"]
-    assert hf.measurements_owed(dict(M1, model="Apple M4 Pro", architecture="apple_m4_pro"), {}) == []   # stated
+    assert P._owed(MI300X, {}) == ["op_workspace", "conv3d_workspace"]
+    assert P._owed(MI300X, {"memory": ANSWERS["op_workspace"]["values"]}) == ["conv3d_workspace"]
+    assert P._owed(V100, {}) == []
+    assert P._owed(M1, {}) == ["private_reserve"]
+    assert P._owed(dict(M1, model="Apple M4 Pro", architecture="apple_m4_pro"), {}) == []   # stated
 
 
 # ---------------------------------------------------------------------------------------------------------------------

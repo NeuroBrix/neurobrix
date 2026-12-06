@@ -1,6 +1,8 @@
-"""The machine's hardware facts: read once at first launch through the library's one reader, written into the
-generated profile, and resolved stated > read > policy (core/config/hardware_facts.py). Over recorded driver answers
-(hardware_facts_fixtures.py), no card: the library's `device_facts.read` is monkeypatched.
+"""THE TRITON BRANCH's hardware facts: read once at first launch through the library's one reader, written into the
+generated profile, and resolved stated > read > policy (triton/prism/hardware_facts.py; the process runs the Triton
+branch, so the loader resolves with this twin). Over recorded driver answers (hardware_facts_fixtures.py), no card: the
+library's `device_facts.read` is monkeypatched. The PyTorch twin's own test:
+test_the_pytorch_hardware_facts_are_read_with_torch_only.py.
 
 Injection: make `resolve` prefer the read over the stated -> the Volta mismatch test is red; drop the `facts_read`
 stamp -> the completion test reads twice; drop policies.yml's async_release -> the HIP/Level Zero paged cache test is
@@ -12,14 +14,16 @@ import logging
 
 import pytest
 
-from neurobrix.core.config import hardware_facts as hf
-from neurobrix.core.config.loader import get_vendor_config
+from neurobrix.core.config.loader import get_vendor_config, vendor_profile_for_device
+from neurobrix.triton.prism import hardware_facts as hf
 
 from tests.unit.config import hardware_facts_fixtures as fx
 
 
 @pytest.fixture(autouse=True)
 def _clean():
+    from neurobrix import branch_door
+    branch_door._CHOSEN[0] = "triton"        # this process runs the Triton branch (the door's choice, without its probe)
     hf.forget()
     hf._SAID.clear()
     yield
@@ -106,9 +110,11 @@ def test_an_older_profile_is_completed_once(monkeypatch):
 
 @pytest.mark.parametrize("which", ["hip cdna3", "level zero bmg", "cuda ada"])
 def test_a_family_with_no_card_here_takes_the_read_granule_and_the_policies(which):
+    from neurobrix.core.config import loader
     vendor, stem, device, answer = fx.DEVICES[which]
-    assert "state_page_granule_bytes" not in (get_vendor_config(vendor, stem).get("memory") or {})
-    hf.declare([dict(device, facts=answer)])
+    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / vendor / f"{stem}.yml"))
+    assert "state_page_granule_bytes" not in (stated.get("memory") or {})     # neither half states it
+    hf.declare([dict(device, facts=answer)], vendor_profile_for_device)
     mem = get_vendor_config(vendor, stem)["memory"]
     assert mem["state_page_granule_bytes"] == answer["state_page_granule_bytes"]["value"]
     assert mem["async_release"] is False
@@ -127,14 +133,14 @@ def test_the_drain_fractions_reproduce_volta_16_gb():
 def test_a_measured_family_keeps_what_it_states_when_the_read_agrees(which):
     vendor, stem, device, answer = fx.DEVICES[which]
     before = get_vendor_config(vendor, stem)
-    hf.declare([dict(device, facts=answer)])
+    hf.declare([dict(device, facts=answer)], vendor_profile_for_device)
     assert get_vendor_config(vendor, stem) == before
 
 
 def test_a_measured_familys_mismatch_is_a_warning_naming_both_and_the_stated_is_kept(caplog):
     vendor, stem, device, answer = fx.DEVICES["cuda volta"]
     odd = dict(answer, state_page_granule_bytes={"value": 256, "source": "documented:elsewhere"})
-    hf.declare([dict(device, facts=odd)])
+    hf.declare([dict(device, facts=odd)], vendor_profile_for_device)
     with caplog.at_level(logging.WARNING, logger=hf.__name__):
         mem = get_vendor_config(vendor, stem)["memory"]
     assert mem["state_page_granule_bytes"] == 128
@@ -142,10 +148,13 @@ def test_a_measured_familys_mismatch_is_a_warning_naming_both_and_the_stated_is_
 
 
 def test_a_shared_vendor_file_takes_no_fact_its_devices_read_differently():
+    """Neither read is taken: the file falls to the documented CUDA figure (policies.yml), the one a lone read gives."""
     vendor, stem, device, answer = fx.DEVICES["cuda ada"]
+    one = dict(answer, state_page_granule_bytes={"value": 256, "source": "x"})
     odd = dict(answer, state_page_granule_bytes={"value": 64, "source": "x"})
-    hf.declare([dict(device, facts=answer), dict(device, facts=odd)])
-    assert "state_page_granule_bytes" not in get_vendor_config(vendor, stem)["memory"]
+    hf.declare([dict(device, facts=one), dict(device, facts=odd)], vendor_profile_for_device)
+    documented = hf.policies()["memory.state_page_granule_bytes"]["per_platform"]["cuda"]
+    assert get_vendor_config(vendor, stem)["memory"]["state_page_granule_bytes"] == documented == 128
 
 
 #: The families whose readable facts were measured on a real card here (the V100; the M4 Pro, whose facts the compiled
@@ -187,7 +196,7 @@ def test_a_device_file_whose_documented_value_is_deleted_still_resolves_through_
     try:
         assert "max_shared_memory_per_block" not in get_vendor_config("nvidia", "ada")["memory"]
         vendor, stem, device, answer = fx.DEVICES["cuda ada"]
-        hf.declare([dict(device, facts=answer)])
+        hf.declare([dict(device, facts=answer)], vendor_profile_for_device)
         assert get_vendor_config("nvidia", "ada")["memory"]["max_shared_memory_per_block"] == \
             answer["shared_memory_per_block_bytes"]["value"]
     finally:
@@ -255,7 +264,7 @@ def test_a_card_that_measured_no_pressure_reserve_gets_a_tenth_of_its_memory_not
     """The 0.375 share is the V100's own measurement (6 GiB of 16); another card's reserve, until it is measured, is the
     vLLM `gpu_memory_utilization` default 0.9, a 10 % reserve (policies.yml)."""
     vendor, stem, device, answer = fx.DEVICES[which]
-    hf.declare([dict(device, facts=answer)])
+    hf.declare([dict(device, facts=answer)], vendor_profile_for_device)
     budget = answer["device_memory_budget_bytes"]["value"]
     mem = get_vendor_config(vendor, stem)["memory"]
     assert mem["deferred_drain_pressure_reserve_bytes"] == int(0.1 * budget)

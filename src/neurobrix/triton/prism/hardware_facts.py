@@ -1,16 +1,19 @@
-"""The machine's hardware facts, read from its driver once at first launch, and the one resolution of a vendor-file key.
+"""THE TRITON BRANCH's hardware facts: read from the machine's driver once at first launch through the library, and
+the Triton branch's resolution of a vendor-file key. Its twin, `neurobrix/pytorch/prism/hardware_facts.py`, reads the
+same facts with torch's own calls and resolves them by the same rule, for the PyTorch branch, which never reaches the
+library for them (red line 34). The resolution's library form is owed by nbxtensor (`device_files.merged`); until it
+exists this module holds the Triton branch's.
 
 ONE READER. The library owns the driver ABI: `nbxtensor.backend.device_facts.read(device_index)` answers, for the device
 at that index, one entry per fact its backend can answer, `{"value": int|bool, "source": str}`. `source` names the
 driver call (`cuDeviceGetAttribute(97)`, `MTLDevice.heapBufferSizeAndAlign(shared)`), or `documented:<ref>` for a
 backend constant no attribute gives (logged UNVERIFIED). A fact the backend does not offer is absent; a fact it claims
 and cannot answer is refused by the library by name (`DeviceFactUnreadable`), never a default. This module is the
-engine's one caller: both autodetect twins call it (one line each), so the PyTorch branch imports nothing of the
-library for it (R34: core may call `device_facts`, a reader, not mechanics).
+Triton branch's one caller: the Triton autodetect calls it (one line each).
 
 WRITTEN ONCE. At first launch every device of the generated hardware profile gains a `facts:` block, the profile is
 stamped `facts_read: <engine version>`, and each fact is logged once (`stamp`). An older profile, or one stamped by
-another engine version, is completed once through the twins' `_complete_measured_fields` (`complete`). The read runs
+another engine version, is completed once through autodetect's `_complete_measured_fields` (`complete`). The read runs
 in a child process: whatever context the driver creates to answer stays out of the process that plans.
 
 RESOLVED ONCE. A vendor-file key (`config/vendors/<vendor>/<name>.yml` merged with the library's half) resolves as
@@ -19,8 +22,8 @@ RESOLVED ONCE. A vendor-file key (`config/vendors/<vendor>/<name>.yml` merged wi
 A readable fact is stated in a vendor file only where it was MEASURED on a card of that family (the readable facts
 written from documentation for a family never run were deleted, so the read wins there); a stated value that differs
 from the read is kept and the mismatch is logged as a WARNING naming both (`resolve`). The loader applies the
-resolution to every vendor file it hands out (`core/config/loader.py`), with the facts of the hardware profile loaded
-(`declare`, called by both prism loaders)."""
+resolution of the branch this process runs to every vendor file it hands out (`core/config/loader.py`, through the
+branch door), with the facts of the hardware profile loaded (`declare`, called by the Triton prism loader)."""
 from __future__ import annotations
 
 import copy
@@ -30,7 +33,7 @@ import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 _log = logging.getLogger(__name__)
 
@@ -43,9 +46,9 @@ FACT_KEYS = ("state_page_granule_bytes", "unified_memory", "shared_memory_per_bl
 VENDOR_KEY = {"state_page_granule_bytes": "memory.state_page_granule_bytes",
               "shared_memory_per_block_bytes": "memory.max_shared_memory_per_block"}
 
-#: The library backend a vendor directory's devices run on (`nbxtensor.backend.backend_constants`' keys). The host CPU's
-#: files have none: they read nothing from a driver.
-BACKEND_OF_VENDOR = {"nvidia": "cuda", "amd": "hip", "intel": "xpu", "apple": "metal"}
+#: The library backend a platform's devices run on (`nbxtensor.backend.backend_constants`' keys). The host CPU has none:
+#: it reads nothing from a driver.
+BACKEND_OF_PLATFORM = {"cuda": "cuda", "rocm": "hip", "xpu": "xpu", "mps": "metal"}
 
 #: How the library launches, by vendor-file key: read from the library's backend table (`device_facts.launch_facts`),
 #: a fact of the library on that backend, not of a chip.
@@ -53,9 +56,9 @@ LAUNCH_KEY = {"async_release": "memory.async_release"}
 
 #: The vendor-file keys MEASURED ONCE on the machine (design 1815 §5; RL15: once, announced, kept), by probe: the
 #: platforms whose probe exists (`pytorch/prism/facts_probe.measure_compiled_memory`, at the first --compiled launch, in
-#: a child) and the keys it measures together. Kept per device in the generated profile: `measured.memory.<leaf>` (the
-#: value) and `measured.memory_source.<leaf>`; resolved after the read facts, before the policies. Until measured a key
-#: stays absent and its reader does what it does today (refused or uncertified, by name).
+#: a child) and the keys it measures together, the PyTorch twin's table. Kept per device in the generated profile:
+#: `measured.memory.<leaf>` (the value) and `measured.memory_source.<leaf>`; resolved after the read facts, before the
+#: policies. Until measured a key stays absent and its reader does what it does today (refused or uncertified, by name).
 MEASURED_ONCE = {
     "op_workspace": {"keys": ("memory.compiled_op_workspace",), "platforms": frozenset({"cuda", "rocm", "xpu"})},
     "conv3d_workspace": {"keys": ("memory.compiled_conv3d_workspace_input_fraction",
@@ -66,7 +69,7 @@ MEASURED_ONCE = {
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
 NOT_READ = "facts not read: this nbxtensor has no device_facts.read"
-POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"
+POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"     # engine data
 
 
 class FactsNotRead(RuntimeError):
@@ -150,7 +153,7 @@ def read_here(count: int) -> List[Dict[str, Any]]:
 
 
 _CHILD = ("import json, sys\n"
-          "from neurobrix.core.config import hardware_facts as h\n"
+          "from neurobrix.triton.prism import hardware_facts as h\n"
           "try:\n"
           "    print(json.dumps({'devices': h.read_here(int(sys.argv[1]))}))\n"
           "except h.FactsNotRead as exc:\n"
@@ -283,20 +286,21 @@ def forget() -> None:
     _TOKEN[0] += 1
 
 
-def declare(devices: Iterable[Dict[str, Any]]) -> None:
+def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> None:
     """The devices of the hardware profile loaded (its YAML `devices:` entries): each one's read facts and memory, by
-    the vendor file that describes it. Devices of one file that read different values of a fact give that file none
-    (said). Called by both prism loaders."""
-    from neurobrix.core.config.loader import UnsupportedArchitectureError, vendor_profile_for_device
+    the vendor file that describes it (`file_of(vendor, architecture, compute_capability, model=...)`: its stem, the
+    loader's `vendor_profile_for_device`; a device it refuses, OSError or ValueError, the loader's
+    UnsupportedArchitectureError included, is left out). Devices of one file that read different values of a fact give
+    that file none (said). Called by the Triton prism loader."""
     by_file: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for d in devices or []:
         if not isinstance(d, dict):
             continue
         vendor = str(getattr(d.get("brand"), "value", d.get("brand")) or "")
         try:
-            stem = vendor_profile_for_device(vendor, d.get("architecture"), d.get("compute_capability"),
-                                             model=d.get("model") or d.get("name"))
-        except (UnsupportedArchitectureError, OSError, ValueError):
+            stem = file_of(vendor, d.get("architecture"), d.get("compute_capability"),
+                           model=d.get("model") or d.get("name"))
+        except (OSError, ValueError):          # UnsupportedArchitectureError is a FileNotFoundError
             continue
         entry = by_file.setdefault((vendor, stem), {"facts": {}, "memory_bytes": None, "conflict": set()})
         facts = {k: v for k, v in (d.get("facts") or {}).items() if isinstance(v, dict) and "value" in v}
@@ -332,9 +336,9 @@ def _take_measured(entry: Dict[str, Any], measured: Any) -> None:
         kept.setdefault(leaf, value)
 
 
-def declared(profile: Any) -> Any:
-    """`declare` the devices of a hardware profile just parsed, and hand the profile back (the prism loaders' one line)."""
-    declare(((profile or {}).get("devices") or []) if isinstance(profile, dict) else [])
+def declared(profile: Any, file_of: Callable[..., str]) -> Any:
+    """`declare` the devices of a hardware profile just parsed and hand the profile back (the prism loader's line)."""
+    declare(((profile or {}).get("devices") or []) if isinstance(profile, dict) else [], file_of)
     return profile
 
 
@@ -379,10 +383,10 @@ def _policy_value(policy: Dict[str, Any], platform: Optional[str], memory_bytes:
     raise ValueError(f"policies.yml: a policy of no known form: {policy!r}")
 
 
-def resolve(vendor: str, stem: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Vendor file `vendor/stem` (both halves merged, `cfg`, not edited) resolved with the facts in force and the
-    policies: stated > read > measured once > the library's launch facts > policy. A copy."""
-    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]) -> Dict[str, Any]:
+    """Vendor file `vendor/stem` (both halves merged, `cfg`, not edited) of a device of `platform` (cuda, rocm, xpu,
+    mps, cpu) resolved with the facts in force and the policies: stated > read > measured once > the library's launch
+    facts > policy. A copy."""
     out = copy.deepcopy(cfg)
     entry = _IN_FORCE.get((vendor, stem)) or {}
     for fact, key in VENDOR_KEY.items():
@@ -398,12 +402,11 @@ def resolve(vendor: str, stem: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
     for leaf, value in (entry.get("measured") or {}).items():
         if not _value(out, f"memory.{leaf}")[0]:
             _set(out, f"memory.{leaf}", copy.deepcopy(value))
-    backend = BACKEND_OF_VENDOR.get(vendor)
+    backend = BACKEND_OF_PLATFORM.get(platform)
     for fact, key in LAUNCH_KEY.items():
         launch = None if _value(out, key)[0] else _launch_fact(backend, fact)
         if launch is not None:
             _set(out, key, launch["value"])
-    platform = PLATFORM_OF_VENDOR.get(vendor)
     for key, policy in policies().items():
         if _value(out, key)[0]:
             continue
@@ -413,15 +416,14 @@ def resolve(vendor: str, stem: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def source_of(vendor: str, cfg: Dict[str, Any], key: str) -> Optional[str]:
-    """Where key `key` of a vendor file of `vendor` (both halves merged, unresolved: `cfg`) resolves on a machine of its
-    platform: "stated", "read" (the library's reader answers that fact on the platform's backend, or its backend table states
-    how it launches there), "measured" (a first-launch probe measures it once on the platform: `MEASURED_ONCE`),
-    "policy", or None (refused)."""
-    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+def source_of(platform: Optional[str], cfg: Dict[str, Any], key: str) -> Optional[str]:
+    """Where key `key` of a vendor file (both halves merged, unresolved: `cfg`) resolves on a machine of `platform`
+    on the Triton branch: "stated", "read" (the library's reader answers that fact on the platform's backend, or its
+    backend table states how it launches there), "measured" (a first-launch probe measures it once on the platform:
+    `MEASURED_ONCE`), "policy", or None (refused)."""
     if _value(cfg, key)[0]:
         return "stated"
-    platform, backend = PLATFORM_OF_VENDOR.get(vendor), BACKEND_OF_VENDOR.get(vendor)
+    backend = BACKEND_OF_PLATFORM.get(platform)
     fact = next((f for f, k in VENDOR_KEY.items() if k == key), None)
     if fact is not None and backend and fact in answered(backend):
         return "read"
@@ -438,20 +440,3 @@ def source_of(vendor: str, cfg: Dict[str, Any], key: str) -> Optional[str]:
             return "policy"     # a running accelerator always knows its memory (read, else its profile's)
     return None
 
-
-def measurements_owed(device: Dict[str, Any], measured: Optional[Dict[str, Any]]) -> List[str]:
-    """The probes of `MEASURED_ONCE` a device of a generated profile (its YAML entry) still owes: its platform has the
-    probe, and one of the probe's keys resolves nowhere in its vendor file (stated, read, policy) nor in the device's
-    `measured` block. [] for a device with no vendor file (refused elsewhere, by its own reader)."""
-    from neurobrix.core.config.loader import UnsupportedArchitectureError, vendor_config_for_device
-    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
-    vendor = str(getattr(device.get("brand"), "value", device.get("brand")) or "")
-    try:
-        cfg = vendor_config_for_device(vendor, device.get("architecture"), device.get("compute_capability"),
-                                       model=device.get("model") or device.get("name"))
-    except (UnsupportedArchitectureError, OSError, ValueError):
-        return []
-    kept = (measured or {}).get("memory") or {}
-    platform = PLATFORM_OF_VENDOR.get(vendor)
-    return [name for name, probe in MEASURED_ONCE.items() if platform in probe["platforms"]
-            and any(not _value(cfg, k)[0] and k.partition("memory.")[2] not in kept for k in probe["keys"])]

@@ -48,7 +48,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix.triton.prism.loader import GENERATED_DIR as HARDWARE_DIR   # the generated profiles' one place per machine
 from neurobrix.triton.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
-from neurobrix.core.config import hardware_facts
+from neurobrix.triton.prism import hardware_facts
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
@@ -316,7 +316,7 @@ def _complete_measured_fields(path: Path) -> None:
         # AVX2 only, a 12th-14th gen Core as AVX-512): it is read again, from the processor
         added["features"] = _windows_cpu_features(_canonical_cpu_arch(platform.machine()))
         added["features_source"] = WINDOWS_FEATURES_SOURCE
-    facts_read = hardware_facts.complete(data)     # an older profile's devices read once (core/config/hardware_facts)
+    facts_read = hardware_facts.complete(data)     # an older profile's devices read once (triton/prism/hardware_facts)
     if not added and not facts_read:
         return
     cpu.update(added)
@@ -570,7 +570,7 @@ def detect_hardware() -> Dict[str, Any]:
         # Read by Prism, which plans without them and says so in the plan (`ExecutionPlan.refused_devices`).
         profile["refused_devices"] = refused
 
-    return hardware_facts.stamp(profile)        # each device's facts read from its driver, once (core/config/hardware_facts)
+    return hardware_facts.stamp(profile)        # each device's facts read from its driver, once (triton/prism/hardware_facts)
 
 
 # ============================================================================

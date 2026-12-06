@@ -432,7 +432,7 @@ def private_reserve_measured(api, device) -> int:
     return int(math.ceil(peak / (1 << 20)))
 
 
-#: probe name (core/config/hardware_facts.MEASURED_ONCE) -> {measured key leaf: value} of this device
+#: probe name (pytorch/prism/hardware_facts.MEASURED_ONCE) -> {measured key leaf: value} of this device
 _MEASURES = {"op_workspace": lambda api, dev: {"compiled_op_workspace": op_workspace_measured(api, dev)},
              "conv3d_workspace": conv3d_workspace_measured,
              "private_reserve": lambda api, dev: {"compiled_private_reserve_mb": private_reserve_measured(api, dev)}}
@@ -474,17 +474,32 @@ def compiled_memory_in_a_child(kind: str, index: int, probes: Sequence[str]) -> 
     return json.loads(said[-1])
 
 
+def _owed(device: dict, measured: Optional[dict]) -> list:
+    """The probes a device of a generated profile (its YAML entry) still owes (`hardware_facts.measurements_owed`) over
+    its vendor file as the loader hands it out; [] for a device with no vendor file (refused elsewhere, by its own
+    reader)."""
+    from neurobrix.core.config.loader import vendor_config_for_device
+    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+    from neurobrix.pytorch.prism import hardware_facts
+    vendor = str(getattr(device.get("brand"), "value", device.get("brand")) or "")
+    try:
+        cfg = vendor_config_for_device(vendor, device.get("architecture"), device.get("compute_capability"),
+                                       model=device.get("model") or device.get("name"))
+    except (OSError, ValueError):          # UnsupportedArchitectureError is a FileNotFoundError
+        return []
+    return hardware_facts.measurements_owed(PLATFORM_OF_VENDOR.get(vendor), cfg, measured)
+
+
 def measure_compiled_memory(devices, first: dict, engine: Optional[str]) -> dict:
     """At a --compiled launch on a generated profile: the probes card 0's vendor file owes
-    (`hardware_facts.measurements_owed`) run once in a child, each value logged and kept in `first` (card 0's measured
+    (`_owed`) run once in a child, each value logged and kept in `first` (card 0's measured
     block: `memory.<leaf>` and `memory_source.<leaf>`); a refused probe is said by name and writes nothing (its keys
     stay absent: their readers refuse or run uncertified, as before, and the next --compiled launch measures again).
     Returns {"compiled_memory": [keys kept]} or {}."""
     import logging
-    from neurobrix.core.config import hardware_facts
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
-    from neurobrix.pytorch.prism import launch_lines
-    owed = hardware_facts.measurements_owed(devices[0], first) if engine == "compiled" and devices else []
+    from neurobrix.pytorch.prism import hardware_facts, launch_lines
+    owed = _owed(devices[0], first) if engine == "compiled" and devices else []
     if not owed:
         return {}
     log = logging.getLogger(__name__)

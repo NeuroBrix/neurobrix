@@ -1,11 +1,14 @@
 # ENGINE POLICIES, stated once — not hardware facts.
 #
-# A vendor file key a reader needs is resolved in this order (core/config/hardware_facts.resolve):
+# A vendor file key a reader needs is resolved in this order, the same rule once per branch
+# (pytorch/prism/hardware_facts.resolve, triton/prism/hardware_facts.resolve):
 #   1. stated in the device's vendor file (the engine's half or the library's half);
-#   2. read from the machine's driver at first launch (the generated hardware profile's `facts:` block), or how the
-#      library launches on the device's backend (its backend table: the KV page release rule);
-#   3. a policy below;
-#   4. refused by name by its reader.
+#   2. read from the machine at first launch (the generated hardware profile's `facts:` block: torch's own calls on the
+#      PyTorch branch, the library's driver reader on the Triton branch);
+#   3. measured once at the first launch that needs it;
+#   4. how the branch launches on the device (torch's issue order; the library's backend table): the KV page release rule;
+#   5. a policy below, or a documented constant below where no call states the fact;
+#   6. refused by name by its reader.
 # A policy is the engine's choice of how to use a card, not a property of the card. Each line names its rationale and
 # the measurement it was validated by. A family that measured its own figure states it in its vendor file, and the
 # stated figure wins.
@@ -43,3 +46,15 @@ memory.compiled_allocator_low_watermark_ratio:
   # The MPS allocator's low watermark, as a ratio of the device's working set. Validated on the M4 Pro (apple_m4_pro.yml
   # states its own).
   per_platform: {mps: 0.2}
+
+# DOCUMENTED CONSTANTS: a fact no call states on a platform, with its vendor's documentation as source (ORCH 03:20 (3):
+# `documented:<vendor URL>`, ranked below a read). The Triton branch reads the library's (`nbxtensor.backend.
+# backend_constants.DOCUMENTED`, a read there, the same values); torch states neither a cache line nor a transaction
+# granule, so the PyTorch branch takes these. ROCm is not listed: no verified AMD source states it (the library's is
+# labelled UNVERIFIED), so a ROCm file states its own or the paged cache refuses by name.
+memory.state_page_granule_bytes:
+  # documented:https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory
+  #   (CUDA C++ Best Practices Guide 10.2.1: 128-byte aligned segments; no cudaDeviceAttr states a line size)
+  # documented:https://www.intel.com/content/www/us/en/docs/oneapi/optimization-guide-gpu/current/overview.html
+  #   (oneAPI GPU Optimization Guide, Prefetch and GPU Roofline: 64-byte cache lines)
+  per_platform: {cuda: 128, xpu: 64}

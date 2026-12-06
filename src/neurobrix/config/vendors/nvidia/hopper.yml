@@ -68,16 +68,11 @@ memory:
   # Exact-size hits only, as measured on Volta (volta.yml, 2026-10-22).
   alloc_pool_fit_slack_fraction: 0.0
 
-  # Triton deferred-free queue policy (audit #2 F1, P-TRITON-LIVE-SET).
-  # PRESSURE-SENSITIVE: always drain at `cliff` (throughput ceiling — no
-  # runtime regression when the device has headroom), drain EARLY (queue >=
-  # floor) only when a throttled driver-free probe shows the device within
-  # `pressure_reserve` of capacity (avoids OOM; a slower run that fits beats
-  # an OOM). reserve <= 0 or keys absent -> cliff-only (prior behavior).
-  deferred_drain_cliff_bytes: 2000000000          # 2 GB — throughput ceiling
-  deferred_drain_floor_bytes: 268435456           # 256 MiB — pressure floor
-  deferred_drain_pressure_reserve_bytes: 6442450944  # 6 GiB free -> under pressure
-  deferred_drain_freecheck_interval: 8            # min ops between free probes
+  # Triton deferred-free queue policy (memory.deferred_drain_*): not stated. The figures once here were Volta's
+  # (cliff 2 GB, floor 256 MiB, reserve 6 GiB, interval 8, copied byte for byte), never measured on this family. The
+  # cliff and the pressure reserve resolve from config/vendors/policies.yml (fractions of the device's memory); the
+  # floor and the free-check interval are measured once on a card of the family, until then absent by name
+  # (triton/prism/memory_budget.deferred_drain_policy_of).
 
 # Hopper has full precision support
 precision:

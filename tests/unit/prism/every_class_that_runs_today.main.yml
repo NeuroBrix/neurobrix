@@ -2,6 +2,9 @@
 # (tests/unit/prism/test_every_class_that_runs_today_builds_the_profile_it_built_before.py `fingerprints()`)
 # The vendor and active lines: recomputed on main 7d5231199, with the library of 1815 (nbxtensor 76bc541) and the hardware-facts change's named diffs stripped on both sides
 # (_DEAD_KEYS, _RESOLVED_ANEW in the test); nothing else of a class may move.
+# BY DESIGN (ORCH, 1815): vendor nvidia/ampere, vendor nvidia/hopper, active 8.0 and active 9.0 are main's figures with the four
+# Volta queue copies dropped (_VOLTA_COPIES_DELETED in the test), recomputed by the test's own functions on 589b81ef8
+# (ampere/hopper still stating them, the keys stripped) and equal to this tree's (the keys deleted). Volta is unchanged.
 detected pytorch 10.0: bf489af56bcb45ef079d68cfeedd1957d1429ea1b43f179c91c6aa3da6b5e24d
 detected pytorch 10.3: 807970a3cc6c4987712c9c01be745e36d95c7f9fee986e7efdc3535db753f2ca
 detected pytorch 7.0: eaad2ace7e6a0ccdf526685b8451b3d6b2ec15d1e38d546d0f8eebe051c262b7
@@ -85,13 +88,13 @@ vendor intel/pvc: 75594a7f8413c1ea2e8c6b0d106466e04b4a62c9676be01fca158cff64dc35
 vendor intel/wcl: fdad76fc4d33684c85d7eeb2d5f62f0576191d0c51acc71aabd2a662220d43f2
 vendor intel/xe_lp: 4ec09c056ca431d9368c8df827572d319ebf2cac3a8cb7faa7602ab9f2a99df8
 vendor nvidia/ada: f890ab935de8055b6aa71693c60576732dddc2b954c495208fb296c913fbedce
-vendor nvidia/ampere: ddf69794c881218b1362e75562a87740a7bb3cf47d1be89b0716268e9fbd8d40
+vendor nvidia/ampere: 116ae549a009f642f94ce4bce2db0664ac6e954f49b92e4a83b540a3efcb2e1e
 vendor nvidia/blackwell: b5f771291eeb9ed116fd92b25caa5a0613a93ac59e01917a413b9980b68e3cd4
-vendor nvidia/hopper: 182bf1b0aed58d731fd67bdd6cc1afcdac3497a68127b629eaacd8f2c0f38e1f
+vendor nvidia/hopper: 55b88b28711b21c2cce0fafef44f7a4175ce7fb3b78369c37f6c9cbee6db263a
 vendor nvidia/turing: fc7bfad3013ea99448bc58080701a6d08f30ab7e199ba9c9f1fd71b121f70f3c
 vendor nvidia/volta: d4440692c15ce266428d03fab098d786fe0787373bbc527fd2df52d60df8d158
 # the library's pick of the device in force (_ACTIVE_PROFILE), computed by `fingerprints()` on main 7d5231199 with the library of 1815 (nbxtensor 76bc541)
 active 7.0: 05438e6d4e22e4d3b06c91924811d54350e2b7ef7a7c9cef42f73d200141fdb1
-active 8.0: b55cb45e1037bf134e318a275e3000cd3f294d4a36bce39ed1f2acbbf0b96ee9
-active 9.0: 225d01ed3d06fdaf36fee131ca9915ae2481a844443fbc1aeea601e2934557ba
+active 8.0: 02b760db534eedf3c367e793dd2182ccb35f68ae5fc80f8b1e70136f383741f8
+active 9.0: 8a62b350cd259fe83139b85ea58f464e905fcedb9dcb8e9d3404627cefdd8848
 active apple-m4-pro: f50fc7daaed945eb5f44c5e285faf54e15a2e32512b4ec69ad960844b880ddca

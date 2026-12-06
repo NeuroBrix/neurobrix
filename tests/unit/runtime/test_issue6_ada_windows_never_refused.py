@@ -469,7 +469,7 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
 
     assert plan.strategy == "single_gpu", (plan.strategy, plan.selection_reason)
     assert plan.execution_door is None
-    from neurobrix.core.config import hardware_facts
+    from neurobrix.triton.prism import hardware_facts
     cliff = int(hardware_facts.policies()["memory.deferred_drain_cliff_bytes"]["fraction_of_device_memory"]
                 * (spec["devices"][0]["memory_mb"] << 20))
     assert plan.deferred_drain_cliffs == {"cuda:0": cliff}

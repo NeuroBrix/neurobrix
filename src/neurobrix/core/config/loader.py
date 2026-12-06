@@ -216,18 +216,29 @@ def _parsed_vendor_file(path: str) -> Dict[str, Any]:
     return device_files.merge(device_files.read(p.parent.name, p.stem), engine_half, f"{p.parent.name}/{p.stem}: ")
 
 
+def _facts_twin():
+    """The hardware-facts module of the branch this process runs, through the branch door: `neurobrix.pytorch.prism.
+    hardware_facts` (facts read with torch) or `neurobrix.triton.prism.hardware_facts` (facts read by the library). One
+    rule, once per branch (red line 8); the PyTorch branch never reaches the library's reader (red line 34)."""
+    from neurobrix import branch_door
+    return branch_door.module("prism", "hardware_facts")
+
+
 @lru_cache(maxsize=256)
-def _resolved_vendor_file(path: str, facts_token: int) -> Dict[str, Any]:
-    """One vendor file as the engine reads it: stated (both halves) > read from this machine > policy
-    (`hardware_facts.resolve`), once per file and per set of facts in force. Never handed out, like the parse."""
-    from neurobrix.core.config import hardware_facts
+def _resolved_vendor_file(path: str, twin: str, facts_token: int) -> Dict[str, Any]:
+    """One vendor file as the engine reads it: stated (both halves) > read from this machine > measured once > launch
+    > policy (the branch's `hardware_facts.resolve`, module `twin`), once per file, branch and set of facts in force.
+    Never handed out, like the parse."""
+    import importlib
+    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     p = Path(path)
-    return hardware_facts.resolve(p.parent.name, p.stem, _parsed_vendor_file(path))
+    return importlib.import_module(twin).resolve(p.parent.name, p.stem, _parsed_vendor_file(path),
+                                                 PLATFORM_OF_VENDOR.get(p.parent.name))
 
 
 def _vendor_file_in_force(path: str) -> Dict[str, Any]:
-    from neurobrix.core.config import hardware_facts
-    return _resolved_vendor_file(path, hardware_facts.token())
+    twin = _facts_twin()
+    return _resolved_vendor_file(path, twin.__name__, twin.token())
 
 
 _ABSENT = object()
