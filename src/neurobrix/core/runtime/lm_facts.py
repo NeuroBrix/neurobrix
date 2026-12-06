@@ -55,6 +55,18 @@ def lm_config_of(defaults: Optional[Mapping[str, Any]], topology: Optional[Mappi
     }
 
 
+def declared_context(defaults: Optional[Mapping[str, Any]], topology: Optional[Mapping[str, Any]],
+                     component_names: Iterable[str]) -> Optional[int]:
+    """The context window the model declares: its config's `max_position_embeddings`, read by `lm_config_of` for the
+    decoder its flow opens a decode session with (`decode_lm_component`). None when the flow decodes nothing or its
+    decoder declares no window."""
+    lm = decode_lm_component(topology or {}, component_names)
+    if lm is None:
+        return None
+    window = lm_config_of(defaults, topology, lm).get("max_position_embeddings")
+    return int(window) if window else None
+
+
 def session_lm_name(gen_info: Mapping[str, Any], component_names: Iterable[str]) -> str:
     """The component a decode session runs as the LM: the generation's `lm_component` when it is
     a component, else the first component that is neither the text head nor a codec."""

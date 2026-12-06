@@ -359,9 +359,25 @@ def _overrides_from_args(args: Any) -> Dict[str, Any]:
     return {k: getattr(args, k, None) for k in keys if getattr(args, k, None) is not None}
 
 
+def engine_switch_offer(exc: BaseException, model: Optional[str], execution_mode: str, *, forced: bool,
+                        accept_slow: bool, as_data: bool) -> Optional[Dict[str, Any]]:
+    """The engine switch `neurobrix run` offers, at the plan's door: no plan of the resolved engine fits the card while
+    another engine has the CPU plan (`cli/slow_consent.offer_the_cpu_plan`, the one door of every command). None when
+    `exc` carries no such plan. Else, on a console, it does not return (refused when the engine was forced, else the
+    consent asked and the plan started again under that engine); asking nothing (`as_data`: `--json`, `/v1/plan`) and
+    without the consent, the plan's record of the offer: the engine and plan it names (`engine_switch`), consent needed."""
+    from neurobrix.cli.slow_consent import offer_the_cpu_plan
+    offer = offer_the_cpu_plan(exc, forced=forced, accept_slow=accept_slow, model=model, as_data=as_data)
+    if offer is None:
+        return None
+    return {"model": model, "mode": execution_mode, "needs_consent": True, "engine_switch": offer}
+
+
 def cmd_plan(args: Any) -> int:
     """CLI handler for `neurobrix plan`."""
+    from neurobrix.cli.commands.run import explicit_engine_mode
     json_mode = wants_json(args)
+    execution_mode = None
     try:
         with human_lines_to_stderr(json_mode):
             execution_mode = choose_engine(args, log)
@@ -377,8 +393,15 @@ def cmd_plan(args: Any) -> int:
                 overrides=_overrides_from_args(args),
             )
     except Exception as exc:
-        log.error(f"Error: {exc}")
-        return 1
+        # the engine switch, as `run` offers it (does not return on a console; under --json, the offer as data)
+        offer = engine_switch_offer(exc, getattr(args, "target", None), str(execution_mode),
+                                    forced=explicit_engine_mode(args) is not None,
+                                    accept_slow=bool(getattr(args, "accept_slow", False)), as_data=json_mode)
+        if offer is None:
+            log.error(f"Error: {exc}")
+            return 1
+        emit("plan", offer)
+        return 0
 
     if json_mode:
         emit("plan", rec)

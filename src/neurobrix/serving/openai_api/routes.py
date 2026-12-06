@@ -1135,7 +1135,7 @@ def plan(door, handler, params: Dict[str, Any], *, from_query: bool = False) -> 
     import zipfile
     import requests
     from neurobrix import __version__
-    from neurobrix.cli.commands.plan import plan_hub_slug
+    from neurobrix.cli.commands.plan import engine_switch_offer, plan_hub_slug
     from neurobrix.cli.commands.registry import HubUnanswered
     from neurobrix.cli.json_out import SCHEMAS
 
@@ -1153,6 +1153,10 @@ def plan(door, handler, params: Dict[str, Any], *, from_query: bool = False) -> 
     except (OSError, zipfile.BadZipFile) as exc:
         raise errors.ApiError(400, "Invalid Hub plan-inputs payload.", param="target") from exc
     except (ValueError, RuntimeError) as exc:
+        # the engine switch `neurobrix plan` offers, as data: a daemon runs one branch and asks nothing
+        offer = engine_switch_offer(exc, slug, execution_mode, forced=False, accept_slow=False, as_data=True)
+        if offer is not None:
+            return {"schema": f"neurobrix.plan/{SCHEMAS['plan']}", "engine": __version__, **offer}
         _log.warning("HTTP /v1/plan failed for %s: %s", slug, exc)
         raise errors.ApiError(400, "Cannot compute placement plan for the requested model.", param="target") from exc
     return {"schema": f"neurobrix.plan/{SCHEMAS['plan']}", "engine": __version__, **rec}
