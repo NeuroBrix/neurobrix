@@ -121,7 +121,7 @@ def family_uses_text_warmup(family: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def validate_required_inputs(family: str, args) -> None:
+def validate_required_inputs(family: str, args, waived: tuple = ()) -> None:
     """
     Validate that all required CLI flags for the family are provided.
 
@@ -130,7 +130,9 @@ def validate_required_inputs(family: str, args) -> None:
     of which one must be given (["--prompt", "--turns"]: a single prompt, or a
     session of turns). The argparse Namespace `args` is checked: dest is
     derived from the flag (--input-image → args.input_image), and the value
-    must be non-None and non-empty.
+    must be non-None and non-empty. An entry naming a flag of `waived` is not
+    asked (a prompt-less --explain-plan plans a language model at its context
+    window: the prompt's words are not needed to plan it).
 
     Raises:
         RuntimeError: required flag missing
@@ -140,6 +142,8 @@ def validate_required_inputs(family: str, args) -> None:
     _turns_gate(family, cfg.get("inputs", {}), args)
     for entry in required:
         flags = list(entry) if isinstance(entry, (list, tuple)) else [entry]
+        if any(f in waived for f in flags):
+            continue
         if not any(getattr(args, _flag_to_dest(f), None) not in (None, "") for f in flags):
             raise RuntimeError(
                 f"ZERO FALLBACK: family '{family}' requires {' or '.join(flags)}. "

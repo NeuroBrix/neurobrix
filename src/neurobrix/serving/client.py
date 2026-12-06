@@ -21,6 +21,24 @@ from neurobrix.serving.protocol import (
 )
 
 
+def _a_thread_runs(pid: int) -> bool:
+    """Whether a thread of process `pid` is not yet a zombie (Linux: `/proc/<pid>/task/<tid>/stat`). A thread that
+    left the list between the two reads has ended."""
+    try:
+        tids = os.listdir(f"/proc/{pid}/task")
+    except FileNotFoundError:
+        return False
+    for tid in tids:
+        try:
+            with open(f"/proc/{pid}/task/{tid}/stat") as f:
+                stat = f.read()
+        except FileNotFoundError:
+            continue
+        if stat[stat.rindex(")") + 2:][:1] not in ("Z", "X"):
+            return True
+    return False
+
+
 class DaemonClient:
     """
     Client for communicating with ServingDaemon over IPC socket.
@@ -109,7 +127,7 @@ class DaemonClient:
             # Z there is the MAIN thread's state: it reads Z as soon as that thread has ended, while another thread of
             # the process may still run (the exit of a daemon that held a large model releases its memory and its
             # device context there, seconds after its pid read Z). The process has exited once no thread of it runs.
-            return DaemonClient._a_thread_runs(pid)
+            return _a_thread_runs(pid)
         except FileNotFoundError:
             if os.path.isdir("/proc/self"):
                 return False            # procfs is there and the pid left it between the two reads
@@ -129,24 +147,6 @@ class DaemonClient:
         except (OSError, subprocess.SubprocessError):
             return True                         # unreadable: signal 0 answered, so it is taken as alive
         return bool(state) and not state.startswith("Z")
-
-    @staticmethod
-    def _a_thread_runs(pid: int) -> bool:
-        """Whether a thread of process `pid` is not yet a zombie (Linux: `/proc/<pid>/task/<tid>/stat`). A thread that
-        left the list between the two reads has ended."""
-        try:
-            tids = os.listdir(f"/proc/{pid}/task")
-        except FileNotFoundError:
-            return False
-        for tid in tids:
-            try:
-                with open(f"/proc/{pid}/task/{tid}/stat") as f:
-                    stat = f.read()
-            except FileNotFoundError:
-                continue
-            if stat[stat.rindex(")") + 2:][:1] not in ("Z", "X"):
-                return True
-        return False
 
     @staticmethod
     def answers() -> bool:
