@@ -405,9 +405,9 @@ class VariableResolver:
                     if tuple(_ft.shape) == tuple(shape_tuple):
                         return _ft.to(dtype=dtype, device=self.device)
                 # THE ONE DRAW (owner 2026-10-13): a seeded run draws its initial noise from the shared
-                # run stream — the vendor's CPU draw, torch-free, the same bytes the Triton branch
-                # draws (`nbxtensor/random/rng_stream.init_draw`); a seedless run keeps torch's unseeded draw.
-                from nbxtensor.random import rng_stream as _rng
+                # run stream — the vendor's CPU draw, the same bytes the Triton branch draws from the library's
+                # (`neurobrix/pytorch/rng_stream.init_draw`, R34); a seedless run keeps torch's unseeded draw.
+                from neurobrix.pytorch import rng_stream as _rng
                 if _rng.active():
                     _t = torch.from_numpy(_rng.init_draw(shape_tuple)).to(device=self.device, dtype=dtype)
                 elif self.defaults.get("seed") is not None:

@@ -57,18 +57,6 @@ ALLOWED = {
         "longer pulls it. Removing it entirely means porting those ops, which "
         "the triton path does not need."
     ),
-    "ops/residual_chain_torch.py": (
-        "the compiled half of the band-streamed residual chain, split out of "
-        "residual_chain.py on 2026-09-03 precisely so the NBX half imports no "
-        "torch. Imported only on the compiled branch of tiling_engine."
-    ),
-    "ops/fused_upsample_conv_torch.py": (
-        "the compiled half of the fused upsample-conv and the tiled conv "
-        "(_fused_upsample_conv2d_torch, _tiled_conv2d_spatial_torch, "
-        "_rms_norm_direct, tiled_rms_norm_spatial) and the dispatchers that "
-        "pick a branch by tensor type, split out of fused_upsample_conv.py "
-        "when its NBX half entered nbxtensor (M1). Deferred imports."
-    ),
 }
 
 
@@ -204,9 +192,9 @@ def test_no_unlisted_torch_import_under_kernels():
         + "\n".join(f"  {f} (lines {n})" for f, n in unlisted.items())
         + "\n\nA missing capability is added to NBXTensor and the house kernel "
           "family — never imported back from torch. If this import is genuinely "
-          "compiled-only, split it into a companion module the way "
-          "ops/residual_chain_torch.py was, and add it to ALLOWED with its "
-          "reason and what would remove it."
+          "compiled-only, move it to the PyTorch branch (src/neurobrix/pytorch/) "
+          "the way the band-streamed chain and tiled convs were "
+          "(pytorch/residual_chain.py, pytorch/tiling_ops.py)."
     )
 
 

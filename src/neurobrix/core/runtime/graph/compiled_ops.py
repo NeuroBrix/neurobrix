@@ -431,8 +431,7 @@ class CompiledOpResolver:
         aten_fn = getattr(torch.ops.aten, op_name)
 
         def pinned_rand(*args, **kwargs):
-            from nbxtensor.random.rng_pin import (
-                pinned_seed, pinned_normal, pinned_uniform)
+            from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
             from neurobrix.core.runtime.graph import run_generator
             if is_like and args and isinstance(args[0], torch.Tensor):
                 ref = args[0]

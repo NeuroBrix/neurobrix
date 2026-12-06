@@ -75,9 +75,9 @@ def test_the_tiled_rms_norm_forwards_the_declared_weight_dtype(monkeypatch):
     with the declared dtype the wrap gave it."""
     import nbxtensor.ops.norm_wrappers as NW
     from nbxtensor.tensor import NBXTensor
-    from neurobrix.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
+    from neurobrix.core.module.tiling_engine import _branch_tiled_ops
     seen = {}
     monkeypatch.setattr(NW, "rms_norm", lambda x, w, eps, **kw: seen.update(kw) or x)
     x = NBXTensor.__new__(NBXTensor)          # an NBXTensor instance, no device needed: the recorder never reads it
-    tiled_rms_norm_spatial(x, "w", 1e-5, tile_factor=2, weight_dtype=NBXDtype.bfloat16)
+    _branch_tiled_ops("triton").tiled_rms(x, "w", 1e-5, 2, NBXDtype.bfloat16)
     assert seen["weight_dtype"] == NBXDtype.bfloat16

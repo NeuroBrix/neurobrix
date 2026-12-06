@@ -28,7 +28,7 @@ GB = 1024 * 1024 * 1024
 
 def _interceptor(min_bytes=GB):
     return OpLevelTilingEngine.build_inplace_unary_interceptor(
-        "aten::leaky_relu", min_bytes)
+        "aten::leaky_relu", min_bytes, "compiled")
 
 
 def test_a_small_torch_tensor_never_reaches_the_nbx_wrapper():

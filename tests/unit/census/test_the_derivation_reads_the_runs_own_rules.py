@@ -118,35 +118,34 @@ def test_the_tiled_conv_band_cut_rebuilds_the_whole_conv(IH, kh, sh, dh, ph, tf)
 
 @pytest.mark.parametrize("sh,kh", [(1, 3), (2, 3), (2, 5), (3, 3)])
 def test_the_torch_tiled_conv_equals_the_whole_conv_at_any_stride(sh, kh):
-    """The compiled engine's twin (`_tiled_conv2d_spatial_torch`), whose arithmetic mirrors the
+    """The compiled engine's twin (`pytorch/tiling_ops._tiled_conv2d_spatial`), whose arithmetic mirrors the
     band cut: equal to F.conv2d at stride 1, 2 and 3. Before 2026-09-29 every stride-2 internal
     band was shifted by half an output row (the halo skipped as output rows). Injection: the
     halo left unrounded -> the stride-2 cases differ, RED."""
     torch = pytest.importorskip("torch")
-    from neurobrix.kernels.ops.fused_upsample_conv_torch import _tiled_conv2d_spatial_torch
+    from neurobrix.pytorch.tiling_ops import _tiled_conv2d_spatial
     g = torch.Generator().manual_seed(1)
     x = torch.randn(1, 3, 41, 9, generator=g, dtype=torch.float64)
     w = torch.randn(4, 3, kh, 3, generator=g, dtype=torch.float64)
     full = torch.nn.functional.conv2d(x, w, stride=(sh, 1), padding=(kh // 2, 1))
-    got = _tiled_conv2d_spatial_torch(x, w, None, sh, 1, kh // 2, 1, 1, 1, 1, 4)
+    got = _tiled_conv2d_spatial(x, w, None, sh, 1, kh // 2, 1, 1, 1, 1, 4)
     torch.testing.assert_close(got, full, rtol=0, atol=1e-12)   # float64; a shifted row is O(1) off
 
 
 @pytest.mark.parametrize("sh,kh", [(1, 3), (2, 3), (1, 5)])
 def test_the_torch_fused_upsample_conv_equals_upsample_then_conv(sh, kh):
-    """The compiled engine's fused upsample->conv (`_fused_upsample_conv2d_torch`) streams bands of
+    """The compiled engine's fused upsample->conv (`pytorch/tiling_ops.fused_upsample_conv2d`) streams bands of
     the upsampled extent: equal to upsample-then-conv at stride 1 and 2 (the halo rounded to whole
     strides, 2026-09-29). Injection: the halo left unrounded -> the stride-2 case, RED."""
     torch = pytest.importorskip("torch")
-    from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy
-    from neurobrix.kernels.ops.fused_upsample_conv_torch import _fused_upsample_conv2d_torch
+    from neurobrix.pytorch.tiling_ops import FusionUpsampleProxy, fused_upsample_conv2d
     g = torch.Generator().manual_seed(2)
     x = torch.randn(1, 3, 13, 7, generator=g, dtype=torch.float64)
     w = torch.randn(4, 3, kh, 3, generator=g, dtype=torch.float64)
     up = torch.nn.functional.interpolate(x, scale_factor=2, mode="nearest")
     full = torch.nn.functional.conv2d(up, w, stride=(sh, 1), padding=(kh // 2, 1))
     proxy = FusionUpsampleProxy(x, 2.0, 2.0, list(up.shape))
-    got = _fused_upsample_conv2d_torch(proxy, w, None, (sh, 1), (kh // 2, 1), (1, 1), False, (0, 0), 1, 4)
+    got = fused_upsample_conv2d(proxy, w, None, (sh, 1), (kh // 2, 1), (1, 1), False, (0, 0), 1, 4)
     torch.testing.assert_close(got, full, rtol=0, atol=1e-12)   # float64; a shifted row is O(1) off
 
 

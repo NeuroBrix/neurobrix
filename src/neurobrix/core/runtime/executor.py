@@ -339,7 +339,8 @@ class RuntimeExecutor:
     def _arm_random_streams(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
         """Arm the run's random streams, once per request, in EVERY mode.
 
-        The shared run stream (`nbxtensor/random/rng_stream`, torch-free) carries the request's seed
+        The run stream (each branch's own, the same draws: `nbxtensor/random/rng_stream` on the Triton branch,
+        `neurobrix/pytorch/rng_stream` on the PyTorch branch, which never imports the library, R34) carries the request's seed
         (`global.seed`, else the container's default) for both engines: THE ONE DRAW (owner
         2026-10-13) — every seeded `init: randn` variable is the vendor's CPU draw from it,
         the same bytes in the compiled and the Triton branch — and, in the Triton branch,
@@ -352,11 +353,14 @@ class RuntimeExecutor:
         run's sampling generator (graph/run_generator), the stream the scheduler noise comes
         from, never from a second stream on the same seed. A seedless request keeps the
         unseeded draw in each engine, as before."""
-        from nbxtensor.random import rng_stream
-        rng_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
-        if self.mode not in ("triton", "triton_sequential"):
-            from neurobrix.core.runtime.graph import run_generator
-            run_generator.arm(self.variable_resolver.sampling_generator)
+        if self.mode in ("triton", "triton_sequential"):
+            from nbxtensor.random import rng_stream
+            rng_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
+            return
+        from neurobrix.pytorch import rng_stream as pytorch_stream
+        pytorch_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
+        from neurobrix.core.runtime.graph import run_generator
+        run_generator.arm(self.variable_resolver.sampling_generator)
 
     @staticmethod
     def run_seed(inputs: Dict[str, Any], merged_defaults: Dict[str, Any]):

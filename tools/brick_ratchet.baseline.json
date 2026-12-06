@@ -6,10 +6,6 @@
    "src/neurobrix/core/state/kv_tier.py -> neurobrix.serving.session",
    "src/neurobrix/kernels/metadata_ops.py -> torch",
    "src/neurobrix/kernels/metadata_ops.py -> torch.nn.functional",
-   "src/neurobrix/kernels/ops/fused_upsample_conv_torch.py -> torch",
-   "src/neurobrix/kernels/ops/fused_upsample_conv_torch.py -> torch.nn.functional",
-   "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch",
-   "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch.nn.functional",
    "src/neurobrix/kernels/torch_interop.py -> torch",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
@@ -576,14 +572,6 @@
     160,
     4
    ],
-   "src/neurobrix/kernels/ops/fused_upsample_conv_torch.py::_fused_upsample_conv2d_torch": [
-    82,
-    2
-   ],
-   "src/neurobrix/kernels/ops/residual_chain_torch.py::band_streamed_chain_torch": [
-    79,
-    3
-   ],
    "src/neurobrix/nbx/cache.py::NBXCache._extract_into": [
     74,
     2
@@ -784,6 +772,10 @@
     64,
     4
    ],
+   "src/neurobrix/pytorch/residual_chain.py::band_streamed_chain_torch": [
+    79,
+    3
+   ],
    "src/neurobrix/pytorch/strategies/chunked_piece.py::ChunkedPiece._run_pass": [
     53,
     5
@@ -798,6 +790,10 @@
    ],
    "src/neurobrix/pytorch/strategies/zero3.py::Zero3Strategy._build_ratchet_state": [
     95,
+    2
+   ],
+   "src/neurobrix/pytorch/tiling_ops.py::fused_upsample_conv2d": [
+    80,
     2
    ],
    "src/neurobrix/serving/engine.py::InferenceEngine.generate": [

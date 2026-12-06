@@ -1,68 +1,216 @@
-"""Fused upsample_nearest2d + convolution and the spatially tiled convolution — the PyTorch branch's versions, and the
-dispatchers both engines call, which pick a branch by tensor type (NBXTensor -> nbxtensor.ops.fused_upsample_conv).
+"""The PyTorch branch's tiled operations (red line R34: a PyTorch run never imports nbxtensor).
 
-Mode-agnostic: used by the op-level tiling engine (core/module/tiling_engine.py), which wires these as op_uid
-interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::M was tagged for fusion by Prism.
-Split from kernels/ops/fused_upsample_conv.py when that file entered nbxtensor (M1, 2026-10-29), unchanged.
+What a tiled compiled or sequential run computes band by band, with torch, and the library's torch-free pieces it reads,
+copied here because the PyTorch branch never reaches the library:
+  * the tile blend (`TileBlend`, `crossfade_ramp`): the twin of `nbxtensor.ops.tiles`, the same crossfade;
+  * the upsample proxy (`FusionUpsampleProxy`, `make_upsample_proxy_interceptor`, `pair`): the twin of
+    `nbxtensor.ops.fused_upsample_conv`'s, the sentinel an intercepted upsample returns for its conv to stream;
+  * the band-streamed convolutions and RMS norm (`fused_upsample_conv2d`, `tiled_conv2d_spatial`,
+    `tiled_rms_norm_spatial`): torch's own, moved from the kernels package (whose import loads the library).
+The twins are held equal to the library's by tests/unit/runtime/test_the_pytorch_tiling_twins_match_the_library.py.
+The Triton branch takes the library's own (`core/module/tiling_engine._branch_tiled_ops`).
 """
+from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, List, Sequence, Tuple
 
-from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy, pair, tiled_conv2d, tiled_upsample_conv2d
+import numpy as np
+import torch
+import torch.nn.functional as F
 
+
+
+def crossfade_ramp(n: int, before: int, after: int) -> np.ndarray:
+    """The float32 weights of `n` elements along one axis: 1 inside, a linear ramp (i + 0.5) / overlap across the
+    `before` elements shared with the previous tile and the `after` elements shared with the next."""
+    r = np.ones(n, dtype=np.float32)
+    if before > 0:
+        k = min(before, n)
+        r[:k] = np.minimum(r[:k], (np.arange(k, dtype=np.float32) + 0.5) / before)
+    if after > 0:
+        k = min(after, n)
+        r[n - k:] = np.minimum(r[n - k:], (np.arange(k, 0, -1, dtype=np.float32) - 0.5) / after)
+    return r
+
+
+class TileBlend:
+    """The whole a set of overlapping tiles' results is crossfaded into.
+
+    `like`: a tile's result (the accumulators take its dtype and device). `out_shape`: the whole. `weight_shape`: the
+    summed weights, of the whole's rank (size 1 on an axis every tile covers whole, so the final divide broadcasts).
+    `axes`: one `(axis, starts, length)` per tiled axis of the result — the output start of every tile along it, in
+    order, and a tile's output length. `add(result, index)` places a tile given its position index along each of
+    `axes`; `result()` is the whole."""
+
+    def __init__(self, like: Any, out_shape: Sequence[int], weight_shape: Sequence[int],
+                 axes: Sequence[Tuple[int, Sequence[int], int]]):
+        self._ndim = len(out_shape)
+        self._axes: List[Tuple[int, List[int], int, int]] = [
+            (axis, [int(s) for s in starts], int(length), int(out_shape[axis])) for axis, starts, length in axes]
+        self._like = like
+        self.output = like.new_zeros(list(out_shape), device=like.device)
+        self.weight = like.new_zeros(list(weight_shape), device=like.device)
+
+    def add(self, result: Any, index: Sequence[int]) -> None:
+        osl, rsl = [slice(None)] * self._ndim, [slice(None)] * self._ndim
+        shape, ramps = [1] * self._ndim, []
+        for (axis, starts, length, extent), i in zip(self._axes, index):
+            o = starts[i]
+            n = min(length, extent - o)
+            osl[axis], rsl[axis], shape[axis] = slice(o, o + n), slice(0, n), n
+            before = max(0, starts[i - 1] + length - o) if i > 0 else 0
+            after = max(0, o + length - starts[i + 1]) if i + 1 < len(starts) else 0
+            ramps.append((axis, crossfade_ramp(n, before, after)))
+        window = np.ones(shape, dtype=np.float32)
+        for axis, r in ramps:
+            along = [1] * self._ndim
+            along[axis] = shape[axis]
+            window = window * r.reshape(along)
+        w = self._like.new_tensor(np.ascontiguousarray(window))
+        osl, rsl = tuple(osl), tuple(rsl)
+        self.output[osl] = self.output[osl] + result[rsl] * w
+        self.weight[osl] = self.weight[osl] + w
+
+    def result(self) -> Any:
+        """The whole: the weighted sum divided by the summed weights."""
+        return self.output / self.weight
+
+
+class FusionUpsampleProxy:
+    """Sentinel returned by an intercepted upsample op so the next conv
+    can find the pre-upsample input + scales without the upsample tensor
+    ever being materialized.
+
+    Holds: pre_upsample input tensor, scales_h, scales_w, intended output
+    shape. Stored in the CompiledSequence arena slot that would normally
+    hold the upsample output tensor. Only the paired conv interceptor reads
+    this slot — verified at Prism planning time (single consumer).
+    """
+
+    __slots__ = ("pre_input", "scales_h", "scales_w", "output_shape", "dtype", "device")
+
+    # ── observability ──────────────────────────────────────────────────────
+    # THE RULE: a brick that replaces a call site preserves the observability
+    # of that site. This proxy stands in for an upsample op, and the per-op
+    # recorder drops anything that is not a tensor — so two of the three
+    # spatial upsamples of the Wan VAE produced no record at all, and every
+    # cross-engine walk was blind exactly there. The proxy therefore produces
+    # the record itself.
+    #
+    # It costs nothing and it is EXACT, because a nearest upsample only
+    # replicates: every input value appears scales_h x scales_w times, so
+    #     l2(up(x)) == sqrt(sh*sw) * l2(x)
+    # and the first row of the result is the first row of the input with each
+    # element repeated sw times. No tensor is materialized — which is the
+    # whole reason this proxy exists.
+
+    def nbx_observable_summary(self) -> dict:
+        """What the replaced upsample would have reported, without materializing it."""
+        import math
+        x = self.pre_input
+        sh = max(1, int(round(float(self.scales_h))))
+        sw = max(1, int(round(float(self.scales_w))))
+        # `self.dtype` is a __slots__ field the interceptor does not always set,
+        # and `getattr(x, "dtype", self.dtype)` would evaluate it EAGERLY as the
+        # default — raising AttributeError before the getattr ever runs.
+        dt = getattr(x, "dtype", None)
+        if dt is None:
+            dt = getattr(self, "dtype", None)
+        out = {"shape": list(self.output_shape), "dtype": str(dt),
+               "synthetic": True, "replaced_by": "fused_upsample_conv2d"}
+        try:
+            flat = x.reshape(-1)
+            head_src = flat[:10]
+            head_src = (head_src.tolist() if hasattr(head_src, "tolist")
+                        else list(head_src))
+            head = [float(v) for v in head_src for _ in range(sw)][:10]
+            out["head10"] = head
+            if hasattr(x, "detach"):               # a torch tensor (the compiled engine): its own fp32 norm, torch never imported
+                l2 = float(x.detach().reshape(-1).float().norm().item())
+            else:                                  # NBXTensor -> numpy
+                import numpy as _np
+                l2 = float(_np.linalg.norm(
+                    _np.asarray(x.numpy(), dtype=_np.float64).ravel()))
+            out["l2_norm"] = l2 * math.sqrt(sh * sw)
+        except Exception as exc:                   # a summary must never break a run
+            out["error"] = f"{type(exc).__name__}: {exc}"
+        return out
+
+    def __init__(self, pre_input, scales_h, scales_w, output_shape):
+        self.pre_input = pre_input
+        self.scales_h = float(scales_h)
+        self.scales_w = float(scales_w)
+        self.output_shape = tuple(output_shape)
+        self.dtype = getattr(pre_input, "dtype", None)
+        self.device = getattr(pre_input, "device", None)
+
+    @property
+    def shape(self):
+        return self.output_shape
+
+    @property
+    def ndim(self):
+        return len(self.output_shape)
+
+    # Sentinel: FusionUpsampleProxy holds no GPU allocation of its own
+    # (it just references the pre-upsample tensor + scales). The triton
+    # sequence's deferred-free accounting (sequence.py:_run_single_device)
+    # reads `_nbytes` to size the drain budget; expose 0 here so the
+    # proxy is a no-op in that accounting path. The actual pre-upsample
+    # tensor lives in its own arena slot and is freed when that slot is
+    # killed independently.
+    @property
+    def _nbytes(self):
+        return 0
+
+    def nbytes(self) -> int:
+        """The bytes held, as `NBXTensor.nbytes()`: a slot's value answers one call, whatever it is."""
+        return self._nbytes
+
+    def __repr__(self):
+        return (
+            f"FusionUpsampleProxy(pre={tuple(self.pre_input.shape)}, "
+            f"scales=({self.scales_h},{self.scales_w}), "
+            f"out_shape={self.output_shape})"
+        )
+
+
+def make_upsample_proxy_interceptor():
+    """Return an interceptor that turns an upsample into a FusionUpsampleProxy
+    (no compute, no allocation of the full upsampled tensor)."""
+
+    def _proxy(input_tensor, output_size=None, scales_h=None, scales_w=None,
+               *args, **kwargs):
+        # Resolve scales: prefer explicit scales args (Sana 4Kpx graph stores
+        # both output_size and scales). Fall back to ratio if scales missing.
+        ih = input_tensor.shape[2]
+        iw = input_tensor.shape[3]
+        if scales_h is None or scales_w is None:
+            if isinstance(output_size, (list, tuple)):
+                oh, ow = int(output_size[0]), int(output_size[1])
+            else:
+                oh = ow = int(output_size)
+            sh = oh / ih
+            sw = ow / iw
+        else:
+            sh = float(scales_h)
+            sw = float(scales_w)
+            oh = int(ih * sh)
+            ow = int(iw * sw)
+        n, c = input_tensor.shape[0], input_tensor.shape[1]
+        return FusionUpsampleProxy(input_tensor, sh, sw, (n, c, oh, ow))
+
+    return _proxy
+
+
+def pair(v):
+    """(h, w) of a convolution argument given as one int or a pair."""
+    if isinstance(v, (list, tuple)):
+        return int(v[0]), int(v[1])
+    return int(v), int(v)
 
 
 def fused_upsample_conv2d(
-    proxy_or_tensor: Any,
-    weight: Any,
-    bias: Optional[Any] = None,
-    stride: Any = 1,
-    padding: Any = 1,
-    dilation: Any = 1,
-    transposed: bool = False,
-    output_padding: Any = 0,
-    groups: int = 1,
-    tile_factor: int = 4,
-):
-    """Conv that absorbs a preceding nearest upsample when the input is a
-    FusionUpsampleProxy. Falls back to a standard conv if the input is a
-    materialized tensor (no upsample to fuse with — interceptor was a no-op
-    fusion target).
-
-    Streams the (upsample, conv) pair band-by-band along output H, never
-    materializing the full upsampled tensor. The conv output IS materialized
-    in full because downstream consumers in the DAG read it as a whole.
-    """
-    # Detect backend by tensor type. Testing for NBXTensor rather than for
-    # torch.Tensor is what keeps torch out of this dispatcher entirely — the
-    # `import torch` that used to sit here was already unused.
-    use_nbx = False
-    try:
-        from nbxtensor.tensor import NBXTensor
-        ref = proxy_or_tensor.pre_input if isinstance(proxy_or_tensor, FusionUpsampleProxy) else proxy_or_tensor
-        use_nbx = isinstance(ref, NBXTensor)
-    except ImportError:
-        pass
-
-    if use_nbx:
-        return tiled_upsample_conv2d(
-            proxy_or_tensor, weight, bias, stride, padding, dilation,
-            transposed, output_padding, groups, tile_factor,
-        )
-    return _fused_upsample_conv2d_torch(
-        proxy_or_tensor, weight, bias, stride, padding, dilation,
-        transposed, output_padding, groups, tile_factor,
-    )
-
-
-
-
-# ---------------------------------------------------------------------------
-# PyTorch (compiled / sequential modes) — uses F.interpolate + F.conv2d
-# ---------------------------------------------------------------------------
-
-
-def _fused_upsample_conv2d_torch(
     proxy_or_tensor, weight, bias, stride, padding, dilation,
     transposed, output_padding, groups, tile_factor,
 ):
@@ -75,8 +223,6 @@ def _fused_upsample_conv2d_torch(
     Image borders (band 0 top, last band bottom) get F.pad with the original
     pad_h. Bit-identical to a non-tiled conv when the halo is correct.
     """
-    import torch
-    import torch.nn.functional as F
 
     sh_st, sw_st = pair(stride)
     pad_h, pad_w = pair(padding)
@@ -219,64 +365,25 @@ def _fused_upsample_conv2d_torch(
     return output
 
 
-
-
-# ---------------------------------------------------------------------------
-# Standalone tiled conv (no upsample to fuse) — for conv ops whose input is
-# already materialized but whose cuDNN workspace would OOM. Tiles output H
-# into bands; each band materializes only its input slice + cuDNN workspace
-# at band size, while the full output stays allocated for downstream use.
-# ---------------------------------------------------------------------------
-
-
-def tiled_conv2d_spatial(
-    input_tensor,
-    weight,
-    bias=None,
-    stride=1,
-    padding=0,
-    dilation=1,
-    transposed: bool = False,
-    output_padding=0,
-    groups: int = 1,
-    tile_factor: int = 4,
-    *args,
-    **kwargs,
-):
-    """Conv2d that tiles the output along H to bound cuDNN workspace.
+def tiled_conv2d_spatial(input_tensor, weight, bias, stride, padding, dilation, groups, tile_factor):
+    """Conv2d that tiles the output along H to bound cuDNN workspace (`_tiled_conv2d_spatial`).
 
     Input is a real tensor (no FusionUpsampleProxy here — that's
     fused_upsample_conv2d's job). Each band's transient memory:
         input_band  = (band_h × stride + halo) × W × C × dtype_bytes / tile_factor
         cudnn_ws    ~ workspace_full / tile_factor   (linear in band_h)
         conv_band   = output_bytes / tile_factor
-
-    Mode-agnostic: torch.Tensor → F.conv2d, NBXTensor → conv2d_wrapper.
     """
     sh_st, sw_st = pair(stride)
     pad_h, pad_w = pair(padding)
     dh, dw = pair(dilation)
-
-    # Detect backend
-    use_nbx = False
-    try:
-        from nbxtensor.tensor import NBXTensor
-        use_nbx = isinstance(input_tensor, NBXTensor)
-    except ImportError:
-        pass
-
-    if use_nbx:
-        return tiled_conv2d(
-            input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w,
-            dh, dw, groups, tile_factor,
-        )
-    return _tiled_conv2d_spatial_torch(
+    return _tiled_conv2d_spatial(
         input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w,
         dh, dw, groups, tile_factor,
     )
 
 
-def _tiled_conv2d_spatial_torch(
+def _tiled_conv2d_spatial(
     input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w,
     dh, dw, groups, tile_factor,
 ):
@@ -287,8 +394,6 @@ def _tiled_conv2d_spatial_torch(
     the conv runs with padding=(0,0) on H. Image-edge halos are filled by
     F.pad with the original pad_h. Bit-identical to non-tiled conv2d.
     """
-    import torch
-    import torch.nn.functional as F
 
     N, in_c, IH, IW = input_tensor.shape
     out_c, _, kh, kw = weight.shape
@@ -376,15 +481,7 @@ def _tiled_conv2d_spatial_torch(
     return output
 
 
-def tiled_rms_norm_spatial(
-    input_tensor,
-    weight=None,
-    eps: float = 1e-6,
-    tile_factor: int = 4,
-    *args,
-    weight_dtype=None,   # the weight's declared dtype (Triton branch: `with_declared_weight_dtype`), to the library
-    **kwargs,
-):
+def tiled_rms_norm_spatial(input_tensor, weight, eps, tile_factor):
     """Tile RMS norm along H bands.
 
     RMS norm computes y = x / sqrt(mean(x^2, dim=last) + eps) * weight.
@@ -396,26 +493,6 @@ def tiled_rms_norm_spatial(
     [1, H, W, C] fp32 8 GB tensors that accumulate live until the next
     block consumes them.
     """
-
-    # Resolve the canonical signature. Accept legacy positional or keyword.
-    # Standard SDPA-style sig: (x, weight, eps).
-    # Test for OUR type, not torch's. This entry is registered as an
-    # interceptor in BOTH modes, so testing `isinstance(x, torch.Tensor)`
-    # imported torch on the triton path just to discover it was not needed
-    # (R33 inventory, 2026-09-03). Asking whether it is an NBXTensor answers
-    # the same question and imports nothing.
-    from nbxtensor.tensor import NBXTensor as _NBXTensor
-    if isinstance(input_tensor, _NBXTensor):
-        # NBXTensor path — defer to the standard wrapper, no tiling
-        # (single rms_norm rarely overflows alone in triton mode where
-        # kernels stream). Function is named `rms_norm` (no `_wrapper`
-        # suffix) in wrappers.py.
-        from nbxtensor.ops.norm_wrappers import rms_norm as nbx_rms_norm
-        return nbx_rms_norm(input_tensor, weight, eps, weight_dtype=weight_dtype)
-
-    # Torch branch only — never reached on the triton path.
-    import torch
-
     x = input_tensor
     # Channels is the LAST dim
     H = x.shape[-3] if x.ndim >= 3 else 1
@@ -455,18 +532,9 @@ def tiled_rms_norm_spatial(
 
 def _rms_norm_direct(x, weight, eps):
     """Reference rms_norm — used by each band."""
-    import torch
     # mean of squares along last dim
     var = (x.float() ** 2).mean(dim=-1, keepdim=True)
     y = x * torch.rsqrt(var + eps).to(x.dtype)
     if weight is not None:
         y = y * weight
     return y
-
-
-# Self-managed dtype (the DtypeEngine does not wrap these): fused_upsample_conv2d may receive a FusionUpsampleProxy as
-# arg[0], and the public dispatchers (mode-agnostic, the tiling engine's op_uid interceptors) delegate to the
-# _torch/_nbx helpers, so the dtype self-management is the chosen path's (the _nbx ones are marked in nbxtensor).
-fused_upsample_conv2d.self_manages_dtype = True
-tiled_conv2d_spatial.self_manages_dtype = True
-tiled_rms_norm_spatial.self_manages_dtype = True

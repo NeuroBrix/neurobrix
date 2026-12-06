@@ -196,8 +196,7 @@ class NativeATenDispatcher:
         # initial and scheduler noise, as the vendor pipeline's single
         # generator); a run with none (seedless) keeps torch's global stream.
         if base_name in ("randn_like", "rand_like", "randn", "rand"):
-            from nbxtensor.random.rng_pin import (
-                pinned_seed, pinned_normal, pinned_uniform)
+            from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
             from neurobrix.core.runtime.graph import run_generator
             kw = self._extract_kwargs(attributes)
             ref = inputs[0] if (inputs and isinstance(inputs[0], torch.Tensor)) else None

@@ -116,7 +116,9 @@ def test_size_is_deliberately_not_decided_here():
 
 
 class _CapturingExecutor(_Executor):
-    """Catches the interceptor dict instead of installing it."""
+    """Catches the interceptor dict instead of installing it (a compiled run's: torch tensors)."""
+    mode = "compiled"
+
     def __init__(self, dag):
         super().__init__(dag)
         self.captured = {}

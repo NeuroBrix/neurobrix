@@ -43,6 +43,45 @@ logger = logging.getLogger(__name__)
 from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx_tensor  # noqa: E402
 
 
+def _tile_blend_of(tile: Any) -> Any:
+    """The tile blend of the branch whose tensor `tile` is: the library's for an NBXTensor (the Triton branch), the
+    PyTorch branch's own twin for a torch tensor (`neurobrix/pytorch/tiling_ops.TileBlend`, red line R34)."""
+    if _is_nbx_tensor(tile):
+        from nbxtensor.ops.tiles import TileBlend
+        return TileBlend
+    from neurobrix.pytorch.tiling_ops import TileBlend
+    return TileBlend
+
+
+def _branch_tiled_ops(mode: Optional[str]) -> Any:
+    """The tiled operations of the branch `mode` runs, one interface for both: the library's on the Triton branch, the
+    PyTorch branch's own (`neurobrix/pytorch/tiling_ops`, `neurobrix/pytorch/residual_chain`) on the other, which never
+    imports the library (red line R34). `nbx_tensor` / `clone_proxy` are the Triton branch's types, the empty tuple on
+    the PyTorch branch (no value is an instance of it); `band_streamed_chain(t_base, weights, tile_factor, halo)`."""
+    from types import SimpleNamespace
+    if mode in _branch_door.TRITON_MODES:
+        from nbxtensor.ops import fused_upsample_conv as fuc, residual_chain as rc
+        from nbxtensor.ops.norm_wrappers import rms_norm
+        from nbxtensor.tensor import NBXTensor
+
+        def tiled_conv(x, weight, bias, stride, padding, dilation, groups, tile_factor):
+            (sh, sw), (ph, pw), (dh, dw) = fuc.pair(stride), fuc.pair(padding), fuc.pair(dilation)
+            return fuc.tiled_conv2d(x, weight, bias, sh, sw, ph, pw, dh, dw, groups, tile_factor)
+        return SimpleNamespace(
+            upsample_proxy=fuc.make_upsample_proxy_interceptor, fused_conv=fuc.tiled_upsample_conv2d,
+            tiled_conv=tiled_conv, tiled_rms=lambda x, w, eps, tile_factor, weight_dtype: rms_norm(
+                x, w, eps, weight_dtype=weight_dtype),
+            nbx_tensor=NBXTensor, clone_proxy=fuc.BroadcastClonePyroxy, chain_sentinel=rc.ChainSentinel,
+            resolve_chain_weights=rc.resolve_chain_weights, band_streamed_chain=rc.band_streamed_chain_nbx)
+    from neurobrix.pytorch import residual_chain as rc, tiling_ops as t
+    return SimpleNamespace(
+        upsample_proxy=t.make_upsample_proxy_interceptor, fused_conv=t.fused_upsample_conv2d,
+        tiled_conv=t.tiled_conv2d_spatial,
+        tiled_rms=lambda x, w, eps, tile_factor, weight_dtype: t.tiled_rms_norm_spatial(x, w, eps, tile_factor),
+        nbx_tensor=(), clone_proxy=(), chain_sentinel=rc.ChainSentinel,
+        resolve_chain_weights=rc.resolve_chain_weights, band_streamed_chain=rc.band_streamed_chain_torch)
+
+
 def _collect_arg_tids(arg, out_set) -> None:
     """Add to `out_set` every tensor id an op argument names (a tensor, a tuple of tensors, or a list of either)."""
     if isinstance(arg, dict):
@@ -474,8 +513,7 @@ class TilingEngine:
         if temporal:     # tiled in time only for a LINEAR temporal map (Prism's gate): a causal decoder never is
             axes.append((self.t_axis_out if down else 2, [_out(p, self.t_scale) for p in t_positions],
                          _out(self.t_tile, self.t_scale)))
-        from nbxtensor.ops.tiles import TileBlend
-        blend = TileBlend(first_result, out_shape, weight_shape, axes)
+        blend = _tile_blend_of(first_result)(first_result, out_shape, weight_shape, axes)
         tile_count = 0
         for it, t in enumerate(t_positions):
             for iy, y in enumerate(h_positions):
@@ -897,7 +935,7 @@ class OpLevelTilingEngine:
     }
 
     @staticmethod
-    def build_inplace_unary_interceptor(op_type, min_bytes):
+    def build_inplace_unary_interceptor(op_type, min_bytes, mode):
         """Return the runtime interceptor for one in-place-safe unary.
 
         The type dispatch is the OUTER decision and the size test the inner
@@ -910,13 +948,16 @@ class OpLevelTilingEngine:
         own path first; in-place (the shared-buffer optimisation) is
         applied only when the tensor is BIG enough to be worth it AND
         contiguous, and otherwise the ordinary out-of-place op of the
-        correct kind runs.
+        correct kind runs. The NBX wrapper is the Triton branch's (`mode`):
+        the PyTorch branch never imports the library (red line R34), and
+        its tensors are never NBXTensors (`_NBXT` the empty tuple there).
         """
-        from nbxtensor.ops import wrappers as _w
-        from nbxtensor.tensor import NBXTensor as _NBXT
-
         fn_name = OpLevelTilingEngine.INPLACE_SAFE_UNARY[op_type]
-        fn = _w.function(fn_name)
+        _NBXT, fn = (), None
+        if mode in _branch_door.TRITON_MODES:
+            from nbxtensor.ops import wrappers as _w
+            from nbxtensor.tensor import NBXTensor as _NBXT
+            fn = _w.function(fn_name)
 
         def _inplace_unary(x, *args, **kwargs):
             # Bytes at the tensor's own width (torch and NBXTensor both answer
@@ -1272,8 +1313,7 @@ class OpLevelTilingEngine:
         is created, BEFORE the first execute() so interceptors are in
         place when CompiledSequence is compiled.
         """
-        from nbxtensor.ops.fused_upsample_conv import make_upsample_proxy_interceptor
-        from neurobrix.kernels.ops.fused_upsample_conv_torch import fused_upsample_conv2d
+        ops = _branch_tiled_ops(graph_executor.mode)   # each branch's own (R34)
 
         # The in-place residual adds are Prism's decision, taken at the
         # REQUEST it priced (`_identify_inplace_add_candidates_static` under
@@ -1302,7 +1342,7 @@ class OpLevelTilingEngine:
         # Upsample → conv fusion pairs
         for upsample_uid, conv_uid, tile_factor in self.plan.fusion_pairs:
             # Upsample interceptor: returns a FusionUpsampleProxy (no compute)
-            interceptors[upsample_uid] = make_upsample_proxy_interceptor()
+            interceptors[upsample_uid] = ops.upsample_proxy()
 
             # Conv interceptor: detects proxy, runs band-streaming fused kernel
             tf = tile_factor
@@ -1311,19 +1351,14 @@ class OpLevelTilingEngine:
                 def _conv(input_or_proxy, weight, bias=None,
                           stride=1, padding=0, dilation=1,
                           transposed=False, output_padding=0, groups=1, *args, **kwargs):
-                    return fused_upsample_conv2d(
-                        input_or_proxy, weight, bias,
-                        stride=stride, padding=padding, dilation=dilation,
-                        transposed=transposed, output_padding=output_padding,
-                        groups=groups, tile_factor=_tile_factor,
-                    )
+                    return ops.fused_conv(input_or_proxy, weight, bias, stride, padding, dilation,
+                                          transposed, output_padding, groups, _tile_factor)
                 return _conv
 
             interceptors[conv_uid] = make_conv_interceptor(tf)
 
         # Standalone tiled ops (no fusion — input already materialized but
         # the op's workspace alone would OOM)
-        from neurobrix.kernels.ops.fused_upsample_conv_torch import tiled_conv2d_spatial, tiled_rms_norm_spatial
         # P-TRITON-VAE-16G-STRIPED root cause IDENTIFIED 2026-05-14
         # (not fully fixed):
         # - memory_estimator.py:50-68 inflates standalone conv
@@ -1366,12 +1401,8 @@ class OpLevelTilingEngine:
                                stride=1, padding=0, dilation=1,
                                transposed=False, output_padding=0, groups=1,
                                *args, **kwargs):
-                        return tiled_conv2d_spatial(
-                            input_tensor, weight, bias,
-                            stride=stride, padding=padding, dilation=dilation,
-                            transposed=transposed, output_padding=output_padding,
-                            groups=groups, tile_factor=_tile_factor,
-                        )
+                        return ops.tiled_conv(input_tensor, weight, bias, stride, padding, dilation, groups,
+                                              _tile_factor)
                     return _tiled
 
                 interceptors[op_uid] = make_tiled_conv(tf)
@@ -1380,9 +1411,7 @@ class OpLevelTilingEngine:
 
                 def make_tiled_rms(_tile_factor):
                     def _tiled(x, weight=None, eps=1e-6, *args, **kwargs):
-                        return tiled_rms_norm_spatial(
-                            x, weight, eps, tile_factor=_tile_factor, weight_dtype=kwargs.get("weight_dtype"),
-                        )
+                        return ops.tiled_rms(x, weight, eps, _tile_factor, kwargs.get("weight_dtype"))
                     return _tiled
                 interceptors[op_uid] = make_tiled_rms(tf)
             else:
@@ -1399,7 +1428,7 @@ class OpLevelTilingEngine:
         # semantics — torch CachingAllocator already handles the alloc
         # pattern efficiently but in-place still saves a transient).
         if self.plan.inplace_adds:
-            from nbxtensor.tensor import NBXTensor
+            NBXTensor = ops.nbx_tensor                  # () on the PyTorch branch: no target is one
 
             def make_inplace_add_interceptor(_reuse_index):
                 def _inplace_add(a, b, alpha=1.0, *args, **kwargs):
@@ -1442,7 +1471,7 @@ class OpLevelTilingEngine:
 
             def make_inplace_unary_interceptor(_op_type):
                 return OpLevelTilingEngine.build_inplace_unary_interceptor(
-                    _op_type, _MIN_INPLACE_BYTES)
+                    _op_type, _MIN_INPLACE_BYTES, graph_executor.mode)
 
             for op_uid, op_type in self.plan.inplace_unary:
                 interceptors[op_uid] = make_inplace_unary_interceptor(op_type)
@@ -1460,8 +1489,7 @@ class OpLevelTilingEngine:
         chain_specs = OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains(
             graph_executor)
         if chain_specs:
-            from nbxtensor.ops.fused_upsample_conv import BroadcastClonePyroxy
-            from nbxtensor.tensor import NBXTensor
+            BroadcastClonePyroxy, NBXTensor = ops.clone_proxy, ops.nbx_tensor   # () on the PyTorch branch
 
             def make_clone_proxy_interceptor(_bcast_dim, _bcast_factor,
                                              _post_clone_shape,
@@ -1513,7 +1541,7 @@ class OpLevelTilingEngine:
                     # auto-routes proxy -> _pixel_shuffle_broadcast_aware,
                     # plain NBXTensor -> standard kernel. Its module needs
                     # triton: imported on this branch only.
-                    if isinstance(input_tensor, (BroadcastClonePyroxy, NBXTensor)):
+                    if isinstance(input_tensor, BroadcastClonePyroxy) or isinstance(input_tensor, NBXTensor):
                         from nbxtensor.ops.shape_wrappers import pixel_shuffle_wrapper as nbx_pixel_shuffle
                         return nbx_pixel_shuffle(input_tensor, int(upscale_factor))
                     # Torch path: native pixel_shuffle (compiled mode).
@@ -1579,21 +1607,13 @@ class OpLevelTilingEngine:
             and _mode in ("compiled", "sequential", "triton", "triton_sequential")
         )
         if _residual_chains_active:
-            from nbxtensor.ops.residual_chain import ChainSentinel, resolve_chain_weights, band_streamed_chain_nbx
-            # Pick the chain wrapper for the runtime mode. The torch variant
-            # lives in its own module and is imported ONLY on the compiled
-            # branch: importing it here unconditionally would pull torch into
-            # the triton path, which is what splitting the file was for
-            # (R33 inventory, 2026-09-03).
+            # The chain's sentinel, weights and band-streamed wrapper are the branch's own (`_branch_tiled_ops`): the
+            # torch variant never reaches the Triton path (R33), the library never the PyTorch path (R34).
+            ChainSentinel, resolve_chain_weights = ops.chain_sentinel, ops.resolve_chain_weights
+            _band_streamed_chain = ops.band_streamed_chain
             _is_triton_mode = _mode in ("triton", "triton_sequential")
             if _is_triton_mode:
                 from nbxtensor import device as _nbx_device, memory as _nbx_memory   # the Triton run's peak reading
-                _band_streamed_chain = band_streamed_chain_nbx
-            else:
-                from neurobrix.kernels.ops.residual_chain_torch import (
-                    band_streamed_chain_torch,
-                )
-                _band_streamed_chain = band_streamed_chain_torch
             # Per-engine chain registry: chain_id → precomputed merge tensor.
             if not hasattr(self, "_chain_registry"):
                 self._chain_registry: Dict[str, Any] = {}
@@ -1808,8 +1828,7 @@ class OpLevelTilingEngine:
                                                   or float(alpha) == 1.0):
                             _target = args[0] if _ridx == 0 else args[1]
                             _other = args[1] if _ridx == 0 else args[0]
-                            from nbxtensor.tensor import NBXTensor as _NBXT_ia
-                            if isinstance(_target, _NBXT_ia):
+                            if isinstance(_target, ops.nbx_tensor):    # never on the PyTorch branch: ()
                                 from nbxtensor.ops.elementwise_wrappers import add_inplace_nbx
                                 value = add_inplace_nbx(
                                     _target, _other, alpha=float(alpha))
@@ -1844,9 +1863,8 @@ class OpLevelTilingEngine:
                     # skipped NBXTensor → triton chain forks never
                     # populated _pending → chain wrapper never fired on
                     # triton (P-TRITON-LIVE-WATERMARK-AUDIT L4b).
-                    from nbxtensor.tensor import NBXTensor as _NBXT
                     for fork_spec in _node_roles["forks"]:
-                        if not (is_torch_tensor(value) or isinstance(value, _NBXT)):
+                        if not (is_torch_tensor(value) or isinstance(value, ops.nbx_tensor)):
                             continue
                         _pending[fork_spec["chain_id"]] = value
 
