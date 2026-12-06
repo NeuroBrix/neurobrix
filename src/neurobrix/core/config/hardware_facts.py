@@ -51,6 +51,20 @@ BACKEND_OF_VENDOR = {"nvidia": "cuda", "amd": "hip", "intel": "xpu", "apple": "m
 #: a fact of the library on that backend, not of a chip.
 LAUNCH_KEY = {"async_release": "memory.async_release"}
 
+#: The vendor-file keys MEASURED ONCE on the machine (design 1815 §5; RL15: once, announced, kept), by probe: the
+#: platforms whose probe exists (`pytorch/prism/facts_probe.measure_compiled_memory`, at the first --compiled launch, in
+#: a child) and the keys it measures together. Kept per device in the generated profile: `measured.memory.<leaf>` (the
+#: value) and `measured.memory_source.<leaf>`; resolved after the read facts, before the policies. Until measured a key
+#: stays absent and its reader does what it does today (refused or uncertified, by name).
+MEASURED_ONCE = {
+    "op_workspace": {"keys": ("memory.compiled_op_workspace",), "platforms": frozenset({"cuda", "rocm", "xpu"})},
+    "conv3d_workspace": {"keys": ("memory.compiled_conv3d_workspace_input_fraction",
+                                  "memory.compiled_conv3d_workspace_floor_bytes"),
+                         "platforms": frozenset({"cuda", "rocm", "xpu"})},
+    "private_reserve": {"keys": ("memory.compiled_private_reserve_mb",), "platforms": frozenset({"mps"})},
+}
+MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
+
 NOT_READ = "facts not read: this nbxtensor has no device_facts.read"
 POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"
 
@@ -250,6 +264,7 @@ def declare(devices: Iterable[Dict[str, Any]]) -> None:
             if seen is not None and seen["value"] != fact["value"]:
                 entry["conflict"].add(key)
             entry["facts"].setdefault(key, fact)
+        _take_measured(entry, d.get("measured"))
         budget = facts.get("device_memory_budget_bytes", {}).get("value")
         nbytes = int(budget) if budget else (int(d["memory_mb"]) << 20 if d.get("memory_mb") else None)
         if nbytes:
@@ -257,10 +272,23 @@ def declare(devices: Iterable[Dict[str, Any]]) -> None:
     for (vendor, stem), entry in by_file.items():
         for key in entry.pop("conflict"):
             entry["facts"].pop(key, None)
-            _say_once(f"{vendor}/{stem}: its devices read different {key}: not taken from the read")
+            entry["measured"].pop(key.partition("memory.")[2], None)
+            _say_once(f"{vendor}/{stem}: its devices read or measured different {key}: not taken from them")
     _IN_FORCE.clear()
     _IN_FORCE.update(by_file)
     _TOKEN[0] += 1
+
+
+def _take_measured(entry: Dict[str, Any], measured: Any) -> None:
+    """Into a vendor file's facts in force (`entry`): the measured-once keys a device's `measured.memory` holds; two
+    devices of one file that measured different values give it none (said by `declare`, as for a read fact)."""
+    kept = entry.setdefault("measured", {})
+    for leaf, value in ((measured or {}).get("memory") or {}).items() if isinstance(measured, dict) else ():
+        if f"memory.{leaf}" not in MEASURED_KEYS:
+            continue
+        if leaf in kept and kept[leaf] != value:
+            entry["conflict"].add(f"memory.{leaf}")
+        kept.setdefault(leaf, value)
 
 
 def declared(profile: Any) -> Any:
@@ -312,7 +340,7 @@ def _policy_value(policy: Dict[str, Any], platform: Optional[str], memory_bytes:
 
 def resolve(vendor: str, stem: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Vendor file `vendor/stem` (both halves merged, `cfg`, not edited) resolved with the facts in force and the
-    policies: stated > read > policy. A copy."""
+    policies: stated > read > measured once > the library's launch facts > policy. A copy."""
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     out = copy.deepcopy(cfg)
     entry = _IN_FORCE.get((vendor, stem)) or {}
@@ -326,6 +354,9 @@ def resolve(vendor: str, stem: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
         elif value != read["value"]:
             _say_once(f"{vendor}/{stem}: {key} stated {value!r} (kept), read {read['value']!r} "
                       f"from {read['source']}")
+    for leaf, value in (entry.get("measured") or {}).items():
+        if not _value(out, f"memory.{leaf}")[0]:
+            _set(out, f"memory.{leaf}", copy.deepcopy(value))
     backend = BACKEND_OF_VENDOR.get(vendor)
     for fact, key in LAUNCH_KEY.items():
         launch = None if _value(out, key)[0] else _launch_fact(backend, fact)
@@ -344,7 +375,8 @@ def resolve(vendor: str, stem: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
 def source_of(vendor: str, cfg: Dict[str, Any], key: str) -> Optional[str]:
     """Where key `key` of a vendor file of `vendor` (both halves merged, unresolved: `cfg`) resolves on a machine of its
     platform: "stated", "read" (the library's reader answers that fact on the platform's backend, or its backend table states
-    how it launches there), "policy", or None (refused)."""
+    how it launches there), "measured" (a first-launch probe measures it once on the platform: `MEASURED_ONCE`),
+    "policy", or None (refused)."""
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     if _value(cfg, key)[0]:
         return "stated"
@@ -355,6 +387,8 @@ def source_of(vendor: str, cfg: Dict[str, Any], key: str) -> Optional[str]:
     launch = next((f for f, k in LAUNCH_KEY.items() if k == key), None)
     if launch is not None and _launch_fact(backend, launch) is not None:
         return "read"
+    if any(key in probe["keys"] and platform in probe["platforms"] for probe in MEASURED_ONCE.values()):
+        return "measured"
     policy = policies().get(key)
     if policy is not None:
         if "per_platform" in policy and platform in (policy["per_platform"] or {}):
@@ -362,3 +396,21 @@ def source_of(vendor: str, cfg: Dict[str, Any], key: str) -> Optional[str]:
         if "fraction_of_device_memory" in policy and backend is not None:
             return "policy"     # a running accelerator always knows its memory (read, else its profile's)
     return None
+
+
+def measurements_owed(device: Dict[str, Any], measured: Optional[Dict[str, Any]]) -> List[str]:
+    """The probes of `MEASURED_ONCE` a device of a generated profile (its YAML entry) still owes: its platform has the
+    probe, and one of the probe's keys resolves nowhere in its vendor file (stated, read, policy) nor in the device's
+    `measured` block. [] for a device with no vendor file (refused elsewhere, by its own reader)."""
+    from neurobrix.core.config.loader import UnsupportedArchitectureError, vendor_config_for_device
+    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+    vendor = str(getattr(device.get("brand"), "value", device.get("brand")) or "")
+    try:
+        cfg = vendor_config_for_device(vendor, device.get("architecture"), device.get("compute_capability"),
+                                       model=device.get("model") or device.get("name"))
+    except (UnsupportedArchitectureError, OSError, ValueError):
+        return []
+    kept = (measured or {}).get("memory") or {}
+    platform = PLATFORM_OF_VENDOR.get(vendor)
+    return [name for name, probe in MEASURED_ONCE.items() if platform in probe["platforms"]
+            and any(not _value(cfg, k)[0] and k.partition("memory.")[2] not in kept for k in probe["keys"])]

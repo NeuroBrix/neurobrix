@@ -22,6 +22,11 @@ maintainer's S2, 2026-10-27 22:20).
   weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per engine,
                           per stored dtype, to the card ("device") and to host memory ("host": the host-held path),
                           cold (the shards' pages dropped first) and warm (the same load again)
+  compiled memory         at the first --compiled launch, what the device's compiled ops hold beyond the tensors a
+                          plan prices, where its vendor file does not state it (`measure_compiled_memory`, design 1815
+                          §5, RL15: once, announced, kept in `measured.memory`): the op workspace and the conv3d
+                          workspace (peak allocated beyond input, weight and output; CUDA, ROCm, XPU) and, on MPS, the
+                          private reserve (the driver's memory beyond torch's own at a small graph's peak)
 
 R33: torch is imported by the compiled engine's loader measurement only; a Triton process never imports it here.
 """
@@ -327,3 +332,175 @@ def complete_runtime_card_facts(devices, measure) -> dict:
             device.update(facts)
             done.append(int(device.get("index", 0)))
     return {"runtime_card_facts": done} if done else {}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The compiled engine's memory beyond its tensors, measured once at the first --compiled launch (design 1815 §5)
+# ---------------------------------------------------------------------------------------------------------------------
+#: the torch device kind each platform's compiled engine runs on (ROCm's torch answers on `torch.cuda`)
+TORCH_KIND = {"cuda": "cuda", "rocm": "cuda", "xpu": "xpu", "mps": "mps"}
+#: the small fixed graphs: one fp32 activation for the op workspace (N, C, H, W), two conv3d inputs (N, C, T, H, W),
+#: small then larger, with a 3x3x3 kernel of C to C channels; MPS's private reserve is read over the same ops
+COMPILED_MEMORY_PROBE = {"activation": (2, 32, 128, 128), "groups": 8, "conv3d_inputs": ((1, 16, 4, 32, 32),
+                                                                                         (1, 16, 8, 64, 64))}
+#: an op whose bytes beyond its tensors stay under this share of its input holds no workspace (allocator rounding)
+WORKSPACE_NOISE = 0.005
+#: what the probing child prints before its answer
+MEMORY_MARK = "COMPILED_MEMORY "
+
+
+def _probe_ops():
+    """{op type: the call of that op} the op workspace is measured over (the op types a graph names)."""
+    import torch
+    import torch.nn.functional as F
+    g = COMPILED_MEMORY_PROBE["groups"]
+    return {"aten::linalg_vector_norm": lambda x: torch.linalg.vector_norm(x, dim=1),
+            "aten::_softmax": lambda x: torch.softmax(x, -1),
+            "aten::native_layer_norm": lambda x: F.layer_norm(x, x.shape[-1:]),
+            "aten::native_group_norm": lambda x: F.group_norm(x, g)}
+
+
+def _nbytes(out) -> int:
+    outs = out if isinstance(out, (tuple, list)) else (out,)
+    return sum(int(t.numel()) * int(t.element_size()) for t in outs)
+
+
+def _beyond(api, device, run, *tensors) -> int:
+    """Bytes the device allocator's peak reached while `run(*tensors)` ran beyond what it held before and the output."""
+    api.synchronize(device)
+    api.reset_peak_memory_stats(device)
+    before = int(api.memory_allocated(device))
+    out = run(*tensors)
+    api.synchronize(device)
+    return int(api.max_memory_allocated(device)) - before - _nbytes(out)
+
+
+def _ceil2(x: float) -> float:
+    import math
+    return math.ceil(x * 100) / 100
+
+
+def op_workspace_measured(api, device) -> Dict[str, float]:
+    """{op type: its workspace as a fraction of its input's bytes}, the ops that hold one (an op not named holds none)."""
+    import torch
+    out: Dict[str, float] = {}
+    for op_type, run in _probe_ops().items():
+        x = torch.randn(COMPILED_MEMORY_PROBE["activation"], device=device, dtype=torch.float32)
+        xbytes = _nbytes(x)
+        extra = _beyond(api, device, run, x)
+        if extra > WORKSPACE_NOISE * xbytes:
+            out[op_type] = _ceil2(extra / xbytes)
+        del x
+        api.empty_cache()
+    return out
+
+
+def conv3d_workspace_measured(api, device) -> Dict[str, float]:
+    """{input_fraction, floor_bytes} of a conv3d's workspace (the price reads max(floor, fraction x input)): the floor
+    is what the small input took beyond its tensors, the fraction what the larger one took over its input's bytes."""
+    import torch
+    import torch.nn.functional as F
+    taken = []
+    for shape in COMPILED_MEMORY_PROBE["conv3d_inputs"]:
+        x = torch.randn(shape, device=device, dtype=torch.float32)
+        w = torch.randn((shape[1], shape[1], 3, 3, 3), device=device, dtype=torch.float32)
+        taken.append((max(0, _beyond(api, device, lambda a, b: F.conv3d(a, b, padding=1), x, w)), _nbytes(x)))
+        del x, w
+        api.empty_cache()
+    (small, _), (large, large_in) = taken
+    return {"compiled_conv3d_workspace_input_fraction": _ceil2(large / large_in),
+            "compiled_conv3d_workspace_floor_bytes": int(small)}
+
+
+def private_reserve_measured(api, device) -> int:
+    """MB the MPS driver holds beyond torch's own allocations at the peak of the small fixed graph (the op probe's ops
+    and a conv3d): `driver_allocated_memory() - current_allocated_memory()`, its largest reading, rounded up."""
+    import math
+    import torch
+    import torch.nn.functional as F
+    x = torch.randn(COMPILED_MEMORY_PROBE["activation"], device=device, dtype=torch.float32)
+    v = torch.randn(COMPILED_MEMORY_PROBE["conv3d_inputs"][0], device=device, dtype=torch.float32)
+    w = torch.randn((v.shape[1], v.shape[1], 3, 3, 3), device=device, dtype=torch.float32)
+    steps = [lambda run=run: run(x) for run in _probe_ops().values()] + [lambda: x @ x.transpose(-1, -2),
+                                                                 lambda: F.conv3d(v, w, padding=1)]
+    peak = 0
+    for step in steps:
+        out = step()
+        api.synchronize()
+        peak = max(peak, int(api.driver_allocated_memory()) - int(api.current_allocated_memory()))
+        del out
+    return int(math.ceil(peak / (1 << 20)))
+
+
+#: probe name (core/config/hardware_facts.MEASURED_ONCE) -> {measured key leaf: value} of this device
+_MEASURES = {"op_workspace": lambda api, dev: {"compiled_op_workspace": op_workspace_measured(api, dev)},
+             "conv3d_workspace": conv3d_workspace_measured,
+             "private_reserve": lambda api, dev: {"compiled_private_reserve_mb": private_reserve_measured(api, dev)}}
+
+
+def compiled_memory_here(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:
+    """In THIS process (the probing child): {probe: {"values": {leaf: value}} | {"refused": why}} on torch device
+    `kind`:`index`. A probe that fails is refused by name; nothing is guessed in its place."""
+    import torch
+    api = getattr(torch, kind)
+    device = torch.device(kind) if kind == "mps" else torch.device(kind, int(index))
+    answers: Dict[str, dict] = {}
+    for name in probes:
+        try:
+            answers[name] = {"values": _MEASURES[name](api, device)}
+        except Exception as exc:  # noqa: BLE001 — said by name, never swallowed: the key stays absent
+            answers[name] = {"refused": f"{type(exc).__name__}: {exc}"}
+    return answers
+
+
+def compiled_memory_in_a_child(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:
+    """`compiled_memory_here` in its own short process (what it allocates and the context it opens stay there); a
+    child that does not answer refuses every probe by name."""
+    import json
+    import subprocess
+    import sys
+    code = ("import json, sys; from neurobrix.pytorch.prism import facts_probe as P; "
+            "print(P.MEMORY_MARK + json.dumps(P.compiled_memory_here(sys.argv[1], int(sys.argv[2]), "
+            "json.loads(sys.argv[3]))))")
+    try:
+        r = subprocess.run([sys.executable, "-c", code, kind, str(int(index)), json.dumps(list(probes))],
+                           capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {name: {"refused": f"the probing child did not run ({exc})"} for name in probes}
+    said = [line[len(MEMORY_MARK):] for line in r.stdout.splitlines() if line.startswith(MEMORY_MARK)]
+    if r.returncode != 0 or not said:
+        why = f"the probing child failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[-300:]}"
+        return {name: {"refused": why} for name in probes}
+    return json.loads(said[-1])
+
+
+def measure_compiled_memory(devices, first: dict, engine: Optional[str]) -> dict:
+    """At a --compiled launch on a generated profile: the probes card 0's vendor file owes
+    (`hardware_facts.measurements_owed`) run once in a child, each value logged and kept in `first` (card 0's measured
+    block: `memory.<leaf>` and `memory_source.<leaf>`); a refused probe is said by name and writes nothing (its keys
+    stay absent: their readers refuse or run uncertified, as before, and the next --compiled launch measures again).
+    Returns {"compiled_memory": [keys kept]} or {}."""
+    import logging
+    from neurobrix.core.config import hardware_facts
+    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+    from neurobrix.pytorch.prism import launch_lines
+    owed = hardware_facts.measurements_owed(devices[0], first) if engine == "compiled" and devices else []
+    if not owed:
+        return {}
+    log = logging.getLogger(__name__)
+    kind = TORCH_KIND[PLATFORM_OF_VENDOR[str(getattr(devices[0].get("brand"), "value", devices[0].get("brand")))]]
+    launch_lines.say("compiled_memory", f" ({', '.join(owed)})")
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S %Z")
+    kept = []
+    for name, answer in compiled_memory_in_a_child(kind, int(devices[0].get("index", 0)), owed).items():
+        if "values" not in answer:
+            log.warning(f"[hardware facts] {name} not measured, refused by name: {answer.get('refused')}; "
+                        f"{', '.join(hardware_facts.MEASURED_ONCE[name]['keys'])} stay absent")
+            continue
+        for leaf, value in answer["values"].items():
+            first.setdefault("memory", {})[leaf] = value
+            first.setdefault("memory_source", {})[leaf] = \
+                f"measured {stamp} at the first --compiled launch on this machine ({name} probe, {kind})"
+            log.info(f"[hardware facts] device 0: memory.{leaf} = {value}  <- measured once ({name} probe, {kind})")
+            kept.append(f"memory.{leaf}")
+    return {"compiled_memory": kept} if kept else {}

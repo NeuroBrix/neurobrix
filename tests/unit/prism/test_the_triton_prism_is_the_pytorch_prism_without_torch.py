@@ -22,7 +22,11 @@ import pytest
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 #: what the Triton twin drops: the compiled engine's own measures, which the PyTorch Prism keeps
-DROPPED = {"facts_probe.py": {"_compiled_loader"}}
+DROPPED = {"facts_probe.py": {"_compiled_loader",
+                               # what --compiled ops hold beyond their tensors, measured once (design 1815 §5)
+                               "_probe_ops", "_nbytes", "_beyond", "_ceil2", "op_workspace_measured",
+                               "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here",
+                               "compiled_memory_in_a_child", "measure_compiled_memory"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
