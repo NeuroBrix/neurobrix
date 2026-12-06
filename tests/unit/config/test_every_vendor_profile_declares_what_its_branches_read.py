@@ -14,9 +14,7 @@ This test loads every vendor file — the engine's half (config/vendors/<vendor>
 what the contract says its platform owes. A second test holds the table to the code: every reader it names still reads
 its key, so a key renamed or a reader moved leaves the table red, never silently stale.
 
-Apple: skipped here. The Apple platform's files are held by their own, wider contract
-(tests/unit/config/test_every_apple_family_declares_its_profile_keys.py: every key the M4 Pro reference declares), kept
-by the Apple side; one platform, one contract.
+Apple is held here like every platform: its files' gaps are listed below by name, never skipped.
 
 Today's gaps (KNOWN_GAPS) are expected failures, by family and key: the file passes the day its values are written
 with their sources, and the entry leaves the list in the same change.
@@ -40,9 +38,6 @@ from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR, READ_WITH
 
 ENGINE_VENDORS = CONFIG_ROOT / "vendors"
 
-#: The Apple files' contract is the Apple platform's own test, not this one.
-APPLE_CONTRACT = "tests/unit/config/test_every_apple_family_declares_its_profile_keys.py"
-
 #: KNOWN GAPS, by family: each is a strict expected failure, its keys named. What remains after the facts read at first
 #: launch, the probes measured once at first launch and the policies has no probe yet: the Triton queue's pressure
 #: floor (a drain-cost tradeoff measured on model runs, design 1815 §5: no first-launch probe measures it) and, on AMD
@@ -60,6 +55,12 @@ KNOWN_GAPS = {
        for n in ("cdna", "cdna2", "cdna3", "cdna4", "rdna3", "rdna4")},
     **{("intel", n): frozenset(_FLOOR + _COMPILED_NOT_MEASURED)
        for n in ("arl_h", "arl_s", "bmg", "dg2", "lnl", "mtl", "ptl_h", "ptl_u", "pvc", "wcl", "xe_lp")},
+    # Apple chips other than the M4 Pro (measured) and the family file: no page granule is stated, and no policy states
+    # one for metal (the PyTorch branch reads none from torch)
+    **{("apple", n): frozenset(("memory.state_page_granule_bytes",))
+       for n in ("apple_m1", "apple_m1_max", "apple_m1_pro", "apple_m1_ultra", "apple_m2", "apple_m2_max",
+                 "apple_m2_pro", "apple_m2_ultra", "apple_m3", "apple_m3_max", "apple_m3_pro", "apple_m3_ultra",
+                 "apple_m4", "apple_m4_max", "apple_m5", "apple_m5_max", "apple_m5_pro", "apple_m5_ultra", "apple_m6")},
 }
 
 
@@ -169,15 +170,7 @@ def _merged(vendor: str, name: str) -> dict:
     return device_files.merge(device_files.read(vendor, name), engine_half, f"{vendor}/{name}: ")
 
 
-def _param(device):
-    vendor, name = device
-    marks = []
-    if vendor == "apple":
-        marks.append(pytest.mark.skip(reason=f"the Apple platform's files are held by {APPLE_CONTRACT}"))
-    return pytest.param(vendor, name, id=f"{vendor}/{name}", marks=marks)
-
-
-@pytest.mark.parametrize("vendor,name", [_param(d) for d in _devices()])
+@pytest.mark.parametrize("vendor,name", [pytest.param(*d, id="/".join(d)) for d in _devices()])
 def test_every_vendor_profile_declares_what_its_branches_read(vendor, name):
     assert vendor in PLATFORM_OF_VENDOR, f"{vendor}: a vendor directory the contract names no platform for"
     gaps = missing(vendor, _merged(vendor, name))
