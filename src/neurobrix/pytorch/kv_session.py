@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import torch
+
 
 class KVSession:
     """The positions one session's KV cache holds between turns.
@@ -75,19 +77,10 @@ class KVSession:
         return self.turns[-1] if self.turns else None
 
 
-def forgetting_on_failure(kv_session: Optional[KVSession], run):
-    """Run `run()`; when it fails, clear `kv_session` so stale cache state is never reused, and re-raise."""
-    try:
-        return run()
-    except BaseException:
-        if kv_session is not None:
-            kv_session.forget()
-        raise
-
-
 def held_ids(prompt_ids: Sequence[int], generated: Sequence[int], cache_len: int) -> List[int]:
     """The ids a cache of `cache_len` positions holds after a request: prompt then fed generated tokens."""
-    fed = [int(t) for t in prompt_ids] + [int(t) for t in generated]
+    gen = generated.flatten().tolist() if isinstance(generated, torch.Tensor) else generated
+    fed = [int(t) for t in prompt_ids] + [int(t) for t in gen]
     if cache_len > len(fed):
         raise RuntimeError(
             f"ZERO FALLBACK: the KV cache holds {cache_len} positions after the request, and only "

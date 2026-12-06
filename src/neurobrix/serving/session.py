@@ -21,7 +21,6 @@ Its policy (how many recent turns are kept, the reply's room, the summary's boun
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from neurobrix.core.state.kv_session import KVSession
 
 Messages = List[Dict[str, Any]]
 #: a compaction policy, or what resolves it when a turn first needs it (`compaction_policy` bound to its container)
@@ -210,6 +209,11 @@ class ConversationSession:
                                "template, and this tokenizer has no apply_chat_template()")
         self.messages: List[Dict[str, str]] = []
         self._tokenizer = tokenizer
+        from neurobrix import branch_door
+        if branch_door.side() == "pytorch":
+            from neurobrix.pytorch.kv_session import KVSession
+        else:
+            from nbxtensor.memory.kv_session import KVSession
         self.kv = KVSession(ceiling, ceiling_source)
         self.policy = policy                          # compaction_policy(...), or what resolves it when first needed
         self.last_compaction: Optional[Dict[str, Any]] = None
@@ -261,7 +265,7 @@ class ConversationSession:
         return info
 
 
-def _summary(generate: Callable[[List[int], "KVSession", int], Dict[str, Any]], session: "ConversationSession",
+def _summary(generate: Callable[[List[int], Any, int], Dict[str, Any]], session: "ConversationSession",
              request: Messages, bound: int) -> str:
     """A compaction's summary on the session's own cache: the engine's text, never the reply, so withheld from the
     request's token listener and the run's tally (decode_progress.withheld), as the agent path's summary is."""
@@ -271,7 +275,7 @@ def _summary(generate: Callable[[List[int], "KVSession", int], Dict[str, Any]], 
 
 
 def play_turn(session: ConversationSession, message: str, max_tokens: Optional[int],
-              generate: Callable[[List[int], KVSession, int], Dict[str, Any]]) -> Dict[str, Any]:
+              generate: Callable[[List[int], Any, int], Dict[str, Any]]) -> Dict[str, Any]:
     """One chat turn: the user message joins the conversation, which is compacted first when the turn would pass the
     session's ceiling (`fit_conversation`: the model writes its summary on the session's own cache, so what the cache
     holds stays true), the template renders it, its decode bound is held to the session's ceiling, and

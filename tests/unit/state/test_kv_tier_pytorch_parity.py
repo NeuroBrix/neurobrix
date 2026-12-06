@@ -15,6 +15,7 @@ from nbxtensor.backend.cpu.pool import threads as lib_threads
 from nbxtensor.memory import host_spill as lib_spill
 from nbxtensor.memory import kv_host_pages as lib_pages
 from nbxtensor.memory import kv_host_tier as lib_tier
+from nbxtensor.ops import host_decode_partial as lib_partial
 from neurobrix.pytorch import kv_host_tier as pt_tier
 
 REPO = Path(__file__).resolve().parents[3]
@@ -216,6 +217,7 @@ branch_door.choose("compiled")
 
 import numpy as np
 from neurobrix.core.state.kv_tier import KVTier, attach_spill, served_reach
+from neurobrix.pytorch import kv_host_tier as pt_tier
 
 class _Cache:
     def __init__(self):
@@ -250,7 +252,7 @@ class _Cache:
         self.length = n
 
 cache = _Cache()
-tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=8)
+tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=8, backend=pt_tier)
 assert tier.park(list(range(8)), cache) == 2
 sess = SimpleNamespace(token_ids=[])
 assert tier.prepare(sess, cache, list(range(9))) == 8
@@ -267,3 +269,15 @@ print("OK")
     proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
     assert "OK" in proc.stdout
+
+
+def test_host_decode_partial_parity_exact():
+    rng = np.random.default_rng(7)
+    q = rng.standard_normal((4, 8)).astype(np.float32)
+    k = rng.standard_normal((2, 12, 8)).astype(np.float32)
+    v = rng.standard_normal((2, 12, 8)).astype(np.float32)
+    a1, m1, l1 = pt_tier._host_decode_partial(q, k, v, 10, 2, 0.25, scores_bytes=16384)
+    a2, m2, l2 = lib_partial.host_decode_partial(q, k, v, 10, 2, 0.25, scores_bytes=16384)
+    np.testing.assert_allclose(a1, a2, atol=1e-6)
+    np.testing.assert_allclose(m1, m2, atol=1e-6)
+    np.testing.assert_allclose(l1, l2, atol=1e-6)

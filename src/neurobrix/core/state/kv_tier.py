@@ -9,39 +9,22 @@ then prefills only what follows. A page enters whole and its bytes are copied: a
 The budget is the machine's (`budget_mb`, the serving layer's from the profile and the user's optional cap); below one
 page the tier is off and said. Host pages are page-locked on a discrete card and pageable on unified memory or with no card (`pinned`).
 
-Imports neither `nbxtensor` nor `torch` at module load; dispatches lazily by `branch_door.side()`.
+Imports neither `nbxtensor` nor `torch`; the caller hands its branch's `backend` module/namespace in.
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any, List, Optional, Sequence
 
 from neurobrix import branch_door as _branch_door
 
 
-def _tier_backend():
-    """Return the branch-appropriate host-tier implementation without importing the other branch."""
-    if _branch_door.side() == "pytorch":
-        from neurobrix.pytorch import kv_host_tier
-        return kv_host_tier
-    from nbxtensor.memory import host_spill, kv_host_pages, kv_host_tier
-    return SimpleNamespace(
-        HostPagePool=kv_host_tier.HostPagePool,
-        PrefixIndex=kv_host_tier.PrefixIndex,
-        host_tier_pages=kv_host_tier.host_tier_pages,
-        sequence_pages=kv_host_tier.sequence_pages,
-        HostPages=kv_host_pages.HostPages,
-        HostSpill=host_spill.HostSpill,
-        spill_bytes_per_position=host_spill.spill_bytes_per_position,
-    )
-
-
 class KVTier:
-    def __init__(self, budget_mb: float, pinned: bool, source: str, slice_positions: int):
+    def __init__(self, budget_mb: float, pinned: bool, source: str, slice_positions: int, *, backend: Any):
         self.budget_bytes = int(budget_mb * 2 ** 20)
         self.slice_positions = int(slice_positions)     # host memory grows by one conversation of the plan at a time
         self.pinned = bool(pinned)
         self.source = source
+        self._backend = backend
         self.index: Optional[Any] = None
         self.pool: Optional[Any] = None
         self.host = None
@@ -53,7 +36,7 @@ class KVTier:
         the memory grows by slices as parks need it (`_host_page`). False when the budget holds no page."""
         if self.host is not None:
             return True
-        backend = _tier_backend()
+        backend = self._backend
         layers, kb, vb = cache.tier_layout()
         pages = backend.host_tier_pages(self.budget_bytes, layers, kb, vb)
         if pages == 0:
@@ -97,7 +80,7 @@ class KVTier:
         if whole == 0 or not self._ready(cache):
             return 0
         known = self.index.match(list(ids[:whole * tpp]))
-        pages = _tier_backend().sequence_pages(cache.tables, cache.batch)
+        pages = self._backend.sequence_pages(cache.tables, cache.batch)
         todo: List[tuple] = []
         for i in range(len(known), whole):
             hp = self._host_page(known)
@@ -135,7 +118,7 @@ class KVTier:
         first = common // tpp
         cache.truncate(min(common, cache.tier_length()))
         cache.tier_resume(end)
-        pages = _tier_backend().sequence_pages(cache.tables, cache.batch)
+        pages = self._backend.sequence_pages(cache.tables, cache.batch)
         cache.tier_restore(self.host, [n.page for n in chain[first:]], pages[first:len(chain)])
         kv_session.token_ids = [int(t) for t in prompt_ids[:end]]
         self.restored_pages += len(chain) - first
@@ -159,7 +142,7 @@ def served_reach(kv_plan, tier: Optional[KVTier], window: int) -> "tuple[int, st
     card, source = session_ceiling(kv_plan)
     if tier is None or not window or window <= card:
         return card, source
-    spill_bpp = _tier_backend().spill_bytes_per_position(
+    spill_bpp = tier._backend.spill_bytes_per_position(
         kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim
     )
     host = tier.spill_budget() // spill_bpp
@@ -193,7 +176,7 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     card = session_ceiling(kv_plan)[0]                 # the card's figure the served reach adds the host's to
     if not window or window <= card:
         return f"KV mid-decode spill: off (the plan's cache of {card} positions reaches the model's window {window})"
-    HostSpill = _tier_backend().HostSpill
+    HostSpill = tier._backend.HostSpill
     cache.card_pages = -(-card // cache.page_tokens)
     cache.host_spill = HostSpill(kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
                                  tier.spill_budget)
@@ -212,7 +195,7 @@ def host_pages_page_locked(profile) -> bool:
     return any(not getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or []))
 
 
-def kv_tier_for(plan, profile) -> "tuple[Optional[KVTier], str]":
+def kv_tier_for(plan, profile, *, backend: Any) -> "tuple[Optional[KVTier], str]":
     """The serving daemon's tier for `plan` on `profile`, and the sentence that says it. The budget is the host law
     Prism plans by: the installed RAM less the system's measured share (PrismSolver._less_the_system_share), less the
     plan's whole host side (its host footprint, which on unified memory holds the device plan too); the user's
@@ -241,5 +224,5 @@ def kv_tier_for(plan, profile) -> "tuple[Optional[KVTier], str]":
     pinned = host_pages_page_locked(profile)
     if budget <= 0:
         return None, f"KV host tier: off ({source})"
-    return KVTier(budget, pinned, source, plan.kv_cache_plan.max_cache_len), (f"KV host tier: {budget:.0f} MB of {'page-locked' if pinned else 'pageable'}"
+    return KVTier(budget, pinned, source, plan.kv_cache_plan.max_cache_len, backend=backend), (f"KV host tier: {budget:.0f} MB of {'page-locked' if pinned else 'pageable'}"
                                             f" host memory ({source})")

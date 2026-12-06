@@ -319,7 +319,21 @@ class InferenceEngine:
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         from neurobrix.core.state.kv_tier import kv_tier_for
-        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile)    # conversations parked off the card
+        if _branch_door.side() == "pytorch":
+            from neurobrix.pytorch import kv_host_tier as _tier_backend
+        else:
+            from types import SimpleNamespace
+            from nbxtensor.memory import host_spill as _hs, kv_host_pages as _khp, kv_host_tier as _kht
+            _tier_backend = SimpleNamespace(
+                HostPagePool=_kht.HostPagePool,
+                PrefixIndex=_kht.PrefixIndex,
+                host_tier_pages=_kht.host_tier_pages,
+                sequence_pages=_kht.sequence_pages,
+                HostPages=_khp.HostPages,
+                HostSpill=_hs.HostSpill,
+                spill_bytes_per_position=_hs.spill_bytes_per_position,
+            )
+        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_tier_backend)    # conversations parked off the card
         _log.debug(f"[NeuroBrix] {tier_note}")
         if getattr(self._plan, "kv_cache_plan", None) is not None:
             reach, source = self.session_reach()
@@ -752,7 +766,10 @@ class InferenceEngine:
         tokenizer = self._executor.modules["tokenizer"]
         from neurobrix.core.runtime.prompt_length import bound_note
         if self._agent_kv is None:
-            from neurobrix.core.state.kv_session import KVSession
+            if _branch_door.side() == "pytorch":
+                from neurobrix.pytorch.kv_session import KVSession
+            else:
+                from nbxtensor.memory.kv_session import KVSession
             ceiling, source = self.session_reach()
             self._agent_kv = KVSession(ceiling, source)
         # a history this door already folded is folded again with the same summary (a client that re-sends what it was

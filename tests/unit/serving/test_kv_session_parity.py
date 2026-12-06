@@ -53,11 +53,18 @@ def test_pytorch_kv_session_matches_library():
     a.record([1, 2, 3], matched=0, prompt=3, prefilled=3, padded=0)
     b.record([1, 2, 3], matched=0, prompt=3, prefilled=3, padded=0)
 
-    assert pt_kv.forgetting_on_failure(a, lambda: 42) == lib_kv.forgetting_on_failure(b, lambda: 42) == 42
+    from neurobrix.core.state.kv_session import session_turn
+    @session_turn
+    def _ok(self, kv):
+        return 42
+    @session_turn
+    def _boom(self, kv):
+        raise RuntimeError("boom")
+    assert _ok(SimpleNamespace(ctx=SimpleNamespace(kv_session=a))) == lib_kv.forgetting_on_failure(b, lambda: 42) == 42
     assert a.token_ids == b.token_ids == [1, 2, 3]
 
     with pytest.raises(RuntimeError):
-        pt_kv.forgetting_on_failure(a, lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+        _boom(SimpleNamespace(ctx=SimpleNamespace(kv_session=a)))
     with pytest.raises(RuntimeError):
         lib_kv.forgetting_on_failure(b, lambda: (_ for _ in ()).throw(RuntimeError("boom")))
     assert a.token_ids == b.token_ids == []
@@ -105,15 +112,15 @@ from neurobrix import branch_door
 branch_door.choose("compiled")
 
 from neurobrix.serving.session import ConversationSession
-from neurobrix.core.state.kv_session import KVSession, forgetting_on_failure, held_ids, chunk_rows
-from neurobrix.pytorch.kv_session import KVSession as PtKVSession
+from neurobrix.core.state.kv_session import session_turn
+from neurobrix.pytorch.kv_session import KVSession, KVSession as PtKVSession, held_ids, chunk_rows
 
 tok = type("Tok", (), {"apply_chat_template": lambda self, msgs, **kw: [1, 2, 3]})()
 sess = ConversationSession(tok, 32, "test", {"keep_recent_turns": 1, "reply_room_tokens": 4, "summary_tokens": 4, "ask": "s", "header": "h"})
 assert sess.ceiling == 32 and isinstance(sess.kv, PtKVSession)
 kv = KVSession(16, "direct")
 assert isinstance(kv, PtKVSession)
-assert forgetting_on_failure(kv, lambda: "ok") == "ok"
+assert session_turn(lambda self, s: "ok")(type("F", (), {"ctx": type("C", (), {"kv_session": kv})()})()) == "ok"
 assert held_ids([1, 2], [3], 3) == [1, 2, 3]
 assert chunk_rows([1, 2, 3], 0, 2, True) == [(0, 2, [1, 2], [0, 1]), (2, 1, [3, 3], [2, 2])]
 newly = {k for k in sys.modules if (k == "nbxtensor" or k.startswith("nbxtensor.")) and k not in pre_nbxt}
