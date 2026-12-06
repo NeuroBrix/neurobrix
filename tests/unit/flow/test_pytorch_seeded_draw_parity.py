@@ -179,3 +179,63 @@ def test_unusable_distribution_refusal_matches_library(logits):
     with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
         lib_stream.draw_chattts(logits, temperature=1.0, top_p=1.0, top_k=0)
     assert pt_stream.draws == lib_stream.draws == 0
+
+
+@pytest.mark.parametrize("temperature", [0.0, -1.0], ids=["zero", "negative"])
+@pytest.mark.parametrize("logits", [[-np.inf, -np.inf], [0.5, np.nan, 1.0], [0.5, np.inf, 1.0]],
+                         ids=["all_masked", "a_nan_logit", "a_pos_inf_logit"])
+def test_greedy_draw_refusal_matches_library(logits, temperature):
+    for method, extra in (("draw", {}), ("draw_chattts", {"top_p": 1.0, "top_k": 0})):
+        pt_stream = pt_draw.SeededDrawStream(7)
+        lib_stream = lib_draw.SeededDrawStream(7)
+        with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
+            getattr(pt_stream, method)(logits, temperature=temperature, **extra)
+        with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+            getattr(lib_stream, method)(logits, temperature=temperature, **extra)
+        assert pt_stream.draws == lib_stream.draws == 0
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [{"top_k": 1}, {"top_p": 0.5}, {"top_k": 2, "top_p": 0.5}],
+    ids=["top_k", "top_p", "both"],
+)
+def test_nan_logit_refused_before_filters_matches_library(filters):
+    pt_stream = pt_draw.SeededDrawStream(7)
+    lib_stream = lib_draw.SeededDrawStream(7)
+    with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
+        pt_stream.draw([0.5, np.nan, 1.0], temperature=1.0, **filters)
+    with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+        lib_stream.draw([0.5, np.nan, 1.0], temperature=1.0, **filters)
+    assert pt_stream.draws == lib_stream.draws == 0
+
+    pt_stream = pt_draw.SeededDrawStream(7)
+    lib_stream = lib_draw.SeededDrawStream(7)
+    kw = dict(temperature=1.0, top_p=filters.get("top_p", 1.0), top_k=filters.get("top_k", 0), min_tokens_to_keep=1)
+    with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
+        pt_stream.draw_chattts([0.5, np.nan, 1.0, 0.2], **kw)
+    with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+        lib_stream.draw_chattts([0.5, np.nan, 1.0, 0.2], **kw)
+    assert pt_stream.draws == lib_stream.draws == 0
+
+
+def test_overflow_and_eos_masked_refusals_and_valid_greedy_match_library():
+    pt_stream = pt_draw.SeededDrawStream(7)
+    lib_stream = lib_draw.SeededDrawStream(7)
+    with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
+        pt_stream.draw([1e300, 0.0], temperature=1e-10)
+    with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+        lib_stream.draw([1e300, 0.0], temperature=1e-10)
+    assert pt_stream.draws == lib_stream.draws == 0
+
+    pt_stream = pt_draw.SeededDrawStream(7)
+    lib_stream = lib_draw.SeededDrawStream(7)
+    with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
+        pt_stream.draw_chattts([-np.inf, 2.0, -np.inf], temperature=1.0, top_p=1.0, top_k=0, eos_masked=True, eos_id=1)
+    with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+        lib_stream.draw_chattts([-np.inf, 2.0, -np.inf], temperature=1.0, top_p=1.0, top_k=0, eos_masked=True, eos_id=1)
+    assert pt_stream.draws == lib_stream.draws == 0
+
+    valid = [-np.inf, 2.0, -np.inf, 3.0, 1.0]
+    assert pt_draw.SeededDrawStream(3).draw(valid, temperature=0.0) == lib_draw.SeededDrawStream(3).draw(valid, temperature=0.0) == 3
+    assert pt_draw.SeededDrawStream(3).draw_chattts(valid, temperature=0.0, top_p=1.0, top_k=0) == lib_draw.SeededDrawStream(3).draw_chattts(valid, temperature=0.0, top_p=1.0, top_k=0) == 3
