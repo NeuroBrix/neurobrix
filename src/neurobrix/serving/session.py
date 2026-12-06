@@ -21,7 +21,7 @@ Its policy (how many recent turns are kept, the reply's room, the summary's boun
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from nbxtensor.memory.kv_session import KVSession
+from neurobrix.core.state.kv_session import KVSession
 
 Messages = List[Dict[str, Any]]
 #: a compaction policy, or what resolves it when a turn first needs it (`compaction_policy` bound to its container)
