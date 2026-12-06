@@ -65,6 +65,9 @@ MEASURED_ONCE = {
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
 NOT_READ = "facts not read: this nbxtensor has no device_facts.read"
+#: This branch's own completion marker on the generated profile (its blocks: `ANSWER_BLOCKS`): the PyTorch twin writes
+#: its own, `torch_facts:` and `torch_facts_read`, in the same file, from torch's reads.
+MARK = "facts_read"
 POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"     # engine data
 
 
@@ -142,15 +145,19 @@ _CHILD = ("import json, sys\n"
 
 
 def _read_in_child(count: int) -> List[Dict[str, Any]]:
-    """`read_here` in a child process of this interpreter (the driver's context stays there)."""
+    """`read_here` in a child process of this interpreter (the driver's context stays there). The child answers its
+    devices or the library's named `not_read` (FactsNotRead here); a child that exits otherwise met an error of the
+    library, never a refusal: it propagates (RuntimeError), as it would in this process (`_read_one`)."""
     try:
         r = subprocess.run([sys.executable, "-c", _CHILD, str(int(count))], capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as exc:
         raise FactsNotRead(f"facts not read: the reading child did not run ({exc})") from exc
+    if r.returncode != 0:
+        raise RuntimeError(f"the hardware facts' reading child failed (exit {r.returncode}), an error of the library "
+                           f"and not its named refusal: {(r.stderr or r.stdout).strip()[-400:]}")
     lines = [line for line in r.stdout.strip().splitlines() if line.startswith("{")]
-    if r.returncode != 0 or not lines:
-        raise FactsNotRead(f"facts not read: the reading child failed (exit {r.returncode}): "
-                           f"{(r.stderr or r.stdout).strip()[-400:]}")
+    if not lines:
+        raise FactsNotRead(f"facts not read: the reading child answered nothing: {r.stdout.strip()[-400:]}")
     answer = json.loads(lines[-1])
     if "not_read" in answer:
         raise FactsNotRead(answer["not_read"])
@@ -189,8 +196,8 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
         if _reader_absent():
             # stamped once for this engine and library version: the next launch starts no child; a new engine or
             # library version, or a library that gains the reader, reads again (`_stamped`)
-            profile["facts_read"] = {"engine": _engine_version(), "library": _library_version(), "read": False,
-                                    "reason": str(exc)}
+            profile[MARK] = {"engine": _engine_version(), "library": _library_version(), "read": False,
+                             "reason": str(exc)}
         return profile
     for index, (device, answer) in enumerate(zip(devices, answers)):
         for block in ANSWER_BLOCKS.values():
@@ -202,7 +209,7 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
             if answer.get(part):
                 device[block] = answer[part]
         _log_facts(index, answer)
-    profile["facts_read"] = _engine_version()
+    profile[MARK] = _engine_version()
     return profile
 
 
@@ -228,7 +235,7 @@ def _reader_absent() -> bool:
 def _stamped(profile: Dict[str, Any]) -> bool:
     """The profile needs no read: stamped by this engine version, or marked `read: false` by it while the library
     still has no reader."""
-    mark = profile.get("facts_read")
+    mark = profile.get(MARK)
     if isinstance(mark, dict):
         return (mark.get("engine") == _engine_version() and mark.get("library") == _library_version()
                 and mark.get("read") is False and _reader_absent())
@@ -240,21 +247,25 @@ def complete(profile: Dict[str, Any]) -> bool:
     True when the profile changed (the caller writes it atomically)."""
     if _stamped(profile) or not profile.get("devices"):
         return False
-    before = profile.get("facts_read")
+    before = profile.get(MARK)
     stamp(profile)
-    return profile.get("facts_read") != before
+    return profile.get(MARK) != before
 
 
-def device_memory_budget_bytes(index: int = 0) -> Optional[int]:
-    """The memory device `index` may hold, read by the library in this process (Metal's working set): None when its
-    backend answers no such fact or refuses it by name (said); FactsNotRead when the library has no reader."""
+def device_memory_budget_bytes(index: int = 0) -> int:
+    """The memory device `index` may hold, read by the library in this process (Metal's working set). Refused by name
+    (ZERO FALLBACK) when its backend answers no such fact or refuses it, FactsNotRead when the library has no reader:
+    the host's RAM is not that budget."""
     answer = _read_one(_library_reader(), index)
-    refused = answer.get("unread") or (answer["refused"].get("device_memory_budget_bytes") or {}).get("why")
-    if refused:
-        _log.warning(f"[hardware facts] device {index}: memory budget refused by the library: {refused}")
-        return None
-    entry = answer["facts"].get("device_memory_budget_bytes")
-    return int(entry["value"]) if entry else None
+    why = answer.get("unread") or (answer["refused"].get("device_memory_budget_bytes") or {}).get("why")
+    entry = None if why else answer["facts"].get("device_memory_budget_bytes")
+    if entry is None:
+        raise RuntimeError(f"ZERO FALLBACK: the memory the GPU may hold (device {index}: Metal's "
+                           f"recommendedMaxWorkingSetSize on Apple silicon, read by nbxtensor) cannot be read "
+                           f"({why or 'the library answers no such fact'}): the host's RAM is not that budget. On a "
+                           f"Mac, `python -m nbxtensor install-metal` installs pyobjc-framework-Metal, which this reading "
+                           f"needs; then run again to generate the hardware profile.")
+    return int(entry["value"])
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -314,6 +325,11 @@ def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> N
         if nbytes:
             entry["memory_bytes"] = nbytes if entry["memory_bytes"] is None else min(entry["memory_bytes"], nbytes)
     for (vendor, stem), entry in by_file.items():
+        devices, held = entry.pop("devices"), entry.pop("measured_by")
+        for leaf in sorted(leaf for leaf, count in held.items() if count < devices):
+            entry["measured"].pop(leaf)
+            _say_once(f"{vendor}/{stem}: memory.{leaf} was measured on some of its devices only: not taken for the "
+                      f"others")
         for key in entry.pop("conflict"):
             entry["facts"].pop(key, None)
             entry["measured"].pop(key.partition("memory.")[2], None)
@@ -325,14 +341,18 @@ def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> N
 
 def _take_measured(entry: Dict[str, Any], measured: Any) -> None:
     """Into a vendor file's facts in force (`entry`): the measured-once keys a device's `measured.memory` holds; two
-    devices of one file that measured different values give it none (said by `declare`, as for a read fact)."""
-    kept = entry.setdefault("measured", {})
+    devices of one file that measured different values give it none (said by `declare`, as for a read fact), and nor
+    does a key some of its devices did not measure (another card model of the file: it is never priced with this
+    one's measure; said by `declare`)."""
+    kept, held = entry.setdefault("measured", {}), entry.setdefault("measured_by", {})
+    entry["devices"] = entry.get("devices", 0) + 1
     for leaf, value in ((measured or {}).get("memory") or {}).items() if isinstance(measured, dict) else ():
         if f"memory.{leaf}" not in MEASURED_KEYS:
             continue
         if leaf in kept and kept[leaf] != value:
             entry["conflict"].add(f"memory.{leaf}")
         kept.setdefault(leaf, value)
+        held[leaf] = held.get(leaf, 0) + 1
 
 
 def _say_once(message: str) -> None:
