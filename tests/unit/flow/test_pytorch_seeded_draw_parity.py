@@ -170,18 +170,12 @@ def test_unusable_distribution_refusal_matches_library(logits):
     lib_stream = lib_draw.SeededDrawStream(7)
     with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
         pt_stream.draw(logits, temperature=1.0)
-    if hasattr(lib_draw, "UnusableDistribution"):
-        with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
-            lib_stream.draw(logits, temperature=1.0)
-        assert pt_stream.draws == lib_stream.draws == 0
-    else:
-        assert pt_stream.draws == 0
+    with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+        lib_stream.draw(logits, temperature=1.0)
+    assert pt_stream.draws == lib_stream.draws == 0
 
     with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
         pt_stream.draw_chattts(logits, temperature=1.0, top_p=1.0, top_k=0)
-    if hasattr(lib_draw, "UnusableDistribution"):
-        with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
-            lib_stream.draw_chattts(logits, temperature=1.0, top_p=1.0, top_k=0)
-        assert pt_stream.draws == lib_stream.draws == 0
-    else:
-        assert pt_stream.draws == 0
+    with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+        lib_stream.draw_chattts(logits, temperature=1.0, top_p=1.0, top_k=0)
+    assert pt_stream.draws == lib_stream.draws == 0

@@ -8,7 +8,6 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
-
 class KVSession:
     """The positions one session's KV cache holds between turns.
 

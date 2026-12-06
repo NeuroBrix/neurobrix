@@ -36,15 +36,25 @@ blocker.block_triton = True
 from neurobrix.pytorch.device import set_torch_device
 from neurobrix.pytorch import mapped_pages
 
+import os as _env_os
 set_torch_device(torch.device("cpu"))
 seen_devices = []
 orig_set_device = torch.cuda.set_device
+orig_backend = _env_os.environ.get("NBX_GPU_BACKEND")
 torch.cuda.set_device = lambda dev: seen_devices.append(dev)
 try:
+    _env_os.environ["NBX_GPU_BACKEND"] = "cpu"
     set_torch_device(0)
+    assert seen_devices == []
+    _env_os.environ["NBX_GPU_BACKEND"] = "cuda"
+    set_torch_device(0)
+    assert seen_devices == [0]
 finally:
     torch.cuda.set_device = orig_set_device
-assert seen_devices == [0]
+    if orig_backend is None:
+        _env_os.environ.pop("NBX_GPU_BACKEND", None)
+    else:
+        _env_os.environ["NBX_GPU_BACKEND"] = orig_backend
 assert isinstance(mapped_pages.ShardMaps(), mapped_pages.ShardMaps)
 assert "nbxtensor" not in sys.modules
 assert "triton" not in sys.modules

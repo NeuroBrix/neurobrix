@@ -106,7 +106,6 @@ def _temporal_axis(cached_defaults):
             _resolve_runtime("temporal_compression_ratio", container=cached_defaults, default=None))
 
 
-
 class InferenceEngine:
     """
     Persistent inference engine — load once, serve many.

@@ -925,6 +925,10 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                                      "same body as " + ", ".join(f"{_rel(q, repo, library)}::{m}" for q, m in others)))
 
     # 3. wrapper
+    lib_classes: Dict[str, Set[str]] = {
+        _module_name(q, repo, library): {n.name for n in ast.walk(qt) if isinstance(n, ast.ClassDef)}
+        for q, qt in lib_trees.items() if qt is not None
+    }
     lib_names_by_module: Dict[str, Set[str]] = {}
     for p, t in eng_trees.items():
         mod = _module_name(p, repo, library)
@@ -955,10 +959,11 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
             if isinstance(node, ast.ClassDef):
                 body = _docstring_dropped(node.body)
                 if len(node.bases) == 1 and all(isinstance(s, ast.Pass) for s in body) and node.name not in caught:
-                    if p.is_relative_to(ENGINE / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
+                    engine_dir = repo / "src" / "neurobrix"
+                    if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
                         drift = _drift_pairs(repo) if drift is None else drift
-                        paired = [l for e, l in drift if e == mod]
-                        if paired and _r34_twin_modules(p, t, paired[:1], ENGINE, LIBRARY, repo, drift):
+                        paired = [l for e, l in drift if e == mod and node.name in lib_classes.get(l, ())]
+                        if paired and _r34_twin_modules(p, t, paired, engine_dir, library, repo, drift):
                             continue
                     findings.append(("wrapper", _rel(p, repo, library), node.name, f"only renames {ast.unparse(node.bases[0])}"))
         for n in t.body:
@@ -987,9 +992,10 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 bare = node.name.lstrip("_")
                 lib = bare if bare in facts else SYNONYMS.get(bare)
                 if lib and lib in facts and _names_the_fact(lib, p, homes) and pass_through(node) is None:
-                    if p.is_relative_to(ENGINE / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
+                    engine_dir = repo / "src" / "neurobrix"
+                    if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
                         drift = _drift_pairs(repo) if drift is None else drift
-                        if _r34_twin_modules(p, t, (facts[lib],), ENGINE, LIBRARY, repo, drift):
+                        if _r34_twin_modules(p, t, (facts[lib],), engine_dir, library, repo, drift):
                             continue
                     findings.append(("fact", _rel(p, repo, library), node.name, f"nbxtensor exposes {facts[lib]}.{lib}"))
             if isinstance(node, ast.Dict) and _dtype_size_table(node):
