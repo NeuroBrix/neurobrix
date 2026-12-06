@@ -32,10 +32,10 @@ def _view_key(view) -> int:
     import torch
 
     if isinstance(view, torch.Tensor):
-        return int(torch.Tensor.data_ptr(view))
-    if hasattr(view, "storage_address"):
-        return int(view.storage_address())
-    return id(view)
+        return int(view.data_ptr())
+    raise RuntimeError(
+        f"ZERO FALLBACK: mapped_pages expected a torch.Tensor with data_ptr(), got {type(view).__name__}"
+    )
 
 
 class ShardMaps:

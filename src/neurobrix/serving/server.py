@@ -474,8 +474,7 @@ class ServingDaemon:
             os.dup2(log_fd, sys.stderr.fileno())
             os.close(log_fd)
             import logging                                   # the daemon's log holds every line
-            from nbxtensor import terminal
-            from neurobrix.cli import LOGGERS
+            from neurobrix.cli import LOGGERS, terminal
             terminal.set_level(logging.DEBUG, LOGGERS, tracebacks=True)
 
             # Redirect stdin from /dev/null

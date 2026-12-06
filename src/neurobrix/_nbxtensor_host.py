@@ -1,12 +1,11 @@
-"""The engine provides nbxtensor with what the library does not own (`nbxtensor.host`): its vendor files, its installation
-refusals and the Triton DtypeEngine's operand decisions; it installs its census as the library's launch observer and
-miss explainer.
-Two of its settings go through the library's public API instead, at install: its certified directory
-(`ops.autotune_settings.set_store`) and, when a rung is imposed on the process (`NBX_PRISM_BUDGET_MB`), the memory limit
-(`nbxtensor.memory.set_limit`, through `triton.prism.memory_budget.apply_imposed_rung`).
+"""The engine provides nbxtensor with what the library does not own (`nbxtensor.host`): `vendors_dir`, plus its
+certified autotune store (`ops.autotune_settings.set_store`), launch census observer (`ops.launch_observer.set_launch_observer`),
+miss explainer (`ops.autotune_settings.set_miss_explainer`), and, when `NBX_PRISM_BUDGET_MB` is set, the imposed
+memory limit (`nbxtensor.memory.set_limit` via `triton.prism.memory_budget.apply_imposed_rung`).
 
 Every service resolves its engine function AT CALL TIME, in the module that owns it, so a value or a function the
-engine changes later — a test's monkeypatch included — is the one read. Installed idempotently on the Triton side (`triton/__init__.py`, `kernels/__init__.py`, `branch_door.choose`).
+engine changes later — a test's monkeypatch included — is the one read. Installed idempotently on Triton entry
+(`triton/__init__.py`, `kernels/__init__.py`, `branch_door.choose`), never at `import neurobrix`.
 Torch-free (R33).
 """
 from __future__ import annotations
@@ -73,8 +72,8 @@ def install() -> None:
     set_miss_explainer(_call("neurobrix.kernels.census_table", "census_row"))
     # A rung imposed on this process holds the Triton allocator to that card, through the library's public limit;
     # without one the library's default (the physical card) is already in force, and the allocator is not imported.
-    # (the variable is the branch Prism memory_budget.door_mb's; read here first so a process without a rung imports neither
-    # the engine's planner nor the allocator at `import neurobrix` — the agent package's purity, tests/unit/agent)
+    # (the variable is the branch Prism memory_budget.door_mb's; read here on Triton entry so a process without a rung
+    # imports neither the engine's planner nor the allocator — the agent package's purity, tests/unit/agent)
     if os.environ.get("NBX_PRISM_BUDGET_MB"):
         importlib.import_module("neurobrix.triton.prism.memory_budget").apply_imposed_rung()
     _INSTALLED = True

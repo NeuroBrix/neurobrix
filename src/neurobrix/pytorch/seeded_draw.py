@@ -26,14 +26,14 @@ __all__ = [
 _DIAG_PATH = os.environ.get("NBX_DRAW_DIAG")
 
 
-def _to_numpy(values: Any, dtype: Optional[np.dtype] = None, copy: bool = False) -> np.ndarray:
-    """Convert a torch.Tensor, numpy array, or array-like to a CPU numpy ndarray."""
+def _to_numpy(values: Any, dtype: Optional[np.dtype] = None) -> np.ndarray:
+    """Convert a torch.Tensor, numpy array, or array-like to an owned CPU numpy ndarray copy."""
     if isinstance(values, torch.Tensor):
         arr = values.detach().cpu().numpy()
         if dtype is not None:
-            return arr.astype(dtype, copy=copy)
-        return arr.copy() if copy else arr
-    return np.array(values, dtype=dtype, copy=copy)
+            return arr.astype(dtype, copy=True)
+        return arr.copy()
+    return np.array(values, dtype=dtype, copy=True)
 
 
 def apply_repetition_penalty(logits: np.ndarray, seen_ids, penalty: float) -> np.ndarray:
@@ -84,7 +84,7 @@ def draw_from_probabilities(
     rng=None,
 ) -> int:
     """Sample one token id from 1-D logits via repetition penalty, temperature, and nucleus filtering."""
-    z = _to_numpy(logits, copy=True)
+    z = _to_numpy(logits)
     apply_repetition_penalty(z, seen_ids, repetition_penalty)
     if temperature == 0.0:
         return int(np.argmax(z))
@@ -110,7 +110,7 @@ def draw_from_masked_logits(
     rng=None,
 ) -> int:
     """Sample one token id from 1-D logits with min-p and nucleus logit masking before softmax."""
-    z = _to_numpy(logits, copy=True)
+    z = _to_numpy(logits)
     apply_repetition_penalty(z, seen_ids, repetition_penalty)
     if temperature == 0.0:
         return int(np.argmax(z))
@@ -167,7 +167,7 @@ class SeededDrawStream:
         repetition_penalty: float = 1.0,
     ) -> int:
         """Sample one token id from a 1-D fp64 logits vector."""
-        z = _to_numpy(logits_fp64, dtype=np.float64, copy=True).reshape(-1)
+        z = _to_numpy(logits_fp64, dtype=np.float64).reshape(-1)
         apply_repetition_penalty(z, seen_ids, repetition_penalty)
         diag_rec = _make_diag(self.draws, z)
         if temperature is not None and temperature <= 0:
@@ -214,7 +214,7 @@ class SeededDrawStream:
         eos_id: int = -1,
     ) -> int:
         """Sample one token id via the ChatTTS-class warper chain."""
-        z = _to_numpy(logits_fp64, dtype=np.float64, copy=True).reshape(-1)
+        z = _to_numpy(logits_fp64, dtype=np.float64).reshape(-1)
         if temperature is not None and temperature <= 0:
             return int(np.argmax(z))
         if temperature and temperature != 1.0:
