@@ -29,14 +29,15 @@ def test_without_a_vendor_figure_a_sibling_answers_else_none(monkeypatch, tmp_pa
 
 
 def test_the_apple_m4_pro_ships_every_fact_a_first_launch_would_measure():
-    """The M4 Pro's vendor file states its runtime base per engine and its chunk (0: no VMM on Metal): a fresh-home
-    first launch on it measures nothing (the Mac, 23/11: "detecting its hardware once" only)."""
+    """The M4 Pro's vendor file states its Triton runtime base and its chunk (0: no VMM on Metal): a fresh-home Triton
+    first launch on it measures nothing (the Mac, 23/11: "detecting its hardware once" only). The compiled base is
+    torch's, keyed by its torch release, and ships nowhere: a figure of an nbxtensor release is never read for it."""
     import pathlib
     import yaml
     import neurobrix
     f = pathlib.Path(neurobrix.__file__).parent / "config" / "vendors" / "apple" / "apple_m4_pro.yml"
     measured = yaml.safe_load(f.read_text())["measured"]
-    assert set(measured["runtime_base_mb"]) == {"compiled", "triton"} and measured["vmm_chunk_bytes"] == 0
+    assert set(measured["runtime_base_mb"]) == {"triton"} and measured["vmm_chunk_bytes"] == 0
 
 
 def test_a_figure_of_another_library_release_is_not_read(monkeypatch, tmp_path):
@@ -55,7 +56,7 @@ def test_volta_ships_its_base_for_the_release_it_was_measured_on():
     import neurobrix
     f = pathlib.Path(neurobrix.__file__).parent / "config" / "vendors" / "nvidia" / "volta.yml"
     measured = yaml.safe_load(f.read_text())["measured"]
-    assert measured["runtime_base_mb"] == {"compiled": 803, "triton": 207} and measured["runtime_base_library"]
+    assert measured["runtime_base_mb"] == {"triton": 207} and measured["runtime_base_library"]
 
 
 def test_a_figure_that_names_no_library_release_is_refused_by_name(monkeypatch, tmp_path):
