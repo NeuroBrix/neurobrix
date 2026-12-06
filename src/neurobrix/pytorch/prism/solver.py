@@ -2113,11 +2113,12 @@ class PrismSolver:
         """`comp_name`'s blocks (`_parse_blocks`) with every weight at the dtype its loader HOLDS it in under the dtype
         the component runs at (`_run_dtype`): the engine's one rule, `expert_files.held_dtype` (the Triton loader's
         `stored_dtype_in_compute`, the ATen loader's `compiled_weight_dtype`). The device's cost multiplier for the
-        stored dtype priced a float32 table run in float16 at its stored bytes, twice what crosses."""
+        stored dtype priced a float32 table run in float16 at its stored bytes, twice what crosses. Widths are read by
+        this branch's own torch-backed reader (`torch_dtypes`, R34)."""
         from neurobrix.core.runtime.expert_files import held_dtype
-        engine, width = engine_of(getattr(self, "_mode", "compiled")), _itemsize.itemsize
-        return held_blocks(self._parse_blocks(container, comp_name),
-                           lambda stored: width(held_dtype(stored, self._run_dtype(comp_name), engine)) / width(stored))
+        from neurobrix.pytorch.torch_dtypes import itemsize as width
+        return held_blocks(self._parse_blocks(container, comp_name), lambda stored: width(
+            held_dtype(stored, self._run_dtype(comp_name), engine_of(getattr(self, "_mode", "compiled")))) / width(stored))
 
 
     def _held_component_mb(self, container, comp_name: str, mem: "ComponentMemory", dev: "DeviceState",
@@ -9437,11 +9438,12 @@ class PrismSolver:
                                     spec.architecture)
 
     def _parse_blocks(self, container: "NBXContainer", comp_name: str) -> Dict:
-        """Parse weight keys to identify transformer block structure."""
-        from neurobrix.pytorch.prism.block_parser import parse_blocks, parse_blocks_from_index
-        if getattr(container, "has_preloaded_plan_metadata", False):
-            return parse_blocks_from_index(container, comp_name, _itemsize)
-        return parse_blocks(container, comp_name, _itemsize)
+        """Parse weight keys to identify transformer block structure, each weight's dtype read by this branch's own
+        torch-backed reader (`torch_dtypes`, R34: the PyTorch branch never reaches nbxtensor)."""
+        from neurobrix.pytorch import torch_dtypes
+        from neurobrix.pytorch.prism import block_parser
+        return (block_parser.parse_blocks_from_index if getattr(container, "has_preloaded_plan_metadata", False)
+                else block_parser.parse_blocks)(container, comp_name, torch_dtypes)
 
     def _container_fits_float16(self, container: "NBXContainer") -> bool:
         """

@@ -1,7 +1,7 @@
 """Parse transformer block sizes from safetensors headers or `weights_index.json` without loading weights.
 
-Every key's stored dtype is read through the ONE dtype table, by the reader the solver hands in (`dtypes`: the
-solver's `_itemsize`, its `from_safetensors`, `canonical_name` and `itemsize`; an unknown dtype is refused by name),
+Every key's stored dtype is read by the reader the solver hands in (`dtypes`: the PyTorch solver's torch-backed
+`torch_dtypes`, its `from_safetensors`, `canonical_name` and `itemsize`; an unknown dtype is refused by name),
 and returned beside its size (`key_dtypes`): `zero3_window.held_blocks` prices each weight at the dtype its loader
 HOLDS it in from it, on both paths alike. This brick holds no dtype table of its own and imports no tensor library."""
 from __future__ import annotations

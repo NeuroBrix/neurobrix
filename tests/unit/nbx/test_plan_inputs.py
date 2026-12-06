@@ -720,7 +720,9 @@ def test_pytorch_block_parser_loads_no_nbxtensor_module(tmp_path):
     }
     (model_dir / "components" / "model" / "weights_index.json").write_text(json.dumps(wi))
 
-    bp_path = src_root / "neurobrix" / "pytorch" / "prism" / "block_parser.py"
+    pytorch_dir = src_root / "neurobrix" / "pytorch"
+    # R34: nbxtensor stays refused through the module loads AND the PyTorch parse calls, with the reader the PyTorch
+    # solver hands in (its own torch-backed `torch_dtypes`)
     child = f"""
 import importlib.util, json, sys
 from pathlib import Path
@@ -732,31 +734,35 @@ class RefuseNBXTensor:
             raise ImportError("refused R34: " + name)
 
 sys.meta_path.insert(0, RefuseNBXTensor())
-spec = importlib.util.spec_from_file_location("pytorch_block_parser_r34", {str(bp_path)!r})
-block_parser = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(block_parser)
-loaded_nbxtensor = sorted(m for m in sys.modules if m == "nbxtensor" or m.startswith("nbxtensor."))
-sys.meta_path.pop(0)
-# the dtype table's one reader, handed in by its solver: the brick itself holds none
-from nbxtensor.dtype import itemsize as dtypes
 
+def load(rel):
+    spec = importlib.util.spec_from_file_location("pytorch_r34_" + rel.replace("/", "_"), Path({str(pytorch_dir)!r}) / (rel + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+block_parser, dtypes = load("prism/block_parser"), load("torch_dtypes")
 wi = json.loads((Path({str(model_dir)!r}) / "components" / "model" / "weights_index.json").read_text())
 comp = SimpleNamespace(weights_index=wi)
 c = SimpleNamespace(cache_path=Path({str(model_dir)!r}), get_component=lambda _n: comp)
 from_shards = block_parser.parse_blocks(c, "model", dtypes)
 from_idx = block_parser.parse_blocks_from_index(c, "model", dtypes)
+loaded_nbxtensor = sorted(m for m in sys.modules if m == "nbxtensor" or m.startswith("nbxtensor."))
 print(json.dumps({{"nbxtensor": loaded_nbxtensor, "shards": from_shards["key_dtypes"], "idx": from_idx["key_dtypes"]}}))
 """
-    res = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, check=True)
+    res = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True)
+    assert res.returncode == 0, f"R34: the PyTorch parse path failed with nbxtensor refused:\n{res.stderr}"
     data = json.loads(res.stdout)
     assert data["nbxtensor"] == [], f"R34 violation: nbxtensor imported: {{data['nbxtensor']}}"
     assert data["shards"]["layers.0.bf16"] == data["idx"]["layers.0.bf16"] == "bfloat16"
     assert data["shards"]["layers.0.f16"] == data["idx"]["layers.0.f16"] == "float16"
 
     from neurobrix.pytorch.prism import block_parser as pt_bp
+    from neurobrix.pytorch import torch_dtypes as pt_dtypes
     from neurobrix.triton.prism import block_parser as tr_bp
-    from nbxtensor.dtype import itemsize as dtypes
+    from nbxtensor.dtype import itemsize as tr_dtypes
 
+    # each twin read by its own solver's reader gives the same blocks
     c = NBXContainer.load(str(model_dir))
-    assert pt_bp.parse_blocks(c, "model", dtypes) == tr_bp.parse_blocks(c, "model", dtypes)
-    assert pt_bp.parse_blocks_from_index(c, "model", dtypes) == tr_bp.parse_blocks_from_index(c, "model", dtypes)
+    assert pt_bp.parse_blocks(c, "model", pt_dtypes) == tr_bp.parse_blocks(c, "model", tr_dtypes)
+    assert pt_bp.parse_blocks_from_index(c, "model", pt_dtypes) == tr_bp.parse_blocks_from_index(c, "model", tr_dtypes)
