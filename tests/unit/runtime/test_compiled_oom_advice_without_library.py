@@ -189,7 +189,13 @@ def test_pytorch_mapped_pages_matches_library(tmp_path):
     m_pt.note(t, str(shard), 0, 64)
     m_lib.note(t, str(shard), 0, 64)
     assert len(m_pt) == len(m_lib) == 1
-    assert m_pt.give_back(t) == m_lib.give_back(t)
+    if pt_pages.can_drop_pages():
+        assert m_pt.give_back(t) == m_lib.give_back(t)
+    else:
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            m_pt.give_back(t)
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            m_lib.give_back(t)
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         m_pt.note(object(), str(shard), 0, 64)
