@@ -210,29 +210,6 @@ def _room(card_bytes) -> "H.Room":
     return H.Room(int(card_bytes), int(int(card_bytes) * float(PRISM_DEFAULTS["safety_margin"])))
 
 
-def refused_path(vendor: str, profile: str, memory_class: int, root: Optional[Path] = None) -> Path:
-    """The class's register of keys refused by size (`refused.<cls>g.jsonl`), in the certified directory beside the
-    proofs, committed by the same checkpointer; one line per (kernel, key)."""
-    return C.file_for(vendor, profile, "x", "x", root=root).parent / f"refused.{int(memory_class)}g.jsonl"
-
-
-def read_refused(path: Path) -> Dict[Tuple[str, str], Dict[str, Any]]:
-    """{(kernel qual, key repr): its refusal}; an absent register is an empty one. A line that does not parse is
-    refused by name — a register that silently dropped a line would retry, or skip, the wrong key."""
-    out: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    if not path.exists():
-        return out
-    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            r = json.loads(line)
-            out[(r["kernel"], r["key"])] = r
-        except (ValueError, KeyError) as exc:
-            raise ValueError(f"{path}:{n}: not a refusal line ({exc}): {line[:120]}") from exc
-    return out
-
-
 def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, card: int, reason: str) -> None:
     """The refusal written (replacing the key's earlier one), atomically and under a lock: certifiers of one class
     run on several cards at once."""
@@ -242,7 +219,7 @@ def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, c
     with open(str(path) + ".lock", "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
-            rows = read_refused(path)
+            rows = C.read_refused(path)
             rows[(qual, ktext)] = {"kernel": qual, "key": ktext, "asked_bytes": int(asked), "usable_bytes": int(usable),
                                    "card_bytes": int(card), "reason": reason,
                                    "date": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
@@ -568,8 +545,8 @@ def _read_certifying_device() -> Optional[Dict[str, Any]]:
     """The card the certifying run executes on — the device `from_numpy`
     places the synthesized inputs on (`nbxtensor.device.current()`), read in
     the Prism hardware profile in force: index, name, memory. The proof says
-    which card's memory it was made on, and an entry is served only to that
-    memory class (register 56). None when the card is not in the profile —
+    which card's memory it was made on: served first to that memory class, then to the
+    other class of the same profile (one die). None when the card is not in the profile —
     the certifier then REFUSES to write the entry (`file_certification`)."""
     try:
         from nbxtensor import device
@@ -1501,6 +1478,37 @@ def _release_between_keys() -> None:
     release_flow_memory()
 
 
+def _release_after_failure(exc: BaseException) -> None:
+    """Give the device back after a key that FAILED, called once its except block is left: its exception's tracebacks (the exception and every one chained to
+    it) hold the frames that held the key's operands, so they are dropped first, then the device is released
+    (`_release_between_keys`). Released with the tracebacks alive, the frames keep the operands referenced and the
+    release cannot return them. Observed on the 32 GB class (triton 3.9.0 certification, 2026-12-04): after a
+    131072 x 32768 key the live bytes stayed at that key's operands, output and flush buffer (19.5 GB) for the keys
+    after it; this is one holder of them, the run on the card says whether it was the only one."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        exc.__traceback__ = None
+        exc = exc.__cause__ or exc.__context__
+    _release_between_keys()
+
+
+def _after_failed_key(exc, summary, log, note, path, ktext, t0, qual, dtype, tuner, key, refusals, usable_now) -> bool:
+    """A key that FAILED, handled once its except block is left (the interpreter's handled-exception state then holds
+    no traceback): its memory given back first (`_release_after_failure`), then said, noted, its size refusal recorded
+    when it is one; True when the run must stop (`after_key_failure`)."""
+    _release_after_failure(exc)
+    log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: FAILED — {exc}")
+    note(path, ktext, "failed", t0, f"{type(exc).__name__}: {exc}")
+    big = oversize_for_class(exc)
+    if big is not None:
+        record_refusal(refusals, qual, ktext, big[0], getattr(exc, "usable", usable_now), big[1], str(exc)[:300])
+    if after_key_failure(exc, summary, ktext, log):
+        summary["seconds"] = round(time.time() - summary["started"], 1)
+        return True
+    return False
+
+
 def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str, log) -> bool:
     """Count a key's failure; return True when the run must STOP because the
     context is poisoned (the summary then names the key and the reason)."""
@@ -1640,8 +1648,9 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     log(f"[certify] hardware profile {hw_id}: has_native_bf16={_has_native_bf16()} — the wrappers' dtype policy in force")
     from nbxtensor.ops import autotune_cache as atc
     tuners = {qual: t for qual, t in atc._autotuners()}
-    # The card this run certifies on, read once (register 56): every proof
-    # names it, `--only-missing` asks per its memory class, and a card the
+    # The card this run certifies on, read once: every proof names the class
+    # it was made on, `--only-missing` asks the library (a proof on either
+    # class of the profile covers the key), and a card the
     # profile in force does not describe is refused at entry — an entry made
     # on it could never say its class and would be served to no card.
     certifying_device = _certifying_device()
@@ -1916,8 +1925,8 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
     from neurobrix.core.config.system import PRISM_DEFAULTS
     card_bytes = int(certifying_device["memory_mb"]) * 2**20
     usable_now = int(card_bytes * float(PRISM_DEFAULTS["safety_margin"]))
-    refusals = refused_path(vendor, profile, certifying_class, root=root)
-    refused = read_refused(refusals)
+    refusals = C.refused_path(vendor, profile, certifying_class, root=root)   # the library reads the register too
+    refused = C.read_refused(refusals)
     for qual, keys in shapes.items():
         tuner = tuners.get(qual)
         if tuner is None:
@@ -1969,6 +1978,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 # the floor is the process NOW, before this key — never the one read at the start
                 from neurobrix.triton.prism.host_footprint import process_footprint_now
                 floor_bytes = process_footprint_now()
+            failed = None
             try:
                 tol = _tolerance(vendor, profile, dtype)
                 common = dict(card_bytes=int(certifying_device["memory_mb"]) * 2**20,
@@ -2000,15 +2010,10 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 note(path, ktext, "failed", t0, f"unreachable: {exc}")
                 continue
             except Exception as exc:
-                _release_between_keys()
-                log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: FAILED — {exc}")
-                note(path, ktext, "failed", t0, f"{type(exc).__name__}: {exc}")
-                _big = oversize_for_class(exc)
-                if _big is not None:
-                    record_refusal(refusals, qual, ktext, _big[0], getattr(exc, "usable", usable_now), _big[1],
-                                   str(exc)[:300])
-                if after_key_failure(exc, summary, ktext, log):
-                    summary["seconds"] = round(time.time() - summary["started"], 1)
+                failed = exc                          # handled AFTER the block: no frame of the key is held then
+            if failed is not None:
+                if _after_failed_key(failed, summary, log, note, path, ktext, t0, qual, dtype, tuner, key, refusals,
+                                     usable_now):
                     return summary                    # a poisoned context: stop, say it, exit non-zero
                 continue
             _release_between_keys()

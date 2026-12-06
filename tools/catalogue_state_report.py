@@ -357,9 +357,10 @@ def campaign_cells() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# certified coverage per memory class (register 56): an entry serves only the
-# memory class it was proven on, so "certified" is a per-card-class answer on
-# this rack (16 GB cards 0 and 1, 32 GB cards 2 and 3). The model's census is
+# certified coverage per memory class: one profile is one die, so a proof made on
+# one memory class serves the other (owner 2026-12-05, reversing register 56)
+# unless the key is in that class's size-refusal register; "served" is still a
+# per-card-class answer on this rack (16 GB cards 0 and 1, 32 GB cards 2 and 3). The model's census is
 # the MEET pass's own log — it ran with the directory OFF, so every shape the
 # run met is a `no certified setting for` line.
 # ---------------------------------------------------------------------------
@@ -393,7 +394,8 @@ def memory_class_coverage(container: str):
     from nbxtensor.ops import autotune_certified as C
     root = C.directory() / "nvidia" / "volta"
     files: dict = {}
-    out = {"total": 0, "by_class": {}, "unknown": 0, "absent": 0}
+    out = {"total": 0, "by_class": {}, "served": {16: 0, 32: 0}, "unknown": 0, "absent": 0}
+    refused = {cls: C.read_refused(C.refused_path("nvidia", "volta", cls)) for cls in (16, 32)}
     seen = set()
     for line in log.read_text(errors="replace").splitlines():
         m = _CENSUS_LINE.search(line)
@@ -420,6 +422,10 @@ def memory_class_coverage(container: str):
             out["unknown"] += 1
         for c in classes:
             out["by_class"][c] = out["by_class"].get(c, 0) + 1
+        for cls in (16, 32):
+            if C.serving_heads(entry, cls, other_class=True,
+                               refused=any(k == ktext and q.endswith(kernel) for q, k in refused[cls])):
+                out["served"][cls] += 1
         for lab in (C.proof_backends(entry) or {"unknown"}):
             out.setdefault("by_backend", {})[lab] = out.get("by_backend", {}).get(lab, 0) + 1
     return out
@@ -466,7 +472,7 @@ def coverage_cell(cov) -> str:
     if not cov["total"]:
         return "0 shapes met"
     t = cov["total"]
-    c16, c32 = cov["by_class"].get(16, 0), cov["by_class"].get(32, 0)
+    c16, c32 = cov["served"].get(16, 0), cov["served"].get(32, 0)
     extra = []
     if cov["unknown"]:
         extra.append(f"{cov['unknown']} proven on an unknown card")
@@ -761,10 +767,10 @@ def main() -> int:
     print("**certified for this card's memory** — of the shapes this model's catalogue")
     print("run met (its own log, directory off), how many the directory certifies for a")
     print("16 GB card and how many for a 32 GB card, read on the day this document was")
-    print("rendered. Since 2026-09-13 an entry serves only the memory class it was")
-    print("proven on (register 56): a shape proven on a 16 GB card sweeps at runtime on a")
-    print("32 GB card until it is certified there, and a shape proven on the rig with the")
-    print("card unknown serves no card until re-proven. The two numbers are what a")
+    print("rendered. One profile is one die: since 2026-12-05 a proof made on one memory")
+    print("class serves the other, except for a key in that class's size-refusal register")
+    print("(too large for it), and a shape proven on the rig with the card unknown serves")
+    print("no card until re-proven. The two numbers are what a")
     print("request on each SKU of this rack is served without a sweep — not what the")
     print("directory holds. *Proven under* names the code generator (the Triton version)")
     print("each served proof was made with, so a rank reads with its date: a setting stays")

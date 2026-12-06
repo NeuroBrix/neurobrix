@@ -20,7 +20,12 @@ from __future__ import annotations
 import pytest
 import torch
 
-from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_dtypes
+from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_dtypes as _pt_dtypes
+from neurobrix.triton.prism.runtime_widths import runtime_dtypes as _tr_dtypes
+
+
+def runtime_dtypes(dag, c, engine, *a, **kw):
+    return (_tr_dtypes if engine in ("triton", "triton_sequential") else _pt_dtypes)(dag, c, engine, *a, **kw)
 
 NONE = conservative_contract("test: no contract")
 

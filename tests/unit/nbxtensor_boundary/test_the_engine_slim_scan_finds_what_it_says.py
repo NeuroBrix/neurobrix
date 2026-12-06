@@ -239,10 +239,44 @@ def test_a_module_naming_itself_through_sys_modules_is_a_call_of_its_function(tm
     assert _ROW in _rows(_call_repo(tmp_path / "c", "return None", plain))
 
 
+def test_a_function_handed_on_as_a_value_asks_nothing_of_its_parameters(tmp_path):
+    # handed to a callee (`fuse(..., fuse_one_fn=_fuse_one)`), it is called under the callee's parameter name, a call
+    # site the scan cannot read: the parameter rule asks nothing of it (moe_fusion's choice_plan)
+    handed = "from neurobrix import stamps\n    return sorted([1], key=stamps.mark)"
+    assert _ROW not in _rows(_call_repo(tmp_path / "a", handed))
+    by_keyword = "\ndef again(run):\n    return run(marker=mark)\n"
+    assert _ROW not in _rows(_call_repo(tmp_path / "b", "return None", by_keyword))
+    # another module's own `mark`, handed on, is not this module's function: the finding stands
+    other = "return sorted([1], key=j.mark)"
+    assert _ROW in _rows(_call_repo(tmp_path / "c", other))
+
+
+def test_a_namesake_handed_on_elsewhere_does_not_exempt_the_function(tmp_path):
+    # a local or a parameter that only shares the name (`mark` in another module, never imported from stamps) handed on
+    # is not stamps.mark: the finding stands (before, any bare name anywhere exempted it: mark(note), mark(sync) and
+    # cache_dir(create) left the list by that coincidence)
+    local = "mark = j.mark\n    return sorted([1], key=mark)"
+    assert _ROW in _rows(_call_repo(tmp_path / "a", local))
+    param = "return (lambda mark: sorted([1], key=mark))(j.mark)"
+    assert _ROW in _rows(_call_repo(tmp_path / "b", param))
+    # imported from stamps and handed on bare, it is the function: no finding
+    imported = "from neurobrix.stamps import mark\n    return sorted([1], key=mark)"
+    assert _ROW not in _rows(_call_repo(tmp_path / "c", imported))
+
+
+def test_a_call_under_an_import_alias_is_a_call_of_the_function(tmp_path):
+    # `from m import mark as _phase_mark; _phase_mark(name, sync)`: the alias's call passes `sync` (the Triton flow's
+    # phase stamps); one that does not leaves the finding standing
+    passes = "from neurobrix.stamps import mark as _stamp\n    return _stamp('gate', lambda: 0)"
+    assert _ROW not in _rows(_call_repo(tmp_path / "a", passes))
+    omits = "from neurobrix.stamps import mark as _stamp\n    return _stamp('gate')"
+    assert _ROW in _rows(_call_repo(tmp_path / "b", omits))
+
+
 def test_the_three_parameters_the_module_aware_reading_found_are_gone():
-    # synthesize(values), install(hardware_profile): no caller of theirs passed them (2026-11-24); the PyTorch twin's
-    # runtime_dtypes(operand_reads): its one caller, the census derivation, runs the Triton modes and passes it to the
-    # Triton twin. Deleted with their branches, they are no finding and no list row
+    # synthesize(values), install(hardware_profile): no caller of theirs passed them (2026-11-24); deleted with their
+    # branches, they are no finding and no list row. runtime_dtypes(operand_reads) lives with its one caller's rules:
+    # the census derives Triton keys, so the Triton twin holds it and the PyTorch twin, which nothing passes it to, not
     import ast
     for rel, fn, param in (("src/neurobrix/kernels/autotune_certify.py", "synthesize", "values"),
                            ("src/neurobrix/kernels/census.py", "install", "hardware_profile"),
@@ -255,3 +289,24 @@ def test_the_three_parameters_the_module_aware_reading_found_are_gone():
     # and the finding the module-aware reading must not lose stays listed: rows_for(root), called through
     # `sys.modules[__name__]`
     assert ("wrapper", "src/neurobrix/kernels/census_table.py", "rows_for(root)") in S.read_list(S.LIST)[1]
+
+
+# ─── what the list records it was scanned against: the form pyproject.toml pins the library in ───
+
+def _pinned_repo(tmp_path: Path, pin: str) -> Path:
+    r = tmp_path / "repo"
+    _write(r, "pyproject.toml", f'[project]\nname = "neurobrix"\ndependencies = ["{pin}"]\n')
+    return r
+
+
+def test_at_a_release_pin_the_list_records_the_release_never_a_commit(tmp_path, monkeypatch):
+    # the installed library states a commit (a checkout, a git install): at a release pin the list still records the
+    # release it declares (0.1.17 scanned against a commit was rule 5's RED at the 0.1.17 release); between releases,
+    # a commit pin, it records that commit
+    sha = "83ee3daa3ddeeaa375cb26d67c92bb2c52455fc6"
+    monkeypatch.setattr(S.LIBRARY_PIN, "installed_commit", lambda: sha)
+    monkeypatch.setattr(S, "library_version", lambda library=S.LIBRARY: "0.1.17")
+    release = _pinned_repo(tmp_path / "release", "nbxtensor>=0.1.17")
+    assert S.library_stamp(S.LIBRARY, release) == "0.1.17"
+    commit = _pinned_repo(tmp_path / "commit", f"nbxtensor @ git+{S.LIBRARY_PIN.REPOSITORY}@{sha}")
+    assert S.library_stamp(S.LIBRARY, commit) == sha

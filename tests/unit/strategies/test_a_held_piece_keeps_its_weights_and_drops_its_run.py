@@ -39,7 +39,7 @@ def _strategy(held):
                           component_executors={}, topology={})
     s = LayerStreamingStrategy.__new__(LayerStreamingStrategy)
     s.context = ctx
-    s._produced, s._last_read = {}, {}
+    s._produced, s._last_read, s._host_tiers = {}, {}, {}
     s._nbx_path = lambda name: "/nowhere"
     return s
 

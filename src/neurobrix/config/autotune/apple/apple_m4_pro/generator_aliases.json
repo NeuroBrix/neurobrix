@@ -24,6 +24,52 @@
    },
    "date": "2026-11-08",
    "decided_by": "owner 2026-11-08 21:07 via the maintainer; format the reference GPU host + Apple silicon 21:11"
+  },
+  {
+   "from": {
+    "triton": "3.8.0+git4a15f415.nbx1",
+    "name": "mps",
+    "backend_hash": "content-89a03e7271611c39"
+   },
+   "to": {
+    "triton": "3.8.0+git4a15f415.nbx1",
+    "name": "mps",
+    "backend_hash": "content-0c61dc742284af40"
+   },
+   "evidence": {
+    "what": "every distinct compiled variant of this directory (one key per kernel file, dtype, stored configuration incl. num_warps/num_stages/num_ctas, the key's compile-time flags, and Triton's integer specialisation: equal to 1, divisible by 16, other; 1981 variants) compiled without running, under the published cp313 macOS 14 pair (triton 3.8.0+git4a15f415.nbx1, backend content-3a38a05dfda2da61, itself aliased to this directory's generator) and under the build named in 'from', each with an empty Triton cache, the build under test stating the reference identity in its own process so the routing stages launched before a fused MoE kernel take the same certified settings; kernels matched by input (source + metadata, install paths normalized). Earlier, the same comparison on three model runs (TinyLlama 405, whisper-large-v3-turbo 314, Sana 1355 kernels) found 0 differences.",
+    "kernels": 1884,
+    "path": "docs/reference/evidence/apple_generator_alias_2026-12-05.tsv",
+    "sha256": "e0088c39f005c3d5590939c890e1ad64665357ca141f2043c164af7ce9dae174",
+    "wheels": "triton-3.8.0+git4a15f415.nbx1 and nbx_triton_apple-0.1.0, cp314, macosx_14_0_arm64 (the published pair)",
+    "source": "the same Triton commit and the same backend source as the published cp310-cp313 pairs; only the Python the binaries are built for differs",
+    "result": "1884 of 1884 matched kernels: .ttir, .ttgir, .msl and .metallib byte-identical to the reference"
+   },
+   "date": "2026-12-05",
+   "decided_by": "owner 2026-12-05 04:21 via the maintainer"
+  },
+  {
+   "from": {
+    "triton": "3.8.0+git12d320ee.nbx1",
+    "name": "mps",
+    "backend_hash": "content-1e0fc82be5e1b164"
+   },
+   "to": {
+    "triton": "3.8.0+git4a15f415.nbx1",
+    "name": "mps",
+    "backend_hash": "content-0c61dc742284af40"
+   },
+   "evidence": {
+    "what": "every distinct compiled variant of this directory (one key per kernel file, dtype, stored configuration incl. num_warps/num_stages/num_ctas, the key's compile-time flags, and Triton's integer specialisation: equal to 1, divisible by 16, other; 1981 variants) compiled without running, under the published cp313 macOS 14 pair (triton 3.8.0+git4a15f415.nbx1, backend content-3a38a05dfda2da61, itself aliased to this directory's generator) and under the build named in 'from', each with an empty Triton cache, the build under test stating the reference identity in its own process so the routing stages launched before a fused MoE kernel take the same certified settings; kernels matched by input (source + metadata, install paths normalized). Earlier, the same comparison on three model runs (TinyLlama 405, whisper-large-v3-turbo 314, Sana 1355 kernels) found 0 differences.",
+    "kernels": 1884,
+    "path": "docs/reference/evidence/apple_generator_alias_2026-12-05.tsv",
+    "sha256": "e0088c39f005c3d5590939c890e1ad64665357ca141f2043c164af7ce9dae174",
+    "wheels": "triton-3.8.0+git12d320ee.nbx1 and nbx_triton_apple-0.1.0, cp315, macosx_14_0_arm64",
+    "source": "triton 12d320ee = 4a15f415 plus one setup.py line raising its highest admitted Python to 3.15 (4a15f415 refuses to build for 3.15); backend 95bcce5 = the published backend plus one commit building its torch bridge only where torch exists (CMakeLists.txt, driver.py runtime choice); no code generation source differs",
+    "result": "1884 of 1884 matched kernels: .ttir, .ttgir, .msl and .metallib byte-identical to the reference"
+   },
+   "date": "2026-12-05",
+   "decided_by": "owner 2026-12-05 04:21 via the maintainer"
   }
  ]
 }

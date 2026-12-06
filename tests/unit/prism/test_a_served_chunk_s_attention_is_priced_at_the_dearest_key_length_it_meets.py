@@ -80,7 +80,7 @@ def _gathered(keys):
     return 2 * HK * keys * D * 2           # the keys and the values gathered from the pages, fp16
 
 
-@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("branch", ("triton",))
 def test_the_recorded_turn_s_attention_is_inside_the_price(branch):
     scratch = _triton_scratch(branch)
     recorded = scratch(1, H, ROWS, RECORDED_KEYS, D=D, Dv=D, Hk=HK, mask=True)
@@ -91,7 +91,7 @@ def test_the_recorded_turn_s_attention_is_inside_the_price(branch):
     assert priced >= recorded + _gathered(RECORDED_KEYS), (priced / MIB, recorded / MIB)
 
 
-@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("branch", ("triton",))
 def test_the_price_is_the_dearest_key_length_up_to_the_reach(branch):
     scratch = _triton_scratch(branch)
     dearest = scratch(1, H, ROWS, ROWS, D=D, Dv=D, Hk=HK, mask=True, keys_upto=REACH)
@@ -105,7 +105,7 @@ def test_the_price_is_the_dearest_key_length_up_to_the_reach(branch):
     assert _walk(branch, REACH) - _walk(branch, None) == dearest - own_rows
 
 
-@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("branch", ("triton",))
 def test_a_pass_that_states_no_cached_keys_is_priced_at_its_own_rows(branch):
     scratch = _triton_scratch(branch)
     own_rows = scratch(1, H, ROWS, ROWS, D=D, Dv=D, Hk=HK, mask=False)

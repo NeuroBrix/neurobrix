@@ -17,6 +17,7 @@ ZERO HARDCODE: All config from NBX container + Prism hardware profile.
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
+from neurobrix.core.state.residency_tier import WARM_RESIDENCY_TIERS
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -137,6 +138,7 @@ class InferenceEngine:
         self._agent_folds = []     # the histories the agent path compacted (serving/session.reuse_folds)
         self._is_loaded = False
         self._warm_serving = False  # True if strategy supports persistent weights
+        self._topo_path = None     # the container's topology: its flow's phases decide warm serving
         self._device = None        # Primary device string (set during load)
         self._slow_consent_granted = bool(accept_slow)
         self._defer_slow_consent = bool(defer_slow_consent)
@@ -213,7 +215,7 @@ class InferenceEngine:
         # the serving path plan for a request nobody sent — and it is the SAME
         # InputConfig the CLI now fills from the request.
         # The container's own output size, as the executor renders it (one authority).
-        _topo_path = cache_path / "topology.json"
+        self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
         _topo_components = (json.load(open(_topo_path)).get("components") or {}) if _topo_path.exists() else {}
         height, width, vae_scale = _container_extent(manifest, cached_defaults, _topo_components)
         num_frames, temporal_compression = _temporal_axis(cached_defaults)
@@ -269,7 +271,7 @@ class InferenceEngine:
             declare_hardware_profile(hw_profile)
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
-        self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode)
+        self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         from neurobrix.core.state.kv_tier import kv_tier_for
         self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile)    # conversations parked off the card
         _log.debug(f"[NeuroBrix] {tier_note}")
@@ -562,33 +564,43 @@ class InferenceEngine:
                 self._adopt_plan(self._executor.plan)
 
     def _resolve_warm_serving(self, plan, topo_path: Optional[Path] = None) -> bool:
-        """Resolve warm vs cold serving from Prism's residency_plan (or legacy loading_mode)."""
+        """Warm serving — the executor persistent, the flow releasing nothing between its phases — only where the plan
+        holds its components together: an eager plan, or a plan that loads on demand whose flow holds every component
+        during a request (`holds_every_component`, the phases Prism priced it by). A residency tier that streams from
+        disk is cold. A plan that loads on demand was priced phase by phase (`_phase_peak`): each zero3 component's
+        resident blocks granted the room its own phase leaves. Served warm because its residency tier was host_pinned,
+        Sana on a V100-16GB another process held 12 390 MB of kept the text encoder's 2 610 MB of resident blocks
+        beside the transformer's 2 614 MB with 3 452 MB free, out of memory on both engines. Without the topology
+        (a stub plan) the residency tier decides, as it did. A tier outside `WARM_RESIDENCY_TIERS` streams from disk
+        and is cold: `disk_stream`, and `host_partial`, whose card part streams exactly as `disk_stream`'s; the pieces
+        it holds in host RAM are kept by their own rule (`RuntimeExecutor.keep_host_tier`), not by warm serving."""
         residency = getattr(plan, "residency_plan", None)
-        if residency is not None:
-            return residency.residency_tier != "disk_stream"
+        if residency is not None and residency.residency_tier not in WARM_RESIDENCY_TIERS:
+            return False
         if getattr(plan, "loading_mode", "lazy") == "eager":
             return True
         if topo_path is not None and topo_path.exists():
             from neurobrix.core.flow.base import holds_every_component
             engine_of = _branch_door.names("prism", "host_footprint", "engine_of")[0]
             return bool(holds_every_component(json.load(open(topo_path)), engine_of(self.mode), plan.components))
-        return False
+        return residency is not None
 
     def _adopt_plan(self, plan) -> None:
         """The plan a request re-planned to becomes the daemon's: its device, warm or cold serving, and its status."""
         old, self._plan, self._device = self._plan.strategy, plan, plan.primary_device
-        self._warm_serving = self._resolve_warm_serving(plan)
+        self._warm_serving = self._resolve_warm_serving(plan, getattr(self, "_topo_path", None))
         self._executor._persistent_mode = self._warm_serving
         _log.warning(f"[NeuroBrix] the daemon now serves {self.model_name} under the re-planned {plan.strategy} "
                      f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")
 
     def _release_cold_request(self) -> None:
-        """Cold serving (`disk_stream` / legacy lazy): at the end of a request every component's host
-        copy leaves, so the daemon holds ONE copy at a time. Warm residency tiers (`vram_resident`,
-        `remote_vram_spill`, `host_pinned`) keep their corresponding tier resident between requests."""
+        """Cold serving (`disk_stream`, `host_partial` / legacy lazy): at the end of a request every component's
+        host copy leaves, so the daemon holds ONE copy at a time. Warm residency tiers (`WARM_RESIDENCY_TIERS`:
+        `vram_resident`, `remote_vram_spill`, `host_pinned`) keep their corresponding tier resident between requests.
+        The streamed pieces a plan holds in host RAM stay either way (the strategy's `context.keep_host_tier`)."""
         residency = getattr(getattr(self, "_plan", None), "residency_plan", None)
         if residency is not None:
-            if residency.residency_tier != "disk_stream":
+            if residency.residency_tier in WARM_RESIDENCY_TIERS:
                 return
         elif self._warm_serving:
             return
@@ -760,6 +772,7 @@ class InferenceEngine:
 
             for name in list(self._executor.executors.keys()):
                 self._executor._unload_component_weights(name)
+            self._executor.release_host_tiers()     # the streamed pieces held in host RAM, kept across requests
 
         # Memory Manager doctrine order: refs dropped above, then a
         # cycle collection so NBXTensor/arena finalizers actually run

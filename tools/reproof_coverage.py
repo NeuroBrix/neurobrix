@@ -64,9 +64,9 @@ def generators_of(entry: dict) -> set:
 def class_of(proof: dict) -> str:
     """The memory class a proof was made on, from the proof itself.
 
-    An entry's primary names its machine; a variant names its class in its own key. A setting
-    serves only the class it was proven on, so "is this directory re-proven" has one answer per
-    class and not one answer overall.
+    An entry's primary names its machine; a variant names its class in its own key. A proof is
+    made on one class (and serves both classes of the die since 2026-12-05), so how far a
+    re-proof pass has got is counted per class of the proofs it wrote.
     """
     mb = (((proof or {}).get("machine") or {}).get("device") or {}).get("memory_mb")
     if isinstance(mb, (int, float)) and mb > 0:
@@ -151,9 +151,9 @@ def main() -> int:
     print(f"\nfully re-proven under {a.under}: {t['done']}/{t['entries']} = {t['percent_done']} %"
           + (f"   (+{t['partly']} partly: one class re-proven, the other not)" if t["partly"] else ""))
     print(f"generators seen: {', '.join(f'{k} ({v})' for k, v in rec['generators_seen'].items())}")
-    print("\nby memory class — a setting serves ONLY the class it was proven on, so this is the")
-    print("number that says how far the pass has got; an entry reads fully done only once EVERY")
-    print("class it carries is at the target, which for a two-tree pass means after the merge:")
+    print("\nby memory class of the proofs — a proof serves both classes of the die, but each class's")
+    print("proofs are re-proven on that class; an entry reads fully done only once EVERY class it")
+    print("carries is at the target, which for a two-tree pass means after the merge:")
     for k, v in rec["by_memory_class"].items():
         print(f"   {k:>6}: {v['done']:>6}/{v['total']:<6} = {v['percent_done']:>5} %")
     return 0

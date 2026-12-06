@@ -524,16 +524,19 @@ def test_discover_recurrent_ops_both_conv_modes():
 # ---------------------------------------------------------------------------
 
 def test_ast_pure_stdlib_discovery_and_zero_torch_in_triton():
-    # Pure stdlib in recurrent_state.py
+    # Pure stdlib in recurrent_state.py: the standard library, and the graph readers of the gated delta rule's fusion
+    # pass (one definition of each), a module held to pure stdlib itself (test_gated_delta_rule_fusion.py)
     disc_path = _SRC_ROOT / "core/runtime/graph/recurrent_state.py"
     tree = ast.parse(disc_path.read_text())
     stdlib = sys.stdlib_module_names
+    pure_sibling = "neurobrix.core.runtime.graph.gated_delta_rule_fusion"
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 assert alias.name.split(".")[0] in stdlib, f"Non-stdlib import {alias.name!r} in recurrent_state.py"
         elif isinstance(node, ast.ImportFrom):
-            assert (node.module or "").split(".")[0] in stdlib, f"Non-stdlib from-import {node.module!r}"
+            assert node.module == pure_sibling or (node.module or "").split(".")[0] in stdlib, \
+                f"Non-stdlib from-import {node.module!r}"
 
     # Zero torch across ALL triton/ files
     triton_root = _SRC_ROOT / "triton"

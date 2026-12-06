@@ -101,6 +101,74 @@ class Partition:
         return self.refusal is None
 
 
+def host_pieces(partitions: Dict[str, Partition], budget_bytes: int,
+                pinned_cap_bytes: int) -> Dict[str, Dict[str, Any]]:
+    """The streamed pieces held in HOST memory between their component's runs, so a run reads them from RAM and not
+    from the container: of `partitions` (the re-entered components the plan streams), every piece the card does not
+    hold (`Partition.resident`) is a candidate, the largest first across the components, each taken while the held
+    bytes stay within `budget_bytes`; a piece that does not fit leaves the room to a smaller one (the disk serves it).
+    Largest first because a piece held saves its bytes on every run whatever its place: the pieces of a stack are near
+    one size, so what the budget leaves unused is under one piece. The same order the card's choice takes
+    (`LayerPartitioner._held_pieces`). The first pieces whose sum stays within `pinned_cap_bytes` are the ones meant
+    page-locked (`pinned`), the rest pageable. {component: {"pieces", "bytes", "pinned", "pinned_bytes"}}, empty when
+    none fits."""
+    streamed = [(name, i, seg.weight_bytes) for name, part in sorted(partitions.items())
+                for i, seg in enumerate(part.segments) if i not in set(part.resident)]
+    out: Dict[str, Dict[str, Any]] = {}
+    held = pinned = 0
+    for name, i, size in sorted(streamed, key=lambda s: -s[2]):
+        if size <= 0 or held + size > budget_bytes:
+            continue
+        held += size
+        entry = out.setdefault(name, {"pieces": [], "bytes": 0, "pinned": [], "pinned_bytes": 0})
+        entry["pieces"].append(i)
+        entry["bytes"] += size
+        if pinned + size <= pinned_cap_bytes:
+            pinned += size
+            entry["pinned"].append(i)
+            entry["pinned_bytes"] += size
+    for entry in out.values():
+        entry["pieces"].sort()
+        entry["pinned"].sort()
+    return out
+
+
+def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Callable[[], Set[str]],
+                 host_budget_mb: float, profile) -> bool:
+    """Prism's host tier for a streamed plan: records on `plan.layer_stream_host_held` the pieces `host_pieces` holds in
+    host memory, and says it in the plan's reason; True when it holds any (the caller prices the plan again).
+
+    The budget is the host RAM Prism plans by (`host_budget_mb`: the measured free memory, at most the installed, rounded
+    DOWN onto the memory ladder, `PrismSolver._host_budget_mb` — the law zero3's host check holds, whose rounding is the
+    margin), less what the plan already holds and loads on the host beyond what this process holds now
+    (`plan.host_footprint`: total less resident, the moment's reading already excludes the resident). The page-locked
+    share is bounded by the pinned-memory cap of the profile's CPU (`cpu_config.pinned_cap_mb`).
+
+    Nothing is held for a plan that streams no re-entered component (a piece read once per request gains nothing
+    held), on a unified device (the host IS the card's memory, which the rung already prices), or without a priced
+    footprint."""
+    from neurobrix.triton.prism.cpu_config import pinned_cap_mb
+    names = set(getattr(plan, "layer_stream_plan", None) or ())
+    fp = getattr(plan, "host_footprint", None) or {}
+    if (not names or not fp or not partitions
+            or any(getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or ()))):
+        return False
+    names &= set(reentered())
+    budget = int(host_budget_mb * (1 << 20)) - (int(fp.get("total_bytes", 0)) - int(fp.get("resident_bytes", 0)))
+    cpu = getattr(profile, "cpu", None)
+    cap = int(pinned_cap_mb(cpu.ram_mb) * (1 << 20)) if cpu is not None else 0
+    held = host_pieces({n: p for n, p in partitions.items() if n in names}, budget, cap)
+    plan.layer_stream_host_held = held
+    for name, entry in sorted(held.items()):
+        part = partitions[name]
+        on_card = sum(part.segments[i].weight_bytes for i in part.resident)
+        plan.selection_reason = (
+            f"{plan.selection_reason} — {name}: {len(entry['pieces'])} streamed piece(s) ({entry['bytes'] / 2 ** 20:,.0f}"
+            f" MB) held in host RAM between runs, {(part.total_weight_bytes - on_card - entry['bytes']) / 2 ** 20:,.0f}"
+            f" MB read from the disk per run")
+    return bool(held)
+
+
 class LayerPartitioner:
     """Partition one component graph into budget-sized segments."""
 

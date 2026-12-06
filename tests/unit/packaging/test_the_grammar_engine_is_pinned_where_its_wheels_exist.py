@@ -18,6 +18,10 @@ PUBLISHED = {
     "0.1.0": {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"), ("darwin", "x86_64"), ("win32", "AMD64")},
     # 0.1.1, 2026-11-11: the same five wheels
     "0.1.1": {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"), ("darwin", "x86_64"), ("win32", "AMD64")},
+    # 0.1.2, released with engine 0.7.11 and uploaded before it: the five wheels of 0.1.1 plus win_arm64, built
+    # natively on a Windows ARM64 runner by the same wheels workflow (its machine reports ARM64); no 32-bit Windows wheel
+    "0.1.2": {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"), ("darwin", "x86_64"), ("win32", "AMD64"),
+              ("win32", "ARM64")},
 }
 
 
@@ -61,3 +65,11 @@ def test_the_requirement_admits_the_floor_and_later_releases_only():
         [f"{floor.major}.{floor.minor}.{floor.micro - 1}"] if floor.micro else [])
     assert all(spec.contains(v) for v in later), (str(spec), later)
     assert not any(spec.contains(v) for v in older), (str(spec), older)
+
+
+def test_windows_on_arm_gets_the_grammar_engine():
+    # a native ARM64 Python on Windows reports platform_machine "ARM64": it installs nbxgrammar (its win_arm64 wheel,
+    # 0.1.2 on) and has constrained decoding, as Windows x64 does
+    marker = _requirement().marker
+    assert marker.evaluate({"sys_platform": "win32", "platform_machine": "ARM64"})
+    assert marker.evaluate({"sys_platform": "win32", "platform_machine": "AMD64"})

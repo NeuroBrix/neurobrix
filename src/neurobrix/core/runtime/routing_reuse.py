@@ -102,6 +102,16 @@ def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k
     return p
 
 
+_LIVE: List["ExpertTrace"] = []     # every trace of this process, so an end that skips the exit handlers writes them too
+
+
+def write_pending() -> None:
+    """Write every trace of this process not written yet: what the exit handler does, for a process that ends without
+    running its exit handlers (a forked serving daemon ends through `os._exit`)."""
+    for trace in list(_LIVE):
+        trace.write("recorded by an expert store's decode (written at the process's end)")
+
+
 class ExpertTrace:
     """Each call's routed set per layer, noted by an expert store (`acquire`), written when the store is released: the
     curve from the decode calls (a call routing more than `top_k` experts is a prefill, not a decode token), the
@@ -115,6 +125,7 @@ class ExpertTrace:
         # a generation's store is not released before the process ends: the decode it saw is written then
         import atexit
         atexit.register(self.write, "recorded by an expert store's decode (written at the process's end)")
+        _LIVE.append(self)
 
     def note(self, layer, routed) -> None:
         r = sorted(int(e) for e in routed)

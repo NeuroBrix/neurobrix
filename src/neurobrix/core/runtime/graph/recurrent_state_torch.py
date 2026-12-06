@@ -10,7 +10,7 @@ model-name hardcoding and zero magic layer counts.
 """
 from __future__ import annotations
 
-from typing import Callable, Dict, Optional
+from typing import Callable
 
 import torch
 import torch.nn.functional as F
@@ -19,37 +19,12 @@ from neurobrix.core.runtime.graph.gated_delta_rule_torch import execute_gated_de
 from neurobrix.core.runtime.graph.recurrent_state import (
     CausalConvSpec,
     GdrOpSpec,
-    RecurrentGraphSpec,
+    HybridRecurrentState,
 )
 
 
-class TorchHybridRecurrentState:
+class TorchHybridRecurrentState(HybridRecurrentState):
     """Manages recurrent and causal-conv1d state across PyTorch forward calls."""
-
-    def __init__(self, spec: RecurrentGraphSpec) -> None:
-        self.spec = spec
-        self.gdr_states: Dict[str, torch.Tensor] = {}
-        self.conv_states: Dict[str, torch.Tensor] = {}
-        self._gdr_seq_lens: Dict[str, int] = {}
-        self._active_real_len: Optional[int] = None
-
-    @property
-    def seq_len(self) -> int:
-        """Number of real tokens ingested into the recurrent state since reset."""
-        if not self._gdr_seq_lens:
-            return 0
-        return min(self._gdr_seq_lens.values())
-
-    def begin_chunk(self, real: Optional[int] = None) -> None:
-        """Mark the number of non-padded tokens in the upcoming forward pass."""
-        self._active_real_len = int(real) if real is not None else None
-
-    def reset(self) -> None:
-        """Clear all recurrent and causal-conv1d states (new sequence / failure)."""
-        self.gdr_states.clear()
-        self.conv_states.clear()
-        self._gdr_seq_lens.clear()
-        self._active_real_len = None
 
     def _make_gdr_interceptor(self, gspec: GdrOpSpec) -> Callable:
         op_uid = gspec.op_uid
@@ -160,18 +135,6 @@ class TorchHybridRecurrentState:
             return out
 
         return _intercept_left_pad
-
-    def get_interceptors(self) -> Dict[str, Callable]:
-        """Return ``{op_uid: interceptor_callable}`` for all discovered ops."""
-        interceptors: Dict[str, Callable] = {}
-        for gspec in self.spec.gdr_ops:
-            interceptors[gspec.op_uid] = self._make_gdr_interceptor(gspec)
-        for cspec in self.spec.conv_ops:
-            if cspec.mode == "pad_and_slice":
-                interceptors[cspec.op_uid] = self._make_conv_pad_and_slice_interceptor(cspec)
-            elif cspec.mode == "explicit_left_pad" and cspec.pad_op_uid:
-                interceptors[cspec.pad_op_uid] = self._make_explicit_left_pad_interceptor(cspec)
-        return interceptors
 
 
 def attach_torch_recurrent_state(executor, dag, kv_session=None, kv_wrapper=None):

@@ -67,6 +67,9 @@ resolves to M through the calling file's imports (`m.f(...)`, `pkg.m.f(...)`), o
 (`sys.modules[__name__].f(...)`, or a name assigned it). `self.f(...)` or `obj.f(...)` of another class never keeps a
 parameter of M's `f` alive: a coincidence of names hid `mark(sync)` behind tools/container_judge.py's own `self.mark`.
 A method's (or a nested function's) call sites are still read by name: its receiver is an object, not a module.
+A function HANDED ON AS A VALUE (an argument of a call, read as its call sites are: module-aware for a module-level
+function) is called by its callee under the callee's own parameter name (`fuse(..., fuse_one_fn=_fuse_one)`, then
+`fuse_one_fn(..., choice_plan=plan)`): its call sites are not all readable, so the parameter rule asks nothing of it.
 
     python tools/engine_slim_scan.py            # the findings, one per line: kind, path, symbol, detail
     python tools/engine_slim_scan.py --lines    # the engine's code-line count
@@ -89,6 +92,11 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+try:
+    import tomllib
+except ModuleNotFoundError:          # python 3.10
+    import tomli as tomllib
 
 REPO = Path(__file__).resolve().parents[1]
 ENGINE = REPO / "src" / "neurobrix"
@@ -200,13 +208,29 @@ def library_version(library: Path = LIBRARY) -> str:
                       f"scanned against")
 
 
-def library_stamp(library: Path = LIBRARY) -> str:
-    """What the list records it was scanned against, in the form the engine pins it (tools/library_pin.py): the
-    library's commit when the imported one states it (a checkout, a git install), else its released version."""
+def _load_library_pin():
     spec = importlib.util.spec_from_file_location("library_pin", Path(__file__).with_name("library_pin.py"))
-    pin = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(pin)
-    return (pin.installed_commit() if library == LIBRARY else None) or library_version(library)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+#: the ONE reading of the engine's nbxtensor pin and of the imported library's commit (tools/library_pin.py)
+LIBRARY_PIN = _load_library_pin()
+
+
+def library_stamp(library: Path = LIBRARY, repo: Path = REPO) -> str:
+    """What the list records it was scanned against, in the form `repo`'s pyproject.toml pins the library
+    (tools/library_pin.py): at a release (`nbxtensor>=X.Y.Z`) the RELEASE the installed package declares, whatever
+    commit it was built from; between releases (a commit pin) the imported library's commit when it states one (a
+    checkout, a git install), else its released version. A repository with no pyproject.toml pins nothing: the
+    released version."""
+    pyproject = repo / "pyproject.toml"
+    pin = LIBRARY_PIN.pin_of(tomllib.loads(pyproject.read_text())["project"]["dependencies"]) \
+        if pyproject.is_file() else None
+    if pin is None or pin.release is not None:
+        return library_version(library)
+    return (LIBRARY_PIN.installed_commit() if library == LIBRARY else None) or library_version(library)
 
 
 def read_list(path: Path = LIST) -> Tuple[Dict[str, str], Dict[Tuple[str, str, str], str]]:
@@ -254,7 +278,7 @@ def write_list(repo: Path = REPO, library: Path = LIBRARY, path: Path = LIST,
            "# A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):",
            "# the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:",
            "# the test prints the current count against it and never fails on it.",
-           f"# nbxtensor: {library_stamp(library)}", f"# engine_lines: {lines}", f"# findings: {len(found)}",
+           f"# nbxtensor: {library_stamp(library, repo)}", f"# engine_lines: {lines}", f"# findings: {len(found)}",
            "kind\tpath\tsymbol\twhy it stays"]
     out += ["\t".join((k, p, s, why.get((k, p, s), ""))) for k, p, s in found]
     out += [f"{PENDING_SECTION}: a definition whose caller a named hand-in brings (written from the code's markers,",
@@ -473,6 +497,9 @@ class _Refs(ast.NodeVisitor):
     def __init__(self):
         self.names: Set[str] = set()
         self.calls: Dict[str, List[ast.Call]] = defaultdict(list)
+        #: name -> the expressions that hand a definition of that name on AS A VALUE (an argument of a call,
+        #: `fuse(..., fuse_one_fn=_fuse_one)`): the callee calls it under its own parameter's name
+        self.handed: Dict[str, List[ast.expr]] = defaultdict(list)
 
     def visit_Name(self, n):
         self.names.add(n.id)
@@ -500,6 +527,10 @@ class _Refs(ast.NodeVisitor):
         name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
         if name:
             self.calls[name].append(n)
+        for v in list(n.args) + [k.value for k in n.keywords]:
+            v = v.value if isinstance(v, ast.Starred) else v
+            if isinstance(v, (ast.Name, ast.Attribute)):
+                self.handed[v.id if isinstance(v, ast.Name) else v.attr].append(v)
         self.generic_visit(n)
 
 
@@ -676,9 +707,12 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 door.add(target)
                 todo.append(target)
     calls: Dict[str, List[Tuple[Path, ast.Call]]] = defaultdict(list)     # name -> (file, call site)
+    handed: Dict[str, List[Tuple[Path, ast.expr]]] = defaultdict(list)   # name -> (file, the value handed on)
     for q, r in refs.items():
         for k, v in r.calls.items():
             calls[k].extend((q, c) for c in v)
+        for k, v in r.handed.items():
+            handed[k].extend((q, e) for e in v)
 
     bindings: Dict[Path, Dict[str, str]] = {}
 
@@ -687,6 +721,14 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
         if q not in bindings:
             bindings[q] = _module_bindings(trees[q], _module_name(q, repo, library))
         return bindings[q]
+
+    # A module-level function called under an alias (`from m import f as _g; _g(...)`): {"m.f": [(file, call)]}, so
+    # the parameter rule reads the alias's calls as the function's own call sites
+    aliased: Dict[str, List[Tuple[Path, ast.Call]]] = defaultdict(list)
+    for q, r in refs.items():
+        for alias, target in bound_of(q).items():
+            if alias in r.calls and alias != target.rsplit(".", 1)[-1]:
+                aliased[target].extend((q, c) for c in r.calls[alias])
 
     findings: List[Finding] = []
 
@@ -765,8 +807,14 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 if target:
                     findings.append(("wrapper", _rel(p, repo, library), node.name, f"only hands its parameters to {target}"))
                 sites = calls.get(node.name, [])
+                given = [(q, e) for q, e in handed.get(node.name, [])
+                         if _hands_this(e, node.name, mod, _module_name(q, repo, library), bound_of(q),
+                                        id(node) in module_level)]
                 if id(node) in module_level:
-                    sites = [(q, c) for q, c in sites if _calls_module(c, mod, bound_of(q))]
+                    sites = [(q, c) for q, c in sites if _calls_module(c, mod, bound_of(q))] + \
+                        aliased.get(f"{mod}.{node.name}", [])
+                if given:
+                    continue     # handed on as a value: its callee calls it under another name, sites unreadable
                 for param, default in _defaulted(node):
                     if _never_passed(node, param, [c for _, c in sites]):
                         findings.append(("wrapper", _rel(p, repo, library), f"{node.name}({param})",
@@ -910,6 +958,19 @@ def _module_bindings(t: ast.Module, here: str) -> Dict[str, str]:
             for a in n.names:
                 out[a.asname or a.name] = f"{base}.{a.name}" if base else a.name
     return out
+
+
+def _hands_this(e: ast.expr, name: str, mod: str, here: str, bound: Dict[str, str], module_level: bool) -> bool:
+    """Whether the value `e`, handed on in module `here`, is THIS function `mod.name`, not a namesake. A bare name is
+    it only where it is bound to it: in its own module, or imported from it (`from mod import name`); a method is never
+    a bare name. An attribute is a module-level function when its receiver names `mod` (`_calls_module`), and a method
+    when it is read on an object (`self.name`, `obj.name`). A local or a parameter of the same name elsewhere (`mark`,
+    `cache_dir`) is not it."""
+    if isinstance(e, ast.Name):
+        return module_level and (here == mod or bound.get(name) == f"{mod}.{name}")
+    if module_level:
+        return _calls_module(ast.Call(func=e, args=[], keywords=[]), mod, bound)
+    return True
 
 
 def _calls_module(c: ast.Call, mod: str, bound: Dict[str, str]) -> bool:

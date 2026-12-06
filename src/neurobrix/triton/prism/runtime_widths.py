@@ -363,10 +363,8 @@ def runtime_widths(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
 
 
 def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
-                   has_native_bf16: bool, attention_operands: str, contract: PrecisionContract,
-                   stores_fp64: bool,
-                   tiling: Optional[TilingView] = None,
-                   shape_of: Optional[Callable[[str], List[int]]] = None,
+                   has_native_bf16: bool, attention_operands: str, contract: PrecisionContract, stores_fp64: bool,
+                   tiling: Optional[TilingView] = None, shape_of: Optional[Callable[[str], List[int]]] = None,
                    casts: Optional[Dict[str, List[Tuple[str, str]]]] = None,
                    seams: Optional[Mapping[str, str]] = None,
                    operand_reads: Optional[Mapping[str, Mapping[str, str]]] = None) -> Dict[str, str]:
@@ -436,18 +434,6 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
         else:
             out[tid] = rule.weight_dtype(tid, name)
 
-    _walk_ops(dag, rule, built_dtype, out, casts, operand_reads or {})
-    if engine in ATEN_ENGINES and not stores_fp64:
-        out = {tid: rule.storage_dtype_name(name) for tid, name in out.items()}
-    return out
-
-
-def _walk_ops(dag: Dict[str, Any], rule, built_dtype: Callable[[str], str], out: Dict[str, str],
-              casts: Optional[Dict[str, List[Tuple[str, str]]]], operand_reads: Mapping[str, Mapping[str, str]]) -> None:
-    """Every op in execution order writes its outputs' runtime dtype into `out` (and its operand casts into `casts`,
-    when given), read from the dtypes its inputs hold — or, for an op in `operand_reads`, from the buffers the runtime
-    hands it instead (`runtime_dtypes`)."""
-    ops = dag.get("ops") or {}
     for uid in dag.get("execution_order") or []:
         op = ops.get(uid)
         if op is None:
@@ -457,8 +443,8 @@ def _walk_ops(dag: Dict[str, Any], rule, built_dtype: Callable[[str], str], out:
         for t in ins:
             if t not in out:
                 raise ValueError(f"runtime_widths: op {uid} reads {t!r} before any op produced it")
-        seen = {**out, **operand_reads[uid]} if uid in operand_reads else out
         result = None
+        seen = {**out, **operand_reads[uid]} if operand_reads and uid in operand_reads else out
         for tid in outs:
             name = built_dtype(tid)
             if name not in _FLOAT and name not in _COMPLEX:
@@ -474,6 +460,9 @@ def _walk_ops(dag: Dict[str, Any], rule, built_dtype: Callable[[str], str], out:
             made = rule.operand_casts(uid, op, ins, seen)
             if made:
                 casts[uid] = made
+    if engine in ATEN_ENGINES and not stores_fp64:
+        out = {tid: rule.storage_dtype_name(name) for tid, name in out.items()}
+    return out
 
 
 class _Rules:
@@ -698,8 +687,8 @@ class _TritonRules(_Rules):
         # island in a half graph is narrowed by the narrow set only, never by the flag.
         # a tuple result (a `native_*_norm`) is cast back like a tensor since 2026-10-25 (`_cast_floats_to` in the
         # fp32-internal wrap under fp16 too): no tuple rule
-        return _tdt.amp_fp32_output_dtype(self.c, self.graph_dtype, self.contract.safe, narrowed,
-                                          _tdt.built_output_dtype_name(op))
+        built = _tdt.built_output_dtype_name(op)
+        return _tdt.amp_fp32_output_dtype(self.c, self.graph_dtype, self.contract.safe, narrowed, built)
 
     def op_dtype(self, uid, op, ins, w) -> str:
         c = self.c
@@ -833,6 +822,8 @@ class _TritonRules(_Rules):
             if self.tseq and name == "rms_norm" and self.is_tiled(uid, op):
                 # A tiled rms_norm in triton_sequential runs unwrapped: the NBX wrapper at
                 # x's dtype (fused_upsample_conv.py:574-615, graph_executor.py:3217-3230).
+                if self.tiling is not None:
+                    return self.first(fl) or r
                 r = _wider(r, self.first(fl) or r)
             return r
         if name in _tdt.AMP_FP16_OPS:                                       # :566-573
@@ -1052,12 +1043,13 @@ class _AtenRules(_Rules):
             if name in ATEN_AMP_FP32_OPS:                                   # :728-753
                 if contract and name in ATEN_FP32_OPS_HALF_IO:
                     return c
-                # The store is the engine's `amp_fp32_output_dtype(c, graph, False, narrowed)`
+                # The store is the engine's `amp_fp32_output_dtype(c, graph, False, narrowed, built)`
                 # (the library's rule, nbxtensor/dtype/outputs.py, which both engines import):
-                # bf16 -> bf16 on a bf16 graph, fp32 on another;
-                # fp16 -> C only when narrowed.
+                # bf16 -> bf16 on a bf16 graph (unless built float32 and not narrowed), fp32 on another;
+                # fp16 -> C only when narrowed (and built float32 keeps fp32 unless narrowed).
                 return _tdt.amp_fp32_output_dtype(
-                    c, self.graph_dtype, False, contract and uid in self.contract.narrow_op_uids)
+                    c, self.graph_dtype, False, contract and uid in self.contract.narrow_op_uids,
+                    _tdt.built_output_dtype_name(op))
             if name in ATEN_AMP_FP16_OPS:                                   # :754-791
                 if is_built_fp32_island(op, self.graph_dtype):
                     return "float32"        # the build's own fp32 island: `_make_fp32_wrapper`, fp32 kept

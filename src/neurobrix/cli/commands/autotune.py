@@ -219,55 +219,62 @@ def cmd_autotune(args) -> int:
         return 0 if not bad else 1
     if action == "status":
         prof = C.active_profile()
+        st = _status_counts(prof)
+        here = C.executing_memory_gb()
+        served_here = st["served"].get(here, 0) if here is not None else None
         if getattr(args, "json", False):
-            root = C.directory() / prof[0] / prof[1] if prof else None
-            files = list(C.files()) if root else []
-            mine = [p for p in files if root and p.parent == root]
-            docs = [json.loads(p.read_text(encoding='utf-8')).get('entries') or {} for p in mine]
-            by_class = {}; unknown = 0; by_backend = {}
-            for entries in docs:
-                for entry in entries.values():
-                    classes = C.covered_memory_gbs(entry)
-                    if not classes: unknown += 1
-                    for c in classes: by_class[c] = by_class.get(c, 0) + 1
-                    for lab in (C.proof_backends(entry) or {"unknown"}): by_backend[lab] = by_backend.get(lab, 0) + 1
-            here = C.executing_memory_gb()
             from neurobrix.cli.json_out import emit
             emit("autotune.status", {"profile": f"{prof[0]}/{prof[1]}" if prof else None, "directory": str(C.directory()),
-                                     "enabled": bool(C.enabled()), "files": len(mine), "shapes": sum(len(e) for e in docs),
-                                     "served_by_memory_class_gb": {str(k): v for k, v in sorted(by_class.items())},
-                                     "proven_on_unknown_card": unknown, "this_card_class_gb": here,
-                                     "proofs_by_backend": dict(sorted(by_backend.items())),
-                                     "would_be_served_here": by_class.get(here, 0) if here is not None else None})
+                                     "enabled": bool(C.enabled()), "files": st["files"], "shapes": st["shapes"],
+                                     "proven_by_memory_class_gb": {str(k): v for k, v in sorted(st["proven"].items())},
+                                     "served_by_memory_class_gb": {str(k): v for k, v in sorted(st["served"].items())},
+                                     "proven_on_unknown_card": st["unknown"], "this_card_class_gb": here,
+                                     "proofs_by_backend": dict(sorted(st["backends"].items())),
+                                     "would_be_served_here": served_here})
             return 0
         print(f"profile in force: {prof[0] + '/' + prof[1] if prof else 'none resolved'}")
         print(f"directory: {C.directory()} ({'on' if C.enabled() else 'OFF (NBX_AUTOTUNE_CERTIFIED=off)'})")
-        root = C.directory() / prof[0] / prof[1] if prof else None
-        files = list(C.files()) if root else []
-        mine = [p for p in files if root and p.parent == root]
-        docs = [json.loads(p.read_text(encoding='utf-8')).get('entries') or {} for p in mine]
-        total = sum(len(e) for e in docs)
-        here = C.executing_memory_gb()
-        by_class = {}
-        unknown = 0
-        by_backend = {}
-        for entries in docs:
-            for entry in entries.values():
-                classes = C.covered_memory_gbs(entry)
-                if not classes:
-                    unknown += 1
-                for c in classes:
-                    by_class[c] = by_class.get(c, 0) + 1
-                for lab in (C.proof_backends(entry) or {"unknown"}):
-                    by_backend[lab] = by_backend.get(lab, 0) + 1
-        print(f"files for this profile: {len(mine)}; shapes: {total}")
+        print(f"files for this profile: {st['files']}; shapes: {st['shapes']}")
         print("proven under (a setting is proven for one code generator; a Triton upgrade re-proves): "
-              + (", ".join(f"{k}: {n}" for k, n in sorted(by_backend.items())) or "none"))
-        print("served by memory class (an entry serves only the class it was proven on): "
-              + (", ".join(f"{c} GB: {n}" for c, n in sorted(by_class.items())) or "none")
-              + f"; proven on an unknown card (served to no card until re-proven): {unknown}")
+              + (", ".join(f"{k}: {n}" for k, n in sorted(st["backends"].items())) or "none"))
+        print("proven on memory class: " + (", ".join(f"{c} GB: {n}" for c, n in sorted(st["proven"].items())) or "none")
+              + f"; proven on an unknown card (served to no card until re-proven): {st['unknown']}")
+        print("served per memory class (the class's own proof first, else the profile's other class: one die; never "
+              "a key refused by size on that class): "
+              + (", ".join(f"{c} GB: {n}" for c, n in sorted(st["served"].items())) or "none"))
         print(f"this process's card class: {f'{here} GB' if here is not None else 'unknown (several classes visible, or no profile)'}"
-              + (f" — {by_class.get(here, 0)} shape(s) would be served" if here is not None else ""))
+              + (f" — {served_here} shape(s) would be served" if here is not None else ""))
         return 0
     print("usage: neurobrix autotune {certify,check,status} …")
     return 2
+
+
+def _status_counts(prof) -> dict:
+    """What `autotune status` says of the profile in force: its files and shapes, the shapes proven on each memory
+    class, those SERVED on each (the class's own proof first, else the other class of the same profile; a key in
+    that class's size-refusal register only by its own proof: `serving_heads`), the proofs per code generator, and
+    those proven on a card no class names."""
+    import json
+    from nbxtensor.ops import autotune_certified as C
+    out = {"files": 0, "shapes": 0, "proven": {}, "served": {}, "unknown": 0, "backends": {}}
+    if not prof:
+        return out
+    root = C.directory() / prof[0] / prof[1]
+    mine = [p for p in C.files() if p.parent == root]
+    docs = [json.loads(p.read_text(encoding="utf-8")) for p in mine]
+    out["files"] = len(mine)
+    out["shapes"] = sum(len(d.get("entries") or {}) for d in docs)
+    entries = [(d.get("kernel"), k, e) for d in docs for k, e in (d.get("entries") or {}).items()]
+    for _q, _k, entry in entries:
+        classes = C.covered_memory_gbs(entry)
+        if not classes:
+            out["unknown"] += 1
+        for c in classes:
+            out["proven"][c] = out["proven"].get(c, 0) + 1
+        for lab in (C.proof_backends(entry) or {"unknown"}):
+            out["backends"][lab] = out["backends"].get(lab, 0) + 1
+    for cls in sorted(set(out["proven"]) | ({C.executing_memory_gb()} - {None})):
+        refused = C.read_refused(C.refused_path(prof[0], prof[1], cls))
+        out["served"][cls] = sum(1 for q, k, e in entries
+                                 if C.serving_heads(e, cls, other_class=True, refused=(q, k) in refused))
+    return out

@@ -304,3 +304,31 @@ def test_the_limits_hold_the_measured_percentile():
     config = json.loads(B.CONFIG.read_text())
     refusals = _percentile_refusals(B.measure(REPO, config), config, CEILING)
     assert not refusals, "\n".join(refusals)
+
+
+def test_pytorch_branch_refuses_new_triton_kernels_or_nbxtensor_imports(tmp_path):
+    """The R34 direction rule refuses any new import from neurobrix.triton, neurobrix.kernels, or nbxtensor under pytorch/."""
+    repo_cfg = json.loads(B.CONFIG.read_text())
+    cfg = {
+        "packages": {"neurobrix": {"root": "src/neurobrix", "top": "neurobrix", "max_code_lines": 62, "max_depth": 4}},
+        "max_module_code_lines": 1500,
+        "direction": repo_cfg["direction"],
+    }
+    clean = {
+        "src/neurobrix/__init__.py": "",
+        "src/neurobrix/pytorch/__init__.py": "",
+        "src/neurobrix/pytorch/mod.py": '"""PyTorch helper."""\n\n\ndef ok():\n    return 1\n',
+    }
+    _write(tmp_path, clean)
+    baseline = B.offenders(B.measure(tmp_path, cfg), cfg)
+    assert baseline["neurobrix"]["direction"] == []
+    for bad_import, expected in (
+        ("import neurobrix.triton.dtype\n", "src/neurobrix/pytorch/mod.py -> neurobrix.triton.dtype"),
+        ("def ok():\n    from neurobrix.kernels import census\n    return census\n",
+         "src/neurobrix/pytorch/mod.py -> neurobrix.kernels"),
+        ("def ok():\n    import nbxtensor.memory\n    return nbxtensor.memory\n",
+         "src/neurobrix/pytorch/mod.py -> nbxtensor.memory"),
+    ):
+        _write(tmp_path, {"src/neurobrix/pytorch/mod.py": f'"""PyTorch helper."""\n{bad_import}'})
+        out = B.check(B.offenders(B.measure(tmp_path, cfg), cfg), baseline)
+        assert any(expected in r for r in out), (bad_import, out)

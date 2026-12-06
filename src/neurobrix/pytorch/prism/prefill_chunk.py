@@ -21,7 +21,6 @@ Torch-free (both engines' planner)."""
 from __future__ import annotations
 
 import math
-from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 Served = Callable[[str, str, str], Optional[float]]     # (kernel, dtype, key text) -> certified best ms, or None
@@ -73,38 +72,6 @@ def choose(record: Optional[Dict], candidates: List[int], turn_rows: int, served
     others = ", ".join(f"C={c} {t:.2f} ms" for t, c in sorted(costs) if c != C)
     return C, (f"C={C}: the cheapest certified turn of {turn_rows} rows, {cost:.2f} ms"
                + (f" (beside {others})" if others else "") + (f"; refused {'; '.join(refused)}" if refused else ""))
-
-
-def certified_times(vendor: str, profile: str, memory_gb: Optional[int]) -> Served:
-    """The certified best time (ms) of a key on this memory class, or None when the directory does not serve it."""
-    from nbxtensor.ops import autotune_certified as AC
-    generator = AC.running_generator()      # asked once: a plan prices thousands of keys
-
-    def served(kernel: str, dtype: str, key: str) -> Optional[float]:
-        cert = AC.served_certification(vendor, profile, kernel, dtype, key, memory_gb, generator=generator)
-        if cert is None:
-            return None
-        ms = (cert.get("proof") or {}).get("best_ms")
-        return float(ms) if ms is not None else None
-    return served
-
-
-def chunk_record(cache_dir: Path, vendor: str, profile: str, memory_gb: int, mode: str) -> Optional[Dict]:
-    """This container's chunk record of the census table of (vendor, profile, memory class) for `mode` (the census's
-    spelling, `triton` / `triton-sequential`), or None — no census for this hardware, none written for this model, or
-    written for another graph (a rebuild). A census of this hardware without its chunk file is a broken install,
-    refused by name (FileNotFoundError), never planned as if no model had a record."""
-    from neurobrix.kernels import census_table as T
-    table = T.table_path(vendor, profile, memory_gb)
-    if not T.chunks_path(table).exists():
-        if T.census_declared(vendor, profile) and not any(table.parent.glob("*g.jsonl")):
-            raise FileNotFoundError(f"no census file at all in {table.parent} for the certified hardware "
-                                    f"{vendor}/{profile} — a broken install (reinstall neurobrix)")
-        return None                                      # no chunk record for this hardware / class: said by the plan
-    rec = T.read_chunks(T.table_path(vendor, profile, memory_gb)).get((Path(cache_dir).name, mode))
-    if rec is None or rec.get("container") != T.container_sha(cache_dir):
-        return None
-    return rec
 
 
 def card_tables(spec) -> Tuple[str, Optional[str], int]:

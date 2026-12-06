@@ -12,7 +12,7 @@ def _a_gpu_machine(monkeypatch):
     """These tests describe a machine with a GPU in sight and its Triton backend installed, whatever runs them: the
     default engine and the backend gate are pinned to that (a CPU-only machine's default and refusal are
     tests/unit/runtime/test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py)."""
-    monkeypatch.setattr("neurobrix.core.runtime.engines._has_accelerator", lambda: True)
+    monkeypatch.setattr("neurobrix.core.runtime.engines.gpu_in_sight", lambda: True)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
 
 
@@ -427,7 +427,6 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
     (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan with 0 drain cliff
     and logs the uncertified drain warning (including 'slower until measured') strictly once."""
     import nbxtensor.backend.host_memory as hm
-    from nbxtensor.backend.host_memory import MemoryState
     from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.core.config.loader import get_vendor_config
     import neurobrix.triton.prism.host_footprint as tr_hf
@@ -447,7 +446,7 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
     monkeypatch.setattr(tr_loader, "HARDWARE_DIR", tmp_path)
     prof = tr_loader.load_profile(spec["id"])
 
-    st = MemoryState(total_mb=32768, available_mb=24576, source="injected: synthetic host")
+    st = hm.MemoryState(total_mb=32768, available_mb=24576, source="injected: synthetic host")
     dr = tr_mb.DeviceReading(
         kind="device", capacity_mb=12000, free_mb=11694, own_context_mb=306,
         measured=True, source="injected: synthetic 12GB Ada",
@@ -482,8 +481,7 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     """C1b: card-less FULL PrismSolver.solve(--compiled) for a realistic conv3d video model on a
     synthetic 12 GB Ada (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan
     and logs the uncertified conv3d workspace warning strictly once."""
-    import nbxtensor.backend.host_memory as hm
-    from nbxtensor.backend.host_memory import MemoryState
+    import neurobrix.core.host_memory as hm
     from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.core.config.loader import get_vendor_config
     import neurobrix.pytorch.prism.host_footprint as pt_hf
@@ -503,7 +501,7 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     monkeypatch.setattr(pt_loader, "HARDWARE_DIR", tmp_path)
     prof = pt_loader.load_profile(spec["id"])
 
-    st = MemoryState(total_mb=32768, available_mb=24576, source="injected: synthetic host")
+    st = hm.MemoryState(total_mb=32768, available_mb=24576, source="injected: synthetic host")
     dr = pt_mb.DeviceReading(
         kind="device", capacity_mb=12000, free_mb=11694, own_context_mb=306,
         measured=True, source="injected: synthetic 12GB Ada",

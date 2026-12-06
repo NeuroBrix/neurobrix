@@ -48,7 +48,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR   # the generated profiles' one place per machine
 from neurobrix.pytorch.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
+from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -310,6 +310,11 @@ def _complete_measured_fields(path: Path) -> None:
     # states them (macOS perflevels, Linux's hybrid PMU lists, Windows' efficiency classes); a CPU of one class: none
     if "performance_cores" not in cpu:
         added.update(_hybrid_cores(platform.system()))
+    if platform.system() == "Windows" and "features_source" not in cpu:
+        # the list a Windows profile of the earlier detector holds was guessed from the CPU's name (a Ryzen read as
+        # AVX2 only, a 12th-14th gen Core as AVX-512): it is read again, from the processor
+        added["features"] = _windows_cpu_features(_canonical_cpu_arch(platform.machine()))
+        added["features_source"] = WINDOWS_FEATURES_SOURCE
     if not added:
         return
     cpu.update(added)
@@ -320,7 +325,7 @@ def _complete_measured_fields(path: Path) -> None:
 def work_said(probes, replay, replays: int) -> str:
     """The time this launch expects, from what this machine measured: `replays` more chunk-probe children at what the
     first cost (`replay`: replay s, child s), each reload probe at that cost plus its five loads at this storage's rate."""
-    from nbxtensor.io.read_rate import read_seconds
+    from neurobrix.core.runtime.io_rate import read_seconds
     child_s = replay[1] if replay else 0.0
     s = child_s * replays + sum(child_s + read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
     took = f"{s / 60:.0f} min" if s >= 90 else f"{s:.0f} s"
@@ -830,13 +835,34 @@ def _detect_cpu_darwin() -> Dict[str, Any]:
     }
 
 
+#: Windows' own answer to "does this processor run that instruction set" is kernel32's IsProcessorFeaturePresent, with the
+#: PF_ constants of Microsoft's documentation (winnt.h). Only the sets it has a constant for are asked: AVX, AVX2, AVX-512F
+#: and, on Arm, NEON. FMA, F16C, AVX512_BF16 and AMX have none, so Windows never reports them here — they are absent from
+#: the list, not guessed from the CPU's name.
+#: neon = PF_ARM_NEON_INSTRUCTIONS_AVAILABLE, avx = PF_AVX_INSTRUCTIONS_AVAILABLE, avx2 = PF_AVX2_INSTRUCTIONS_AVAILABLE,
+#: avx512f = PF_AVX512F_INSTRUCTIONS_AVAILABLE
+WINDOWS_PROCESSOR_FEATURES = {"neon": 19, "avx": 39, "avx2": 40, "avx512f": 41}
+
+#: Written next to `cpu.features` of a Windows profile that read them from the processor: a profile without it was written
+#: by the detector that guessed the list from the CPU's name, and `_complete_measured_fields` reads it again once.
+WINDOWS_FEATURES_SOURCE = "processor"
+
+
+def _windows_cpu_features(arch: str) -> List[str]:
+    """The instruction sets this processor confirms, asked of Windows. A constant the running Windows does not know
+    answers FALSE, which is reported as absent: nothing here is inferred."""
+    import ctypes
+    present = ctypes.windll.kernel32.IsProcessorFeaturePresent
+    wanted = ("neon",) if arch == "arm64" else ("avx", "avx2", "avx512f")
+    return [name for name in wanted if present(WINDOWS_PROCESSOR_FEATURES[name])]
+
+
 def _detect_cpu_windows() -> Dict[str, Any]:
     """Detect CPU on Windows via wmic or PowerShell."""
     model = "Unknown CPU"
     cores = 1
     threads = 1
     arch = _canonical_cpu_arch(platform.machine())
-    features: List[str] = []
 
     # --- wmic CPU ---
     try:
@@ -896,26 +922,14 @@ def _detect_cpu_windows() -> Dict[str, Any]:
                            "Win32_OperatingSystem answered no TotalVisibleMemorySize): the hardware profile is never "
                            "written with an invented figure")
 
-    # Infer features from model name (best-effort on Windows)
-    model_lower = model.lower()
-    if "13th gen" in model_lower or "14th gen" in model_lower or "ultra" in model_lower:
-        features = ["avx2", "avx512f"]
-    elif "12th gen" in model_lower or "11th gen" in model_lower:
-        features = ["avx2", "avx512f"]
-    elif any(gen in model_lower for gen in ["5th gen", "sapphire", "emerald", "granite"]):
-        features = ["avx2", "avx512f", "amx_bf16", "amx_int8"]
-    elif "ryzen" in model_lower or "epyc" in model_lower:
-        features = ["avx2"]
-    elif "apple" in model_lower or "m1" in model_lower or "m2" in model_lower:
-        features = ["neon", "fp16"]
-
     return {
         "model": model,
         "cores": cores,
         "threads": threads,
         "ram_mb": ram_mb,
         "architecture": arch,
-        "features": features,
+        "features": _windows_cpu_features(arch),
+        "features_source": WINDOWS_FEATURES_SOURCE,
     }
 
 
@@ -1305,7 +1319,7 @@ def _listed_gpus() -> List[Dict[str, Any]]:
         return _listed_gpus_windows()
     if platform.system() != "Linux":
         return []
-    from nbxtensor.backend.install_help import pci_display_devices
+    from neurobrix.core.runtime.pci import pci_display_devices
     names = _lspci_names()
     return [{"vendor_id": v, "device_id": d, "bus": bus, "name": names.get(bus)}
             for v, d, bus in pci_display_devices()]
@@ -2451,7 +2465,7 @@ FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_
 LOADER_RATE_MIN_BYTES = 256 << 20
 #: draws of one measure agree when their spread is within this share of their median: the steadiness gate the
 #: maintainer set for profile facts a neighbour can disturb (2026-11-02 09:50) — the reload rate's three runs
-#: (`layer_streaming._note_reload`) and the arena factor's (`_measure_arena_factor`); a policy, not a measure
+#: (`layer_streaming._note_reload`); a policy, not a measure
 STEADY_SPREAD = 0.05
 #: the hardware profile this process runs under (set by the run once it resolved it): the one its loaders write into
 ACTIVE_HARDWARE_ID: Optional[str] = None
@@ -2474,14 +2488,11 @@ STORED_DTYPES = {"bfloat16": "BF16", "float32": "F32", "float16": "F16"}
 
 def generated_profile(hardware_id: Optional[str]) -> Optional[Path]:
     """The generated profile (`default-*`) of `hardware_id` that a first-launch or owed measure writes, or None: a
-    committed profile is never written, a census shadow (no card) measures nothing, and no file has nothing to complete
-    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures."""
+    committed profile is never written, and no file has nothing to complete
+    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures. No census shadow reaches this
+    PyTorch-branch guard: `core/runtime/engines.require_engine` refuses `NBX_CENSUS=1` in the PyTorch modes
+    (`--compiled`, `--sequential`) when the command chooses its engine, before any profile is read or measured."""
     if not str(hardware_id).startswith("default"):
-        return None
-    # the census module ships with the engine: one that cannot be imported or read is a broken install, raised by its
-    # own name — never taken for "no census", which would let a census shadow measure (review finding-n1)
-    from neurobrix.kernels import census as _census
-    if _census.active():
         return None
     path = HARDWARE_DIR / f"{hardware_id}.yml"
     return path if path.exists() else None
@@ -2560,22 +2571,6 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # facts' write until those left the first launch)
     if added or chunks:
         _write_first(path, data, devices, first, measured_of, added, q, chunks)
-    # the Triton arena's factor is never measured at a user's first run (the maintainer 2026-11-07 12:00): its vendor
-    # file or its family declares it (core/config/loader.declared_arena_factor); a probe on whatever the user imported
-    # measured 1.4 to 28 and swept uncertified kernels for 40 minutes. The bounded probe (census shapes) is 0.6.2's.
-    if engine == "triton" and "expert_copy" not in first and devices[0].get("unified_memory"):
-        # a unified device maps the host's experts in place (Prism's Strategy 2.5, core/runtime/expert_files.py): the
-        # card-side miss copy is not its path, and its launch (Triton's own, host addresses in the tables) does not bind
-        # on Metal (Apple silicon, 2026-11-03 10:43) — not measured, said; the store refuses by name if it is ever reached
-        _log.debug("   [Auto-detect] expert_copy not measured: a unified device maps its experts (Strategy 2.5), the "
-                   "card-side miss copy is not its path")
-    elif engine == "triton" and "expert_copy" not in first:
-        # the expert store's miss copy on this card (the maintainer 2026-11-03 10:32: 75-93 % of a MoE decode's GPU time)
-        from nbxtensor.ops.moe_device_residency import measure_miss_copy
-        first["expert_copy"] = {k: v for k, v in measure_miss_copy(q["copy_bytes"], q["expert_copy_reps"],
-                                                                   q["expert_copy_blocks"], q["expert_copy_warps"],
-                                                                   q["expert_copy_experts"]).items() if k != "grid"}
-        added["expert_copy"] = first["expert_copy"]
     if not added:
         return {}
     _write_first(path, data, devices, first, measured_of, added, q, chunks)
@@ -2588,28 +2583,6 @@ def _write_first(path, data, devices, first, measured_of, added, q, chunks=None)
     other model's own facts onto its cards (`other_card_models`: a second write finds their chunk in the blocks and measures nothing), written."""
     other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of, added, q, chunks))
     write_profile_atomically(path, data)
-
-
-def _measure_arena_factor(hardware_id: str, device: dict) -> float:
-    """The arena factor of `device` (the generated profile's card 0), measured on the cache's smallest container
-    (`arena_probe`); refused by name when the runs disagree — never a value carried from another card."""
-    from neurobrix.core.paths import cache_dir
-    from neurobrix.pytorch.prism import arena_probe as A
-    total, ctx = device.get("runtime_total_mb"), device.get("runtime_context_mb")
-    unified = device.get("memory_mb") if device.get("unified_memory") else None   # the card as the planner reads it
-    if unified is None and (total is None or ctx is None):
-        raise RuntimeError("ZERO FALLBACK: no runtime_total_mb / runtime_context_mb (nor memory_mb on a unified device)")
-    steady = STEADY_SPREAD
-    root, comp = A.smallest_container(cache_dir())
-    weights = sum(f.stat().st_size for f in (root / "components" / comp).rglob("*.safetensors"))
-    import json as _json
-    grows = bool(A.scaled_names(_json.loads((root / "components" / comp / "graph.json").read_text())))
-    factor, runs = A.factor_on_card(int(unified or int(total) - int(ctx)) << 20, weights,
-                                    lambda k: A.child(str(root), comp, hardware_id, k), 3, steady, grows)
-    if factor is None:
-        raise RuntimeError(f"ZERO FALLBACK: the arena probe's runs on {root.name}:{comp} disagree "
-                           f"({[round(r['hold_bytes'] / r['walked_bytes'], 3) for r in runs]}): no factor written")
-    return round(float(factor), 3)
 
 
 def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloaded_bytes: int, seconds: float,

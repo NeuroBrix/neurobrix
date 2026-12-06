@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import os
 import sys
 
 #: the modes of the PyTorch branch (torch.Tensor, ATen); the others are the Triton branch's
@@ -36,8 +37,31 @@ class TritonBranchNotInstalledError(RuntimeError):
         super().__init__(said or triton_missing_message(what))
 
 
+class CensusShadowNotCoveredError(RuntimeError):
+    """A PyTorch-branch mode was asked for in a census shadow (`NBX_CENSUS=1`, kernels/census.py), which covers the
+    Triton modes only."""
+
+
 def require_engine(mode: str) -> None:
-    """Refuse, by name, a mode no engine answers, or a mode whose branch (torch, triton) is not installed."""
+    """Refuse, by name, a mode no engine answers, a mode whose branch (torch, triton) is not installed, or a PyTorch
+    mode in a census shadow — before any profile is read, any plan solved or any weight loaded.
+
+    The census shadow (2026-09-24): a shadow enumerates the keys a plan demands and EXECUTES NOTHING. The Triton
+    branch is held to that by `metal_device.py`, which refuses to open the Metal runtime under NBX_CENSUS=1. The ATen
+    path has no pure key-formation walk: run on, it measured the device into the generated profile and planned on live
+    free memory, and `_prepare_devices` skipped the host-availability clamp, so a plan the real run refuses was
+    ACCEPTED and the engine went on to load mmap'd weights — on NFS a SIGBUS with no traceback and no output
+    (PixArt-XL-1024, 2026-09-24). Every command that runs a model asks this (`run`, `upscale` and `calibrate` through
+    `cli/engine_choice.choose_engine`, `serve`, the executor), so the door stands before all of them."""
+    if mode in PYTORCH_MODES and os.environ.get("NBX_CENSUS") == "1":
+        raise CensusShadowNotCoveredError(
+            f"ZERO FALLBACK: the census shadow does not cover --{mode}.\n"
+            "  A shadow forms keys from the graph and executes nothing, and the ATen path has no pure walk: it would "
+            "measure the device, plan on live memory and load weights, which under a shadow means a plan accepted "
+            "above the real budget and, on an mmap'd container, a SIGBUS with no traceback and no output.\n"
+            "  Census the Triton modes (`--triton`, `--triton-sequential`), which are held to purity by the Metal "
+            "device door, and run --compiled / --sequential WITHOUT NBX_CENSUS to get a real plan and a real refusal.\n"
+            "  Giving mode 1 its own key-formation walk is owed (docs/reference/owed-proofs.md, 2026-09-24).")
     if mode in TRITON_MODES:
         if importlib.util.find_spec("triton") is None:
             from nbxtensor.backend.metal_backend import TritonMetalNotInstalledError, ensure_triton_metal_or_raise
@@ -89,7 +113,7 @@ def triton_missing_message(what: str) -> str:
 
 
 @functools.lru_cache(maxsize=1)
-def _has_accelerator() -> bool:
+def gpu_in_sight() -> bool:
     """Whether this process has a GPU in sight, from setup's hardware probe as this process sees it
     (setup_resolver.has_accelerator: NVML and sysfs with CUDA_VISIBLE_DEVICES applied by the engine's one rule): the
     same answer `neurobrix setup` installs for, and no GPU runtime is initialised here, so a launcher still forks a
@@ -98,17 +122,12 @@ def _has_accelerator() -> bool:
     return has_accelerator()
 
 
-def gpu_in_sight() -> bool:
-    """Whether this process has a GPU in sight (`_has_accelerator`): no GPU runtime is initialised to answer it."""
-    return _has_accelerator()
-
-
 def default_mode() -> tuple:
     """The mode of a run that names none, and the launch line that says it: `compiled` on Windows
     (matching Windows packaging) and on a machine with no GPU in sight (the Triton branch computes on a device only),
     `triton` on Linux/macOS with a GPU, whether torch is installed or not. A mode asked for by its flag is never changed."""
     if sys.platform == "win32":
         return "compiled", "engine: compiled (the default on Windows; --sequential runs eager PyTorch, --triton runs the Triton branch)"
-    if not _has_accelerator():
+    if not gpu_in_sight():
         return "compiled", "engine: compiled (the default on a machine without a GPU: the Triton branch needs one; --sequential runs eager PyTorch)"
     return "triton", "engine: triton (the default; --compiled or --sequential runs the PyTorch branch)"

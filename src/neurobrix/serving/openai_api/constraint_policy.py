@@ -14,7 +14,9 @@ Contract.
   with a forced call, or with tools; one call at most asked without a forced call), `invalid` (a json_schema with no
   schema object).
 - Two decisions, asked in this order by the route, because the answer's schema is compiled (and may be refused by
-  the grammar engine) before the tools are weighed against it: `answer_constraint`, then `with_tools`.
+  the grammar engine) before the tools are weighed against it: `answer_constraint`, then `with_tools`. After the
+  turn, one more: `retry_an_unparsed_call` — an unconstrained turn (`an_unparsed_call_is_retried`) that wrote a call
+  block its dialect could not read is decoded once more with the call forced.
 
 The OpenAI route is today the only door that can carry these fields (the daemon's socket protocol carries neither a
 response format nor tools): the module lives under it, and moves up to serving/ the day a second door constrains.
@@ -89,6 +91,25 @@ def with_tools(answer: Optional[Constrain], forced: bool, tools: Optional[list],
         return Constrain(call=ForcedCall(parser, tools, None, parallel_tool_calls is not False, answers=True),
                          after_reasoning=reasoning_end or None, reasoning_gap=reasoning_gap)
     return answer
+
+
+def an_unparsed_call_is_retried(constrained: bool, tools: Optional[list], parser: Any) -> bool:
+    """Whether a turn that writes a call block its dialect cannot read may be decoded once more as a forced call: a turn
+    with tools, on the template's own dialect, that nothing constrains (tool_choice auto). A forced call or the format a
+    family declares is already shaped by the grammar; tool_choice none reads no call."""
+    return not constrained and bool(tools) and parser is not None
+
+
+def retry_an_unparsed_call(turn: Any, tools: list, parser: Any, parallel_tool_calls: Any,
+                           reasoning_end: Optional[str] = None,
+                           reasoning_gap: Optional[str] = None) -> Optional[Constrain]:
+    """The constraint of the one retry of a turn (`an_unparsed_call_is_retried`) that opened a call block which did not
+    parse and made no call: the call forced by the grammar (tool_choice required), so the raw block is never the answer.
+    None: the turn made a call, or wrote no unparsed block."""
+    if turn.calls or not turn.malformed:
+        return None
+    return Constrain(call=ForcedCall(parser, tools, None, parallel_tool_calls is not False),
+                     after_reasoning=reasoning_end or None, reasoning_gap=reasoning_gap)
 
 
 @dataclass(frozen=True)

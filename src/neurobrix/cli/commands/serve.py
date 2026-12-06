@@ -50,22 +50,28 @@ def _resolve_serve_mode(args) -> str:
             sys.exit(1)
     try:
         engines.require_engine(mode)
-    except (engines.PyTorchBranchNotInstalledError, engines.TritonBranchNotInstalledError) as exc:
+    except (engines.PyTorchBranchNotInstalledError, engines.TritonBranchNotInstalledError,
+            engines.CensusShadowNotCoveredError) as exc:
         log.error(f"Error: {exc}")
         sys.exit(1)
     return mode
 
 
-def _wait_daemon_exit(timeout_s: float) -> bool:
-    """Poll until the serving daemon stops or `timeout_s` elapses."""
+def _wait_daemon_exit(timeout_s: float, pid, started=None) -> bool:
+    """Poll until the serving daemon has exited or `timeout_s` elapses. Exited means its pid and socket files are gone
+    AND its process `pid` (read before the stop request: the daemon removes the pid file before it exits) is gone: a
+    daemon that has removed its files still holds its device context until its process ends."""
     import time
     from neurobrix.serving.client import DaemonClient
 
     deadline = time.time() + timeout_s
     while time.time() < deadline:
-        if not DaemonClient.is_running():
+        if not DaemonClient.is_running() and (pid is None or not DaemonClient.process_alive(pid, started)):
             return True
         time.sleep(0.2)
+    if pid is not None and not DaemonClient.is_running() and DaemonClient.process_alive(pid, started):
+        log.warning(f"Warning: the serving daemon (PID {pid}) removed its files but its process is still alive "
+                    f"after {timeout_s:g} s")
     return False
 
 
@@ -197,9 +203,10 @@ def stop_daemon(quiet: bool = False) -> bool:
         return True
 
     pid = DaemonClient.get_pid()
+    started = None if pid is None else DaemonClient.process_started(pid)   # a later process reusing the pid is not it
     log.debug(f"[Stop] Sending shutdown to daemon (PID {pid})...")
 
-    if _send_socket_shutdown() and _wait_daemon_exit(5.0):
+    if _send_socket_shutdown() and _wait_daemon_exit(5.0, pid, started):
         if not quiet:
             print("Stopped the serving daemon.")
         return True
@@ -213,13 +220,13 @@ def stop_daemon(quiet: bool = False) -> bool:
             if not quiet:
                 print("The serving daemon had already exited.")
             return True
-        if _wait_daemon_exit(3.0):
+        if _wait_daemon_exit(3.0, pid, started):
             if not quiet:
                 print("Stopped the serving daemon.")
             return True
 
     # Step 3: Force kill (platform-adaptive)
-    if pid is not None and DaemonClient.is_running():
+    if pid is not None and DaemonClient.process_alive(pid, started):
         import subprocess as _sp
         log.warning("Warning: the daemon did not answer; it is killed")
         if IS_WINDOWS:
@@ -236,7 +243,7 @@ def stop_daemon(quiet: bool = False) -> bool:
 
     _cleanup_daemon_files(SOCKET_PATH, PID_PATH)
 
-    if DaemonClient.is_running():
+    if pid is not None and DaemonClient.process_alive(pid, started):
         if IS_WINDOWS:
             log.error(f"Error: the daemon is still alive; kill it by hand: taskkill /F /PID {pid}")
         else:
@@ -252,7 +259,6 @@ def ensure_serving(
     *,
     hardware_id=None,
     mode=None,
-    timeout: float = 1800.0,
     max_context=None,
     accept_slow: bool = False,
 ) -> str:
@@ -318,7 +324,7 @@ def ensure_serving(
     _start_with_slow_consent(
         lambda allow_slow: ServingDaemon(
             model_name=model_name, hardware_id=hardware_id, mode=resolved_mode,
-            idle_timeout=float(timeout), accept_slow=allow_slow, **daemon_kwargs,
+            accept_slow=allow_slow, **daemon_kwargs,        # the daemon's own idle timeout
         ),
         lambda daemon: daemon.start(foreground=False, exit_parent=False),
         accept_slow=bool(accept_slow),

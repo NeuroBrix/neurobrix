@@ -52,12 +52,12 @@ dependencies = [
     # between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and, in a release, by a FLOOR on the published version: the oldest release
     # the engine is proven with, so pip pulls the latest library (owner 03/12) (tools/library_pin.py reads both forms).
-    "nbxtensor>=0.1.17",
+    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@6f2f7e582d9b5d3f269fa61c98ebd637655b95bf",
     # The grammar engine of constrained decoding (its own package, github.com/NeuroBrix/nbxgrammar): a floor on the
-    # oldest release the engine is proven with, and only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
+    # latest release (the ecosystem's dependency floors follow its latest releases), and only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
     # constrained request answers 501 constrained_decoding_not_installed, by name.
     # (each platform by == : a marker's `in` on a string is a SUBSTRING test, which would admit "x86" or "64")
-    "nbxgrammar>=0.1.1; (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+    "nbxgrammar>=0.1.2; (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
     # Core compute: triton only where PyPI publishes a triton wheel, manylinux x86_64 and aarch64 (recorded and checked
     # by tests/unit/packaging). Elsewhere pip installs none and --triton is refused by name: Windows runs the PyTorch
     # engine, Apple Metal a triton with its Metal backend (the macOS install), which this line must not try to resolve.
@@ -127,6 +127,11 @@ Changelog = "https://github.com/NeuroBrix/neurobrix/blob/main/CHANGELOG.md"
 
 [project.scripts]
 neurobrix = "neurobrix.cli:main"
+
+[tool.hatch.metadata]
+# the library pinned by commit between releases (the dependency above): hatch builds a direct reference only when told;
+# at a release the pin is the published version again and this line goes with it (docs/reference/RELEASING.md)
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/neurobrix"]

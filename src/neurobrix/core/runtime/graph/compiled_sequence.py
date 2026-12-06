@@ -24,7 +24,6 @@ from neurobrix.core.module.temporal_stream_runner import STATE_OUT_PREFIX
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
 import copy
 import os
-import re
 import torch
 
 from neurobrix.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
@@ -104,8 +103,9 @@ _ACCUMULATOR_OPS = frozenset({
 #   "encoder.layers.5.norm"   → 5
 # Non-block names (embeddings, final norms, lm_head) return no match — these
 # are classified as block_idx = -1 by get_op_blocks().
+# Single source of truth lives in neurobrix.nbx.weight_presence.
 # ============================================================================
-_BLOCK_RE = re.compile(r'(?:blocks?|layers|model\.layers|encoder\.layers|decoder\.layers)\.(\d+)\.')
+from neurobrix.nbx.weight_presence import BLOCK_RE
 
 
 _BITS_OF_ITEMSIZE = {1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
@@ -2253,12 +2253,13 @@ class CompiledSequence(SequenceSteps):
             if _store is not None:
                 _routed = [e for e in range(_num_experts)
                            if boundaries_cpu[e] != (boundaries_cpu[e - 1] if e else 0)]
-                # ExpertStore 4 (CPU experts in decode, measured first): a call of at most
-                # `cpu_decode_tokens` tokens computes each routed expert NOT in a slot on the host,
-                # from its host weights, instead of copying it in; slotted experts compute on the
-                # device as before, every expert still in ascending order into the same output.
+                _store.note_routing(_layer_key, _routed)    # the FULL routed set, before the split
+                # Off-card experts at decode: a call of at most `host_compute_max_tokens` tokens (the
+                # system policy) computes each routed expert NOT in a slot on the host, from its pinned
+                # host weights, and only the activations cross; slotted experts compute on the device
+                # as before, every expert in ascending order into the same output.
                 _cpu_set = set()
-                if (_store.cpu_decode_tokens and hidden_states.shape[0] <= _store.cpu_decode_tokens):
+                if _store.host_compute_max_tokens and hidden_states.shape[0] <= _store.host_compute_max_tokens:
                     _cpu_set = {e for e in _routed if _store.residency.slot_of(_layer_key, e) is None}
                     _routed = [e for e in _routed if e not in _cpu_set]
                 _n_slots = _store.residency.n_slots
@@ -2296,11 +2297,8 @@ class CompiledSequence(SequenceSteps):
                     _eo = ((F.silu(_xi @ _w[0].t()) * (_xi @ _w[1].t())) @ _w[2].t())
                     if not _store.cpu_experts:
                         _log.debug(f"[ExpertStore] decode: experts outside the slots compute on the host "
-                                   f"(at most {_store.cpu_decode_tokens} tokens a call)")
+                                   f"(at most {_store.host_compute_max_tokens} tokens a call)")
                     _store.cpu_experts += 1
-                    if _store._release is not None:
-                        for _t in _w:
-                            _store._release(_t)
                     expert_scores = scores.flatten()[perm[start:end]].unsqueeze(-1).to(w_dtype)
                     output.index_add_(0, expert_token_ids, to_card(_eo, _compute_dev) * expert_scores)
                     start = end
@@ -3158,7 +3156,7 @@ class CompiledSequence(SequenceSteps):
         """Group the compiled op list by transformer block for pipelining.
 
         Each block is identified by an integer index extracted from the
-        weight tensor names via _BLOCK_RE (e.g. "blocks.3.attn.wq" → 3).
+        weight tensor names via BLOCK_RE (e.g. "blocks.3.attn.wq" → 3).
         Weights that don't match the regex (embeddings, final norm,
         lm_head) go into block -1 — these are "non-block" weights that
         zero3 keeps GPU-resident for the whole component run.
@@ -3201,7 +3199,7 @@ class CompiledSequence(SequenceSteps):
                         name = tid[8:]
                     else:
                         name = tid
-                    m = _BLOCK_RE.search(name)
+                    m = BLOCK_RE.search(name)
                     block_idx = int(m.group(1)) if m else -1
 
             if block_idx is None:

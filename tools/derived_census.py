@@ -10,7 +10,8 @@ For each component the tool reads, and computes nothing a run would compute diff
     (no card visible, NBX_CENSUS=1) at the rung's budget: the engine's own planning path;
   * the SYMBOLS at the request — bound with the runtime's `SymbolResolver`; an autoregressive
     prefill's length is the prompt's token count through the container's own tokenizer;
-  * the RUNTIME DTYPES — `runtime_widths.runtime_dtypes` under the plan-time contract;
+  * the RUNTIME DTYPES — `runtime_widths.runtime_dtypes` of the Triton branch (the engine the keys are
+    derived for) under the plan-time contract;
   * the KEYS — `kernels.launch_keys`, the functions the wrappers themselves decide with.
 
 `compare` sets the derived (op, key) pairs against a walked census's `.ops` pairs for the same
@@ -2414,7 +2415,6 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
     """Every key class of every value-derived extent, by the census's own bisection
     (`census.bisect_extent`) over the derived keys — nothing runs."""
     from neurobrix.kernels import census as _census
-    from neurobrix.triton.prism import runtime_widths as RW_
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
     found = set()
     for name, lo, hi, chain in extent_sites(model, topo, defaults, plan, prompt, audio_path,
@@ -2633,7 +2633,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
     from neurobrix.triton.prism.profiler import ActivationProfiler
-    from neurobrix.triton.prism import runtime_widths as RW_
     if "op_level_tiling_ops" not in plan:
         raise SystemExit("the plan record names no per-op tiling (`op_level_tiling_ops`): this "
                          "tree's --explain-plan predates it, and the widths need the plan's cut")

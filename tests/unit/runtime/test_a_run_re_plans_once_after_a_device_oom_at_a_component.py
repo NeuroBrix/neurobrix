@@ -84,7 +84,7 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=()):
         ex.replan = Replan(is_device_oom=lambda e: in_chain(e, lambda x: isinstance(x, _OOM)),
                            record_growth=lambda: log.append("record") or 10033.0, solve=solve)
     import neurobrix.core.runtime.executor as E
-    kept, E._release_device_memory = E._release_device_memory, lambda mode, device: release(device)
+    kept, E._release_device_memory = E._release_device_memory, lambda mode, device, **k: release(device)
     try:
         for comp in ("text_encoder", "transformer", "vae"):
             ex._execute_component(comp, "forward", None)

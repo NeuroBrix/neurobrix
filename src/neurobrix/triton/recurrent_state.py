@@ -6,7 +6,8 @@ Structural twin of ``core/runtime/graph/recurrent_state_torch.py`` with ZERO
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Optional
+import functools
+from typing import Any, Callable, Optional
 
 from nbxtensor.ops import conv_wrappers as _nbx_conv
 from nbxtensor.ops import shape_wrappers as _nbx_shape
@@ -15,28 +16,17 @@ from nbxtensor.tensor import NBXTensor
 from neurobrix.core.runtime.graph.recurrent_state import (
     CausalConvSpec,
     GdrOpSpec,
+    HybridRecurrentState,
     RecurrentGraphSpec,
 )
 from neurobrix.triton.gated_delta_rule import execute_gated_delta_rule
-
-
-def _default_cat(tensors, dim: int):
-    return NBXTensor.cat(tensors, dim)
 
 
 def _default_narrow_clone(x: Any, dim: int, start: int, length: int) -> Any:
     return x.narrow(dim, start, length).contiguous().clone()
 
 
-def _default_pad(x: Any, pad_list: list, value: float = 0.0) -> Any:
-    return _nbx_shape.constant_pad_nd_wrapper(x, pad_list, value)
-
-
-def _default_conv1d(x: Any, weight: Any, bias: Any, stride: int, padding: int, dilation: int, groups: int) -> Any:
-    return _nbx_conv.conv1d_wrapper(x, weight, bias, stride, padding, dilation, groups)
-
-
-class TritonHybridRecurrentState:
+class TritonHybridRecurrentState(HybridRecurrentState):
     """Manages recurrent and causal-conv1d state across Triton forward calls."""
 
     def __init__(
@@ -49,34 +39,12 @@ class TritonHybridRecurrentState:
         _cat_fn: Optional[Callable] = None,
         _narrow_clone_fn: Optional[Callable] = None,
     ) -> None:
-        self.spec = spec
-        self.gdr_states: Dict[str, Any] = {}
-        self.conv_states: Dict[str, Any] = {}
-        self._gdr_seq_lens: Dict[str, int] = {}
-        self._active_real_len: Optional[int] = None
+        super().__init__(spec)
         self._gdr_fn = _gdr_fn or execute_gated_delta_rule
-        self._conv1d_fn = _conv1d_fn or _default_conv1d
-        self._pad_fn = _pad_fn or _default_pad
-        self._cat_fn = _cat_fn or _default_cat
+        self._conv1d_fn = _conv1d_fn or _nbx_conv.conv1d_wrapper
+        self._pad_fn = _pad_fn or _nbx_shape.constant_pad_nd_wrapper
+        self._cat_fn = _cat_fn or NBXTensor.cat
         self._narrow_clone_fn = _narrow_clone_fn or _default_narrow_clone
-
-    @property
-    def seq_len(self) -> int:
-        """Number of real tokens ingested into the recurrent state since reset."""
-        if not self._gdr_seq_lens:
-            return 0
-        return min(self._gdr_seq_lens.values())
-
-    def begin_chunk(self, real: Optional[int] = None) -> None:
-        """Mark the number of non-padded tokens in the upcoming forward pass."""
-        self._active_real_len = int(real) if real is not None else None
-
-    def reset(self) -> None:
-        """Clear all recurrent and causal-conv1d states (new sequence / failure)."""
-        self.gdr_states.clear()
-        self.conv_states.clear()
-        self._gdr_seq_lens.clear()
-        self._active_real_len = None
 
     def _make_gdr_interceptor(self, gspec: GdrOpSpec) -> Callable:
         op_uid = gspec.op_uid
@@ -201,18 +169,6 @@ class TritonHybridRecurrentState:
 
         return _intercept_left_pad
 
-    def get_interceptors(self) -> Dict[str, Callable]:
-        """Return ``{op_uid: interceptor_callable}`` for all discovered ops."""
-        interceptors: Dict[str, Callable] = {}
-        for gspec in self.spec.gdr_ops:
-            interceptors[gspec.op_uid] = self._make_gdr_interceptor(gspec)
-        for cspec in self.spec.conv_ops:
-            if cspec.mode == "pad_and_slice":
-                interceptors[cspec.op_uid] = self._make_conv_pad_and_slice_interceptor(cspec)
-            elif cspec.mode == "explicit_left_pad" and cspec.pad_op_uid:
-                interceptors[cspec.pad_op_uid] = self._make_explicit_left_pad_interceptor(cspec)
-        return interceptors
-
 
 def attach_triton_recurrent_state(executor, dag, kv_session=None, kv_interceptor=None):
     """Discover recurrent ops in ``dag``, attach/reuse state on ``executor``, and register interceptors."""
@@ -235,9 +191,6 @@ def attach_triton_recurrent_state(executor, dag, kv_session=None, kv_interceptor
 
 def make_triton_gdr_op(return_state: bool):
     """Return a compiled-sequence callable for custom::gated_delta_rule."""
-    from neurobrix.triton.gated_delta_rule import execute_gated_delta_rule
-
-    def _gdr_triton_fn(*args, _rs=return_state, **kwargs):
-        return execute_gated_delta_rule(*args, return_state=_rs, **kwargs)
-    _gdr_triton_fn.self_manages_dtype = True  # type: ignore[attr-defined]
-    return _gdr_triton_fn
+    fn = functools.partial(execute_gated_delta_rule, return_state=return_state)
+    fn.self_manages_dtype = True  # type: ignore[attr-defined]
+    return fn

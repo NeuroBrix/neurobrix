@@ -212,10 +212,10 @@ def test_the_denoisers_packed_inputs_are_the_flows_own_shapes():
     denoiser with the same functions: Open-Sora's [1, 16, 13, 4, 8] latent packs to 104 tokens of 64
     (the walk's 208 = 2 x 104 rows under CFG), its ids and cond follow; Flex's [1, 16, 48, 64] packs to
     768 tokens. Injection: a pack that forgets the /2 of either side -> RED."""
-    from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler as H
+    from neurobrix.core.runtime.resolution.flux_video_spec import packed_4d_shape, packed_5d_shape
     from neurobrix.triton import flux_video_conditioning as FV
-    assert H.packed_5d_shape([1, 16, 13, 4, 8]) == [1, 104, 64]
-    assert H.packed_4d_shape([1, 16, 48, 64]) == [1, 768, 64]
+    assert packed_5d_shape([1, 16, 13, 4, 8]) == [1, 104, 64]
+    assert packed_4d_shape([1, 16, 48, 64]) == [1, 768, 64]
     cs = FV.conditioning_shapes(1, 104, 64, 16, 13, 4, 8, 512)
     assert (cs["img_ids"], cs["txt_ids"], cs["cond"], cs["p"]) == ([1, 104, 3], [1, 512, 3], [1, 104, 68], 2)
 

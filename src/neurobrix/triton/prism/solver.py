@@ -36,7 +36,7 @@ from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, Pri
 from nbxtensor.backend.host_memory import MemoryState, memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
-                                                host_budget_mb as _host_budget_mb_read)
+                                                host_budget_mb as _host_budget_mb_read, execution_door)
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
@@ -128,9 +128,9 @@ def _consumed_weights(comp):
     # set, or the plan under-estimates in the direction the docstring calls
     # unsafe (review of 2026-09-13).
     if sizes is not None:
-        from neurobrix.triton.weight_loader import _BLOCK_RE   # torch-free
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         for name, meta in sizes.items():
-            if name in seen or _BLOCK_RE.search(name):
+            if name in seen or is_block_key(name):
                 continue
             seen.add(name)
             meta = meta or {}
@@ -403,6 +403,9 @@ class DeviceState:
     #: The moment's free reading of this pool when a live one was taken (None under the census shadow or
     #: when the device could not be read): the EXECUTION DOOR (`memory_budget.execution_door`), never the budget.
     live_free_mb: Optional[float] = None
+    #: What other processes hold of this pool at that same reading (`DeviceReading.held_by_others_mb`): the door's
+    #: words when it refuses, never the budget (None where no live reading was taken).
+    live_held_mb: Optional[float] = None
     #: The law's answer for this pool (triton/prism/memory_budget.py), computed once at
     #: `_prepare_devices` from the reading: what a plan is budgeted against, and the rung a
     #: tiled component sizes its tile from. 0 = no reading was taken (a cell's hand-built
@@ -513,6 +516,11 @@ class ExecutionPlan:
     # component -> the indices of its pieces held loaded between the component's runs (`Partition.resident`,
     # `LayerPartitioner.hybrid`): a re-entered component streams only the pieces the rung cannot hold beside the window.
     layer_stream_resident: Dict[str, List[int]] = field(default_factory=dict)
+    # component -> the streamed pieces held in HOST memory between the component's runs (`layer_partition.hold_on_host`,
+    # Prism's host tier: the disk serves only what the host RAM cannot hold): {"pieces": [indices], "bytes": their
+    # weight bytes, "pinned": the indices meant page-locked within the pinned-memory cap, "pinned_bytes"}; the rest of a
+    # host-held component's pieces stays pageable. Priced as steady host bytes (`host_footprint`). Empty: none held.
+    layer_stream_host_held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     # Op-level tiling — per-component plan emitted when a single op's
     # output+workspace exceeds the assigned GPU's safe VRAM budget. Picked
     # up by RuntimeExecutor to wire op_uid interceptors on the component's
@@ -533,6 +541,9 @@ class ExecutionPlan:
     #: less than the plan places on it. A dry run (--explain-plan, the census) prints it beside the plan; the run raises it
     #: before loading anything. None when the door is open or no live reading was taken.
     execution_door: Optional[str] = None
+    #: the door's figures on the card it refused: {"device", "planned_mb", "free_mb"} — what a busy re-plan says the
+    #: fast plan needs against what is free (`solve_smart`). None when the door is open or refused the unified pool.
+    execution_door_mb: Optional[Dict[str, Any]] = None
     #: The GPUs the machine has and no backend drives (the profile's `refused_devices`), each named with its reason:
     #: the plan was made without them, and says so.
     refused_devices: List[Dict[str, Any]] = field(default_factory=list)
@@ -2453,6 +2464,19 @@ class PrismSolver:
                 f"process holds it) or plan under a smaller profile")
         return plan
 
+    def _shut_door(self, plan, dev, planned_mb: float, label: str) -> bool:
+        """The execution door (`memory_budget.execution_door`) on the card `dev` for the `planned_mb` the plan places
+        there, read against its live free figure: refused, the plan carries the verdict under `label` and the door's
+        figures (`execution_door_mb`, what a busy re-plan says the fast plan needs against what is free). True when
+        it refused. An expert card is never unified (`_spread_experts` takes none): its spec's flag reads False."""
+        why = execution_door(DeviceReading(kind="device", capacity_mb=float(dev.capacity_mb), free_mb=float(dev.live_free_mb),
+            unified=bool(getattr(dev.spec, "has_unified_memory", False)), held_by_others_mb=float(dev.live_held_mb or 0.0),
+            measured=True, source=str(dev.budget_note or "")), planned_mb)
+        if why:
+            plan.execution_door, plan.execution_door_mb = f"{label}: {why}", {
+                "device": dev.device_string, "planned_mb": planned_mb, "free_mb": float(dev.live_free_mb)}
+        return bool(why)
+
     def _solve_at_rung(
         self, container: "NBXContainer", profile: PrismProfile, input_config: Optional[InputConfig] = None,
         serve_mode: bool = False, mode: str = "compiled",
@@ -2896,8 +2920,9 @@ class PrismSolver:
         # Sort candidates by rank (the physical order), then by the measured time inside the rank (the estimate,
         # when the profile carries measured facts), then by score — docs/design/prism-fastest-plan-that-fits.md §2b.
         def _priced(group):
-            """`group` timed (`_estimate_times`), once what its best rank owes is measured (`owed_facts.measure_owed`)."""
-            OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile)
+            """`group` timed (`_estimate_times`), once what its best rank owes is measured (`owed_facts.measure_owed`)
+            — on a busy re-plan, within what is free now (`_busy_caps`, `solve_smart`)."""
+            OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile, getattr(self, "_busy_caps", None))
             return self._estimate_times(group, container, input_config, profile, target_dtype_str,
                                         component_memory=component_memory, devices=devices)
         self._time_estimates = _priced(order_candidates(candidates, {}))
@@ -2909,10 +2934,7 @@ class PrismSolver:
         # Strategies ranked by score
 
         # Pick best strategy, validating KV cache fits
-        allocations = None
-        chosen_strategy = None
-        kv_cache_plan = None
-        chosen_devices = None
+        allocations = chosen_strategy = kv_cache_plan = chosen_devices = None
 
         # a rank reached once every better candidate is turned down is measured and timed before it is ordered
         for best in OF.each_rank_priced(ranked, _priced, self._time_estimates):
@@ -3267,12 +3289,10 @@ class PrismSolver:
             plan.layer_stream_swapped = sorted(name for name, part in _parts.items() if part.swapped)
             plan.layer_stream_resident = {name: list(part.resident) for name, part in _parts.items() if part.resident}
             for _rn, _held in plan.layer_stream_resident.items():
-                _p = _parts[_rn]
-                _kept = sum(_p.segments[i].weight_bytes for i in _held)
-                plan.selection_reason = (
-                    f"{plan.selection_reason} — {_rn}: {len(_held)} of {len(_p.segments)} pieces "
-                    f"({_kept / 2 ** 20:,.0f} MB) held between runs, "
-                    f"{(_p.total_weight_bytes - _kept) / 2 ** 20:,.0f} MB streamed per run")
+                _p, _kept = _parts[_rn], sum(_parts[_rn].segments[i].weight_bytes for i in _held)
+                plan.selection_reason = (f"{plan.selection_reason} — {_rn}: {len(_held)} of {len(_p.segments)} pieces "
+                                         f"({_kept / 2 ** 20:,.0f} MB) held between runs, "
+                                         f"{(_p.total_weight_bytes - _kept) / 2 ** 20:,.0f} MB streamed per run")
             if plan.layer_stream_swapped:
                 plan.selection_reason = (
                     f"{plan.selection_reason} — {', '.join(plan.layer_stream_swapped)}: the values between "
@@ -3355,7 +3375,6 @@ class PrismSolver:
         # THE EXECUTION DOOR (the owner, 2026-10-25 15:16): the plan was sized by each pool's declared fact; what is
         # free NOW decides only whether it runs. A pool holding less than the plan places on it refuses by name — what
         # holds the memory is said — and the plan is never traded for a slower one.
-        from neurobrix.triton.prism.memory_budget import execution_door as _door, DeviceReading as _DR
         def _on_demand_peak_mb(_d) -> float:
             """A plan that loads on demand holds ONE component at a time on `_d`: the dearest of them as it holds it
             — a `zero3:` component its resident part and its activations (its blocks stream), an expert store its
@@ -3384,13 +3403,7 @@ class PrismSolver:
                 _planned = float(_d.used_mb) if _d.used_mb > 0 else _on_demand_peak_mb(_d)
             if getattr(_d, "live_free_mb", None) is None or _planned <= 0:
                 continue
-            _r = _DR(kind="device", capacity_mb=float(_d.capacity_mb), free_mb=float(_d.live_free_mb),
-                     unified=bool(getattr(getattr(_d, "spec", None), "has_unified_memory", False)),
-                     held_by_others_mb=float(getattr(_d, "external_used_mb", 0.0) or 0.0), measured=True,
-                     source=str(getattr(_d, "budget_note", "") or ""))
-            _why = _door(_r, _planned)
-            if _why:
-                plan.execution_door = f"{_d.device_string}: {_why}"
+            if self._shut_door(plan, _d, _planned, _d.device_string):
                 break
         # The cards an expert store holds whole blocks on (`_spread_experts`) are not the plan's devices, and hold its
         # blocks' experts and the live activations of their MoE ops: the same door, card by card.
@@ -3406,12 +3419,7 @@ class PrismSolver:
                 _r_mb = self._moe_op_reserve_mb(_owner, (self._expert_topology or {}).get(_owner).layers)
                 _planned = float(_v["cache_mb"]) + (_r_mb if _r_mb is not None
                                                     else self._live_activation_mb(plan.component_memory[_owner]))
-                _r = _DR(kind="device", capacity_mb=float(_d.capacity_mb), free_mb=float(_d.live_free_mb),
-                         unified=False, held_by_others_mb=float(getattr(_d, "external_used_mb", 0.0) or 0.0),
-                         measured=True, source=str(getattr(_d, "budget_note", "") or ""))
-                _why = _door(_r, _planned)
-                if _why:
-                    plan.execution_door = f"{_c} (experts of blocks {_v['blocks']}): {_why}"
+                if self._shut_door(plan, _d, _planned, f"{_c} (experts of blocks {_v['blocks']})"):
                     break
         _from_rung = getattr(self, "_op_tiling_from_rung", None)
         if _from_rung:
@@ -3523,7 +3531,8 @@ class PrismSolver:
         """Step 7.9 of `_solve_at_rung`: the plan's host footprint on its engine, and the weight reader's ceiling it was
         priced at (`plan.load_ceiling`, declared to the loaders)."""
         from neurobrix.triton.prism.host_footprint import host_footprint, process_footprint_now
-        from neurobrix.triton.weight_loader import is_block_key   # torch-free
+        from neurobrix.triton.prism.layer_partition import hold_on_host
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         _engine = engine_of(self._mode)
         _base = (getattr(profile.cpu, "runtime_base_mb", None) or {}).get(_engine) if profile.cpu else None
         _args = (plan, self._weight_sizes_by_component(container), container.get_shard_sizes(), _engine,
@@ -3535,8 +3544,12 @@ class PrismSolver:
                    **self._streamed_loads(plan))
         # the weight reader's ceiling (its parallel reads grow by their own measure up to it, core.workspace): the most
         # reads in flight whose host bytes this plan can hold, priced here as the loader would hold them
-        load_ceiling.settle(plan, profile, lambda k: host_footprint(*_args, **_kw, load_workers=k),
-                            self._unified_host_pool_mb, self._less_the_system_share)
+        _price = lambda k: host_footprint(*_args, **_kw, load_workers=k)
+        load_ceiling.settle(plan, profile, _price, self._unified_host_pool_mb, self._less_the_system_share)
+        # Prism's host tier: the streamed pieces the host RAM left by this footprint holds between runs, priced again
+        if hold_on_host(plan, getattr(self, "_layer_stream_partitions", None),
+                        lambda: self._reentered_components(container), self._host_budget_mb(profile), profile):
+            load_ceiling.settle(plan, profile, _price, self._unified_host_pool_mb, self._less_the_system_share)
 
     def _streamed_loads(self, plan) -> Dict:
         """The host estimate's view of what a plan loads at a time (`host_footprint.streamed_loads`), from the
@@ -3925,15 +3938,19 @@ class PrismSolver:
                                    f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
             free_now = host_free if host_free is not None else min(caps.values())
             # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning —
-            # what the fast plan lacks, both plans' honest times, and what the user can do about it.
-            _fp = plan.host_footprint or {}
-            _need = (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20)
-            _short = max(0.0, _need - float(free_now))
-            _t = lambda x: (f"~{x:,.0f} s" if x < 3600 else f"~{x / 3600:.1f} h") if x is not None else "not estimated"
-            note = (f"machine busy: {held:.0f} MB taken by other applications — the fast plan {first[0]} "
-                    f"({_t(getattr(plan, 'estimated_s', None))}) lacks {_short:,.0f} MB of the {free_now:.0f} MB free now; "
-                    f"running {busy.strategy} instead ({_t(getattr(busy, 'estimated_s', None))}); close an application to "
-                    f"get the fast plan back")
+            # what the fast plan needs against what is free, both plans' honest times where they are estimated, and what
+            # the user can do about it. On a card the figures are the door's own (`execution_door_mb`); on a unified
+            # pool the host side the unified door reads. The host side stood for a card too: Sana on a V100-16GB with
+            # 3 452 MB free read "lacks 30,088 MB" on the compiled engine and "lacks 0 MB" on the Triton one.
+            _dm, _fp = (plan.execution_door_mb if host_free is None else None), plan.host_footprint or {}
+            _need, _free, _where = ((_dm["planned_mb"], _dm["free_mb"], f"on {_dm['device']}") if _dm else (
+                (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
+            # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
+            _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
+            note = (f"machine busy: {held:.0f} MB taken by other applications — the fast plan {first[0]}"
+                    f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
+                    f"it lacks {max(0.0, _need - _free):,.0f} MB; running {busy.strategy} instead{_t(getattr(busy, 'estimated_s', None))}, "
+                    f"which fits what is free; close an application to get the fast plan back")
             logging.getLogger(__name__).warning("Prism: %s", note)
             _log.debug(f"   [Prism] {note}")
             busy.selection_reason = f"{note}; {busy.selection_reason}"
@@ -3951,8 +3968,11 @@ class PrismSolver:
             return {}, None, 0.0
         devs = self._prepare_devices(profile)
         caps = {d.device_string: float(d.live_free_mb) for d in devs if getattr(d, "live_free_mb", None) is not None}
-        held = sum(max(0.0, float(d.budget_mb) - float(d.live_free_mb)) for d in devs
-                   if getattr(d, "live_free_mb", None) is not None)
+        # what the reading says other processes hold (`live_held_mb`); the budget less the free figure where it says
+        # nothing — on the Triton engine the budget is net of the runtime's measured growth, and that difference read
+        # 11 482 MB "taken by other applications" where the card's reading said 12 390 (V100-16GB, Sana)
+        held = sum(max(0.0, float(d.budget_mb) - float(d.live_free_mb)) if d.live_held_mb is None else float(d.live_held_mb)
+                   for d in devs if getattr(d, "live_free_mb", None) is not None)
         host = memory_state()
         unified = any(getattr(d, "has_unified_memory", False) for d in (profile.devices or []))
         host_free = float(host.available_mb) if (unified and getattr(host, "measured", False)) else None
@@ -4437,8 +4457,10 @@ class PrismSolver:
                         dict(ap.symbol_map or {}), int(dtype_bytes), widths or {})   # its operand casts kept
                     # Second pass (tiling-aware) only when first pass found
                     # overflow_ops AND we have a real budget to reason about.
-                    # this request's decision only: a component priced again starts with no tiled conv
-                    self.__dict__.setdefault("_conv_tiles", {})[comp.name] = {}
+                    # this request's decision only: a component priced again starts with no tiled conv.
+                    # It stays empty unless an op outgrows the card below: with none, no conv runs in
+                    # bands and every conv is priced whole (also when only the in-place adds re-price it).
+                    conv_tiles = self.__dict__.setdefault("_conv_tiles", {})[comp.name] = {}
                     self.__dict__.setdefault("_conv_band_bytes", {})[comp.name] = {}
                     if smallest_gpu_bytes > 0 and ap.overflow_ops:
                         fusion_uids = self._identify_fusion_upsample_uids(
@@ -5631,6 +5653,7 @@ class PrismSolver:
                 recommended_mb=recommended,
                 host_memory=host,
                 live_free_mb=(float(reading.free_mb) if (reading.measured and not _census_shadow_active()) else None),
+                live_held_mb=float(reading.held_by_others_mb) if reading.measured and not _census_shadow_active() else None,
             ))
         devices.sort(key=lambda d: (-d.capacity_mb, d.device_string))
         return devices
@@ -5648,6 +5671,7 @@ class PrismSolver:
                 recommended_mb=d.recommended_mb,
                 host_memory=d.host_memory,
                 live_free_mb=d.live_free_mb,
+                live_held_mb=d.live_held_mb,
                 budget_mb=d.budget_mb,
                 tile_rung_mb=d.tile_rung_mb,
                 budget_note=d.budget_note,
@@ -7960,7 +7984,7 @@ class PrismSolver:
         if not getattr(input_config, "guidance_passes", None) or getattr(input_config, "flow", None) is None:
             return []
         topology = self._flow_topology(container)
-        from neurobrix.triton.cfg.engine import guidance_embedding_component
+        from neurobrix.core.cfg_steps import guidance_embedding_component
         if guidance_embedding_component(topology) is not None:
             return []
         return [c for c in ((topology.get("flow") or {}).get("loop") or {}).get("components") or []
@@ -9064,7 +9088,7 @@ class PrismSolver:
             # holding their non-block weights (most of a VAE: `mid_block.resnets.N` is not a block
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
             from neurobrix.triton.prism.layer_partition import flow_reads_by_name
-            from neurobrix.triton.weight_loader import is_block_key   # torch-free
+            from neurobrix.nbx.weight_presence import is_block_key   # torch-free
             _topology = self._flow_topology(container)
             _read = [name for name in streamed
                      if flow_reads_by_name(name, graphs.get(name), _topology)]
@@ -10332,12 +10356,9 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    if getattr(plan, "layer_stream_chunks", None):
-        rec["layer_stream_chunks"] = {k: [dict(c) for c in v] for k, v in plan.layer_stream_chunks.items()}
-    if getattr(plan, "layer_stream_swapped", None):
-        rec["layer_stream_swapped"] = list(plan.layer_stream_swapped)
-    if getattr(plan, "layer_stream_resident", None):
-        rec["layer_stream_resident"] = {k: list(v) for k, v in plan.layer_stream_resident.items()}
+    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held"):
+        if getattr(plan, _key, None):
+            rec[_key] = copy.deepcopy(getattr(plan, _key))
     if plan.host_footprint:
         rec["host_footprint"] = dict(plan.host_footprint)
     if getattr(plan, "refused_devices", None):

@@ -285,6 +285,31 @@ def graph_dtype_name(graph_dtype) -> Optional[str]:
     return str(graph_dtype).rsplit(".", 1)[-1]
 
 
+def declared_input_dtype(op_record: Optional[dict], index: int) -> Optional[NBXDtype]:
+    """The dtype the container declares for the op's input `index` (`input_dtypes`, top level of the op's graph
+    entry); None when the record carries no such entry."""
+    names = (op_record or {}).get("input_dtypes") or ()
+    if index >= len(names) or not names[index]:
+        return None
+    return NBXDtype[graph_dtype_name(names[index])]
+
+
+def with_declared_weight_dtype(func: Callable, op_record: Optional[dict]) -> Callable:
+    """`func` (the library's rms_norm, or an interceptor that forwards to it) told the weight's DECLARED dtype, read
+    from the op's record: a weight bound in fp32 once at load (`fp32_constant_names`) still rounds as the graph's
+    weight does. Nothing declared: `func` as it is."""
+    declared = declared_input_dtype(op_record, 1)
+    if declared is None:
+        return func
+    import functools
+
+    @functools.wraps(func)          # keeps the wrapper's own markers (`_nbx_widens_on_load`) for the AMP wrap
+    def _with_weight_dtype(*args, **kwargs):
+        kwargs.setdefault("weight_dtype", declared)
+        return func(*args, **kwargs)
+    return _with_weight_dtype
+
+
 def _cast_floats_to(result, dtype: NBXDtype):
     """Every floating tensor of an op's result — one tensor, or the tuple/list a
     `native_*_norm` returns (out, mean, rstd) — in `dtype`; everything else as is. The
@@ -526,6 +551,9 @@ class TritonDtypeEngine:
         Returns:
             Wrapped function with dtype casting applied
         """
+        # rms_norm is told its weight's declared dtype (the container's `input_dtypes[1]`), whatever wrap follows
+        if op_name == "rms_norm":
+            func = with_declared_weight_dtype(func, op_record)
         # A complex-producing op never receives a half input — mirror of the
         # ATen branch's first rule, ahead of the islands for the same reason:
         # an island is a precision choice among REAL dtypes and cannot retype
@@ -747,7 +775,7 @@ class TritonDtypeEngine:
             from nbxtensor.ops import wrappers as _w
             if amp_fp32_output_dtype(cname, gname, _w._NBX_ACTIVATIONS_FP16_SAFE,
                                      force_cast_back, built) != cname:
-                return result          # fp16 without the contract, or a non-bf16 graph: fp32
+                return result          # fp16 without the contract, non-bf16 graph, or built-fp32 output: fp32
             # every floating tensor of the result, a `native_*_norm` tuple included — the compiled engine's
             # `_to_compute_dtype` / half-IO norms under the contract. The fp16 cast was the single-tensor one
             # (a tuple kept its kernel's dtypes, 2026-09-28): a half graph's layer norms then stored fp32 on this

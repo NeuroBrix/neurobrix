@@ -8,7 +8,6 @@ Zero torch dependency in the hot loop.
 """
 
 import os
-import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -138,12 +137,10 @@ def _resolve_drain_policy(planned_cliff: Optional[int] = None):
     return cliff, floor, reserve, interval, count_limit
 
 
-# Same pattern as core/runtime/graph/compiled_sequence._BLOCK_RE and
-# triton/weight_loader._BLOCK_RE. Used by TritonSequence.get_op_blocks
-# to partition ops by transformer layer for zero3 pipelining and the
-# correctness slow-path priming.
-_BLOCK_RE = re.compile(
-    r'(?:blocks?|layers|model\.layers|encoder\.layers|decoder\.layers)\.(\d+)\.')
+# Same pattern as core/runtime/graph/compiled_sequence.BLOCK_RE and
+# triton/weight_loader.BLOCK_RE (single definition in nbx.weight_presence).
+# Used by TritonSequence.get_op_blocks to partition ops by transformer layer.
+from neurobrix.nbx.weight_presence import BLOCK_RE
 
 
 # ============================================================================
@@ -2469,7 +2466,7 @@ class TritonSequence(SequenceSteps):
     def get_op_blocks(self) -> Dict[int, Dict[str, Any]]:
         """Group the compiled op list by transformer block.
 
-        Mirror of CompiledSequence.get_op_blocks. Uses _BLOCK_RE to
+        Mirror of CompiledSequence.get_op_blocks. Uses BLOCK_RE to
         extract the block index from weight tensor names. Weightless
         ops inherit the block of their predecessor. Non-block weights
         (embeddings, final norm, lm_head) go into block -1.
@@ -2502,7 +2499,7 @@ class TritonSequence(SequenceSteps):
                         name = tid[8:]
                     else:
                         name = tid
-                    m = _BLOCK_RE.search(name)
+                    m = BLOCK_RE.search(name)
                     block_idx = int(m.group(1)) if m else -1
 
             if block_idx is None:

@@ -68,10 +68,34 @@ def of_this_epoch(cert: dict) -> bool:
     return C.entry_epochs(cert) == {C.BITS_EPOCH}
 
 
-def merge_file(src: Path, dst: Path, cls: int, apply: bool) -> dict:
+def merge_generator(s_entries: dict, d_entries: dict, cls: int, gen: str) -> dict:
+    """Carry, for class `cls`, ONLY the certifications proven under generator `gen` (e.g. "triton 3.9.0"), filed
+    BESIDE what the destination holds through the library's own filing (`file_certification`): a proof of another
+    generator is never replaced (the same configuration gains the proof in also_proven, another configuration becomes
+    an alternate of the class), a proof of the same generator is. The class-slot merge below REPLACES the class head:
+    right when the whole tree moves to one generator, wrong when the directory must keep serving the previous one
+    (a triton 3.8.0 install keeps its 3.8.0 certificates while 3.9.0 ones are added)."""
+    filed = absent = 0
+    for key, s_entry in s_entries.items():
+        cert = C.certification_for_generator(class_proof(s_entry, cls), gen)
+        if cert is None or C.proof_memory_gb(cert.get("proof")) != cls:
+            absent += 1
+            continue
+        C.file_certification(d_entries, key, {k: v for k, v in cert.items()
+                                              if k in ("config", "proof", "excluded", "unit")})
+        filed += 1
+    return {"filed_beside": filed, "source_without_that_generator": absent}
+
+
+def merge_file(src: Path, dst: Path, cls: int, apply: bool, gen: str = None,
+               replace_generator: bool = False) -> dict:
     s = json.loads(src.read_text(encoding="utf-8"))
     d = json.loads(dst.read_text(encoding="utf-8")) if dst.exists() else dict(s, entries={})
     s_entries, d_entries = s.get("entries") or {}, d.get("entries") or {}
+    if gen is not None:
+        row = {"file": dst.name, **merge_generator(s_entries, d_entries, cls, gen), "entries_after": len(d_entries)}
+        d["entries"] = d_entries
+        return _written(d, dst, apply, row)
     slot = C._variant_slot(cls)
     moved = added = skipped = kept_newer = other_epoch = 0
     for key, s_entry in s_entries.items():
@@ -93,6 +117,12 @@ def merge_file(src: Path, dst: Path, cls: int, apply: bool) -> dict:
         # looks. So the generators are compared, and a move that would go BACKWARDS is refused
         # and counted under its own name (2026-09-17, before the two 32 GB trees were merged).
         have = destination_proof_for(d_entry, cls, slot)
+        if have is not None and not replace_generator and C.proof_backend(have) != C.proof_backend(cert.get("proof")):
+            raise SystemExit(
+                f"{src.name} {key}: the class-slot merge would REPLACE the destination's {C.proof_backend(have)} "
+                f"certification for {cls} GB with a {C.proof_backend(cert.get('proof'))} one, and installs on the "
+                f"previous generator would lose it. Merge a new generator with --generator <label> (filed beside the "
+                f"other), or pass --replace-generator to retire the previous one on purpose. Nothing was written.")
         if have is not None and generator_of(have) > generator_of(cert.get("proof")):
             kept_newer += 1
             continue
@@ -103,14 +133,20 @@ def merge_file(src: Path, dst: Path, cls: int, apply: bool) -> dict:
             d_entry.setdefault("variants", {})[slot] = cert
         moved += 1
     d["entries"] = d_entries
-    refused = C.epoch_refusal(d_entries)
+    row = {"file": dst.name, "moved": moved, "added": added,
+           "kept_newer_in_destination": kept_newer, "refused_other_bits_epoch": other_epoch,
+           "source_without_that_class": skipped, "entries_after": len(d_entries)}
+    return _written(d, dst, apply, row)
+
+
+def _written(d: dict, dst: Path, apply: bool, row: dict) -> dict:
+    """The destination file written (atomically) when applying and the library would load it, else the row says why
+    not: a file that would stay mixed in bits epoch is refused whole by the loader."""
+    refused = C.epoch_refusal(d["entries"])
     if apply and refused is None:
         tmp = dst.with_suffix(dst.suffix + ".tmp")
         tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
         tmp.replace(dst)
-    row = {"file": dst.name, "moved": moved, "added": added,
-           "kept_newer_in_destination": kept_newer, "refused_other_bits_epoch": other_epoch,
-           "source_without_that_class": skipped, "entries_after": len(d_entries)}
     if refused is not None:
         row["not_written"] = refused   # the destination would stay mixed: the library would refuse the file whole
     return row
@@ -150,10 +186,16 @@ def main() -> int:
     ap.add_argument("--into", dest="dst", required=True)
     ap.add_argument("--class", dest="cls", type=int, required=True)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--replace-generator", action="store_true",
+                    help="let the class-slot merge replace a certification of another code generator (retires it)")
+    ap.add_argument("--generator", default=None,
+                    help='carry only the certifications proven under this code generator (e.g. "triton 3.9.0"), filed '
+                         'beside the ones the destination holds: the directory keeps serving the previous generator')
     a = ap.parse_args()
     src, dst = Path(a.src), Path(a.dst)
     refuse_a_destination_that_holds_no_kernel_files(src, dst)
-    rows = [merge_file(p, dst / p.name, a.cls, a.apply) for p in sorted(src.glob("*.json"))]
+    rows = [merge_file(p, dst / p.name, a.cls, a.apply, a.generator, a.replace_generator)
+            for p in sorted(src.glob("*.json"))]
     print(json.dumps({"class_gb": a.cls, "applied": a.apply, "files": rows}, indent=1))
     return 1 if any("not_written" in r for r in rows) else 0
 

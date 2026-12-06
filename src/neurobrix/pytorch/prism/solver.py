@@ -16,10 +16,6 @@ import logging
 import math
 import os
 import re
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -35,10 +31,10 @@ from neurobrix.pytorch.prism.per_card_kv import (
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism import load_ceiling
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
-from nbxtensor.backend.host_memory import MemoryState, memory_state
+from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
-                                                host_budget_mb as _host_budget_mb_read)
+                                                execution_door)
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
@@ -61,7 +57,6 @@ from neurobrix.core.config import get_prism_defaults
 from nbxtensor.dtype import itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from nbxtensor.ops import tiling_sizes as _ts
-from nbxtensor import memory as _nbx_memory
 
 if TYPE_CHECKING:
     from nbx import NBXContainer, ComponentData
@@ -130,9 +125,9 @@ def _consumed_weights(comp):
     # set, or the plan under-estimates in the direction the docstring calls
     # unsafe (review of 2026-09-13).
     if sizes is not None:
-        from neurobrix.triton.weight_loader import _BLOCK_RE   # torch-free
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         for name, meta in sizes.items():
-            if name in seen or _BLOCK_RE.search(name):
+            if name in seen or is_block_key(name):
                 continue
             seen.add(name)
             meta = meta or {}
@@ -147,28 +142,6 @@ def _consumed_weight_bytes(comp, dtype_mult: float):
     if entries is None:
         return None
     return int(sum(e[1] for e in entries) * dtype_mult)
-
-
-def _held_weight_sizes(comp, compute_dtype, exclude=frozenset()) -> Optional[List[int]]:
-    """The bytes of each weight the Triton loader places on a device for this component (`_consumed_weights`), at the
-    dtype it holds it in under `compute_dtype` (`expert_files.held_dtype(..., "triton")`, its loader's one rule), or
-    None where `_consumed_weights` cannot say. `exclude`: weights that are not placed there (an expert store's routed
-    experts). The arena they take is the library's layout of these sizes (`nbxtensor.memory.layout.arena_layout`,
-    what `ComponentArena(total)` asks the device for). Triton engines only: it reads the Triton loader's rule."""
-    entries = _consumed_weights(comp)
-    if entries is None:
-        return None
-    from neurobrix.core.runtime.expert_files import held_dtype
-    from nbxtensor.memory.layout import tensor_nbytes
-    sizes = []
-    for name, _stored, shape, dtype in entries:
-        if name in exclude:
-            continue
-        if shape is None or dtype is None:
-            raise RuntimeError(f"ZERO FALLBACK: weight {name!r} states no shape or dtype; the bytes it is held in "
-                               f"cannot be read")
-        sizes.append(tensor_nbytes(shape, held_dtype(dtype, compute_dtype, "triton")))
-    return sizes
 
 
 def unified_device_bytes(plan, profile, peak_loaded_bytes: Optional[int] = None) -> int:
@@ -191,12 +164,6 @@ def unified_device_bytes(plan, profile, peak_loaded_bytes: Optional[int] = None)
             return int(peak_loaded_bytes)
         return int(plan.total_memory_mb * 2**20)
     return 0
-
-
-def _vendor_arch(spec) -> tuple:
-    """(vendor, architecture) naming a device's file."""
-    brand = getattr(spec, "brand", None)
-    return getattr(brand, "value", brand), spec.architecture
 
 
 def _device_is_unified(device_string: str, profile) -> bool:
@@ -405,6 +372,9 @@ class DeviceState:
     #: The moment's free reading of this pool when a live one was taken (None under the census shadow or
     #: when the device could not be read): the EXECUTION DOOR (`memory_budget.execution_door`), never the budget.
     live_free_mb: Optional[float] = None
+    #: What other processes hold of this pool at that same reading (`DeviceReading.held_by_others_mb`): the door's
+    #: words when it refuses, never the budget (None where no live reading was taken).
+    live_held_mb: Optional[float] = None
     #: The law's answer for this pool (pytorch/prism/memory_budget.py), computed once at
     #: `_prepare_devices` from the reading: what a plan is budgeted against, and the rung a
     #: tiled component sizes its tile from. 0 = no reading was taken (a cell's hand-built
@@ -515,6 +485,11 @@ class ExecutionPlan:
     # component -> the indices of its pieces held loaded between the component's runs (`Partition.resident`,
     # `LayerPartitioner.hybrid`): a re-entered component streams only the pieces the rung cannot hold beside the window.
     layer_stream_resident: Dict[str, List[int]] = field(default_factory=dict)
+    # component -> the streamed pieces held in HOST memory between the component's runs (`layer_partition.hold_on_host`,
+    # Prism's host tier: the disk serves only what the host RAM cannot hold): {"pieces": [indices], "bytes": their
+    # weight bytes, "pinned": the indices meant page-locked within the pinned-memory cap, "pinned_bytes"}; the rest of a
+    # host-held component's pieces stays pageable. Priced as steady host bytes (`host_footprint`). Empty: none held.
+    layer_stream_host_held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     # Op-level tiling — per-component plan emitted when a single op's
     # output+workspace exceeds the assigned GPU's safe VRAM budget. Picked
     # up by RuntimeExecutor to wire op_uid interceptors on the component's
@@ -535,6 +510,9 @@ class ExecutionPlan:
     #: less than the plan places on it. A dry run (--explain-plan, the census) prints it beside the plan; the run raises it
     #: before loading anything. None when the door is open or no live reading was taken.
     execution_door: Optional[str] = None
+    #: the door's figures on the card it refused: {"device", "planned_mb", "free_mb"} — what a busy re-plan says the
+    #: fast plan needs against what is free (`solve_smart`). None when the door is open or refused the unified pool.
+    execution_door_mb: Optional[Dict[str, Any]] = None
     #: The GPUs the machine has and no backend drives (the profile's `refused_devices`), each named with its reason:
     #: the plan was made without them, and says so.
     refused_devices: List[Dict[str, Any]] = field(default_factory=list)
@@ -768,18 +746,8 @@ def _capped_budget_mb(reading, capacity: float) -> float:
 
 
 def _census_shadow_active() -> bool:
-    """True when this process is a census SHADOW.
-
-    A shadow enumerates the keys a machine's plan demands; it executes nothing. So the
-    room's free memory — which is what gets a real render killed mid-execution, and the whole
-    reason `_prepare_devices` lowers capacity on unified memory — says nothing about it, and
-    letting it in makes a census a function of whatever else happened to be running.
-    """
-    try:
-        from neurobrix.kernels import census as _census
-        return bool(_census.active())
-    except Exception:  # noqa: BLE001 — no census module means no shadow
-        return False
+    """False on the PyTorch branch: the CLI refuses NBX_CENSUS for --compiled and --sequential."""
+    return False
 
 def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
     """Resident bytes of the constants baked into `graph`, as the EXECUTOR holds them.
@@ -1627,45 +1595,10 @@ class PrismSolver:
         them, the flash route none. Unpriced, Wan2.2-I2V-A14B's cross-attention (q 2 x 40 x 4 680, k 512, under the V100's
         math budget) wrote its 731 MB of scores beside a piece cut to the card's edge and ran out of memory (2026-10-28)."""
         if engine_of(getattr(self, "_mode", "compiled")) == "triton":
-            # one per profile and dtype: a temporal stream's search prices every chunk it tries through it, and each
-            # build reads every device's vendor file
-            cache = self.__dict__.setdefault("_triton_scratch_by", {})
-            key = (id(profile), str(dtype))
-            if key not in cache or cache[key][0] is not profile:
-                cache[key] = (profile, self._triton_attention_scratch(profile, dtype))
-            return cache[key][1]
+            raise ValueError("PrismSolver: PyTorch Prism does not plan Triton engines (use triton.prism.solver)")
         from neurobrix.pytorch.prism.attention_scratch import compiled_scratch
         # on every device, whether or not it writes scores: a serving session's chunk gathers the cached keys
         return compiled_scratch(*(self._attention_budget(profile) or (None, None)))
-
-    def _triton_attention_scratch(self, profile, dtype: str):
-        if profile is None or not profile.devices:
-            return None
-        from neurobrix.pytorch.prism.attention_scratch import vendor_memory
-        from nbxtensor.ops import tiling_sizes as _ts
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        # the route the wrappers take on EACH card the plan may run on (`wrappers._sdpa_math_scores_budget_bytes_for`:
-        # the executing device's budget, `tiling_sizes.sdpa_math_scores_budget`), priced at the dearest of them: on a
-        # rack of 16 and 32 GB cards an attention between the two budgets runs the math route on the larger one
-        from neurobrix.core.config.loader import vendor_config_for_device
-        from nbxtensor.ops.matrix_units import matrix_unit
-        routes = []
-        for device in profile.devices:
-            memory = vendor_memory(device)
-            brand = getattr(getattr(device, "brand", None), "value", getattr(device, "brand", None))
-            # the matrix unit of THIS device's vendor file, read once (never the planning process's own profile)
-            unit = matrix_unit(vendor_config_for_device(brand, device.architecture,
-                                                        getattr(device, "compute_capability", None),
-                                                        model=getattr(device, "name", None)))
-            routes.append((_ts.sdpa_math_scores_budget(int(memory.get("sdpa_math_max_scores_bytes") or 0),
-                                                       float(memory.get("sdpa_math_scores_device_fraction") or 0.0),
-                                                       device.memory_mb),
-                           int(memory.get("sdpa_math_min_chunk_rows") or 0), int(memory.get("sdpa_math_max_chunks") or 0),
-                           unit))
-        # `dtype`: the dtype the component runs at (`_run_dtype`, the DtypeEngine's resolution the executor receives); the
-        # run's bf16 flag is the profile's (`set_hardware_profile`)
-        from neurobrix.pytorch.prism.attention_scratch import triton_scratch
-        return triton_scratch(routes, NBXDtype[dtype], [bool(profile.has_native_bf16)] * len(profile.devices), dtype)
 
     def _op_workspace(self, profile):
         """(op_type, x_shape, x_width, out_width) -> the bytes the compiled engine's implementation of an op holds beside
@@ -1699,31 +1632,6 @@ class PrismSolver:
         from it (the matrix unit's contiguous frames and dense result unpriced; the result counted twice) (M3)."""
         if profile is None or not profile.devices:
             return None
-        if engine_of(getattr(self, "_mode", "compiled")) == "triton":
-            from nbxtensor.ops import conv_wrappers as _cw
-            from nbxtensor.ops.operand import Spec
-            from nbxtensor.ops.matrix_units import matrix_unit
-            from neurobrix.core.config.loader import vendor_config_for_device
-            units = []
-            for device in profile.devices:
-                brand = getattr(getattr(device, "brand", None), "value", getattr(device, "brand", None))
-                units.append(matrix_unit(vendor_config_for_device(brand, device.architecture,
-                                                                  getattr(device, "compute_capability", None),
-                                                                  model=getattr(device, "name", None))))
-            half = dtype if dtype and _itemsize.itemsize(dtype) == 2 else "float16"
-            names = {2: half, 4: "float32", 8: "float64"}
-
-            def triton_declared(x_shape, w_shape, attrs, x_width, out_width):
-                x = Spec.contiguous(tuple(int(d) for d in x_shape), names[int(x_width)])
-                w = Spec.contiguous(tuple(int(d) for d in w_shape), names[int(x_width)])
-                worst = 0
-                for unit in units:
-                    cost = _cw.conv3d_cost(x, w, attrs.get("stride", 1), attrs.get("padding", 0),
-                                           attrs.get("dilation", 1), int(attrs.get("groups", 1) or 1),
-                                           bool(attrs.get("has_bias")), names[int(out_width)], unit)
-                    worst = max(worst, cost.peak_bytes - sum(b.nbytes for b in cost.outputs))
-                return worst
-            return triton_declared
         from neurobrix.pytorch.prism.attention_scratch import vendor_memory
         from neurobrix.pytorch.prism.op_workspace import conv3d_workspace_bytes
         memory = vendor_memory(min(profile.devices, key=lambda d: d.memory_mb))
@@ -2035,18 +1943,8 @@ class PrismSolver:
         return why
 
     def _parked_cap_mb(self, dev: "DeviceState", profile) -> Optional[float]:
-        """What the Triton allocator's pool may keep PARKED on `dev` beside a new allocation, in MB (the pool's
-        answer, `nbxtensor.memory.pool_parked_cap_bytes`; `math.inf` unbounded), or None where a parked block never
-        sits beside one: a discrete card's driver refuses what it cannot serve and the pool is flushed and the request
-        retried, while a UNIFIED device serves the request beside it. So None on a discrete device, under the
-        compiled engine (no such pool), and with the pool off (`nbxtensor.memory.pool_enabled`)."""
-        import math
-        if engine_of(getattr(self, "_mode", "compiled")) != "triton" or not _nbx_memory.pool_enabled():
-            return None
-        if not _device_is_unified(dev.device_string, profile):
-            return None
-        cap = _nbx_memory.pool_parked_cap_bytes(*_vendor_arch(dev.spec), float(dev.spec.memory_mb) * (1 << 20))
-        return cap / (1 << 20) if cap else math.inf
+        """None on the PyTorch branch: the compiled engine has no Triton allocator pool."""
+        return None
 
     def _arena_door(self, container, strat_name: str, allocs, devices, component_memory) -> Optional[str]:
         """Why the plan `strat_name` proposes asks some device for one arena over its largest
@@ -2114,30 +2012,8 @@ class PrismSolver:
         return float(mem.activation_mb)
 
     def _pool_rules(self, profile) -> Optional[Dict[str, Any]]:
-        """The device allocator's rules a walk is replayed through — the pool's (the keywords of
-        `nbxtensor.memory.pool.simulate`) and the Triton hot loop's deferred queue (`drain_cliff`,
-        `drain_count`: dead tensors are freed together when either is reached) — or None where the
-        plan's engine has neither (the compiled engine). The parked cap is the pool's answer
-        (`nbxtensor.memory.pool_parked_cap_bytes`) for the profile's smallest device — the one the walk is budgeted
-        against — of the imposed rung where one is. The pool off (`nbxtensor.memory.pool_enabled`): no pool."""
-        if engine_of(getattr(self, "_mode", "compiled")) != "triton":
-            return None
-        if not _nbx_memory.pool_enabled():
-            return {"pooled": False}
-        if profile is None or not getattr(profile, "devices", None):
-            return {"parked_cap": 0}
-        from neurobrix.core.config.loader import get_vendor_config
-        spec = min(profile.devices, key=lambda d: d.memory_mb)
-        memory = (get_vendor_config(*_vendor_arch(spec)).get("memory", {}) or {})
-        total_mb = float(spec.memory_mb)
-        from neurobrix.pytorch.prism.memory_budget import DEFERRED_DRAIN_COUNT, door_mb, deferred_drain_retained_bytes
-        door = door_mb()
-        if door is not None:
-            total_mb = min(total_mb, float(door))
-        return {"parked_cap": _nbx_memory.pool_parked_cap_bytes(*_vendor_arch(spec), total_mb * (1 << 20)),
-                # the hot loop's deferred queue: dead tensors freed together at the cliff or the count (`DeferredFrees`)
-                "drain_cliff": int(deferred_drain_retained_bytes(memory, profile_label=str(getattr(spec, "architecture", "") or ""))),
-                "drain_count": DEFERRED_DRAIN_COUNT}
+        """None on the PyTorch branch: the compiled engine has no Triton allocator pool or deferred drain queue."""
+        return None
 
     def _triton_arena_factor(self, on: Optional["DeviceState"] = None) -> float:
         """The Triton arena's hold over the walked activations while a component runs whole, as the vendor file of the
@@ -2353,15 +2229,16 @@ class PrismSolver:
         (the engine never refuses — the owner, 2026-10-03 22:35); a lower rung no strategy fits keeps
         the rung above, said. Behind the census door the rung is imposed and this is not done.
         """
+        from neurobrix.pytorch.prism.runtime_widths import TRITON_ENGINES
+        if mode in TRITON_ENGINES:     # refused before any plan is built: a graphless component never reaches the deeper refusals
+            raise ValueError(f"PrismSolver.solve: PyTorch Prism does not plan Triton engine {mode!r} "
+                             f"(use neurobrix.triton.prism.solver)")
         from neurobrix.pytorch.prism.memory_budget import memory_ladder_mb
-        self._unified_rung_cap_mb = None
-        self._host_declined = set()      # strategies whose host side overshot the reading at this rung
+        self._unified_rung_cap_mb, self._host_declined = None, set()   # strategies whose host side overshot the reading at this rung
         host = memory_state()
         unified = [d for d in profile.devices if d.has_unified_memory]
-        descends = bool(unified and host.measured and not _census_shadow_active()
-                        and not os.environ.get("NBX_PRISM_BUDGET_MB"))
-        log = logging.getLogger(__name__)
-        tried = []
+        descends = bool(unified and host.measured and not _census_shadow_active() and not os.environ.get("NBX_PRISM_BUDGET_MB"))
+        log, tried = logging.getLogger(__name__), []
         try:
             plan = self._solve_at_rung(container, profile, input_config, serve_mode=serve_mode, mode=mode)
         except RuntimeError as refusal:
@@ -2374,8 +2251,7 @@ class PrismSolver:
             # no lower rung fits either: each lower solve resets it.
             _said = (list(self._rejected), self._layer_streaming_declined, list(self._strategies_tried))
             rung = min(d.budget_mb for d in self._prepare_devices(profile) if d.spec.has_unified_memory)
-            plan = None
-            last = refusal                # the refusal of the rung named beside it, not the first one's
+            plan, last = None, refusal   # the refusal of the rung named beside it, not the first one's
             for lower in reversed([r for r in memory_ladder_mb() if r < rung]):
                 tried.append((int(rung), "refused", None))
                 self._unified_rung_cap_mb = float(lower)
@@ -2454,6 +2330,19 @@ class PrismSolver:
                 f"the pool's declared {pool_mb:.0f} MB and is not traded for a slower one — free the memory (another "
                 f"process holds it) or plan under a smaller profile")
         return plan
+
+    def _shut_door(self, plan, dev, planned_mb: float, label: str) -> bool:
+        """The execution door (`memory_budget.execution_door`) on the card `dev` for the `planned_mb` the plan places
+        there, read against its live free figure: refused, the plan carries the verdict under `label` and the door's
+        figures (`execution_door_mb`, what a busy re-plan says the fast plan needs against what is free). True when
+        it refused. An expert card is never unified (`_spread_experts` takes none): its spec's flag reads False."""
+        why = execution_door(DeviceReading(kind="device", capacity_mb=float(dev.capacity_mb), free_mb=float(dev.live_free_mb),
+            unified=bool(getattr(dev.spec, "has_unified_memory", False)), held_by_others_mb=float(dev.live_held_mb or 0.0),
+            measured=True, source=str(dev.budget_note or "")), planned_mb)
+        if why:
+            plan.execution_door, plan.execution_door_mb = f"{label}: {why}", {
+                "device": dev.device_string, "planned_mb": planned_mb, "free_mb": float(dev.live_free_mb)}
+        return bool(why)
 
     def _solve_at_rung(
         self, container: "NBXContainer", profile: PrismProfile, input_config: Optional[InputConfig] = None,
@@ -2898,8 +2787,9 @@ class PrismSolver:
         # Sort candidates by rank (the physical order), then by the measured time inside the rank (the estimate,
         # when the profile carries measured facts), then by score — docs/design/prism-fastest-plan-that-fits.md §2b.
         def _priced(group):
-            """`group` timed (`_estimate_times`), once what its best rank owes is measured (`owed_facts.measure_owed`)."""
-            OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile)
+            """`group` timed (`_estimate_times`), once what its best rank owes is measured (`owed_facts.measure_owed`)
+            — on a busy re-plan, within what is free now (`_busy_caps`, `solve_smart`)."""
+            OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile, getattr(self, "_busy_caps", None))
             return self._estimate_times(group, container, input_config, profile, target_dtype_str,
                                         component_memory=component_memory, devices=devices)
         self._time_estimates = _priced(order_candidates(candidates, {}))
@@ -2911,10 +2801,7 @@ class PrismSolver:
         # Strategies ranked by score
 
         # Pick best strategy, validating KV cache fits
-        allocations = None
-        chosen_strategy = None
-        kv_cache_plan = None
-        chosen_devices = None
+        allocations = chosen_strategy = kv_cache_plan = chosen_devices = None
 
         # a rank reached once every better candidate is turned down is measured and timed before it is ordered
         for best in OF.each_rank_priced(ranked, _priced, self._time_estimates):
@@ -3269,12 +3156,10 @@ class PrismSolver:
             plan.layer_stream_swapped = sorted(name for name, part in _parts.items() if part.swapped)
             plan.layer_stream_resident = {name: list(part.resident) for name, part in _parts.items() if part.resident}
             for _rn, _held in plan.layer_stream_resident.items():
-                _p = _parts[_rn]
-                _kept = sum(_p.segments[i].weight_bytes for i in _held)
-                plan.selection_reason = (
-                    f"{plan.selection_reason} — {_rn}: {len(_held)} of {len(_p.segments)} pieces "
-                    f"({_kept / 2 ** 20:,.0f} MB) held between runs, "
-                    f"{(_p.total_weight_bytes - _kept) / 2 ** 20:,.0f} MB streamed per run")
+                _p, _kept = _parts[_rn], sum(_parts[_rn].segments[i].weight_bytes for i in _held)
+                plan.selection_reason = (f"{plan.selection_reason} — {_rn}: {len(_held)} of {len(_p.segments)} pieces "
+                                         f"({_kept / 2 ** 20:,.0f} MB) held between runs, "
+                                         f"{(_p.total_weight_bytes - _kept) / 2 ** 20:,.0f} MB streamed per run")
             if plan.layer_stream_swapped:
                 plan.selection_reason = (
                     f"{plan.selection_reason} — {', '.join(plan.layer_stream_swapped)}: the values between "
@@ -3357,7 +3242,6 @@ class PrismSolver:
         # THE EXECUTION DOOR (the owner, 2026-10-25 15:16): the plan was sized by each pool's declared fact; what is
         # free NOW decides only whether it runs. A pool holding less than the plan places on it refuses by name — what
         # holds the memory is said — and the plan is never traded for a slower one.
-        from neurobrix.pytorch.prism.memory_budget import execution_door as _door, DeviceReading as _DR
         def _on_demand_peak_mb(_d) -> float:
             """A plan that loads on demand holds ONE component at a time on `_d`: the dearest of them as it holds it
             — a `zero3:` component its resident part and its activations (its blocks stream), an expert store its
@@ -3386,13 +3270,7 @@ class PrismSolver:
                 _planned = float(_d.used_mb) if _d.used_mb > 0 else _on_demand_peak_mb(_d)
             if getattr(_d, "live_free_mb", None) is None or _planned <= 0:
                 continue
-            _r = _DR(kind="device", capacity_mb=float(_d.capacity_mb), free_mb=float(_d.live_free_mb),
-                     unified=bool(getattr(getattr(_d, "spec", None), "has_unified_memory", False)),
-                     held_by_others_mb=float(getattr(_d, "external_used_mb", 0.0) or 0.0), measured=True,
-                     source=str(getattr(_d, "budget_note", "") or ""))
-            _why = _door(_r, _planned)
-            if _why:
-                plan.execution_door = f"{_d.device_string}: {_why}"
+            if self._shut_door(plan, _d, _planned, _d.device_string):
                 break
         # The cards an expert store holds whole blocks on (`_spread_experts`) are not the plan's devices, and hold its
         # blocks' experts and the live activations of their MoE ops: the same door, card by card.
@@ -3408,12 +3286,7 @@ class PrismSolver:
                 _r_mb = self._moe_op_reserve_mb(_owner, (self._expert_topology or {}).get(_owner).layers)
                 _planned = float(_v["cache_mb"]) + (_r_mb if _r_mb is not None
                                                     else self._live_activation_mb(plan.component_memory[_owner]))
-                _r = _DR(kind="device", capacity_mb=float(_d.capacity_mb), free_mb=float(_d.live_free_mb),
-                         unified=False, held_by_others_mb=float(getattr(_d, "external_used_mb", 0.0) or 0.0),
-                         measured=True, source=str(getattr(_d, "budget_note", "") or ""))
-                _why = _door(_r, _planned)
-                if _why:
-                    plan.execution_door = f"{_c} (experts of blocks {_v['blocks']}): {_why}"
+                if self._shut_door(plan, _d, _planned, f"{_c} (experts of blocks {_v['blocks']})"):
                     break
         _from_rung = getattr(self, "_op_tiling_from_rung", None)
         if _from_rung:
@@ -3525,7 +3398,8 @@ class PrismSolver:
         """Step 7.9 of `_solve_at_rung`: the plan's host footprint on its engine, and the weight reader's ceiling it was
         priced at (`plan.load_ceiling`, declared to the loaders)."""
         from neurobrix.pytorch.prism.host_footprint import host_footprint, process_footprint_now
-        from neurobrix.triton.weight_loader import is_block_key   # torch-free
+        from neurobrix.pytorch.prism.layer_partition import hold_on_host
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         _engine = engine_of(self._mode)
         _base = (getattr(profile.cpu, "runtime_base_mb", None) or {}).get(_engine) if profile.cpu else None
         _args = (plan, self._weight_sizes_by_component(container), container.get_shard_sizes(), _engine,
@@ -3537,8 +3411,12 @@ class PrismSolver:
                    **self._streamed_loads(plan))
         # the weight reader's ceiling (its parallel reads grow by their own measure up to it, core.workspace): the most
         # reads in flight whose host bytes this plan can hold, priced here as the loader would hold them
-        load_ceiling.settle(plan, profile, lambda k: host_footprint(*_args, **_kw, load_workers=k),
-                            self._unified_host_pool_mb, self._less_the_system_share)
+        _price = lambda k: host_footprint(*_args, **_kw, load_workers=k)
+        load_ceiling.settle(plan, profile, _price, self._unified_host_pool_mb, self._less_the_system_share)
+        # Prism's host tier: the streamed pieces the host RAM left by this footprint holds between runs, priced again
+        if hold_on_host(plan, getattr(self, "_layer_stream_partitions", None),
+                        lambda: self._reentered_components(container), self._host_budget_mb(profile), profile):
+            load_ceiling.settle(plan, profile, _price, self._unified_host_pool_mb, self._less_the_system_share)
 
     def _streamed_loads(self, plan) -> Dict:
         """The host estimate's view of what a plan loads at a time (`host_footprint.streamed_loads`), from the
@@ -3927,15 +3805,19 @@ class PrismSolver:
                                    f"other applications) — the smaller plan does not fit either: {busy.execution_door}")
             free_now = host_free if host_free is not None else min(caps.values())
             # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning —
-            # what the fast plan lacks, both plans' honest times, and what the user can do about it.
-            _fp = plan.host_footprint or {}
-            _need = (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20)
-            _short = max(0.0, _need - float(free_now))
-            _t = lambda x: (f"~{x:,.0f} s" if x < 3600 else f"~{x / 3600:.1f} h") if x is not None else "not estimated"
-            note = (f"machine busy: {held:.0f} MB taken by other applications — the fast plan {first[0]} "
-                    f"({_t(getattr(plan, 'estimated_s', None))}) lacks {_short:,.0f} MB of the {free_now:.0f} MB free now; "
-                    f"running {busy.strategy} instead ({_t(getattr(busy, 'estimated_s', None))}); close an application to "
-                    f"get the fast plan back")
+            # what the fast plan needs against what is free, both plans' honest times where they are estimated, and what
+            # the user can do about it. On a card the figures are the door's own (`execution_door_mb`); on a unified
+            # pool the host side the unified door reads. The host side stood for a card too: Sana on a V100-16GB with
+            # 3 452 MB free read "lacks 30,088 MB" on the compiled engine and "lacks 0 MB" on the Triton one.
+            _dm, _fp = (plan.execution_door_mb if host_free is None else None), plan.host_footprint or {}
+            _need, _free, _where = ((_dm["planned_mb"], _dm["free_mb"], f"on {_dm['device']}") if _dm else (
+                (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
+            # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
+            _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
+            note = (f"machine busy: {held:.0f} MB taken by other applications — the fast plan {first[0]}"
+                    f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
+                    f"it lacks {max(0.0, _need - _free):,.0f} MB; running {busy.strategy} instead{_t(getattr(busy, 'estimated_s', None))}, "
+                    f"which fits what is free; close an application to get the fast plan back")
             logging.getLogger(__name__).warning("Prism: %s", note)
             _log.debug(f"   [Prism] {note}")
             busy.selection_reason = f"{note}; {busy.selection_reason}"
@@ -3953,8 +3835,11 @@ class PrismSolver:
             return {}, None, 0.0
         devs = self._prepare_devices(profile)
         caps = {d.device_string: float(d.live_free_mb) for d in devs if getattr(d, "live_free_mb", None) is not None}
-        held = sum(max(0.0, float(d.budget_mb) - float(d.live_free_mb)) for d in devs
-                   if getattr(d, "live_free_mb", None) is not None)
+        # what the reading says other processes hold (`live_held_mb`); the budget less the free figure where it says
+        # nothing — on the Triton engine the budget is net of the runtime's measured growth, and that difference read
+        # 11 482 MB "taken by other applications" where the card's reading said 12 390 (V100-16GB, Sana)
+        held = sum(max(0.0, float(d.budget_mb) - float(d.live_free_mb)) if d.live_held_mb is None else float(d.live_held_mb)
+                   for d in devs if getattr(d, "live_free_mb", None) is not None)
         host = memory_state()
         unified = any(getattr(d, "has_unified_memory", False) for d in (profile.devices or []))
         host_free = float(host.available_mb) if (unified and getattr(host, "measured", False)) else None
@@ -4356,19 +4241,7 @@ class PrismSolver:
             if weight_bytes is None:
                 weight_bytes = sum(int(s * dtype_mult)
                                    for s in shard_sizes.get(comp.name, {}).values())
-            # The arena the Triton loader allocates for it whole, and for an expert store's dense part: the library's
-            # layout at the loader's held dtypes (COST.md section 2), never the weights times a multiplier.
             arena_bytes = dense_arena_bytes = None
-            from neurobrix.pytorch.prism.host_footprint import engine_of as _engine_of
-            if _engine_of(getattr(self, "_mode", "compiled")) == "triton":
-                from nbxtensor.memory.layout import arena_layout
-                _held = _held_weight_sizes(_executed, comp_dtype_str)
-                arena_bytes = None if _held is None else arena_layout(_held).total_bytes
-                _topo = self._expert_topology.get(comp.name)
-                if _topo is not None:
-                    _held = _held_weight_sizes(_executed, comp_dtype_str, exclude=frozenset(
-                        n for l in _topo.layers for n in l.expert_weight_names))
-                    dense_arena_bytes = None if _held is None else arena_layout(_held).total_bytes
 
             # Activation memory
             activation_bytes = 0
@@ -4439,27 +4312,22 @@ class PrismSolver:
                         dict(ap.symbol_map or {}), int(dtype_bytes), widths or {})   # its operand casts kept
                     # Second pass (tiling-aware) only when first pass found
                     # overflow_ops AND we have a real budget to reason about.
-                    # this request's decision only: a component priced again starts with no tiled conv
-                    self.__dict__.setdefault("_conv_tiles", {})[comp.name] = {}
+                    # this request's decision only: a component priced again starts with no tiled conv.
+                    # It stays empty unless an op outgrows the card below: with none, no conv runs in
+                    # bands and every conv is priced whole (also when only the in-place adds re-price it).
+                    conv_tiles = self.__dict__.setdefault("_conv_tiles", {})[comp.name] = {}
                     self.__dict__.setdefault("_conv_band_bytes", {})[comp.name] = {}
                     if smallest_gpu_bytes > 0 and ap.overflow_ops:
                         fusion_uids = self._identify_fusion_upsample_uids(
                             comp.graph, ap.overflow_ops, input_config,
                             dtype_bytes, smallest_gpu_bytes,
                         )
-                        # Also zero out F2a pixel_shuffle broadcast-aware
-                        # chain ops (expand/clone/view return stride-0
-                        # views or sentinel proxies at runtime — see
-                        # tiling_engine.py:_detect_pixel_shuffle_broadcast_chains
-                        # and the BroadcastClonePyroxy interceptor wiring).
-                        # The chain's proxies avoid the allocation only where the TilingEngine's interceptor
-                        # wraps an NBXTensor (the Triton engines): on a torch tensor (compiled, sequential) its
-                        # clone is a real `clone(contiguous)` (tiling_engine `_clone_proxy`). Priced at zero for
-                        # every engine, Sana 4K's VAE peaked IN aten.clone::5 at 24 928 MB on the sequential
-                        # engine for an in-op figure of 13 066 (2026-10-22). The chains are the TilingEngine's own
-                        # detection (`_detect_pixel_shuffle_broadcast_chains`): one function for both.
-                        f2a_uids = (self._pixel_shuffle_chain_proxy_uids_of_the_engine(comp.graph)
-                                    if _engine_of(getattr(self, "_mode", "compiled")) == "triton" else set())
+                        # On a torch tensor (compiled, sequential) a pixel_shuffle broadcast chain's
+                        # clone is a real `clone(contiguous)` (tiling_engine `_clone_proxy`), not a
+                        # BroadcastClonePyroxy sentinel. Priced at zero for compiled/sequential, Sana 4K's
+                        # VAE peaked IN aten.clone::5 at 24 928 MB on the sequential engine for an in-op
+                        # figure of 13 066 (2026-10-22). So the PyTorch Prism leaves f2a_uids empty.
+                        f2a_uids = set()
                         # S5 gate: include chain intermediates in
                         # zero_alloc so Prism's cascade accepts
                         # single_gpu on 16g and routes VAE to GPU
@@ -4711,13 +4579,8 @@ class PrismSolver:
         # no profile. A profile with no device places every component on the host
         # (`cpu_execution`) and Triton has no host compute backend
         # (`strategies/triton/cpu_execution.py`): the host's own answer is priced, on either branch.
-        from neurobrix.pytorch.prism.runtime_widths import TRITON_ENGINES
-        if self._mode in TRITON_ENGINES and profile is not None and profile.devices:
-            from neurobrix.triton.dtype import profile_triton_stores_fp64
-            stores_fp64 = profile_triton_stores_fp64(profile)
-        else:
-            from neurobrix.core.dtype.config import profile_device_supports_fp64
-            stores_fp64 = profile_device_supports_fp64(profile)
+        from neurobrix.core.dtype.config import profile_device_supports_fp64
+        stores_fp64 = profile_device_supports_fp64(profile)
         operands = profile.attention_operands if profile is not None else "widest"
         tensors = comp.graph.get("tensors", {})
         symbol_map = profiler.build_symbol_map(input_config, placement_floor=True)
@@ -5256,9 +5119,8 @@ class PrismSolver:
             C = P.prefill_chunk_candidates(page, rows)[-1]
             return C, (f"chunks of {C} rows: the rows the plan prices a served turn's prefill at (whole pages of "
                        f"{page}); the {self._mode} engine keeps {UNTIMED} to choose among them")
-        record = PC.chunk_record(Path(str(container.cache_path)), vendor, arch, cls,
-                                 "triton" if self._mode == "triton" else "triton-sequential")
-        return PC.choose(record, P.prefill_chunk_candidates(page, rows), rows, PC.certified_times(vendor, arch, cls))
+        raise ValueError(f"PrismSolver._prefill_chunk: PyTorch Prism does not price Triton engine {self._mode!r} "
+                         f"(use neurobrix.triton.prism.solver)")
 
     def _apply_attention_correction(
         self, comp, activation_bytes: int, manifest: dict, dtype_str: str, profiled: bool
@@ -5322,26 +5184,6 @@ class PrismSolver:
         as shared. A census shadow (`kernels/census.py`) sees no card and carries the machine's
         plan, not the room's: its reading is the profile's capacity as a dedicated card, or the
         rung the NBX_PRISM_BUDGET_MB door names (the census enumerating every rung)."""
-        try:
-            from neurobrix.kernels import census as _census
-            shadow = _census.active()
-        except Exception:  # noqa: BLE001
-            shadow = False
-        if shadow:
-            if dev.has_unified_memory:
-                return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(dev.memory_mb),
-                                     source="census shadow: the profile's capacity")
-            # a dedicated card in the shadow: the card AS A RUN READS IT, from the profile's measured runtime facts —
-            # the plan the census derives keys from is the plan the run makes (rule 4: the coverage check's plan)
-            total, ctx = getattr(dev, "runtime_total_mb", None), getattr(dev, "runtime_context_mb", None)
-            if total is None or ctx is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: the census shadow plans {dev.get_device_string()} as a run reads it, and the profile "
-                    f"carries no measured runtime_total_mb / runtime_context_mb for it (the profile is generated with them "
-                    f"by autodetect on the machine; a run reads them live)")
-            return DeviceReading(kind="device", capacity_mb=float(total), free_mb=float(total) - float(ctx),
-                                 own_context_mb=float(ctx), measured=True,
-                                 source="census shadow: the profile's measured runtime total and context")
         if dev.has_unified_memory:
             free = float(host.available_mb) if getattr(host, "measured", False) else float(capacity)
             # A plan taken under a PROFILE may not assume more host memory than that profile
@@ -5633,6 +5475,7 @@ class PrismSolver:
                 recommended_mb=recommended,
                 host_memory=host,
                 live_free_mb=(float(reading.free_mb) if (reading.measured and not _census_shadow_active()) else None),
+                live_held_mb=float(reading.held_by_others_mb) if reading.measured and not _census_shadow_active() else None,
             ))
         devices.sort(key=lambda d: (-d.capacity_mb, d.device_string))
         return devices
@@ -5650,6 +5493,7 @@ class PrismSolver:
                 recommended_mb=d.recommended_mb,
                 host_memory=d.host_memory,
                 live_free_mb=d.live_free_mb,
+                live_held_mb=d.live_held_mb,
                 budget_mb=d.budget_mb,
                 tile_rung_mb=d.tile_rung_mb,
                 budget_note=d.budget_note,
@@ -7962,7 +7806,7 @@ class PrismSolver:
         if not getattr(input_config, "guidance_passes", None) or getattr(input_config, "flow", None) is None:
             return []
         topology = self._flow_topology(container)
-        from neurobrix.triton.cfg.engine import guidance_embedding_component
+        from neurobrix.core.cfg_steps import guidance_embedding_component
         if guidance_embedding_component(topology) is not None:
             return []
         return [c for c in ((topology.get("flow") or {}).get("loop") or {}).get("components") or []
@@ -9030,7 +8874,7 @@ class PrismSolver:
         _normalized: Dict[str, Any] = {}
         _cap_mb = self._max_allocation_mb(target)
         _parked_mb = self._parked_cap_mb(target, profile)
-        _fit_slack = None if _parked_mb is None else _nbx_memory.pool_fit_slack(*_vendor_arch(target.spec))
+        _fit_slack = None
 
         def _no(reason: str, crowded: bool = False, comp: Optional[str] = None):
             return None, reason, (crowded, comp)
@@ -9066,7 +8910,7 @@ class PrismSolver:
             # holding their non-block weights (most of a VAE: `mid_block.resnets.N` is not a block
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
             from neurobrix.pytorch.prism.layer_partition import flow_reads_by_name
-            from neurobrix.triton.weight_loader import is_block_key   # torch-free
+            from neurobrix.nbx.weight_presence import is_block_key   # torch-free
             _topology = self._flow_topology(container)
             _read = [name for name in streamed
                      if flow_reads_by_name(name, graphs.get(name), _topology)]
@@ -9577,9 +9421,6 @@ class PrismSolver:
         narrows by in `_load_constant_triton`); the DtypeEngine `device_supports_fp64` (what
         `DtypeEngine.storage_dtype` narrows by in `_load_constant_native`)."""
         spec = dev.spec
-        if engine_of(getattr(self, "_mode", "compiled")) == "triton":
-            from neurobrix.triton.dtype import triton_stores_fp64
-            return triton_stores_fp64(getattr(spec.brand, "value", spec.brand), spec.architecture)
         from neurobrix.core.dtype.config import device_supports_fp64
         return device_supports_fp64(dev.device_string, getattr(spec.brand, "value", spec.brand),
                                     spec.architecture)
@@ -9699,8 +9540,8 @@ class PrismSolver:
                 self._bf16_fp16_safe_cache = result
                 return result
 
-        # The question is the library's: do all the floating weights fit float16's range? Prism decides placement with the answer.
-        from nbxtensor.io.safetensors import fp16_range_scan
+        # Container-level float16 range check lives in nbx/ (no torch, no nbxtensor); Prism decides placement.
+        from neurobrix.nbx.safetensors_scan import fp16_range_scan
 
         shards = [shard for comp_dir in sorted(components_dir.iterdir())
                   for shard in sorted((comp_dir / "weights").glob("*.safetensors"))]
@@ -10334,12 +10175,9 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    if getattr(plan, "layer_stream_chunks", None):
-        rec["layer_stream_chunks"] = {k: [dict(c) for c in v] for k, v in plan.layer_stream_chunks.items()}
-    if getattr(plan, "layer_stream_swapped", None):
-        rec["layer_stream_swapped"] = list(plan.layer_stream_swapped)
-    if getattr(plan, "layer_stream_resident", None):
-        rec["layer_stream_resident"] = {k: list(v) for k, v in plan.layer_stream_resident.items()}
+    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held"):
+        if getattr(plan, _key, None):
+            rec[_key] = copy.deepcopy(getattr(plan, _key))
     if plan.host_footprint:
         rec["host_footprint"] = dict(plan.host_footprint)
     if getattr(plan, "refused_devices", None):

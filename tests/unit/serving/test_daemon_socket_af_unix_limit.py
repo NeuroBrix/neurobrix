@@ -15,7 +15,7 @@ import pytest
 
 from neurobrix.serving.protocol import (
     DEFAULT_WINDOWS_PORT,
-    _configure,
+    Instance,
     af_unix_max_bytes,
     recv_message,
     resolve_unix_socket_path,
@@ -36,7 +36,7 @@ def test_short_home_keeps_default_socket_path_unchanged(tmp_path):
     short_dir = tmp_path / "nbx"
     short_dir.mkdir()
     for plat in ("linux", "darwin"):
-        inst = _configure(plat, {}, daemon_dir=short_dir)
+        inst = Instance(plat, {}, daemon_dir=short_dir)
         assert inst.socket_path == short_dir / "daemon.sock"
         assert inst.pid_path == short_dir / "daemon.pid"
         assert inst.log_path == short_dir / "daemon.log"
@@ -48,7 +48,7 @@ def test_long_home_linux_uses_xdg_runtime_dir_with_0700_dir(tmp_path):
     xdg = tmp_path / "xdg"
     xdg.mkdir(mode=0o700)
 
-    inst = _configure("linux", {"XDG_RUNTIME_DIR": str(xdg)}, daemon_dir=long_dir)
+    inst = Instance("linux", {"XDG_RUNTIME_DIR": str(xdg)}, daemon_dir=long_dir)
     assert inst.socket_path is not None
     assert len(str(inst.socket_path).encode("utf-8")) < 108
     assert inst.socket_path.parent.parent == xdg
@@ -68,14 +68,14 @@ def test_long_home_linux_uses_xdg_runtime_dir_with_0700_dir(tmp_path):
 def test_long_home_linux_falls_back_to_tmp_when_xdg_absent_or_too_long(tmp_path):
     long_dir = _long_home(tmp_path, "lin_fallback")
 
-    inst_absent = _configure("linux", {}, daemon_dir=long_dir)
+    inst_absent = Instance("linux", {}, daemon_dir=long_dir)
     assert inst_absent.socket_path is not None
     assert len(str(inst_absent.socket_path).encode("utf-8")) < 108
     assert inst_absent.socket_path.parent.parent == Path("/tmp")
 
     long_xdg = tmp_path / ("r" * 150)
     long_xdg.mkdir()
-    inst_long_xdg = _configure("linux", {"XDG_RUNTIME_DIR": str(long_xdg)}, daemon_dir=long_dir)
+    inst_long_xdg = Instance("linux", {"XDG_RUNTIME_DIR": str(long_xdg)}, daemon_dir=long_dir)
     assert inst_long_xdg.socket_path == inst_absent.socket_path
     assert len(str(inst_long_xdg.socket_path).encode("utf-8")) < 108
 
@@ -86,7 +86,7 @@ def test_long_home_darwin_uses_user_temp_dir_or_tmpdir_and_falls_back_to_tmp(tmp
     darwin_tmp.mkdir(mode=0o700)
 
     # 1. CS_DARWIN_USER_TEMP_DIR (short)
-    inst_darwin = _configure("darwin", {}, daemon_dir=long_dir, darwin_user_temp_dir=str(darwin_tmp))
+    inst_darwin = Instance("darwin", {}, daemon_dir=long_dir, darwin_user_temp_dir=str(darwin_tmp))
     assert inst_darwin.socket_path is not None
     assert len(str(inst_darwin.socket_path).encode("utf-8")) < 104
     assert inst_darwin.socket_path.parent.parent == darwin_tmp
@@ -96,7 +96,7 @@ def test_long_home_darwin_uses_user_temp_dir_or_tmpdir_and_falls_back_to_tmp(tmp
     # 2. TMPDIR (short) when CS_DARWIN_USER_TEMP_DIR is unavailable
     short_tmpdir = tmp_path / "td"
     short_tmpdir.mkdir(mode=0o700)
-    inst_tmpdir = _configure("darwin", {"TMPDIR": str(short_tmpdir)}, daemon_dir=long_dir, darwin_user_temp_dir="")
+    inst_tmpdir = Instance("darwin", {"TMPDIR": str(short_tmpdir)}, daemon_dir=long_dir, darwin_user_temp_dir="")
     assert inst_tmpdir.socket_path is not None
     assert len(str(inst_tmpdir.socket_path).encode("utf-8")) < 104
     assert inst_tmpdir.socket_path.parent.parent == short_tmpdir
@@ -104,7 +104,7 @@ def test_long_home_darwin_uses_user_temp_dir_or_tmpdir_and_falls_back_to_tmp(tmp
     # 3. Fallback to /tmp when TMPDIR is itself too long
     long_tmpdir = tmp_path / ("t" * 150)
     long_tmpdir.mkdir()
-    inst_fallback = _configure("darwin", {"TMPDIR": str(long_tmpdir)}, daemon_dir=long_dir, darwin_user_temp_dir="")
+    inst_fallback = Instance("darwin", {"TMPDIR": str(long_tmpdir)}, daemon_dir=long_dir, darwin_user_temp_dir="")
     assert inst_fallback.socket_path is not None
     assert len(str(inst_fallback.socket_path).encode("utf-8")) < 104
     assert inst_fallback.socket_path.parent.parent == Path("/tmp")
@@ -117,9 +117,9 @@ def test_two_different_long_homes_never_collide_and_server_client_agree(tmp_path
     xdg.mkdir(mode=0o700)
     env = {"XDG_RUNTIME_DIR": str(xdg)}
 
-    srv_a = _configure("linux", env, daemon_dir=home_a)
-    cli_a = _configure("linux", env, daemon_dir=home_a)
-    srv_b = _configure("linux", env, daemon_dir=home_b)
+    srv_a = Instance("linux", env, daemon_dir=home_a)
+    cli_a = Instance("linux", env, daemon_dir=home_a)
+    srv_b = Instance("linux", env, daemon_dir=home_b)
 
     assert srv_a.socket_path == cli_a.socket_path
     assert srv_a.bind_address() == cli_a.connect_address() == str(srv_a.socket_path)
@@ -127,8 +127,8 @@ def test_two_different_long_homes_never_collide_and_server_client_agree(tmp_path
     assert srv_a.socket_path != srv_b.socket_path
 
     # Two distinct named NBX_SOCKET_PATHs under the same long dir also never collide.
-    named_1 = _configure("linux", {**env, "NBX_SOCKET_PATH": str(home_a / "one.sock")}, daemon_dir=home_a)
-    named_2 = _configure("linux", {**env, "NBX_SOCKET_PATH": str(home_a / "two.sock")}, daemon_dir=home_a)
+    named_1 = Instance("linux", {**env, "NBX_SOCKET_PATH": str(home_a / "one.sock")}, daemon_dir=home_a)
+    named_2 = Instance("linux", {**env, "NBX_SOCKET_PATH": str(home_a / "two.sock")}, daemon_dir=home_a)
     assert named_1.socket_path != named_2.socket_path
     assert named_1.pid_path == home_a / "one.pid"
     assert named_2.pid_path == home_a / "two.pid"
@@ -138,7 +138,7 @@ def test_private_socket_dir_refuses_symlink_and_tightens_loose_permissions(tmp_p
     long_dir = _long_home(tmp_path, "sec")
     xdg = tmp_path / "xdg"
     xdg.mkdir(mode=0o700)
-    inst = _configure("linux", {"XDG_RUNTIME_DIR": str(xdg)}, daemon_dir=long_dir)
+    inst = Instance("linux", {"XDG_RUNTIME_DIR": str(xdg)}, daemon_dir=long_dir)
     assert inst.socket_path is not None
     subdir = inst.socket_path.parent
 
@@ -162,7 +162,7 @@ def test_real_af_unix_bind_and_connect_with_150_char_home(tmp_path):
     long_dir = _long_home(tmp_path, "real_bind")
     xdg = tmp_path / "xdg"
     xdg.mkdir(mode=0o700)
-    inst = _configure(sys.platform, {"XDG_RUNTIME_DIR": str(xdg), "TMPDIR": str(xdg)}, daemon_dir=long_dir)
+    inst = Instance(sys.platform, {"XDG_RUNTIME_DIR": str(xdg), "TMPDIR": str(xdg)}, daemon_dir=long_dir)
     assert inst.socket_path is not None
     assert len(str(inst.socket_path).encode("utf-8")) <= af_unix_max_bytes(sys.platform)
 
@@ -188,7 +188,7 @@ def test_real_af_unix_bind_and_connect_with_150_char_home(tmp_path):
 
 def test_windows_is_unchanged_even_with_long_home(tmp_path):
     long_dir = _long_home(tmp_path, "win")
-    inst = _configure("win32", {}, daemon_dir=long_dir)
+    inst = Instance("win32", {}, daemon_dir=long_dir)
     assert inst.socket_path is None
     assert inst.family == socket.AF_INET
     assert inst.bind_address() == ("127.0.0.1", DEFAULT_WINDOWS_PORT)

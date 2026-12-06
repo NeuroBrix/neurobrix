@@ -48,10 +48,8 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Opti
 from neurobrix.core.dtype.config import compiled_constant_dtype, compiled_weight_dtype
 from neurobrix.core.dtype.entry_width import enters_at_built_width
 from neurobrix.pytorch.prism.layer_partition import is_seam_tensor
-from neurobrix.kernels.classification import canonical_aten
 from neurobrix.triton import dtype as _tdt
 from neurobrix.core.dtype.built_island import is_built_fp32_island   # the engines' one predicate
-from neurobrix.triton.weight_loader import stored_dtype_in_compute
 from nbxtensor.dtype import itemsize as _itemsize
 
 
@@ -228,9 +226,10 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
 
 
 def binding_signature(shape) -> Tuple:
-    """What the width rules read of a tensor's shape at a binding, and nothing more: `_Rules.rows` feeds only
-    `mm_store`'s "M <= 4" (no M for a tensor without dims), `_Rules.batch_rows` the same for a batched product's M (its
-    second-to-last extent), `_Rules.first_nonempty` only whether an extent is 0.
+    """What the width rules read of a tensor's shape at a binding, and nothing more. These PyTorch rules read one
+    thing: whether an extent is 0 (`_Rules.first_nonempty`, the second field). The two row fields are the Triton
+    branch's matmul store rule ("M <= 4", `triton/prism/runtime_widths.py`), kept here so both branches give one
+    signature for one shape; this branch's widths do not depend on them.
     Two bindings whose every queried tensor has the same signature give the same widths — the census memoises the
     pass on it across the hundreds of extent probes of one derivation (tools/derived_census.py `_widths_at`;
     the pass was 76 % of a Qwen3-Coder job, py-spy 2026-10-23). A rule that reads more of a shape extends this."""
@@ -275,35 +274,11 @@ def _name(dtype) -> str:
     return s
 
 
-def _nbx(name: str):
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
-    return parse_dtype(name)
-
-
-def _nbx_name(nbx) -> str:
-    """An NBXDtype's NAME. NBXDtype is an IntEnum: `str()` of a member is "NBXDtype.bfloat16" on
-    Python 3.10 but the bare number ("1") on 3.11+, where IntEnum.__str__ became int.__str__ — the
-    Mac's interpreter; the name is read from the member, never from its string."""
-    name = getattr(nbx, "name", None)
-    return _name(name if isinstance(name, str) else str(nbx))
-
-
 def _wider(a: str, b: str) -> str:
-    """The wider of two dtypes as the Triton engine's binary ops take it: nbxtensor's one rule
-    (`dtype.promotion.binary_result`, which the wrappers' `_wider_dtype` reads)."""
+    """The wider of two dtypes as binary ops take it: nbxtensor's one rule
+    (`dtype.promotion.binary_result`)."""
     from nbxtensor.dtype.promotion import binary_result
     return binary_result(a, b)
-
-
-def _triton_remap(name: str, c: str, stores_fp64: bool) -> str:
-    """An explicit dtype argument as the Triton branch resolves it —
-    `TritonSequence._parse_dtype` (`_compile_arg`): the half dtypes follow the compute half,
-    fp64 / complex128 are held as the branch holds them (`storage_dtype`)."""
-    if name == "bfloat16" and c == "float16":
-        return "float16"
-    if name == "float16" and c == "bfloat16":
-        return "bfloat16"
-    return _itemsize.storage_dtype(name, stores_fp64)
 
 
 def _aten_kwarg_remap(name: str, c: str) -> str:
@@ -387,12 +362,10 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
     if c not in _FLOAT:
         raise ValueError(f"runtime_widths: compute dtype {compute_dtype!r} is not a float dtype")
     if engine in TRITON_ENGINES:
-        rule = _TritonRules(dag, c, engine, has_native_bf16, contract, tiling, stores_fp64)
-    elif engine in ATEN_ENGINES:
-        rule = _AtenRules(dag, c, engine, has_native_bf16, contract, tiling, stores_fp64)
-    else:
-        raise ValueError(f"runtime_widths: engine {engine!r} is none of "
-                         f"{sorted(TRITON_ENGINES | ATEN_ENGINES)}")
+        raise ValueError(f"runtime_widths: PyTorch Prism does not price Triton engine {engine!r} (use triton.prism.runtime_widths)")
+    if engine not in ATEN_ENGINES:
+        raise ValueError(f"runtime_widths: engine {engine!r} is none of {sorted(ATEN_ENGINES)}")
+    rule = _AtenRules(dag, c, engine, has_native_bf16, contract, tiling, stores_fp64)
     tensors = dag.get("tensors") or {}
     ops = dag.get("ops") or {}
 
@@ -580,33 +553,6 @@ class _Rules:
         meta = self.tensors.get(tid) or {}
         return bool(meta.get("constant") and meta.get("constant_data") and not meta.get("is_computable"))
 
-    def mm_store(self, a: str, b: str, m: Optional[int], force: bool = False) -> str:
-        """The Triton mm/addmm store dtype — `mm` operand alignment (wrappers.py:2178-2224)
-        then `_matmul_out_dtype` (:1798-1861): fp32 if either operand is fp32; fp16 on
-        hardware without native bf16 -> fp32; a half with M <= 4 -> fp32; else the half."""
-        if "float32" in (a, b) or "float64" in (a, b):
-            return "float32"
-        a_eff = "bfloat16" if "bfloat16" in (a, b) else a      # :2217-2224 widest of the halves
-        # the store is the launcher's own rule (`launch_keys.matmul_out_dtype`), called — never a second copy
-        from nbxtensor.ops import launch_keys as _lk
-        from nbxtensor.dtype.nbx_dtype import NBXDtype as _D
-        return _lk.matmul_out_dtype(_D[a_eff], int(m) if m is not None else 1, bool(force), bool(self.native_bf16),
-                                    contract_half=bool(self.contract.safe)).name
-
-    def rows(self, tid: str) -> Optional[int]:
-        sh = self.shape_of(tid)
-        if not sh:
-            return None
-        m = 1
-        for d in sh[:-1]:
-            m *= int(d)
-        return m
-
-    def batch_rows(self, tid: str) -> Optional[int]:
-        """A batched product's M: the rows of one batch, the second-to-last extent (`linalg_wrappers.bmm`)."""
-        sh = self.shape_of(tid)
-        return int(sh[-2]) if len(sh) >= 2 else None
-
     def fused_input(self, uid: str) -> Optional[str]:
         """The upsample of a fused conv: the plan's pair when a plan is known, else the
         structural candidate (priced at the wider of fused and unfused by the caller)."""
@@ -629,292 +575,6 @@ class _Rules:
                 return False
             return not (len(shp) >= 2 and len(shp[1]) == 4 and int(shp[1][1]) == 1)
         return False
-
-
-class _TritonRules(_Rules):
-    """`TritonDtypeEngine.wrap_op` (triton/dtype.py:505-586) in its order, then the wrapper
-    the op lands in. Both Triton engines; their differences are named where they occur."""
-
-    def __init__(self, *a):
-        super().__init__(*a)
-        self.tseq = self.engine == "triton_sequential"
-        islands = self.contract.fp32_op_uids if self.half else ()
-        narrow = self.contract.narrow_op_uids if self.half else ()
-        self.fp32_constants = {
-            n for n in _tdt.fp32_constant_names(self.dag, narrow, islands)}
-
-    def complex_dtype(self, name: str) -> str:
-        # A complex output keeps the built complex type; NBX complex is complex64 at most
-        # (sequence.py:2688-2689; `_wrap_complex_output`, dtype.py:527-528, 624-654).
-        return _triton_remap(name, self.c, self.stores_fp64)
-
-    def remap_explicit(self, name: str) -> str:
-        return _triton_remap(name, self.c, self.stores_fp64)
-
-    def weight_dtype(self, tid: str, built: str) -> str:
-        # GraphExecutor._bind_fp32_constants (graph_executor.py:2063-2107) binds the
-        # constants of fp32-computing consumers in fp32, once, Triton engines only.
-        name = tid.split("::", 1)[1] if "::" in tid else tid
-        if name in self.fp32_constants:
-            return "float32"
-        if self.embedded_constant(tid):
-            # An embedded constant is bound by the loader's own rule (`constant_load_dtype`,
-            # GraphExecutor._load_constant_triton): its built dtype, a bf16 one decoded to the
-            # half compute dtype — swin2SR's fp32 coordinates table stayed fp32, canary's bf16
-            # positional table became fp16 (the census walk).
-            from nbxtensor.dtype.operands import constant_load_dtype
-            return constant_load_dtype(built, self.c, self.stores_fp64)
-        # The Triton loader's rule for every weight of a shard (`stored_dtype_in_compute`): a half
-        # weight follows the compute half, fp32 is narrowed under a half compute, anything else
-        # (an fp16 weight under an fp32 plan) keeps its stored dtype.
-        return _nbx_name(stored_dtype_in_compute(_nbx(built), _nbx(self.c)))
-
-    def amp_fp32_out(self, op=None, narrowed: bool = False) -> str:
-        # `_wrap_fp32_internal_compute_dtype_output`: fp32 compute; the output is the engine's
-        # own rule, CALLED — `amp_fp32_output_dtype`: C = bf16 -> bf16 on a bf16 graph, fp32
-        # on another; C = fp16 -> C only when the component is activations_fp16_safe
-        # (`_NBX_ACTIVATIONS_FP16_SAFE`, set from the contract, sequence.py:3025-3029) or the
-        # op is in the record's narrow set, else fp32. Under fp16 the cast back is the
-        # single-tensor one: a TUPLE result (`native_layer_norm`, `native_group_norm` — the
-        # op's built outputs are several) keeps the fp32 its kernel wrote from the fp32
-        # inputs (triton/dtype.py `cast_back`, the fp16 contract held byte-identical by
-        # decision 2026-09-28). Measured by the census walk: Kokoro's albert projections and
-        # PixArt's VAE attention read the norm's output in fp32.
-        # The op's built output dtype is the floor of the cast back: the vendor's own fp32
-        # island in a half graph is narrowed by the narrow set only, never by the flag.
-        # a tuple result (a `native_*_norm`) is cast back like a tensor since 2026-10-25 (`_cast_floats_to` in the
-        # fp32-internal wrap under fp16 too): no tuple rule
-        return _tdt.amp_fp32_output_dtype(self.c, self.graph_dtype, self.contract.safe, narrowed,
-                                          _tdt.built_output_dtype_name(op))
-
-    def op_dtype(self, uid, op, ins, w) -> str:
-        c = self.c
-        op_type = op.get("op_type", "")
-        name = canonical_aten(op_type.split("::")[-1].split(".")[0])
-        fl = self.floats(ins, w)
-        explicit = _explicit_dtype(op)
-
-        # A fused conv writes its output at its PRE-INPUT's dtype:
-        # `tiled_upsample_conv2d` (nbxtensor/ops/fused_upsample_conv.py:804-807). Its
-        # interceptor (tiling_engine.py:1494-1504) is not self_manages_dtype, so wrap_op
-        # applies — but the proxy is no float tensor and passes every cast untouched.
-        up = self.fused_input(uid) if name in _CONV else None
-        fused = None
-        if up is not None:
-            pre = (self.ops[up].get("input_tensor_ids") or [None])[0]
-            fused = w[pre] if pre in w and w[pre] in _FLOAT else c
-            if self.tiling is not None:
-                return fused
-
-        r = self._rule(uid, op, name, fl, explicit, ins)
-        if fused is not None:                     # plan unknown: the wider of the two
-            r = _wider(r, fused)
-        return r
-
-    def _rule(self, uid, op, name, fl, explicit, ins) -> str:
-        c = self.c
-        # Casts and creations carry the dtype they are told (sequence.py:2580-2582).
-        if explicit is not None and (name in _CASTS or not fl or name.endswith("_like")
-                                     or name.startswith("new_")):
-            return self.remap_explicit(explicit)
-        # dtype.py:533-535 — a contract island computes AND stores fp32 whatever its class
-        # (`_wrap_fp32` overrides `_NBX_COMPUTE_DTYPE` for a self-managed conv, :573-610).
-        # triton_sequential wraps `custom::rms_norm` with no op_uid (sequential.py:176-179):
-        # islands and the narrow set never reach it there.
-        seq_rms = self.tseq and op.get("op_type") == "custom::rms_norm"
-        if self.half and not seq_rms and uid in self.contract.fp32_op_uids:
-            return "float32"
-        if (self.half and not seq_rms and uid in self.contract.narrow_op_uids
-                and name in _tdt.AMP_FP32_OPS):                            # :536-537
-            return self.amp_fp32_out(op, narrowed=True)
-        r = self._class_rule(uid, op, name, fl, ins)
-        if explicit is not None:
-            r = _wider(r, self.remap_explicit(explicit))
-        return r
-
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
-        """`TritonDtypeEngine.wrap_op`'s wrapper (triton/dtype.py), in its order, and the copies it makes — `_wrap_fp32`
-        and the fp32-internal wrap `.to(float32)` every half operand, `_wrap_lower_precision` `.to(C)`s every operand
-        not at C, `_wrap_promote` widens the narrower ones (no wrapper reads its loads wide today:
-        `_nbx_widens_on_load` is set on none) — then a self-managed wrapper's own operand alignment, the very
-        functions it calls (`launch_keys.conv_dtypes`, `mm_dtypes`, `addmm_dtypes`, `bmm_dtypes`). Measured: mochi's
-        VAE chunk on the Triton engine, its fp32 conv input cast to fp16 by the lower-precision wrap, 1.2 GB over its
-        price (2026-10-17). A non-contiguous operand's `.contiguous()` copy is not priced: the graph holds no strides."""
-        c = self.c
-        name = op.get("op_type", "").split("::")[-1].split(".")[0]
-        fl = [(t, d) for t, d, zero in self.floats(ins, w) if not zero]
-        if not fl or name in _CASTS or name == "gated_delta_rule":
-            return []
-        seq_rms = self.tseq and op.get("op_type") == "custom::rms_norm"
-        if self.half and not seq_rms and (uid in self.contract.fp32_op_uids or (
-                uid in self.contract.narrow_op_uids and name in _tdt.AMP_FP32_OPS)):
-            return self._copies(fl, "float32")
-        if name in _tdt.AMP_SCALAR_FILL_OPS or name in _tdt.AMP_CREATION_FILL_OPS or name == "where":
-            return []
-        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS and c == "bfloat16"
-                and self.native_bf16):
-            if is_built_fp32_island(op, self.graph_dtype):
-                return self._copies(fl, "float32")
-            return self._copies(fl, c)                              # the one precision contract: operands at C
-        if name in _tdt._SELF_MANAGED_OPS:
-            return self._aligned(name, fl, ins)
-        if not self.half:
-            return []
-        if name in _tdt.AMP_FP32_OPS:
-            return self._copies(fl, "float32")
-        if name in _tdt.AMP_FP16_OPS:
-            if is_built_fp32_island(op, self.graph_dtype):
-                return self._copies(fl, "float32")                      # `_wrap_fp32`'s casts
-            if c == "float16" and name in _tdt._FP16_NEED_FP32:
-                return self._copies(fl, "float32")
-            return self._copies(fl, c)
-        if name in _tdt.AMP_PROMOTE_OPS:
-            widest = self.widest([(t, d, False) for t, d in fl])
-            return self._copies(fl, widest) if widest and _itemsize.itemsize(widest) > 2 else []
-        return []
-
-    def _aligned(self, name, fl, ins) -> List[Tuple[str, str]]:
-        """A self-managed wrapper's operands at launch, by the function it calls; a copy for each one moved."""
-        from nbxtensor.ops import launch_keys as _lk
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        d = dict(fl)
-        at = lambda t: NBXDtype[d[t]] if t in d else None
-        if name in ("conv2d", "_convolution") and len(ins) >= 2 and at(ins[0]) and at(ins[1]):
-            launched = _lk.conv_dtypes(at(ins[0]), at(ins[1]))
-            pairs = zip(ins[:2], launched)
-        elif name in ("mm", "mm_epilogue") and len(ins) >= 2 and at(ins[0]) and at(ins[1]):
-            pairs = zip(ins[:2], _lk.mm_dtypes(at(ins[0]), at(ins[1]), self.native_bf16)[:2])
-        elif name == "bmm" and len(ins) >= 2 and at(ins[0]) and at(ins[1]):
-            pairs = zip(ins[:2], _lk.bmm_dtypes(at(ins[0]), at(ins[1]), self.native_bf16)[:2])
-        elif name in ("addmm", "addmm_epilogue") and len(ins) >= 3 and all(at(t) for t in ins[:3]):
-            a, b, bias = _lk.addmm_dtypes(at(ins[1]), at(ins[2]), at(ins[0]), self.native_bf16)[:3]
-            pairs = zip((ins[1], ins[2], ins[0]), (a, b, bias))
-        else:
-            return []
-        return [(t, to.name) for t, to in pairs if to.name != d[t]]
-
-    def _class_rule(self, uid, op, name, fl, ins) -> str:
-        c = self.c
-        if name == "gated_delta_rule":
-            # Self-managed: q, k, v, beta at model dtype, g in fp32, output at v's dtype (3rd input).
-            return fl[2][1] if len(fl) >= 3 else (self.first(fl) or c)
-        if name in _tdt.AMP_SCALAR_FILL_OPS:                               # :545-546
-            return self.first(fl) or self.default(op, fl)
-        if name == "where":
-            # `where_wrapper` allocates `empty_like(x)` (wrappers.py:1491-1504).
-            return self.first(fl) or self.default(op, fl)
-        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS and c == "bfloat16"
-                and self.native_bf16):
-            # the one precision contract: a self-managed GEMM / conv under native bf16 takes its operands at C
-            # (`_wrap_lower_precision`) and stores by the launcher's rule — an island keeps fp32 (handled above)
-            if is_built_fp32_island(op, self.graph_dtype):
-                return "float32"
-            return self._lower_precision(uid, op, name, [(t, c, z) for t, _d, z in fl], ins)
-        if name in _tdt._SELF_MANAGED_OPS:                                  # :551-552
-            return self._self_managed(uid, op, name, fl, ins)
-        if not self.half:                                                   # :555-556
-            return self._unwrapped(uid, op, name, fl, ins)
-        if name in _tdt.AMP_FP32_OPS:                                       # :558-564
-            r = self.amp_fp32_out(op)
-            if self.tseq and name == "rms_norm" and self.is_tiled(uid, op):
-                # A tiled rms_norm in triton_sequential runs unwrapped: the NBX wrapper at
-                # x's dtype (fused_upsample_conv.py:574-615, graph_executor.py:3217-3230).
-                r = _wider(r, self.first(fl) or r)
-            return r
-        if name in _tdt.AMP_FP16_OPS:                                       # :566-573
-            if is_built_fp32_island(op, self.graph_dtype):
-                return "float32"            # the build's own fp32 island: `_wrap_fp32`, fp32 compute and store
-            if c == "float16" and name in _tdt._FP16_NEED_FP32:
-                return self.amp_fp32_out(op)
-            return self._lower_precision(uid, op, name, fl, ins)
-        if name in _tdt.AMP_PROMOTE_OPS:                                    # :575-576, 761-781
-            return self.widest(fl) or self.default(op, fl)
-        return self._unwrapped(uid, op, name, fl, ins)
-
-    def _conv_out(self, uid, op, fl) -> str:
-        # conv2d_wrapper writes `_NBX_COMPUTE_DTYPE` (wrappers.py:4171-4187). A tiled conv
-        # in triton_sequential runs unwrapped at its INPUT's dtype
-        # (fused_upsample_conv.py:691-694, graph_executor.py:3217-3230); in triton the
-        # wrap narrows the input to C first, so the tiled conv writes C as well.
-        if self.tseq and self.is_tiled(uid, op):
-            return _wider(self.c, self.first(fl) or self.c)
-        return self.c
-
-    def _self_managed(self, uid, op, name, fl, ins) -> str:
-        if name in ("conv2d", "_convolution"):
-            return self._conv_out(uid, op, fl)
-        if name in ("upsample_nearest1d", "upsample_nearest2d", "upsample_nearest3d"):
-            return self.first(fl) or self.default(op, fl)      # wrappers.py:3375-3425
-        if name == "bmm":
-            a, b = (fl + [(None, self.c, False)] * 2)[:2]
-            return self.mm_store(a[1], b[1], None, force=True)   # wrappers.py:2389 force_fp32, through the one rule
-        if name in ("mm", "mm_epilogue"):
-            a, b = (fl + [(None, self.c, False)] * 2)[:2]
-            return self.mm_store(a[1], b[1], self.rows(ins[0]))
-        if name in ("addmm", "addmm_epilogue"):
-            # addmm(bias, a, b): the store follows a (wrappers.py:2563-2680)
-            fa = [d for t, d, _z in fl if t in ins[1:3]]
-            a = fa[0] if fa else self.c
-            b = fa[1] if len(fa) > 1 else a
-            return self.mm_store(a, b, self.rows(ins[1]) if len(ins) > 1 else None)
-        return self.default(op, fl)
-
-    def _lower_precision(self, uid, op, name, fl, ins) -> str:
-        """`_wrap_lower_precision` (dtype.py:747-759): float operands cast to C, then the
-        wrapper decides the store."""
-        c = self.c
-        if name in _CONV:
-            return self._conv_out(uid, op, fl)
-        if name in ("matmul", "linear"):
-            # matmul_wrapper (wrappers.py:2432-2475): 2-D x 2-D -> mm; 2-D x 1-D -> mv
-            # (M = 1, fp32 for a half); every batched form -> bmm (force_fp32).
-            # linear_wrapper (:2540-2560) goes through matmul_wrapper with a 2-D weight.
-            ranks = [len(self.built_shape(t)) for t in ins[:2]]
-            if name == "linear" and ranks and ranks[0] == 2:
-                return self.mm_store(c, c, self.rows(ins[0]))
-            if name == "matmul" and ranks == [2, 2]:
-                return self.mm_store(c, c, self.rows(ins[0]))
-            # every batched form -> bmm (force_fp32): the one store rule, which stores fp16 under the fp16 contract
-            # (2026-10-26: a hard "float32" here priced chatterbox's cond_enc attention operands wider than the run)
-            return self.mm_store(c, c, None, force=True)
-        # stored by the launcher's rule on its operands at C (a decode row fp32): orpheus's q_proj on the M4 Pro was
-        # keyed bf16 where the run stored fp32, its paged decode a key the census never derived (2026-11-06)
-        if name in ("mm", "mm_epilogue"):
-            return self.mm_store(c, c, self.rows(ins[0]))
-        if name in ("addmm", "addmm_epilogue"):
-            return self.mm_store(c, c, self.rows(ins[1]) if len(ins) > 1 else None)
-        if name == "bmm":
-            return self.mm_store(c, c, self.batch_rows(ins[0]) if ins else None, force=True)
-        if name in _MATMUL_OTHER:
-            return "float32"
-        return c
-
-    def _unwrapped(self, uid, op, name, fl, ins) -> str:
-        if name in ("mm", "addmm", "bmm", "matmul", "linear") or name in _MATMUL_OTHER:
-            # C fp32: no AMP; the wrappers store as their operands (fp32 in -> fp32).
-            return self._self_managed(uid, op, name, fl, ins) if name in (
-                "mm", "addmm", "bmm") else (self.widest(fl) or self.c)
-        if name in _CONV:
-            return self._conv_out(uid, op, fl)
-        if name in _CAT:
-            # NBXTensor.cat aligns every operand to the FIRST one's dtype
-            # (kernels/nbx_tensor.py:4251-4253), after the empty and 0-dim operands are
-            # dropped (triton/sequential.py `_cat_inputs_or_refuse`).
-            return self.first_nonempty(fl) or self.default(op, fl)
-        if name in _SDPA:
-            # The flash path allocates `empty_like(q)`, the math path casts its result to q's
-            # dtype — q AFTER the wrapper's operand alignment, read from the one function the
-            # wrapper calls (`launch_keys.sdpa_operand_dtypes`: q, k, v that disagree all take the
-            # narrowest), so Wan's cross-attention (fp16 q/k, fp32 v) writes fp16.
-            if len(fl) >= 3 and len({d for _t, d, _z in fl[:3]}) > 1:
-                from nbxtensor.ops import launch_keys as _lk
-                from nbxtensor.dtype.nbx_dtype import NBXDtype
-                return _lk.sdpa_operand_dtypes(*(NBXDtype[d] for _t, d, _z in fl[:3]),
-                                               alignment=self.attention_alignment(uid, fl))[0].name
-            return self.first(fl) or self.default(op, fl)
-        if name == "rms_norm":                                  # C fp32: unwrapped wrapper
-            return self.first(fl) or self.default(op, fl)
-        return self.default(op, fl)
 
 
 class _AtenRules(_Rules):
@@ -1038,12 +698,13 @@ class _AtenRules(_Rules):
             if name in ATEN_AMP_FP32_OPS:                                   # :728-753
                 if contract and name in ATEN_FP32_OPS_HALF_IO:
                     return c
-                # The store is the engine's `amp_fp32_output_dtype(c, graph, False, narrowed)`
+                # The store is the engine's `amp_fp32_output_dtype(c, graph, False, narrowed, built)`
                 # (the library's rule, nbxtensor/dtype/outputs.py, which both engines import):
-                # bf16 -> bf16 on a bf16 graph, fp32 on another;
-                # fp16 -> C only when narrowed.
+                # bf16 -> bf16 on a bf16 graph (unless built float32 and not narrowed), fp32 on another;
+                # fp16 -> C only when narrowed (and built float32 keeps fp32 unless narrowed).
                 return _tdt.amp_fp32_output_dtype(
-                    c, self.graph_dtype, False, contract and uid in self.contract.narrow_op_uids)
+                    c, self.graph_dtype, False, contract and uid in self.contract.narrow_op_uids,
+                    _tdt.built_output_dtype_name(op))
             if name in ATEN_AMP_FP16_OPS:                                   # :754-791
                 if is_built_fp32_island(op, self.graph_dtype):
                     return "float32"        # the build's own fp32 island: `_make_fp32_wrapper`, fp32 kept

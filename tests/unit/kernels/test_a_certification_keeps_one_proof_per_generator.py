@@ -173,9 +173,10 @@ def test_lookup_serves_each_generator_its_own_certification(monkeypatch, tmp_pat
     C.reset()
 
 
-def test_a_class_never_serves_another_class_s_certification_for_the_generator(monkeypatch, tmp_path):
-    """`lookup` asks the generator inside the card's class: a 32 GB variant proven under B is not served to a
-    16 GB card whose class only A proved."""
+def test_the_other_class_s_certification_for_the_generator_is_served_when_the_class_has_none(monkeypatch, tmp_path):
+    """One profile is one die (owner 2026-12-05, reversing register 56): `lookup` asks the generator in serving
+    order, the card's own class first, then the profile's other class. A 16 GB card whose class only A proved is
+    served the 32 GB variant proven under B, the running generator."""
     entries = {}
     C.file_certification(entries, KTEXT, _cert(X, A))
     C.file_certification(entries, KTEXT, _cert(Y, B, memory_mb=32768))
@@ -191,7 +192,8 @@ def test_a_class_never_serves_another_class_s_certification_for_the_generator(mo
     monkeypatch.setattr(C, "running_generator", lambda: _label(B))
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "r"))
     C.reset()
-    assert C.lookup("matmul_kernel", _Tuner(), KEY, memory_gb=16) is None
+    served = C.lookup("matmul_kernel", _Tuner(), KEY, memory_gb=16)
+    assert served is not None and served == C.lookup("matmul_kernel", _Tuner(), KEY, memory_gb=32)
     C.reset()
 
 

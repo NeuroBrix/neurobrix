@@ -13,6 +13,7 @@ import hashlib
 import http.server
 import socketserver
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -101,7 +102,8 @@ def test_a_server_without_range_support_is_read_from_zero_not_appended_to(tmp_pa
         srv.shutdown()
 
 
-def test_a_partial_longer_than_the_announced_size_is_dropped_not_trusted(tmp_path):
+def test_a_partial_longer_than_the_announced_size_is_dropped_not_trusted(tmp_path, monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     dest = tmp_path / "m.nbx"; part = partial_path(dest)
     part.write_bytes(b"\x00" * (len(PAYLOAD) + 10))
     srv, url = _server(range_support=True)
@@ -109,7 +111,7 @@ def test_a_partial_longer_than_the_announced_size_is_dropped_not_trusted(tmp_pat
         # the server answers 416 or 206 past the end in the wild; ours answers 206 with an
         # empty body, which the brick reads as a resume that delivered nothing — refused.
         try:
-            download_resumable(url, dest, get=requests.get, chunk_size=65536, sleep=lambda s: None)
+            download_resumable(url, dest, get=requests.get, chunk_size=65536)
         except IncompleteDownload:
             pass
         assert not dest.exists() or _sha(dest) == hashlib.sha256(PAYLOAD).hexdigest()
@@ -153,35 +155,37 @@ def _stalling_get(stall_at, stalls, final_status=None):
 
 
 @pytest.mark.parametrize("stall_at", [0, 300_000])
-def test_a_stalled_stream_resumes_by_itself_from_the_partial(tmp_path, stall_at):
+def test_a_stalled_stream_resumes_by_itself_from_the_partial(tmp_path, stall_at, monkeypatch):
     get, calls = _stalling_get(stall_at, stalls=1)
     pauses, retries = [], []
+    monkeypatch.setattr(time, "sleep", pauses.append)
     dest = tmp_path / "m.nbx"
     assert download_resumable(url := "https://cdn.example/m.nbx", dest, get=get, chunk_size=65536,
-                              sleep=pauses.append, on_retry=lambda *a: retries.append(a)) == len(PAYLOAD)
+                              on_retry=lambda *a: retries.append(a)) == len(PAYLOAD)
     assert _sha(dest) == hashlib.sha256(PAYLOAD).hexdigest() and not partial_path(dest).exists()
     assert calls == [0, stall_at] if stall_at else calls == [0, 0]
     assert pauses == [DOWNLOAD_RETRY_DELAYS_S[0]]
     assert [r[:4] for r in retries] == [(2, DOWNLOAD_ATTEMPTS, stall_at, DOWNLOAD_RETRY_DELAYS_S[0])]
 
 
-def test_a_stream_that_keeps_stalling_fails_after_the_bounded_attempts_and_keeps_its_partial(tmp_path):
+def test_a_stream_that_keeps_stalling_fails_after_the_bounded_attempts_and_keeps_its_partial(tmp_path, monkeypatch):
     get, calls = _stalling_get(300_000, stalls=99)
     pauses = []
+    monkeypatch.setattr(time, "sleep", pauses.append)
     dest = tmp_path / "m.nbx"
     with pytest.raises(IncompleteDownload, match="stream broke at 300000 bytes"):
-        download_resumable("https://cdn.example/m.nbx", dest, get=get, chunk_size=65536, sleep=pauses.append)
+        download_resumable("https://cdn.example/m.nbx", dest, get=get, chunk_size=65536)
     assert len(calls) == DOWNLOAD_ATTEMPTS
     assert pauses == list(DOWNLOAD_RETRY_DELAYS_S)
     assert not dest.exists() and partial_path(dest).stat().st_size == 300_000
 
 
 @pytest.mark.parametrize("status, retried", [(403, False), (410, False), (503, True)])
-def test_a_refusal_on_a_retry_stops_there_and_a_server_failure_is_retried(tmp_path, status, retried):
+def test_a_refusal_on_a_retry_stops_there_and_a_server_failure_is_retried(tmp_path, status, retried, monkeypatch):
     get, calls = _stalling_get(300_000, stalls=1, final_status=status)
     pauses = []
+    monkeypatch.setattr(time, "sleep", pauses.append)
     with pytest.raises(requests.HTTPError):
-        download_resumable("https://cdn.example/m.nbx", tmp_path / "m.nbx", get=get, chunk_size=65536,
-                           sleep=pauses.append)
+        download_resumable("https://cdn.example/m.nbx", tmp_path / "m.nbx", get=get, chunk_size=65536)
     assert len(calls) == (DOWNLOAD_ATTEMPTS if retried else 2)
     assert partial_path(tmp_path / "m.nbx").stat().st_size == 300_000

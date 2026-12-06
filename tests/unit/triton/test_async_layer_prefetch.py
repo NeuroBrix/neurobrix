@@ -98,7 +98,8 @@ class FakeHostTensor:
         self._nbytes = 4096
         self.log = log if log is not None else []
 
-    def is_pinned(self) -> bool:
+    @property
+    def is_pinned(self) -> bool:      # the library's NBXTensor.is_pinned: a property
         return self._pinned
 
     def to_cuda(self, device_idx: int = 0) -> "FakeHostTensor":
@@ -127,9 +128,7 @@ def test_prefetch_depth_zero_is_synchronous_with_zero_stream_overhead():
     )
 
     assert prefetcher.prefetch_depth == 0
-    assert prefetcher.copy_stream is None
     assert prefetcher.copy_stream_handle == 0
-    assert prefetcher.is_async is False
     assert stream_calls == []
     assert prefetcher.next_keys([0, 1, 2, 3], 0) == []
 
@@ -137,7 +136,6 @@ def test_prefetch_depth_zero_is_synchronous_with_zero_stream_overhead():
     moved = prefetcher.prefetch(0, {"w": w0})
     assert "w" in moved and moved["w"].name == "l0.w@cuda:0"
     assert transfer_log == [("to_cuda_sync", "l0.w", 0)]
-    assert prefetcher.pending_keys == ()
 
     awaited = prefetcher.await_layer(0)
     assert awaited is moved
@@ -159,7 +157,6 @@ def test_prefetch_depth_one_double_buffering_with_nbx_stream_and_event():
         backend_name="cuda",
     )
 
-    assert prefetcher.is_async is True
     assert prefetcher.copy_stream_handle == 100
     assert prefetcher.next_keys([0, 1, 2, 3], 0) == [1]
 
@@ -168,14 +165,12 @@ def test_prefetch_depth_one_double_buffering_with_nbx_stream_and_event():
     moved = prefetcher.prefetch(1, {"w": w1})
     assert moved["w"].name == "l1.w@cuda:1"
     assert transfer_log == [("to", "l1.w", "cuda:1", True, 100)]
-    assert prefetcher.pending_keys == (1,)
     assert ("record_event", 500, 100) in ops.log
 
     # Compute stream waits on the readiness event without blocking host
     compute_stream = NBXStream(1, _ops=ops)
     awaited = prefetcher.await_layer(1, compute_stream=compute_stream)
     assert awaited is moved
-    assert prefetcher.pending_keys == ()
     assert ("stream_wait_event", compute_stream.handle, 500) in ops.log
     assert ("destroy_event", 500) in ops.log
 
@@ -217,7 +212,7 @@ def test_prefetch_depth_two_window_and_cleanup():
             prefetcher.prefetch(bidx, {"w": w})
 
         assert set(prefetcher.cached_keys) == {0, 1, 2}
-        assert set(prefetcher.pending_keys) == {0, 1, 2}
+        assert [e[1] for e in ops.log if e[0] == "record_event"] == [500, 501, 502]
         assert len(prefetcher) == 3
 
         # Idempotent prefetch does not re-transfer an already cached layer
@@ -228,9 +223,9 @@ def test_prefetch_depth_two_window_and_cleanup():
         # Clear keeping resident layer 0 drops layers 1 & 2 and destroys their unwaited events
         prefetcher.clear(keep={0})
         assert prefetcher.cached_keys == (0,)
-        assert prefetcher.pending_keys == (0,)
         assert ("destroy_event", 501) in ops.log
         assert ("destroy_event", 502) in ops.log
+        assert ("destroy_event", 500) not in ops.log      # layer 0's event is kept, still unwaited
 
     # Exiting context manager closes remaining event (500) and copy stream (100)
     assert ("destroy_event", 500) in ops.log
@@ -257,8 +252,7 @@ def test_edge_cases_none_nonpinned_device_and_metal():
             stream_factory=lambda idx, c=called: c.append(idx),
             backend_name=backend,
         )
-        assert p.is_async is False
-        assert p.copy_stream is None
+        assert p.copy_stream_handle == 0
         assert called == []
         p.close()
 
@@ -277,7 +271,7 @@ def test_edge_cases_none_nonpinned_device_and_metal():
     assert moved["u"].name == "unpinned.w@cuda:0"
     assert transfer_log == [("to_cuda_sync", "unpinned.w", 0)]
     # No async DMA was enqueued -> no event recorded
-    assert p.pending_keys == ()
+    assert not any(e[0] == "record_event" for e in ops.log)
     p.close()
 
 

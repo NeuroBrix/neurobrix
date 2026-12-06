@@ -43,13 +43,28 @@ from neurobrix.core.runtime.torch_allocator import (configure_torch_allocator, c
 from neurobrix.core.runtime.phase_trace import load_span
 
 
-def _release_device_memory(mode: str, device) -> None:
-    """Each engine's own release of `device`: sync, collect, the allocator's cache returned to the driver."""
+def _release_device_memory(mode: str, device, component_released: bool = False) -> None:
+    """Each engine's own release of `device`: sync, collect, the allocator's cache returned to the driver.
+
+    `component_released` (a component's weights released, `_unload_component_weights`): on the Triton branch the
+    expandable range's free chunks go back to the driver too (`give_back_cached`). The flow release empties the pool
+    and leaves them mapped, the next request's pages, and they are counted live. Every block a component's run and its
+    zero3 ratchet took from the range (activations, the window, the blocks kept on the card) then stayed held from
+    the driver after its release: on a V100-16GB with 3 452 MB free, Sana's text encoder left 1 554 MB, the
+    transformer 2 454 MB, under a VAE whose weights are a driver allocation (out of memory at its upsample). The
+    compiled engine's release returns torch's cache whole. Not between a stream's chunks (the same component,
+    the same pages)."""
     if _branch_door.module("prism", "host_footprint").engine_of(mode) == "compiled":
         from neurobrix.core.memory.manager import release_flow_memory
-    else:                                         # the Triton branch's own (R33: no torch imported there)
-        from nbxtensor.memory.memory_pool import release_flow_memory
+        release_flow_memory(device)
+        return
+    from nbxtensor.memory.memory_pool import release_flow_memory     # the Triton branch's own (R33: no torch there)
     release_flow_memory(device)
+    if component_released:
+        import re
+        from nbxtensor import memory as nbx_memory
+        for idx in sorted({int(i) for i in re.findall(r"[a-z]+:(\d+)", str(device or ""))}):   # "fgp:cuda:0,cuda:1"
+            nbx_memory.give_back_cached(idx)
 
 
 class RuntimeExecutor:
@@ -64,7 +79,8 @@ class RuntimeExecutor:
     """
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
 
-    def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "compiled"):
+    def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "compiled",
+                 keep_host_tier: bool = False):
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
@@ -125,6 +141,10 @@ class RuntimeExecutor:
         # Persistent mode: when True, FlowContext propagates _persistent to GraphExecutors
         # so cleanup() preserves weights in VRAM. Set by serving layer for warm strategies.
         self._persistent_mode = False
+        # A serving daemon's: the streamed pieces Prism holds in host RAM stay between requests, warm or cold serving
+        # alike, until `release_host_tiers` (the model's unload, the daemon's stop, a re-plan). False: a one-shot run
+        # gives them back with their component.
+        self.keep_host_tier = keep_host_tier
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
@@ -1157,20 +1177,16 @@ class RuntimeExecutor:
             topology=self.pkg.topology,
             runtime_package=self.pkg,
             loading_mode=getattr(self.plan, 'loading_mode', 'lazy'),
-            transient_components=frozenset(
-                getattr(self.plan, "transient_components", None) or ()),
-            layer_segments=dict(
-                getattr(self.plan, "layer_stream_plan", None) or {}),
-            layer_graphs=dict(
-                getattr(self.plan, "layer_stream_graph", None) or {}),
-            layer_moe=dict(
-                getattr(self.plan, "layer_stream_moe", None) or {}),
-            layer_chunks=dict(
-                getattr(self.plan, "layer_stream_chunks", None) or {}),
-            layer_swapped=frozenset(
-                getattr(self.plan, "layer_stream_swapped", None) or ()),
+            transient_components=frozenset(getattr(self.plan, "transient_components", None) or ()),
+            layer_segments=dict(getattr(self.plan, "layer_stream_plan", None) or {}),
+            layer_graphs=dict(getattr(self.plan, "layer_stream_graph", None) or {}),
+            layer_moe=dict(getattr(self.plan, "layer_stream_moe", None) or {}),
+            layer_chunks=dict(getattr(self.plan, "layer_stream_chunks", None) or {}),
+            layer_swapped=frozenset(getattr(self.plan, "layer_stream_swapped", None) or ()),
             layer_resident={k: frozenset(v) for k, v in
                             (getattr(self.plan, "layer_stream_resident", None) or {}).items()},
+            layer_host_held=dict(getattr(self.plan, "layer_stream_host_held", None) or {}),
+            cpu_ram_mb=int(getattr(self.plan, "cpu_ram_mb", 0) or 0), keep_host_tier=self.keep_host_tier,
             mode=self.mode,
             residency_plan=getattr(self.plan, "residency_plan", None),
         )
@@ -1202,6 +1218,7 @@ class RuntimeExecutor:
                         f"a component is re-planned once, never in a loop: this model cannot run on this machine "
                         f"under the plan Prism gives it now") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
+            self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
             self._replan_after_oom(comp_name, failure)
         self._completed.add(comp_name)
         return output
@@ -1222,7 +1239,8 @@ class RuntimeExecutor:
         for name, ex in list(self.executors.items()):
             self._unload_component_weights(name)
             getattr(ex, "release_invariant_state", lambda: None)()
-        _release_device_memory(self.mode, self._get_primary_device())
+        # every component released: the re-plan reads the card's free memory, the range's free chunks returned
+        _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
         try:
             new_plan = self.replan.solve()
         except RuntimeError as refusal:
@@ -1715,7 +1733,16 @@ class RuntimeExecutor:
                 executor._devices_computed = False
             # ONE collect per released component (the reference GPU host 2026-11-04 08:14; never per segment, 4d1187f9): cycles still
             # holding device memory leave before the next component (mochi's VAE met 1-2 GB of them on Metal)
-            _release_device_memory(self.mode, getattr(executor, "device", None))
+            _release_device_memory(self.mode, getattr(executor, "device", None), component_released=True)
+
+    def release_host_tiers(self) -> None:
+        """Every component's streamed pieces held in host RAM given back (the strategy's `release_host_tier`): at a
+        re-plan, before Prism reads the free host RAM and the strategy is replaced, and at a serving daemon's unload
+        or stop. A strategy that holds none has nothing to give back."""
+        release = getattr(self.strategy, "release_host_tier", None)
+        if release is not None:
+            for name in self.executors:
+                release(name)
 
     # ========== UTILITY METHODS ==========
 

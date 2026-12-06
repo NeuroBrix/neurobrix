@@ -215,12 +215,14 @@ class Zero3Strategy(ExecutionStrategy):
             return
 
         pinned = 0
-        if any(is_torch_tensor(t) for t in weights.values()):
-            from .pinned_block import pin_in_one_block           # the PyTorch engine: one registered block, in place
+        from .pinned_block import page_locks, pin_in_one_block   # the PyTorch engine: one registered block, in place
+        if any(is_torch_tensor(t) for t in weights.values()) and page_locks(self.exec_device):
             block = pin_in_one_block(weights)
             if block is not None:
                 executor._pinned_host_block = block
-                pinned += 1
+                pinned += int(block.pinned)
+                if not block.pinned:
+                    logger.debug(f"[Zero3] {component_name}: pageable host weights ({block.reason})")
         if pinned:
             logger.debug(
                 f"[Zero3] {component_name}: pinned {pinned} weights "

@@ -18,6 +18,7 @@ from neurobrix.core.config.system import (
     bytes_to_gb,
     mb_to_bytes,
     gb_to_bytes,
+    memory_class_gb,
 )
 
 # Family/Vendor configuration (DATA-DRIVEN model config)
@@ -31,9 +32,6 @@ from neurobrix.core.config.loader import (
     # Vendor config
     get_vendor_config,
     get_device_prefix,
-    get_block_sizes,
-    get_bmm_config,
-    get_sdpa_block_size,
     get_precision_support,
     list_vendors,
     list_available_vendor_configs,
@@ -51,6 +49,7 @@ __all__ = [
     "bytes_to_gb",
     "mb_to_bytes",
     "gb_to_bytes",
+    "memory_class_gb",
     # Family config
     "get_family_config",
     "get_family_defaults",
@@ -60,9 +59,6 @@ __all__ = [
     # Vendor config
     "get_vendor_config",
     "get_device_prefix",
-    "get_block_sizes",
-    "get_bmm_config",
-    "get_sdpa_block_size",
     "get_precision_support",
     "list_vendors",
     "list_available_vendor_configs",
