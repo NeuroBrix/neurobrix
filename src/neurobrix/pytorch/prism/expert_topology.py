@@ -311,12 +311,12 @@ def host_held_weight_mb(floor, weight_mb: float, alloc=None) -> float:
     return dense_mb + (routed_mb if pinned is None else float(pinned))
 
 
-def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, compute_dtype: str, engine: str) -> bool:
+def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, compute_dtype: str) -> bool:
     """True when `topo`'s routed experts can be mapped directly from container files without conversion (m3).
 
     Returns True when `container` has no on-disk cache (synthetic fixture); otherwise verifies `weights_index.json`
     exists and every routed expert's stored dtype equals the dtype this branch's loader holds it in
-    (`compiled_weight_dtype`; `engine` is the caller's interface, this branch has one loader)."""
+    (`compiled_weight_dtype`)."""
     if topo is None or not topo.layers:
         return False
     base = getattr(container, "cache_path", None) if container is not None else None

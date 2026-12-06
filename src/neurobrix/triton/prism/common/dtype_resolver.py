@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from neurobrix.triton.prism.structure import PrismProfile
 
 
-
 class DtypeResolver:
     """
     Resolves optimal dtype based on model requirements and hardware capabilities.

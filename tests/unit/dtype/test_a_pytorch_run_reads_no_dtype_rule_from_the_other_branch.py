@@ -7,7 +7,9 @@ What this test does if the code is wrong:
 2. a planner module of the PyTorch branch imports a dtype rule from them: red, the line named;
 3. one of those runtime modules cannot be imported in a process where the tensor library, the Triton branch and the
    kernels package cannot be imported: red;
-4. a module both branches share imports torch (the Triton branch would load it, R33): red.
+4. a module both branches share imports torch (the Triton branch would load it, R33): red;
+5. the KV host tier's policy, which both branches' flows import, imports one branch's package to price a session
+   chunk instead of taking the width reader from its caller: red, the line named.
 
 Run: python -m pytest tests/unit/dtype/test_a_pytorch_run_reads_no_dtype_rule_from_the_other_branch.py
 """
@@ -33,6 +35,10 @@ RUNTIME_MODULES = (
 )
 #: of them, those the Triton branch imports too: no torch at their top (R33)
 SHARED_MODULES = ("core/aten_names.py", "core/dtype/entry_width.py", "core/dtype/built_island.py", "core/state/price.py")
+
+#: shared modules that take the branch's reader from their caller: no import of either branch's package
+BRANCH_PACKAGES = ("neurobrix.pytorch", "neurobrix.triton")
+CALLER_FED_MODULES = ("core/state/kv_tier.py", "core/state/price.py", "core/dtype/entry_width.py")
 
 #: the PyTorch planner's modules that read a dtype rule: none from the tensor library or the Triton branch
 DTYPE_RULE_SOURCES = ("nbxtensor.dtype", "nbxtensor.ops.launch_keys", "neurobrix.triton.dtype", "neurobrix.kernels")
@@ -78,6 +84,11 @@ def test_a_planner_module_reads_no_dtype_rule_from_the_other_branch(rel):
 @pytest.mark.parametrize("rel", SHARED_MODULES)
 def test_a_module_both_branches_share_imports_no_torch(rel):
     assert _reaches(PKG / rel, ("torch",)) == []
+
+
+@pytest.mark.parametrize("rel", CALLER_FED_MODULES)
+def test_a_shared_module_takes_the_width_reader_from_its_caller(rel):
+    assert _reaches(PKG / rel, BRANCH_PACKAGES) == []
 
 
 def test_the_scan_sees_an_import_written_inside_a_function(tmp_path):

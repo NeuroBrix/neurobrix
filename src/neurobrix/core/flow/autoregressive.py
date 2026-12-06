@@ -13,7 +13,6 @@ Architecture (Strategy Pattern):
 """
 
 import os
-import json
 import torch
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -29,6 +28,7 @@ from neurobrix.core.state.kv_session import session_turn   # a serving session's
 from neurobrix.core.flow.decoder_cache import _session_dag   # both branches read the session's DAG alike
 from neurobrix.core.runtime.card_handoff import to_card
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
+from neurobrix.pytorch.torch_dtypes import itemsize as _itemsize   # this branch's width reader
 import logging
 _log = logging.getLogger(__name__)
 
@@ -677,7 +677,6 @@ class ImageStrategy(GenerationStrategy):
             raise RuntimeError(
                 "ZERO FALLBACK: VQ decode requires image_size, patch_size, codebook_dim in defaults."
             )
-        num_patches = image_size // patch_size
         # Get decoder input name from graph
         decoder_dag = decoder._dag
         input_name = "input"
@@ -1077,7 +1076,7 @@ class AutoregressiveHandler(FlowHandler):
                     _log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,
                                            getattr(self.ctx.plan, 'kv_cache_plan', None),
                                            int(lm_config.get("max_position_embeddings") or 0)))
-                    kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None))
+                    kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
                     executor.__dict__["_kv_served_wrapper"] = kv_wrapper
             if kv_session is not None:
                 kv_session.bind(executor, kv_wrapper, kv_wrapper.cache)
@@ -1170,17 +1169,7 @@ class AutoregressiveHandler(FlowHandler):
     def _create_strategy(self, gen_info: Dict, session: GraphLMSession) -> GenerationStrategy:
         """Create TextStrategy or ImageStrategy based on generation type."""
         gen_type = gen_info.get("type")
-        device = self._parse_device()
         defaults = self.ctx.pkg.defaults
-
-        # Get dtype from Prism allocation
-        dtype = torch.float32
-        lm_name = gen_info.get("lm_component", "language_model")
-        if hasattr(self.ctx.plan, 'get_allocation'):
-            comp_alloc = self.ctx.plan.get_allocation(lm_name)
-            if comp_alloc and hasattr(comp_alloc, 'dtype'):
-                from neurobrix.core.dtype.config import get_torch_dtype
-                dtype = get_torch_dtype(comp_alloc.dtype)
 
         if gen_type == "autoregressive_text":
             # DATA-DRIVEN: the head component name comes from the topology's

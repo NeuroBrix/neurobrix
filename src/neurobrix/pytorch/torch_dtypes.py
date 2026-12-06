@@ -24,6 +24,8 @@ import torch
 
 _TORCH_PREFIX = "torch."
 
+#: the safetensors header codes a weight is read from; any other code of the format (the unsigned 16/32/64-bit
+#: integers among them) is refused by name, on either branch
 _SAFETENSORS_TORCH_DTYPES: Dict[str, torch.dtype] = {
     "F64": torch.float64,
     "F32": torch.float32,
@@ -35,9 +37,6 @@ _SAFETENSORS_TORCH_DTYPES: Dict[str, torch.dtype] = {
     "I32": torch.int32,
     "I16": torch.int16,
     "I8": torch.int8,
-    "U64": torch.uint64,
-    "U32": torch.uint32,
-    "U16": torch.uint16,
     "U8": torch.uint8,
     "BOOL": torch.bool,
 }

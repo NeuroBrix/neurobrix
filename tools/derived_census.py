@@ -811,7 +811,7 @@ def value_range(g: dict, tid: str, shape) -> tuple:
     rule (a graph input, a parameter, a tensor-tensor arithmetic): an unbounded range is never
     guessed."""
     import math
-    T, ops = g["tensors"], g["ops"]
+    ops = g["ops"]
     u = _producers(g).get(tid)
     if u is None:
         raise ValueDerivedAxisRefused(f"{tid} is a graph input or a stored tensor: the graph does not "
@@ -2647,7 +2647,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # cfg_split_components`): their launches are at one branch's batch, as the plan priced them.
         import dataclasses as _dc
         ic = _dc.replace(ic, flow=ic.flow.split_guidance(plan["cfg_split_components"]))
-    loop_comps = set((flow.get("loop") or {}).get("components") or [])
     if flow.get("type") == "rnnt":
         # the rnnt flow executes its forward stages' graphs; the greedy decoder and the joint run from their
         # weights one step at a time, outside their graphs — their launches are derived below (`derive_keys`)
@@ -2660,7 +2659,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # image-generation and speech legs on `global.mode`, a request with no image).
         for leg in vlm_legs_not_derived(request, args):
             unhandled[f"vlm {vlm_contract(a.model, topo)} contract: {leg} (not yet derived)"] += 1
-    tilings = plan.get("component_tiling") or {}
     _prompt = args.prompt or ""                              # the parser's answer: the LAST --prompt
     _defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \
         if (CACHE / a.model / "runtime" / "defaults.json").exists() else {}

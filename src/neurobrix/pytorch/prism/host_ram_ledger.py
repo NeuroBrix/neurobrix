@@ -91,7 +91,7 @@ def price_host_ram_ledger(
 
 def decoded_constants_mb(
     partitions: Optional[Mapping[str, Any]], allocations: Mapping[str, Any], devices, container, *,
-    ops: Mapping[str, Callable], mode: str, exclude: Optional[str] = None,
+    ops: Mapping[str, Callable], exclude: Optional[str] = None,
 ) -> Dict[str, float]:
     """{`decoded_constants:<component>`: MB} of the graph constants a `layer_streaming` plan's pieces keep DECODED on
     the host between their loads (`host_held.decoded_constant`), every piece, held in host RAM or not, until the plan's
@@ -119,7 +119,7 @@ def decoded_constants_mb(
 
 def discrete_entry_host_mb(
     allocations, comp_mem, devices, profile, container, strategy: str, name: str, alloc, *,
-    ops: Mapping[str, Callable], topologies: Mapping, mode: str,
+    ops: Mapping[str, Callable], topologies: Mapping,
 ) -> float:
     """MB of host RAM held by component `name` for entry checks or settled plan ledger."""
     mem = comp_mem[name]
@@ -155,7 +155,7 @@ def discrete_entry_host_mb(
     dtype_str = ops["comp_dtype"](container, name)
     mult = dev.get_cost_multiplier(dtype_str)
     store = ops["store_budget"](name, mem.weight_mb * mult, ops["usable_mb"](dev) - held_mb, mult)
-    can_read = ops["can_read_files"](topologies.get(name), container, dtype_str, ops["engine_of"](mode))
+    can_read = ops["can_read_files"](topologies.get(name), container, dtype_str)
     if store is not None and can_read:
         return floor[0]
     return ops["host_held"](floor, mem.weight_mb, None)
@@ -163,7 +163,7 @@ def discrete_entry_host_mb(
 
 def solver_host_ram_ledger(
     allocations, comp_mem, devices, profile, container, *,
-    strategy: str, ops: Mapping[str, Callable], topologies: Mapping, mode: str,
+    strategy: str, ops: Mapping[str, Callable], topologies: Mapping,
     exclude: Optional[str] = None, holding: Optional[str] = None,
     single_component_only: bool = False,
     layer_stream_host_held: Optional[Mapping[str, Any]] = None,
@@ -175,7 +175,7 @@ def solver_host_ram_ledger(
     per_comp = {
         name: discrete_entry_host_mb(
             allocations, comp_mem, devices, profile, container, strategy, name, alloc,
-            ops=ops, topologies=topologies, mode=mode,
+            ops=ops, topologies=topologies,
         )
         for name, alloc in allocations.items()
         if name in comp_mem
@@ -192,7 +192,7 @@ def solver_host_ram_ledger(
             ops["phase_peak"](container, {k: int(round(v * mib)) for k, v in m.items()}, holding=holding) / mib
         ),
         layer_stream_host_held=layer_stream_host_held,
-        extra_mb=(decoded_constants_mb(stream_partitions, allocations, devices, container, ops=ops, mode=mode,
+        extra_mb=(decoded_constants_mb(stream_partitions, allocations, devices, container, ops=ops,
                                        exclude=exclude) if strategy == "layer_streaming" else None),
         exclude=exclude,
     )

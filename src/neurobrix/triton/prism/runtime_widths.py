@@ -715,7 +715,6 @@ class _TritonRules(_Rules):
         return r
 
     def _rule(self, uid, op, name, fl, explicit, ins) -> str:
-        c = self.c
         # Casts and creations carry the dtype they are told (sequence.py:2580-2582).
         if explicit is not None and (name in _CASTS or not fl or name.endswith("_like")
                                      or name.startswith("new_")):

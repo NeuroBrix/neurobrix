@@ -331,12 +331,6 @@ def cpu_fp32_wrapper(func):
     return wrapper
 
 
-
-
-
-
-
-
 def _dtype_name(dt) -> Optional[str]:
     """A torch dtype (or None) as the plain name the rule reads."""
     return None if dt is None else str(dt).replace("torch.", "")

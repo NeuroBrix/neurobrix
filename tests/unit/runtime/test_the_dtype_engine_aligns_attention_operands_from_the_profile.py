@@ -13,7 +13,6 @@ import itertools
 import os
 
 import pytest
-import yaml
 
 from neurobrix.core.dtype import engine as CE
 from nbxtensor.dtype import operands as OP   # the Triton branch's rule

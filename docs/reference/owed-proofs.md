@@ -2945,7 +2945,7 @@ upcast.** `Flex.1-alpha`'s manifest declares `dtype: bfloat16`, and the RACK's f
 bf16 ones (16 977 MB for an ~8B transformer is 2 bytes/param). This machine's are the fp32
 ones.
 
-**Not yet followed past `MemoryBreakdown.weight_bytes`** — certification is running and a
+**Not yet followed past `ComponentMemory.weight_bytes`** — certification is running and a
 half-followed mechanism is worse than a measured ratio. What is claimed is the 2.000×, measured
 on one model at one budget on two machines.
 

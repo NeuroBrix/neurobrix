@@ -12,8 +12,7 @@ from enum import Enum, auto
 from typing import Dict
 
 # the built graph's own op names (the alias map, the ops no kernel computes): the engine's, read by both branches
-from neurobrix.core.aten_names import (  # noqa: F401 — `canonical_aten`, `is_metadata_op` are read from here too
-    ATEN_ALIASES, METADATA_OPS as _METADATA_OPS, canonical_aten, is_metadata_op)
+from neurobrix.core.aten_names import METADATA_OPS as _METADATA_OPS, canonical_aten
 
 
 class OpExecution(Enum):

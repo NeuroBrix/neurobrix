@@ -9,7 +9,6 @@ Common allocation helpers used by the Prism solver.
 from typing import Dict, List, Tuple
 
 
-
 def get_device_index(device_string: str) -> int:
     """
     Extract device index from device string.

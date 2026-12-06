@@ -145,10 +145,6 @@
     149,
     4
    ],
-   "src/neurobrix/core/flow/autoregressive.py::AutoregressiveHandler._create_strategy": [
-    70,
-    3
-   ],
    "src/neurobrix/core/flow/autoregressive.py::AutoregressiveHandler.execute": [
     91,
     2
@@ -1260,7 +1256,7 @@
    "src/neurobrix/pytorch/prism/autodetect.py": 1801,
    "src/neurobrix/pytorch/prism/solver.py": 6004,
    "src/neurobrix/triton/prism/autodetect.py": 1809,
-   "src/neurobrix/triton/prism/solver.py": 6141,
+   "src/neurobrix/triton/prism/solver.py": 6140,
    "src/neurobrix/triton/sequence.py": 2451
   },
   "mute": [

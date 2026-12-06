@@ -798,7 +798,7 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
         if not shape or not all(isinstance(d, int) and d > 0 for d in shape):
             continue
         # ZERO FALLBACK: a dtype the table does not know is not silently halved or
-        # assumed 4 bytes — the caller gets a refusal naming it (config/dtypes.yml).
+        # assumed 4 bytes — the caller gets a refusal naming it (`pytorch/torch_dtypes`).
         width = _dtypes().itemsize(_dtypes().storage_dtype(tdata.get("dtype"), stores_fp64))
         n = 1
         for d in shape:
@@ -1558,7 +1558,7 @@ class PrismSolver:
     def _host_ram_ledger(self, allocations, comp_mem, devices, profile, container, *, strategy: str,
                          exclude: Optional[str] = None, holding: Optional[str] = None,
                          single_component_only: bool = False, layer_stream_host_held: Optional[Dict[str, Any]] = None):
-        ops = {"is_unified": _device_is_unified, "engine_of": engine_of, "host_held": host_held_weight_mb,
+        ops = {"is_unified": _device_is_unified, "host_held": host_held_weight_mb,
                "can_read_files": can_read_discrete_expert_files, "floor": self._expert_store_floor,
                "whole_mb": self._whole_component_mb, "live_act_mb": self._live_activation_mb, "host_mb": self._host_budget_mb,
                "phase_peak": self._phase_peak, "loads_on_demand": self._loads_on_demand, "usable_mb": self._usable_mb,
@@ -1566,7 +1566,7 @@ class PrismSolver:
                "constant_bytes": _graph_constant_bytes, "stores_fp64": self._constants_store_fp64}
         return solver_host_ram_ledger(
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
-            topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
+            topologies=getattr(self, "_expert_topology", None) or {},
             exclude=exclude, holding=holding, single_component_only=single_component_only,
             layer_stream_host_held=layer_stream_host_held, stream_partitions=getattr(self, "_layer_stream_partitions", None))
 
@@ -4217,7 +4217,7 @@ class PrismSolver:
                 # Default-off diagnostic (rules/debugging-and-known-issues.md): the two
                 # strings that decide the weight multiplier, printed where they are USED.
                 # `compute_dtype_factor` once defaulted a miss to source=2/target=4 (2.0 for ANY
-                # pair); a name config/dtypes.yml does not carry is now refused by name.
+                # pair); a name `pytorch/torch_dtypes` does not carry is now refused by name.
                 _log.debug(f"[DTYPE_RESOLVE] {comp.name}: source_dtype={source_dtype!r} "
                            f"comp_dtype_str={comp_dtype_str!r} -> dtype_mult={dtype_mult} "
                            f"| target_dtype_str={target_dtype_str!r} "

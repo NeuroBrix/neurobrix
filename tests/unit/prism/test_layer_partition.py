@@ -20,7 +20,7 @@ from __future__ import annotations
 import pytest
 
 from neurobrix.pytorch.prism.layer_partition import (
-    LayerPartitioner, Partition, tensor_bytes)
+    LayerPartitioner, tensor_bytes)
 
 
 def _chain(n_blocks: int, weight_mb: int, act_mb: int = 1) -> dict:

@@ -3,7 +3,8 @@ torch) and the Triton branch from its tensor library; a plan and a run of either
 model the same way, so the two sets of rules are held EQUAL here, over every value.
 
 What this test does if the code is wrong:
-1. a dtype's name, width, safetensors code or storage narrowing differs between the two: red, the dtype named;
+1. a dtype's name, width, safetensors code or storage narrowing differs between the two, or one branch reads a
+   safetensors code of the format that the other refuses: red, the dtype named;
 2. two dtypes promote to different results where torch promotes them, or the PyTorch rule answers a pair torch
    itself refuses (unsigned 16/32/64-bit mixes, the 8-bit floats, the float32 compute format): red;
 3. a contraction's accumulator, an attention's operand alignment, an op's float32 cast-back or a built output's
@@ -34,6 +35,10 @@ FLOATS = ("float16", "bfloat16", "float32", "float64")
 #: dtypes torch promotes with no other dtype (it refuses the pair): no PyTorch run computes such a pair
 NOT_PROMOTED_BY_TORCH = {"uint16", "uint32", "uint64", "float8_e4m3fn", "float8_e5m2", "tfloat32"}
 TORCH_DTYPE_NAMES = sorted(n for n in dir(torch) if isinstance(getattr(torch, n), torch.dtype))
+#: every dtype code the safetensors format writes in a header (its `Dtype`, the whole list)
+SAFETENSORS_CODES = ("BOOL", "F4", "F6_E2M3", "F6_E3M2", "U8", "I8", "F8_E5M2", "F8_E4M3", "F8_E8M0",
+                     "F8_E4M3FNUZ", "F8_E5M2FNUZ", "I16", "U16", "F16", "BF16", "I32", "U32", "F32", "C64", "F64",
+                     "I64", "U64")
 
 
 def _answer(fn, *args):
@@ -58,9 +63,12 @@ def test_every_dtype_has_one_name_and_one_width():
 
 def test_every_safetensors_code_names_one_dtype():
     codes = {entry["safetensors"] for entry in LIB.dtype_table()["dtypes"].values() if "safetensors" in entry}
-    assert codes
+    assert codes and codes <= set(SAFETENSORS_CODES)
     for code in codes:
         assert PT.from_safetensors(code) == LIB.from_safetensors(code), code
+    # every code of the format, carried or not: one answer on both branches (a name, or a refusal by name)
+    for code in SAFETENSORS_CODES + ("nonsense", ""):
+        assert _answer(PT.from_safetensors, code) == _answer(LIB.from_safetensors, code), code
 
 
 @pytest.mark.parametrize("stores_fp64", [True, False])
@@ -188,8 +196,9 @@ def test_the_dtype_engine_stores_and_accumulates_by_the_rules():
 def test_the_shared_op_names_answer_as_the_classification_they_left():
     from neurobrix.core import aten_names
     from neurobrix.kernels import classification as K
-    assert K.canonical_aten is aten_names.canonical_aten and K.is_metadata_op is aten_names.is_metadata_op
-    bare = sorted({key.split("::", 1)[1] for key in K.ATEN_CLASSIFICATION} | set(K.ATEN_ALIASES) | {"nonsense"})
+    assert K.canonical_aten is aten_names.canonical_aten
+    bare = sorted({key.split("::", 1)[1] for key in K.ATEN_CLASSIFICATION} | set(aten_names.ATEN_ALIASES)
+                  | {"nonsense"})
     assert len(bare) > 150
 
     def classified_metadata(op_name):

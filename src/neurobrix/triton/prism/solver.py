@@ -16,7 +16,6 @@ import logging
 import math
 import os
 import re
-from typing import TYPE_CHECKING
 
 from datetime import datetime
 from pathlib import Path

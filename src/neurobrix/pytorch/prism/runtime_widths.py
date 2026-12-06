@@ -16,16 +16,16 @@ plan, `runtime_dtypes` walks the execution order with THE ENGINE'S rules and ret
 dtype every tensor holds at runtime; `runtime_widths` returns the same as bytes per element.
 Non-floating tensors keep their built dtype.
 
-Where the rules come from. Everything that can be CALLED is called: the Triton engine's AMP
-classes and its fp32-constant rule (`triton/dtype.py`), the stored-weight rule
-(`triton/weight_loader.stored_dtype_in_compute`) and the compiled engine's own weight and constant
-rules (`core/dtype/config.compiled_weight_dtype` / `compiled_constant_dtype`), the seam predicate
-(`pytorch/prism/layer_partition.is_seam_tensor`), the op-name aliases
-(`kernels/classification.canonical_aten`), and the precision contract's own functions
-(`core/runtime/precision_contract`, `core/dtype/calibration`). What cannot be called without
-a device — the per-op wrap decisions of `TritonDtypeEngine.wrap_op`, the wrappers' output
-allocations, the ATen `DtypeEngine.compile_op` (whose module imports torch; Prism is
-torch-free) — is MIRRORED here, each rule beside its source `file:line`. This module is the
+Where the rules come from. Everything that can be CALLED is called: this branch's dtype rules
+(`pytorch/torch_dtypes`, loaded at the first rule read through `neurobrix.pytorch.dtype_rules`:
+widths, the storage rule, promotion, the attention operand dtypes, the fp32 cast-back, the built
+output's reading), the compiled engine's own weight and constant rules
+(`core/dtype/config.compiled_weight_dtype` / `compiled_constant_dtype`), the entry-width rule
+(`core/dtype/entry_width`), the built fp32 island predicate (`core/dtype/built_island`), the seam
+predicate (`pytorch/prism/layer_partition.is_seam_tensor`), and the precision contract's own
+functions (`core/runtime/precision_contract`, `core/dtype/calibration`). What the ATen
+`DtypeEngine.compile_op` decides op by op while it wraps a graph (its classes' order, the operand
+copies) is MIRRORED here, each rule beside its source `file:line`. This module is the
 ONE place Prism holds them; `tests/unit/prism/test_the_estimator_prices_the_width_the_runtime_executes.py`
 compares the mirrored ATen sets with the engine's own (drift door).
 
