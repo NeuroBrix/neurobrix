@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import http.server
+import inspect
 import io
 import json
 import os
@@ -19,6 +20,8 @@ from neurobrix import branch_door
 from neurobrix.nbx import component_flags
 from neurobrix.nbx.container import NBXContainer
 from neurobrix.nbx.plan_inputs import (
+    MAX_GRAPH_MEMBER_BYTES,
+    MAX_REMOTE_RANGE_READ_BYTES,
     PLAN_INPUTS_SCHEMA,
     RemoteZipReader,
     extract_plan_inputs,
@@ -766,3 +769,213 @@ print(json.dumps({{"nbxtensor": loaded_nbxtensor, "shards": from_shards["key_dty
     c = NBXContainer.load(str(model_dir))
     assert pt_bp.parse_blocks(c, "model", pt_dtypes) == tr_bp.parse_blocks(c, "model", tr_dtypes)
     assert pt_bp.parse_blocks_from_index(c, "model", pt_dtypes) == tr_bp.parse_blocks_from_index(c, "model", tr_dtypes)
+
+
+class _StreamedMember:
+    """Yield head + space padding + tail up to `total` bytes in bounded chunks."""
+
+    def __init__(self, head: bytes, total: int, tail: bytes) -> None:
+        self._head = head
+        self._tail = tail
+        self._total = total
+        self._pos = 0
+        self._pad_end = total - len(tail)
+        self._space_blk = b" " * (8 * 1024 * 1024)
+        self.emitted = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, n: int = -1) -> bytes:
+        if self._pos >= self._total:
+            return b""
+        want = (self._total - self._pos) if n < 0 else min(n, self._total - self._pos)
+        if self._pos < len(self._head):
+            chunk = self._head[self._pos : self._pos + want]
+            self._pos += len(chunk)
+            self.emitted += len(chunk)
+            return chunk
+        if self._pos < self._pad_end:
+            take = min(want, self._pad_end - self._pos, len(self._space_blk))
+            self._pos += take
+            self.emitted += take
+            return self._space_blk[:take] if take < len(self._space_blk) else self._space_blk
+        off = self._pos - self._pad_end
+        chunk = self._tail[off : off + want]
+        self._pos += len(chunk)
+        self.emitted += len(chunk)
+        return chunk
+
+
+def test_graph_member_ceiling_2gib_local_remote_and_refusal(monkeypatch):
+    from neurobrix.nbx.plan_inputs import fetch_remote_nbx_plan_inputs
+
+    assert MAX_GRAPH_MEMBER_BYTES == 2 * 1024 * 1024 * 1024
+
+    def _serve_bytes_range(payload: bytes):
+        requested_spans: list[int] = []
+        total = len(payload)
+        view = memoryview(payload)
+
+        class _RangeHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(total))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+
+            def do_GET(self):
+                rng = self.headers.get("Range", "")
+                if not rng.startswith("bytes="):
+                    self.send_error(400)
+                    return
+                s_str, e_str = rng[len("bytes="):].split("-", 1)
+                start = int(s_str)
+                end = min(int(e_str) if e_str else total - 1, total - 1)
+                length = end - start + 1
+                requested_spans.append(length)
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                self.send_header("Content-Length", str(length))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                pos = start
+                while pos <= end:
+                    stop = min(pos + 65536, end + 1)
+                    self.wfile.write(view[pos:stop])
+                    pos = stop
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RangeHandler)
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        return srv, requested_spans
+
+    manifest = {"nbx_container_version": "0.2", "model_name": "BigGraph", "family": "llm"}
+    cfg = {"model_type": "llama"}
+    g_head = b'{"format": "tensor_dag", "ops": {}, "tensors": {"c": {"constant_data": "AAAA"}}'
+    g_tail = b"}"
+
+    small_buf = io.BytesIO()
+    with zipfile.ZipFile(small_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest))
+        zf.writestr("components/model/config.json", json.dumps(cfg))
+        zf.writestr("components/model/graph.json", b"{}")
+
+    # 1. Streamed member strictly above 1 GiB (1 GiB + 1) and <= 2 GiB in an isolated subprocess
+    above_1gib = 1024 * 1024 * 1024 + 1
+    src_root = str(Path(__file__).resolve().parents[3] / "src")
+    child_env = {k: v for k, v in os.environ.items() if k != "PYTHONTRACEMALLOC"}
+    existing_pp = child_env.get("PYTHONPATH")
+    child_env["PYTHONPATH"] = f"{src_root}{os.pathsep}{existing_pp}" if existing_pp else src_root
+    child = f"""
+import io, json, tracemalloc, zipfile
+from neurobrix.nbx.plan_inputs import extract_plan_inputs_from_zip
+
+{inspect.getsource(_StreamedMember)}
+
+small_buf = io.BytesIO()
+with zipfile.ZipFile(small_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    zf.writestr("manifest.json", {json.dumps(manifest)!r})
+    zf.writestr("components/model/config.json", {json.dumps(cfg)!r})
+    zf.writestr("components/model/graph.json", b"{{}}")
+
+small_buf.seek(0)
+with zipfile.ZipFile(small_buf, "r") as zf:
+    info = zf.getinfo("components/model/graph.json")
+    info.file_size = {above_1gib}
+    orig_open = zf.open
+    zf.open = lambda item, mode="r", *a, **kw: (
+        _StreamedMember({g_head!r}, {above_1gib}, {g_tail!r})
+        if getattr(item, "filename", item) == "components/model/graph.json"
+        else orig_open(item, mode, *a, **kw)
+    )
+    assert not tracemalloc.is_tracing()
+    tracemalloc.start()
+    try:
+        pi_local = extract_plan_inputs_from_zip(zf)
+        traced_cur, traced_peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+print(json.dumps({{
+    "constant_data": pi_local["components"]["model"]["graph"]["tensors"]["c"]["constant_data"],
+    "traced_cur": traced_cur,
+    "traced_peak": traced_peak,
+}}))
+"""
+    mem_res = subprocess.run(
+        [sys.executable, "-c", child],
+        env=child_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert mem_res.returncode == 0, (
+        f"child failed (rc={mem_res.returncode})\nSTDERR:\n{mem_res.stderr}\nSTDOUT:\n{mem_res.stdout}"
+    )
+    mem_data = json.loads(mem_res.stdout)
+    traced_cur = mem_data["traced_cur"]
+    traced_peak = mem_data["traced_peak"]
+    assert mem_data["constant_data"] == "1"
+    assert traced_peak < 2.5 * 1024 * 1024 * 1024, f"Peak traced memory too high: {traced_peak / (1 << 20):.1f} MiB"
+    assert traced_cur < 16 * 1024 * 1024, f"Retained traced memory too high: {traced_cur / (1 << 20):.1f} MiB"
+
+    # 2. Remote ZIP_STORED member larger than MAX_REMOTE_RANGE_READ_BYTES (64 MiB) streams in <= 8 MiB chunks
+    stored_buf = io.BytesIO()
+    try:
+        with zipfile.ZipFile(stored_buf, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr("components/model/config.json", json.dumps(cfg))
+            with zf.open("components/model/graph.json", "w", force_zip64=True) as gfh:
+                gfh.write(g_head)
+                pad = (70 * 1024 * 1024) - len(g_head) - len(g_tail)
+                blk = b" " * (4 * 1024 * 1024)
+                for _ in range(pad // len(blk)):
+                    gfh.write(blk)
+                if pad % len(blk):
+                    gfh.write(b" " * (pad % len(blk)))
+                gfh.write(g_tail)
+
+        srv_stored, spans = _serve_bytes_range(stored_buf.getvalue())
+        try:
+            pi_stored, _ = fetch_remote_nbx_plan_inputs(
+                f"http://127.0.0.1:{srv_stored.server_address[1]}/stored_70mib.nbx"
+            )
+            assert pi_stored["components"]["model"]["graph"]["tensors"]["c"]["constant_data"] == "1"
+            assert max(spans) <= MAX_REMOTE_RANGE_READ_BYTES
+            assert max(spans) <= 8 * 1024 * 1024
+        finally:
+            srv_stored.shutdown()
+            srv_stored.server_close()
+    finally:
+        stored_buf.close()
+
+    # 3. Loud refusal above 2 GiB (declared size) in O(1) memory and streaming decompression cap refusal
+    small_buf.seek(0)
+    with zipfile.ZipFile(small_buf, "r") as zf:
+        info = zf.getinfo("components/model/graph.json")
+        info.file_size = 2 * 1024 * 1024 * 1024 + 1
+        with pytest.raises(ValueError, match="exceeds cap 2147483648"):
+            extract_plan_inputs_from_zip(zf)
+
+    bomb_cap = 16 * 1024 * 1024
+    bomb_stream = _StreamedMember(b"{", 40 * 1024 * 1024, b"}")
+    small_buf.seek(0)
+    with zipfile.ZipFile(small_buf, "r") as zf:
+        info = zf.getinfo("components/model/graph.json")
+        info.file_size = 1024
+        orig_open = zf.open
+        zf.open = lambda item, mode="r", *a, **kw: (
+            bomb_stream if getattr(item, "filename", item) == "components/model/graph.json" else orig_open(item, mode, *a, **kw)
+        )
+        from neurobrix.nbx import plan_inputs_extract
+        monkeypatch.setattr(plan_inputs_extract, "MAX_GRAPH_MEMBER_BYTES", bomb_cap)
+        with pytest.raises(ValueError, match="exceeds decompression cap"):
+            extract_plan_inputs_from_zip(zf)
+    assert bomb_stream.emitted == bomb_cap + 1
