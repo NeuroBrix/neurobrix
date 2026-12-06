@@ -18,6 +18,9 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               backend/device_files.py, ops/certified_index.py) names no one fact, only a verb: it is matched from
               an engine module of the same role only, one whose stem is the stem of the fact's module (an engine
               `device_facts.py` defining `read`), never by the bare name alone (`AMBIGUOUS FACT NAMES`, below);
+              R34 TORCH READER: a module under `pytorch/` that imports torch and never nbxtensor computes its facts
+              from torch, because the PyTorch branch never reaches the library (red line R34): its definitions are the
+              facts' torch twins, not findings (`_torch_branch_reader`);
 and, beside them, `pending`: a CALLER PENDING marker the stale rule no longer holds (CALLER PENDING, below).
 
 Two readings keep a definition the code uses through no name of the scanned code out of the findings (ruling on #125,
@@ -681,6 +684,23 @@ def _library_homes(library: Path = LIBRARY) -> Dict[str, Set[str]]:
     return homes
 
 
+def _torch_branch_reader(p: Path, t: ast.Module, engine: Path) -> bool:
+    """Whether `p` is a TORCH READER of the PyTorch branch (red line R34): a module under `pytorch/` that imports torch
+    and never nbxtensor. The PyTorch branch never reaches the library, not even through a fact; a fact it needs is read
+    from torch itself (`pytorch/torch_dtypes.py`: a weight's width from `torch.dtype.itemsize`), so a definition there
+    carrying a library fact's name is that fact's torch twin, not the fact recomputed. A module under `pytorch/` that
+    also imports nbxtensor, or imports no torch, keeps the fact rule (`R34 TORCH READER`, module docstring)."""
+    if not p.is_relative_to(engine / "pytorch"):
+        return False
+    roots = set()
+    for n in ast.walk(t):
+        if isinstance(n, ast.Import):
+            roots |= {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            roots.add(n.module.split(".")[0])
+    return "torch" in roots and "nbxtensor" not in roots
+
+
 def _role(p: Path) -> str:
     """A module's role, as its file names it: its stem, or its package's name for an `__init__.py`."""
     return p.parent.name if p.stem == "__init__" else p.stem
@@ -899,6 +919,8 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
     # 4. fact
     facts, homes = _library_facts(repo, library), _library_homes(library)
     for p, t in eng_trees.items():
+        if _torch_branch_reader(p, t, ENGINE):
+            continue
         for node in ast.walk(t):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 bare = node.name.lstrip("_")

@@ -75,7 +75,7 @@ def _spelled(dtype: Any) -> str:
                      f"dtype enum member")
 
 
-def torch_name(dtype: Any) -> str:
+def canonical_name(dtype: Any) -> str:
     """The canonical name of `dtype`: torch's own alternate spellings ("half", "long") read as the dtype's name
     ("float16", "int64"); any other name the table carries stands as written. Unknown: refused by name."""
     name = _spelled(dtype)
@@ -85,7 +85,7 @@ def torch_name(dtype: Any) -> str:
     return _torch_name(torch_dtype) if getattr(torch, name, None) is torch_dtype else name
 
 
-def safetensors_name(code: str) -> str:
+def from_safetensors(code: str) -> str:
     """The canonical name of a safetensors header code ("BF16" -> "bfloat16"), refused by name."""
     torch_dtype = _SAFETENSORS_TORCH_DTYPES.get(code)
     if torch_dtype is None:
@@ -94,10 +94,7 @@ def safetensors_name(code: str) -> str:
     return _torch_name(torch_dtype)
 
 
-def torch_width(dtype: Any) -> int:
+def itemsize(dtype: Any) -> int:
     """Bytes per element of `dtype`, read from torch; refused by name when the table does not carry it."""
-    return _TORCH_DTYPE_NAMES[torch_name(dtype)].itemsize
+    return _TORCH_DTYPE_NAMES[canonical_name(dtype)].itemsize
 
-
-# the reader interface `block_parser` reads (the names nbxtensor's reader gives the Triton Prism)
-canonical_name, from_safetensors, itemsize = torch_name, safetensors_name, torch_width
