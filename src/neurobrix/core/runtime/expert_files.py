@@ -84,23 +84,93 @@ def _key_of(tid: str, binding: Optional[Dict[str, str]]) -> str:
     return (binding or {}).get(name, name)
 
 
+def resolved_cache_path(nbx_path, cached: Optional[str] = None):
+    """Return the extracted cache directory for `nbx_path`, verifying archive identity and freshness before reuse."""
+    if nbx_path is None:
+        return None
+    from pathlib import Path as _P
+    p = _P(nbx_path)
+    if p.is_dir():
+        return str(nbx_path)
+    if p.is_file():
+        from neurobrix.nbx.cache import cache_matches_archive, ensure_extracted
+        if cached and _P(cached).is_dir() and cache_matches_archive(_P(cached), p):
+            return str(cached)
+        return str(ensure_extracted(p))
+    raise FileNotFoundError(f"ZERO FALLBACK: container path does not exist: {nbx_path}")
+
+
+def _span_held_bytes(sp: Optional[ExpertFileSpan], width_fn: Callable[[ExpertFileSpan], int],
+                     layer: str, expert_idx: int) -> int:
+    """Return held byte size of one expert projection span, refusing missing or invalid span metadata."""
+    if sp is None or not sp.shape:
+        raise RuntimeError(
+            f"ZERO FALLBACK: routed expert {expert_idx} of {layer!r} has no valid span dtype/shape to price held bytes")
+    try:
+        return width_fn(sp)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"ZERO FALLBACK: routed expert {expert_idx} of {layer!r} has no valid span dtype/shape to price held bytes"
+        ) from exc
+
+
+def _expert_held_bytes(spans: Dict[str, ExpertFileSpan], layers, binding: Optional[Dict[str, str]],
+                       compute_dtype, engine: Optional[str]) -> Dict[Tuple[str, int], int]:
+    """Per-(layer, expert) host bytes when held in `compute_dtype` under `engine`."""
+    if compute_dtype is None or engine is None:
+        raise RuntimeError(
+            "ZERO FALLBACK: discrete expert file placement requires compute_dtype and engine "
+            "to establish each expert's held size safely")
+    import math
+    from neurobrix import branch_door as _branch_door
+    if engine == "compiled":
+        from neurobrix.core.dtype.config import compiled_weight_dtype
+        from_safetensors, canonical_name, itemsize = _branch_door.names(
+            "torch_dtypes", "", "from_safetensors", "canonical_name", "itemsize", mode="compiled",
+        )
+        comp_name = canonical_name(compute_dtype)
+
+        def _width_bytes(sp: ExpertFileSpan) -> int:
+            held_name = compiled_weight_dtype(from_safetensors(sp.dtype), comp_name)
+            return int(math.prod(sp.shape)) * int(itemsize(held_name))
+    elif engine == "triton":
+        from nbxtensor.dtype import itemsize as _nbx_itemsize
+        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        from neurobrix.triton.weight_loader import stored_dtype_in_compute
+        comp_dt = parse_dtype(compute_dtype)
+
+        def _width_bytes(sp: ExpertFileSpan) -> int:
+            s_dt = parse_dtype(_nbx_itemsize.from_safetensors(sp.dtype))
+            return int(math.prod(sp.shape)) * int(_nbx_itemsize.itemsize(stored_dtype_in_compute(s_dt, comp_dt).name))
+    else:
+        raise RuntimeError(f"ZERO FALLBACK: no engine named {engine!r} (triton, compiled)")
+    held_sizes: Dict[Tuple[str, int], int] = {}
+    for layer, (g, u, d) in layers.items():
+        for e in range(len(g)):
+            held_sizes[(layer, e)] = sum(
+                _span_held_bytes(spans.get(_key_of(proj[e], binding)), _width_bytes, layer, e)
+                for proj in (g, u, d)
+            )
+    return held_sizes
+
+
 def file_held_keys(dag: dict, binding: Optional[Dict[str, str]], loader_keys: Iterable[str], nbx_path, component: str,
-                   pinned_bytes: Optional[int], frequency: Optional[Dict[str, List[int]]] = None
+                   pinned_bytes: Optional[int], frequency: Optional[Dict[str, List[int]]] = None,
+                   compute_dtype=None, engine: Optional[str] = None
                    ) -> Tuple[Set[str], Dict[str, Dict[int, str]]]:
     """(the loader keys read from the files, {layer key: {expert: "pinned" | "file"}}) of a component's routed experts.
     `pinned_bytes` None: a unified store, every expert read from the files. Otherwise a discrete store whose plan pins
-    that many bytes of experts: they are chosen by `expert_residency.expert_host_homes` (the rule Prism priced the host
-    by: the most routed first per `frequency`, else layer order), one expert's bytes read from its spans; the others
-    are read from the files. The layer key is `routed_layers`'s (the first gate weight id)."""
+    that many bytes of experts: each expert is priced at its held size in `compute_dtype` on `engine` and chosen by
+    `expert_residency.expert_host_homes` (the most routed first per `frequency`, else layer order)."""
     keys = expert_loader_keys(dag, binding, loader_keys)            # every routed expert is in the load set
     layers = routed_layers(dag or {})
 
     if pinned_bytes is None:
         return keys, {layer: {e: FILE for e in range(len(g))} for layer, (g, _u, _d) in layers.items()}
-    g0, u0, d0 = next(iter(layers.values()))
-    spans = locate(nbx_path, component, [_key_of(g0[0], binding), _key_of(u0[0], binding), _key_of(d0[0], binding)])
+    spans = locate(nbx_path, component, keys)
+    held_sizes = _expert_held_bytes(spans, layers, binding, compute_dtype, engine)
     homes = expert_host_homes({layer: len(g) for layer, (g, _u, _d) in layers.items()},
-                              sum(s.nbytes for s in spans.values()), pinned_bytes, frequency)
+                              held_sizes, pinned_bytes, frequency)
     mapped = {_key_of(ids[e], binding) for layer, ids3 in layers.items() for ids in ids3
               for e, home in homes[layer].items() if home == FILE}
     return mapped, homes
@@ -119,7 +189,8 @@ def _mapped_from_homes(dag: dict, binding: Optional[Dict[str, str]], component: 
 
 def split_expert_files(dag: dict, binding: Optional[Dict[str, str]], load_set: Optional[Iterable[str]], nbx_path,
                        component: str, expert_files: bool, pinned_mb: Optional[float],
-                       homes: Optional[Dict[str, Dict[int, str]]] = None):
+                       homes: Optional[Dict[str, Dict[int, str]]] = None,
+                       compute_dtype=None, engine: Optional[str] = None):
     """Split `load_set` into `(to_load, to_map, homes)` for `GraphExecutor._split_expert_files`."""
     if not (expert_files or pinned_mb is not None or homes is not None):
         return load_set, set(), None
@@ -135,7 +206,8 @@ def split_expert_files(dag: dict, binding: Optional[Dict[str, str]], load_set: O
     expected = {layer: len(g) for layer, (g, _u, _d) in layers.items()}
     pinned = None if expert_files else int(pinned_mb * 1024 * 1024)
     freq = None if expert_files else recorded_frequency(nbx_path, component, n_experts=expected)
-    mapped, homes = file_held_keys(dag, binding, load_set, nbx_path, component, pinned, freq)
+    mapped, homes = file_held_keys(dag, binding, load_set, nbx_path, component, pinned, freq,
+                                   compute_dtype=compute_dtype, engine=engine)
     return set(load_set) - mapped, mapped, homes
 
 def locate(nbx_path, component: str, keys: Iterable[str]) -> Dict[str, ExpertFileSpan]:
@@ -208,20 +280,57 @@ def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
     return views, maps
 
 
-def compiled_view_builder(compute_dtype):
-    """Return `(held_as, build, access)` for compiled-mode mapped expert file views (lazy torch import)."""
-    import torch
-    from neurobrix.kernels.torch_interop import nbx_dtype_to_torch
-    sf_of = {torch.bfloat16: "BF16", torch.float16: "F16", torch.float32: "F32", torch.float64: "F64"}
-    torch_of = {v: k for k, v in sf_of.items()}
+def build_expert_file_views(nbx_path, cached: Optional[str], component: str,
+                            keys: Iterable[str], view_builder, note_pages: bool = False):
+    """Resolve `nbx_path`, locate `keys`, and bind views using the branch-supplied `view_builder` callback."""
+    spans = locate(resolved_cache_path(nbx_path, cached), component, keys)
+    held_as, build, access = view_builder()
+    views, maps = bind_views(spans, held_as, build, access)
+    view_ids = set()
+    if note_pages:
+        view_ids = {id(v) for v in views.values()}
+        for key, view in views.items():
+            maps.note(view, spans[key].shard, spans[key].offset, spans[key].nbytes)
+    return views, maps, spans, view_ids
 
-    def held_as(sf):
-        return (sf_of[nbx_dtype_to_torch(held_dtype(torch_of[sf], compute_dtype, "compiled"))]
-                if sf in torch_of else sf)
 
-    def build(m, span, key):
-        dt = torch_of[span.dtype]
-        n = span.nbytes // torch.empty((), dtype=dt).element_size()
-        return torch.frombuffer(m, dtype=dt, count=n, offset=span.offset).view(span.shape)
 
-    return held_as, build, mmap.ACCESS_COPY
+def refuse_unheld_expert_files(names: Iterable[str], container, component: str, device: str,
+                               alloc_dtype: str, engine: str) -> None:
+    """Refuse at plan time a unified expert store whose routed experts cannot be mapped unconverted or released."""
+    from pathlib import Path as _P
+    from nbxtensor.dtype.nbx_dtype import parse_dtype
+    from neurobrix.nbx.weight_presence import read_weights_index
+
+    names = sorted(set(names))
+    if not names:
+        raise RuntimeError(f"ZERO FALLBACK: '{component}' is planned as an expert store on {device} and "
+                           f"its topology names no routed expert weight")
+    base = getattr(container, "cache_path", None)
+    index = read_weights_index(component, _P(base) / "components" / component) if base is not None else None
+    if index is None:
+        raise RuntimeError(
+            f"ZERO FALLBACK: '{component}' is planned as an expert store on {device}, whose routed experts "
+            f"are mapped from the container's files, and its weights index cannot be read "
+            f"(cache path {base}): the experts' stored dtype cannot be checked against the compute dtype")
+    compute = parse_dtype(alloc_dtype)
+    unheld: Dict[Tuple[str, str], List[str]] = {}
+    for n in names:
+        entry = index.get(n)
+        if not isinstance(entry, dict) or not entry.get("dtype"):
+            raise RuntimeError(
+                f"ZERO FALLBACK: '{component}' is planned as an expert store on {device} and its routed "
+                f"expert {n!r} has no stored dtype in its weights index")
+        stored = parse_dtype(entry["dtype"])
+        held = held_dtype(stored, compute, engine)
+        if held != stored:
+            unheld.setdefault((stored.name, held.name), []).append(n)
+    if unheld:
+        pairs = "; ".join(f"{len(ns)} stored {s_} held as {h_} (e.g. {ns[0]!r})"
+                          for (s_, h_), ns in sorted(unheld.items()))
+        raise RuntimeError(
+            f"ZERO FALLBACK: '{component}' is planned as an expert store on {device} under the {engine} "
+            f"engine at the plan's dtype {compute.name}, and its routed experts are not stored in the "
+            f"dtype that engine computes them in: {pairs}. The store maps stored bytes and converts "
+            f"none (core/runtime/expert_files.py) — the load would refuse it; a file-backed expert "
+            f"must be stored in its compute dtype")

@@ -39,7 +39,6 @@ from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.host_held import decoded_constant, decoded_constants_of
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
-import mmap
 import time
 
 import os
@@ -2113,44 +2112,34 @@ class GraphExecutor:
         # the whole component a second time.
         self._weights_loaded = True
 
-    def _split_expert_files(self, load_set, only, nbx_path=None, component=None):
+    def _split_expert_files(self, load_set, only, nbx_path=None, component=None, compute_dtype=None):
         """(the keys to load, the routed expert keys to map from the files) for this load."""
         if only is not None:
             return load_set, set()
-        from neurobrix.core.runtime.expert_files import split_expert_files
+        from neurobrix.core.runtime.expert_files import resolved_cache_path, split_expert_files
+        mode = getattr(self, "mode", None)
+        engine = None if mode in (None, "") else _branch_door.engine_of(mode)
         load, mapped, homes = split_expert_files(
-            getattr(self, "_dag", None), getattr(self, "_pending_weight_binding", None), load_set, nbx_path,
+            getattr(self, "_dag", None), getattr(self, "_pending_weight_binding", None), load_set,
+            resolved_cache_path(nbx_path, getattr(self, "_cache_path", None)),
             component or getattr(self, "_component_name", "?"),
             getattr(self, "_expert_files", False), getattr(self, "expert_host_pinned_mb", None),
-            getattr(self, "expert_host_homes", None))
+            getattr(self, "expert_host_homes", None),
+            compute_dtype=compute_dtype if compute_dtype is not None else getattr(self, "dtype", None),
+            engine=engine)
         if homes is not None:
             self._expert_homes, self._expert_file_keys = homes, set(mapped)
         return load, mapped
 
     def _expert_file_views(self, nbx_path, component, keys, compute_dtype):
         """{loader key: a host view of its stored bytes} for the routed experts `keys`, in this
-        engine's tensor type (`expert_files.bind_views`): torch.frombuffer on the compiled engine,
-        NBXTensor.from_raw on the triton one — both over the private shard map, no byte copied."""
-        from neurobrix.core.runtime.expert_files import bind_views, compiled_view_builder, held_dtype, locate
-        spans = locate(nbx_path, component, keys)
-        if self.mode in ("triton", "triton_sequential"):
-            from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO, mapped_view
-            by_nbx = {info[1]: sf for sf, info in _SF_DTYPE_INFO.items()}
-
-            def held_as(sf):
-                return by_nbx[held_dtype(_SF_DTYPE_INFO[sf][1], compute_dtype, "triton")]
-
-            def build(m, span, key):           # the shard mapped read-only (`access` below): the library's view
-                return mapped_view(m, span.offset, span.shape, span.dtype)
-            access = mmap.ACCESS_READ
-        else:
-            held_as, build, access = compiled_view_builder(compute_dtype)
-        views, maps = bind_views(spans, held_as, build, access)
-        self._expert_maps = maps
-        if self.mode not in ("triton", "triton_sequential"):
-            self._expert_view_ids = {id(v) for v in views.values()}
-            for key, view in views.items():            # the torch store gives each copied view's pages back
-                maps.note(view, spans[key].shard, spans[key].offset, spans[key].nbytes)
+        engine's tensor type (`expert_files.bind_views`)."""
+        from neurobrix.core.runtime.expert_files import build_expert_file_views
+        view_builder_fn, = _branch_door.names("strategies", "expert_store", "expert_file_view_builder", mode=self.mode)
+        view_builder, note_pages = view_builder_fn(compute_dtype)
+        views, maps, spans, view_ids = build_expert_file_views(
+            nbx_path, getattr(self, "_cache_path", None), component, keys, view_builder, note_pages=note_pages)
+        self._expert_maps, self._expert_view_ids = maps, view_ids
         _log.debug(f"   [{'Triton' if self.mode.startswith('triton') else 'Compiled'}] '{component}': "
                    f"{len(views)} routed expert weights mapped from {len(maps)} shard(s), "
                    f"{sum(s.nbytes for s in spans.values()) / 2**20:.0f} MB left in the files")
@@ -2186,6 +2175,8 @@ class GraphExecutor:
         # fallback to a full-precision read that does not exist here.
         import json as _json
         from pathlib import Path as _P
+        from neurobrix.core.runtime.expert_files import resolved_cache_path
+        nbx_path = resolved_cache_path(nbx_path, getattr(self, "_cache_path", None))
         _wi = _P(nbx_path) / "components" / component / "weights_index.json"
         if _wi.exists():
             _enc = _json.loads(_wi.read_text(encoding="utf-8")).get("weight_encoding")
@@ -2211,7 +2202,7 @@ class GraphExecutor:
         _only = only if only is not None else self._consumed_in_loader_space(
             self.consumed_weight_names(), nbx_path, component)
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
-        _only, _mapped = self._split_expert_files(_only, only, nbx_path, component)
+        _only, _mapped = self._split_expert_files(_only, only, nbx_path, component, torch_dtype)
         _t_load = time.perf_counter()
         def _read(device):          # the container's bytes on `device` (a piece held in host RAM: "cpu", once)
             with WeightLoader(nbx_path) as loader:
@@ -2247,6 +2238,8 @@ class GraphExecutor:
 
     def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         """Load weights as NBXTensor (triton mode). Zero torch."""
+        from neurobrix.core.runtime.expert_files import resolved_cache_path
+        nbx_path = resolved_cache_path(nbx_path, getattr(self, "_cache_path", None))
         from neurobrix.triton.weight_loader import held_component_weights, load_component_weights
         from nbxtensor.memory import join_weights
         from nbxtensor.dtype.nbx_dtype import parse_dtype
@@ -2295,7 +2288,7 @@ class GraphExecutor:
         # A streamed piece takes the non-block weights its base holds by reference (`_borrow`):
         # one copy on the device, the base's, whose arenas outlive every piece's run.
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
-        _only, _mapped = self._split_expert_files(_only, only, nbx_path, component)
+        _only, _mapped = self._split_expert_files(_only, only, nbx_path, component, compute_dtype)
         _t_load = time.perf_counter()
         if only is None:
             # what the component holds from its load to its release, said by the release line (`_cuda_peak_since_load`)

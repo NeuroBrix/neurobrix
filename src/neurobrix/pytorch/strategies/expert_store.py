@@ -279,3 +279,33 @@ def release_expert_store(state: Dict[str, Any]) -> None:
     for holder in (state.get('seq'), state.get('executor')):
         if holder is not None and getattr(holder, '_expert_store', None) is store:
             holder._expert_store = None
+
+
+def expert_file_view_builder(compute_dtype):
+    """Return `(view_builder, note_pages)` for PyTorch mapped expert file views (zero nbxtensor)."""
+    import mmap
+    from neurobrix.pytorch.mapped_pages import can_drop_pages
+
+    def _builder():
+        if not can_drop_pages():
+            raise RuntimeError(
+                "ZERO FALLBACK: mapped expert files require mmap.madvise(MADV_DONTNEED) to release pages after copying")
+        import torch
+        from neurobrix.core.dtype.config import compiled_weight_dtype
+        sf_of = {torch.bfloat16: "BF16", torch.float16: "F16", torch.float32: "F32", torch.float64: "F64"}
+        torch_of = {v: k for k, v in sf_of.items()}
+        name_of = {torch.bfloat16: "bfloat16", torch.float16: "float16", torch.float32: "float32", torch.float64: "float64"}
+        sf_by_name = {name_of[t]: sf for t, sf in sf_of.items()}
+        comp_name = name_of.get(compute_dtype, str(compute_dtype))
+
+        def held_as(sf):
+            return sf_by_name[compiled_weight_dtype(name_of[torch_of[sf]], comp_name)] if sf in torch_of else sf
+
+        def build(m, span, key):
+            dt = torch_of[span.dtype]
+            n = span.nbytes // torch.empty((), dtype=dt).element_size()
+            return torch.frombuffer(m, dtype=dt, count=n, offset=span.offset).view(span.shape)
+
+        return held_as, build, mmap.ACCESS_COPY
+
+    return _builder, True

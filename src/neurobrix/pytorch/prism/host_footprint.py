@@ -76,6 +76,8 @@ from __future__ import annotations
 
 from typing import Collection, Dict, Mapping, Optional, Sequence
 
+from neurobrix.branch_door import engine_of as engine_of
+
 #: Copies of one tensor the triton loader holds: as read and as converted (triton/weight_loader.py).
 TRITON_COPIES_PER_TENSOR = 2
 #: Bytes per element the compiled host path computes in.
@@ -84,9 +86,6 @@ HOST_COMPUTE_BYTES = 4
 ENGINES = ("compiled", "triton")
 
 
-def engine_of(mode: str) -> str:
-    """The engine a run mode executes on: triton and triton_sequential are the Triton engine."""
-    return "triton" if str(mode).startswith("triton") else "compiled"
 
 
 def _on_host(device) -> bool:

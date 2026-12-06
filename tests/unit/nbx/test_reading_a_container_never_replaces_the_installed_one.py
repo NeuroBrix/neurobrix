@@ -176,3 +176,33 @@ def test_the_door_fires_ABOVE_the_cached_short_circuit(tmp_path):
     with pytest.raises(RuntimeError) as e:
         c.extract(newer)
     assert "silently serve it in place of what was asked for" in str(e.value)
+
+
+def test_cr_4815035414_allow_replace_never_serves_different_archive_cache(tmp_path, monkeypatch):
+    import os
+    import zipfile
+    c = _cache(tmp_path)
+    def _make_zip(rel, tag):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("manifest.json", json.dumps({"model_name": "m", "tag": tag}))
+        return p
+
+    arch_a = _make_zip("a/m/model.nbx", "A")
+    arch_b = _make_zip("b/m/model.nbx", "B")
+    os.utime(arch_b, (1000.0, 1000.0))
+    os.utime(arch_a, (1500.0, 1500.0))
+
+    # Extract A so its cached manifest is newer than B
+    slot = c.extract(arch_a)
+    os.utime(slot / "manifest.json", (2000.0, 2000.0))
+
+    assert c.is_cached(arch_a) is True
+    assert c.is_cached(arch_b) is False
+
+    monkeypatch.setenv(NBXCache.REPLACE_ENV, "1")
+    out = c.extract(arch_b)
+    assert out == slot
+    assert json.loads((out / "manifest.json").read_text())["tag"] == "B"
+    assert c.get_cache_info(arch_b)["source"] == str(arch_b.absolute())
