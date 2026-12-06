@@ -1,0 +1,6 @@
+# Red line R34: the imports of nbxtensor / neurobrix.triton under src/neurobrix/core/runtime/ and core/module/, each
+# classified (tools/r34_import_sites.py: the scan, the groups, the check). One row per (path, function, module):
+# path<TAB>function<TAB>module<TAB>group<TAB>where
+# group: door (where = the branch test it sits under, file:line and text) | triton-caller (where = the Triton-only
+# caller or value) | moved (where = where it went). Paths are under src/neurobrix/.
+core/runtime/executor.py	RuntimeExecutor._setup_modules	neurobrix.triton.scheduler.factory	door	executor.py `self.mode in ("triton", "triton_sequential")` above the import

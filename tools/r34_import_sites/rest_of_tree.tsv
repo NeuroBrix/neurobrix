@@ -1,0 +1,3 @@
+# Red line R34: the imports of nbxtensor / neurobrix.triton outside src/neurobrix/core/runtime/ and core/module/ (cli/,
+# kernels/, serving/, the rest of core/, the package's top), each classified (tools/r34_import_sites.py). Same format as
+# core_runtime_and_module.tsv: path<TAB>function<TAB>module<TAB>group<TAB>where
