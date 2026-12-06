@@ -272,7 +272,7 @@ OP_CLASSES = ("float32", "lower", "promote", "float32_half_io", "scalar_fill", "
 @functools.lru_cache(maxsize=1)
 def _op_classes_from_file() -> Tuple[Tuple[str, FrozenSet[str]], ...]:
     import yaml
-    data = (yaml.safe_load(_OP_CLASSES_FILE.read_text()) or {}).get("classes") or {}
+    data = (yaml.safe_load(_OP_CLASSES_FILE.read_text(encoding="utf-8")) or {}).get("classes") or {}
     unknown, missing = sorted(set(data) - set(OP_CLASSES)), sorted(set(OP_CLASSES) - set(data))
     if unknown or missing:
         raise ValueError(f"{_OP_CLASSES_FILE}: classes {unknown} unknown, {missing} missing "
