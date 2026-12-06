@@ -2292,15 +2292,8 @@ class CompiledSequence(SequenceSteps):
                 elif _store is not None and expert_id in _cpu_set:
                     if _hs_host is None:
                         _hs_host = hidden_states.to("cpu")
-                    _w = _host_expert(expert_id)
-                    _xi = _hs_host[expert_token_ids.to("cpu")]
-                    _eo = ((F.silu(_xi @ _w[0].t()) * (_xi @ _w[1].t())) @ _w[2].t())
-                    if not _store.cpu_experts:
-                        _log.debug(f"[ExpertStore] decode: experts outside the slots compute on the host "
-                                   f"(at most {_store.host_compute_max_tokens} tokens a call)")
-                    _store.cpu_experts += 1
-                    expert_scores = scores.flatten()[perm[start:end]].unsqueeze(-1).to(w_dtype)
-                    output.index_add_(0, expert_token_ids, to_card(_eo, _compute_dev) * expert_scores)
+                    _store.run_host_expert(_host_expert(expert_id), _hs_host, expert_token_ids,
+                                           scores.flatten()[perm[start:end]].unsqueeze(-1), w_dtype, _compute_dev, output, to_card)
                     start = end
                     continue
                 elif _store is not None:
@@ -2309,6 +2302,7 @@ class CompiledSequence(SequenceSteps):
                     _ev = _ready.get(expert_id)
                     if _ev is not None:
                         _ev.wait()
+                        _store.release_views(_host_expert(expert_id))
                     gate_w, up_w, down_w = _on_card[expert_id]
                 else:
                     gate_w = arena[_gate_w_slots[expert_id]]

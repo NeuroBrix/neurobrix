@@ -105,10 +105,17 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
         if holds_expert_files(self.context.allocations, component_name):
             return
 
-        from .pinned_block import pin_in_one_block
-        if (block := pin_in_one_block(weights)) is not None:
+        from .pinned_block import page_locks
+        from .zero3 import Zero3Strategy
+        brick = getattr(self, "_zero3_brick", None)       # its device derivation reads both allocation forms
+        device = brick.exec_device if brick is not None else self._get_component_device(component_name).removeprefix(
+            "zero3:")
+        block = (Zero3Strategy._pin_host_weights(weights, getattr(executor, "_expert_file_keys", None) or ())
+                 if page_locks(device) else None)
+        if block is not None:
             executor._pinned_host_block = block
-        pinned, total_mb = int(block is not None), (block.nbytes / 2**20 if block is not None else 0.0)
+        pinned = int(block is not None and block.pinned)
+        total_mb = block.nbytes / 2**20 if pinned else 0.0
 
         if pinned > 0:
             logger.debug(

@@ -91,6 +91,14 @@ NOT_SEMANTIC = {
     ("core/module/temporal_stream_runner.py", "nbytes"): "a parked stream state answering the library's deferred-free "
         "batch (nbxtensor.memory.deferred_frees.DeferredFrees.add reads t.nbytes()) with the device bytes it holds: "
         "none, it waits in host memory; no size is computed",
+    ("pytorch/prism/cpu_config.py", "pinned_cap_mb"): "Prism's ceiling on the host RAM it plans page-locked, a "
+        "residency policy over the profile's RAM figure (as _host_pinned_budget_mb below): no tensor, layout or "
+        "allocation; its Triton twin is held to this entry",
+    ("core/runtime/host_held.py", "pinned_bytes"): "the engine's own tier summing the sizes of the pieces it holds "
+        "page-locked (each piece's nbytes as loaded): no allocation, the lock itself is the library's "
+        "(nbxtensor.memory.pin_host_buffer) or the PyTorch branch's",
+    ("core/runtime/host_held.py", "pinned_in_process"): "the sum of pinned_bytes over the engine's live tiers, read "
+        "by Prism's ceiling above: accounting of the engine's own held pieces, no allocation",
     ("core/state/residency_tier.py", "_host_pinned_budget_mb"): "Prism's host-tier budget in MB, a residency policy "
         "over the profile's host facts (host_measured, cpu.ram_mb, runtime_base_mb): no tensor, layout or allocation; "
         "the library exposes no host budget (its backend.host_memory reads the free RAM, a fact, not a policy)",

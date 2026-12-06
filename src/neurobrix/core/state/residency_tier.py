@@ -17,6 +17,15 @@ multi-node `node_links`), VRAM budgets, and host RAM budget (`host_measured` /
 4. `disk_stream`       — neither VRAM nor host RAM budget suffices; serving
                          releases cold request buffers after each request.
 
+Between the last two, `host_partial`: the host budget holds only part of a
+streamed plan — the pieces Prism holds in host RAM between runs
+(`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) — and the disk
+serves the rest. A plan without such pieces never gets it. Its card part is
+served as `disk_stream`'s (cold: not in `WARM_RESIDENCY_TIERS`, the serving
+daemon's warm rule unchanged); the pieces it holds in host RAM are kept by
+their own rule — across requests in a daemon, until the model's unload, the
+daemon's stop or a re-plan (`RuntimeExecutor.keep_host_tier`).
+
 Pure Python standard library only (zero Torch, zero NumPy, zero model-name
 hardcoding) so both `pytorch/prism` and `triton/prism` share one authority.
 """
@@ -29,8 +38,10 @@ VALID_RESIDENCY_TIERS: Tuple[str, ...] = (
     "vram_resident",
     "remote_vram_spill",
     "host_pinned",
+    "host_partial",
     "disk_stream",
 )
+#: The tiers whose weights a serving daemon may keep between requests (`serving/engine.py`); the rest stream from disk.
 WARM_RESIDENCY_TIERS: Tuple[str, ...] = (
     "vram_resident",
     "remote_vram_spill",
@@ -232,6 +243,23 @@ def _compute_prefetch_depth(
     return min(4, 1 + int(headroom >= 2.0) + int(headroom >= 4.0))
 
 
+def _host_partial(plan: Any, weight_mb: float, **common: Any) -> Optional[ResidencyPlan]:
+    """`host_partial` when the plan holds streamed pieces in host RAM (`plan.layer_stream_host_held`): their bytes on
+    the host, the rest of the weights from the disk; None for a plan that holds none."""
+    held = getattr(plan, "layer_stream_host_held", None) or {}
+    host_mb = sum(int((e or {}).get("bytes", 0)) for e in held.values()) / (1 << 20)
+    if host_mb <= 0.0:
+        return None
+    depth = _compute_prefetch_depth("host_partial", host_mb, common["vram_budget_mb"],
+                                    common["host_pinned_budget_mb"], common["interconnect_bandwidth_gbps"])
+    pieces = sum(len((e or {}).get("pieces") or ()) for e in held.values())
+    return ResidencyPlan(
+        residency_tier="host_partial", prefetch_depth=depth, **common,
+        reason=f"{pieces} streamed piece(s) ({host_mb:.0f} MB) held in host RAM; the card holds or the disk streams "
+               f"the rest of the weights ({max(0.0, weight_mb - host_mb):.0f} MB)",
+    )
+
+
 def compute_residency_plan(
     plan: Any, profile: Any, devices: Optional[Sequence[Any]] = None
 ) -> ResidencyPlan:
@@ -283,6 +311,10 @@ def compute_residency_plan(
             reason=f"weights ({weight_mb:.0f} MB) exceed usable VRAM ({assigned_vram_mb:.0f} MB) but fit host pinned budget ({host_budget_mb:.0f} MB)",
         )
 
+    partial = _host_partial(plan, weight_mb, vram_budget_mb=vram_budget_mb, host_pinned_budget_mb=host_budget_mb,
+                            peer_spill_allowed=peer_allowed, interconnect_bandwidth_gbps=bw_gbps)
+    if partial is not None:
+        return partial
     return ResidencyPlan(
         residency_tier="disk_stream",
         vram_budget_mb=vram_budget_mb,
