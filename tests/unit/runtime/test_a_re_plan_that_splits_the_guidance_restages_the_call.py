@@ -26,6 +26,9 @@ def _executor(split_after_replan: set):
     ex._completed, ex._replanned = set(), set()
     ex.plan = types.SimpleNamespace(cfg_split_components=frozenset())
     calls = []
+    # the re-plan gives the plan's host-held pieces back first (`release_host_tiers`, the strategy's release)
+    ex.executors = {"transformer": object()}
+    ex.strategy = types.SimpleNamespace(release_host_tier=lambda name: calls.append(f"release {name}"))
 
     def call(comp, phase, ts):
         calls.append(phase)
@@ -45,7 +48,7 @@ def test_a_call_the_adopted_plan_stages_otherwise_is_handed_back():
     with pytest.raises(Restaged):
         ex._execute_component("transformer", "loop_cfg_batched",
                               still=lambda: "transformer" not in ex.plan.cfg_split_components)
-    assert calls == ["loop_cfg_batched"], "the batch priced for the previous plan is never run again"
+    assert calls == ["loop_cfg_batched", "release transformer"], "the batch priced for the previous plan is never run again"
     assert "transformer" not in ex._completed
 
 
@@ -53,7 +56,7 @@ def test_a_call_whose_staging_holds_is_retried():
     ex, calls = _executor(set())
     out = ex._execute_component("transformer", "loop_cfg_batched",
                                 still=lambda: "transformer" not in ex.plan.cfg_split_components)
-    assert out == "transformer loop_cfg_batched" and calls == ["loop_cfg_batched"] * 2
+    assert out == "transformer loop_cfg_batched" and calls == ["loop_cfg_batched", "release transformer", "loop_cfg_batched"]
 
 
 class _Resolver:
@@ -87,7 +90,7 @@ def test_the_guidance_engine_runs_the_split_branch_by_branch_after_the_re_plan()
     eng._execute_component = ex._execute_component
     eng._extract_primary_output = lambda comp, out: torch.full((1, 2), float(out.endswith("cfg_cond")))
     out = eng._guidance_pass("transformer", {"global.h": torch.tensor([[0.0], [1.0]])}, torch.tensor([5.0, 5.0]), [], [])
-    assert calls == ["loop_cfg_batched", "cfg_uncond", "cfg_cond"], calls
+    assert calls == ["loop_cfg_batched", "release transformer", "cfg_uncond", "cfg_cond"], calls
     assert out.tolist() == [[0.0, 0.0], [1.0, 1.0]], "the halves joined where the single pass puts them"
 
 
