@@ -215,7 +215,7 @@ from neurobrix import branch_door
 branch_door.choose("compiled")
 
 import numpy as np
-from neurobrix.core.state.kv_tier import KVTier
+from neurobrix.core.state.kv_tier import KVTier, attach_spill, served_reach
 
 class _Cache:
     def __init__(self):
@@ -254,6 +254,11 @@ tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=8)
 assert tier.park(list(range(8)), cache) == 2
 sess = SimpleNamespace(token_ids=[])
 assert tier.prepare(sess, cache, list(range(9))) == 8
+plan = SimpleNamespace(max_cache_len=8, num_layers=1, num_kv_heads=1, k_head_dim=2, v_head_dim=2)
+reach, _ = served_reach(plan, tier, 128)
+assert reach > 8
+note = attach_spill(cache, tier, plan, 128)
+assert "on" in note
 newly = {k for k in sys.modules if (k == "nbxtensor" or k.startswith("nbxtensor.")) and k not in pre_nbxt}
 assert not newly, f"unexpected nbxtensor imports: {newly}"
 print("OK")
