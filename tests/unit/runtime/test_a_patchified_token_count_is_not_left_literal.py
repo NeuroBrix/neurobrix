@@ -31,7 +31,7 @@ import math
 
 import pytest
 
-from neurobrix.triton.promotion import promote_seq_len_scalars
+from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
 from neurobrix.triton.symbols import SymbolResolver
 
 BUILD_LATENT = 128          # 1024 px / vae scale 8

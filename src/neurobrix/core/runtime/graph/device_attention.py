@@ -20,7 +20,6 @@ from typing import Optional
 import torch
 import torch.nn.functional as F
 import logging
-from neurobrix import branch_door as _branch_door
 _log = logging.getLogger(__name__)
 
 _MEMORY = {}          # (vendor, architecture) -> the vendor file's memory section
@@ -28,7 +27,7 @@ _SAID = set()         # the (shape, budget) cuts already said: one line per dist
 
 
 def _memory(hardware):
-    vendor_memory_of = _branch_door.names("prism", "attention_scratch", "vendor_memory_of")[0]
+    from neurobrix.pytorch.prism.attention_scratch import vendor_memory_of
     key = tuple(hardware)
     if key not in _MEMORY:
         _MEMORY[key] = vendor_memory_of(*key)
@@ -49,7 +48,7 @@ def scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p: float = 0.0
     if hardware is None:
         raise ValueError(f"ZERO FALLBACK: an attention on {q.device} was given no hardware — whether its device writes "
                          f"its full scores is read from the vendor file of the plan's device, never assumed")
-    writes_full_scores, chunk_plan, chunks_in_flight = _branch_door.names("prism", "attention_scratch", "writes_full_scores", "chunk_plan", "chunks_in_flight")
+    from neurobrix.pytorch.prism.attention_scratch import chunk_plan, chunks_in_flight, writes_full_scores
     memory = _memory(hardware)
     if not writes_full_scores(memory):
         return _plain(q, k, v, attn_mask, dropout_p, is_causal, scale)
@@ -82,7 +81,7 @@ def _say(b, h, tq, tk, budget, plan, in_flight=None):
     if key in _SAID:
         return
     _SAID.add(key)
-    from nbxtensor.ops.tiling_sizes import sdpa_scores_bytes
+    from neurobrix.pytorch.tiling_sizes import sdpa_scores_bytes
     whole = sdpa_scores_bytes(b, h, tq, tk) / 2**20
     if plan is None:
         _log.debug(f"[attention] {b} x {h} heads, {tq} x {tk}: whole, scores {whole:.0f} MB within the plan's budget "

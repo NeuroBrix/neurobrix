@@ -342,130 +342,31 @@ def complete_runtime_card_facts(devices, measure) -> dict:
 # ---------------------------------------------------------------------------------------------------------------------
 #: the torch device kind each platform's compiled engine runs on (ROCm's torch answers on `torch.cuda`)
 TORCH_KIND = {"cuda": "cuda", "rocm": "cuda", "xpu": "xpu", "mps": "mps"}
-#: the small fixed graphs: one fp32 activation for the op workspace (N, C, H, W), two conv3d inputs (N, C, T, H, W),
-#: small then larger, with a 3x3x3 kernel of C to C channels; MPS's private reserve is read over the same ops
-COMPILED_MEMORY_PROBE = {"activation": (2, 32, 128, 128), "groups": 8, "conv3d_inputs": ((1, 16, 4, 32, 32),
-                                                                                         (1, 16, 8, 64, 64))}
-#: an op whose bytes beyond its tensors stay under this share of its input holds no workspace (allocator rounding)
-WORKSPACE_NOISE = 0.005
-#: what the probing child prints before its answer
-MEMORY_MARK = "COMPILED_MEMORY "
-
-
-def _probe_ops():
-    """{op type: the call of that op} the op workspace is measured over (the op types a graph names)."""
-    import torch
-    import torch.nn.functional as F
-    g = COMPILED_MEMORY_PROBE["groups"]
-    return {"aten::linalg_vector_norm": lambda x: torch.linalg.vector_norm(x, dim=1),
-            "aten::_softmax": lambda x: torch.softmax(x, -1),
-            "aten::native_layer_norm": lambda x: F.layer_norm(x, x.shape[-1:]),
-            "aten::native_group_norm": lambda x: F.group_norm(x, g)}
-
-
-def _beyond(api, device, run, *tensors) -> int:
-    """Bytes the device allocator's peak reached while `run(*tensors)` ran beyond what it held before and the output."""
-    api.synchronize(device)
-    api.reset_peak_memory_stats(device)
-    before = int(api.memory_allocated(device))
-    out = run(*tensors)
-    api.synchronize(device)
-    return int(api.max_memory_allocated(device)) - before - int(out.nbytes)
-
-
-def _ceil2(x: float) -> float:
-    import math
-    return math.ceil(x * 100) / 100
-
-
-def op_workspace_measured(api, device) -> Dict[str, float]:
-    """{op type: its workspace as a fraction of its input's bytes}, the ops that hold one (an op not named holds none)."""
-    import torch
-    out: Dict[str, float] = {}
-    for op_type, run in _probe_ops().items():
-        x = torch.randn(COMPILED_MEMORY_PROBE["activation"], device=device, dtype=torch.float32)
-        xbytes = int(x.nbytes)
-        extra = _beyond(api, device, run, x)
-        if extra > WORKSPACE_NOISE * xbytes:
-            out[op_type] = _ceil2(extra / xbytes)
-        del x
-        api.empty_cache()
-    return out
-
-
-def conv3d_workspace_measured(api, device) -> Dict[str, float]:
-    """{input_fraction, floor_bytes} of a conv3d's workspace (the price reads max(floor, fraction x input)): the floor
-    is what the small input took beyond its tensors, the fraction what the larger one took over its input's bytes."""
-    import torch
-    import torch.nn.functional as F
-    taken = []
-    for shape in COMPILED_MEMORY_PROBE["conv3d_inputs"]:
-        x = torch.randn(shape, device=device, dtype=torch.float32)
-        w = torch.randn((shape[1], shape[1], 3, 3, 3), device=device, dtype=torch.float32)
-        taken.append((max(0, _beyond(api, device, lambda a, b: F.conv3d(a, b, padding=1), x, w)), int(x.nbytes)))
-        del x, w
-        api.empty_cache()
-    (small, _), (large, large_in) = taken
-    return {"compiled_conv3d_workspace_input_fraction": _ceil2(large / large_in),
-            "compiled_conv3d_workspace_floor_bytes": int(small)}
-
-
-def private_reserve_measured(api, device) -> int:
-    """MB the MPS driver holds beyond torch's own allocations at the peak of the small fixed graph (the op probe's ops
-    and a conv3d): `driver_allocated_memory() - current_allocated_memory()`, its largest reading, rounded up."""
-    import math
-    import torch
-    import torch.nn.functional as F
-    x = torch.randn(COMPILED_MEMORY_PROBE["activation"], device=device, dtype=torch.float32)
-    v = torch.randn(COMPILED_MEMORY_PROBE["conv3d_inputs"][0], device=device, dtype=torch.float32)
-    w = torch.randn((v.shape[1], v.shape[1], 3, 3, 3), device=device, dtype=torch.float32)
-    steps = [lambda run=run: run(x) for run in _probe_ops().values()] + [lambda: x @ x.transpose(-1, -2),
-                                                                 lambda: F.conv3d(v, w, padding=1)]
-    peak = 0
-    for step in steps:
-        out = step()
-        api.synchronize()
-        peak = max(peak, int(api.driver_allocated_memory()) - int(api.current_allocated_memory()))
-        del out
-    return int(math.ceil(peak / (1 << 20)))
-
-
-#: probe name (pytorch/prism/hardware_facts.MEASURED_ONCE) -> {measured key leaf: value} of this device
-_MEASURES = {"op_workspace": lambda api, dev: {"compiled_op_workspace": op_workspace_measured(api, dev)},
-             "conv3d_workspace": conv3d_workspace_measured,
-             "private_reserve": lambda api, dev: {"compiled_private_reserve_mb": private_reserve_measured(api, dev)}}
-
-
-def compiled_memory_here(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:
-    """In THIS process (the probing child): {probe: {"values": {leaf: value}} | {"refused": why}} on torch device
-    `kind`:`index`. A probe that fails is refused by name; nothing is guessed in its place."""
-    import torch
-    api = getattr(torch, kind)
-    device = torch.device(kind) if kind == "mps" else torch.device(kind, int(index))
-    answers: Dict[str, dict] = {}
-    for name in probes:
-        try:
-            answers[name] = {"values": _MEASURES[name](api, device)}
-        except Exception as exc:  # noqa: BLE001 — said by name, never swallowed: the key stays absent
-            answers[name] = {"refused": f"{type(exc).__name__}: {exc}"}
-    return answers
+#: The probing child: the PyTorch branch's hardware facts file loaded alone, by its path, isolated (`-I`): torch's
+#: measures run with no module of the engine or of the library loaded (red line 34), as its reading child does.
+_PROBE_CHILD = ("import importlib.util, json, sys\n"
+                "spec = importlib.util.spec_from_file_location('_nbx_torch_facts', sys.argv[1])\n"
+                "h = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(h)\n"
+                "print(h.MEMORY_MARK + json.dumps(h.compiled_memory_here(sys.argv[2], int(sys.argv[3]), "
+                "json.loads(sys.argv[4]))))\n")
 
 
 def compiled_memory_in_a_child(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:
-    """`compiled_memory_here` in its own short process (what it allocates and the context it opens stay there); a
-    child that does not answer refuses every probe by name."""
+    """`hardware_facts.compiled_memory_here` in its own short process (what it allocates and the context it opens stay
+    there; `_PROBE_CHILD`); a child that does not answer refuses every probe by name."""
     import json
     import subprocess
     import sys
-    code = ("import json, sys; from neurobrix.pytorch.prism import facts_probe as P; "
-            "print(P.MEMORY_MARK + json.dumps(P.compiled_memory_here(sys.argv[1], int(sys.argv[2]), "
-            "json.loads(sys.argv[3]))))")
+    from neurobrix.pytorch.prism import hardware_facts
     try:
-        r = subprocess.run([sys.executable, "-c", code, kind, str(int(index)), json.dumps(list(probes))],
+        r = subprocess.run([sys.executable, "-I", "-c", _PROBE_CHILD, str(Path(hardware_facts.__file__).resolve()),
+                            kind, str(int(index)), json.dumps(list(probes))],
                            capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.SubprocessError) as exc:
         return {name: {"refused": f"the probing child did not run ({exc})"} for name in probes}
-    said = [line[len(MEMORY_MARK):] for line in r.stdout.splitlines() if line.startswith(MEMORY_MARK)]
+    mark = hardware_facts.MEMORY_MARK
+    said = [line[len(mark):] for line in r.stdout.splitlines() if line.startswith(mark)]
     if r.returncode != 0 or not said:
         why = f"the probing child failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[-300:]}"
         return {name: {"refused": why} for name in probes}
@@ -474,46 +375,80 @@ def compiled_memory_in_a_child(kind: str, index: int, probes: Sequence[str]) -> 
 
 def _owed(device: dict, measured: Optional[dict]) -> list:
     """The probes a device of a generated profile (its YAML entry) still owes (`hardware_facts.measurements_owed`) over
-    its vendor file as the loader hands it out; [] for a device with no vendor file (refused elsewhere, by its own
-    reader)."""
-    from neurobrix.core.config.loader import vendor_config_for_device
+    its vendor file as the loader hands it out; [] for a device no vendor file describes (refused elsewhere, by its own
+    reader). A vendor file that cannot be resolved is refused by name here, never read as nothing owed."""
+    from neurobrix.core.config.loader import UnsupportedArchitectureError, vendor_config_for_device
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     from neurobrix.pytorch.prism import hardware_facts
     vendor = str(getattr(device.get("brand"), "value", device.get("brand")) or "")
     try:
         cfg = vendor_config_for_device(vendor, device.get("architecture"), device.get("compute_capability"),
                                        model=device.get("model") or device.get("name"))
-    except (OSError, ValueError):          # UnsupportedArchitectureError is a FileNotFoundError
+    except UnsupportedArchitectureError:
         return []
     return hardware_facts.measurements_owed(PLATFORM_OF_VENDOR.get(vendor), cfg, measured)
 
 
-def measure_compiled_memory(devices, first: dict, engine: Optional[str]) -> dict:
-    """At a --compiled launch on a generated profile: the probes card 0's vendor file owes
-    (`_owed`) run once in a child, each value logged and kept in `first` (card 0's measured
-    block: `memory.<leaf>` and `memory_source.<leaf>`); a refused probe is said by name and writes nothing (its keys
-    stay absent: their readers refuse or run uncertified, as before, and the next --compiled launch measures again).
-    Returns {"compiled_memory": [keys kept]} or {}."""
+def _first_card_of_each_model(devices, first: dict, measured_of):
+    """(card, its model's measured block) for the first card of each card model of a generated profile: card 0 with
+    `first`; another model's first card with its own block, set on that card (`measured_of`: the one `other_card_models.
+    measured_of_others` reads), which needs the card's `index` (refused by name without it)."""
+    yield devices[0], first
+    seen = {devices[0].get("model")}
+    for d in devices[1:]:
+        if d.get("model") in seen:
+            continue
+        seen.add(d.get("model"))
+        if "index" not in d:
+            raise ValueError(f"profile {d.get('model')!r}: a device of this card model has no 'index' fact, so what its "
+                             f"compiled ops hold cannot be measured on its own card; add 'index' to every device of "
+                             f"the profile's devices list")
+        d["measured"] = measured_of(d)
+        yield d, d["measured"]
+
+
+def _measure_on(card: dict, block: dict, owed: list) -> list:
+    """The probes `owed` run once in a child on `card`, each value logged and kept in `block` (its model's measured
+    block: `memory.<leaf>` and `memory_source.<leaf>`); a refused probe is said by name and writes nothing. The keys
+    kept."""
     import logging
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     from neurobrix.pytorch.prism import hardware_facts, launch_lines
-    owed = _owed(devices[0], first) if engine == "compiled" and devices else []
-    if not owed:
-        return {}
     log = logging.getLogger(__name__)
-    kind = TORCH_KIND[PLATFORM_OF_VENDOR[str(getattr(devices[0].get("brand"), "value", devices[0].get("brand")))]]
+    kind = TORCH_KIND[PLATFORM_OF_VENDOR[str(getattr(card.get("brand"), "value", card.get("brand")))]]
+    index = int(card.get("index", 0))
     launch_lines.say("compiled_memory", f" ({', '.join(owed)})")
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     kept = []
-    for name, answer in compiled_memory_in_a_child(kind, int(devices[0].get("index", 0)), owed).items():
+    for name, answer in compiled_memory_in_a_child(kind, index, owed).items():
         if "values" not in answer:
-            log.warning(f"[hardware facts] {name} not measured, refused by name: {answer.get('refused')}; "
-                        f"{', '.join(hardware_facts.MEASURED_ONCE[name]['keys'])} stay absent")
+            log.warning(f"[hardware facts] device {index}: {name} not measured, refused by name: "
+                        f"{answer.get('refused')}; {', '.join(hardware_facts.MEASURED_ONCE[name]['keys'])} stay absent")
             continue
         for leaf, value in answer["values"].items():
-            first.setdefault("memory", {})[leaf] = value
-            first.setdefault("memory_source", {})[leaf] = \
+            block.setdefault("memory", {})[leaf] = value
+            block.setdefault("memory_source", {})[leaf] = \
                 f"measured {stamp} at the first --compiled launch on this machine ({name} probe, {kind})"
-            log.info(f"[hardware facts] device 0: memory.{leaf} = {value}  <- measured once ({name} probe, {kind})")
+            log.info(f"[hardware facts] device {index}: memory.{leaf} = {value}  <- measured once ({name} probe, {kind})")
             kept.append(f"memory.{leaf}")
+    return kept
+
+
+def measure_compiled_memory(devices, first: dict, engine: Optional[str], measured_of) -> dict:
+    """At a --compiled launch on a generated profile: on the first card of each card model, the probes its vendor file
+    owes (`_owed`, over the facts of THIS profile, declared first: a profile loaded before in the process states none of
+    them) run once in a child (`_measure_on`) and kept in that model's measured block (card 0's: `first`; another
+    model's: `_first_card_of_each_model`); a refused probe writes nothing (its keys stay absent: their readers refuse
+    or run uncertified, as before, and the next --compiled launch measures again). Returns {"compiled_memory": [keys
+    kept]} or {}."""
+    from neurobrix.core.config.loader import declare_facts
+    from neurobrix.pytorch.prism import hardware_facts
+    if engine != "compiled" or not devices:
+        return {}
+    declare_facts(hardware_facts, {"devices": devices})
+    kept = []
+    for card, block in _first_card_of_each_model(devices, first, measured_of):
+        owed = _owed(card, block)
+        if owed:
+            kept += _measure_on(card, block, owed)
     return {"compiled_memory": kept} if kept else {}

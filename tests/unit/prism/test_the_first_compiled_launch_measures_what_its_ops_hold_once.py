@@ -171,12 +171,81 @@ def test_the_keys_owed_follow_the_file_and_what_is_kept():
     assert P._owed(dict(M1, model="Apple M4 Pro", architecture="apple_m4_pro"), {}) == []   # stated
 
 
+MI250X = dict(MI300X, model="AMD Instinct MI250X", architecture="cdna2", compute_capability="gfx90a", index=1)
+MI210 = dict(MI250X, model="AMD Instinct MI210")
+
+
+def test_another_card_model_measures_on_its_own_first_card_and_keeps_its_own_values(hw, monkeypatch):
+    """CodeRabbit PR126: a machine of two card models, the second's vendor file stating no op workspace either. Each
+    model is measured on its own first card, each keeps its own measure, and each vendor file resolves it: the plan on
+    the second model is priced, never refused for good."""
+    _device_answers(monkeypatch, ANSWERS)
+    (hw / "default-mixed.yml").write_text(yaml.safe_dump({"id": "default-mixed",
+                                                          "devices": [dict(MI300X), dict(MI250X)]}))
+    A.ensure_measured_facts("default-mixed", "compiled")
+    assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace")),
+                     ("cuda", 1, ("op_workspace", "conv3d_workspace"))]
+    devices = yaml.safe_load((hw / "default-mixed.yml").read_text())["devices"]
+    both = {**ANSWERS["op_workspace"]["values"], **ANSWERS["conv3d_workspace"]["values"]}
+    assert devices[0]["measured"]["memory"] == devices[1]["measured"]["memory"] == both
+    hf.declare(devices, vendor_profile_for_device)
+    assert op_workspace_fractions(get_vendor_config("amd", "cdna2")["memory"]) == {"aten::linalg_vector_norm": 0.5}
+    CHILD.clear()
+    A.ensure_measured_facts("default-mixed", "compiled")
+    assert CHILD == []                                                     # once per card model
+
+
+@pytest.mark.parametrize("twin", ["pytorch", "triton"])
+def test_one_card_models_measure_is_not_another_models_of_the_same_vendor_file(twin):
+    """CodeRabbit PR126: two card models of one vendor file (cdna2), only the first measured: the file takes no
+    measured value from it, so the unmeasured card is never priced with the other's measure (both twins)."""
+    import importlib
+    h = importlib.import_module(f"neurobrix.{twin}.prism.hardware_facts")
+    try:
+        h.declare([dict(MI250X, index=0, measured={"memory": ANSWERS["op_workspace"]["values"]}), dict(MI210)],
+                  vendor_profile_for_device)
+        assert h._IN_FORCE[("amd", "cdna2")]["measured"] == {}
+        h.declare([dict(MI250X, index=0, measured={"memory": ANSWERS["op_workspace"]["values"]}),
+                   dict(MI210, measured={"memory": ANSWERS["op_workspace"]["values"]})], vendor_profile_for_device)
+        assert h._IN_FORCE[("amd", "cdna2")]["measured"] == ANSWERS["op_workspace"]["values"]
+    finally:
+        h.forget()
+
+
+def test_the_probes_owed_are_those_of_the_profile_launched_not_of_one_loaded_before(hw, monkeypatch):
+    """CodeRabbit PR126: a process that loaded a profile whose MI300X measured its workspaces (its facts in force)
+    launches another profile's MI300X that measured nothing: that card still owes its probes."""
+    _device_answers(monkeypatch, ANSWERS)
+    measured = {**ANSWERS["op_workspace"]["values"], **ANSWERS["conv3d_workspace"]["values"]}
+    hf.declare([dict(MI300X, measured={"memory": measured})], vendor_profile_for_device)
+    _launch(hw, "default-other-mi300x", MI300X)
+    assert CHILD == [("cuda", 0, ("op_workspace", "conv3d_workspace"))]
+
+
+def test_a_policy_refused_by_name_is_not_read_as_nothing_owed(monkeypatch):
+    """CodeRabbit PR126: a vendor file that cannot be resolved (here a policy that states no source) is refused by
+    name where the probes owed are asked, never answered as no probe owed."""
+    from neurobrix.core.config import loader
+    monkeypatch.setattr(hf, "policies", lambda: {"memory.x": {"value": 1}})
+    loader._resolved_vendor_file.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="memory.x.*states no source"):
+            P._owed(MI300X, {})
+    finally:
+        loader._resolved_vendor_file.cache_clear()
+    assert P._owed(dict(MI300X, compute_capability="gfx000", architecture=None), {}) == []   # no vendor file: refused
+                                                                                             # by its own reader
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # The measures, over a stand-in allocator (host tensors)
 # ---------------------------------------------------------------------------------------------------------------------
 
 class _Peaks:
-    """A stand-in for `torch.cuda` / `torch.xpu`: nothing held before, each run's peak taken from `peaks` in order."""
+    """A stand-in for `torch.cuda` / `torch.xpu`: `HELD` bytes held before each run (another tensor of the process),
+    each run's peak the bytes it took beyond them, from `peaks` in order: a measure that counts what was held before as
+    the op's own is red."""
+    HELD = 7 << 20
 
     def __init__(self, peaks):
         self.peaks = list(peaks)
@@ -188,10 +257,10 @@ class _Peaks:
         pass
 
     def memory_allocated(self, device=None):
-        return 0
+        return self.HELD
 
     def max_memory_allocated(self, device=None):
-        return self.peaks.pop(0)
+        return self.HELD + self.peaks.pop(0)
 
     def empty_cache(self):
         pass
@@ -199,19 +268,19 @@ class _Peaks:
 
 def test_the_op_workspace_is_the_peak_beyond_input_and_output_over_the_input():
     import torch
-    n, c, h, w = P.COMPILED_MEMORY_PROBE["activation"]
+    n, c, h, w = hf.COMPILED_MEMORY_PROBE["activation"]
     x_bytes, norm_out = n * c * h * w * 4, n * h * w * 4
     # vector_norm holds half its input beyond its output; softmax, layer_norm and group_norm hold nothing beyond theirs
     peaks = [norm_out + x_bytes // 2, x_bytes, x_bytes + 100, x_bytes]
-    assert P.op_workspace_measured(_Peaks(peaks), torch.device("cpu")) == {"aten::linalg_vector_norm": 0.5}
+    assert hf.op_workspace_measured(_Peaks(peaks), torch.device("cpu")) == {"aten::linalg_vector_norm": 0.5}
 
 
 def test_the_conv3d_workspace_is_a_floor_and_a_fraction():
     import torch
-    (small, large) = P.COMPILED_MEMORY_PROBE["conv3d_inputs"]
+    (small, large) = hf.COMPILED_MEMORY_PROBE["conv3d_inputs"]
     nbytes = [4 * small[0] * small[1] * small[2] * small[3] * small[4],
               4 * large[0] * large[1] * large[2] * large[3] * large[4]]     # padding 1: the output is the input's size
-    got = P.conv3d_workspace_measured(_Peaks([nbytes[0] + 1_000_000, nbytes[1] + nbytes[1] // 4]), torch.device("cpu"))
+    got = hf.conv3d_workspace_measured(_Peaks([nbytes[0] + 1_000_000, nbytes[1] + nbytes[1] // 4]), torch.device("cpu"))
     assert got == {"compiled_conv3d_workspace_input_fraction": 0.25, "compiled_conv3d_workspace_floor_bytes": 1_000_000}
 
 
@@ -231,11 +300,48 @@ def test_the_mps_private_reserve_is_the_drivers_bytes_beyond_torchs_at_the_peak(
 
         def current_allocated_memory(self):
             return 1 << 30
-    assert P.private_reserve_measured(Mps(), torch.device("cpu")) == 301
+    assert hf.private_reserve_measured(Mps(), torch.device("cpu")) == 301
 
 
-def test_a_device_with_no_allocator_counters_is_refused_by_name_in_the_child():
-    """The probing child really runs; on the host (no peak counters) every probe is refused by name, nothing guessed."""
+def test_the_probing_child_loads_neither_the_engine_nor_the_library(monkeypatch):
+    """CodeRabbit PR126 (red line 34): the probing child runs torch's measures with no module of the engine or of
+    nbxtensor loaded, isolated (`-I`), as the hardware facts' reading child does: its own code, run as it is started,
+    then asked what it loaded."""
+    import subprocess
+    import sys
+    started = []
+    real = subprocess.run
+
+    def run(argv, **kw):
+        started.append(list(argv))
+        return real(argv, **kw)
+    monkeypatch.setattr(subprocess, "run", run)
+    answer = P.compiled_memory_in_a_child("cpu", 0, ["op_workspace"])
+    assert set(answer) == {"op_workspace"}
+    (argv,) = started
+    assert argv[:3] == [sys.executable, "-I", "-c"], argv
+    asked = ("\nprint('LOADED ' + json.dumps(sorted(m for m in sys.modules "
+             "if m.split('.')[0] in ('nbxtensor', 'neurobrix'))))\n")
+    r = real([*argv[:3], argv[3] + asked, *argv[4:]], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "LOADED []" in r.stdout, r.stdout[-2000:]
+
+
+def test_a_probe_that_fails_is_refused_by_name_with_its_error_and_guesses_nothing(monkeypatch):
+    """The conversion of a probe's failure into its named refusal, on a controlled failure: the error is named, no
+    value is given, and the other probes still answer."""
+    def fails(api, device):
+        raise ValueError("a measure that failed")
+    monkeypatch.setitem(hf._MEASURES, "conv3d_workspace", fails)
+    monkeypatch.setitem(hf._MEASURES, "op_workspace", lambda api, device: {"compiled_op_workspace": {}})
+    answer = hf.compiled_memory_here("cpu", 0, ["op_workspace", "conv3d_workspace"])
+    assert answer == {"op_workspace": {"values": {"compiled_op_workspace": {}}},
+                      "conv3d_workspace": {"refused": "ValueError: a measure that failed"}}
+
+
+def test_a_device_the_probing_child_cannot_measure_is_refused_by_name_in_the_child():
+    """The probing child really runs; on the host every probe is answered by a refusal that names why, never a
+    value."""
     answer = P.compiled_memory_in_a_child("cpu", 0, ["op_workspace", "conv3d_workspace"])
     assert set(answer) == {"op_workspace", "conv3d_workspace"}
-    assert all("values" not in a and "AttributeError" in a["refused"] for a in answer.values()), answer
+    assert all(set(a) == {"refused"} and a["refused"] for a in answer.values()), answer

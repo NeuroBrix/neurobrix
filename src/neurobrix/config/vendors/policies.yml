@@ -4,8 +4,8 @@
 # the library's `nbxtensor.backend.device_files.merged`, from triton/prism/hardware_facts.resolve; the PyTorch branch by
 # its own twin, pytorch/prism/hardware_facts.resolve, which never reaches nbxtensor):
 #   1. stated in the device's vendor file (the engine's half; on the Triton branch, the library's half too);
-#   2. read from the machine at first launch (the generated hardware profile's `facts:` block: torch's own calls on the
-#      PyTorch branch, the library's driver reader on the Triton branch);
+#   2. read from the machine at first launch (each branch's own block of the generated hardware profile: `torch_facts:`,
+#      torch's own calls, on the PyTorch branch; `facts:`, the library's driver reader, on the Triton branch);
 #   3. measured once at the first launch that needs it;
 #   4. how the branch launches on the device (torch's issue order; the library's backend table): the KV page release rule;
 #   5. on the Triton branch, a value the library documents for the backend (the profile's `facts_documented:` block);

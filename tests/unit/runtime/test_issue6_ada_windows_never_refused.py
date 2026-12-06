@@ -233,6 +233,25 @@ def test_compiled_conv3d_on_ada_is_priced_by_the_cuda_policy_not_refused(caplog)
     conv3d_warnings = [r for r in caplog.records if "compiled_conv3d_workspace" in r.getMessage()]
     assert not conv3d_warnings, [r.getMessage() for r in conv3d_warnings]
 
+    # the control: an Ada card that measured its conv3d workspace is priced by the same hook at max(floor, fraction x
+    # input), so a hook that always answered 0 is red
+    from neurobrix import branch_door
+    from neurobrix.core.config.loader import vendor_profile_for_device
+    from neurobrix.pytorch.prism import hardware_facts as pt_hf
+    chosen = branch_door._CHOSEN[0]
+    branch_door._CHOSEN[0] = "pytorch"
+    try:
+        pt_hf.declare([{"brand": "nvidia", "architecture": "ada", "compute_capability": "8.9", "memory_mb": 12288,
+                        "measured": {"memory": {"compiled_conv3d_workspace_floor_bytes": 4 << 20,
+                                                "compiled_conv3d_workspace_input_fraction": 0.5}}}],
+                      vendor_profile_for_device)
+        hook = solver._conv3d_workspace(prof)
+        assert hook((1, 96, 3, 64, 64), (96, 96, 3, 3, 3), {}, 2, 2) == 4 << 20                 # the floor
+        assert hook((1, 128, 8, 128, 128), (128, 128, 3, 3, 3), {}, 2, 2) == 128 * 8 * 128 * 128  # half its input
+    finally:
+        pt_hf.forget()
+        branch_door._CHOSEN[0] = chosen
+
     # Both twins agree on all uncertified NVIDIA profiles
     for arch in ("ada", "turing", "blackwell", "blackwell_consumer", "pascal", "maxwell"):
         mem = get_vendor_config("nvidia", arch)["memory"]

@@ -11,17 +11,18 @@ import json
 import math
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Union
 
 PLAN_INPUTS_SCHEMA = "neurobrix.plan-inputs/1"
 _SUPPORTED_CONTAINER_VERSION = "0.2"
 _COMPACT_TENSOR_FIELDS = ("shard", "dtype", "shape", "size_bytes")
 _FIXED_SUBFILES = ("profile.json", "runtime.json", "stream.json", "stream_first.json", "stream_next.json")
 
-#: Sourced ceilings: non-graph metadata JSONs are < 5 MB in real 0.2 containers;
-#: real catalogue `graph.json` reaches ~633 MB before `constant_data` stripping.
+#: Sourced ceilings: non-graph metadata JSONs are < 5 MB in real 0.2 containers.
 MAX_METADATA_MEMBER_BYTES = 32 * 1024 * 1024
-MAX_GRAPH_MEMBER_BYTES = 1024 * 1024 * 1024
+# Source: largest catalogue graph 1.54 GB, hub fill 06/12 (2 GiB ceiling with margin).
+MAX_GRAPH_MEMBER_BYTES = 2 * 1024 * 1024 * 1024
+_MEMBER_READ_CHUNK_BYTES = 8 * 1024 * 1024
 
 
 def require_safe_segment(value: Any, *, field: str) -> str:
@@ -192,39 +193,50 @@ def summarize_weights_index(index: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _read_json_bytes(raw: Optional[bytes]) -> Optional[Dict[str, Any]]:
+def _read_json_bytes(raw: Optional[Union[bytes, bytearray]]) -> Optional[Dict[str, Any]]:
     if raw is None:
         return None
-    obj = json.loads(raw.decode("utf-8"))
+    text = raw.decode("utf-8")
+    if isinstance(raw, bytearray):
+        raw.clear()
+    obj = json.loads(text)
+    del text
     return obj if isinstance(obj, dict) else None
 
 
-def _read_zip_member_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
-    """Decompress a single ZIP member with a strict uncompressed byte cap against zip bombs."""
+def _read_zip_member_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytearray:
+    """Stream-decompress a single ZIP member in bounded chunks with a strict uncompressed byte cap."""
     if int(info.file_size) > limit:
         raise ValueError(f"ZIP member {info.filename!r} declared size {info.file_size} exceeds cap {limit}")
+    buf = bytearray()
     with zf.open(info, "r") as fh:
-        data = fh.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError(f"ZIP member {info.filename!r} exceeds decompression cap ({limit} bytes)")
-    return data
+        while True:
+            remaining = (limit + 1) - len(buf)
+            if remaining <= 0:
+                break
+            chunk = fh.read(min(_MEMBER_READ_CHUNK_BYTES, remaining))
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > limit:
+                raise ValueError(f"ZIP member {info.filename!r} exceeds decompression cap ({limit} bytes)")
+    return buf
 
 
 def _build_component_entry(
     comp_name: str,
-    files: Dict[str, bytes],
+    files: Dict[str, Union[bytes, bytearray]],
     shard_sizes: Dict[str, int],
 ) -> Dict[str, Any]:
     config_files: Dict[str, Dict[str, Any]] = {}
-    for fname, raw in files.items():
+    for fname in list(files):
         if "config" in fname and fname.endswith(".json"):
-            parsed = _read_json_bytes(raw)
+            parsed = _read_json_bytes(files.pop(fname))
             if parsed is not None:
                 config_files[fname] = parsed
     config = select_component_config(comp_name, config_files)
-    profile = _read_json_bytes(files.get("profile.json"))
-    wi_raw = _read_json_bytes(files.get("weights_index.json"))
-    graph_raw = _read_json_bytes(files.get("graph.json"))
+    profile = _read_json_bytes(files.pop("profile.json", None))
+    wi_raw = _read_json_bytes(files.pop("weights_index.json", None))
 
     comp_dtype = (profile or {}).get("hints", {}).get("dtype") or config.get("torch_dtype")
     if comp_dtype is None and wi_raw is not None:
@@ -258,11 +270,13 @@ def _build_component_entry(
             "shards": {Path(k).name: int(v) for k, v in shard_sizes.items()},
             "tensor_count": 0,
         }
+    graph_raw = _read_json_bytes(files.pop("graph.json", None))
     if graph_raw is not None:
         entry["graph"] = strip_graph_constant_data(graph_raw)
+        del graph_raw
     for extra_name in ("runtime.json", "stream.json", "stream_first.json", "stream_next.json"):
         if extra_name in files:
-            extra_obj = _read_json_bytes(files[extra_name])
+            extra_obj = _read_json_bytes(files.pop(extra_name))
             if extra_obj is not None:
                 entry[extra_name[:-5]] = extra_obj
     return entry
@@ -290,7 +304,8 @@ def _assemble_plan_inputs(
     manifest: Dict[str, Any],
     topology: Dict[str, Any],
     runtime_defaults: Dict[str, Any],
-    comp_files: Dict[str, Dict[str, bytes]],
+    comp_names: Iterable[str],
+    read_component_files: Callable[[str], Dict[str, Union[bytes, bytearray]]],
     shard_sizes_by_comp: Dict[str, Dict[str, int]],
     *,
     download_size_bytes: Optional[int],
@@ -299,10 +314,10 @@ def _assemble_plan_inputs(
     components: Dict[str, Any] = {}
     total_weight_bytes = 0
     dtype_breakdown: Dict[str, int] = {}
-    for cname in sorted(set(comp_files) | set(shard_sizes_by_comp)):
+    for cname in sorted(set(comp_names) | set(shard_sizes_by_comp)):
         entry = _build_component_entry(
             cname,
-            comp_files.get(cname, {}),
+            read_component_files(cname),
             shard_sizes_by_comp.get(cname, {}),
         )
         components[cname] = entry
@@ -337,7 +352,7 @@ def extract_plan_inputs_from_zip(
     topology = read_meta("topology.json") if "topology.json" in names else {}
     runtime_defaults = read_meta("runtime/defaults.json") if "runtime/defaults.json" in names else {}
 
-    comp_files: Dict[str, Dict[str, bytes]] = {}
+    comp_infos: Dict[str, Dict[str, zipfile.ZipInfo]] = {}
     shard_sizes: Dict[str, Dict[str, int]] = {}
     for fn, info in names.items():
         if not fn.startswith("components/"):
@@ -349,14 +364,21 @@ def extract_plan_inputs_from_zip(
         if fn.endswith(".safetensors"):
             shard_sizes.setdefault(cname, {})[Path(fn).name] = int(info.file_size)
         elif len(parts) == 3 and _is_kept_component_file(parts[2]):
-            cap = MAX_GRAPH_MEMBER_BYTES if parts[2] == "graph.json" else MAX_METADATA_MEMBER_BYTES
-            comp_files.setdefault(cname, {})[parts[2]] = _read_zip_member_bounded(zf, info, cap)
+            comp_infos.setdefault(cname, {})[parts[2]] = info
+
+    def _read_comp(cname: str) -> Dict[str, Union[bytes, bytearray]]:
+        out: Dict[str, Union[bytes, bytearray]] = {}
+        for fname, info in comp_infos.get(cname, {}).items():
+            cap = MAX_GRAPH_MEMBER_BYTES if fname == "graph.json" else MAX_METADATA_MEMBER_BYTES
+            out[fname] = _read_zip_member_bounded(zf, info, cap)
+        return out
 
     return _assemble_plan_inputs(
         manifest or {},
         topology or {},
         runtime_defaults or {},
-        comp_files,
+        comp_infos,
+        _read_comp,
         shard_sizes,
         download_size_bytes=download_size_bytes,
     )
@@ -367,7 +389,7 @@ def _extract_from_dir(root: Path) -> Dict[str, Any]:
     topology = json.loads((root / "topology.json").read_text(encoding="utf-8")) if (root / "topology.json").is_file() else {}
     defaults_p = root / "runtime" / "defaults.json"
     runtime_defaults = json.loads(defaults_p.read_text(encoding="utf-8")) if defaults_p.is_file() else {}
-    comp_files: Dict[str, Dict[str, bytes]] = {}
+    comp_paths: Dict[str, Dict[str, Path]] = {}
     shard_sizes: Dict[str, Dict[str, int]] = {}
     comp_root = root / "components"
     if comp_root.is_dir():
@@ -375,14 +397,19 @@ def _extract_from_dir(root: Path) -> Dict[str, Any]:
             cname = cdir.name
             for fpath in sorted(p for p in cdir.iterdir() if p.is_file()):
                 if _is_kept_component_file(fpath.name):
-                    comp_files.setdefault(cname, {})[fpath.name] = fpath.read_bytes()
+                    comp_paths.setdefault(cname, {})[fpath.name] = fpath
             for sf in cdir.rglob("*.safetensors"):
                 shard_sizes.setdefault(cname, {})[sf.name] = sf.stat().st_size
+
+    def _read_comp(cname: str) -> Dict[str, Union[bytes, bytearray]]:
+        return {fname: fpath.read_bytes() for fname, fpath in comp_paths.get(cname, {}).items()}
+
     return _assemble_plan_inputs(
         manifest,
         topology,
         runtime_defaults,
-        comp_files,
+        comp_paths,
+        _read_comp,
         shard_sizes,
         download_size_bytes=None,
     )

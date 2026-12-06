@@ -73,14 +73,39 @@ def test_a_library_without_the_reader_is_said_by_name_and_no_fact_is_written(mon
     assert "facts not read: this nbxtensor has no device_facts.read" in caplog.text
 
 
-def test_the_reading_child_runs_the_same_reader():
-    """The child really runs: with a library that has no reader it says so by name; with one, it answers a list."""
+def test_the_reading_child_runs_the_same_reader(monkeypatch):
+    """The child really runs and answers what the library's reader answers in this process for one device (no card
+    seen by either: a refusal, per fact or whole, named the same); with a library that has no reader it says so by
+    name. A child that answered nothing would differ from the reader."""
     from nbxtensor.backend import device_facts
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     if hasattr(device_facts, "read"):
-        assert isinstance(hf._read_in_child(0), list)
+        here = hf.read_here(1)
+        assert len(here) == 1 and hf._read_in_child(1) == here
     else:
         with pytest.raises(hf.FactsNotRead, match="this nbxtensor has no device_facts.read"):
             hf._read_in_child(1)
+
+
+def test_a_reading_child_that_crashes_fails_the_launch_and_is_never_a_fact_not_read(monkeypatch):
+    """CodeRabbit PR126: an error of the library in the child (its exit is not 0) is not the library's named refusal:
+    it propagates out of `stamp`, the launch fails loudly, and nothing is stamped; the named `not_read` answer stays
+    the recoverable one."""
+    import subprocess
+
+    def crashed(argv, **_):
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="Traceback ...\nKeyError: 'a bug, not a refusal'")
+    monkeypatch.setattr(hf.subprocess, "run", crashed)
+    profile = {"devices": [{"model": "x"}]}
+    with pytest.raises(RuntimeError, match="KeyError: 'a bug, not a refusal'") as exc:
+        hf.stamp(profile)
+    assert not isinstance(exc.value, hf.FactsNotRead) and "facts_read" not in profile
+
+    def named(argv, **_):
+        return subprocess.CompletedProcess(argv, 0, stdout='{"not_read": "facts not read: no reader"}', stderr="")
+    monkeypatch.setattr(hf.subprocess, "run", named)
+    with pytest.raises(hf.FactsNotRead, match="no reader"):
+        hf._read_in_child(1)
 
 
 def test_a_device_the_library_refuses_gets_no_facts_and_the_refusal_is_said(monkeypatch, caplog):
@@ -189,7 +214,8 @@ def test_a_measured_family_keeps_what_it_states_when_the_read_agrees(which):
     vendor, stem, device, answer = fx.DEVICES[which]
     before = get_vendor_config(vendor, stem)
     hf.declare([fx.device(device, answer)], vendor_profile_for_device)
-    assert get_vendor_config(vendor, stem) == before
+    assert hf._IN_FORCE[(vendor, stem)]["facts"] == answer["facts"]       # the agreeing read is in force
+    assert get_vendor_config(vendor, stem) == before                       # and what the file states is kept
 
 
 def test_a_measured_familys_mismatch_is_a_warning_naming_both_and_the_stated_is_kept(caplog):
@@ -315,6 +341,14 @@ def test_a_card_that_measured_no_pressure_reserve_gets_a_tenth_of_its_memory_not
 
 
 def test_a_80_gb_card_without_its_own_measure_reserves_a_tenth_and_volta_keeps_its_six_gib():
-    assert hf.policies()["memory.deferred_drain_pressure_reserve_bytes"]["fraction_of_device_memory"] == 0.1
-    assert int(0.1 * (80 << 30)) < int(0.375 * (80 << 30)) // 3
+    """An 80 GiB card its profile declares, with no read and no reserve of its own (an H100: hopper.yml states none),
+    resolves a tenth of ITS memory, not Volta's 0.375 share; Volta keeps its own measured 6 GiB."""
+    h100 = {"brand": "nvidia", "model": "NVIDIA H100 80GB HBM3", "architecture": "hopper", "compute_capability": "9.0",
+            "memory_mb": 80 << 10}
+    from neurobrix.core.config import loader
+    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / "nvidia" / "hopper.yml"))
+    assert "deferred_drain_pressure_reserve_bytes" not in (stated.get("memory") or {})
+    hf.declare([h100], vendor_profile_for_device)
+    reserve = get_vendor_config("nvidia", "hopper")["memory"]["deferred_drain_pressure_reserve_bytes"]
+    assert reserve == int(0.1 * (80 << 30))
     assert get_vendor_config("nvidia", "volta")["memory"]["deferred_drain_pressure_reserve_bytes"] == 6 << 30

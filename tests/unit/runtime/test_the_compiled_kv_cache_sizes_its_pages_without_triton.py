@@ -1,5 +1,7 @@
 """The compiled (ATen) branch sizes its paged KV cache without importing triton: the page tiles are a size, read from
-nbxtensor.ops.tiling_sizes (torch- and triton-free), not from the Triton kernel module. Seen on 2026-11-02: the
+the PyTorch branch's own neurobrix/pytorch/tiling_sizes.py (torch- and triton-free), not from the Triton kernel module
+(the library's tiles, which the Triton branch reads, are the same values: tests/unit/tiling/
+test_the_pytorch_tiling_sizes_equal_the_librarys.py). Seen on 2026-11-02: the
 compiled TinyLlama failed in an environment with torch and no triton (`core/module/cache/factory.paged_params`
 imported `nbxtensor.ops.paged_decode_attn`, whose first line is `import triton`) — the benchmark's torch side runs
 there."""

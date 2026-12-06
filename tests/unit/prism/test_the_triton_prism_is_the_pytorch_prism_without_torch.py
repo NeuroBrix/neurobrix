@@ -24,17 +24,19 @@ TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 #: what the Triton twin drops: the compiled engine's own measures, which the PyTorch Prism keeps
 DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "host_matmul_gflops", "host_memory_gbps",
                                # what --compiled ops hold beyond their tensors, measured once (design 1815 §5)
-                               "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
-                               "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here",
-                               "compiled_memory_in_a_child", "measure_compiled_memory", "_owed"},
-           # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own; it
-           # resolves with its own twin of the library's rule (`merged`, its refusal and its helpers), where the Triton
-           # branch calls the library's `device_files.merged`
+                               "compiled_memory_in_a_child", "measure_compiled_memory", "_owed",
+                               "_first_card_of_each_model", "_measure_on"},
+           # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own, and
+           # their torch measures, which its probing child runs with this file alone; it resolves with its own twin of
+           # the library's rule (`merged`, its refusal and its helpers), where the Triton branch calls the library's
+           # `device_files.merged`
            "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
-                                 "merged", "_policy_value", "_set", "_value"},
-           # the PyTorch Prism imports the library's widths and tiles where a plan prices them, never at its import
-           # (red line 34); the Triton Prism imports them at its top
-           "memory_estimator.py": {"library_widths"}, "solver.py": {"_tiling"}}
+                                 "merged", "_policy_value", "_set", "_value",
+                                 "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
+                                 "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here"},
+           # the PyTorch Prism imports the library's widths where a plan prices them, never at its import (red line
+           # 34); the Triton Prism imports them at its top
+           "memory_estimator.py": {"library_widths"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
@@ -128,3 +130,31 @@ def test_a_branch_this_install_does_not_hold_is_refused_by_name(monkeypatch):
     monkeypatch.setattr(branch_door.importlib, "import_module", missing)
     with pytest.raises(RuntimeError, match="BRANCH NOT INSTALLED: the pytorch branch is not installed here"):
         branch_door.module("prism", "autodetect")
+
+
+CAN_DROP_PAGES_TWIN = (
+    "neurobrix.pytorch.mapped_pages",
+    "nbxtensor.io.mapped_shards",
+)
+
+
+def test_can_drop_pages_twin_pair_matches_without_drift(monkeypatch):
+    """PyTorch's stdlib mmap check and Triton's nbxtensor check are a registered twin pair that cannot drift."""
+    import importlib
+    import mmap
+    from neurobrix.pytorch.prism import expert_topology as pt_topo
+    from neurobrix.triton.prism import expert_topology as tr_topo
+
+    pt_mod, tr_mod = (importlib.import_module(m) for m in CAN_DROP_PAGES_TWIN)
+    assert pt_topo.can_drop_pages is pt_mod.can_drop_pages
+    assert tr_topo.can_drop_pages is tr_mod.can_drop_pages
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages()
+    with monkeypatch.context() as mp:
+        mp.setattr(mmap, "MADV_DONTNEED", 4, raising=False)
+        mp.setattr(mmap, "mmap", type("_MadviseMmap", (), {"madvise": lambda self, *a: None}))
+        assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is True
+    monkeypatch.delattr(mmap, "MADV_DONTNEED", raising=False)
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is False
+    monkeypatch.undo()
+    monkeypatch.setattr(mmap, "mmap", type("_NoMadviseMmap", (), {}))
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is False

@@ -25,7 +25,7 @@ Runnable:  PYTHONPATH=src python3 -m pytest tests/unit/runtime/test_rope_dynamic
 """
 from __future__ import annotations
 
-from neurobrix.triton.promotion import promote_seq_len_scalars
+from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
 from neurobrix.triton.symbols import SymbolResolver
 
 BUILD_LEN = 23

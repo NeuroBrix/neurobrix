@@ -23,14 +23,17 @@ from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
-from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_grant_mb, zero3_window_mb
+from neurobrix.pytorch.mapped_pages import can_drop_pages
+from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.pytorch.prism.expert_topology import (
     can_read_discrete_expert_files, expert_store_budget, expert_store_floor,
     expert_store_from_dict, expert_store_record, expert_store_to_dict,
-    explain_expert_store, file_backed_experts, host_held_weight_mb, pin_experts_to_host_budget,
+    explain_expert_store, file_backed_experts, host_held_weight_mb, pin_experts_to_host_budget, refuse_unheld_expert_files,
 )
 from neurobrix.pytorch.prism.host_ram_ledger import (
-    settle_candidate_host_budget, solver_host_ram_ledger, zero3_device_costs,
+    apply_unified_expert_files, discrete_store_can_read_files, place_discrete_stores,
+    settle_candidate_host_budget, solver_host_ram_ledger, store_budget_with_peers,
+    apply_zero3_residency, zero3_device_room, streaming_window_mb,
 )
 from neurobrix.pytorch.prism.per_card_kv import (
     compute_fgp_drain_costs_mb, compute_kv_floor_bytes, extract_max_context, fgp_per_card_weights_bytes,
@@ -65,14 +68,7 @@ class PlanNotComputable(RuntimeError):
 from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor, library_widths
 from neurobrix.core.config import get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
-
-
-def _tiling():
-    """The library's tiling sizes, imported where a plan prices a tile, never at the PyTorch Prism's import (red line
-    34; the library's until the PyTorch tiling twin lands). Its widths: `memory_estimator.library_widths`."""
-    from nbxtensor.ops import tiling_sizes
-    return tiling_sizes
-
+from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
 if TYPE_CHECKING:
     from nbx import NBXContainer, ComponentData
@@ -1270,6 +1266,14 @@ class PrismSolver:
             alloc.deferred_drain_cliff_bytes = min(own) if own else None
         plan.deferred_drain_cliffs = cliffs
 
+    def _zero3_ops(self) -> Dict[str, Any]:
+        return {"is_unified": _device_is_unified, "live_act_mb": self._live_activation_mb,
+                "graph_constants_mb": self._graph_constants_mb, "loads_on_demand": self._loads_on_demand,
+                "phase_peak": self._phase_peak, "usable_mb": self._usable_mb, "floor": self._expert_store_floor,
+                "comp_dtype": self._get_component_dtype, "store_budget": self._expert_store_budget,
+                "parse_blocks": self._parse_blocks, "zero3_blocks": self._zero3_blocks,
+                "window_mb": lambda c, n, d, p: (0.0 if _device_is_unified(d.device_string, p) else self._zero3_window_mb(c, n, 0.0))}
+
     def _zero3_resident_budgets(self, container, plan, devices, profile) -> None:
         """How many MB of each zero3 component's weights its card keeps RESIDENT across passes
         (`ComponentAllocation.resident_weight_mb`), set on the plan.
@@ -1305,22 +1309,18 @@ class PrismSolver:
         kv_priced = (self._estimate_kv_cache_bytes(container, self._target_dtype_str)
                      if (plan.kv_cache_plan is not None and lm is not None) else 0)
         granted: Dict[str, int] = {}
+        granted_windows: Dict[str, int] = {}
         mib = 1024 * 1024
         discrete_stores = []
+        ops = self._zero3_ops()
         for name in z3:
             alloc = plan.components[name]
             dev = by_name.get(alloc.device)
             unified = _device_is_unified(alloc.device, profile)
             if dev is None or (unified and alloc.strategy != "expert_store"):
                 continue
-            costs = zero3_device_costs(
-                plan, by_name, dev, profile, granted, lm, kv_priced, kv_planned,
-                is_unified=_device_is_unified, live_act_mb=self._live_activation_mb,
-                graph_constants_mb=self._graph_constants_mb, container=container,
-                holding=name, window_mb=lambda n: self._zero3_window_mb(container, n, 0.0))
-            held_mb = (self._phase_peak(container, costs, outliving=kv_planned, owner=lm, holding=name)
-                       if self._loads_on_demand(plan.strategy) else sum(costs.values())) / mib
             mult = dev.get_cost_multiplier(self._get_component_dtype(container, name))
+            window_mb = streaming_window_mb(ops, container, name, dev, profile)
             # The Triton hot loop's dead-tensor queue is a plan promise too (the maintainer's rule,
             # 2026-10-13 02:05: never a cache granted on memory the plan has already promised): the usable
             # part is net of the profile's cliff (`_usable_mb`), and the store's device keeps that cliff
@@ -1328,22 +1328,19 @@ class PrismSolver:
             # grant subtracted the cliff a second time from 2026-10-13 and the served KV check, sized against
             # the usable part, took the store's floor: DeepSeek-Coder-V2-Lite served on Apple silicon's profile
             # descended 16 384 -> 8 192 and streamed.
-            room_mb = self._usable_mb(dev) - held_mb
+            held_mb, room_mb = zero3_device_room(ops, plan, by_name, dev, profile, container, granted, lm,
+                                                 kv_priced, kv_planned, name, window_mb, granted_windows=granted_windows)
             weight_mb = plan.component_memory[name].weight_mb * mult
-            store = self._expert_store_budget(name, weight_mb, room_mb, mult)
+            store = store_budget_with_peers(ops, z3, name, plan, by_name, dev, profile, container, granted, lm,
+                                            kv_priced, kv_planned, room_mb, window_mb, weight_mb, mult, granted_windows=granted_windows)
             if unified:
                 self._refuse_unheld_expert_files(container, name, alloc)
-                if store is None:
-                    raise RuntimeError(f"ZERO FALLBACK: '{name}' was placed as an expert store on {alloc.device} and its room is {room_mb:.0f} MB "
-                                       f"(usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB with the KV cache as planned), below its "
-                                       f"dense part and the widest top_k experts — the floor it was accepted at")
-                alloc.expert_files = True
-                m = plan.component_memory[name]
-                before_mb = alloc.memory_mb
-                alloc.memory_mb = (m.activation_mb + m.overhead_bytes / mib + store[0] + store[1]
-                                   + self._graph_constants_mb(container, name, dev))
-                plan.total_memory_mb += alloc.memory_mb - before_mb
+                apply_unified_expert_files(alloc, plan, name, store, self._usable_mb(dev), held_mb, room_mb,
+                                           self._graph_constants_mb(container, name, dev), mib)
             if store is not None:
+                # The component routes and its working set fits where every weight does not: the
+                # dense part resident, the routed experts through a cache on the card — no block
+                # streams, so no window is held.
                 alloc.strategy = "expert_store"
                 alloc.resident_weight_mb, alloc.expert_cache_mb = store
                 granted[name] = int((alloc.resident_weight_mb + alloc.expert_cache_mb) * mib)
@@ -1354,15 +1351,15 @@ class PrismSolver:
                 if not unified:
                     discrete_stores.append((name, alloc, mult))
                 continue
-            # the residency and its window from the same room, the window priced AT that residency — the one the
-            # plan's held figure charges (`_held_as_planned_mb`)
-            # ... and a window that room holds, else `Zero3GrantRefused` by name: the candidate loop steps down (`settle_candidate_host_budget`)
-            alloc.resident_weight_mb, window_mb = zero3_grant_mb(self._zero3_blocks(container, name), room_mb, weight_mb, f"'{name}' on {alloc.device} (usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB with the KV cache as planned)")
-            granted[name] = int(alloc.resident_weight_mb * mib)
-            self.__dict__.setdefault("_zero3_residency", {})[name] = (
-                f"usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB - window {window_mb:.0f} MB")
-        for name, alloc, mult in discrete_stores:
-            self._place_discrete_experts(container, plan, name, alloc, devices, mult, profile)
+            res = self.__dict__.setdefault("_zero3_residency", {})
+            apply_zero3_residency(ops, z3, name, plan, by_name, dev, profile, container, granted, res, lm,
+                                  kv_priced, kv_planned, held_mb, room_mb, window_mb, weight_mb, mult, mib, granted_windows=granted_windows)
+        place_discrete_stores(
+            discrete_stores, profile,
+            lambda n, a, m: self._place_discrete_experts(container, plan, n, a, devices, m, profile),
+            container, getattr(self, "_expert_topology", None), getattr(self, "_component_dtypes", None),
+            self._target_dtype_str, getattr(self, "_mode", "compiled"), can_read_discrete_expert_files, engine_of,
+        )
 
     def _spread_experts(self, plan, name: str, alloc, devices, mult: float, container=None) -> None:
         """S3: an expert store whose profile has other cards holds whole blocks' routed experts in THEIR memory
@@ -1411,33 +1408,12 @@ class PrismSolver:
         # fact of the model, `expert_topology.routing_reuse`): the home holds the number of blocks that least expert
         # bytes cross its host link per token. Without the curve it holds none — the reference GPU host's 4 V100 decode went 381 ->
         # 468 ms when blocks were held there unpriced (2026-10-28 05:56).
-        from neurobrix.pytorch.prism.expert_topology import routing_reuse, hit_rate
-        curve = routing_reuse(getattr(container, "cache_path", None), name) if container is not None else None
-        floor_mb = max(l.top_k * l.expert_bytes for l in topo.layers) / mib * mult
-        mb, k_best = 0.0, 0
-        if curve and layers:
-            def missed(k: int) -> float:
-                left = layers[:len(layers) - k]
-                block_mb = sum(l.n_experts * l.expert_bytes for l in layers[len(layers) - k:]) / mib * mult
-                cache = alloc.expert_cache_mb - block_mb
-                if cache < (floor_mb if left else 0.0):
-                    return float("inf")
-                if not left:
-                    return 0.0
-                slots = cache / (left[0].expert_bytes / mib * mult) / len(left)
-                return sum(l.top_k * l.expert_bytes * (1.0 - hit_rate(curve, slots)) for l in left)
-            k_best = min(range(len(layers) + 1), key=lambda k: (missed(k), k))
-        if k_best:
-            home = layers[len(layers) - k_best:]
-            del layers[len(layers) - k_best:]
-            mb = sum(l.n_experts * l.expert_bytes for l in home) / mib * mult
-            cards[alloc.device] = {"blocks": [home[0].block, home[-1].block], "cache_mb": float(math.ceil(mb)),
-                                   "experts": sum(l.n_experts for l in home)}
-        if not cards:
+        from neurobrix.pytorch.prism.expert_topology import spread_home_experts
+        remaining_cache_mb = spread_home_experts(name, topo, layers, cards, alloc, mult, container)
+        if remaining_cache_mb is None:
             return
         alloc.expert_cards = cards
-        left_mb = sum(l.n_experts * l.expert_bytes for l in layers) / mib * mult
-        alloc.expert_cache_mb = float(int(min(alloc.expert_cache_mb - mb, left_mb))) if layers else 0.0
+        alloc.expert_cache_mb = remaining_cache_mb
         plan.total_memory_mb += sum(c["cache_mb"] + reserve_mb for k, c in cards.items() if k != alloc.device)
         logging.getLogger(__name__).debug(
             "Prism: %s holds the routed experts of blocks %s on %s; %s serves the other %d block(s) through a %.0f MB "
@@ -1479,57 +1455,9 @@ class PrismSolver:
         return best / (1024 * 1024)
 
     def _refuse_unheld_expert_files(self, container, name: str, alloc) -> None:
-        """Refuses, at plan time and by name, a unified expert store whose routed experts are STORED in a
-        dtype other than the one its engine holds them in.
-
-        A file-backed store binds each routed expert to a view of its stored bytes and copies them into
-        cache slots unconverted (core/runtime/expert_files.py), so the load refuses any expert whose
-        stored dtype is not the dtype the engine computes it in (`bind_views`). A plan accepted here
-        then died at load. The same rule decides both (`expert_files.held_dtype`), from the same two
-        reads: the stored dtype from the component's weights index (`read_weights_index`, the read the
-        load's `locate` makes), the compute dtype from the plan — `alloc.dtype`, the per-component dtype
-        the dtype door resolved (`_resolve_component_dtypes`), which the runtime's dtype engine holds a
-        component on an accelerator in (`compute_dtype_for_placement`; a unified store is never a host
-        placement) — under the engine this plan is for (`self._mode`). An index that cannot be read, or
-        a routed expert it does not record, is refused too: the plan would accept what it cannot check."""
-        from pathlib import Path as _P
-        from neurobrix.core.runtime.expert_files import held_dtype
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
-        from neurobrix.nbx.weight_presence import read_weights_index
+        """Refuses, at plan time and by name, a unified expert store whose routed experts cannot be mapped unconverted."""
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
-        names = sorted({n for l in (topo.layers if topo else []) for n in l.expert_weight_names})
-        if not names:
-            raise RuntimeError(f"ZERO FALLBACK: '{name}' is planned as an expert store on {alloc.device} and "
-                               f"its topology names no routed expert weight")
-        base = getattr(container, "cache_path", None)
-        index = read_weights_index(name, _P(base) / "components" / name) if base is not None else None
-        if index is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: '{name}' is planned as an expert store on {alloc.device}, whose routed experts "
-                f"are mapped from the container's files, and its weights index cannot be read "
-                f"(cache path {base}): the experts' stored dtype cannot be checked against the compute dtype")
-        engine = engine_of(getattr(self, "_mode", "compiled"))
-        compute = parse_dtype(alloc.dtype)
-        unheld: Dict[Tuple[str, str], List[str]] = {}
-        for n in names:
-            entry = index.get(n)
-            if not isinstance(entry, dict) or not entry.get("dtype"):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: '{name}' is planned as an expert store on {alloc.device} and its routed "
-                    f"expert {n!r} has no stored dtype in its weights index")
-            stored = parse_dtype(entry["dtype"])
-            held = held_dtype(stored, compute, engine)
-            if held != stored:
-                unheld.setdefault((stored.name, held.name), []).append(n)
-        if unheld:
-            pairs = "; ".join(f"{len(ns)} stored {s_} held as {h_} (e.g. {ns[0]!r})"
-                              for (s_, h_), ns in sorted(unheld.items()))
-            raise RuntimeError(
-                f"ZERO FALLBACK: '{name}' is planned as an expert store on {alloc.device} under the {engine} "
-                f"engine at the plan's dtype {compute.name}, and its routed experts are not stored in the "
-                f"dtype that engine computes them in: {pairs}. The store maps stored bytes and converts "
-                f"none (core/runtime/expert_files.py) — the load would refuse it; a file-backed expert "
-                f"must be stored in its compute dtype")
+        refuse_unheld_expert_files(topo, container, name, alloc, engine_of(getattr(self, "_mode", "compiled")))
 
     def _cost_multiplier_on(self, device: str, name: str, container, profile) -> float:
         """The cost multiplier of `name`'s dtype on the profile's device `device` ("zero3:cuda:2" or "cuda:2") — the
@@ -1574,6 +1502,7 @@ class PrismSolver:
         return solver_host_ram_ledger(
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
+            component_dtypes=getattr(self, "_component_dtypes", None), target_dtype=getattr(self, "_target_dtype_str", None),
             exclude=exclude, holding=holding, single_component_only=single_component_only,
             layer_stream_host_held=layer_stream_host_held, stream_partitions=getattr(self, "_layer_stream_partitions", None))
 
@@ -1582,9 +1511,15 @@ class PrismSolver:
         others = lambda p, comp: self._host_ram_ledger(
             p.components, p.component_memory, devices, profile, container, strategy=p.strategy, exclude=comp,
             holding=comp, layer_stream_host_held=getattr(p, "layer_stream_host_held", None)).total_mb
+        can_read = discrete_store_can_read_files(
+            container, getattr(self, "_expert_topology", None) or {}, getattr(self, "_component_dtypes", None),
+            self._target_dtype_str, getattr(self, "_mode", "compiled"), name, alloc,
+            can_read_discrete_expert_files, engine_of,
+        )
         pin_experts_to_host_budget(self._expert_store_floor, self._host_budget_mb, _device_is_unified,
                                    self._refuse_unheld_expert_files, container, plan, name, alloc, profile,
-                                   topo=topo, others_mb_fn=others)
+                                   topo=topo, others_mb_fn=others, engine=engine_of(getattr(self, "_mode", "compiled")),
+                                   can_read_files=can_read)
         self._spread_experts(plan, name, alloc, devices, mult, container)
 
     def _attention_budget(self, profile):
@@ -2791,21 +2726,21 @@ class PrismSolver:
         # candidate to compare against, is untouched — re-scoring host placement
         # in general changes plans across every model and belongs behind the
         # battery, not in front of it.
-        _tiling = next((c for c in candidates if c[1] == "op_level_tiling"), None)
-        if _tiling is not None:
-            _t_alloc = _tiling[2] or {}
+        _tiling_rung = next((c for c in candidates if c[1] == "op_level_tiling"), None)
+        if _tiling_rung is not None:
+            _t_alloc = _tiling_rung[2] or {}
             _on_host = self._allocation_on_host
             _offloaded = {
                 name for name, a in _t_alloc.items() if not _on_host(a)}
             _demoted = []
             for i, cand in enumerate(candidates):
                 score, name, alloc, devs = cand
-                if name == "op_level_tiling" or score <= _tiling[0]:
+                if name == "op_level_tiling" or score <= _tiling_rung[0]:
                     continue
                 sent_home = sorted(n for n, a in (alloc or {}).items()
                                    if n in _offloaded and _on_host(a))
                 if sent_home:
-                    candidates[i] = (_tiling[0] - 1.0, name, alloc, devs)
+                    candidates[i] = (_tiling_rung[0] - 1.0, name, alloc, devs)
                     _demoted.append(f"{name} (sends {', '.join(sent_home)} to the host)")
             if _demoted:
                 logging.getLogger(__name__).debug(
@@ -3461,7 +3396,7 @@ class PrismSolver:
                 continue                                    # depthwise
             if _in_shapes and _in_shapes[0] is not None and len(_in_shapes[0]) != 4:
                 continue                                    # not a 2-D conv
-            out[op_uid] = _tiling().conv_band_factor(ws_b + out_b, out_b, card_bytes)
+            out[op_uid] = _tiling.conv_band_factor(ws_b + out_b, out_b, card_bytes)
         return out
 
     def _detect_op_level_tiling_pairs(
@@ -3507,7 +3442,7 @@ class PrismSolver:
                 dtype_bytes=dtype_bytes,
                 vram_per_gpu_bytes=comp_vram,
                 mode="compiled",
-                safety=_tiling().op_budget_fraction(),
+                safety=_tiling.op_budget_fraction(),
                 # The component's weights sit on this card for the whole of its
                 # execution, so an op's transient has the op budget fraction of
                 # the card MINUS them, not that fraction of the card. Kept in step with the placement
@@ -3535,7 +3470,7 @@ class PrismSolver:
             _c3_resident = (int(getattr(alloc, "memory_mb", 0) * 1024 * 1024)
                             if not isinstance(alloc, tuple) else 0)
             _c3_uids = self._conv3d_chunk_uids(comp, profiler, input_config, dtype_bytes,
-                                               _tiling().op_budget_bytes(comp_vram, _c3_resident))
+                                               _tiling.op_budget_bytes(comp_vram, _c3_resident))
             has_chains = bool(
                 self._identify_residual_chain_specs(comp.graph, input_config)
             )
@@ -3620,8 +3555,8 @@ class PrismSolver:
                 )
                 up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
                 # Threshold: an upsample output over `op_level.upsample_overflow_card_fraction`
-                # of the card is worth fusing (nbxtensor/ops/tiling.yml).
-                up_overflow = _tiling().upsample_overflows(up_out_bytes, comp_vram)
+                # of the card is worth fusing (neurobrix/pytorch/tiling.yml).
+                up_overflow = _tiling.upsample_overflows(up_out_bytes, comp_vram)
                 if not (conv_overflow or up_overflow):
                     continue
 
@@ -3654,7 +3589,7 @@ class PrismSolver:
                 )
                 # Per-band budget: the conv band fraction of the card minus the conv
                 # output that stays full-resolution allocated (`tiling_sizes.conv_band_factor`).
-                tile_factor = _tiling().conv_band_factor(
+                tile_factor = _tiling.conv_band_factor(
                     up_out_bytes + cudnn_ws_bytes + conv_out_bytes, conv_out_bytes, comp_vram)
 
                 plan.add_upsample_conv_fusion(uid, conv_uid, tile_factor)
@@ -3677,7 +3612,7 @@ class PrismSolver:
             # to bound the per-band materialized output. Fires on rms_norm
             # ops whose output exceeds `op_level.rms_norm.overflow_card_fraction`
             # of the card; the band factor is `tiling_sizes.rms_norm_band_factor`
-            # (nbxtensor/ops/tiling.yml carries each value's reason).
+            # (neurobrix/pytorch/tiling.yml carries each value's reason).
             for uid in order:
                 op = ops.get(uid, {})
                 if op.get("op_type", "") != "custom::rms_norm":
@@ -3690,9 +3625,9 @@ class PrismSolver:
                     out_meta, comp_symbol_map
                 )
                 out_b = profiler._compute_size(out_sh, out_meta)
-                if not _tiling().rms_norm_overflows(out_b, comp_vram):
+                if not _tiling.rms_norm_overflows(out_b, comp_vram):
                     continue
-                plan.add_tiled_op(uid, "custom::rms_norm", _tiling().rms_norm_band_factor(out_b, comp_vram))
+                plan.add_tiled_op(uid, "custom::rms_norm", _tiling.rms_norm_band_factor(out_b, comp_vram))
 
             # P-PRISM-NEVER-REFUSE v2 S5: residual chain detection.
             # Add specs of detected chains to the plan so the runtime's
@@ -3706,7 +3641,7 @@ class PrismSolver:
                 # Tile factor: bands of at most `residual_chain.band_target_bytes`
                 # at runtime, from the bf16 estimate (bytes_fp32 / 2).
                 spec_with_tf = dict(spec)
-                spec_with_tf["tile_factor"] = _tiling().residual_chain_band_factor(spec.get("bytes_fp32", 0))
+                spec_with_tf["tile_factor"] = _tiling.residual_chain_band_factor(spec.get("bytes_fp32", 0))
                 plan.add_residual_chain(spec_with_tf)
 
             for _uid in _c3_uids:
@@ -3738,7 +3673,7 @@ class PrismSolver:
             at = op.get("attributes") or {}
             if at.get("transposed"):
                 continue
-            need, _frame = _tiling().conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
+            need, _frame = _tiling.conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
                                            at.get("dilation", 1), dtype_bytes, dtype_bytes)
             if need and need > budget_bytes:
                 out.append(uid)
@@ -3892,7 +3827,7 @@ class PrismSolver:
         P-PRISM-ACTIVATION-ESTIMATOR-TILING-AWARE 2026-05-11.
         Sized at `input_config` (`_request_shape_of`), never at the build.
         """
-        threshold_bytes = _tiling().inplace_min_bytes()
+        threshold_bytes = _tiling.inplace_min_bytes()
         shape_of = self._request_shape_of(graph, input_config)
         ops = graph.get("ops", {})
         order = graph.get("execution_order", [])
@@ -4135,7 +4070,7 @@ class PrismSolver:
             up_out_meta = graph["tensors"].get(out_tids[0], {})
             up_out_shape = profiler._resolve_shape(up_out_meta, symbol_map)
             up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
-            up_overflow = _tiling().upsample_overflows(up_out_bytes, comp_vram_bytes)
+            up_overflow = _tiling.upsample_overflows(up_out_bytes, comp_vram_bytes)
             if conv_overflow or up_overflow:
                 fusion_uids.add(uid)
         return fusion_uids
@@ -5128,10 +5063,9 @@ class PrismSolver:
         if len(cards) != 1 or None in next(iter(cards)):
             return None, f"one chunk per turn: the decoder's cards are of several classes {sorted(map(str, cards))}"
         vendor, arch, cls = cards.pop()
-        from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
         page, _ = P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
                                        get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
-                                       PAGED_DECODE_TILE_CANDIDATES)
+                                       _tiling.page_tile_candidates())
         rows = P.session_prefill_rows(defaults)
         if untimed:
             # the rows this plan PRICES a served turn's prefill at: the request's when it states them (`served_prefill`
@@ -6944,7 +6878,7 @@ class PrismSolver:
                 g = frac ** (1.0 / 3.0)
                 t_tile = max(2, int(t_lat * g))
                 if t_tile < t_lat:
-                    t_overlap = max(1, _tiling().temporal_halo(t_tile))
+                    t_overlap = max(1, _tiling.temporal_halo(t_tile))
                     # Spatial fraction left after the temporal shrink
                     sp_frac = frac / (t_tile / float(t_lat))
                     sp_tile = int(math.sqrt(latent_h * latent_w * min(1.0, sp_frac)))
@@ -6964,7 +6898,7 @@ class PrismSolver:
                         }
 
         overlap_src = t_spec["tile_size"] if t_spec else tile_size
-        overlap = _tiling().spatial_overlap(overlap_src)
+        overlap = _tiling.spatial_overlap(overlap_src)
         if window_alignment > 1:
             overlap = ((overlap + window_alignment - 1) // window_alignment) * window_alignment
 
@@ -7157,7 +7091,7 @@ class PrismSolver:
         # position). Same proportional law as decode (`tiling_sizes.spatial_halo`,
         # min one lattice step).
         overlap = max(sp_ratio,
-                      ((_tiling().spatial_halo(sp_tile) + sp_ratio - 1) // sp_ratio) * sp_ratio)
+                      ((_tiling.spatial_halo(sp_tile) + sp_ratio - 1) // sp_ratio) * sp_ratio)
         if overlap >= sp_tile:
             overlap = sp_ratio
         spec: Dict[str, Any] = {
@@ -7172,7 +7106,7 @@ class PrismSolver:
             "t_axis_out": int(t_axis_out),
         }
         if t_tile < num_frames:
-            t_overlap = max(t_ratio, (_tiling().temporal_halo(t_tile) // t_ratio) * t_ratio)
+            t_overlap = max(t_ratio, (_tiling.temporal_halo(t_tile) // t_ratio) * t_ratio)
             if t_overlap >= t_tile:
                 t_overlap = t_ratio
             spec.update({
@@ -7299,7 +7233,7 @@ class PrismSolver:
         # reads (Qwen3-30B-A3B-Thinking-2507 on Apple silicon's M4 Pro, 2026-10-12: segments re-read from
         # disk per token, or refused where one layer's 1 152 MB exceeds a segment). The cache beyond
         # the floor is granted with the plan (`_zero3_resident_budgets`), after the KV cache.
-        if _device_is_unified(largest.device_string, profile):
+        if _device_is_unified(largest.device_string, profile) and (engine_of(getattr(self, "_mode", "compiled")) != "compiled" or can_drop_pages()):
             # The graph's constants are loaded beside the store (`_graph_constant_bytes`) and the
             # store's cache takes the rest of the room: unpriced, they sat over the usable rung —
             # DeepSeek-Coder-V2-Lite's 1 080 MB of RoPE tables beside a store granted to the byte.

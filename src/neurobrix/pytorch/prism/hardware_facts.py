@@ -4,16 +4,19 @@ per branch); this one never reaches nbxtensor, not in this process, not in its r
 
 TORCH'S OWN READS. `torch.cuda.get_device_properties` (shared memory per block, multiprocessor count, total memory,
 integrated: CUDA and ROCm), `torch.xpu.get_device_properties` (shared local memory, subslices, total memory,
-integrated), `torch.mps.recommended_max_memory` (Metal's recommendedMaxWorkingSetSize). Each fact keeps the key of the
+integrated), `torch.mps.recommended_max_memory` (Metal's recommendedMaxWorkingSetSize), and on Apple silicon the machine's page size
+(`os.sysconf("SC_PAGE_SIZE")`, the page of the memory the GPU shares). Each fact keeps the key of the
 1815 contract and `{"value", "source"}`, `source` naming the torch call (`TORCH_SOURCES`). A fact torch has no call
-for is absent by name (`NOT_IN_TORCH`: the page granule, the VMM granularity); a vendor file states it, else a policy
+for is absent by name (`NOT_IN_TORCH`: the page granule off Apple, the VMM granularity); a vendor file states it, else a policy
 (`config/vendors/policies.yml`, engine data), else its reader refuses it by name.
 
-WRITTEN ONCE. At first launch every device of the generated hardware profile gains a `facts:` block, the profile is
-stamped `facts_read: <engine version>`, and each fact is logged once (`stamp`). The torch read runs in a child process
+WRITTEN ONCE. At first launch every device of the generated hardware profile gains a `torch_facts:` block, the profile
+is stamped `torch_facts_read: <engine version>`, and each fact is logged once (`stamp`). Both branches write the one
+generated profile of the machine: these are the PyTorch branch's own block and marker (`FACTS_BLOCK`, `MARK`), never the
+Triton twin's `facts:` and `facts_read`, so neither branch takes the other's read for its own. The torch read runs in a child process
 that loads this file alone (no engine, no library: `_CHILD`), so the CUDA context it opens stays out of the process that
-plans. A torch that sees no accelerator stamps `facts_read: {engine, torch, read: false, reason}` once per engine and
-torch version. An older profile is completed once through autodetect's `_complete_measured_fields` (`complete`).
+plans. A torch that sees no accelerator stamps `torch_facts_read: {engine, torch, read: false, reason}` once per
+engine and torch version. An older profile is completed once through autodetect's `_complete_measured_fields` (`complete`).
 
 RESOLVED ONCE. A vendor-file key resolves as
   stated in the device's file  >  read with torch (this block)  >  measured once  >  how torch launches  >  policy
@@ -26,6 +29,10 @@ branch this process runs to every vendor file it hands out (`core/config/loader.
 process that chose no branch, the twin the facts were declared to), with the facts of the hardware profile loaded
 (`declare`, through `core/config/loader.declare_facts`, called by the PyTorch prism loader).
 
+MEASURED ONCE. The torch measures of what the compiled engine's ops hold beyond their tensors (`compiled_memory_here`)
+live here too: the first --compiled launch runs them in a probing child that loads this file alone
+(`facts_probe.compiled_memory_in_a_child`), so that child loads neither the engine nor the library either.
+
 This module imports nothing of the engine or the library at its top: the standard library only, torch and yaml where
 they are used."""
 from __future__ import annotations
@@ -37,7 +44,7 @@ import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 _log = logging.getLogger(__name__)
 
@@ -45,7 +52,7 @@ _log = logging.getLogger(__name__)
 FACT_KEYS = ("state_page_granule_bytes", "unified_memory", "shared_memory_per_block_bytes", "compute_units",
              "vmm_granularity_bytes", "device_memory_budget_bytes", "max_buffer_bytes")
 
-#: The vendor-file key each read fact answers. The other facts are kept in the profile's `facts:` block only (the
+#: The vendor-file key each read fact answers. The other facts are kept in the profile's `torch_facts:` block only (the
 #: device's memory budget feeds the policies stated as a fraction of it).
 VENDOR_KEY = {"state_page_granule_bytes": "memory.state_page_granule_bytes",
               "shared_memory_per_block_bytes": "memory.max_shared_memory_per_block"}
@@ -67,10 +74,13 @@ TORCH_SOURCES = {
             "shared_memory_per_block_bytes": "torch.xpu.get_device_properties.local_mem_size",
             "compute_units": "torch.xpu.get_device_properties.gpu_subslice_count",
             "device_memory_budget_bytes": "torch.xpu.get_device_properties.total_memory"},
-    "mps": {"device_memory_budget_bytes": "torch.mps.recommended_max_memory"},
+    "mps": {"device_memory_budget_bytes": "torch.mps.recommended_max_memory",
+            "state_page_granule_bytes": "os.sysconf.SC_PAGE_SIZE"},
 }
 
-#: The facts torch has no call for: absent on the PyTorch branch, said by name.
+#: The facts torch has no call for: absent on the PyTorch branch, said by name. On Apple silicon the page granule is
+#: read all the same, from the host: the GPU shares the machine's memory, mapped in its VM pages (os.sysconf
+#: SC_PAGE_SIZE, macOS's vm_page_size; `TORCH_SOURCES["mps"]`).
 NOT_IN_TORCH = {
     "state_page_granule_bytes": "torch states no memory transaction, cache line or page granule of a device",
     "vmm_granularity_bytes": "torch exposes no cuMemGetAllocationGranularity / hipMemGetAllocationGranularity / "
@@ -101,6 +111,10 @@ MEASURED_ONCE = {
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
 POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"     # engine data
+#: This branch's own block on each device of the generated profile and its own completion marker on the profile: the
+#: Triton twin writes `facts:` and `facts_read` in the same file, from its own reader.
+FACTS_BLOCK = "torch_facts"
+MARK = "torch_facts_read"
 #: The backend a platform's devices run on: the keys of a `per_backend` policy (policies.yml). The host CPU has none.
 BACKEND_OF_PLATFORM = {"cuda": "cuda", "rocm": "hip", "xpu": "xpu", "mps": "metal"}
 
@@ -150,8 +164,11 @@ def _torch_facts(torch, platform: str, index: int) -> Dict[str, Any]:
     if platform == "xpu":
         return _props_facts(platform, torch.xpu.get_device_properties(int(index)))
     if platform == "mps":
+        import os
+
         class _Mps:
             recommended_max_memory = int(torch.mps.recommended_max_memory())
+            SC_PAGE_SIZE = int(os.sysconf("SC_PAGE_SIZE"))       # the unified memory's page: macOS's vm_page_size
         return _props_facts(platform, _Mps)
     raise FactsNotRead(f"facts not read: no torch reader for platform {platform!r}")
 
@@ -246,10 +263,10 @@ def _log_facts(index: int, facts: Dict[str, Dict[str, Any]]) -> None:
 
 
 def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
-    """Read the facts of every device of a generated `profile` with torch and write them in: a `facts:` block per device
-    and the profile's `facts_read: <engine version>`; each fact logged once, each fact torch did not answer said. When
-    torch sees no accelerator, the profile is marked `facts_read: {engine, torch, read: false, reason}` (said by name;
-    no child is started again by this engine and torch version). Returns `profile`."""
+    """Read the facts of every device of a generated `profile` with torch and write them in: a `torch_facts:` block per
+    device and the profile's `torch_facts_read: <engine version>`; each fact logged once, each fact torch did not answer
+    said. When torch sees no accelerator, the profile is marked `torch_facts_read: {engine, torch, read: false, reason}`
+    (said by name; no child is started again by this engine and torch version). Returns `profile`."""
     devices = [d for d in (profile.get("devices") or []) if isinstance(d, dict)]
     if not devices:
         return profile                      # a host with no device: nothing to read
@@ -258,25 +275,25 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
     except FactsNotRead as exc:
         _log.warning(f"[hardware facts] {exc}")
         if getattr(exc, "lasting", False):
-            profile["facts_read"] = {"engine": _engine_version(), "torch": _torch_version(), "read": False,
-                                     "reason": str(exc)}
+            profile[MARK] = {"engine": _engine_version(), "torch": _torch_version(), "read": False,
+                             "reason": str(exc)}
         return profile
     for index, (device, answer) in enumerate(zip(devices, answers)):
         if "refused" in answer:
             _log.warning(f"[hardware facts] device {index}: torch refused its facts: {answer['refused']}")
-            device.pop("facts", None)
+            device.pop(FACTS_BLOCK, None)
             continue
-        device["facts"] = answer["facts"]
+        device[FACTS_BLOCK] = answer["facts"]
         _log_facts(index, answer["facts"])
         for key, why in sorted((answer.get("unread") or {}).items()):
             _log.warning(f"[hardware facts] device {index}: {key} not read: {why}")
-    profile["facts_read"] = _engine_version()
+    profile[MARK] = _engine_version()
     return profile
 
 
 def _stamped(profile: Dict[str, Any]) -> bool:
     """The profile needs no read: stamped by this engine version, or marked `read: false` by it under this torch."""
-    mark = profile.get("facts_read")
+    mark = profile.get(MARK)
     if isinstance(mark, dict):
         return (mark.get("engine") == _engine_version() and mark.get("torch") == _torch_version()
                 and mark.get("read") is False)
@@ -284,29 +301,143 @@ def _stamped(profile: Dict[str, Any]) -> bool:
 
 
 def complete(profile: Dict[str, Any]) -> bool:
-    """An older generated profile (no `facts_read`, or another engine version's): its devices read once, in place.
-    True when the profile changed (the caller writes it atomically)."""
+    """An older generated profile (no `torch_facts_read`, or another engine version's): its devices read once, in
+    place. True when the profile changed (the caller writes it atomically)."""
     if _stamped(profile) or not profile.get("devices"):
         return False
-    before = profile.get("facts_read")
+    before = profile.get(MARK)
     stamp(profile)
-    return profile.get("facts_read") != before
+    return profile.get(MARK) != before
 
 
-def device_memory_budget_bytes(index: int = 0) -> Optional[int]:
+def device_memory_budget_bytes(index: int = 0) -> int:
     """The memory device `index` may hold, asked of torch in this process (on Apple silicon torch.mps.
-    recommended_max_memory, Metal's recommendedMaxWorkingSetSize): None when torch sees no accelerator or does not
-    answer it (said)."""
+    recommended_max_memory, Metal's recommendedMaxWorkingSetSize). Refused by name (ZERO FALLBACK) when torch sees no
+    accelerator, refuses the device or does not answer it: the host's RAM is not that budget."""
     import torch
     platform = _platform(torch)
-    if platform is None:
-        return None
-    answer = _read_one(torch, platform, index)
-    if "refused" in answer:
-        _log.warning(f"[hardware facts] device {index}: memory budget refused by torch: {answer['refused']}")
-        return None
-    entry = answer["facts"].get("device_memory_budget_bytes")
-    return int(entry["value"]) if entry else None
+    answer = _read_one(torch, platform, index) if platform else {"refused": f"torch {torch.__version__} sees no GPU"}
+    why = answer.get("refused") or answer["unread"].get("device_memory_budget_bytes")
+    entry = None if why else answer["facts"].get("device_memory_budget_bytes")
+    if entry is None:
+        raise RuntimeError(f"ZERO FALLBACK: the memory the GPU may hold (device {index}: torch.mps.recommended_max_memory "
+                           f"on Apple silicon, Metal's recommendedMaxWorkingSetSize) cannot be read ({why or 'no answer'}"
+                           f"): the host's RAM is not that budget. Install a PyTorch build that sees the GPU, then run "
+                           f"again to generate the hardware profile.")
+    return int(entry["value"])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Measured once (the first --compiled launch, design 1815 §5), with torch only: run in the probing child, which loads
+# this file alone (`facts_probe.compiled_memory_in_a_child`, red line 34)
+# ---------------------------------------------------------------------------------------------------------------------
+#: the small fixed graphs: one fp32 activation for the op workspace (N, C, H, W), two conv3d inputs (N, C, T, H, W),
+#: small then larger, with a 3x3x3 kernel of C to C channels; MPS's private reserve is read over the same ops
+COMPILED_MEMORY_PROBE = {"activation": (2, 32, 128, 128), "groups": 8, "conv3d_inputs": ((1, 16, 4, 32, 32),
+                                                                                         (1, 16, 8, 64, 64))}
+#: an op whose bytes beyond its tensors stay under this share of its input holds no workspace (allocator rounding)
+WORKSPACE_NOISE = 0.005
+#: what the probing child prints before its answer
+MEMORY_MARK = "COMPILED_MEMORY "
+
+
+def _probe_ops():
+    """{op type: the call of that op} the op workspace is measured over (the op types a graph names)."""
+    import torch
+    import torch.nn.functional as F
+    g = COMPILED_MEMORY_PROBE["groups"]
+    return {"aten::linalg_vector_norm": lambda x: torch.linalg.vector_norm(x, dim=1),
+            "aten::_softmax": lambda x: torch.softmax(x, -1),
+            "aten::native_layer_norm": lambda x: F.layer_norm(x, x.shape[-1:]),
+            "aten::native_group_norm": lambda x: F.group_norm(x, g)}
+
+
+def _beyond(api, device, run, *tensors) -> int:
+    """Bytes the device allocator's peak reached while `run(*tensors)` ran beyond what it held before and the output."""
+    api.synchronize(device)
+    api.reset_peak_memory_stats(device)
+    before = int(api.memory_allocated(device))
+    out = run(*tensors)
+    api.synchronize(device)
+    return int(api.max_memory_allocated(device)) - before - int(out.nbytes)
+
+
+def _ceil2(x: float) -> float:
+    import math
+    return math.ceil(x * 100) / 100
+
+
+def op_workspace_measured(api, device) -> Dict[str, float]:
+    """{op type: its workspace as a fraction of its input's bytes}, the ops that hold one (an op not named holds none)."""
+    import torch
+    out: Dict[str, float] = {}
+    for op_type, run in _probe_ops().items():
+        x = torch.randn(COMPILED_MEMORY_PROBE["activation"], device=device, dtype=torch.float32)
+        xbytes = int(x.nbytes)
+        extra = _beyond(api, device, run, x)
+        if extra > WORKSPACE_NOISE * xbytes:
+            out[op_type] = _ceil2(extra / xbytes)
+        del x
+        api.empty_cache()
+    return out
+
+
+def conv3d_workspace_measured(api, device) -> Dict[str, float]:
+    """{input_fraction, floor_bytes} of a conv3d's workspace (the price reads max(floor, fraction x input)): the floor
+    is what the small input took beyond its tensors, the fraction what the larger one took over its input's bytes."""
+    import torch
+    import torch.nn.functional as F
+    taken = []
+    for shape in COMPILED_MEMORY_PROBE["conv3d_inputs"]:
+        x = torch.randn(shape, device=device, dtype=torch.float32)
+        w = torch.randn((shape[1], shape[1], 3, 3, 3), device=device, dtype=torch.float32)
+        taken.append((max(0, _beyond(api, device, lambda a, b: F.conv3d(a, b, padding=1), x, w)), int(x.nbytes)))
+        del x, w
+        api.empty_cache()
+    (small, _), (large, large_in) = taken
+    return {"compiled_conv3d_workspace_input_fraction": _ceil2(large / large_in),
+            "compiled_conv3d_workspace_floor_bytes": int(small)}
+
+
+def private_reserve_measured(api, device) -> int:
+    """MB the MPS driver holds beyond torch's own allocations at the peak of the small fixed graph (the op probe's ops
+    and a conv3d): `driver_allocated_memory() - current_allocated_memory()`, its largest reading, rounded up."""
+    import math
+    import torch
+    import torch.nn.functional as F
+    x = torch.randn(COMPILED_MEMORY_PROBE["activation"], device=device, dtype=torch.float32)
+    v = torch.randn(COMPILED_MEMORY_PROBE["conv3d_inputs"][0], device=device, dtype=torch.float32)
+    w = torch.randn((v.shape[1], v.shape[1], 3, 3, 3), device=device, dtype=torch.float32)
+    steps = [lambda run=run: run(x) for run in _probe_ops().values()] + [lambda: x @ x.transpose(-1, -2),
+                                                                 lambda: F.conv3d(v, w, padding=1)]
+    peak = 0
+    for step in steps:
+        out = step()
+        api.synchronize()
+        peak = max(peak, int(api.driver_allocated_memory()) - int(api.current_allocated_memory()))
+        del out
+    return int(math.ceil(peak / (1 << 20)))
+
+
+#: probe name (`MEASURED_ONCE`) -> {measured key leaf: value} of this device
+_MEASURES = {"op_workspace": lambda api, dev: {"compiled_op_workspace": op_workspace_measured(api, dev)},
+             "conv3d_workspace": conv3d_workspace_measured,
+             "private_reserve": lambda api, dev: {"compiled_private_reserve_mb": private_reserve_measured(api, dev)}}
+
+
+def compiled_memory_here(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:
+    """In THIS process (the probing child): {probe: {"values": {leaf: value}} | {"refused": why}} on torch device
+    `kind`:`index`. A probe that fails is refused by name; nothing is guessed in its place."""
+    import torch
+    api = getattr(torch, kind)
+    device = torch.device(kind) if kind == "mps" else torch.device(kind, int(index))
+    answers: Dict[str, dict] = {}
+    for name in probes:
+        try:
+            answers[name] = {"values": _MEASURES[name](api, device)}
+        except Exception as exc:  # noqa: BLE001 — said by name, never swallowed: the key stays absent
+            answers[name] = {"refused": f"{type(exc).__name__}: {exc}"}
+    return answers
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -346,7 +477,7 @@ def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> N
         except (OSError, ValueError):          # UnsupportedArchitectureError is a FileNotFoundError
             continue
         entry = by_file.setdefault((vendor, stem), {"facts": {}, "memory_bytes": None, "conflict": set()})
-        facts = {k: v for k, v in (d.get("facts") or {}).items() if isinstance(v, dict) and "value" in v}
+        facts = {k: v for k, v in (d.get(FACTS_BLOCK) or {}).items() if isinstance(v, dict) and "value" in v}
         for key, fact in facts.items():
             seen = entry["facts"].get(key)
             if seen is not None and seen["value"] != fact["value"]:
@@ -358,6 +489,11 @@ def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> N
         if nbytes:
             entry["memory_bytes"] = nbytes if entry["memory_bytes"] is None else min(entry["memory_bytes"], nbytes)
     for (vendor, stem), entry in by_file.items():
+        devices, held = entry.pop("devices"), entry.pop("measured_by")
+        for leaf in sorted(leaf for leaf, count in held.items() if count < devices):
+            entry["measured"].pop(leaf)
+            _say_once(f"{vendor}/{stem}: memory.{leaf} was measured on some of its devices only: not taken for the "
+                      f"others")
         for key in entry.pop("conflict"):
             entry["facts"].pop(key, None)
             entry["measured"].pop(key.partition("memory.")[2], None)
@@ -369,14 +505,18 @@ def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> N
 
 def _take_measured(entry: Dict[str, Any], measured: Any) -> None:
     """Into a vendor file's facts in force (`entry`): the measured-once keys a device's `measured.memory` holds; two
-    devices of one file that measured different values give it none (said by `declare`, as for a read fact)."""
-    kept = entry.setdefault("measured", {})
+    devices of one file that measured different values give it none (said by `declare`, as for a read fact), and nor
+    does a key some of its devices did not measure (another card model of the file: it is never priced with this
+    one's measure; said by `declare`)."""
+    kept, held = entry.setdefault("measured", {}), entry.setdefault("measured_by", {})
+    entry["devices"] = entry.get("devices", 0) + 1
     for leaf, value in ((measured or {}).get("memory") or {}).items() if isinstance(measured, dict) else ():
         if f"memory.{leaf}" not in MEASURED_KEYS:
             continue
         if leaf in kept and kept[leaf] != value:
             entry["conflict"].add(f"memory.{leaf}")
         kept.setdefault(leaf, value)
+        held[leaf] = held.get(leaf, 0) + 1
 
 
 def _say_once(message: str) -> None:
