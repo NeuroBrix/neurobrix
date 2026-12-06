@@ -59,10 +59,15 @@ def choose(mode: str) -> str:
     return side
 
 
+def chosen():
+    """The branch a command chose for this process ("triton" or "pytorch"), None before any choice."""
+    return _CHOSEN[0]
+
+
 def side() -> str:
     """The branch this process runs: the chosen one, else the one a run that names no mode would take."""
-    if _CHOSEN[0] is not None:
-        return _CHOSEN[0]
+    if chosen() is not None:
+        return chosen()
     from neurobrix.core.runtime.engines import default_mode
     return side_of(default_mode()[0])
 

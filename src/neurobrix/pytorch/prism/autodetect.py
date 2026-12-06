@@ -49,6 +49,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_block   # the generated profiles' one place per machine
 from neurobrix.pytorch.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
+from neurobrix.pytorch.prism import hardware_facts
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -345,7 +346,8 @@ def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
         # AVX2 only, a 12th-14th gen Core as AVX-512): it is read again, from the processor
         added["features"] = _windows_cpu_features(_canonical_cpu_arch(platform.machine()))
         added["features_source"] = WINDOWS_FEATURES_SOURCE
-    if not added:
+    facts_read = hardware_facts.complete(data)     # an older profile's devices read once (pytorch/prism/hardware_facts)
+    if not added and not facts_read:
         return
     cpu.update(added)
     write_profile_atomically(path, data)
@@ -591,7 +593,7 @@ def detect_hardware() -> Dict[str, Any]:
         # Read by Prism, which plans without them and says so in the plan (`ExecutionPlan.refused_devices`).
         profile["refused_devices"] = refused
 
-    return profile
+    return hardware_facts.stamp(profile)        # each device's facts read with torch, once (pytorch/prism/hardware_facts)
 
 
 # ============================================================================
@@ -2216,16 +2218,8 @@ def _detect_apple_memory_mb() -> int:
     answer for what is then a host-only profile, and it is returned rather
     than a made-up fraction of it.
     """
-    try:
-        import Metal                                    # vendor layer: allowed here
-        device = Metal.MTLCreateSystemDefaultDevice()
-        if device is not None:
-            budget = int(device.recommendedMaxWorkingSetSize())
-            if budget > 0:
-                return budget // (1024 * 1024)
-    except Exception:
-        pass
-    return _detect_apple_host_memory_mb()
+    budget = hardware_facts.device_memory_budget_bytes(0)  # torch.mps.recommended_max_memory: recommendedMaxWorkingSetSize
+    return budget // (1024 * 1024) if budget else _detect_apple_host_memory_mb()
 
 
 def _detect_apple_max_allocation_mb() -> int:
@@ -2553,6 +2547,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
+    added.update(P.measure_compiled_memory(devices, first, engine))   # design 1815 §5: what --compiled ops hold, once
     added.update(P.complete_runtime_card_facts(devices, after))
     if not added:
         return {}

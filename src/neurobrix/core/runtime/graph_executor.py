@@ -1464,8 +1464,7 @@ class GraphExecutor:
         # Diagnostic, read-only (default off): NBX_DISABLE_AMP=1 runs the
         # component in uniform compute_dtype (no AMP fp32 upcast) to mirror a
         # vendor pipeline executed with a plain torch_dtype=float16 forward.
-        import os as _os_amp
-        if _os_amp.environ.get("NBX_DISABLE_AMP") == "1":
+        if os.environ.get("NBX_DISABLE_AMP") == "1":
             return False
         return True
 
@@ -1779,8 +1778,7 @@ class GraphExecutor:
         the safe one: loading a weight that is never read costs memory, while
         skipping one that is read fails loudly at the first op that wants it.
         """
-        import os as _os
-        if _os.environ.get("NBX_LOAD_ALL_WEIGHTS") == "1":
+        if os.environ.get("NBX_LOAD_ALL_WEIGHTS") == "1":
             # Diagnostic escape: load every weight in the shards, as before
             # this existed. Its purpose is to make the change PROVABLE — run
             # the same prompt both ways and compare the bytes — not to give
@@ -1919,12 +1917,10 @@ class GraphExecutor:
     def _consumed_in_loader_space(self, consumed, nbx_path, component):
         if consumed is None:
             return None
-        import json as _json
-        import os as _os
-        index = _os.path.join(str(nbx_path), "components", component, "weights_index.json")
+        index = os.path.join(str(nbx_path), "components", component, "weights_index.json")
         try:
             with open(index, encoding="utf-8") as f:
-                tensors = _json.load(f).get("tensors") or {}
+                tensors = json.load(f).get("tensors") or {}
         except (OSError, ValueError):
             # No index to read (an archive path, or a container without one):
             # the graph's names cannot be joined to the loader's, and handing
@@ -1975,12 +1971,10 @@ class GraphExecutor:
     def non_block_keys(nbx_path, component) -> set:
         """The component's non-block weight keys (`is_block_key`), read from its index. An
         unreadable index is refused: the base cannot be told what the flow reads."""
-        import json as _json
-        import os as _os
         from neurobrix.nbx.weight_presence import is_block_key   # torch-free
-        index = _os.path.join(str(nbx_path), "components", component, "weights_index.json")
+        index = os.path.join(str(nbx_path), "components", component, "weights_index.json")
         with open(index, encoding="utf-8") as f:
-            return {k for k in (_json.load(f).get("tensors") or {}) if not is_block_key(k)}
+            return {k for k in (json.load(f).get("tensors") or {}) if not is_block_key(k)}
 
     @staticmethod
     def _held_as(key, weights):
@@ -2181,11 +2175,10 @@ class GraphExecutor:
         # builds execute on the Triton engine only — the native path
         # has no dequant kernel family. REFUSE loudly, never a silent
         # fallback to a full-precision read that does not exist here.
-        import json as _json
         from pathlib import Path as _P
         _wi = _P(nbx_path) / "components" / component / "weights_index.json"
         if _wi.exists():
-            _enc = _json.loads(_wi.read_text(encoding="utf-8")).get("weight_encoding")
+            _enc = json.loads(_wi.read_text(encoding="utf-8")).get("weight_encoding")
             if _enc:
                 raise RuntimeError(
                     f"UNSUPPORTED PATH: component '{component}' stores its "
@@ -2919,10 +2912,9 @@ class GraphExecutor:
                 See `run()` for why this is an explicit flag.
         """
         from nbxtensor import device as _nbx_device  # the Triton branch's device (R34: never a PyTorch run's)
-        import time as _time
         from nbxtensor.tensor import NBXTensor
 
-        start = _time.perf_counter()
+        start = time.perf_counter()
         device_idx = self._triton_device_index()
 
         _nbx_device.select(device_idx)
@@ -3064,7 +3056,7 @@ class GraphExecutor:
             # does not. One rule for every engine: `output_key`.
             outputs[output_key(info, tid)] = tensor
 
-        elapsed = (_time.perf_counter() - start) * 1000
+        elapsed = (time.perf_counter() - start) * 1000
         self._last_stats = ExecutionStats(
             total_ops=num_ops, triton_ops=num_ops, total_time_ms=elapsed)
         return outputs
@@ -3132,8 +3124,7 @@ class GraphExecutor:
         # symbols and seq-dependent constants still bind every step: the
         # replay reads fresh input values from those slots.
         from neurobrix.triton import replay as _replay_mod
-        import os as _os_lb
-        if (_os_lb.environ.get("NBX_LAZY_BIND", "1") != "0"
+        if (os.environ.get("NBX_LAZY_BIND", "1") != "0"
                 and _replay_mod.would_replay(self._triton_seq, cb)):
             self._triton_seq._deferred_weight_bind = self._weights
         else:
@@ -3321,8 +3312,7 @@ class GraphExecutor:
         # `[OP_TRACE path=tritonseq op_idx=N op_uid=U live_mb=X out_ptr=P]`
         # so a sequential vs triton_sequential bisection has comparable
         # per-op builds. P-SANA-4KPX-RUNTIME 2026-05-07.
-        import os as _os_tsq
-        _tsq_per = int(_os_tsq.environ.get("NBX_TRITONSEQ_LIVE_DUMP_EVERY",
+        _tsq_per = int(os.environ.get("NBX_TRITONSEQ_LIVE_DUMP_EVERY",
                                             "0") or "0")
 
 
@@ -3472,8 +3462,7 @@ class GraphExecutor:
                                 if _ei < len(_mlist) and isinstance(_mlist[_ei], dict):
                                     _etid = _mlist[_ei].get("tensor_id", "?")
                                 _none_inner.append(f"arg{_ai}[{_ei}]={_etid}")
-                import os as _os_fail
-                if _os_fail.environ.get("NBX_DEVICE_TRACE"):
+                if os.environ.get("NBX_DEVICE_TRACE"):
                     for _ai, _a in enumerate(resolved_args):
                         _log.debug(f"[DEVTRACE] FAILARG {op_uid} arg{_ai}: "
                                    f"pytype={type(_a).__name__} "
@@ -3504,14 +3493,13 @@ class GraphExecutor:
             # engine-vs-engine diffs align. Without this hook the
             # triton-sequential path was blind to the per-op dump diagnostic
             # (NBX_DUMP_TIDS produced no file at all in this mode).
-            import os as _os_td
-            _td_path = _os_td.environ.get("NBX_DUMP_TIDS")
+            _td_path = os.environ.get("NBX_DUMP_TIDS")
             if _td_path and output_tids:
                 if not hasattr(self, "_seq_dump_seen"):
                     self._seq_dump_seen = set()
-                _td_filters = [f for f in _os_td.environ.get(
+                _td_filters = [f for f in os.environ.get(
                     "NBX_DUMP_TIDS_FILTER", "").split(",") if f]
-                _td_pass_sel = _os_td.environ.get("NBX_DUMP_TIDS_PASS")
+                _td_pass_sel = os.environ.get("NBX_DUMP_TIDS_PASS")
                 _td_pass = getattr(self, "_seq_dump_pass", 0)
                 for _ot in output_tids:
                     if _td_filters and not any(
@@ -3527,7 +3515,6 @@ class GraphExecutor:
                     if _t is None or not hasattr(_t, "data_ptr"):
                         continue
                     try:
-                        import json as _json_td
                         from neurobrix.triton.sequence import TritonSequence as _TS
                         _rec = {
                             "component": self._component_name,
@@ -3538,7 +3525,7 @@ class GraphExecutor:
                             **_TS.nbx_tid_stats(_t),
                         }
                         with open(_td_path, "a", encoding="utf-8") as _f_td:
-                            _json_td.dump({"engine": "triton_seq",
+                            json.dump({"engine": "triton_seq",
                                            "record": _rec}, _f_td)
                             _f_td.write("\n")
                     except Exception as _e_td:
@@ -3548,7 +3535,7 @@ class GraphExecutor:
             # === NBX_DUMP_RAW (raw tensor capture, default-off) ===
             # The Triton engine's brick (R33: NBXTensor -> numpy, no torch);
             # `<component>_<tid>.npy` pairs with the ATen sequential `.pt`.
-            _raw_spec = _os_td.environ.get("NBX_DUMP_RAW")
+            _raw_spec = os.environ.get("NBX_DUMP_RAW")
             if _raw_spec and output_tids:
                 from neurobrix.triton.sequence import TritonSequence as _TS_raw
                 _TS_raw.nbx_dump_raw(_raw_spec, str(self._component_name), op_uid,
@@ -3560,8 +3547,7 @@ class GraphExecutor:
             # drifted after an op (the host-roundtrip source). The earliest
             # CURDRIFT/DRIFT line names the culprit op for the triton-seq
             # cross-device "(cpu tensor?)" failure (deepseek-moe MoE routing).
-            import os as _os_dt
-            if _os_dt.environ.get("NBX_DEVICE_TRACE") and output_tids:
+            if os.environ.get("NBX_DEVICE_TRACE") and output_tids:
                 try:
                     _cur = _nbx_device.current()
                     if _cur != device_idx:
@@ -3592,15 +3578,13 @@ class GraphExecutor:
             # op_uid. Gated, default-off, AFTER store / BEFORE evict so
             # the output tensor is still live. CAP / MAX semantics match
             # the compiled path.
-            import os as _os_fp_sq
-            _fp_path_sq = _os_fp_sq.environ.get("NBX_OP_FINGERPRINT", "")
+            _fp_path_sq = os.environ.get("NBX_OP_FINGERPRINT", "")
             if _fp_path_sq and output_tids:
                 try:
-                    import json as _json_fp_sq
                     from nbxtensor import inspection as _inspection_sq
                     from neurobrix.core.runtime.fingerprint import hashed_span as _span_sq
                     _fp_max_sq = int(
-                        _os_fp_sq.environ.get("NBX_OP_FINGERPRINT_MAX", "0"))
+                        os.environ.get("NBX_OP_FINGERPRINT_MAX", "0"))
                     if not hasattr(self, "_fp_idx_sq"):
                         self._fp_idx_sq = 0
                     _recs_sq = []
@@ -3625,7 +3609,7 @@ class GraphExecutor:
                             "sha": _inspection_sq.digest(_t, "sha256", _hb)})
                     with open(_fp_path_sq, "a", encoding="utf-8") as _f_sq:
                         for _r in _recs_sq:
-                            _json_fp_sq.dump(_r, _f_sq)
+                            json.dump(_r, _f_sq)
                             _f_sq.write("\n")
                 except Exception as _e_fp_sq:
                     _log.debug(f"[NBX_OP_FINGERPRINT seq] failed at {op_uid}: "
@@ -3640,8 +3624,7 @@ class GraphExecutor:
             # kill_slots evicts. Mirrors [VALUE_TRACE path=native] in
             # _execute_all_ops for sequential vs triton_sequential
             # value diff. Gated by NBX_VALUE_DUMP_EVERY=N.
-            import os as _os_vdt
-            _vdt_per = int(_os_vdt.environ.get("NBX_VALUE_DUMP_EVERY",
+            _vdt_per = int(os.environ.get("NBX_VALUE_DUMP_EVERY",
                                                  "0") or "0")
             if _vdt_per > 0 and op_idx % _vdt_per == 0:
                 try:
@@ -4478,8 +4461,7 @@ class GraphExecutor:
         # so a sequential vs triton_sequential bisection has comparable per-op
         # live-watermark builds. Cheap (env read once + memory_allocated call
         # every N ops). Disabled by default (env var unset).
-        import os as _os_nat
-        _native_per = int(_os_nat.environ.get("NBX_NATIVE_LIVE_DUMP_EVERY", "0") or "0")
+        _native_per = int(os.environ.get("NBX_NATIVE_LIVE_DUMP_EVERY", "0") or "0")
 
         _parked = {n: v for n, v in self._ctx.inputs.items() if isinstance(v, ParkedTensor)}
         _parked_at = self._parked_first_readers([f"input::{n}" for n in _parked], execution_order, ops) if _parked else {}
@@ -4507,8 +4489,7 @@ class GraphExecutor:
                 # Tensor-value fingerprint build BEFORE op_outputs[op_uid]
                 # is deleted. Mirrors the [VALUE_TRACE] format in
                 # _run_triton_sequential. Gated by NBX_VALUE_DUMP_EVERY=N.
-                import os as _os_vd
-                _vd_per = int(_os_vd.environ.get("NBX_VALUE_DUMP_EVERY",
+                _vd_per = int(os.environ.get("NBX_VALUE_DUMP_EVERY",
                                                   "0") or "0")
                 if _vd_per > 0 and i % _vd_per == 0:
                     try:
@@ -5051,8 +5032,7 @@ class GraphExecutor:
         # === NBX_DUMP_RAW (sequential path, default-off) ===
         # "<dir>:<csv of tid/op_uid substrings>" — saves matching outputs as
         # .pt for value-level oracle diffs (rope tables etc.).
-        import os as _os_raw
-        _raw_spec = _os_raw.environ.get("NBX_DUMP_RAW")
+        _raw_spec = os.environ.get("NBX_DUMP_RAW")
         if _raw_spec:
             _raw_dir, _, _raw_csv = _raw_spec.partition(":")
             _raw_filters = [f for f in _raw_csv.split(",") if f]
@@ -5064,10 +5044,10 @@ class GraphExecutor:
                     continue
                 _t = result[_oi] if isinstance(result, (list, tuple)) else result
                 if _t is not None and hasattr(_t, "data_ptr"):
-                    _fn = _os_raw.path.join(
+                    _fn = os.path.join(
                         _raw_dir,
                         f"{_comp}_" + _ot.replace(":", "_").replace("/", "_") + ".pt")
-                    if not _os_raw.path.exists(_fn):
+                    if not os.path.exists(_fn):
                         import torch
                         torch.save(_t.detach().cpu(), _fn)
                         _log.debug(f"[NBX_DUMP_RAW] {_ot} {list(_t.shape)} -> {_fn}")
@@ -5299,12 +5279,10 @@ class GraphExecutor:
         # CompiledSequence._maybe_dump_tid_native so the two PyTorch engines can be
         # op-diffed (same {engine, record} schema, match by op_uid+shape). Gated,
         # default-off. Built for the openaudio sequential-codec divergence hunt.
-        import os as _os_ds
-        _dpath_ds = _os_ds.environ.get("NBX_DUMP_TIDS")
+        _dpath_ds = os.environ.get("NBX_DUMP_TIDS")
         if _dpath_ds:
-            import json as _json_ds
             import torch
-            _filters_ds = [f for f in _os_ds.environ.get(
+            _filters_ds = [f for f in os.environ.get(
                 "NBX_DUMP_TIDS_FILTER", "").split(",") if f]
             _ot_ds = op_data.get("op_type", "unknown")
             # the pass this component's run is (its first op opens one): every record tagged with it, and
@@ -5313,7 +5291,7 @@ class GraphExecutor:
             if _eo_ds and op_uid == _eo_ds[0]:
                 self._ds_dump_pass = getattr(self, "_ds_dump_pass", -1) + 1
             _pass_ds = max(0, getattr(self, "_ds_dump_pass", 0))
-            _sel_ds = _os_ds.environ.get("NBX_DUMP_TIDS_PASS")
+            _sel_ds = os.environ.get("NBX_DUMP_TIDS_PASS")
             for idx, tid in enumerate(output_tensor_ids):
                 _t = current_outputs[idx]
                 if not is_torch_tensor(_t):
@@ -5342,7 +5320,7 @@ class GraphExecutor:
                     # for token tensors [B,N,F] with N==T*H*W (env NBX_HASYM_THW),
                     # reshape -> [T,H,W], avg feature+batch, mid-T, row/col diff ratio.
                     _hasym = None
-                    _thw = _os_ds.environ.get("NBX_HASYM_THW")
+                    _thw = os.environ.get("NBX_HASYM_THW")
                     if _thw:
                         try:
                             _Th, _Hh, _Wh = (int(x) for x in _thw.split(","))
@@ -5378,7 +5356,7 @@ class GraphExecutor:
                         except Exception:
                             _bn = None
                     with open(_dpath_ds, "a", encoding="utf-8") as _f:
-                        _json_ds.dump({"engine": "sequential", "record": {
+                        json.dump({"engine": "sequential", "record": {
                             "pass": _pass_ds, "tid": tid, "op_uid": op_uid, "op_type": _ot_ds,
                             "component": self._component_name,
                             "shape": list(_t.shape), "dtype": str(_t.dtype),

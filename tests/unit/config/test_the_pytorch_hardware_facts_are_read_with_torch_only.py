@@ -1,0 +1,440 @@
+"""THE PYTORCH BRANCH's hardware facts (pytorch/prism/hardware_facts.py): read with torch's own calls only, never
+through nbxtensor (red line 34, ORCH 03:24), and resolved stated > read > measured once > launch > policy by the
+PyTorch twin of the rule (red line 8: the Triton twin's tests are
+test_hardware_facts_are_read_once_and_resolve_after_the_stated.py). No card: torch's answers are stand-ins, the V100
+ones recorded on the rack's cards (cudaDeviceProp: sharedMemPerBlock 49152, sharedMemPerBlockOptin 98304, 80 SMs,
+16 GB and 32 GB).
+
+What each test would do if the code were wrong:
+- the PyTorch hardware-facts path imports or calls the library (its reader, in process or in a child): the sys.modules
+  guard is red (it is red on 589b81ef8, where both autodetect twins called the library's reader);
+- the reader takes the default 48 KiB for the opt-in shared memory, or writes a fact torch did not answer: red;
+- the resolver prefers a read to a stated value, takes a read where devices disagree, or skips the policy: red;
+- the Apple memory is not torch.mps.recommended_max_memory: red.
+
+Injection: in `pytorch/prism/hardware_facts.device_memory_budget_bytes`, read through
+`neurobrix.triton.prism.hardware_facts.device_memory_budget_bytes` -> the guard and the Apple test are red."""
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import re
+import subprocess
+import sys
+import types
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+
+from neurobrix.core.config.loader import get_vendor_config, vendor_profile_for_device
+from neurobrix.pytorch.prism import hardware_facts as hf
+
+TWIN = Path(hf.__file__).resolve()
+
+
+def _props(**over):
+    """torch.cuda.get_device_properties of a V100-SXM2 (recorded), with `over` replacing fields."""
+    base = dict(name="Tesla V100-SXM2-16GB", shared_memory_per_block=49152, shared_memory_per_block_optin=98304,
+                multi_processor_count=80, total_memory=16945512448, is_integrated=0, major=7, minor=0)
+    base.update(over)
+    return types.SimpleNamespace(**base)
+
+
+V100_16 = _props()
+V100_32 = _props(name="Tesla V100-SXM2-32GB", total_memory=34089730048)
+
+#: what the PyTorch reader writes for a V100 16 GB
+V100_FACTS = {
+    "unified_memory": {"value": False, "source": "torch.cuda.get_device_properties.is_integrated"},
+    "shared_memory_per_block_bytes": {"value": 98304,
+                                      "source": "torch.cuda.get_device_properties.shared_memory_per_block_optin"},
+    "compute_units": {"value": 80, "source": "torch.cuda.get_device_properties.multi_processor_count"},
+    "device_memory_budget_bytes": {"value": 16945512448, "source": "torch.cuda.get_device_properties.total_memory"},
+}
+
+
+def _stand_in_cuda(monkeypatch, *cards, hip=None):
+    """torch answers as a machine with `cards` (CUDA, or ROCm when `hip` names a version)."""
+    import torch
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda i: cards[int(i)])
+    monkeypatch.setattr(torch.version, "hip", hip)
+
+
+def _stand_in_mps(monkeypatch, working_set=19069665280):
+    import torch
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    if hasattr(torch, "xpu"):
+        monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    monkeypatch.setattr(torch.mps, "recommended_max_memory", lambda: working_set)
+
+
+@pytest.fixture(autouse=True)
+def _pytorch_branch():
+    from neurobrix import branch_door
+    branch_door._CHOSEN[0] = "pytorch"       # the PyTorch branch's process (the door's choice, without its probe)
+    hf.forget()
+    hf._SAID.clear()
+    yield
+    hf.forget()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The guard: the PyTorch hardware-facts path reaches no nbxtensor
+# ---------------------------------------------------------------------------------------------------------------------
+
+_GUARD = r"""
+import importlib.util, json, subprocess, sys, tempfile, types
+from pathlib import Path
+import torch                                         # the branch's own library, loaded before the baseline
+import neurobrix                                     # loads what the package's own __init__ loads (reported apart)
+
+def library():
+    return {m for m in sys.modules if m == "nbxtensor" or m.startswith("nbxtensor.")}
+
+seen = {"new": [], "calls": [], "children": []}
+
+class Watch:
+    def find_spec(self, name, path=None, target=None):
+        if name == "nbxtensor" or name.startswith("nbxtensor."):
+            seen["new"].append(name)
+        return None
+
+def watch_calls(module):
+    for name in ("read", "launch_facts", "facts_from", "host_shares_memory_with_device"):
+        real = getattr(module, name, None)
+        if callable(real):
+            setattr(module, name, lambda *a, _n=name, _r=real, **k: seen["calls"].append(_n) or _r(*a, **k))
+
+real_run = subprocess.run
+def run(argv, *a, **k):
+    seen["children"].append(list(map(str, argv)))
+    return real_run(argv, *a, **k)
+subprocess.run = run
+
+V100 = types.SimpleNamespace(shared_memory_per_block=49152, shared_memory_per_block_optin=98304,
+                             multi_processor_count=80, total_memory=16945512448, is_integrated=0)
+torch.cuda.is_available = lambda: True
+torch.cuda.get_device_properties = lambda i: V100
+torch.version.hip = None
+
+def stub_file_of(vendor, architecture, compute_capability, model=None):
+    return architecture
+
+def exercise(h):
+    profile = {"devices": [{"brand": "nvidia", "architecture": "volta", "compute_capability": "7.0"}] * 2}
+    profile["devices"] = [dict(d) for d in profile["devices"]]
+    h.read_here(2)
+    h.stamp(profile)                                   # the real reading child (it sees the host's own torch)
+    h._read_in_child = h.read_here                     # and in this process, on the stand-in
+    h.complete({"devices": [dict(d) for d in profile["devices"]]})
+    h.declare([dict(d, facts=h.read_here(1)[0]["facts"]) for d in profile["devices"][:1]], stub_file_of)
+    h.resolve("nvidia", "volta", {"memory": {}}, "cuda")
+    h.device_memory_budget_bytes(0)
+
+# 1. the PyTorch twin alone, loaded by its path: what it imports and runs
+before = library()
+sys.meta_path.insert(0, Watch())
+spec = importlib.util.spec_from_file_location("_nbx_torch_facts_guard", sys.argv[1])
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+exercise(h)
+alone = sorted(library() - before)
+
+# 2. the twin as the PyTorch autodetect calls it, after the PyTorch Prism package is loaded
+import neurobrix.pytorch.prism.autodetect as A
+if "nbxtensor.backend.device_facts" in sys.modules:
+    watch_calls(sys.modules["nbxtensor.backend.device_facts"])
+before = library()
+seen["new"].clear()
+exercise(A.hardware_facts)
+d = Path(tempfile.mkdtemp())
+(d / "p.yml").write_text("cpu: {runtime_base_mb: 1, performance_cores: 1}\n"
+                        "devices:\n- {brand: nvidia, architecture: volta}\n")
+A._complete_measured_fields(d / "p.yml")
+torch.cuda.is_available = lambda: False
+torch.backends.mps.is_available = lambda: True
+torch.mps.recommended_max_memory = lambda: 19069665280
+apple_mb = A._detect_apple_memory_mb()
+print("GUARD " + json.dumps({"alone": alone, "autodetect": sorted(library() - before), "imports": seen["new"],
+                             "calls": seen["calls"], "children": seen["children"], "apple_mb": apple_mb,
+                             "twin": A.hardware_facts.__name__}))
+"""
+
+
+def test_the_pytorch_hardware_facts_path_loads_and_calls_no_nbxtensor(tmp_path):
+    """In a child: after `import neurobrix` (which loads the library's host hooks: reported apart, unchanged here), the
+    PyTorch twin alone and the twin as the PyTorch autodetect calls it (first-launch stamp, completion of an older
+    profile, the Apple memory) load no new nbxtensor module, call no library facts function, and start no child that
+    imports the engine or the library."""
+    r = subprocess.run([sys.executable, "-c", _GUARD, str(TWIN)], capture_output=True, text=True, timeout=300,
+                       cwd=tmp_path)
+    lines = [line for line in r.stdout.splitlines() if line.startswith("GUARD ")]
+    assert r.returncode == 0 and lines, r.stderr[-3000:]
+    said = json.loads(lines[-1][len("GUARD "):])
+    assert said["twin"] == "neurobrix.pytorch.prism.hardware_facts"
+    assert said["alone"] == [] and said["autodetect"] == [] and said["imports"] == [], said
+    assert said["calls"] == [], said
+    for argv in said["children"]:
+        code = " ".join(argv)
+        assert "nbxtensor" not in code and "import neurobrix" not in code and "from neurobrix" not in code, argv
+        assert "-I" in argv, argv                       # isolated: the engine's source path is not even on sys.path
+    assert said["apple_mb"] == 19069665280 // (1 << 20) == 18186
+
+
+def test_the_reading_child_loads_only_the_twin_and_torch(tmp_path):
+    """The child's own code (`_CHILD`), run with a stand-in torch: it answers the devices and has loaded no module of
+    the engine or the library."""
+    prelude = ("import sys, types\n"
+               "t = types.ModuleType('torch'); t.__version__ = 'stand-in'\n"
+               "p = types.SimpleNamespace(shared_memory_per_block=49152, shared_memory_per_block_optin=98304,"
+               " multi_processor_count=80, total_memory=34089730048, is_integrated=0)\n"
+               "t.cuda = types.SimpleNamespace(is_available=lambda: True, get_device_properties=lambda i: p)\n"
+               "t.version = types.SimpleNamespace(hip=None)\n"
+               "sys.modules['torch'] = t\n")
+    after = ("\nprint('LOADED ' + json.dumps(sorted(m for m in sys.modules "
+             "if m.split('.')[0] in ('nbxtensor', 'neurobrix'))))\n")
+    r = subprocess.run([sys.executable, "-I", "-c", prelude + hf._CHILD + after, str(TWIN), "2"],
+                       capture_output=True, text=True, timeout=120, cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    answer = json.loads([line for line in r.stdout.splitlines() if line.startswith("{")][-1])
+    assert [d["facts"]["device_memory_budget_bytes"]["value"] for d in answer["devices"]] == [34089730048] * 2
+    assert "LOADED []" in r.stdout, r.stdout
+
+
+def test_the_reading_child_is_started_isolated(monkeypatch):
+    argvs = []
+
+    def run(argv, **_):
+        argvs.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"devices": []}), stderr="")
+    monkeypatch.setattr(hf.subprocess, "run", run)
+    assert hf._read_in_child(1) == []
+    (argv,) = argvs
+    assert argv[:3] == [sys.executable, "-I", "-c"] and argv[4] == str(TWIN)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The torch reader
+# ---------------------------------------------------------------------------------------------------------------------
+
+def test_a_v100_answer_gives_its_facts_with_the_torch_call_named():
+    assert hf._props_facts("cuda", V100_16) == {"facts": V100_FACTS, "unread": {}}
+    facts32 = hf._props_facts("cuda", V100_32)["facts"]
+    assert facts32["device_memory_budget_bytes"]["value"] == 34089730048
+    # the opt-in maximum, the figure volta.yml states, never the 48 KiB default
+    assert facts32["shared_memory_per_block_bytes"]["value"] == 98304 != V100_16.shared_memory_per_block
+
+
+def test_a_first_launch_writes_each_devices_torch_facts_stamped_and_logs_each_once(monkeypatch, caplog):
+    _stand_in_cuda(monkeypatch, V100_16, V100_32)
+    monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
+    profile = {"devices": [{"model": "Tesla V100-SXM2-16GB"}, {"model": "Tesla V100-SXM2-32GB"}]}
+    with caplog.at_level(logging.INFO, logger=hf.__name__):
+        hf.stamp(profile)
+    assert profile["facts_read"] == hf._engine_version()
+    assert profile["devices"][0]["facts"] == V100_FACTS
+    assert profile["devices"][1]["facts"]["device_memory_budget_bytes"]["value"] == 34089730048
+    lines = [r.getMessage() for r in caplog.records if "device 0:" in r.getMessage()]
+    assert len(lines) == len(V100_FACTS) and all("<- torch." in line for line in lines)
+    for absent in hf.NOT_IN_TORCH:                     # no torch call: absent, never a default
+        assert all(absent not in d["facts"] for d in profile["devices"])
+
+
+def test_a_field_torch_does_not_answer_is_said_and_not_written(monkeypatch, caplog):
+    odd = _props(shared_memory_per_block_optin=0)
+    _stand_in_cuda(monkeypatch, odd)
+    monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
+    profile = {"devices": [{"model": "x"}]}
+    with caplog.at_level(logging.WARNING, logger=hf.__name__):
+        hf.stamp(profile)
+    assert "shared_memory_per_block_bytes" not in profile["devices"][0]["facts"]
+    assert "shared_memory_per_block_bytes not read: torch.cuda.get_device_properties.shared_memory_per_block_optin " \
+           "answered 0" in caplog.text
+
+
+def test_rocm_xpu_and_mps_are_read_with_their_own_torch_calls(monkeypatch):
+    mi300x = _props(shared_memory_per_block=65536, shared_memory_per_block_optin=0, multi_processor_count=304,
+                    total_memory=206141652992)
+    _stand_in_cuda(monkeypatch, mi300x, hip="6.4")
+    (rocm,) = hf.read_here(1)
+    assert rocm["facts"]["shared_memory_per_block_bytes"] == {
+        "value": 65536, "source": "torch.cuda.get_device_properties.shared_memory_per_block"}
+    b580 = types.SimpleNamespace(local_mem_size=131072, gpu_subslice_count=20, total_memory=12868124672,
+                                 is_integrated_gpu=False)
+    assert hf._props_facts("xpu", b580)["facts"] == {
+        "unified_memory": {"value": False, "source": "torch.xpu.get_device_properties.is_integrated_gpu"},
+        "shared_memory_per_block_bytes": {"value": 131072, "source": "torch.xpu.get_device_properties.local_mem_size"},
+        "compute_units": {"value": 20, "source": "torch.xpu.get_device_properties.gpu_subslice_count"},
+        "device_memory_budget_bytes": {"value": 12868124672, "source": "torch.xpu.get_device_properties.total_memory"}}
+    _stand_in_mps(monkeypatch)
+    (mps,) = hf.read_here(1)
+    assert mps["facts"] == {"device_memory_budget_bytes": {"value": 19069665280,
+                                                           "source": "torch.mps.recommended_max_memory"}}
+
+
+def test_a_torch_that_sees_no_accelerator_is_marked_once_per_engine_and_torch(monkeypatch):
+    import torch
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    if hasattr(torch, "xpu"):
+        monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
+    calls = []
+    monkeypatch.setattr(hf, "_read_in_child", lambda n: calls.append(n) or hf.read_here(n))
+    profile = {"devices": [{"model": "x"}]}
+    assert hf.complete(profile) is True
+    assert profile["facts_read"]["read"] is False and profile["facts_read"]["torch"] == hf._torch_version()
+    assert "sees no accelerator" in profile["facts_read"]["reason"]
+    assert hf.complete(profile) is False and calls == [1]          # the same engine and torch: no child again
+    monkeypatch.setattr(hf, "_torch_version", lambda: "another")
+    assert hf.complete(profile) is True and calls == [1, 1]        # another torch: read again
+
+
+def test_a_failed_child_is_said_and_marks_nothing(monkeypatch):
+    def failed(_n):
+        raise hf.FactsNotRead("facts not read: the reading child failed (exit 1)")
+    monkeypatch.setattr(hf, "_read_in_child", failed)
+    profile = {"devices": [{"model": "x"}]}
+    assert hf.complete(profile) is False and "facts_read" not in profile
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The PyTorch twin of the resolution: stated > read > measured once > launch > policy
+# ---------------------------------------------------------------------------------------------------------------------
+
+VOLTA = {"brand": "nvidia", "architecture": "volta", "compute_capability": "7.0", "model": "Tesla V100-SXM2-16GB",
+         "memory_mb": 16160}
+ADA = {"brand": "nvidia", "architecture": "ada", "compute_capability": "8.9", "model": "NVIDIA GeForce RTX 4090",
+       "memory_mb": 24564}
+MI300X = {"brand": "amd", "architecture": "cdna3", "compute_capability": "gfx942", "model": "AMD Instinct MI300X",
+          "memory_mb": 196592}
+
+
+def test_the_loader_resolves_with_the_pytorch_twin_on_the_pytorch_branch():
+    from neurobrix.core.config import loader
+    assert loader._facts_twin() is hf
+
+
+def test_a_measured_family_keeps_what_it_states_when_the_torch_read_agrees():
+    before = get_vendor_config("nvidia", "volta")
+    hf.declare([dict(VOLTA, facts=V100_FACTS)], vendor_profile_for_device)
+    assert get_vendor_config("nvidia", "volta") == before
+    assert before["memory"]["max_shared_memory_per_block"] == 98304
+
+
+def test_a_mismatch_on_a_measured_family_is_a_warning_naming_both_and_the_stated_is_kept(caplog):
+    odd = dict(V100_FACTS, shared_memory_per_block_bytes={"value": 49152, "source": "torch.cuda.x"})
+    hf.declare([dict(VOLTA, facts=odd)], vendor_profile_for_device)
+    with caplog.at_level(logging.WARNING, logger=hf.__name__):
+        mem = get_vendor_config("nvidia", "volta")["memory"]
+    assert mem["max_shared_memory_per_block"] == 98304
+    assert "stated 98304 (kept), read 49152 from torch.cuda.x" in caplog.text
+
+
+def test_a_torch_read_resolves_a_key_no_file_states(monkeypatch):
+    """The library's half of Ada without its documented shared memory: the torch read fills it."""
+    from nbxtensor.backend import device_files
+    from neurobrix.core.config import loader
+    real = device_files.read
+
+    def without_doc_smem(vendor, name):
+        half = copy.deepcopy(real(vendor, name))
+        if (vendor, name) == ("nvidia", "ada"):
+            (half.get("memory") or {}).pop("max_shared_memory_per_block", None)
+        return half
+    monkeypatch.setattr(device_files, "read", without_doc_smem)
+    loader._parsed_vendor_file.cache_clear()
+    loader._resolved_vendor_file.cache_clear()
+    try:
+        assert "max_shared_memory_per_block" not in get_vendor_config("nvidia", "ada")["memory"]
+        facts = hf._props_facts("cuda", _props(shared_memory_per_block_optin=101376, total_memory=25757220864))
+        hf.declare([dict(ADA, facts=facts["facts"])], vendor_profile_for_device)
+        assert get_vendor_config("nvidia", "ada")["memory"]["max_shared_memory_per_block"] == 101376
+    finally:
+        loader._parsed_vendor_file.cache_clear()
+        loader._resolved_vendor_file.cache_clear()
+
+
+def test_a_measured_value_beats_the_policy_and_loses_to_the_stated():
+    hf.declare([dict(ADA, measured={"memory": {"compiled_conv3d_workspace_floor_bytes": 7}})],
+               vendor_profile_for_device)
+    assert get_vendor_config("nvidia", "ada")["memory"]["compiled_conv3d_workspace_floor_bytes"] == 7
+    hf.declare([dict(VOLTA, measured={"memory": {"compiled_conv3d_workspace_floor_bytes": 7}})],
+               vendor_profile_for_device)
+    assert get_vendor_config("nvidia", "volta")["memory"]["compiled_conv3d_workspace_floor_bytes"] == 0
+
+
+def test_the_policies_and_torchs_launch_fill_what_nothing_states():
+    facts = hf._props_facts("cuda", _props(total_memory=25757220864))["facts"]
+    hf.declare([dict(ADA, facts=facts)], vendor_profile_for_device)
+    mem = get_vendor_config("nvidia", "ada")["memory"]
+    pol = hf.policies()
+    assert mem["deferred_drain_cliff_bytes"] == int(pol["memory.deferred_drain_cliff_bytes"]
+                                                    ["fraction_of_device_memory"] * 25757220864)
+    assert mem["deferred_drain_pressure_reserve_bytes"] == int(0.1 * 25757220864)
+    assert mem["state_page_granule_bytes"] == 128            # documented CUDA figure: torch states no granule
+    hf.declare([MI300X], vendor_profile_for_device)
+    amd = get_vendor_config("amd", "cdna3")["memory"]
+    assert amd["async_release"] is False                     # torch's issue order on ROCm
+
+
+def test_on_hip_the_page_granule_is_the_documented_rocm_policy():
+    """Torch states no cache line: on ROCm the page granule is the policy for hip (128 B, the largest line ROCm
+    documents, policies.yml), the PyTorch branch's own resolution, nbxtensor never reached."""
+    hf.declare([MI300X], vendor_profile_for_device)
+    assert get_vendor_config("amd", "cdna3")["memory"]["state_page_granule_bytes"] == 128
+    assert "state_page_granule_bytes" in hf.NOT_IN_TORCH                     # torch states none: the policy answers
+    assert "hip" in hf.policies()["memory.state_page_granule_bytes"]["per_backend"]
+    source = hf.policies()["memory.state_page_granule_bytes"]["source"]
+    hosts = {urlparse(u).hostname for u in re.findall(r"https?://\S+", source)}
+    assert any(host == "rocm.docs.amd.com" for host in hosts)           # the hip policy cites ROCm's own page
+
+
+def test_devices_of_one_file_that_read_differently_give_it_no_read():
+    one = dict(V100_FACTS, shared_memory_per_block_bytes={"value": 1, "source": "a"})
+    two = dict(V100_FACTS, shared_memory_per_block_bytes={"value": 2, "source": "b"})
+    hf.declare([dict(VOLTA, facts=one), dict(VOLTA, facts=two)], vendor_profile_for_device)
+    assert "shared_memory_per_block_bytes" not in hf._IN_FORCE[("nvidia", "volta")]["facts"]
+
+
+def test_the_two_twins_resolve_by_the_same_rule():
+    """The same stated file, the same read and measured facts, the same policies: the two twins agree on every key both
+    read (they differ only in where a read and a launch fact come from)."""
+    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+    from neurobrix.triton.prism import hardware_facts as triton_side
+    cfg = {"memory": {"state_page_granule_bytes": 128}}
+    facts = {"shared_memory_per_block_bytes": {"value": 101376, "source": "s"},
+             "device_memory_budget_bytes": {"value": 25757220864, "source": "s"}}
+    for twin in (hf, triton_side):
+        twin.declare([dict(ADA, facts=facts, measured={"memory": {"compiled_op_workspace": {"aten::x": 0.5}}})],
+                     vendor_profile_for_device)
+    try:
+        got = [twin.resolve("nvidia", "ada", cfg, PLATFORM_OF_VENDOR["nvidia"]) for twin in (hf, triton_side)]
+    finally:
+        triton_side.forget()
+    assert got[0] == got[1]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The Apple memory, asked of torch.mps
+# ---------------------------------------------------------------------------------------------------------------------
+
+def test_the_apple_memory_is_torch_mps_recommended_max_memory(monkeypatch):
+    from neurobrix.pytorch.prism import autodetect as A
+    _stand_in_mps(monkeypatch, working_set=19069665280)
+    monkeypatch.setattr(A, "_detect_apple_host_memory_mb", lambda: pytest.fail("the host RAM was read"))
+    assert A._detect_apple_memory_mb() == 18186
+
+
+def test_the_apple_memory_without_an_mps_device_is_the_host_ram(monkeypatch):
+    import torch
+    from neurobrix.pytorch.prism import autodetect as A
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    if hasattr(torch, "xpu"):
+        monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
+    monkeypatch.setattr(A, "_detect_apple_host_memory_mb", lambda: 24576)
+    assert A._detect_apple_memory_mb() == 24576

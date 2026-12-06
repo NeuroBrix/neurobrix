@@ -5,10 +5,11 @@ YAML Reader for Hardware Profiles with Multi-Interconnect Support
 ZERO HARDCODE: All values from hardware profile YAML
 """
 
-import os
 import yaml
+from neurobrix.triton.prism import hardware_facts
+from neurobrix.core.config.loader import declare_facts   # the facts in force, declared to this twin
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from neurobrix.triton.prism.structure import (
     PrismProfile,
@@ -316,7 +317,7 @@ def load_profile(hardware_id: str) -> PrismProfile:
         raise FileNotFoundError(msg)
 
     with open(path, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+        data = declare_facts(hardware_facts, yaml.safe_load(f))    # the facts in force
 
     # Parse Devices
     devices = []
