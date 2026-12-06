@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from neurobrix.pytorch.mapped_pages import ShardMaps
 from neurobrix.core.runtime.expert_files import (
     bind_views, expert_graph_names, expert_loader_keys, locate)
 from neurobrix.core.runtime.expert_residency import FUSED_OP, ExpertResidency
@@ -74,7 +75,7 @@ def test_the_experts_are_views_of_their_stored_bytes_not_loaded_copies(tmp_path)
     keys = expert_loader_keys(_dag(), None, tensors)
     assert "model.embed_tokens.weight" not in keys and len(keys) == 6
     spans = locate(root, "language_model", keys)
-    views, maps = bind_views(spans, lambda sf: sf, _torch_build)
+    views, maps = bind_views(spans, lambda sf: sf, _torch_build, ShardMaps)
     assert len(maps) == 1
     for k in keys:
         assert torch.equal(views[k], tensors[k]), k
@@ -86,7 +87,7 @@ def test_an_expert_stored_in_another_dtype_than_it_computes_in_is_refused_by_nam
     root = _write_component(tmp_path, tensors)
     spans = locate(root, "language_model", expert_loader_keys(_dag(), None, tensors))
     with pytest.raises(RuntimeError, match="stored BF16 and this engine computes it as F16"):
-        bind_views(spans, lambda sf: "F16", _torch_build)
+        bind_views(spans, lambda sf: "F16", _torch_build, ShardMaps)
 
 
 def test_an_expert_the_load_set_or_the_index_does_not_hold_is_refused(tmp_path):

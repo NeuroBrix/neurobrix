@@ -233,11 +233,9 @@ def is_stored_in_held_dtype(stored, compute, dtype_reader: DtypeReader) -> bool:
 
 def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
                build: Callable[[mmap.mmap, ExpertFileSpan, str], object],
-               access: int = mmap.ACCESS_COPY,
-               shard_maps_cls=None) -> Tuple[Dict[str, object], object]:
+               shard_maps_cls,
+               access: int = mmap.ACCESS_COPY) -> Tuple[Dict[str, object], object]:
     """{key: view} over `spans`, mapped once via `shard_maps_cls` and checked against `held_as`."""
-    if shard_maps_cls is None:
-        raise RuntimeError("ZERO FALLBACK: bind_views requires shard_maps_cls")
     maps = shard_maps_cls(access)
     views: Dict[str, object] = {}
     for key, span in spans.items():
@@ -256,7 +254,7 @@ def build_expert_file_views(nbx_path, cached: Optional[str], component: str,
     """Resolve `nbx_path`, locate `keys`, and bind views using the branch-supplied `view_builder` callback."""
     spans = locate(resolved_cache_path(nbx_path, cached), component, keys)
     held_as, build, access, shard_maps_cls = view_builder()
-    views, maps = bind_views(spans, held_as, build, access, shard_maps_cls)
+    views, maps = bind_views(spans, held_as, build, shard_maps_cls, access)
     view_ids = set()
     if note_pages:
         view_ids = {id(v) for v in views.values()}

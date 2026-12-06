@@ -42,6 +42,4 @@ def set_torch_device(device) -> None:
         return
     if isinstance(device, torch.device) and device.type == "cpu":
         return
-    if not torch.cuda.is_available():
-        return
     torch.cuda.set_device(device)
