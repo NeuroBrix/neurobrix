@@ -36,6 +36,7 @@ if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
     import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 from neurobrix.core.runtime import liveness as _liveness
+from neurobrix.core.runtime.host_held import decoded_constant, decoded_constants_of
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
 import mmap
@@ -340,6 +341,10 @@ class GraphExecutor:
     #: `HeldPiece`), as its strategy hands it to this load (`load_weights(host_held=)`): read from the container to
     #: the host at its first load, uploaded from there at every later one. None: the container serves every load.
     host_held = None
+    #: A streamed piece's graph constants as their decode left them on the host (`host_held.decoded_constant`), kept
+    #: with the piece from its first load so every later one only places them; None until then, and for an executor
+    #: that is not a piece. Given back with the plan's host tier (`host_held.drop_decoded_constants`).
+    decoded_constants: Optional[Dict[str, Any]] = None
 
     def __init__(
         self,
@@ -2630,13 +2635,8 @@ class GraphExecutor:
         ZERO HARDCODE: dtype from graph tensor metadata (SOURCE OF TRUTH).
         ZERO FALLBACK: Error if constant marked but no data (unless computable).
         """
-        import base64
-        import io
-
         assert self._dag is not None
         tensors = self._dag.get("tensors", {})
-        const_count = 0
-        computable_count = 0
 
         for tid, tdata in tensors.items():
             # Check for computable buffers FIRST
@@ -2650,38 +2650,32 @@ class GraphExecutor:
                     if not hasattr(self, "_computable_specs"):
                         self._computable_specs = {}
                     self._computable_specs[weight_name] = computation_spec
-                    computable_count += 1
                 continue  # Skip loading constant_data for computable buffers
 
-            if not tdata.get("constant"):
-                continue
-
-            b64_data = tdata.get("constant_data")
-            if not b64_data:
+            if tdata.get("constant") and not tdata.get("constant_data"):
                 raise RuntimeError(
                     f"ZERO FALLBACK: Constant tensor '{tid}' has no constant_data.\n"
                     f"weight_name: {tdata.get('weight_name')}\n"
                     f"Graph may be corrupted or was built with an old format."
                 )
 
-            weight_name = tdata.get("weight_name")
-            if not weight_name:
-                continue
-
+        # The constants a load decodes (`host_held.decoded_constants_of`, the set Prism prices for a piece)
+        for weight_name, tdata in decoded_constants_of(self._dag).items():
             if self.mode in ("triton", "triton_sequential"):
-                self._load_constant_triton(b64_data, weight_name, tdata)
+                self._load_constant_triton(tdata["constant_data"], weight_name, tdata)
             else:
-                self._load_constant_native(b64_data, weight_name)
-            const_count += 1
+                self._load_constant_native(tdata["constant_data"], weight_name)
 
     def _load_constant_native(self, b64_data: str, weight_name: str):
-        """Load base64 constant via torch (native mode)."""
-        import torch  # the ATen branch's path
-        import base64, io
-        buffer = io.BytesIO(base64.b64decode(b64_data))
-        tensor = torch.load(buffer, map_location='cpu', weights_only=True)
-        # narrowed on the host first: a device without fp64 refuses the float64 tensor itself
-        tensor = tensor.to(self._dtype_engine.storage_dtype(tensor.dtype)).to(self.device)
+        """Load base64 constant via torch (native mode): decoded on the host (`host_held.decoded_constant`), placed."""
+        import base64, io, torch  # torch: the ATen branch's path
+
+        def _decode():
+            host = torch.load(io.BytesIO(base64.b64decode(b64_data)), map_location='cpu', weights_only=True)
+            # narrowed on the host first: a device without fp64 refuses the float64 tensor itself
+            return host.to(self._dtype_engine.storage_dtype(host.dtype))
+        # a copy even on a host placement: the kept host form is never the weight itself
+        tensor = decoded_constant(self, weight_name, _decode).to(self.device, copy=True)
         if tensor.is_floating_point() and tensor.dtype != self._placement_torch_dtype():
             tensor = self._dtype_engine.convert_constant(tensor)
         self._weights[weight_name] = tensor
@@ -2694,19 +2688,28 @@ class GraphExecutor:
 
     def _load_constant_triton(self, b64_data: str, weight_name: str,
                                tdata: dict):
-        """Load a base64 constant (the archive `torch.save` writes) through the library's torch-free reader."""
-        import base64
+        """Load a base64 constant (the archive `torch.save` writes) through the library's torch-free reader: decoded on
+        the host (`host_held.decoded_constant`), placed here."""
         from nbxtensor.tensor import NBXTensor
+        from nbxtensor.memory.device_transfer import parse_device_idx
+        decoded = decoded_constant(self, weight_name, lambda: self._decode_constant_triton(b64_data, weight_name, tdata))
+        if decoded is not None:     # (array, the dtype its bits are)
+            self._weights[weight_name] = NBXTensor.from_numpy(decoded[0], dtype=decoded[1],
+                                                              device=parse_device_idx(self.device))
+
+    def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
+        """The host form of a base64 constant: `(array, bits_are)` for `NBXTensor.from_numpy`, None when the archive
+        holds no storage."""
+        import base64
         from nbxtensor.dtype.nbx_dtype import parse_dtype
         from nbxtensor.dtype import itemsize as _isz
         from nbxtensor.io.constants import archived_storage, constant_array
-        from nbxtensor.memory.device_transfer import parse_device_idx
 
         shape = tuple(tdata.get("shape", []))
         dtype_str = tdata.get("dtype", "float32").replace("torch.", "")
         tensor_bytes = archived_storage(base64.b64decode(b64_data))
         if tensor_bytes is None:
-            return
+            return None
 
         # Shape vs bytes reconciliation. Some graphs declare the FULL shape
         # of a seq-dependent buffer (e.g. DeepSeek RoPE cos/sin_cached:
@@ -2771,9 +2774,8 @@ class GraphExecutor:
         # bf16 decoded to the compute dtype, fp64/complex128 held as the branch holds them (fp32/complex64 where its
         # kernels are fp32-max: the graph's explicit fp64 _to_copy is then an identity); bf16 bits kept as bf16 are
         # DECLARED to from_numpy (they travel as uint16), never retagged afterwards.
-        arr, bits_are = constant_array(tensor_bytes, dtype_str, shape, parse_dtype(self.dtype).name,
-                                       self._triton_stores_fp64())
-        self._weights[weight_name] = NBXTensor.from_numpy(arr, dtype=bits_are, device=parse_device_idx(self.device))
+        return constant_array(tensor_bytes, dtype_str, shape, parse_dtype(self.dtype).name,
+                              self._triton_stores_fp64())
 
     # =========================================================================
     # Execution: run() and helpers

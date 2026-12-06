@@ -7,8 +7,10 @@ One ledger, no second budget:
   on demand, else summed);
 - PR #119 streamed pieces held in host RAM (`ExecutionPlan.layer_stream_host_held` / `HostHeldPieces`, summed
   as steady host-RAM holders so they stay counted across phases and requests);
-- extensible `per_component_extra_mb` and `extra_mb` slots so decoded constants (#1820) register in the same
-  ledger.
+- the graph constants every streamed piece keeps decoded on the host between its loads
+  (`core/runtime/host_held.decoded_constant`), in the `extra_mb` slot (`decoded_constants_mb`, one entry per streamed
+  component, summed as steady holders like the held pieces: both are given back with the plan's host tier);
+- an extensible `per_component_extra_mb` slot.
 """
 from __future__ import annotations
 
@@ -91,6 +93,34 @@ def price_host_ram_ledger(
     )
 
 
+def decoded_constants_mb(
+    partitions: Optional[Mapping[str, Any]], allocations: Mapping[str, Any], devices, container, *,
+    ops: Mapping[str, Callable], mode: str, exclude: Optional[str] = None,
+) -> Dict[str, float]:
+    """{`decoded_constants:<component>`: MB} of the graph constants a `layer_streaming` plan's pieces keep DECODED on
+    the host between their loads (`host_held.decoded_constant`), every piece, held in host RAM or not, until the plan's
+    host tier is given back: `layer_partition.piece_constant_bytes` on each streamed component's graph (`partitions`,
+    the ones its rung cut), at the store of the device the component streams to (`stores_fp64`). The ledger's `extra_mb`
+    entries for them: priced here only, counted once."""
+    from neurobrix.pytorch.prism.layer_partition import piece_constant_bytes
+    graphs = {c.name: getattr(c, "graph", None) for c in container.get_neural_components() or ()} if container else {}
+    by_dev = {d.device_string: d for d in devices or ()}
+    out: Dict[str, float] = {}
+    for name, part in (partitions or {}).items():
+        alloc = allocations.get(name)
+        if name == exclude or alloc is None or not graphs.get(name):
+            continue
+        where = alloc[0] if isinstance(alloc, tuple) else str(getattr(alloc, "device", alloc))
+        if where not in by_dev:
+            raise RuntimeError(f"ZERO FALLBACK: streamed component {name!r} is placed on {where!r}, which is none of "
+                               f"the plan's devices {sorted(by_dev)}; its decoded constants cannot be priced")
+        fp64 = ops["stores_fp64"](by_dev[where])
+        nbytes = piece_constant_bytes(graphs[name], part, lambda g: ops["constant_bytes"](g, fp64))
+        if nbytes > 0:
+            out[f"decoded_constants:{name}"] = nbytes / (1024 * 1024)
+    return out
+
+
 def discrete_entry_host_mb(
     allocations, comp_mem, devices, profile, container, strategy: str, name: str, alloc, *,
     ops: Mapping[str, Callable], topologies: Mapping, mode: str,
@@ -141,10 +171,11 @@ def solver_host_ram_ledger(
     exclude: Optional[str] = None, holding: Optional[str] = None,
     single_component_only: bool = False,
     layer_stream_host_held: Optional[Mapping[str, Any]] = None,
-    per_component_extra_mb: Optional[Mapping[str, float]] = None,
-    extra_mb: Optional[Mapping[str, float]] = None,
+    stream_partitions: Optional[Mapping[str, Any]] = None,
 ) -> HostRamLedger:
-    """Compute the plan-wide host-RAM ledger for candidate allocations or a settled `ExecutionPlan`."""
+    """Compute the plan-wide host-RAM ledger for candidate allocations or a settled `ExecutionPlan`: a
+    `layer_streaming` plan's streamed pieces held in host RAM (`layer_stream_host_held`) and the constants they keep
+    decoded (`decoded_constants_mb` over `stream_partitions`) beside the components' holders."""
     per_comp = {
         name: discrete_entry_host_mb(
             allocations, comp_mem, devices, profile, container, strategy, name, alloc,
@@ -165,8 +196,8 @@ def solver_host_ram_ledger(
             ops["phase_peak"](container, {k: int(round(v * mib)) for k, v in m.items()}, holding=holding) / mib
         ),
         layer_stream_host_held=layer_stream_host_held,
-        per_component_extra_mb=per_component_extra_mb,
-        extra_mb=extra_mb,
+        extra_mb=(decoded_constants_mb(stream_partitions, allocations, devices, container, ops=ops, mode=mode,
+                                       exclude=exclude) if strategy == "layer_streaming" else None),
         exclude=exclude,
     )
 

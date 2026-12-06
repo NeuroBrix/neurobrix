@@ -658,10 +658,15 @@ class LayerStreamingStrategy(ExecutionStrategy):
         (`uninstall_for_executor`: `RuntimeExecutor._unload_component_weights`, and the base's `cleanup` on an executor
         that does not persist); in a serving daemon (`context.keep_host_tier`) only at the model's unload, the daemon's
         stop or a re-plan (`RuntimeExecutor.release_host_tiers`), whatever the card keeps between requests. Never at
-        the end of a run."""
+        the end of a run. The pieces' decoded graph constants (`host_held.drop_decoded_constants`) go with it, every
+        piece's, held or not: what the plan kept on the host for its pieces never outlives it."""
+        from neurobrix.core.runtime.host_held import drop_decoded_constants
         tier = self._host_tiers.get(component_name)
         if tier is not None:
             tier.release()
+        for seg_exec in [*(getattr(self, "_segment_executors", {}).get(component_name) or ()),
+                         *(getattr(self, "_installed_pieces", {}).get(component_name) or ())]:
+            drop_decoded_constants(seg_exec)
 
     def _host_tier(self, component_name: str):
         """The component's pieces Prism holds in host RAM between its runs (`core/runtime/host_held.py`), made at its
