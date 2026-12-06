@@ -16,6 +16,8 @@ import yaml
 from neurobrix.triton.prism import autodetect as A
 from neurobrix.triton.prism import facts_probe as P
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 CALLS = []
 C16 = {"brand": "nvidia", "model": "Card-16", "architecture": "unknownarch", "supports_dtypes": ["float16"],
        "memory_mb": 16384}

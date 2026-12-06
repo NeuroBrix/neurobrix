@@ -35,6 +35,8 @@ import yaml
 
 from neurobrix.pytorch.prism import autodetect
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 TIGER_LAKE_DG1 = ("0000:00:02.0 VGA compatible controller [0300]: Intel Corporation TigerLake-LP GT2 [Iris Xe Graphics] "
                   "[8086:9a49] (rev 01)\n"
                   "0000:03:00.0 VGA compatible controller [0300]: Intel Corporation DG1 [Iris Xe MAX Graphics] "

@@ -18,6 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 MB = 1 << 20
 DECLARED_MB, FREE_MB, HELD_MB = 15845.0, 294.0, 15546.0          # the proof's V100-16GB, read by nvidia-smi
 SANA = {"flow": {"type": "iterative_process", "pre_loop": ["text_encoder"],

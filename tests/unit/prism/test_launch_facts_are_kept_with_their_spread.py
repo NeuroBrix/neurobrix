@@ -21,6 +21,9 @@ from neurobrix.triton.prism import facts_probe as P
 from neurobrix.triton.prism import kept_launch_facts as K
 from tests.unit.prism.test_class_facts_are_measured_once_per_card_model import (  # noqa: F401 — the fixture
     C16, C32, CALLS, _read, _write, hw)
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 
 def test_an_unconcluded_sweep_keeps_its_best_candidate_with_its_spread(monkeypatch):

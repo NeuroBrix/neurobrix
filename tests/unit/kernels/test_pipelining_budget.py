@@ -25,6 +25,8 @@ wrappers = importlib.import_module("nbxtensor.ops.wrappers")
 _configs = importlib.import_module("nbxtensor.ops._configs")
 from neurobrix.core.config.loader import get_vendor_config  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 class _Device:
     def __init__(self, brand, architecture):

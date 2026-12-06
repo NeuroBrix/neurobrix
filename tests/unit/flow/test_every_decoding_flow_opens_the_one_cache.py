@@ -23,6 +23,8 @@ import pytest
 from neurobrix.core.flow import decoder_kv as DK
 from tests.unit.flow.test_decoder_kv_plan import _dag
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 SDPA = "aten._scaled_dot_product_efficient_attention"   # the op id prefix of the test DAG
 
 

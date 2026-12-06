@@ -30,6 +30,9 @@ from neurobrix.pytorch.prism import kept_launch_facts as K
 from neurobrix.pytorch.prism import other_card_models as O
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.triton.prism import kept_launch_facts as TK
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 PRISM = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "pytorch" / "prism"
 C16 = {"brand": "nvidia", "model": "Card-16", "architecture": "unknownarch", "supports_dtypes": ["float16"],

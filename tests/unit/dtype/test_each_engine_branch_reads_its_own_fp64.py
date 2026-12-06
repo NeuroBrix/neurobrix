@@ -31,6 +31,8 @@ import nbxtensor.backend.capabilities as _nbx_capabilities  # the module the mov
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 PROFILES = accelerator_vendor_files()   # a CPU device's float64 is the DtypeEngine's own table (device_supports_fp64)
 BRANCHES = ("compiled", "triton")
 KEYS = ("kernels_carry_fp64", "stores_fp64")

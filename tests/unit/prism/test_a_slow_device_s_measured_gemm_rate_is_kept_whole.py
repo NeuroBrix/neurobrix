@@ -3,6 +3,9 @@ decimal), a rate the time estimate cannot divide by, and the facts-probe test we
 from __future__ import annotations
 
 import yaml
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 
 def test_a_slow_device_s_measured_gemm_rate_is_kept_whole(tmp_path, monkeypatch):

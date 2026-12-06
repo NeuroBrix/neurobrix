@@ -18,6 +18,8 @@ from pathlib import Path
 
 from neurobrix.pytorch.prism import solver as S
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 def _dev(measured=None):
     return types.SimpleNamespace(brand="nvidia", architecture="volta", compute_capability="7.0", name="V100",

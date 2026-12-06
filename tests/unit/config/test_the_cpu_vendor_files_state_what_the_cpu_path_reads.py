@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 VENDORS = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "config" / "vendors" / "cpu"
 CPU_PATH_KEYS = ("state_page_granule_bytes", "async_release")      # read by core/state/price.paged_cache_params
 

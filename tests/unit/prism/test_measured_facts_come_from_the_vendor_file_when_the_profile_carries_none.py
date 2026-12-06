@@ -6,6 +6,9 @@ What this test would do if the code were wrong: a loader that reads the profile 
 test profile and the first assertion fails. Injection seen red on 2026-10-25, restored green.
 """
 from neurobrix.pytorch.prism import loader as L
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 V = {"measured": {"source": "test", "matmul_tflops": {"float16": 1.0, "float32": 0.5}, "memory_gbps": 10.0, "h2d_gbps": 1.0},
      "host_measured": {"source": "test", "host_matmul_gflops": 100.0, "host_memory_gbps": 20.0}}

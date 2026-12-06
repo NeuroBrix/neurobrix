@@ -9,6 +9,8 @@ import torch
 from neurobrix.core.flow import encoder_decoder as ED
 from tests.unit.flow.test_decoder_kv_plan import _dag
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 class _Executor:
     dtype = "float16"

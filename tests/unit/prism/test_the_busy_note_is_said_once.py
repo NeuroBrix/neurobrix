@@ -16,6 +16,8 @@ import pytest
 from neurobrix.core.slow_consent import SLOW_CONSENT_WARNING, build_slow_consent_message
 from tests.unit.prism.test_a_consented_busy_card_ends_on_the_cpu_never_refused import _solver
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 BRANCHES = ("pytorch", "triton")
 
 

@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 GB = 1 << 30
 DECLARED_MB, FREE_MB, HELD_MB = 15845.0, 3972.0, 11868.0
 TORCH_OOM = "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 64.00 MiB." + " in use." * 80

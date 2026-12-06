@@ -15,6 +15,8 @@ from __future__ import annotations
 import pytest
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 def test_the_profile_declares_the_measured_unit():
     from nbxtensor.ops._configs import active_vendor_profile

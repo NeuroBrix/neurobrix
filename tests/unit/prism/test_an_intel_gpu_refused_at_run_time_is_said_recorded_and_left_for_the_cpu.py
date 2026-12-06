@@ -17,6 +17,8 @@ import pytest
 from nbxtensor.backend.level_zero import IntelDeviceError
 from neurobrix.pytorch.prism import autodetect, intel_refusal as R
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 BUILD, LOST, ARG = 0x70000004, 0x70000001, 0x78000004
 PROFILE = ("devices:\n- {index: 0, brand: intel, model: Iris Xe, pci_id: '8086:9a49'}\n"
            "- {index: 1, brand: intel, model: Arc A770, pci_id: '8086:56a0'}\n")

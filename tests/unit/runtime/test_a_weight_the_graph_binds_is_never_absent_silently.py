@@ -41,6 +41,8 @@ import pytest
 from neurobrix.nbx import weight_presence as P      # the rule, one place
 from neurobrix.triton import weight_loader as W     # the triton loader that applies it
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 COMP = "vae"
 ARRAYS = {   # two shards, so a missing one leaves the other loadable
     "post_quant_conv.weight": (np.arange(16, dtype=np.float32).reshape(4, 4, 1, 1), "shard_000.safetensors"),

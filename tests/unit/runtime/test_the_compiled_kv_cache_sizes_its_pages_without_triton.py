@@ -20,6 +20,8 @@ def test_the_compiled_paged_cache_params_import_no_triton():
         sys.modules["triton"] = None
         from types import SimpleNamespace
         from neurobrix.core.module.cache.factory import paged_params
+        from neurobrix import branch_door
+        branch_door.choose("compiled")     # this child runs the PyTorch branch
         tokens, async_release = paged_params(4, 64, 64, "float32", ("cpu", "arm64"),
                                              SimpleNamespace(memory_bytes=64 << 20))
         assert tokens > 0 and async_release is False

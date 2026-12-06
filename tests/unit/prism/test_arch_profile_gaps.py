@@ -29,6 +29,8 @@ from neurobrix.core.config.loader import (
 )
 from neurobrix.pytorch.prism.autodetect import _nvidia_cc_to_arch
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 # 2026-11-17 (GitHub issue 6): turing and ada have their own profiles, read from NVIDIA's documentation (below); the
 # architectures still without one keep the refusal. 2026-11-24: maxwell (5.x) and pascal (6.x) have their engine half

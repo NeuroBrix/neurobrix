@@ -22,6 +22,8 @@ from neurobrix.pytorch.prism import PrismSolver
 from neurobrix.pytorch.prism.attention_scratch import vendor_memory_of
 from neurobrix.pytorch.prism.op_workspace import conv3d_workspace_bytes
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 VENDORS = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "config" / "vendors"
 GiB = 1 << 30
 

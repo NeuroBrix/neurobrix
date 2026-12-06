@@ -25,6 +25,8 @@ torch = pytest.importorskip("torch")
 
 from neurobrix.core.runtime.graph_executor import GraphExecutor  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 COMP = "lm"
 N_PASSES = 4
 

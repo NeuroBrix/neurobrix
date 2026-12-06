@@ -19,6 +19,8 @@ from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism import facts_probe as P
 from neurobrix.pytorch.prism.kept_launch_facts import card_key
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 CALLS = []
 
 
@@ -115,6 +117,7 @@ def test_the_engine_measures_its_per_token_reload_once_on_a_generated_profile(hw
     assert not A.note_reload_rate("c4140-something", "compiled", "bfloat16", 2 * 10 ** 9, 2.0, "m:c")
 
 
+@pytest.mark.branch_side("pytorch")     # it chooses the compiled engine itself
 def test_an_unsteady_reload_is_kept_at_its_low_draw_until_a_steady_one(hw, monkeypatch):
     """The supervisor 2026-11-02 09:50: a profile fact a neighbour can disturb is no fact — so three runs that disagree
     were never written, and every later launch on a busy machine probed again (the catalogue's kept homes, 2026-11-19:

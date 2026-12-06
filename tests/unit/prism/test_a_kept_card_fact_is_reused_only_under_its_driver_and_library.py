@@ -12,6 +12,9 @@ from neurobrix.triton.prism import autodetect as A
 from neurobrix.triton.prism import kept_launch_facts as K
 from tests.unit.prism.test_class_facts_are_measured_once_per_card_model import (  # noqa: F401 — the fixture
     C16, CALLS, _read, _write, hw)
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 
 def _sweeps():

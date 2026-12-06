@@ -22,6 +22,8 @@ from tests.unit.prism._pinned_machine import no_door
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 with the_workshop_configuration():
     import container_request as TR  # noqa: E402
 

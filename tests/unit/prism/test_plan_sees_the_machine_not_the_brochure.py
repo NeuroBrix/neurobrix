@@ -33,6 +33,8 @@ from nbxtensor.backend.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism import solver as solver_mod
 from neurobrix.pytorch.prism.structure import DeviceBrand, DeviceSpec
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 def _spec(*, unified: bool, memory_mb: int = 18186) -> DeviceSpec:
     return DeviceSpec(

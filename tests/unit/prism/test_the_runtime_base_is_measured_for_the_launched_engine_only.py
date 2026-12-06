@@ -16,6 +16,8 @@ import yaml
 from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import facts_probe as P
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch", "supports_dtypes": ["float16"],
        "runtime_total_mb": 16000, "runtime_context_mb": 300,
        "measured": {"matmul_tflops": {"float16": 10.0}, "memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0,

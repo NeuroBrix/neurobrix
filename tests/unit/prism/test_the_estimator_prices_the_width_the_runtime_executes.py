@@ -61,6 +61,8 @@ from neurobrix.pytorch.prism.runtime_widths import (
 from neurobrix.triton.prism.runtime_widths import (
     runtime_dtypes as _tr_dtypes, runtime_widths as _tr_widths)
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 def runtime_dtypes(dag, c, engine, *a, **kw):
     return (_tr_dtypes if engine in ("triton", "triton_sequential") else _pt_dtypes)(dag, c, engine, *a, **kw)

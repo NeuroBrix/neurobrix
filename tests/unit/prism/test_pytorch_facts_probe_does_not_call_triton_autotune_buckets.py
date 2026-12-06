@@ -4,6 +4,8 @@ from __future__ import annotations
 import pytest
 import yaml
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 @pytest.mark.parametrize("mode", ["compiled", "sequential"])
 def test_ensure_measured_facts_for_pytorch_modes_never_calls_triton_matmul(tmp_path, monkeypatch, mode):

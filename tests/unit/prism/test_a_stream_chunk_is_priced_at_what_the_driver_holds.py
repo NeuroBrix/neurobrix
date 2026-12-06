@@ -13,6 +13,8 @@ import pytest
 from tests.unit.prism._pinned_machine import pin_host, pin_no_calibration
 from tests.unit.prism.test_a_component_over_the_rung_streams_inside_itself import _plan, no_door
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 def test_mochi_native_on_a_calm_mac_streams_its_vae_one_frame_at_a_time(monkeypatch):
     no_door(monkeypatch)

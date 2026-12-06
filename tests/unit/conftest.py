@@ -76,6 +76,7 @@ def declared_profile(monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "needs_gpu_runtime: skipped, said, where no GPU runtime loads on the machine")
+    config.addinivalue_line("markers", "branch_side(side): the branch the `branch_side` fixture chooses (tests/conftest.py)")
 
 
 def pytest_runtest_setup(item):

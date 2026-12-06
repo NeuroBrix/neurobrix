@@ -29,6 +29,8 @@ from nbxtensor.dtype.operands import matrix_unit_flash_representation as rep
 from nbxtensor.ops import matrix_units as _MU     # the profile's matrix unit, by its public name
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 _EPS32 = float(np.finfo(np.float32).eps)
 
 _UNIT = {"operand_dtype": "float16", "flash": [{"block_m": 128}],

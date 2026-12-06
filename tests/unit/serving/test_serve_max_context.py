@@ -28,6 +28,8 @@ from neurobrix.core.state.price import (
 )
 from neurobrix.serving.server import ServingDaemon
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 @pytest.fixture(autouse=True)
 def _a_gpu_machine(monkeypatch):

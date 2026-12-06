@@ -15,6 +15,9 @@ import torch
 
 from neurobrix.core.dtype.engine import DtypeEngine
 from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 #: Z-Image's `aten.arange::25` as the build recorded it (graph.json), the device kept on the host for this test
 _ARANGE = {"args": [{"type": "scalar", "value": 0}, {"type": "scalar", "value": 32}, {"type": "scalar", "value": 2}],

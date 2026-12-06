@@ -3,6 +3,9 @@ test would do if the code were wrong: place 57 in a 16-wide bucket (the batched 
 to 16.7 % there), or bucket a profile that declares no ladder."""
 from nbxtensor.ops.autotune_bucket import bucket, bucket_of, ladder_for, parse_ladder
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 LADDER = parse_ladder([{"up_to": 64, "step": 1}, {"up_to": 256, "step": 16},
                        {"up_to": 1024, "step": 32}, {"up_to": 8192, "step": 128}, {"up_to": None, "step": 512}])

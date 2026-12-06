@@ -29,6 +29,8 @@ from nbxtensor.ops._configs import arch_smem_budget, configs_within_smem_budget
 from nbxtensor.ops.matmul import _MATMUL_AUTOTUNE_AMPERE_PLUS, _MATMUL_AUTOTUNE_VOLTA
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 class _Target:
     def __init__(self, arch):
