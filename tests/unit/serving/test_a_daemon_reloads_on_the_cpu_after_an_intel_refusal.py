@@ -26,8 +26,9 @@ PROFILE = "devices:\n- {index: 0, brand: intel, model: Arc A770, pci_id: '8086:5
 class Engine:
     built, fail_next_load = [], False
 
-    def __init__(self, model_name, hardware_id, mode="triton"):
+    def __init__(self, model_name, hardware_id, mode="triton", **settings):
         self.model_name, self.hardware_id, self.mode, self.loaded, self.unloaded = model_name, hardware_id, mode, False, False
+        self.settings = settings            # what the daemon built it with beside its name, profile and mode
         Engine.built.append(self)
 
     def load(self):
@@ -50,8 +51,9 @@ def daemon(tmp_path, monkeypatch):
     Engine.built.clear()
     Engine.fail_next_load = False
 
-    def make(given=None):
-        return ServingDaemon("m", given, mode="triton", engine=Engine("m", given or "default-0a1b"), idle_timeout=60)
+    def make(given=None, **daemon_settings):
+        return ServingDaemon("m", given, mode="triton", engine=Engine("m", given or "default-0a1b"), idle_timeout=60,
+                             **daemon_settings)
     return make, tmp_path
 
 
@@ -97,3 +99,15 @@ def test_nothing_is_replaced_or_recorded_otherwise(daemon, case):
            "transient result": _refusal(rc=0x70000001)}[case]
     assert d._reload_after_intel_refusal(exc) is None and len(Engine.built) == 1
     assert not (tmp / "intel_runtime_refusals").exists() and (tmp / "default-0a1b.yml").exists()
+
+
+@pytest.mark.parametrize("accept_slow", [True, False])
+def test_the_reloaded_engine_keeps_the_daemon_s_slow_plan_consent(daemon, accept_slow):
+    """The reloaded engine is built as the first one is (`ServingDaemon._build_engine`): a daemon started with
+    `--accept-slow` keeps that consent, and one serving HTTP keeps deferring the slow-plan question to its door. Built
+    with its name, profile and mode alone, the reload lost both: a slow plan after it refused a daemon that consented."""
+    make, _ = daemon
+    d = make(accept_slow=accept_slow, http={})
+    d._engine.max_context = 4096                     # the window the refused engine served: the reload keeps it
+    assert d._reload_after_intel_refusal(_refusal())
+    assert d._engine.settings == {"max_context": 4096, "accept_slow": accept_slow, "defer_slow_consent": True}

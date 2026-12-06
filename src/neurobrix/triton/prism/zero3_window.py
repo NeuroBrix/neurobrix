@@ -67,15 +67,28 @@ def zero3_admission_mb(window_mb: float, store_floor: Optional[Tuple[float, floa
     return store_floor[0] + store_floor[1] if expert_store_takes(store_floor, room_mb, weight_mb) else window_mb
 
 
-def zero3_grant_mb(blocks: dict, room_mb: float, weight_mb: float) -> Tuple[float, float]:
+class Zero3GrantRefused(RuntimeError):
+    """A zero3 grant whose window its room does not hold (`zero3_grant_mb`): nothing of the component would stay
+    resident and its window would exceed the room — a plan over the card by its own figures. The candidate loop
+    (`PrismSolver._solve_at_rung`) turns its candidate down as it does a KV cache that does not fit, and tries the next;
+    none left, the solver's refusal names it."""
+
+
+def zero3_grant_mb(blocks: dict, room_mb: float, weight_mb: float, who: str) -> Tuple[float, float]:
     """(resident MB, window MB): what a zero3 component keeps resident out of `room_mb` (the usable part less what is
     held beside it) and its window AT THAT RESIDENCY (`zero3_window_mb`), drawn from the same room. The two-block window
     first; when the residency it leaves does not hold the non-block weights, the window those weights cross in, and the
     residency it leaves. Before, the grant kept the two-block room while the held figure charged the wider window: a
-    plan over its usable part by its own arithmetic."""
+    plan over its usable part by its own arithmetic. A window wider than the room is refused (`Zero3GrantRefused`,
+    naming `who`): admission saw the usable part less the component's activations, the grant sees what the KV cache as
+    planned and the components held beside it leave, and it granted nothing resident with that window over the room."""
     window = zero3_window_mb(blocks, None)
     resident = float(int(max(0.0, min(room_mb - window, weight_mb))))
     if zero3_window_mb(blocks, resident) > window:
         window = zero3_window_mb(blocks, resident)
         resident = float(int(max(0.0, min(room_mb - window, weight_mb))))
+    if window > room_mb:
+        raise Zero3GrantRefused(f"zero3 grant refused: {who} streams its weights through a {window:.0f} MB window and its "
+                                f"room there is {max(room_mb, 0.0):.0f} MB: nothing of it stays resident and the window "
+                                f"does not fit")
     return resident, window

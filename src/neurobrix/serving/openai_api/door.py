@@ -310,9 +310,11 @@ class _Handler(BaseHTTPRequestHandler):
         if pending is None:
             return
         if self.accept_slow:
-            # the loaded plan's pending question, answered: the grant covers THAT plan while it stays loaded — a re-plan,
-            # a reload or an unload clears it (`InferenceEngine._plan_loaded`), and a new descent asks again
-            self.door.daemon.grant_slow_consent()
+            # the loaded plan's pending question, answered: the grant covers THAT plan (`pending`, the one this check
+            # read) while it stays loaded — a re-plan, a reload or an unload clears it (`InferenceEngine._plan_loaded`),
+            # and a new descent asks again. A re-plan adopted since this check is such a descent: nothing is granted,
+            # and this request runs on its own consent alone, as any request's descent does
+            self.door.daemon.grant_slow_consent(pending)
             return
         raise errors.SlowConsentApiError(self.door.daemon.served_name(), pending)
 

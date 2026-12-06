@@ -205,12 +205,20 @@ class InferenceEngine:
         assessment = self._slow_plan_assessment
         return str(assessment.strategy_label) if assessment is not None and assessment.requires_slow_consent else None
 
-    def grant_slow_consent(self) -> None:
-        """Consent to the loaded plan's pending slow plan: it covers that plan while it stays loaded (`_plan_loaded`)."""
+    def grant_slow_consent(self, asked) -> bool:
+        """Consent to the pending slow plan the caller was asked about (`asked`: the assessment its
+        `slow_plan_consent_pending` check returned): it covers that plan while it stays loaded (`_plan_loaded`). Run on
+        the daemon's engine thread, the one a re-plan is adopted on (`_adopt_plan`), so the plan cannot change under it.
+        Granted only while `asked` is still the loaded plan's assessment (each plan loaded is stamped anew:
+        `stamp_plan`); a plan adopted since the check is a new descent, which this consent never covers: False, nothing
+        granted, and that plan asks for its own consent."""
+        if asked is None or asked is not self._slow_plan_assessment:
+            return False
         self._slow_consent_granted = True
         if self._prewarm_deferred:
             self._prewarm_deferred = False
             self._prewarm()
+        return True
 
     def load(self) -> None:
         """

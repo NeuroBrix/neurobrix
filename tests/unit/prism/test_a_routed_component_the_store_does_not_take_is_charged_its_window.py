@@ -50,15 +50,16 @@ def test_a_routed_component_the_store_does_not_take_is_charged_its_window(branch
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_its_window_over_the_room_is_refused_not_granted(branch):
     """3 000 MB usable, 2 400 MB of activations: a 600 MB room under the 700 MB floor. Admitted, the grant would keep
-    nothing resident and stream an 8 000 MB window through 600 MB; admission charges that window and refuses."""
+    nothing resident and stream an 8 000 MB window through 600 MB; admission charges that window and refuses, and the
+    grant, given that room, refuses that window by name."""
     s, _, zw = _solver(branch)
     usable, activations = 3000.0, 2400.0
     room = usable - activations
     charged = zw.zero3_admission_mb(s._zero3_window_mb(None, "moe"), s._expert_store_floor("moe", WEIGHT, 1.0),
                                     room, WEIGHT)
     assert activations + charged > usable
-    resident, window = zw.zero3_grant_mb(_blocks(), room, WEIGHT)
-    assert (resident, window) == (0.0, WINDOW)  # what admitting it would have granted
+    with pytest.raises(zw.Zero3GrantRefused, match="8000 MB window and its room there is 600 MB"):
+        zw.zero3_grant_mb(_blocks(), room, WEIGHT, "'moe'")    # admitted, its grant refuses it by name too
 
 
 @pytest.mark.parametrize("branch", BRANCHES)

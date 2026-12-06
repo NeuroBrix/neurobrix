@@ -65,8 +65,8 @@ class FakeEngine:
     def slow_plan_label(self):
         return None
 
-    def grant_slow_consent(self):
-        pass
+    def grant_slow_consent(self, asked):
+        return True
     _warm_serving = True
     _session = None
     hardware_id = "none"

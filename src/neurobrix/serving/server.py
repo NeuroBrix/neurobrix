@@ -183,9 +183,9 @@ class ServingDaemon:
         # `engine` is injected only by a test (a fake engine that yields tokens
         # without a model); the daemon builds its InferenceEngine.
         self._accept_slow = bool(accept_slow)
+        self._http = http
         self._engine = (engine if engine is not None
-                        else InferenceEngine(model_name, hardware_id, mode, max_context=max_context,
-                                             accept_slow=self._accept_slow, defer_slow_consent=(http is not None)))
+                        else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))
         # an Intel GPU refused at run time (pytorch/prism/intel_refusal.py): the daemon reloads once on the CPU plan — only
         # when it resolved the machine's profile itself (an explicit --hardware is the user's: it is not replaced)
         self._auto_hardware, self._intel_refused = not hardware_id, False
@@ -201,8 +201,8 @@ class ServingDaemon:
         # The one thread every engine call runs on (serving/worker.py).
         self._worker = InferenceWorker()
         # The OpenAI-compatible HTTP door, when asked (`serve --http`): {host, port, api_key_file}, each None
-        # for the setting's own value (serving/openai_api/door.py). Opened after the load, beside the socket.
-        self._http = http
+        # for the setting's own value (serving/openai_api/door.py), set before the engine is built (`_build_engine`).
+        # Opened after the load, beside the socket.
         self._door = None
         # Open connections and their threads, under their own lock.
         self._conn_lock = threading.Lock()
@@ -364,6 +364,15 @@ class ServingDaemon:
         get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
         self._engine.hardware_id = get_or_create_default_profile()
 
+    def _build_engine(self, engine_cls, model_name: str, hardware_id: Optional[str], mode: str,
+                      max_context: Optional[int]):
+        """The daemon's engine, as the first load and the reload after an Intel GPU's refusal both build it: its model,
+        profile, mode and context window, with the daemon's slow-plan consent (`--accept-slow`) and, behind an HTTP
+        door, the slow-plan question deferred to the door's 409 (`defer_slow_consent`). The reload built it with its
+        name, profile and mode alone, so a daemon started with `--accept-slow` lost that consent after it."""
+        return engine_cls(model_name, hardware_id, mode, max_context=max_context, accept_slow=self._accept_slow,
+                          defer_slow_consent=(self._http is not None))
+
     def _reload_after_intel_refusal(self, exc: BaseException) -> Optional[str]:
         """An Intel GPU's refusal (pytorch/prism/intel_refusal.py: nbxtensor's IntelDeviceError in `exc`'s chain, with a
         result that says the chip cannot do it, naming a device this daemon's profile plans) — called on the engine's
@@ -383,9 +392,7 @@ class ServingDaemon:
         said = intel_refusal.sentence(devices, err, "the daemon loads the model again without it.")
         _log.warning(f"[Daemon] {said}")
         intel_refusal.record(devices, f"refused at run time: {err.call}: {err.result}", old.hardware_id)
-        _mc = getattr(old, "max_context", None)
-        new = (type(old)(old.model_name, None, old.mode, max_context=_mc)
-               if _mc is not None else type(old)(old.model_name, None, old.mode))
+        new = self._build_engine(type(old), old.model_name, None, old.mode, getattr(old, "max_context", None))
         get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
         new.hardware_id = get_or_create_default_profile()
         new.load()
@@ -400,8 +407,10 @@ class ServingDaemon:
     def slow_plan_consent_pending(self):
         return self._engine.slow_plan_consent_pending()
 
-    def grant_slow_consent(self) -> None:
-        self._worker.call(self._engine.grant_slow_consent, "grant_slow_consent")
+    def grant_slow_consent(self, asked) -> bool:
+        """The engine's grant to the pending plan `asked` (`InferenceEngine.grant_slow_consent`), on the engine's thread:
+        serialised with the re-plan a request adopts there, so it grants only the plan it was asked about."""
+        return self._worker.call(lambda: self._engine.grant_slow_consent(asked), "grant_slow_consent")
 
     def slow_plan_label(self) -> Optional[str]:
         return self._engine.slow_plan_label()

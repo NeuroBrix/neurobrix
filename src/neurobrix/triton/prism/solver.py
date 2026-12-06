@@ -25,7 +25,7 @@ from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
-from neurobrix.triton.prism.zero3_window import expert_store_takes, held_blocks, zero3_admission_mb, zero3_grant_mb, zero3_window_mb
+from neurobrix.triton.prism.zero3_window import Zero3GrantRefused, expert_store_takes, held_blocks, zero3_admission_mb, zero3_grant_mb, zero3_window_mb
 from neurobrix.triton.prism.per_card_kv import (
     compute_fgp_drain_costs_mb, compute_kv_floor_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_card_room_map, load_kv_cache_plan_dict, make_pages_policy_decision,
@@ -1351,11 +1351,9 @@ class PrismSolver:
             if unified:
                 self._refuse_unheld_expert_files(container, name, alloc)
                 if store is None:
-                    raise RuntimeError(
-                        f"ZERO FALLBACK: '{name}' was placed as an expert store on {alloc.device} and its "
-                        f"room is {room_mb:.0f} MB (usable {self._usable_mb(dev):.0f} MB - held "
-                        f"{held_mb:.0f} MB with the KV cache as planned), below its dense part and the "
-                        f"widest top_k experts — the floor it was accepted at")
+                    raise RuntimeError(f"ZERO FALLBACK: '{name}' was placed as an expert store on {alloc.device} and its room is {room_mb:.0f} MB "
+                                       f"(usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB with the KV cache as planned), below its "
+                                       f"dense part and the widest top_k experts — the floor it was accepted at")
                 alloc.expert_files = True
                 m = plan.component_memory[name]
                 before_mb = alloc.memory_mb
@@ -1378,10 +1376,10 @@ class PrismSolver:
                 continue
             # the residency and its window from the same room, the window priced AT that residency — the one the
             # plan's held figure charges (`_held_as_planned_mb`)
-            alloc.resident_weight_mb, window_mb = zero3_grant_mb(self._zero3_blocks(container, name), room_mb, weight_mb)
+            # ... and a window that room holds, else `Zero3GrantRefused` by name: the candidate loop steps down
+            alloc.resident_weight_mb, window_mb = zero3_grant_mb(self._zero3_blocks(container, name), room_mb, weight_mb, f"'{name}' on {alloc.device} (usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB with the KV cache as planned)")
             granted[name] = int(alloc.resident_weight_mb * mib)
-            self.__dict__.setdefault("_zero3_residency", {})[name] = (
-                f"usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB - window {window_mb:.0f} MB")
+            self.__dict__.setdefault("_zero3_residency", {})[name] = f"usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB - window {window_mb:.0f} MB"
 
     def _granted_beside_bytes(self, container, plan, n: str, m, name: str, dev, by_name: dict, granted: dict,
                               profile) -> int:
@@ -3181,13 +3179,23 @@ class PrismSolver:
                     except RuntimeError as pexc:
                         self._rejected.append((strat_name, float(score), f"KV cache does not fit: {exc}; {pexc}"))
                         continue
-                    self._rejected.append((strat_name, float(score), f"KV cache does not fit: {exc}; policy "
-                                           f"{decision.name} has no runtime yet ({decision.reason})"))
+                    self._rejected.append((strat_name, float(score), f"KV cache does not fit: {exc}; policy {decision.name} has no runtime yet ({decision.reason})"))
                     continue
                 kv_cache_plan = kv_plan
                 self._kv_card_left = self._kv_card_room(_kv_only, total_allocated, kv_plan, per_card=_per_card_kv)
                 if kv_plan is not None:
                     self._state_policy = make_pages_policy_decision(kv_plan.memory_bytes)
+
+            # THE GRANT, priced before the candidate is taken (`_zero3_resident_budgets` on a provisional plan with this
+            # candidate's KV cache): a zero3 component's room is what the KV cache and the components held beside it
+            # leave, which admission does not see. A window that room does not hold turns the candidate down like the KV
+            # check above, and the next is tried; none left, the refusal below names it. (op_level_tiling, whose figures
+            # the plan reads tiled below, places no component in zero3: nothing of it is granted here.)
+            try:
+                self._residency_priced(container, strat_name, strat_allocs, component_memory, strat_devices, profile, kv_cache_plan)
+            except Zero3GrantRefused as exc:
+                self._rejected.append((strat_name, float(score), str(exc)))
+                continue
 
             allocations = strat_allocs
             chosen_strategy = strat_name
@@ -3213,16 +3221,13 @@ class PrismSolver:
         if allocations is None:
             # Every candidate was REJECTED after scoring — the KV check. Say which and why, and why
             # streaming declined, rather than only that nothing fit.
-            _why = "".join(f"\n  {n} rejected: {str(w).splitlines()[0][:200]}"
-                           for n, _s, w in self._rejected)
+            _why = "".join(f"\n  {n} rejected: {str(w).splitlines()[0][:200]}" for n, _s, w in self._rejected)
             if self._layer_streaming_declined:
                 _why += f"\n  layer_streaming declined: {self._layer_streaming_declined}"
             for _c, _w in (getattr(self, "_arena_declined", {}) or {}).items():
                 _why += f"\n  not held whole: {_w}"
-            raise RuntimeError(
-                "ZERO FALLBACK: No strategy can fit model + KV cache on "
-                "available hardware." + _why + "\n" + self._memory_verdict(devices)
-            )
+            raise RuntimeError("ZERO FALLBACK: No strategy can fit model + KV cache on available hardware." + _why + "\n"
+                               + self._memory_verdict(devices))
 
         devices = chosen_devices
         assert chosen_strategy is not None, "Strategy must be selected"
@@ -3236,9 +3241,7 @@ class PrismSolver:
         if chosen_strategy == "op_level_tiling" and getattr(self, "_op_tiling_priced", None):
             # the tiled components at the figures the rung priced them at (`_tiled_peak_bytes`): the plan's memory,
             # its host footprint and its door read what the TilingEngine will hold, not the untiled peak
-            import dataclasses as _dc
-            component_memory = {n: (_dc.replace(m, activation_bytes=self._op_tiling_priced[n][0],
-                                                peak_op_uid=self._op_tiling_priced[n][1])
+            component_memory = {n: (dataclasses.replace(m, activation_bytes=self._op_tiling_priced[n][0], peak_op_uid=self._op_tiling_priced[n][1])
                                     if n in self._op_tiling_priced else m) for n, m in component_memory.items()}
         plan = self._build_plan(allocations, component_memory, devices, component_dtypes, profile, chosen_strategy)
         plan.kv_cache_plan = kv_cache_plan
@@ -8148,10 +8151,12 @@ class PrismSolver:
                 out[name] = f"not estimated: {exc}"
         return out
 
-    def _residency_priced(self, container, strategy: str, allocs, component_memory, devices, profile) -> Dict[str, float]:
+    def _residency_priced(self, container, strategy: str, allocs, component_memory, devices, profile, kv_cache_plan=None) -> Dict[str, float]:
         """{component: MB of its weights the card keeps resident} for each component the candidate streams from host
         memory (`zero3:`), as its plan would be granted them — the one arithmetic the plan is built with
-        (`_build_plan` then `_zero3_resident_budgets`, on a provisional plan) — for its time estimate. Priced with no
+        (`_build_plan` then `_zero3_resident_budgets`, on a provisional plan, with `kv_cache_plan` the candidate's KV
+        cache when the candidate loop prices its grant: `Zero3GrantRefused` turns that candidate down) — for its time
+        estimate. Priced with no
         resident weights, a zero3 component re-reads every block at every use: Janus-Pro-7B native on the 16 GB
         profile, its language model in zero3, was estimated at 1 062 s by lazy_sequential and ran 223 s with 11 605 MB
         of its 12 380 kept on the card (2026-11-03). Empty when the candidate streams nothing from the host."""
@@ -8162,6 +8167,7 @@ class PrismSolver:
         try:
             plan = self._build_plan(allocs, component_memory, devices, getattr(self, "_component_dtypes", None) or {},
                                     profile, strategy)
+            plan.kv_cache_plan = kv_cache_plan
             self._zero3_resident_budgets(container, plan, devices, profile)
         finally:
             for k in ("_zero3_residency", "_expert_mult"):

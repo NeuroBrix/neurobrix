@@ -132,8 +132,8 @@ def test_b2_completions_nonstream_and_stream_honor_stop():
             return None
         def slow_plan_label(self):
             return None
-        def grant_slow_consent(self):
-            pass
+        def grant_slow_consent(self, asked):
+            return True
         def _call_engine(self, _m, _p):
             return {"text": "alpha beta STOP tail", "token_ids": [1, 2, 3, 4]}
         def run_operation(self, op, work, deliver=None):

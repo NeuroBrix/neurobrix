@@ -7,11 +7,18 @@ consent or a daemon started with `--accept-slow`, which consents to everything a
 serves says so: the header `X-NeuroBrix-Slow-Plan` (`core.slow_consent.SLOW_PLAN_HEADER`) carries its label, streamed
 or not.
 
+The grant is bound to the question it answers: the door reads the pending plan's assessment with its check and hands it
+to `grant_slow_consent(asked)`, which runs on the daemon's one engine thread (the one a re-plan is adopted on) and grants
+only while that plan is still the loaded one; a re-plan adopted between the check and the grant is a new descent, never
+covered by a consent given to the plan before it.
+
 What each test would do if the code were wrong: the grant covers a re-plan's descent (red); the grant survives a
-replaced, reloaded or unloaded plan (red); a daemon started with consent asks (red); a response a slow plan serves
-carries no label, or a fast plan's carries one (red)."""
+replaced, reloaded or unloaded plan (red); a grant asked about one plan covers the plan a re-plan adopted after the
+door's check (red); a daemon started with consent asks (red); a response a slow plan serves carries no label, or a fast
+plan's carries one (red)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import types
 import urllib.request
@@ -61,7 +68,7 @@ def _descends(e) -> bool:
 def test_a_consent_to_the_pending_plan_does_not_cover_a_later_descent(monkeypatch):
     e, _ = _engine(monkeypatch)
     assert e.slow_plan_consent_pending() is SLOW
-    e.grant_slow_consent()
+    e.grant_slow_consent(e.slow_plan_consent_pending())
     assert e.slow_plan_consent_pending() is None          # the loaded plan is covered while it stays loaded
     assert not _descends(e)                               # an out-of-memory re-plan's descent is not
     with request_consent(True):
@@ -71,7 +78,7 @@ def test_a_consent_to_the_pending_plan_does_not_cover_a_later_descent(monkeypatc
 @pytest.mark.parametrize("how", ["replan", "reload", "unload"])
 def test_the_grant_is_gone_once_its_plan_is_replaced_or_unloaded(monkeypatch, how):
     e, _ = _engine(monkeypatch)
-    e.grant_slow_consent()
+    e.grant_slow_consent(e.slow_plan_consent_pending())
     if how == "replan":
         e._executor = types.SimpleNamespace(_persistent_mode=False)
         e._adopt_plan(types.SimpleNamespace(strategy="cpu_offload", primary_device="cpu"))
@@ -83,6 +90,66 @@ def test_the_grant_is_gone_once_its_plan_is_replaced_or_unloaded(monkeypatch, ho
         e.unload()
         assert e.slow_plan_consent_pending() is None and e.slow_plan_label() is None
     assert e._slow_consent_granted is False
+
+
+def test_a_grant_covers_only_the_plan_it_was_asked_about(monkeypatch):
+    e, stamps = _engine(monkeypatch)
+    asked = e.slow_plan_consent_pending()                 # the door's check
+    assert asked is SLOW
+    slower = dataclasses.replace(SLOW, strategy="cpu_execution", strategy_label="Full CPU execution")
+    stamps["plan"] = slower                               # a re-plan adopted between the check and the grant
+    e._executor = types.SimpleNamespace(_persistent_mode=False)
+    e._adopt_plan(types.SimpleNamespace(strategy="cpu_execution", primary_device="cpu"))
+    assert e.grant_slow_consent(asked) is False           # asked about the plan before it: no grant
+    assert e._slow_consent_granted is False and e.slow_plan_consent_pending() is slower   # the new descent asks
+    assert e.grant_slow_consent(slower) is True and e.slow_plan_consent_pending() is None
+
+
+class _RacedDaemon:
+    """A daemon whose re-plan is adopted between the door's pending check and its grant."""
+
+    def __init__(self):
+        self.pending, self.granted = SLOW, []
+
+    def served_name(self):
+        return "m"
+
+    def slow_plan_consent_pending(self):
+        return self.pending
+
+    def grant_slow_consent(self, asked):
+        self.granted.append(asked)
+        return asked is self.pending
+
+    def slow_plan_label(self):
+        return self.pending.strategy_label
+
+
+def test_the_door_hands_the_grant_the_plan_it_checked(monkeypatch):
+    seen = []
+    monkeypatch.setattr("neurobrix.serving.openai_api.routes.chat_completions",
+                        lambda door, handler, body: seen.append(handler.accept_slow) or {"ok": True})
+    daemon = _RacedDaemon()
+    real_pending = daemon.slow_plan_consent_pending
+
+    def checked_then_replanned():
+        got = real_pending()
+        daemon.pending = dataclasses.replace(SLOW, strategy="cpu_execution", strategy_label="Full CPU execution")
+        return got
+    daemon.slow_plan_consent_pending = checked_then_replanned
+    door = HttpDoor(daemon, host="127.0.0.1", port=0,
+                    settings={"http_host": "127.0.0.1", "http_port": 0, "http_max_queued": 8, "http_max_body_mb": 4})
+    door.open()
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{door.port}/v1/chat/completions", method="POST",
+                                     data=json.dumps({"model": "m", "messages": [], "accept_slow": True}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            resp.read()
+    finally:
+        door.close()
+    assert daemon.granted == [SLOW]                       # the grant was asked about the plan the door checked
+    assert seen == [True]                                 # the request runs on its own consent, as for a new descent
 
 
 def test_a_daemon_started_with_consent_consents_to_every_plan_and_descent(monkeypatch):
@@ -110,8 +177,8 @@ class _Daemon:
     def slow_plan_consent_pending(self):
         return None
 
-    def grant_slow_consent(self):
-        pass
+    def grant_slow_consent(self, asked):
+        return True
 
     def slow_plan_label(self):
         return self.assessment.strategy_label if self.assessment.requires_slow_consent else None

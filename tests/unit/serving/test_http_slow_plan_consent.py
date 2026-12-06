@@ -40,10 +40,12 @@ class _FakeDaemon:
     def slow_plan_label(self):
         return self._assessment.strategy_label if self._assessment.requires_slow_consent else None
 
-    def grant_slow_consent(self) -> None:
+    def grant_slow_consent(self, asked) -> bool:
+        assert asked is self._assessment          # the plan the door checked
         self._granted = True
         self._engine._slow_consent_granted = True
         self.grant_calls += 1
+        return True
 
     def _call_engine(self, method: str, params: dict):
         self.last_engine_params = dict(params)
