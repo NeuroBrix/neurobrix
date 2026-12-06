@@ -65,6 +65,15 @@ def _store(experts, max_tokens):
                             host_compute_max_tokens=max_tokens)
 
 
+class _Notes:
+    """The routing record's stand-in: every (layer, routed) the store notes, in order."""
+    def __init__(self):
+        self.calls = []
+
+    def note(self, layer, routed):
+        self.calls.append((layer, sorted(int(e) for e in routed)))
+
+
 def test_at_decode_the_experts_outside_the_slots_are_computed_on_the_host_with_the_same_bytes():
     experts, hidden, scores = _problem(tokens=1, seed=3)
     ref = _dispatch(None, experts)(hidden, scores)
@@ -107,3 +116,22 @@ def test_the_threshold_is_the_system_policy_value():
     n = expert_host_compute_max_tokens()
     assert isinstance(n, int) and n >= 0
 
+
+
+def test_the_routing_record_notes_every_routed_expert_once_whether_on_the_card_or_on_the_host():
+    """The reuse curve Prism sizes the expert cache from (core/runtime/routing_reuse.py) is written once per model:
+    it must see the call's FULL routed set, before the card/host split, once per call. What it would see if the code
+    were wrong: only the experts already on the card (a decode routed wholly off the card notes nothing), or a call
+    noted twice."""
+    experts, hidden, scores = _problem(tokens=1, seed=3)
+    store = _store(experts, max_tokens=4)
+    store.trace = notes = _Notes()
+    run = _dispatch(store, experts)
+    routed = sorted(int(e) for e in scores.topk(TOP_K, dim=-1).indices.flatten())
+    run(hidden, scores)                                     # decode: every routed expert is off the card
+    assert store.cpu_experts == TOP_K
+    assert notes.calls == [("e0.g", routed)]
+    big_h, big_s = _problem(tokens=6, seed=9)[1:]
+    run(big_h, big_s)                                       # above the threshold: uploaded, noted once
+    big = sorted(set(int(e) for e in big_s.topk(TOP_K, dim=-1).indices.flatten()))
+    assert notes.calls[1:] == [("e0.g", big)]

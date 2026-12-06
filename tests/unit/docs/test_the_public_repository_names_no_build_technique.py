@@ -122,6 +122,8 @@ EXCEPTIONS = (
     ("src/neurobrix/triton/expert_store.py", "(`trace`)", "(c) the decode's routing record (ExpertTrace)"),
     ("src/neurobrix/pytorch/strategies/expert_store.py", "store.trace", "(c) the decode's routing record (ExpertTrace)"),
     ("src/neurobrix/triton/strategies/expert_store.py", "store.trace", "(c) the decode's routing record (ExpertTrace)"),
+    ("tests/unit/runtime/test_an_off_card_expert_is_computed_on_the_host_at_decode.py", "store.trace",
+     "(c) the decode's routing record (ExpertTrace)"),
     ("src/neurobrix/triton/strategies/expert_store.py", "the trace reads the routing back", "(c) the routing record"),
     ("src/neurobrix/core/runtime/routing_reuse.py", "traces", "(c) the decode calls' routing records"),
     ("src/neurobrix/core/runtime/routing_reuse.py", "traced layers", "(c) the layers the routing record holds"),
