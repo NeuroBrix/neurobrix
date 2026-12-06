@@ -622,9 +622,8 @@ class DtypeEngine:
 
         # A device without fp64: an op the build saw produce float64 / complex128 receives its dtype
         # request narrowed (Flex.1-alpha's `arange(dtype=float64)`, 2026-10-08), under every rule below.
-        if (not self.device_has_fp64 and func is not None
-                and any(_dtype_name_of(d) in _WIDE_NAMES for d in attrs.get("output_dtypes") or ())):
-            func = self._make_fp64_ceiling(func)
+        if func is not None:
+            func = self.fp64_ceiling(func, attrs)
 
         # _to_copy always handled (required for dtype conversion)
         if op_type == "aten::_to_copy":
@@ -768,6 +767,15 @@ class DtypeEngine:
     # ========================================================================
     # AMP WRAPPERS
     # ========================================================================
+
+    def fp64_ceiling(self, func: Callable, attrs: Dict[str, Any]) -> Callable:
+        """`func` with its dtype request narrowed when this device has no fp64 and the build saw the op produce
+        float64 / complex128 (its `output_dtypes`); `func` itself otherwise. The ONE rule of both PyTorch paths:
+        `compile_op` (the compiled resolver) and the sequential dispatcher read it."""
+        if (not self.device_has_fp64
+                and any(_dtype_name_of(d) in _WIDE_NAMES for d in attrs.get("output_dtypes") or ())):
+            return self._make_fp64_ceiling(func)
+        return func
 
     def _make_fp64_ceiling(self, func: Callable) -> Callable:
         """Narrow a float64 / complex128 `dtype` request to what this device holds."""

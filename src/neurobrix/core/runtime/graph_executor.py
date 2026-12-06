@@ -5002,6 +5002,8 @@ class GraphExecutor:
         attrs = dict(attrs)  # Copy to avoid mutating source
         attrs["input_shapes"] = op_data.get("input_shapes", [])
         attrs["output_shapes"] = op_data.get("output_shapes", [])
+        if "output_dtypes" in op_data:      # the build's dtypes, read by the DtypeEngine as on the compiled path
+            attrs["output_dtypes"] = op_data["output_dtypes"]
 
         # Resolve inputs via TensorResolver
         assert self._resolver is not None
