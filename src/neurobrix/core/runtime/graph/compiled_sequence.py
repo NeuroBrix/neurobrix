@@ -17,12 +17,11 @@ Based on:
 - TorchDynamo (graph mode)
 """
 
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union, TYPE_CHECKING
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from neurobrix.core.module.temporal_stream_runner import STATE_OUT_PREFIX
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
-import copy
 import os
 import torch
 
@@ -1213,7 +1212,7 @@ class CompiledSequence(SequenceSteps):
             # path but STILL run spatial promotion below — image VAEs have
             # named "height"/"width" symbols that need rebinding when the
             # runtime spatial size differs from the build size (Sana 4Kpx).
-            from neurobrix.triton.promotion import _spatial_promotion_pass
+            from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
             _spatial_promotion_pass(self.dag, tensors, ops_metadata,
                                     symbols, set(), set())
             return
@@ -1317,7 +1316,7 @@ class CompiledSequence(SequenceSteps):
             # extent) and mochi-1-preview (256) lost their height/width rebinding and the
             # coincidence slice correction in --compiled only, and PixArt at 768x1024 died at
             # aten.addmm::0 on (2x160 @ 256x1152) while both Triton modes rendered (2026-09-26).
-            from neurobrix.triton.promotion import _spatial_promotion_pass
+            from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
             _spatial_promotion_pass(self.dag, tensors, ops_metadata,
                                     symbols, set(), set())
             return
@@ -1349,7 +1348,7 @@ class CompiledSequence(SequenceSteps):
         # matched EXACTLY: a literal equal to seq_len + 1 there is an
         # architectural constant, not a length (the head count 24 = 23 + 1
         # was rewritten as `text_len + 1` and the cross-attention mask
-        # expanded to [B, 78, 1, 77] at runtime). Mirrored in triton/promotion.py.
+        # expanded to [B, 78, 1, 77] at runtime). Shared via core/runtime/graph/promotion.py.
         def _try_promote_scalar(arg: dict, exact: bool = False) -> Optional[dict]:
             """Try to promote a scalar arg to a symbolic reference. Returns new arg or None."""
             if not isinstance(arg, dict) or arg.get("type") != "scalar":
@@ -1536,10 +1535,10 @@ class CompiledSequence(SequenceSteps):
         # and promotes adjacent (H, W) pairs at any cascade scale plus
         # H*W flattened products. Bit-perfect on build == runtime models
         # (resolver substitutes the symbol with its own trace_value).
-        # Same implementation as triton/promotion.py — single source of
+        # Same implementation as core/runtime/graph/promotion.py — single source of
         # truth, mirrored across the native CompiledSequence and the
         # triton sequential dispatcher.
-        from neurobrix.triton.promotion import _spatial_promotion_pass
+        from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
         _spatial_promotion_pass(self.dag, tensors, ops_metadata,
                                 symbols, set(), set())
 

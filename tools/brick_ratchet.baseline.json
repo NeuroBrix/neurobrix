@@ -23,7 +23,6 @@
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.backend.device_measure",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.backend.install_help",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.memory",
-   "src/neurobrix/pytorch/prism/flow_bindings.py -> neurobrix.triton.symbols",
    "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor.backend",
    "src/neurobrix/pytorch/prism/kept_launch_facts.py -> nbxtensor",
@@ -39,7 +38,6 @@
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.nbx_dtype",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.promotion",
    "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.ops",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> neurobrix.triton",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.device",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.dtype.nbx_dtype",
@@ -48,7 +46,6 @@
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion",
-   "src/neurobrix/pytorch/prism/structure.py -> neurobrix.triton.dtype",
    "src/neurobrix/triton/prism/profiler.py -> nbxtensor.memory.pool",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.residency",
@@ -474,6 +471,14 @@
    "src/neurobrix/core/runtime/graph/moe_fusion.py::detect_and_fuse_moe": [
     69,
     4
+   ],
+   "src/neurobrix/core/runtime/graph/promotion.py::_spatial_promotion_pass": [
+    409,
+    5
+   ],
+   "src/neurobrix/core/runtime/graph/promotion.py::promote_seq_len_scalars": [
+    329,
+    7
    ],
    "src/neurobrix/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
     243,
@@ -1167,14 +1172,6 @@
     64,
     4
    ],
-   "src/neurobrix/triton/promotion.py::_spatial_promotion_pass": [
-    410,
-    5
-   ],
-   "src/neurobrix/triton/promotion.py::promote_seq_len_scalars": [
-    329,
-    7
-   ],
    "src/neurobrix/triton/replay.py::maybe_run": [
     192,
     6
@@ -1265,7 +1262,7 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
+   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2486,
    "src/neurobrix/core/runtime/graph_executor.py": 3264,
    "src/neurobrix/pytorch/prism/autodetect.py": 1795,
    "src/neurobrix/pytorch/prism/solver.py": 6007,
@@ -1297,9 +1294,9 @@
    "src/neurobrix/core/module/tokenizer/tekken_bpe.py <- neurobrix.core.module.tokenizer.tiktoken_bpe._sanitize_surrogates",
    "src/neurobrix/core/runtime/executor.py <- neurobrix.core.module.temporal_stream_runner._empty_like_shape",
    "src/neurobrix/core/runtime/executor.py <- neurobrix.core.module.temporal_stream_runner._is_nbx",
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py <- neurobrix.triton.promotion._spatial_promotion_pass",
+   "src/neurobrix/core/runtime/graph/compiled_sequence.py <- neurobrix.core.runtime.graph.promotion._spatial_promotion_pass",
    "src/neurobrix/core/runtime/graph_executor.py <- neurobrix.core.device_utils._parse_device",
-   "src/neurobrix/core/runtime/graph_executor.py <- neurobrix.triton.promotion._spatial_promotion_pass",
+   "src/neurobrix/core/runtime/graph_executor.py <- neurobrix.core.runtime.graph.promotion._spatial_promotion_pass",
    "src/neurobrix/core/runtime/precision_contract.py <- nbxtensor.ops.autotune_cache._arch_fingerprint",
    "src/neurobrix/core/runtime/resolution/i2v_conditioning.py <- neurobrix.core.runtime.resolution.i2v_spec._vae_latent_stats",
    "src/neurobrix/core/runtime/resolution/i2v_conditioning.py <- neurobrix.core.runtime.resolution.i2v_spec._vae_temporal_ratio",
