@@ -53,7 +53,7 @@ if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
     import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 
-from neurobrix.kernels.classification import is_metadata_op
+from neurobrix.core.aten_names import is_metadata_op
 
 FORMAT = "nbx-precision-calibration/1"
 from neurobrix.core.paths import engine_home as _engine_home
@@ -159,7 +159,7 @@ class RangeCensus:
     def __init__(self) -> None:
         self._acc: Dict[str, torch.Tensor] = {}       # largest finite magnitude
         self._nonfinite: Dict[str, torch.Tensor] = {}  # any non-finite value seen
-        self._acc_host: Dict[str, float] = {}         # the Triton engine's census (NBXTensor outputs)
+        self._acc_host: Dict[str, float] = {}         # outputs measured on the host (`observe_host`)
         self._nonfinite_host: Dict[str, bool] = {}
         self.passes = 0
         self.dag: Optional[Dict[str, Any]] = None
@@ -215,46 +215,14 @@ class RangeCensus:
         a.masked_fill_(~torch.isfinite(a), 0.0)
         return a.amax()
 
-    @staticmethod
-    def _is_nbx(x: Any) -> bool:
-        return hasattr(x, "nbx_dtype") and hasattr(x, "data_ptr")
-
-    def observe_nbx(self, op_uid: str, result: Any) -> None:
-        """The census on the Triton engine: an NBXTensor output's largest
-        finite |x| through the engine's own kernels (abs, amax, isfinite,
-        nan_to_num — no torch, R33), one scalar read per floating output.
-        Complex outputs are measured on their real view, like the ATen
-        census. Integer, boolean and empty outputs are not recorded."""
-        if isinstance(result, (tuple, list)):
-            for r in result:
-                self.observe_nbx(op_uid, r)
-            return
-        if not self._is_nbx(result):
-            return
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        from nbxtensor.ops import wrappers as _w
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-        from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
-        x = result
-        if getattr(x, "_numel", None) == 0 or 0 in list(x.shape):
-            return
-        if getattr(x, "is_complex", lambda: False)():
-            x = x.view_as_real()
-        if x.nbx_dtype not in (NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32, NBXDtype.float64):
-            return
-        a = _nbx_elementwise_wrappers.abs_wrapper(x)
-        m = float(_nbx_reduction_wrappers.amax_wrapper(a).item())
-        nonfinite = not math.isfinite(m)
-        if nonfinite:
-            m = float(_nbx_reduction_wrappers.amax_wrapper(_nbx_elementwise_wrappers.nan_to_num_wrapper(a, nan=0.0, posinf=0.0, neginf=0.0)).item())
+    def observe_host(self, op_uid: str, magnitude: float, nonfinite: bool) -> None:
+        """An output measured on the host by the branch that ran it (the Triton branch's census,
+        `triton/range_census.observe`): its largest finite |x| and whether it held a non-finite value."""
         prev = self._acc_host.get(op_uid)
-        self._acc_host[op_uid] = m if prev is None else max(prev, m)
+        self._acc_host[op_uid] = magnitude if prev is None else max(prev, magnitude)
         self._nonfinite_host[op_uid] = self._nonfinite_host.get(op_uid, False) or nonfinite
 
     def observe(self, op_uid: str, result: Any) -> None:
-        if self._is_nbx(result) or (isinstance(result, (tuple, list)) and any(self._is_nbx(r) for r in result)):
-            self.observe_nbx(op_uid, result)
-            return
         m = self._magnitude(result)
         if m is None:
             return

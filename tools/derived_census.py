@@ -1189,10 +1189,11 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 # a cached decode step: the interceptor reads the paged cache (`kv_cache.intercept` ->
                 # `paged_kv_cache.decode`), its page derived as the session derives it (core/state/price)
                 from neurobrix.core.state.price import paged_cache_params
+                from nbxtensor.dtype.itemsize import itemsize as _nbx_itemsize
                 from nbxtensor.backend.device_files import in_force as _in_force
                 from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES as _tiles
                 _pt, _ = paged_cache_params(int(Hk), int(D), int(Dv), kd.name, (_in_force() or {}).get("memory"),
-                                            1 << 62, _tiles)       # the cache's bytes bound only a refusal
+                                            1 << 62, _tiles, _nbx_itemsize)  # the cache's bytes bound only a refusal
                 return LK.paged_decode_launches(H, Hk, Tk, D, Dv, q_vec, kd, _pt)
             route, rows = LK.sdpa_route(B, H, Tq, Tk, D, Dv, sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks,
                                         unit_flash=LK.unit_flash_takes(D, qd, kd, vd))
@@ -2516,13 +2517,14 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_
     from neurobrix.kernels import census as _census
     from neurobrix.kernels.autotune_certify import census_tuners
     from nbxtensor.backend.device_files import in_force as _in_force
+    from nbxtensor.dtype.itemsize import itemsize as _nbx_itemsize
     from nbxtensor.ops import autotune_certified as AC
     from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES as _tiles
     kv = plan["kv_cache"]
     lm, feed, reach = session["lm"], session["feed"], int(session["reach"])
     page, _ = P.paged_cache_params(int(kv["num_kv_heads"]), int(kv["k_head_dim"]), int(kv["v_head_dim"]),
                                    str(kv["dtype"]).replace("torch.", ""), (_in_force() or {}).get("memory"),
-                                   int(kv["memory_bytes"]), _tiles)
+                                   int(kv["memory_bytes"]), _tiles, _nbx_itemsize)
     pages = -(-reach // page)
     cont = {}
 
@@ -2602,7 +2604,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     P = None
     unhandled: collections.Counter = collections.Counter()
     derived = set()
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
     from neurobrix.triton.dtype import declare_hardware_profile
     declare_hardware_profile(prof)

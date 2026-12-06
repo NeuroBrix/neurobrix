@@ -37,13 +37,15 @@ from tests.unit.prism.test_the_generation_head_is_priced_at_its_one_row import _
 
 
 def test_the_reserve_is_rows_by_keys_at_the_engines_mask_item_size():
+    from nbxtensor.dtype.itemsize import itemsize as triton_width
     from neurobrix.core.state.price import session_chunk_attention_bytes as reserve
-    assert reserve(4096, 61440, "float16", "compiled") == 503316480 == 480 * 2 ** 20      # the 480 MiB of the failure
-    assert reserve(4096, 61440, "float16", "triton") == 2 * 503316480                      # its mask is float32
-    assert reserve(128, 2048, "float32", "compiled") == 128 * 2048 * 4
+    from neurobrix.pytorch.torch_dtypes import itemsize as width     # each branch hands in its own width reader
+    assert reserve(4096, 61440, "float16", "compiled", width) == 503316480 == 480 * 2 ** 20      # the 480 MiB of the failure
+    assert reserve(4096, 61440, "float16", "triton", triton_width) == 2 * 503316480                # its mask is float32
+    assert reserve(128, 2048, "float32", "compiled", width) == 128 * 2048 * 4
     for bad in ((0, 8), (8, 0)):
         with pytest.raises(ValueError):
-            reserve(*bad, "float16", "compiled")
+            reserve(*bad, "float16", "compiled", width)
 
 
 @pytest.mark.parametrize("mode,itemsize", [("compiled", 2), ("triton", 4)])

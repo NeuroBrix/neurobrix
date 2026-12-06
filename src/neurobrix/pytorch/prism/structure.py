@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, List, Dict, Optional, TYPE_CHECKING
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 if TYPE_CHECKING:
     from neurobrix.pytorch.prism.cpu_config import CPUConfig
@@ -534,19 +535,27 @@ class PrismProfile:
     @property
     def attention_operands(self) -> str:
         """The alignment every device's vendor profile declares for attention operands that
-        disagree in dtype (`precision.attention_operands`, read by the one reader
-        `nbxtensor/dtype/operands.attention_operand_alignment`). Prism prices a plan's attention widths with
+        disagree in dtype (`precision.attention_operands`, read by this branch's reader
+        `pytorch/torch_dtypes.attention_operand_alignment`). Prism prices a plan's attention widths with
         THIS profile's answer — the profile it plans for, never the one the planning process
         happens to run on (stage B P3). Devices that declare different alignments are refused
         by name. A profile with no device (a CPU plan) declares none: its answer is a word that
         is no alignment, so an attention whose operands agree is priced unchanged and one whose
         operands disagree is refused by name at the decision — as the compiled DtypeEngine
         refuses when it was given no hardware."""
-        from neurobrix.triton.dtype import profile_attention_operand_alignment
-        said = profile_attention_operand_alignment(self)     # the one reader; a mixed answer refused
-        if said is None:
+        if not self.devices:
             return f"undeclared (hardware profile {self.id!r} has no device)"
-        return said
+        from neurobrix.core.config.loader import get_vendor_config
+        answers = {}
+        for dev in self.devices:
+            key = (getattr(dev.brand, "value", dev.brand), dev.architecture)
+            answers[key] = _dtypes().attention_operand_alignment(get_vendor_config(*key))
+        if len(set(answers.values())) > 1:
+            raise ValueError(f"ZERO FALLBACK: the profile's devices disagree on "
+                             f"precision.attention_operands ({answers!r}); one plan prices one "
+                             f"answer, so a mixed profile is refused rather than decided by its "
+                             f"first device")
+        return next(iter(answers.values()))
 
     @property
     def tile_extent_lattice(self) -> int:

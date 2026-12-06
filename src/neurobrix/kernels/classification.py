@@ -11,6 +11,10 @@ Auto-aligned with dispatch.py — any op in dispatch is TRITON.
 from enum import Enum, auto
 from typing import Dict
 
+# the built graph's own op names (the alias map, the ops no kernel computes): the engine's, read by both branches
+from neurobrix.core.aten_names import (  # noqa: F401 — `canonical_aten`, `is_metadata_op` are read from here too
+    ATEN_ALIASES, METADATA_OPS as _METADATA_OPS, canonical_aten, is_metadata_op)
+
 
 class OpExecution(Enum):
     """Classification of how an ATen op is executed."""
@@ -108,66 +112,6 @@ _TRITON_OPS = {
     "_weight_norm_interface", "repeat_interleave", "flip",
 }
 
-# ============================================================================
-# METADATA OPS — no compute kernel needed
-# ============================================================================
-
-_METADATA_OPS = {
-    # View/reshape (pointer math)
-    "view", "_unsafe_view", "reshape", "flatten", "squeeze", "unsqueeze",
-    "permute", "transpose", "t", "contiguous", "expand", "expand_as",
-    "repeat", "narrow", "slice", "select", "split", "chunk", "unbind",
-    # the functional form of an in-place write into a slice / select view (a copy of the base, written)
-    "slice_scatter", "select_scatter",
-
-    # Concatenation (memory copy)
-    "cat", "stack",
-
-    # Tensor creation
-    "zeros", "ones", "empty", "full", "scalar_tensor",
-    "zeros_like", "ones_like", "empty_like", "full_like",
-    "arange", "linspace",
-
-    # Type conversion
-    "to", "_to_copy", "type_as", "float", "half", "bfloat16", "int", "long",
-
-    # Clone/copy/alias
-    "clone", "copy", "detach", "alias", "lift_fresh",
-
-    # Shape queries
-    "size", "dim", "numel", "stride", "is_contiguous",
-
-    # Attention (handled by special handler in compiled_ops.py)
-    "_scaled_dot_product_attention", "_scaled_dot_product_efficient_attention",
-    "_scaled_dot_product_flash_attention", "_scaled_dot_product_flash_attention_for_cpu",
-    "multi_head_attention_forward",
-
-    # Padding (handled by special handler or PyTorch)
-    "pad", "constant_pad_nd",
-    "reflection_pad1d", "reflection_pad2d",
-    "replication_pad1d", "replication_pad2d",
-}
-
-
-# ATen ALIAS names → canonical op names. torch exposes numpy-style
-# aliases (aten::multiply == aten::mul); vendor code calling the alias
-# records it verbatim in the graph (first hit: the HiFT SineGen
-# harmonics `torch.multiply`, MiniCPM-o voice). ONE canonical map —
-# consumed by classification, kernel dispatch AND the triton AMP
-# wrap sites, so an alias behaves exactly like its canonical op.
-ATEN_ALIASES: Dict[str, str] = {
-    "multiply": "mul", "divide": "div", "subtract": "sub",
-    "true_divide": "div", "absolute": "abs",
-    "greater": "gt", "greater_equal": "ge",
-    "less": "lt", "less_equal": "le", "not_equal": "ne",
-}
-
-
-def canonical_aten(bare_name: str) -> str:
-    """Map an ATen alias to its canonical bare op name (identity otherwise)."""
-    return ATEN_ALIASES.get(bare_name, bare_name)
-
-
 def kernel_for(op_type: str):
     """The library kernel of a built graph's op (`aten::multiply`, `custom::rms_norm`, `mul`), its ATen alias resolved
     first — the alias table is the engine's knowledge of built graphs, never the library's — or None."""
@@ -205,11 +149,3 @@ def get_execution_type(op_name: str) -> OpExecution:
     if op_name not in ATEN_CLASSIFICATION:
         raise KeyError(f"Unknown ATen op: {op_name}")
     return ATEN_CLASSIFICATION[op_name]
-
-
-def is_metadata_op(op_name: str) -> bool:
-    """Check if op is metadata-only (no kernel needed)."""
-    try:
-        return get_execution_type(op_name) == OpExecution.METADATA
-    except KeyError:
-        return False

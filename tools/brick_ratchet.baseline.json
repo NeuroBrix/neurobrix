@@ -13,12 +13,10 @@
    "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch",
    "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch.nn.functional",
    "src/neurobrix/kernels/torch_interop.py -> torch",
-   "src/neurobrix/pytorch/prism/attention_scratch.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/attention_scratch.py -> nbxtensor.ops.tiling_sizes",
    "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor.backend",
    "src/neurobrix/pytorch/prism/autodetect.py -> nbxtensor.backend.process_memory",
-   "src/neurobrix/pytorch/prism/expert_topology.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.backend.device_measure",
    "src/neurobrix/pytorch/prism/facts_probe.py -> nbxtensor.backend.install_help",
@@ -27,28 +25,16 @@
    "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/intel_refusal.py -> nbxtensor.backend",
    "src/neurobrix/pytorch/prism/kept_launch_facts.py -> nbxtensor",
-   "src/neurobrix/pytorch/prism/layer_partition.py -> nbxtensor.dtype",
-   "src/neurobrix/pytorch/prism/layer_partition.py -> nbxtensor.dtype.operands",
    "src/neurobrix/pytorch/prism/memory_budget.py -> nbxtensor",
-   "src/neurobrix/pytorch/prism/memory_estimator.py -> nbxtensor.dtype.itemsize",
    "src/neurobrix/pytorch/prism/other_card_models.py -> nbxtensor",
    "src/neurobrix/pytorch/prism/owed_facts.py -> nbxtensor.backend",
-   "src/neurobrix/pytorch/prism/profiler.py -> nbxtensor.dtype",
    "src/neurobrix/pytorch/prism/profiler.py -> nbxtensor.ops.tiling_sizes",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.nbx_dtype",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.dtype.promotion",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> nbxtensor.ops",
-   "src/neurobrix/pytorch/prism/runtime_widths.py -> neurobrix.triton",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.device",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.dtype",
-   "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.dtype.nbx_dtype",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.ops",
    "src/neurobrix/pytorch/prism/solver.py -> nbxtensor.ops.tiling_sizes",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion",
-   "src/neurobrix/pytorch/prism/structure.py -> neurobrix.triton.dtype",
    "src/neurobrix/triton/prism/profiler.py -> nbxtensor.memory.pool",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.residency",
@@ -880,7 +866,7 @@
     5
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler._create_session": [
-    115,
+    114,
     4
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler.execute": [
@@ -1232,11 +1218,11 @@
     5
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._run_multi_device": [
-    125,
+    124,
     4
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._run_single_device": [
-    163,
+    162,
     6
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence.compute_op_devices": [
@@ -1272,10 +1258,10 @@
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
    "src/neurobrix/core/runtime/graph_executor.py": 3278,
    "src/neurobrix/pytorch/prism/autodetect.py": 1801,
-   "src/neurobrix/pytorch/prism/solver.py": 6007,
+   "src/neurobrix/pytorch/prism/solver.py": 6004,
    "src/neurobrix/triton/prism/autodetect.py": 1809,
    "src/neurobrix/triton/prism/solver.py": 6141,
-   "src/neurobrix/triton/sequence.py": 2452
+   "src/neurobrix/triton/sequence.py": 2451
   },
   "mute": [
    "src/neurobrix/core/cfg/engine.py",

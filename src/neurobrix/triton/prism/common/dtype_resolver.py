@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from neurobrix.triton.prism.structure import PrismProfile
 
-from neurobrix.core.dtype import calculate_dtype_multiplier
 
 
 class DtypeResolver:

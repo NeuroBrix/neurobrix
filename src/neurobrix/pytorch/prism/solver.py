@@ -63,8 +63,8 @@ class PlanNotComputable(RuntimeError):
 
 
 from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor
+from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.config import get_prism_defaults
-from nbxtensor.dtype import itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from nbxtensor.ops import tiling_sizes as _ts
 
@@ -125,7 +125,7 @@ def _consumed_weights(comp):
                     if not isinstance(d, int) or d < 0:
                         return None          # symbolic: cannot size honestly
                     n *= d
-                entries.append((name, n * _itemsize.itemsize(t.get("dtype")),   # an unknown dtype is refused by name
+                entries.append((name, n * _dtypes().itemsize(t.get("dtype")),   # an unknown dtype is refused by name
                                 shape, t.get("dtype")))
     if not seen:
         return None
@@ -799,7 +799,7 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
             continue
         # ZERO FALLBACK: a dtype the table does not know is not silently halved or
         # assumed 4 bytes — the caller gets a refusal naming it (config/dtypes.yml).
-        width = _itemsize.itemsize(_itemsize.storage_dtype(tdata.get("dtype"), stores_fp64))
+        width = _dtypes().itemsize(_dtypes().storage_dtype(tdata.get("dtype"), stores_fp64))
         n = 1
         for d in shape:
             n *= d
@@ -1479,7 +1479,7 @@ class PrismSolver:
         A file-backed store binds each routed expert to a view of its stored bytes and copies them into
         cache slots unconverted (core/runtime/expert_files.py), so the load refuses any expert whose
         stored dtype is not the dtype the engine computes it in (`bind_views`). A plan accepted here
-        then died at load. The same rule decides both (`expert_files.held_dtype`), from the same two
+        then died at load. The same rule decides both (`compiled_weight_dtype`, the ATen loader's), from the same two
         reads: the stored dtype from the component's weights index (`read_weights_index`, the read the
         load's `locate` makes), the compute dtype from the plan — `alloc.dtype`, the per-component dtype
         the dtype door resolved (`_resolve_component_dtypes`), which the runtime's dtype engine holds a
@@ -1487,8 +1487,7 @@ class PrismSolver:
         placement) — under the engine this plan is for (`self._mode`). An index that cannot be read, or
         a routed expert it does not record, is refused too: the plan would accept what it cannot check."""
         from pathlib import Path as _P
-        from neurobrix.core.runtime.expert_files import held_dtype
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        from neurobrix.core.dtype.config import compiled_weight_dtype
         from neurobrix.nbx.weight_presence import read_weights_index
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
         names = sorted({n for l in (topo.layers if topo else []) for n in l.expert_weight_names})
@@ -1503,7 +1502,7 @@ class PrismSolver:
                 f"are mapped from the container's files, and its weights index cannot be read "
                 f"(cache path {base}): the experts' stored dtype cannot be checked against the compute dtype")
         engine = engine_of(getattr(self, "_mode", "compiled"))
-        compute = parse_dtype(alloc.dtype)
+        compute = _dtypes().canonical_name(alloc.dtype)
         unheld: Dict[Tuple[str, str], List[str]] = {}
         for n in names:
             entry = index.get(n)
@@ -1511,16 +1510,16 @@ class PrismSolver:
                 raise RuntimeError(
                     f"ZERO FALLBACK: '{name}' is planned as an expert store on {alloc.device} and its routed "
                     f"expert {n!r} has no stored dtype in its weights index")
-            stored = parse_dtype(entry["dtype"])
-            held = held_dtype(stored, compute, engine)
+            stored = _dtypes().canonical_name(entry["dtype"])
+            held = compiled_weight_dtype(stored, compute)
             if held != stored:
-                unheld.setdefault((stored.name, held.name), []).append(n)
+                unheld.setdefault((stored, held), []).append(n)
         if unheld:
             pairs = "; ".join(f"{len(ns)} stored {s_} held as {h_} (e.g. {ns[0]!r})"
                               for (s_, h_), ns in sorted(unheld.items()))
             raise RuntimeError(
                 f"ZERO FALLBACK: '{name}' is planned as an expert store on {alloc.device} under the {engine} "
-                f"engine at the plan's dtype {compute.name}, and its routed experts are not stored in the "
+                f"engine at the plan's dtype {compute}, and its routed experts are not stored in the "
                 f"dtype that engine computes them in: {pairs}. The store maps stored bytes and converts "
                 f"none (core/runtime/expert_files.py) — the load would refuse it; a file-backed expert "
                 f"must be stored in its compute dtype")
@@ -2111,14 +2110,12 @@ class PrismSolver:
 
     def _zero3_blocks(self, container, comp_name: str) -> Dict:
         """`comp_name`'s blocks (`_parse_blocks`) with every weight at the dtype its loader HOLDS it in under the dtype
-        the component runs at (`_run_dtype`): the engine's one rule, `expert_files.held_dtype` (the Triton loader's
-        `stored_dtype_in_compute`, the ATen loader's `compiled_weight_dtype`). The device's cost multiplier for the
-        stored dtype priced a float32 table run in float16 at its stored bytes, twice what crosses. Widths are read by
-        this branch's own torch-backed reader (`torch_dtypes`, R34)."""
-        from neurobrix.core.runtime.expert_files import held_dtype
-        from neurobrix.pytorch.torch_dtypes import itemsize as width
-        return held_blocks(self._parse_blocks(container, comp_name), lambda stored: width(
-            held_dtype(stored, self._run_dtype(comp_name), engine_of(getattr(self, "_mode", "compiled")))) / width(stored))
+        the component runs at (`_run_dtype`): the ATen loader's one rule, `compiled_weight_dtype`. The device's cost
+        multiplier for the stored dtype priced a float32 table run in float16 at its stored bytes, twice what crosses.
+        Widths are read by this branch's dtype rules (`torch_dtypes`)."""
+        from neurobrix.core.dtype.config import compiled_weight_dtype
+        return held_blocks(self._parse_blocks(container, comp_name), lambda stored: _dtypes().itemsize(compiled_weight_dtype(
+            _dtypes().canonical_name(stored), _dtypes().canonical_name(self._run_dtype(comp_name)))) / _dtypes().itemsize(stored))
 
 
     def _held_component_mb(self, container, comp_name: str, mem: "ComponentMemory", dev: "DeviceState",
@@ -3412,7 +3409,7 @@ class PrismSolver:
         _engine = engine_of(self._mode)
         _base = (getattr(profile.cpu, "runtime_base_mb", None) or {}).get(_engine) if profile.cpu else None
         _args = (plan, self._weight_sizes_by_component(container), container.get_shard_sizes(), _engine,
-                 _base, _itemsize.itemsize_table(), is_block_key, self._stored_dtypes_by_component(container))
+                 _base, _dtypes().itemsize_table(), is_block_key, self._stored_dtypes_by_component(container))
         _kw = dict(resident_bytes=process_footprint_now(), output_bytes=self._output_bytes(container),
                    device_bytes=unified_device_bytes(plan, profile, self._peak_loaded_bytes(container, plan, devices)),
                    file_backed=self._file_backed_experts(plan, profile, container),
@@ -3482,7 +3479,7 @@ class PrismSolver:
         # can't hold the op).
         device_caps = {dev.get_device_string(): int(dev.memory_mb * 1024 * 1024) for dev in profile.devices}
 
-        dtype_bytes = _itemsize.itemsize(target_dtype_str)
+        dtype_bytes = _dtypes().itemsize(target_dtype_str)
 
         # a component the request never loads (`_unloaded_by_request`, empty with no container) runs no op to tile
         unloaded = self._unloaded_by_request(container)
@@ -4277,7 +4274,7 @@ class PrismSolver:
             if comp.graph is not None and comp.name not in unloaded:
                 try:
                     profiler = ActivationProfiler(comp.graph)
-                    dtype_bytes = _itemsize.itemsize(comp_dtype_str)
+                    dtype_bytes = _dtypes().itemsize(comp_dtype_str)
                     # Tiling-aware budget: smallest GPU in the profile.
                     # When profile is None (legacy callers), this stays 0
                     # and the two-pass logic short-circuits to worst-case.
@@ -4725,7 +4722,7 @@ class PrismSolver:
         declared = self._kv_declared(container)
         if declared is None:
             return 0
-        return kv_token_bytes(declared[1], dtype_str, self._kv_sequences(container))
+        return kv_token_bytes(declared[1], dtype_str, self._kv_sequences(container), _dtypes().itemsize)
 
 
     #: How a declared symbol's NAME maps onto the request that will be run.
@@ -5127,7 +5124,7 @@ class PrismSolver:
         from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
         page, _ = P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
                                        get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
-                                       PAGED_DECODE_TILE_CANDIDATES)
+                                       PAGED_DECODE_TILE_CANDIDATES, _dtypes().itemsize)
         rows = P.session_prefill_rows(defaults)
         if untimed:
             # the rows this plan PRICES a served turn's prefill at: the request's when it states them (`served_prefill`
@@ -5169,7 +5166,7 @@ class PrismSolver:
         num_blocks = manifest.get('components', {}).get('transformer', {}).get('blocks', 20)
         num_heads = max(1, channels * 2)
         batch = PRISM_DEFAULTS.get("default_batch_size", 2)
-        dtype_bytes = _itemsize.itemsize(dtype_str)
+        dtype_bytes = _dtypes().itemsize(dtype_str)
         hidden_dim = channels * num_heads
 
         # Attention = seq² × heads × batch + QKV
@@ -6372,7 +6369,7 @@ class PrismSolver:
             declined[comp_name] = f"the request binds no frame count to its time symbol {decl['symbol']}"
             return None
         comp_dtype = self._run_dtype(comp_name)
-        dtype_bytes = _itemsize.itemsize(comp_dtype)
+        dtype_bytes = _dtypes().itemsize(comp_dtype)
 
         # The carried states. Inside a chunk they are its graph's outputs and inputs: the runner HANDS the states
         # and the chunk to the run that reads them, which frees each at its last use (`GraphExecutor.
@@ -6535,7 +6532,7 @@ class PrismSolver:
             cut[axis] = min(int(n), int(have)) if isinstance(have, int) else int(n)
         tic = dataclasses.replace(ic, cut_extents=cut)
         comp_dtype = self._run_dtype(comp_name)
-        dtype_bytes = _itemsize.itemsize(comp_dtype)
+        dtype_bytes = _dtypes().itemsize(comp_dtype)
 
         def tensor_bytes(tid, binding):
             n = 1
@@ -8626,7 +8623,7 @@ class PrismSolver:
         from neurobrix.pytorch.prism.runtime_widths import TilingView
         comp = next(c for c in (getattr(self, "_neural_components", None) or []) if c.name == comp_name)
         comp_dtype = (getattr(self, "_component_dtypes", None) or {}).get(comp_name) or self._target_dtype_str
-        dtype_bytes = _itemsize.itemsize(comp_dtype)
+        dtype_bytes = _dtypes().itemsize(comp_dtype)
         profiler = ActivationProfiler(comp.graph)
         engine = engine_of(getattr(self, "_mode", "compiled"))
         fusion = {u for u, _c, _f in tplan.fusion_pairs}
@@ -9440,10 +9437,9 @@ class PrismSolver:
     def _parse_blocks(self, container: "NBXContainer", comp_name: str) -> Dict:
         """Parse weight keys to identify transformer block structure, each weight's dtype read by this branch's own
         torch-backed reader (`torch_dtypes`, R34: the PyTorch branch never reaches nbxtensor)."""
-        from neurobrix.pytorch import torch_dtypes
         from neurobrix.pytorch.prism import block_parser
         return (block_parser.parse_blocks_from_index if getattr(container, "has_preloaded_plan_metadata", False)
-                else block_parser.parse_blocks)(container, comp_name, torch_dtypes)
+                else block_parser.parse_blocks)(container, comp_name, _dtypes())
 
     def _container_fits_float16(self, container: "NBXContainer") -> bool:
         """

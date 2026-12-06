@@ -26,22 +26,22 @@ import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime impo
 from neurobrix.core.dtype import engine as DE
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 from neurobrix.triton import dtype as TD
-from nbxtensor.dtype import operands as OP   # the one rule (DESIGN rule 12)
+from nbxtensor.dtype import operands as OP   # the Triton branch's rule
+from neurobrix.pytorch import torch_dtypes as PT   # the PyTorch branch's, which its DtypeEngine reads
 
 FLOATS = ("float16", "bfloat16", "float32", "float64")
 WIDTH = {"float16": 2, "bfloat16": 2, "float32": 4, "float64": 8}
 
 
 def test_the_two_engines_hold_one_rule():
-    assert DE.contraction_accumulator_dtype is OP.contraction_accumulator_dtype     # one definition, the library's
     for name in FLOATS:
-        assert DE.contraction_accumulator_dtype(name) == OP.contraction_accumulator_dtype(name), name
+        assert PT.contraction_accumulator_dtype(name) == OP.contraction_accumulator_dtype(name), name
         assert OP.contraction_accumulator_bytes(WIDTH[name]) == WIDTH[
             OP.contraction_accumulator_dtype(name)], name
     assert OP.contraction_accumulator_dtype("float16") == "float32"
     assert OP.contraction_accumulator_dtype("bfloat16") == "float32"
     for bad in ("int64", "bool", "complex64"):
-        for f in (DE.contraction_accumulator_dtype, OP.contraction_accumulator_dtype):
+        for f in (PT.contraction_accumulator_dtype, OP.contraction_accumulator_dtype):
             with pytest.raises(ValueError, match=bad):
                 f(bad)
     with pytest.raises(ValueError, match="1-byte"):

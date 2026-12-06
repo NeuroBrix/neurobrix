@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from neurobrix.pytorch.neurotax import SynonymRegistry as _NeuroTax
 from neurobrix.pytorch.prism.zero3_window import expert_store_takes
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 MB = 1024 * 1024
 
@@ -124,9 +125,8 @@ def _tensor_bytes(tid: str, tensors: Dict[str, Any], sizes: Optional[Dict[str, A
             raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has a symbolic shape {t.get('shape')} "
                                "and no weights_index entry — its bytes cannot be read")
         n *= d
-    from nbxtensor.dtype import itemsize as _itemsize   # the one table (config/dtypes.yml)
     try:
-        width = _itemsize.itemsize(t.get("dtype"))
+        width = _dtypes().itemsize(t.get("dtype"))
     except (KeyError, ValueError) as e:
         raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has dtype {t.get('dtype')!r}, of unknown "
                            f"width ({e})") from e
@@ -315,7 +315,8 @@ def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, co
     """True when `topo`'s routed experts can be mapped directly from container files without conversion (m3).
 
     Returns True when `container` has no on-disk cache (synthetic fixture); otherwise verifies `weights_index.json`
-    exists and every routed expert's stored dtype equals its held dtype on `engine`."""
+    exists and every routed expert's stored dtype equals the dtype this branch's loader holds it in
+    (`compiled_weight_dtype`; `engine` is the caller's interface, this branch has one loader)."""
     if topo is None or not topo.layers:
         return False
     base = getattr(container, "cache_path", None) if container is not None else None
@@ -324,7 +325,7 @@ def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, co
     from pathlib import Path as _P
     if not _P(base).exists():
         return True
-    from neurobrix.core.runtime.expert_files import is_stored_in_held_dtype
+    from neurobrix.core.dtype.config import compiled_weight_dtype
     from neurobrix.nbx.weight_presence import read_weights_index
     index = read_weights_index(topo.component, _P(base) / "components" / topo.component)
     if index is None:
@@ -334,7 +335,8 @@ def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, co
             entry = index.get(n)
             if not isinstance(entry, dict) or not entry.get("dtype"):
                 return False
-            if not is_stored_in_held_dtype(entry["dtype"], compute_dtype, engine):
+            stored = _dtypes().canonical_name(entry["dtype"])
+            if compiled_weight_dtype(stored, _dtypes().canonical_name(compute_dtype)) != stored:
                 return False
     return True
 

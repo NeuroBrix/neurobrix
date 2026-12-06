@@ -9,6 +9,7 @@ cards are not the only ones the cache is sized on (the sum-of-rungs defect).
 """
 import pytest
 
+from neurobrix.pytorch.torch_dtypes import itemsize
 from neurobrix.core.state.price import (StateUndeclared, kv_cache_size, kv_declaration, kv_min_tokens,
                                         kv_token_bytes)
 
@@ -19,8 +20,8 @@ TOPO = {"components": {"model": {}}, "flow": {"type": "autoregressive_generation
 
 
 def test_the_bytes_are_the_declared_geometry():
-    assert kv_token_bytes(KV, "float16", 1) == 22 * 4 * 128 * 2
-    assert kv_token_bytes(KV, "float32", 2) == 22 * 4 * 128 * 4 * 2
+    assert kv_token_bytes(KV, "float16", 1, itemsize) == 22 * 4 * 128 * 2
+    assert kv_token_bytes(KV, "float32", 2, itemsize) == 22 * 4 * 128 * 4 * 2
 
 
 def test_a_decoding_flow_without_a_declaration_is_refused_and_a_non_decoding_one_is_none():
@@ -32,7 +33,7 @@ def test_a_decoding_flow_without_a_declaration_is_refused_and_a_non_decoding_one
 
 
 def test_the_cache_never_exceeds_the_declared_window():
-    tb = kv_token_bytes(KV, "float16", 1)
+    tb = kv_token_bytes(KV, "float16", 1, itemsize)
     serve = kv_cache_size(KV, tb, 256, 128, True, 10 ** 12)
     assert serve["max_cache_len"] == 2048 and serve["initial_cache_len"] == 384
     run = kv_cache_size(KV, tb, 4096, 128, False, 10 ** 12)

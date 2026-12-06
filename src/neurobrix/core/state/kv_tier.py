@@ -156,7 +156,9 @@ def session_chunk_reserve(kv_plan) -> Optional[int]:
     if kv_plan is None or not getattr(kv_plan, "prefill_chunk", None):
         return None
     from neurobrix.core.state.price import session_chunk_attention_bytes
-    return session_chunk_attention_bytes(kv_plan.prefill_chunk, kv_plan.max_cache_len, kv_plan.dtype, "compiled")
+    from neurobrix.pytorch.torch_dtypes import itemsize
+    return session_chunk_attention_bytes(kv_plan.prefill_chunk, kv_plan.max_cache_len, kv_plan.dtype, "compiled",
+                                         itemsize)
 
 
 def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:

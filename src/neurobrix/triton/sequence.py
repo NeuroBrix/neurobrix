@@ -15,6 +15,7 @@ from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
 from neurobrix.kernels.classification import kernel_for as _kernel_for
+from neurobrix.triton.range_census import observe as _observe_census
 # When the cause is the allocator refusing, say what would have made it fit.
 # "Out of memory" alone costs the reader the whole diagnosis, and the numbers
 # that answer it are already on the exception (adaptive-memory addition 4).
@@ -3627,8 +3628,8 @@ class TritonSequence(SequenceSteps):
             if _dump_raw_on and op.output_slots:
                 self._maybe_dump_raw(op)
             if _census is not None and op.output_slots:
-                for _slot in op.output_slots:      # the precision census on the Triton engine
-                    _census.observe(op.op_uid, self._arena[_slot] if self._arena else None)
+                # the precision census on the Triton engine
+                _observe_census(_census, op.op_uid, [self._arena[_slot] for _slot in op.output_slots] if self._arena else None)
             # =============================================================
 
             # === Targeted tid lifecycle build (P-SANA-4KPX-RUNTIME) ===
@@ -3871,8 +3872,8 @@ class TritonSequence(SequenceSteps):
             if _dtids and op.output_slots:
                 self._maybe_dump_tid(op, _dtids)
             if _census is not None and op.output_slots:
-                for _slot in op.output_slots:
-                    _census.observe(op.op_uid, self._arena[_slot] if self._arena else None)
+                # the precision census on the Triton engine
+                _observe_census(_census, op.op_uid, [self._arena[_slot] for _slot in op.output_slots] if self._arena else None)
             # ===========================================
 
             # === NBX_OP_FINGERPRINT (multi-device branch) ===

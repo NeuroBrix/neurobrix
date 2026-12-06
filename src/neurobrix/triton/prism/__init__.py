@@ -49,11 +49,7 @@ from .profiler import (
     InputConfig,
     profile_component,
 )
-from .memory_estimator import (
-    compute_tensor_bytes,
-    compute_dtype_factor,
-    MemoryBreakdown,
-)
+from .memory_estimator import compute_dtype_factor
 
 __all__ = [
     # Enums
@@ -98,7 +94,5 @@ __all__ = [
     "InputConfig",
     "profile_component",
     # Memory Estimator
-    "compute_tensor_bytes",
     "compute_dtype_factor",
-    "MemoryBreakdown",
 ]

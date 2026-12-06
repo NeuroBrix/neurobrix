@@ -3,8 +3,8 @@
 NeuroBrix Dtype Module - Single Source of Truth
 
 Consolidates all dtype-related code:
-1. config.py - DTYPE_MAP, HARDWARE_SUPPORT (widths: nbxtensor.dtype.itemsize, from nbxtensor/dtype/dtypes.yml)
-2. converter.py - safe_dtype_convert(), calculate_dtype_multiplier()
+1. config.py - DTYPE_MAP, HARDWARE_SUPPORT (widths: each branch's own reader)
+2. converter.py - safe_dtype_convert()
 3. engine.py - DtypeEngine (single dtype decision engine)
 
 Previously duplicated across:
@@ -25,12 +25,7 @@ from neurobrix.core.dtype.config import (
 )
 
 # Converter - safe conversion functions
-from neurobrix.core.dtype.converter import (
-    safe_dtype_convert,
-    safe_dtype_convert_dict,
-    calculate_dtype_multiplier,
-    resolve_safe_fallback,
-)
+from neurobrix.core.dtype.converter import safe_dtype_convert
 
 # DtypeEngine (the ATen branch's engine) and the torch dtype maps resolve
 # on request: a --triton process imports this package for the string
@@ -58,9 +53,6 @@ __all__ = [
     "strip_aten_prefix",
     # Converter
     "safe_dtype_convert",
-    "safe_dtype_convert_dict",
-    "calculate_dtype_multiplier",
-    "resolve_safe_fallback",
     # DtypeEngine
     "DtypeEngine",
 ]

@@ -44,18 +44,19 @@ def test_census_observes_nbx_outputs(monkeypatch):
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.memory.allocator import DeviceAllocator
     _bind_executing_profile(monkeypatch)
+    from neurobrix.triton.range_census import observe
     c = cal.RangeCensus()
     a = np.array([[1.0, -7.5], [3.0, 0.5]], dtype=np.float32)
-    c.observe("aten.add::0", NBXTensor.from_numpy(a))
+    observe(c, "aten.add::0", NBXTensor.from_numpy(a))
     b = np.array([2.0, np.inf, -1.0], dtype=np.float32)
-    c.observe("aten.mul::1", NBXTensor.from_numpy(b))
-    c.observe("aten.mul::1", NBXTensor.from_numpy(np.array([4.0], dtype=np.float16)))
+    observe(c, "aten.mul::1", NBXTensor.from_numpy(b))
+    observe(c, "aten.mul::1", NBXTensor.from_numpy(np.array([4.0], dtype=np.float16)))
     DeviceAllocator.sync_device()
     got = c.finalize()
     assert got["aten.add::0"] == 7.5
     assert got["aten.mul::1"] == 4.0                    # the finite maximum, across two observations
     assert c.non_finite_ops() == ["aten.mul::1"]
-    c.observe("aten.arange::0", NBXTensor.from_numpy(np.arange(3, dtype=np.int64)))
+    observe(c, "aten.arange::0", NBXTensor.from_numpy(np.arange(3, dtype=np.int64)))
     assert "aten.arange::0" not in c.finalize()         # integers are not recorded
 
 

@@ -71,8 +71,10 @@ def test_the_rule_is_the_engines_not_a_constant(tmp_path):
     (`stored_dtype_in_compute`) — so the compiled plan is refused and the triton plan is not."""
     with pytest.raises(RuntimeError, match="stored float16 held as float32"):
         _plan_store(tmp_path, stored="float16", plan_dtype="float32", mode="compiled")
-    a = _plan_store(tmp_path, stored="float16", plan_dtype="float32", mode="triton")
-    assert a.strategy == "expert_store" and a.expert_files
+    from neurobrix.triton.prism.solver import PrismSolver as TritonSolver     # the Triton planner, its loader's rule
+    t = TritonSolver.__new__(TritonSolver)
+    t._mode, t._expert_topology = "triton", _solver()._expert_topology
+    t._refuse_unheld_expert_files(_indexed(tmp_path, "float16"), "model", SimpleNamespace(device="mps:0", dtype="float32"))
 
 
 def test_the_plan_reads_the_rule_the_load_reads():

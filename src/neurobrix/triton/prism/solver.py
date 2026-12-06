@@ -46,7 +46,7 @@ from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, Pri
 from nbxtensor.backend.host_memory import MemoryState, memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
-                                                host_budget_mb as _host_budget_mb_read, execution_door, host_budget_known)
+                                                execution_door, host_budget_known)
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
@@ -4881,7 +4881,7 @@ class PrismSolver:
         declared = self._kv_declared(container)
         if declared is None:
             return 0
-        return kv_token_bytes(declared[1], dtype_str, self._kv_sequences(container))
+        return kv_token_bytes(declared[1], dtype_str, self._kv_sequences(container), _itemsize.itemsize)
 
 
     #: How a declared symbol's NAME maps onto the request that will be run.
@@ -5283,7 +5283,7 @@ class PrismSolver:
         from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
         page, _ = P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
                                        get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
-                                       PAGED_DECODE_TILE_CANDIDATES)
+                                       PAGED_DECODE_TILE_CANDIDATES, _itemsize.itemsize)
         rows = P.session_prefill_rows(defaults)
         if untimed:
             # the rows this plan PRICES a served turn's prefill at: the request's when it states them (`served_prefill`
