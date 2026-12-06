@@ -24,7 +24,7 @@ class _Blocker(importlib.abc.MetaPathFinder):
 
     def find_spec(self, fullname, path=None, target=None):
         head = fullname.split(".", 1)[0]
-        if head == "nbxtensor" or fullname == "neurobrix.triton" or fullname.startswith("neurobrix.triton.") or fullname == "neurobrix.kernels" or fullname.startswith("neurobrix.kernels."):
+        if head in ("nbxtensor", "triton") or fullname == "neurobrix.triton" or fullname.startswith("neurobrix.triton.") or fullname == "neurobrix.kernels" or fullname.startswith("neurobrix.kernels."):
             self.blocked.append(fullname)
             raise ImportError(f"RL4: {fullname!r} is blocked on the PyTorch/common import path")
         return None
@@ -74,7 +74,6 @@ def discover_modules(src_root: Path) -> list[str]:
 def _run_child_walk(src_dir: Path, names: list[str], extra_paths: list[str]) -> int:
     blocker = _Blocker()
     sys.meta_path.insert(0, blocker)
-    sys.modules["triton"] = None
     for ep in extra_paths:
         if ep not in sys.path:
             sys.path.insert(0, ep)
