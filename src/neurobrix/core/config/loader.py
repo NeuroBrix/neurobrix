@@ -125,7 +125,7 @@ def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], mode
     by_model = device_arch_string(model)
     family = None
     if wanted or by_model:
-        side = _facts_twin().__name__.split(".")[1]   # the branch door's side (`neurobrix.<side>.prism.hardware_facts`)
+        side = _side()
         for path in sorted((CONFIG_ROOT / "vendors" / vendor).glob("*.yml")):
             try:
                 cfg = _parsed_vendor_file(str(path), side)   # parsed once per process and side, never edited
@@ -210,8 +210,8 @@ def vendor_file(path) -> Dict[str, Any]:
 
 @lru_cache(maxsize=128)
 def _parsed_vendor_file(path: str, side: str) -> Dict[str, Any]:
-    """One vendor file as the branch `side` reads it, parsed once per process and side: the engine's file; on the
-    Triton side only, merged with the library's half of the same device (nbxtensor/backend/devices/<vendor>/<name>.yml,
+    """One vendor file as the branch `side` (`_side`) reads it, parsed once per process and side: the engine's file;
+    off the PyTorch side, merged with the library's half of the same device (nbxtensor/backend/devices/<vendor>/<name>.yml,
     API.md section 11: its launch facts, the keys the library reads; a key written in both refused by name). The
     PyTorch side never reaches the library (red line 34): what it reads of the library's half answers there by policy
     (vendors/policies.yml). Never handed out: callers get a copy (`get_vendor_config`) or one leaf value
@@ -250,8 +250,18 @@ def _facts_twin():
     return branch_door.module("prism", "hardware_facts")
 
 
+def _side() -> str:
+    """"pytorch" when this process runs the PyTorch side — the branch door's choice, or in a process that chose none,
+    the PyTorch prism loader's declaration (`declare_facts`) — and reads the engine's half of a vendor file alone (red
+    line 34); "triton" else: the Triton side, and a tool that ran no branch's loader, read the device whole."""
+    from neurobrix import branch_door
+    if branch_door.chosen() is not None:
+        return branch_door.chosen()
+    return "pytorch" if getattr(_DECLARED_TO[0], "__name__", "").startswith("neurobrix.pytorch.") else "triton"
+
+
 @lru_cache(maxsize=256)
-def _resolved_vendor_file(path: str, twin: str, facts_token: int) -> Dict[str, Any]:
+def _resolved_vendor_file(path: str, twin: str, side: str, facts_token: int) -> Dict[str, Any]:
     """One vendor file as the engine reads it: stated (`_parsed_vendor_file`, the side's) > read from this machine >
     measured once > launch > documented (Triton) > policy (the branch's `hardware_facts.resolve`, module `twin`: the
     library's `device_files.merged` on the Triton branch, torch's twin of it on the PyTorch branch), once per file,
@@ -260,13 +270,13 @@ def _resolved_vendor_file(path: str, twin: str, facts_token: int) -> Dict[str, A
     import importlib
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     p = Path(path)
-    return importlib.import_module(twin).resolve(p.parent.name, p.stem, _parsed_vendor_file(path, twin.split(".")[1]),
+    return importlib.import_module(twin).resolve(p.parent.name, p.stem, _parsed_vendor_file(path, side),
                                                  PLATFORM_OF_VENDOR.get(p.parent.name))
 
 
 def _vendor_file_in_force(path: str) -> Dict[str, Any]:
     twin = _facts_twin()
-    return _resolved_vendor_file(path, twin.__name__, twin.token())
+    return _resolved_vendor_file(path, twin.__name__, _side(), twin.token())
 
 
 _ABSENT = object()
