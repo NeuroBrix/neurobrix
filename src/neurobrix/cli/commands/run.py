@@ -22,7 +22,6 @@ from neurobrix.cli.utils import find_model, refuse_unread_flags, plan_why_unsaid
 
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
 from neurobrix import branch_door as _branch_door
 
 
@@ -616,14 +615,29 @@ def _record_triton_growth(growth, cache_path, hw_profile):
 def growth_baseline(execution_mode, hw_profile):
     """What the runtime itself grows to outside every allocator (core/runtime/runtime_growth.py), read before the
     executor exists, on the Triton engine with discrete accelerators; None elsewhere (a census shadow measures nothing)."""
+    if execution_mode in ("compiled", "sequential"):
+        return None              # the PyTorch branch records its own reading (`compiled_sampler`); no Triton import here
     from neurobrix.kernels import census as _census_g
-    if execution_mode in ("compiled", "sequential") or _census_g.active() or not getattr(hw_profile, "devices", None) or any(
+    if _census_g.active() or not getattr(hw_profile, "devices", None) or any(
             getattr(d, "has_unified_memory", False) for d in hw_profile.devices):
         return None
+    from nbxtensor import device as _nbx_device
     from neurobrix.core.runtime import runtime_growth as _rg
     # the PROFILE's cards (rule 1): reading every visible card made the run open a context on each of them
     _gdevs = [int(d.index) for d in hw_profile.devices if int(d.index) < _nbx_device.count()]
     return (_rg, _gdevs, _rg.untracked_mb(_gdevs)) if _gdevs else None
+
+
+def run_device_peak(execution_mode, sampled_peak):
+    """The run's device peak in bytes, each engine through its own allocator: the PyTorch branch through torch (CUDA's
+    reserved peak over every card, else the MPS sampler), the Triton branch through its allocator; None unread."""
+    if execution_mode in ("compiled", "sequential"):
+        import torch
+        from neurobrix.core.runtime.graph_executor import process_peak_reserved
+        return (max(process_peak_reserved(d) for d in range(torch.cuda.device_count()))
+                if torch.cuda.is_available() else (sampled_peak.stop() if sampled_peak is not None else None))
+    from nbxtensor import memory as _nbx_memory
+    return _nbx_memory.peak_device_bytes()
 
 
 def compiled_sampler(execution_mode):
@@ -1171,8 +1185,8 @@ def cmd_run(args):
             from neurobrix.core.device_utils import sync_plan
             sync_plan(execution_plan)                 # the plan's devices, never the runtime's current one
         else:
-            if _nbx_device.count() > 0:
-                _nbx_device.drain()
+            from neurobrix.triton.device_ops import drain_current
+            drain_current()
 
     if turns is not None:
         return play_turns(args, turns, executor, pkg, execution_plan, inputs, _drain_device)
@@ -1195,13 +1209,7 @@ def cmd_run(args):
     # The run's four timings on one parseable line (core/runtime/run_timings.py), read by the gate (NBX_LOG=debug).
     log.debug(run_timings.format_line(run_timings.measured()))
     # The run's device peak (rule 3: every gate cell writes it to the register), each engine through its own allocator.
-    if execution_mode in ("compiled", "sequential"):
-        import torch
-        from neurobrix.core.runtime.graph_executor import process_peak_reserved
-        _peak = (max(process_peak_reserved(d) for d in range(torch.cuda.device_count()))
-                 if torch.cuda.is_available() else (_sampled_peak.stop() if _sampled_peak is not None else None))
-    else:
-        _peak = _nbx_memory.peak_device_bytes()
+    _peak = run_device_peak(execution_mode, _sampled_peak)
     log.debug(run_timings.format_peak(None if _peak is None else _peak / 2**20))
     _record_compiled_growth(_sampled_peak, cache_path, hw_profile)
     _record_triton_growth(_growth, cache_path, hw_profile)

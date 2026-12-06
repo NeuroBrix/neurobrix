@@ -19,7 +19,6 @@ import logging
 import sys
 import time
 from pathlib import Path
-from nbxtensor import device as _nbx_device
 from neurobrix import branch_door as _branch_door
 
 log = logging.getLogger(__name__)
@@ -55,8 +54,8 @@ def _drain_device(execution_mode: str) -> None:
         if torch.cuda.is_available():
             torch.cuda.synchronize()
     else:
-        if _nbx_device.count() > 0:
-            _nbx_device.drain()
+        from neurobrix.triton.device_ops import drain_current
+        drain_current()
 
 
 def _load_and_preprocess_image(image_path: str, cache_path: Path):
