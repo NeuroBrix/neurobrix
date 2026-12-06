@@ -62,7 +62,6 @@ def test_devices_that_disagree_are_refused(monkeypatch):
         profile_attention_operand_alignment(profile(spec))
 
 
-
 def test_pytorch_attention_operand_alignment_matches_library():
     import pytest
     from nbxtensor.dtype.operands import attention_operand_alignment as triton_reader
