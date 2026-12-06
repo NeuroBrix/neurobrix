@@ -29,6 +29,7 @@ COMMON_AND_PYTORCH_UNHOOKED_MODULES = [
     "neurobrix.core.runtime.symbols",
     "neurobrix.pytorch.device",
     "neurobrix.pytorch.kv_host_tier",
+    "neurobrix.pytorch.kv_session",
     "neurobrix.pytorch.mapped_pages",
     "neurobrix.pytorch.oom_advice",
     "neurobrix.pytorch.seeded_draw",
