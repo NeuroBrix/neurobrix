@@ -158,13 +158,8 @@ def test_the_pytorch_solver_hands_its_own_reader_to_the_parse_and_the_held_width
     assert handed == [("parse_blocks", TORCH_DTYPES), ("parse_blocks_from_index", TORCH_DTYPES)]
     monkeypatch.undo()
 
-    class Refused:
-        def __getattr__(self, name):
-            raise AssertionError(f"R34: the PyTorch solver read nbxtensor's dtype reader ({name})")
-
     c = _container(tmp_path, HEADER, INDEX)
     parsed = pt_bp.parse_blocks(c, "model", TORCH_DTYPES)
-    monkeypatch.setattr(solver_mod, "library_widths", Refused)        # any read of the library widths refused
     solver = solver_mod.PrismSolver()
     monkeypatch.setattr(solver, "_parse_blocks", lambda _c, _n: parsed)
     monkeypatch.setattr(solver, "_run_dtype", lambda _n: "float16")

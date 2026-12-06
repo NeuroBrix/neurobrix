@@ -719,6 +719,64 @@ def _resolve_plan_hw_profile(args, execution_mode: str, cache_path: Path):
     return launch_profile(hardware_id, execution_mode, container_dir=cache_path)
 
 
+def model_context(cache_path, components, args) -> Optional[dict]:
+    """The context a request without --prompt nor --turns is planned for: the window the model declares
+    (`lm_facts.declared_context`, its config's max_position_embeddings), capped by --max-context
+    (`price.effective_kv_window`, the serving session's rule). {"tokens", "declared", "max_context"}, or None when the
+    request carries a prompt or the model declares no context window."""
+    if getattr(args, "prompt", None) or getattr(args, "turns", None) is not None:
+        return None
+    from neurobrix.core.runtime.lm_facts import declared_context
+    from neurobrix.core.state.price import effective_kv_window, validate_max_context
+    topo_path = Path(cache_path) / "topology.json"
+    topology = json.loads(topo_path.read_text(encoding="utf-8")) if topo_path.exists() else {}
+    declared = declared_context(container_defaults(cache_path), topology, [c.name for c in components])
+    if not declared:
+        return None
+    cap = validate_max_context(getattr(args, "max_context", None))
+    return {"tokens": effective_kv_window(declared, cap), "declared": declared, "max_context": cap}
+
+
+def context_line(context: dict) -> str:
+    """The plan text's line saying which context a prompt-less plan was made for."""
+    cap = context["max_context"]
+    source = ("the model's own context window (its config's max_position_embeddings)" if cap is None or
+              cap >= context["declared"] else
+              f"--max-context {cap}, below the model's own context window of {context['declared']} tokens (its "
+              f"config's max_position_embeddings)")
+    return (f"context         {context['tokens']} tokens: {source}. No --prompt was given, so this is the plan of a "
+            f"session at that context, as neurobrix serve plans it (a prompt is prefilled in chunks); give --prompt "
+            f"to plan one run of that prompt")
+
+
+def _say_the_plan(args, planned: dict) -> int:
+    """--explain-plan: the plan, and nothing after it: no weights load, no card is touched beyond what the hardware
+    profile read. What is printed is the plan object the runtime would have received, after the context it was made
+    for when no prompt was given (`context_line`)."""
+    explain_plan, plan_record = _branch_door.names("prism", "solver", "explain_plan", "plan_record")
+    log.debug("[plan] --explain-plan: the placement decision, read from the plan the runtime would receive")
+    context, execution_plan = planned["context"], planned["execution_plan"]
+    if getattr(args, "json", False):
+        from neurobrix.cli.json_out import emit
+        emit("explain-plan", {"model": getattr(args, "model", None), **plan_record(execution_plan),
+                              **({"context": context} if context else {})})
+    else:
+        if context:
+            print(context_line(context))
+        print(explain_plan(execution_plan))
+    return 0
+
+
+def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context):
+    """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
+    if context is not None:
+        solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
+        return solve_served(container, hw_profile, input_config, mode=execution_mode, replan=replan)
+    PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
+    return PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode,
+                                     replan=replan), input_config
+
+
 def plan_container(
     container_or_path,
     args,
@@ -730,13 +788,15 @@ def plan_container(
     replan: bool = False,
     open_processors: bool = True,
     check_execution_door: bool = False,
+    context_without_prompt: bool = False,
 ) -> dict:
-    """Shared planning brick used by `neurobrix run --explain-plan`, `neurobrix run`, and `neurobrix plan`."""
+    """Shared planning brick used by `neurobrix run --explain-plan`, `neurobrix run`, and `neurobrix plan`.
+    `context_without_prompt` (--explain-plan): a request with no --prompt nor --turns on a model that declares a context
+    window is planned as a serving session at that context (`model_context`, the prism's `solve_served`), never
+    refused for its missing prompt; the result's "context" names it (None otherwise)."""
     from neurobrix.core.runtime.output_dispatch import resolve_mode, validate_required_inputs
     from neurobrix.nbx import NBXContainer
     from neurobrix.processors import open_declared
-
-    PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
 
     container = container_or_path if isinstance(container_or_path, NBXContainer) else NBXContainer.load(str(container_or_path))
     manifest = container.get_manifest() or {}
@@ -745,18 +805,20 @@ def plan_container(
     if family is None:
         raise _PlanGateRefusal(f"'family' missing in manifest for '{label}'.")
 
+    cache_path = container._cache_path
+    assert cache_path is not None
+    neural_components = container.get_neural_components()
+    context = model_context(cache_path, neural_components, args) if context_without_prompt else None
+
     try:
         if validate_inputs:
-            validate_required_inputs(family, args)
+            validate_required_inputs(family, args, waived=("--prompt",) if context else ())
         mode = resolve_mode(family, args)
     except RuntimeError as e:
         raise _PlanGateRefusal(str(e)) from e
 
-    cache_path = container._cache_path
-    assert cache_path is not None
     _check_build_mode_gates(cache_path, str(label), family, mode)
 
-    neural_components = container.get_neural_components()
     log.debug(f"   Components: {[c.name for c in neural_components]}")
     if open_processors:
         open_declared(manifest, cache_path, [c.name for c in neural_components])
@@ -770,7 +832,7 @@ def plan_container(
     note_the_size(cached_defaults, args)
     input_config = request_input_config(args, manifest, family, cache_path)
 
-    execution_plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, replan=replan)
+    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context)
     if check_execution_door and getattr(execution_plan, "execution_door", None):
         raise RuntimeError(execution_plan.execution_door)
     return {
@@ -783,6 +845,7 @@ def plan_container(
         "cached_defaults": cached_defaults,
         "input_config": input_config,
         "execution_plan": execution_plan,
+        "context": context,
     }
 
 
@@ -907,6 +970,7 @@ def cmd_run(args):
             replan=not getattr(args, "explain_plan", False),
             open_processors=True,
             check_execution_door=not getattr(args, "explain_plan", False),
+            context_without_prompt=bool(getattr(args, "explain_plan", False)),
         )
     except _PlanGateRefusal as e:
         log.error(f"Error: {e}")
@@ -956,17 +1020,7 @@ def cmd_run(args):
         log.debug(f"   {comp_name} → {alloc.device}")
 
     if getattr(args, "explain_plan", False):
-        # The plan, and nothing after it: no weights load, no card is touched
-        # beyond what the hardware profile read. What is printed is the plan
-        # object the runtime would have received.
-        explain_plan, plan_record = _branch_door.names("prism", "solver", "explain_plan", "plan_record")
-        log.debug("[plan] --explain-plan: the placement decision, read from the plan the runtime would receive")
-        if getattr(args, "json", False):
-            from neurobrix.cli.json_out import emit
-            emit("explain-plan", {"model": getattr(args, "model", None), **plan_record(execution_plan)})
-        else:
-            print(explain_plan(execution_plan))
-        return 0
+        return _say_the_plan(args, planned)
 
     # 3. Slow-plan consent gate + Load RuntimePackage
     from neurobrix.cli.slow_consent import gate_run_plan

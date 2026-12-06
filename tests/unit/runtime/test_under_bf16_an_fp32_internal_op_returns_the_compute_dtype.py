@@ -110,12 +110,10 @@ def test_the_graph_dtype_is_read_by_name_from_the_container():
 
 
 def test_the_two_engines_twins_are_one_rule():
-    """Both engines hand out the library's rule (nbxtensor/dtype/outputs.py): one definition,
+    """Each engine hands out its own branch's rule (`pytorch/torch_dtypes`, the Triton branch's library),
     held here to answer equally everywhere."""
     pytest.importorskip("torch")
-    from nbxtensor.dtype import outputs
     from neurobrix.core.dtype import engine as E
-    assert E.amp_fp32_output_dtype is T.amp_fp32_output_dtype is outputs.amp_fp32_output_dtype
     for c, g, safe, narrowed, built in itertools.product(
             _HALF, _GRAPHS, (False, True), (False, True), (None,) + _GRAPHS):
         assert (E.amp_fp32_output_dtype(c, g, safe, narrowed, built)

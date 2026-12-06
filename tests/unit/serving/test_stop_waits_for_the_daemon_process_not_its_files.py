@@ -1,4 +1,4 @@
-"""`neurobrix stop` returns once the daemon's PROCESS is gone, not only its files.
+"""`neurobrix stop` returns once the daemon's PROCESS is gone, not only its files — and not only its main thread.
 
 Before: `stop` asked the daemon to shut down, then polled `DaemonClient.is_running()`, which is False as
 soon as the pid file or the socket file is missing. The daemon removes both in its cleanup, BEFORE its
@@ -6,7 +6,9 @@ process exits: `stop` said "Stopped the serving daemon." while the process was s
 its device context.
 
 Now: `stop` reads the daemon's pid before the request and waits until the files are gone AND that process
-is gone. An exited process its parent has not reaped yet (a zombie) holds nothing: it counts as gone.
+is gone. An exited process its parent has not reaped yet (a zombie) holds nothing: it counts as gone. Its main thread
+reading Z in /proc/<pid>/stat is not that: another thread of the process may still run (and hold the model's memory);
+the process has exited once no thread of it runs.
 """
 from __future__ import annotations
 
@@ -58,6 +60,56 @@ def test_stop_waits_while_the_process_lives_after_its_files_are_gone(monkeypatch
     finally:
         proc.kill()
         proc.wait()
+
+
+# A fake daemon: on the shutdown request (a line on its stdin) its main thread ends first, as the main thread of an
+# exiting process can end before its other threads do; another thread of its process lives on for a moment (where an
+# exiting daemon releases the device context and the host memory of a large model: seconds on a 35 GB model, its pid
+# already gone from its files and its main thread already a zombie), then ends the process.
+_FAKE_DAEMON = r"""
+import ctypes, os, platform, sys, threading, time
+NR_EXIT = {"x86_64": 60, "aarch64": 93}[platform.machine()]
+sys.stdin.readline()
+def _lingers():
+    time.sleep(float(sys.argv[1]))
+    os._exit(0)
+threading.Thread(target=_lingers).start()
+ctypes.CDLL(None).syscall(NR_EXIT, 0)
+"""
+
+
+@pytest.mark.skipif(not (_LINUX and __import__("platform").machine() in ("x86_64", "aarch64")),
+                    reason="ends the fake daemon's main thread alone through the Linux exit system call")
+def test_stop_waits_while_a_thread_of_the_daemon_outlives_its_main_thread(monkeypatch):
+    """The daemon's main thread has ended (its pid then reads as a zombie in /proc/<pid>/stat) while another thread of
+    its process still runs: the process has not exited. `stop` returns only once the whole process has: its parent
+    (this test) can then collect its exit status."""
+    proc = subprocess.Popen([sys.executable, "-c", _FAKE_DAEMON, "1.5"], stdin=subprocess.PIPE, text=True)
+    try:
+        files = iter([True])                         # stop's own first look sees a running daemon, then no files
+        monkeypatch.setattr(DaemonClient, "is_running", staticmethod(lambda: next(files, False)))
+        monkeypatch.setattr(DaemonClient, "get_pid", staticmethod(lambda: proc.pid))
+
+        def _shutdown():
+            proc.stdin.write("shutdown\n")
+            proc.stdin.flush()
+            deadline = time.monotonic() + 5
+            while _state(proc.pid) != "Z":           # the main thread has ended; another thread still runs
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            return True
+
+        monkeypatch.setattr(serve_cmd, "_send_socket_shutdown", _shutdown)
+        t0 = time.monotonic()
+        assert serve_cmd.stop_daemon(quiet=True) is True
+        returned_at = time.monotonic() - t0
+        assert proc.poll() is not None, (
+            f"stop returned {returned_at:.2f} s in, while a thread of the daemon process was still running")
+        assert returned_at < 5.0                     # the shutdown wait, not the escalation
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdin.close()
 
 
 @pytest.mark.skipif(not _LINUX, reason="reads the process state from /proc")

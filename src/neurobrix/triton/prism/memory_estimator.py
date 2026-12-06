@@ -2,15 +2,12 @@
 NeuroBrix Prism - Memory Estimator
 Tensor memory calculation utilities.
 
-Dtype widths come from the library table nbxtensor/dtype/dtypes.yml through nbxtensor.dtype.itemsize (one table).
+Dtype widths come from the tensor library's dtype table (`nbxtensor.dtype.itemsize`).
 """
 
 from typing import List, Optional
-from dataclasses import dataclass
 
-from neurobrix.core.config.system import bytes_to_mb, bytes_to_gb
 from nbxtensor.dtype.itemsize import itemsize, known_dtypes
-
 
 def estimate_op_workspace_bytes(
     mode: str,
@@ -95,31 +92,6 @@ def estimate_op_workspace_bytes(
     return 0
 
 
-def compute_tensor_bytes(shape: List[int], dtype: str) -> int:
-    """
-    Compute memory for a tensor in bytes.
-
-    ZERO HARDCODE: the width from the library table nbxtensor/dtype/dtypes.yml; an unknown dtype is refused by name.
-
-    Args:
-        shape: Tensor shape as list of integers
-        dtype: Dtype string (e.g., "float16", "float32", "bfloat16")
-
-    Returns:
-        Size in bytes
-    """
-    bytes_per_element = itemsize(dtype)
-
-    numel = 1
-    for dim in shape:
-        numel *= dim
-
-    return numel * bytes_per_element
-
-
-_UNSPECIFIED_WIDTH = 4          # fp32: a request that names no dtype plans at the widest
-
-
 def _bytes_of(dtype, role: str) -> int:
     """The byte width of `dtype`, or a refusal naming it.
 
@@ -137,13 +109,6 @@ def _bytes_of(dtype, role: str) -> int:
     no plan that works today reaches this refusal. A short name arriving later is a real
     defect at its source, and it now says so instead of halving itself.
     """
-    if dtype is None:
-        # ABSENCE is not an unrecognised name, and this refusal is only about names.
-        # A request that names no dtype has always been planned at the widest width, and
-        # that is the safe direction for a memory plan: it over-estimates. Under-estimating
-        # is what let mochi's VAE accept a plan 40x too small. Callers that legitimately
-        # pass None: `InputConfig()` with no dtype (profiler.py:686).
-        return _UNSPECIFIED_WIDTH
     try:
         return itemsize(dtype)
     except (ValueError, TypeError):
@@ -174,45 +139,3 @@ def compute_dtype_factor(source_dtype: str, target_dtype: str) -> float:
     source_bytes = 2 if source_dtype is None else _bytes_of(source_dtype, "source")
     target_bytes = 4 if target_dtype is None else _bytes_of(target_dtype, "target")
     return target_bytes / source_bytes
-
-
-@dataclass
-class MemoryBreakdown:
-    """Memory breakdown for a component."""
-    component_name: str
-    weight_bytes: int
-    activation_bytes: int
-    overhead_bytes: int
-
-    @property
-    def total_bytes(self) -> int:
-        return self.weight_bytes + self.activation_bytes + self.overhead_bytes
-
-    @property
-    def total_mb(self) -> float:
-        return bytes_to_mb(self.total_bytes)
-
-    @property
-    def total_gb(self) -> float:
-        return bytes_to_gb(self.total_bytes)
-
-    @property
-    def weight_mb(self) -> float:
-        return bytes_to_mb(self.weight_bytes)
-
-    @property
-    def activation_mb(self) -> float:
-        return bytes_to_mb(self.activation_bytes)
-
-    @property
-    def overhead_mb(self) -> float:
-        return bytes_to_mb(self.overhead_bytes)
-
-    def __repr__(self) -> str:
-        return (
-            f"MemoryBreakdown({self.component_name}: "
-            f"weights={self.weight_mb:.0f}MB, "
-            f"activations={self.activation_mb:.0f}MB, "
-            f"overhead={self.overhead_mb:.0f}MB, "
-            f"total={self.total_mb:.0f}MB)"
-        )

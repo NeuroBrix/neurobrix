@@ -33,10 +33,7 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
            "hardware_facts.py": {"_platform", "_props_facts", "_torch_facts", "_torch_version", "measurements_owed",
                                  "merged", "_policy_value", "_set", "_value",
                                  "_probe_ops", "_beyond", "_ceil2", "op_workspace_measured",
-                                 "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here"},
-           # the PyTorch Prism imports the library's widths where a plan prices them, never at its import (red line
-           # 34); the Triton Prism imports them at its top
-           "memory_estimator.py": {"library_widths"}}
+                                 "conv3d_workspace_measured", "private_reserve_measured", "compiled_memory_here"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
@@ -53,7 +50,7 @@ TRITON_ONLY = {
     "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal"},
     "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
-    "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap"},
+    "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap", "_wider"},
     "solver.py": {"_held_weight_sizes", "_vendor_arch"},
 }
 

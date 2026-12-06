@@ -13,10 +13,10 @@ import itertools
 import os
 
 import pytest
-import yaml
 
 from neurobrix.core.dtype import engine as CE
-from nbxtensor.dtype import operands as OP   # the one rule (DESIGN rule 12)
+from nbxtensor.dtype import operands as OP   # the Triton branch's rule
+from neurobrix.pytorch import torch_dtypes as PT   # the PyTorch branch's, which its DtypeEngine reads
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
 _VENDORS = os.path.join(os.path.dirname(CE.__file__), "..", "..", "config", "vendors")
@@ -42,18 +42,17 @@ def test_every_vendor_profile_declares_the_alignment():
 def test_an_undeclared_or_unknown_alignment_is_refused_by_name():
     for prof in ({"architecture": "x", "precision": {}}, {"architecture": "x"},
                  {"architecture": "x", "precision": {"attention_operands": "fastest"}}):
-        for eng in (OP, CE):
+        for eng in (OP, PT):
             with pytest.raises(ValueError, match="precision.attention_operands"):
                 eng.attention_operand_alignment(prof)
 
 
 def test_the_two_engines_take_the_same_decision():
-    assert CE.attention_operand_dtypes is OP.attention_operand_dtypes        # one definition, the library's
     for q, k, v in itertools.product(_FLOATS, repeat=3):
         for r in (None,) + _FLOATS:
             for a in OP.ATTENTION_OPERAND_ALIGNMENTS:
-                assert OP.attention_operand_dtypes(q, k, v, a, r) == CE.attention_operand_dtypes(q, k, v, a, r)
-    for eng in (OP, CE):
+                assert OP.attention_operand_dtypes(q, k, v, a, r) == PT.attention_operand_dtypes(q, k, v, a, r)
+    for eng in (OP, PT):
         assert eng.attention_operand_dtypes("float16", "float16", "float32", "narrowest") == ("float16",) * 3 + (None,)
         assert eng.attention_operand_dtypes("float16", "float16", "float32", "widest") == ("float32",) * 3 + (None,)
         assert eng.attention_operand_dtypes("bfloat16", "float16", "float32", "narrowest")[0] == "bfloat16"

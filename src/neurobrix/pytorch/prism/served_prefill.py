@@ -25,6 +25,7 @@ Contract.
 import dataclasses
 import logging
 from typing import Any, Callable, Tuple
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def chunk_mask_bytes(input_config, mode: str) -> int:
     rows, keys = (int(getattr(input_config, f, 0) or 0) for f in ("seq_len", "prefill_keys"))
     from neurobrix.pytorch.prism.host_footprint import engine_of
     from neurobrix.core.state.price import session_chunk_attention_bytes
-    return (session_chunk_attention_bytes(rows, keys, input_config.prefill_key_dtype, engine_of(mode))
+    return (session_chunk_attention_bytes(rows, keys, input_config.prefill_key_dtype, engine_of(mode), _dtypes().itemsize)
             if rows and keys else 0)
 
 
@@ -70,16 +71,18 @@ def price_chunk_mask(component_memory, declared, input_config, mode: str, overhe
     mem.overhead_bytes = overhead(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
 
 
-def solve_served(container, profile, input_config, mode: str = "compiled") -> Tuple[Any, Any]:
+def solve_served(container, profile, input_config, mode: str = "compiled", replan: bool = True) -> Tuple[Any, Any]:
     """(plan, input config) of a serving session — what the daemon calls: Prism's served plan, the prefill chunk
-    raised while the plan holds."""
+    raised while the plan holds. `replan=False`: the plan of the pool's facts, never re-solved on what is free now (a
+    prompt-less --explain-plan, as `solve_smart`'s)."""
     from neurobrix.pytorch.prism.solver import PrismSolver
     solver = PrismSolver()
     # every solve of the raise reads one fused copy of a MoE graph: each copied and fused it again, Qwen3-Coder-30B-A3B
     # served --compiled spent 10+ minutes of one core before its card was touched (py-spy, 2026-11-13)
     solver.keeps_fusions = True
     return raise_while_the_plan_holds(
-        lambda cfg: solver.solve_smart(container, profile, cfg, serve_mode=True, mode=mode), input_config)
+        lambda cfg: solver.solve_smart(container, profile, cfg, serve_mode=True, mode=mode, replan=replan),
+        input_config)
 
 
 def raise_while_the_plan_holds(solve: Callable[[Any], Any], input_config) -> Tuple[Any, Any]:

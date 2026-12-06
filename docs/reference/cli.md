@@ -504,6 +504,7 @@ neurobrix plan [options] [target]
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
 | `--height` `HEIGHT` | — | Planned output height in pixels |
 | `--width` `WIDTH` | — | Planned output width in pixels |
 | `--steps` `STEPS` | — | Planned denoising/inference steps |

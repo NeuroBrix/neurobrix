@@ -18,6 +18,7 @@ import types
 import pytest
 
 from neurobrix.cli import create_parser
+from neurobrix.pytorch.torch_dtypes import itemsize
 from neurobrix.core.state.price import (
     effective_kv_window,
     kv_cache_size,
@@ -97,7 +98,7 @@ def test_foreground_command_preserves_max_context():
 
 
 def test_kv_cache_size_shrinks_proportionally_and_preserves_zero_fallback_hint():
-    tb = kv_token_bytes(KV_200K, "float16", 1)
+    tb = kv_token_bytes(KV_200K, "float16", 1, itemsize)
     # Uncapped 202,752 positions with defaults max_tokens=202752 exceeds 40 GB remaining -> ZERO FALLBACK + hint
     remaining_40gb = 40 * (1024 ** 3)
     with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: KV cache budget too small.*--max-context"):
@@ -148,13 +149,13 @@ def test_prism_solver_both_branches_cap_kv_budget_and_serialize_max_context(side
     s._input_config = InputConfig(max_context=None)
     assert s._kv_min_tokens(object()) > 200000
     est_uncapped = s._estimate_kv_cache_bytes(object(), "float16")
-    assert est_uncapped == 202752 * kv_token_bytes(KV_200K, "float16", 1)
+    assert est_uncapped == 202752 * kv_token_bytes(KV_200K, "float16", 1, itemsize)
 
     # Capped to 4096: floor, estimate, and KVCachePlan all cap to 4096
     s._input_config = InputConfig(max_context=4096)
     assert s._kv_min_tokens(object()) == 4096
     est_capped = s._estimate_kv_cache_bytes(object(), "float16")
-    assert est_capped == 4096 * kv_token_bytes(KV_200K, "float16", 1)
+    assert est_capped == 4096 * kv_token_bytes(KV_200K, "float16", 1, itemsize)
 
     remaining_40gb = 40 * (1024 ** 3)
     kv_plan = s._compute_kv_cache_plan(object(), "float16", remaining_40gb)
@@ -191,7 +192,7 @@ def test_pytorch_and_triton_session_kv_propagation():
         "hidden_size": 2048,
         "max_position_embeddings": 202752,
     }
-    tb = kv_token_bytes(KV_200K, "float16", 1)
+    tb = kv_token_bytes(KV_200K, "float16", 1, itemsize)
 
     # PyTorch StateCacheFactory must NOT raise max_cache_len back to 202752 when kv_plan.max_context=4096
     pt_kv = PtKVCachePlan(
