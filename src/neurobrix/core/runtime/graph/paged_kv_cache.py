@@ -2,7 +2,8 @@
 
 Mirror of nbxtensor/memory/paged_kv.py with the compiled engine's raw allocation: per layer a K pool and a V pool
 `[num_pages, kv_heads, page_tokens, D]` (torch tensors on the device that layer's attention runs on — a model split
-across cards keeps each layer's state on its card), one PagePool and one PageTable per sequence (nbxtensor/memory/pages.py).
+across cards keeps each layer's state on its card), one PagePool and one PageTable per sequence (the PyTorch branch's
+own page bookkeeping, neurobrix/pytorch/kv_pages.py: the library's rules, never the library, red line R34).
 The append writes the step's positions into their slots; the attention reads the sequence's pages GATHERED through the
 table into the K / V it already takes (the design's compiled branch: one gather per layer per step, the attention code
 unchanged). The pool starts at the plan's size and grows by pages toward the ceiling (the model's window when the
@@ -18,7 +19,7 @@ import numpy as np
 import torch
 
 from neurobrix.core.dtype.config import get_torch_dtype
-from nbxtensor.memory.pages import PagePool, PageTable
+from neurobrix.pytorch.kv_pages import PagePool, PageTable
 
 
 class PagedKVCache:

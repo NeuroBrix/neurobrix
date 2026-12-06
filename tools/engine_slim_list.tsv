@@ -3,12 +3,11 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 26c475c20994ee846340d402accc9315d200d77c
-# engine_lines: 113914
-# findings: 145
+# engine_lines: 114131
+# findings: 144
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/module/autoregressive/generator.py	AutoregressiveGenerator.num_generated	a test seam: read by tests/unit/serving/test_both_engines_read_the_stop_at_their_token_seam.py, nothing else
-dead	src/neurobrix/core/module/tiling_engine.py	OpLevelTilingPlan.add_inplace_unary	a test seam: read by tests/unit/prism/test_the_tiling_rung_s_reason_reaches_a_reader.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
 dead	src/neurobrix/core/state/mps_fence.py	MpsStateFence	a test seam: read by tests/unit/core/test_a_metal_page_comes_back_only_after_the_kernels_that_read_it.py, nothing else
 dead	src/neurobrix/nbx/cache.py	NBXCache.list_cached	used by the build toolchain, which reads the engine's package from its own repository (outside this scan's roots)

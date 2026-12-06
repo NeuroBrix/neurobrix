@@ -22,7 +22,6 @@ Algorithm: Accumulate-and-divide (SwinIR/Swin2SR pattern)
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
 
 if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
     import torch
@@ -32,7 +31,9 @@ import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from pathlib import Path
 
-from nbxtensor.ops import tiling_sizes as _tsz
+# The tiling sizes are the branch's own (`neurobrix.<side>.tiling_sizes`, asked through the branch door at each read):
+# this file serves both branches' plans and runs, and each branch cuts with its own sizes (red line R34).
+from neurobrix import branch_door as _branch_door
 
 logger = logging.getLogger(__name__)
 
@@ -309,7 +310,7 @@ class TilingEngine:
         window_alignment = config.get("window_size", 1)
 
         # Overlap: the TilingEngine's proportional law (`tiling_sizes.spatial_overlap`)
-        overlap = _tsz.spatial_overlap(build_size)
+        overlap = _branch_door.module("tiling_sizes").spatial_overlap(build_size)
 
         # Align overlap to window_alignment
         if window_alignment > 1:
@@ -611,9 +612,10 @@ def conv3d_chunked(input_tensor, weight, bias=None, stride=1, padding=0, dilatio
     dt, dh, dw = _t(dilation)
     kt = weight.shape[2]
     es = input_tensor.element_size()
-    _need, frame = _tsz.conv3d_need(tuple(input_tensor.shape), tuple(weight.shape), (st, sh, sw),
+    tsz = _branch_door.module("tiling_sizes")
+    _need, frame = tsz.conv3d_need(tuple(input_tensor.shape), tuple(weight.shape), (st, sh, sw),
                                    (pt, ph, pw), (dt, dh, dw), es, es)
-    tc = _tsz.chunk_frames(frame)
+    tc = tsz.chunk_frames(frame)
     x = F.pad(input_tensor, (0, 0, 0, 0, pt, pt)) if pt > 0 else input_tensor
     t_out = (x.shape[2] - dt * (kt - 1) - 1) // st + 1
     outs = []
@@ -670,7 +672,7 @@ class OpLevelTilingPlan:
         # `_detect_inplace_unary_candidates`.
         self.inplace_unary: List[Tuple[str, str]] = []
         # Each entry: a rank-5 convolution's op_uid whose one-shot peak exceeds the op's planned
-        # budget (`nbxtensor.ops.tiling_sizes`): it streams its temporal output in chunks. A PLAN
+        # budget (the branch's `tiling_sizes.conv3d_need`): it streams its temporal output in chunks. A PLAN
         # decision — it read the driver's free bytes inside the wrapper (decision 2, 2026-09-29).
         self.conv3d_chunks: List[str] = []
 
@@ -685,9 +687,6 @@ class OpLevelTilingPlan:
         if self.inplace_adds is None:
             self.inplace_adds = []
         self.inplace_adds.append((op_uid, int(reuse_input_index)))
-
-    def add_inplace_unary(self, op_uid: str, op_type: str) -> None:
-        self.inplace_unary.append((op_uid, str(op_type)))
 
     def add_residual_chain(self, spec: Dict[str, Any]) -> None:
         """Register a long-residual-chain spec. See `residual_chains`
@@ -1090,7 +1089,7 @@ class OpLevelTilingEngine:
         the spatial test and the spec's `shape` / `bytes_fp32` (which set the
         band factor) are read from it. Without it, the DAG's built extents.
         """
-        threshold_bytes = _tsz.residual_chain_min_base_bytes_fp32()
+        threshold_bytes = _branch_door.module("tiling_sizes").residual_chain_min_base_bytes_fp32()
         dag = getattr(graph_executor, '_dag', None)
         if dag is None:
             return []
@@ -1440,7 +1439,7 @@ class OpLevelTilingEngine:
             # `tiling_sizes.inplace_min_bytes()`, the same figure the in-place adds
             # use. Read at call time from the tensor, never from the DAG -- see the
             # detector's docstring for what happens when it is read from the DAG.
-            _MIN_INPLACE_BYTES = int(_tsz.inplace_min_bytes())
+            _MIN_INPLACE_BYTES = int(_branch_door.module("tiling_sizes").inplace_min_bytes())
 
             def make_inplace_unary_interceptor(_op_type):
                 return OpLevelTilingEngine.build_inplace_unary_interceptor(
@@ -1589,6 +1588,7 @@ class OpLevelTilingEngine:
             # (R33 inventory, 2026-09-03).
             _is_triton_mode = _mode in ("triton", "triton_sequential")
             if _is_triton_mode:
+                from nbxtensor import device as _nbx_device, memory as _nbx_memory   # the Triton run's peak reading
                 _band_streamed_chain = band_streamed_chain_nbx
             else:
                 from neurobrix.kernels.ops.residual_chain_torch import (
@@ -1729,10 +1729,7 @@ class OpLevelTilingEngine:
                                     # Read DeviceAllocator live_bytes
                                     # for triton modes.
                                     if _is_triton_mode:
-                                        _pre = (
-                                            _nbx_memory.memory_allocated(_nbx_device.current())
-                                            / 1024**2
-                                        )
+                                        _pre = _nbx_memory.memory_allocated(_nbx_device.current()) / 1024**2
                                     else:
                                         import torch as _t_inst
                                         _pre = (
@@ -1748,10 +1745,7 @@ class OpLevelTilingEngine:
                                         halo=int(spec_int["halo"]),
                                     )
                                     if _is_triton_mode:
-                                        _post = (
-                                            _nbx_memory.memory_allocated(_nbx_device.current())
-                                            / 1024**2
-                                        )
+                                        _post = _nbx_memory.memory_allocated(_nbx_device.current()) / 1024**2
                                     else:
                                         _post = (
                                             _t_inst.cuda.memory_allocated()
