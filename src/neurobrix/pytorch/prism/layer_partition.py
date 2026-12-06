@@ -375,15 +375,10 @@ class LayerPartitioner:
 
     # -- the partition ----------------------------------------------------
 
-    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
-        """The cut `_greedy` takes. A piece change parks no arena beside the next one: that pool is the Triton
-        allocator's, priced by the Triton twin (`triton/prism/layer_partition`); the PyTorch engine has none."""
-        return self._greedy(budget_bytes, max_arena_bytes)
-
     def hybrid(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The cut for a component the flow RE-ENTERS (a language model per token, a denoiser per step): the pieces the
         budget holds beside the streaming window stay loaded between runs (`Partition.resident`), and only the rest is
-        reloaded at every run. Of the cuts `_greedy` takes at the plain cut's budget and at each halving of its weight
+        reloaded at every run. Of the cuts `partition` takes at the plain cut's budget and at each halving of its weight
         part down to the cut's floor, the one that reloads the fewest bytes per run (then the fewest pieces); the plain
         cut, every piece streamed, when none holds a piece. At the worst moment the device holds the held pieces, the
         largest streamed piece and the activations' peak, all within `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
@@ -400,7 +395,7 @@ class LayerPartitioner:
             cut = live + (cut - live) // 2
             if cut < floor:
                 break
-            part = self._greedy(cut, max_arena_bytes)
+            part = self.partition(cut, max_arena_bytes)
             if not part.fits or part.chunks or part.swapped:
                 break
             held, peak = self._held_pieces(part, budget_bytes)
@@ -433,7 +428,7 @@ class LayerPartitioner:
         """The lowest cut the greedy can take: the activations' peak (reserved in every piece) plus
         the most weight a single op reads (an op is never split across pieces) — or, when stretches
         run in slices (`_chunk_regions`), the peak those slices leave plus the most weight one op
-        or one stretch reads (a stretch is one piece). Below it `_greedy` refuses by construction;
+        or one stretch reads (a stretch is one piece). Below it `partition` refuses by construction;
         at or above it the op that reads the most fits in a piece."""
         if self._regions_used is not None:
             regions, reserve = self._regions_used
@@ -443,10 +438,12 @@ class LayerPartitioner:
                      default=0)
         return (max(peaks) if peaks else 0) + one_op
 
-    def _greedy(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
+    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The cut between ops (`_greedy_on` over the activation curve); when it refuses and the
         solver allows it, the same cut over the curve that running some stretches in slices of a
-        token axis leaves (`_chunk_regions`), each such stretch a piece of its own."""
+        token axis leaves (`_chunk_regions`), each such stretch a piece of its own. A piece change
+        parks no arena beside the next one: that pool is the Triton allocator's, priced by the
+        Triton twin (`triton/prism/layer_partition`); the PyTorch engine has none."""
         self._regions_used = None
         part = self._greedy_on(self.live_activation_curve(), budget_bytes, max_arena_bytes,
                                peaks=self.op_peak_curve())

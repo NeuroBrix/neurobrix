@@ -9200,8 +9200,8 @@ class PrismSolver:
                 _mult = target.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                 _arena_cap = None if _cap_mb is None else int(_cap_mb * _mb / _mult)
                 _parked_cap = None if _parked_mb is None else _parked_mb * _mb / _mult
-                part = _cutter.partition(segment_budget, max_arena_bytes=_arena_cap,
-                                         parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
+                part = _cutter.parked_partition(segment_budget, max_arena_bytes=_arena_cap,
+                                                parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
                 if part.fits and len(part.segments) < 2 and comp_name not in promoted:
                     # ONE piece. A component is streamed because the whole rungs cannot hold it
                     # (`_whole_component_mb` over the usable rung — the arena's activation figure);
@@ -9216,9 +9216,9 @@ class PrismSolver:
                     # the halves alone to the factor made the cut a function of which path reached
                     # it, and a bigger rung refused what a smaller one planned (Ming-Lite-Omni-1.5's
                     # vision tower on Apple silicon's profile: 12 288 refused, 11 264 planned).
-                    _halves = _cutter.partition(int(part.peak_live_bytes + (part.total_weight_bytes + 1) // 2),
-                                                max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap,
-                                                pool_fit_slack=_fit_slack)
+                    _halves = _cutter.parked_partition(int(part.peak_live_bytes + (part.total_weight_bytes + 1) // 2),
+                                                       max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap,
+                                                       pool_fit_slack=_fit_slack)
                     if not (_halves.fits and len(_halves.segments) >= 2):
                         return _no(f"'{comp_name}' fits in ONE segment of {segment_budget / _mb:.0f} MB and "
                                    f"cannot be cut in two (" + (_halves.refusal or "one piece") + ")",
