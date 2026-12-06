@@ -20,7 +20,10 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               `device_facts.py` defining `read`), never by the bare name alone (`AMBIGUOUS FACT NAMES`, below);
               R34 TORCH READER: a module under `pytorch/` that imports torch and never nbxtensor computes its facts
               from torch, because the PyTorch branch never reaches the library (red line R34): its definitions are the
-              facts' torch twins, not findings (`_torch_branch_reader`);
+              facts' torch twins, not findings (`_torch_branch_reader`). The same reading holds for `duplicate`: a
+              body of a torch reader that ONLY the library also holds is the library's torch twin (the one cure the
+              rule asks, importing the library's, is the one R34 forbids: `pytorch/prism/hardware_facts._value`, the
+              library's `device_files._at`); a body another engine function holds stays a duplicate;
 and, beside them, `pending`: a CALLER PENDING marker the stale rule no longer holds (CALLER PENDING, below).
 
 Two readings keep a definition the code uses through no name of the scanned code out of the findings (ruling on #125,
@@ -864,6 +867,11 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 # a twin and its original (same qualified name, twin files) are one definition written per branch
                 others = [(q, m) for q, m, qq in members if (q, qq) != (p, qual)
                           and not (qq == qual and twins.twin_pair(p, q))]
+                # R34 TORCH READER: a body only the library also holds is the library's torch twin (the PyTorch
+                # branch never imports it); a body another engine function holds stays a duplicate
+                if others and _torch_branch_reader(p, eng_trees[p], ENGINE) and \
+                        all(q.is_relative_to(LIBRARY) for q, _ in others):
+                    continue
                 if others:
                     findings.append(("duplicate", _rel(p, repo, library), name,
                                      "same body as " + ", ".join(f"{_rel(q, repo, library)}::{m}" for q, m in others)))
