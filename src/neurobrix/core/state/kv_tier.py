@@ -36,7 +36,7 @@ class KVTier:
         the memory grows by slices as parks need it (`_host_page`). False when the budget holds no page."""
         if self.host is not None:
             return True
-        backend = self._backend
+        backend = self.backend
         layers, kb, vb = cache.tier_layout()
         pages = backend.host_tier_pages(self.budget_bytes, layers, kb, vb)
         if pages == 0:
@@ -80,7 +80,7 @@ class KVTier:
         if whole == 0 or not self._ready(cache):
             return 0
         known = self.index.match(list(ids[:whole * tpp]))
-        pages = self._backend.sequence_pages(cache.tables, cache.batch)
+        pages = self.backend.sequence_pages(cache.tables, cache.batch)
         todo: List[tuple] = []
         for i in range(len(known), whole):
             hp = self._host_page(known)
@@ -118,7 +118,7 @@ class KVTier:
         first = common // tpp
         cache.truncate(min(common, cache.tier_length()))
         cache.tier_resume(end)
-        pages = self._backend.sequence_pages(cache.tables, cache.batch)
+        pages = self.backend.sequence_pages(cache.tables, cache.batch)
         cache.tier_restore(self.host, [n.page for n in chain[first:]], pages[first:len(chain)])
         kv_session.token_ids = [int(t) for t in prompt_ids[:end]]
         self.restored_pages += len(chain) - first
