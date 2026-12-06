@@ -162,7 +162,7 @@ def declared_arena_factor(vendor: str, architecture: Optional[str], compute_capa
     return None, f"neither the vendor file of {vendor}/{architecture} nor the {vendor} family declares it"
 
 
-def get_vendor_config(vendor: str, architecture: str) -> Dict[str, Any]:
+def get_vendor_config(vendor: str, architecture: str, *, side: Optional[str] = None) -> Dict[str, Any]:
     """
     Load vendor/architecture configuration.
 
@@ -172,6 +172,8 @@ def get_vendor_config(vendor: str, architecture: str) -> Dict[str, Any]:
         vendor: Vendor name (nvidia, amd, apple)
         architecture: Architecture name (volta, ampere, hopper, cdna, cdna2,
             cdna3, apple_silicon)
+        side: the side whose half is read ("pytorch" or "triton"), said by a caller that knows its own (each
+            autodetect twin); omitted, the side this process runs (`_side`)
 
     Returns:
         Dict with vendor/architecture configuration
@@ -198,7 +200,7 @@ def get_vendor_config(vendor: str, architecture: str) -> Dict[str, Any]:
     # A copy of the file parsed ONCE per process: the vendor files do not change while an engine runs, and this
     # reader sits under per-op paths (kernels/wrappers._arch_param, read by every attention launch). Parsed at every
     # call it cost whisper-large's Triton decode 4.9 s a token instead of 0.13 (2026-10-26).
-    return copy.deepcopy(_vendor_file_in_force(str(config_path)))
+    return copy.deepcopy(_vendor_file_in_force(str(config_path), side))
 
 
 def vendor_file(path) -> Dict[str, Any]:
@@ -281,9 +283,12 @@ def _resolved_vendor_file(path: str, twin: str, side: str, facts_token: int) -> 
                                                  PLATFORM_OF_VENDOR.get(p.parent.name))
 
 
-def _vendor_file_in_force(path: str) -> Dict[str, Any]:
-    side = _side()                       # refused first when no side is known: the door's default is never taken
-    twin = _facts_twin()
+def _vendor_file_in_force(path: str, side: Optional[str] = None) -> Dict[str, Any]:
+    if side is None:                     # refused first when no side is known: the door's default is never taken
+        side, twin = _side(), _facts_twin()
+    else:                                # a caller that knows its side reads it with that side's facts twin
+        import importlib
+        twin = importlib.import_module(f"neurobrix.{side}.prism.hardware_facts")
     return _resolved_vendor_file(path, twin.__name__, side, twin.token())
 
 

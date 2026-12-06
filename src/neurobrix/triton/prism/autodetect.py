@@ -1301,7 +1301,7 @@ def _intel_device(index: int, fact: Dict[str, Any], found: Tuple[str, Dict[str, 
     `max_allocation_mb` its largest single allocation) and Prism plans it as one pool with the host."""
     name, desc = found
     from neurobrix.core.config.loader import get_vendor_config
-    precision = get_vendor_config("intel", name).get("precision") or {}
+    precision = get_vendor_config("intel", name, side="triton").get("precision") or {}
     dtypes = ["float32"] + [d for d, key in (("float16", "supports_fp16"), ("bfloat16", "supports_bf16"))
                             if precision.get(key)]
     dev: Dict[str, Any] = {
