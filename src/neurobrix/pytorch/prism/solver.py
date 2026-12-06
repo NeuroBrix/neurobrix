@@ -1894,10 +1894,6 @@ class PrismSolver:
         self.__dict__.setdefault("_arena_declined", {})[comp_name] = why
         return why
 
-    def _parked_cap_mb(self, dev: "DeviceState", profile) -> Optional[float]:
-        """None on the PyTorch branch: the compiled engine has no Triton allocator pool."""
-        return None
-
     def _arena_door(self, container, strat_name: str, allocs, devices, component_memory) -> Optional[str]:
         """Why the plan `strat_name` proposes asks some device for one arena over its largest
         allocation, or None. A component counts when it is held WHOLE on one accelerator: allocated
@@ -8828,8 +8824,6 @@ class PrismSolver:
         _mb = 1024 * 1024
         _normalized: Dict[str, Any] = {}
         _cap_mb = self._max_allocation_mb(target)
-        _parked_mb = self._parked_cap_mb(target, profile)
-        _fit_slack = None
 
         def _no(reason: str, crowded: bool = False, comp: Optional[str] = None):
             return None, reason, (crowded, comp)
@@ -9012,13 +9006,9 @@ class PrismSolver:
                                            beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)))
                 # One piece's weights are one arena: bounded by the device's largest allocation, in
                 # the partitioner's stored bytes (the arena holds them at the device's cost multiplier).
-                # And a piece CHANGE holds the outgoing arena where the pool parks it beside the
-                # incoming one (`_parked_cap_mb`, a unified device under the Triton engine).
                 _mult = target.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                 _arena_cap = None if _cap_mb is None else int(_cap_mb * _mb / _mult)
-                _parked_cap = None if _parked_mb is None else _parked_mb * _mb / _mult
-                part = _cutter.partition(segment_budget, max_arena_bytes=_arena_cap,
-                                         parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
+                part = _cutter.partition(segment_budget, max_arena_bytes=_arena_cap)
                 if part.fits and len(part.segments) < 2 and comp_name not in promoted:
                     # ONE piece. A component is streamed because the whole rungs cannot hold it
                     # (`_whole_component_mb` over the usable rung — the arena's activation figure);
@@ -9034,8 +9024,7 @@ class PrismSolver:
                     # it, and a bigger rung refused what a smaller one planned (Ming-Lite-Omni-1.5's
                     # vision tower on Apple silicon's profile: 12 288 refused, 11 264 planned).
                     _halves = _cutter.partition(int(part.peak_live_bytes + (part.total_weight_bytes + 1) // 2),
-                                                max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap,
-                                                pool_fit_slack=_fit_slack)
+                                                max_arena_bytes=_arena_cap)
                     if not (_halves.fits and len(_halves.segments) >= 2):
                         return _no(f"'{comp_name}' fits in ONE segment of {segment_budget / _mb:.0f} MB and "
                                    f"cannot be cut in two (" + (_halves.refusal or "one piece") + ")",
@@ -9051,8 +9040,7 @@ class PrismSolver:
                 if comp_name in _reentered:
                     # Re-entered every token or step: the pieces the rung holds beside the window stay loaded and
                     # only the rest is reloaded per run (S5, 2026-10-27) — a cut that holds none is the plain one.
-                    _held = _cutter.hybrid(segment_budget, max_arena_bytes=_arena_cap,
-                                           parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
+                    _held = _cutter.hybrid(segment_budget, max_arena_bytes=_arena_cap)
                     if _held.fits and _held.resident:
                         part = _held
                 partitions[comp_name] = part

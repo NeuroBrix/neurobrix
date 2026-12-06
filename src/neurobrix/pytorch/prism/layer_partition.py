@@ -375,74 +375,21 @@ class LayerPartitioner:
 
     # -- the partition ----------------------------------------------------
 
-    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
-                  parked_cap_bytes: Optional[float] = None,
-                  pool_fit_slack: Optional[float] = None) -> Partition:
-        """The cut `_greedy` takes, held to `budget_bytes` at every piece CHANGE as well when the
-        allocator parks a freed arena (`parked_cap_bytes`; None: it parks nothing the next load
-        cannot take back, the plan is the greedy one).
+    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
+        """The cut `_greedy` takes. A piece change parks no arena beside the next one: that pool is the Triton
+        allocator's, priced by the Triton twin (`triton/prism/layer_partition`); the PyTorch engine has none."""
+        return self._greedy(budget_bytes, max_arena_bytes)
 
-        A piece's arena freed into the Triton allocator's pool stays allocated, parked, when it is
-        at most the pool's cap (`DeviceAllocator.free`, `memory.alloc_pool_parked_cap_fraction` of
-        the device; `math.inf` where the cap is unbounded), and the next piece's arena takes it back
-        only when it lies in [w, (1 + s) w] of that request (`_pool_take`; s = `pool_fit_slack`, the profile's
-        `memory.alloc_pool_fit_slack_fraction`, required with `parked_cap_bytes`). A discrete card's driver
-        refuses an allocation it cannot serve and the pool is flushed and the request retried; a
-        unified device serves it beside the parked block. So at each change — the step's
-        wrap-around included, the last piece to the first — the device holds the incoming arena,
-        the outgoing one when it parks and is not taken back, and the activations live across the
-        cut. Measured on Apple silicon (deepseek-moe-16b-chat, 2026-10-04): the last piece's 4.5 GB
-        parked while the first one's arena allocated, 13.5 GB live against an 11.3 GB plan.
-
-        Cut again lower until every change fits, or the cut refuses. Lower by the overshoot, but by
-        at most a tenth of the cut at a time: the change peak is not monotonic in the cut (a change
-        whose incoming arena takes the parked one back costs nothing), and one jump by the whole
-        overshoot went from 3 768 MB to 486 MB on PixArt-XL-2-1024-MS's T5 at Apple silicon's 4096 rung —
-        under its 502 MB embedding, a refusal — where pieces of about half the budget fit every
-        change. Nor below the cut's own floor in one step (`_cut_floor`: the activations' peak plus
-        the most weight one op reads — under it the greedy refuses whatever the change): a step
-        that would cross it lands ON it. Janus-Pro-7B's language model at Apple silicon's 4096 rung
-        (triton-sequential) stepped from 1 508 to 1 427 MB, under its 1 461 MB floor, and was
-        refused, where every cut from 1 461 to 1 470 MB fits every change at 1 439 MB."""
-        if parked_cap_bytes is not None and pool_fit_slack is None:
-            raise ValueError("LayerPartitioner.partition: parked_cap_bytes given without pool_fit_slack — the pool's "
-                             "take-back rule is the profile's memory.alloc_pool_fit_slack_fraction")
-        part = self._greedy(budget_bytes, max_arena_bytes)
-        if parked_cap_bytes is None or not part.fits:
-            return part
-        cut_at = budget_bytes
-        floor = self._cut_floor()
-        while True:
-            change = self._change_peak(part.segments, parked_cap_bytes, pool_fit_slack)
-            over = change - budget_bytes
-            if over <= 0:
-                part.peak_resident_bytes = max(part.peak_resident_bytes, change)
-                return part
-            step = max(min(over, cut_at // 10), 1024 * 1024)
-            cut_at = floor if cut_at - step < floor < cut_at else cut_at - step
-            again = self._greedy(cut_at, max_arena_bytes)
-            if not again.fits:
-                again.refusal = (
-                    f"the piece changes peak at {change / (1024*1024):.1f} MB against the "
-                    f"{budget_bytes / (1024*1024):.1f} MB budget once the outgoing arena stays "
-                    f"parked in the allocator's pool beside the incoming one, and cutting smaller "
-                    f"to make room refuses: " + again.refusal)
-                return again
-            part = again
-
-    def hybrid(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
-               parked_cap_bytes: Optional[float] = None,
-               pool_fit_slack: Optional[float] = None) -> Partition:
+    def hybrid(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The cut for a component the flow RE-ENTERS (a language model per token, a denoiser per step): the pieces the
         budget holds beside the streaming window stay loaded between runs (`Partition.resident`), and only the rest is
         reloaded at every run. Of the cuts `_greedy` takes at the plain cut's budget and at each halving of its weight
         part down to the cut's floor, the one that reloads the fewest bytes per run (then the fewest pieces); the plain
         cut, every piece streamed, when none holds a piece. At the worst moment the device holds the held pieces, the
-        largest streamed piece — or a streamed change with the outgoing arena parked (`_change_peak`) — and the
-        activations' peak, all within `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
+        largest streamed piece and the activations' peak, all within `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
         two pieces both re-read per token, 716 reloads in 38 min, where 190 MB was missing (2026-10-27).
         A cut that runs stretches in slices or parks values on the host is kept as it is."""
-        plain = self.partition(budget_bytes, max_arena_bytes, parked_cap_bytes, pool_fit_slack)
+        plain = self.partition(budget_bytes, max_arena_bytes)
         if not plain.fits or len(plain.segments) < 2 or plain.chunks or plain.swapped:
             return plain
         best, best_streamed = plain, plain.total_weight_bytes
@@ -456,7 +403,7 @@ class LayerPartitioner:
             part = self._greedy(cut, max_arena_bytes)
             if not part.fits or part.chunks or part.swapped:
                 break
-            held, peak = self._held_pieces(part, budget_bytes, parked_cap_bytes, pool_fit_slack)
+            held, peak = self._held_pieces(part, budget_bytes)
             streamed = part.total_weight_bytes - sum(part.segments[i].weight_bytes for i in held)
             if held and (streamed < best_streamed
                          or (streamed == best_streamed and len(part.segments) < len(best.segments))):
@@ -465,8 +412,7 @@ class LayerPartitioner:
         self._regions_used = None
         return best
 
-    def _held_pieces(self, part: Partition, budget_bytes: int, parked_cap_bytes: Optional[float],
-                     pool_fit_slack: Optional[float]) -> Tuple[Set[int], int]:
+    def _held_pieces(self, part: Partition, budget_bytes: int) -> Tuple[Set[int], int]:
         """The pieces of `part` held between runs — the largest first, each while the device still holds the held
         ones, the streamed window and the activations within `budget_bytes` — and that peak."""
         segs = part.segments
@@ -475,8 +421,6 @@ class LayerPartitioner:
         def peak(held: Set[int]) -> int:
             streamed = [s for i, s in enumerate(segs) if i not in held]
             window = (max(s.weight_bytes for s in streamed) + live) if streamed else live
-            if parked_cap_bytes is not None and len(streamed) > 1:
-                window = max(window, self._change_peak(streamed, parked_cap_bytes, pool_fit_slack))
             return sum(segs[i].weight_bytes for i in held) + window
 
         held: Set[int] = set()
@@ -498,23 +442,6 @@ class LayerPartitioner:
         one_op = max((sum(self._bytes_for(n) for n in self._op_weight_names(uid)) for uid in self.order),
                      default=0)
         return (max(peaks) if peaks else 0) + one_op
-
-    @staticmethod
-    def _change_peak(segments: List[Segment], parked_cap_bytes: float, pool_fit_slack: float) -> int:
-        """The most a piece change holds: the incoming arena, the outgoing one when the pool parks
-        it (at most `parked_cap_bytes`) and the incoming request does not take it back (it lies in
-        [w, (1 + pool_fit_slack) w] of that request, `nbxtensor.memory.pool.SegmentPool.take`), and the activations
-        live across the cut — every consecutive pair, the last piece to the first included. One
-        piece: no change."""
-        if len(segments) < 2:
-            return 0
-        peak = 0
-        for i, out in enumerate(segments):
-            inc = segments[(i + 1) % len(segments)]
-            taken_back = inc.weight_bytes <= out.weight_bytes <= (1.0 + pool_fit_slack) * inc.weight_bytes
-            parked = out.weight_bytes if (out.weight_bytes <= parked_cap_bytes and not taken_back) else 0
-            peak = max(peak, inc.weight_bytes + parked + out.live_bytes_at_exit)
-        return peak
 
     def _greedy(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The cut between ops (`_greedy_on` over the activation curve); when it refuses and the
