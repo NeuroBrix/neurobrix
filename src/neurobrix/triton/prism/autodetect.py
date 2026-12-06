@@ -49,7 +49,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix.triton.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_block   # the generated profiles' one place per machine
 from neurobrix.triton.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
+from neurobrix.triton.prism import hardware_facts
+from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -346,7 +347,8 @@ def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
         # AVX2 only, a 12th-14th gen Core as AVX-512): it is read again, from the processor
         added["features"] = _windows_cpu_features(_canonical_cpu_arch(platform.machine()))
         added["features_source"] = WINDOWS_FEATURES_SOURCE
-    if not added:
+    facts_read = hardware_facts.complete(data)     # an older profile's devices read once (triton/prism/hardware_facts)
+    if not added and not facts_read:
         return
     cpu.update(added)
     write_profile_atomically(path, data)
@@ -582,7 +584,7 @@ def detect_hardware() -> Dict[str, Any]:
         # Read by Prism, which plans without them and says so in the plan (`ExecutionPlan.refused_devices`).
         profile["refused_devices"] = refused
 
-    return profile
+    return hardware_facts.stamp(profile)        # each device's facts read from its driver, once (triton/prism/hardware_facts)
 
 
 # ============================================================================
@@ -2207,11 +2209,8 @@ def _detect_apple_memory_mb() -> int:
     answer for what is then a host-only profile, and it is returned rather
     than a made-up fraction of it.
     """
-    from nbxtensor import device as _nbx_device
-    try:
-        return _nbx_device.apple_gpu_limit("working_set_bytes") // (1024 * 1024)     # asked of the device, by the library
-    except _nbx_device.MetalUnavailableError:
-        return _detect_apple_host_memory_mb()
+    budget = hardware_facts.device_memory_budget_bytes(0)  # recommendedMaxWorkingSetSize, read by the library
+    return budget // (1024 * 1024) if budget else _detect_apple_host_memory_mb()
 
 
 def _detect_apple_max_allocation_mb() -> int:

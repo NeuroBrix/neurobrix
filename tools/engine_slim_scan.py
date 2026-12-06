@@ -21,12 +21,13 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               R34 TORCH READER: a module under `pytorch/` that imports torch and never nbxtensor computes its facts
               from torch, because the PyTorch branch never reaches the library (red line R34): its definitions are the
               facts' torch twins, not findings (`_torch_branch_reader`);
-              R34 TWIN: a module under `pytorch/` that never imports nbxtensor keeps the PyTorch branch's own copy of a
-              library rule (red line R34: the branch never reaches the library; the owner's ruling of 06/12 keeps the
-              PyTorch side its own tiling table and page bookkeeping). A definition there whose body is ONLY library
-              definitions' bodies is that rule's twin, not a duplicate, when a test under `tests/` imports both the
-              module and each library module it copies (the drift test holding them equal, `_r34_twin`). Without that
-              test, beside an nbxtensor import, outside `pytorch/`, or equal to another engine body, it stays a finding;
+              R34 TWIN, the one reading of `duplicate` for the PyTorch branch: a definition in a module under
+              `pytorch/` that imports no nbxtensor, whose body ONLY library definitions also hold, is the branch's own
+              copy of a library rule (the one cure the duplicate rule asks, importing the library's, is the one R34
+              forbids: `pytorch/prism/hardware_facts._value` beside the library's `device_files._at`, the PyTorch
+              tiling table beside `nbxtensor.ops.tiling_sizes`) when a test under `tests/` imports both the module and
+              each library module it copies, the drift test holding them equal (`_r34_twin`). Without that test,
+              beside an nbxtensor import, outside `pytorch/`, or equal to another engine body, it stays a duplicate;
 and, beside them, `pending`: a CALLER PENDING marker the stale rule no longer holds (CALLER PENDING, below).
 
 Two readings keep a definition the code uses through no name of the scanned code out of the findings (ruling on #125,
@@ -905,6 +906,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 # a twin and its original (same qualified name, twin files) are one definition written per branch
                 others = [(q, m) for q, m, qq in members if (q, qq) != (p, qual)
                           and not (qq == qual and twins.twin_pair(p, q))]
+                # R34 TWIN: the PyTorch branch's own copy of a library rule, held equal by a drift test
                 if others and p.is_relative_to(ENGINE / "pytorch"):
                     drift = _drift_pairs(repo) if drift is None else drift
                     if _r34_twin(p, eng_trees[p], others, ENGINE, LIBRARY, repo, drift):

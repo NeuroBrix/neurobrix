@@ -25,7 +25,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import yaml
 
 from nbxtensor.ops._configs import arch_smem_budget, configs_within_smem_budget, smem_bytes_for_config
 from nbxtensor.ops.matmul import _MATMUL_AUTOTUNE_AMPERE_PLUS, _MATMUL_AUTOTUNE_VOLTA
@@ -227,6 +226,14 @@ _MAY_OMIT.update({
     "memory.max_registers_per_thread":
         "optional by contract (ops/_configs.fits_thread_registers): a profile that declares no per-thread bound bounds "
         "nothing there — Apple's lowering bounds a reduced extent itself (backend.capabilities.reduced_extent_max)",
+    "memory.deferred_drain_cliff_bytes":
+        "stated where measured (V100, M4 Pro); elsewhere the engine policy's fraction of the device's memory "
+        "(config/vendors/policies.yml, derived from Volta; the branch twin hardware_facts.resolve)",
+    "memory.deferred_drain_pressure_reserve_bytes": "the same: stated where measured, else the policy's fraction",
+    "memory.deferred_drain_floor_bytes":
+        "MEASURED once on a card of the family; unmeasured, the reader drains at the cliff and says so "
+        "(triton/prism/memory_budget.deferred_drain_policy_of)",
+    "memory.deferred_drain_freecheck_interval": "read with its default, 8 ops (the same reader)",
     "memory.compiled_stream_driver_over_price":
         "stated as a table where measured (the M4 Pro: `vae: {ratio, source}`) and as null where not (V100): the "
         "reference's null leaf is the measured profiles' table",
@@ -275,7 +282,7 @@ def _flatten(d, prefix=""):
 #: compiled engine reads none of them. A key outside this list is still required of such a profile.
 _UNMEASURED_MAY_OMIT_PREFIX = ("autotune.", "autotune_screen_rtol.", "block_sizes.", "pipelining.")
 _UNMEASURED_MAY_OMIT = {
-    "autotune_screen_max_bytes", "sdpa_smem_safety",
+    "autotune_screen_max_bytes",
     "tiling.extent_lattice", "memory.alloc_pool_fit_slack_fraction", "memory.alloc_pool_parked_cap_fraction",
     "memory.deferred_drain_cliff_bytes", "memory.deferred_drain_floor_bytes", "memory.deferred_drain_freecheck_interval",
     "memory.deferred_drain_pressure_reserve_bytes", "memory.sdpa_math_max_scores_bytes",
