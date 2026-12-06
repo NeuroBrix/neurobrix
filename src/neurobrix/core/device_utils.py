@@ -18,14 +18,21 @@ from __future__ import annotations
 from typing import Dict, Optional, Tuple
 
 from neurobrix.core.runtime.tensor_compat import aten
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
 
 
 # R33: this module imports no torch. The device belongs to whichever engine
 # runs in this process — the ATen branch when it is loaded (its caching
 # allocator holds the memory, its RNG seeds the draws), the NBX allocator
 # otherwise (a --triton process never loads torch). Every function asks
-# ``aten()`` and takes the branch that owns the device.
+# ``aten()`` and takes the branch that owns the device; the Triton branch's
+# calls import nbxtensor (and ``neurobrix.triton.device_ops``) only on that
+# side (R34: a PyTorch run imports no nbxtensor).
+
+
+def device_arch_string(model: Optional[str]) -> str:
+    """The arch string of a device's model name: lowercased, spaces hyphenated ("Apple M4 Pro" -> "apple-m4-pro"),
+    the string the vendor chip files and the census tables are keyed by."""
+    return str(model or "").strip().lower().replace(" ", "-")
 
 
 #: Device prefixes naming an accelerator (never "cpu" or compound placements).
@@ -73,6 +80,7 @@ def device_sync(device: Optional[str] = None) -> None:
         # CPU, XPU: no explicit sync needed (operations are synchronous)
         return
     if kind == "cuda":
+        from nbxtensor import device as _nbx_device      # the Triton branch only (R34)
         _nbx_device.drain(idx)
 
 
@@ -112,6 +120,7 @@ def device_empty_cache(device: Optional[str] = None) -> None:
         # CPU: no cache to clear
         return
     if kind == "cuda":
+        from nbxtensor import memory as _nbx_memory      # the Triton branch only (R34)
         _nbx_memory.empty_cache_pool()
 
 
@@ -173,16 +182,8 @@ def device_memory_stats(device: Optional[str] = None) -> Dict[str, float]:
         # CPU / unknown: no GPU memory to report
         return empty
     if kind == "cuda":
-        free_b, total_b = _nbx_device.mem_info(idx)
-        allocated = _nbx_memory.memory_allocated(idx) / (1024 * 1024)
-        total = total_b / (1024 * 1024)
-        free = free_b / (1024 * 1024)
-        return {
-            "allocated_mb": round(allocated, 1),
-            "reserved_mb": round(total - free, 1),
-            "total_mb": round(total, 1),
-            "free_mb": round(free, 1),
-        }
+        from neurobrix.triton.device_ops import memory_stats
+        return memory_stats(idx)
     return empty
 
 

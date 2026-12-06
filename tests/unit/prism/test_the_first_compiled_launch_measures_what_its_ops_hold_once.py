@@ -61,9 +61,6 @@ def hw(tmp_path, monkeypatch):
     monkeypatch.setattr(P, "copies", lambda *a, **k: {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0,
                                                       "h2d_pageable_gbps": 5.0})
     monkeypatch.setattr(P, "gemv_gbps", lambda *a, **k: 100.0)
-    monkeypatch.setattr(P, "sweep_chunk", lambda *a, **k: (32 << 20, None))
-    monkeypatch.setattr(P, "ruled_chunk", lambda *a, **k: None)
-    monkeypatch.setattr(P, "vmm_first_replay", lambda *a, **k: None)
     monkeypatch.setattr(P, "card_facts_in_a_child", lambda i: {"runtime_total_mb": 16000, "runtime_context_mb": 300})
     CHILD.clear()
     return tmp_path

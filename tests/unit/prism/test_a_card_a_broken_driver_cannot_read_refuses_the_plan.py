@@ -3,8 +3,9 @@ unmeasured. Only a host with no GPU runtime at all (planning for a target profil
 profile's card, and the reading says so.
 
 Before (qa, 2026-11-13): `_device_reading` caught every exception and returned the profile's capacity, unmeasured;
-with nbxtensor raising DeviceQueryError for a driver that refuses (rc=700), that catch turned the refusal back into a
-card of the profile's size.
+with the runtime raising for a driver that refuses (rc=700), that catch turned the refusal back into a card of the
+profile's size. The PyTorch Prism reads the card through torch (R34): the refusal is torch's error, the host with no
+device torch's `NoTorchDevice` (neurobrix.pytorch.torch_device_memory).
 
 What this test does if the code is wrong: a refusing driver yields a reading (red), or a host with no GPU runtime is
 refused, or its reading does not say it is the profile's capacity unmeasured (red). No card."""
@@ -24,22 +25,20 @@ def _card():
 
 
 def test_a_driver_that_refuses_refuses_the_plan(monkeypatch):
-    from nbxtensor.memory.allocator import DeviceQueryError
-
     def refused(_i):
-        raise DeviceQueryError("cudaMemGetInfo failed with error 700 on device 1")
+        raise RuntimeError("CUDA error: an illegal memory access was encountered (error 700) on device 1")
     monkeypatch.setattr(solver_mod, "read_device_sharing", refused)
     prof, dev = _card()
-    with pytest.raises(DeviceQueryError, match="error 700"):
+    with pytest.raises(RuntimeError, match="error 700"):
         solver_mod.PrismSolver()._device_reading(dev, float(dev.memory_mb), None, prof)
 
 
 @pytest.mark.cardless     # its subject is a host without a GPU runtime, mocked: never converted into the skip
 def test_a_host_with_no_gpu_runtime_plans_the_profiles_card_and_says_so(monkeypatch):
-    from nbxtensor.backend.runtime import NoGpuRuntime
+    from neurobrix.pytorch.torch_device_memory import NoTorchDevice
 
     def absent(_i):
-        raise NoGpuRuntime("No GPU runtime found")
+        raise NoTorchDevice("torch has no accelerator on this host")
     monkeypatch.setattr(solver_mod, "read_device_sharing", absent)
     prof, dev = _card()
     r = solver_mod.PrismSolver()._device_reading(dev, float(dev.memory_mb), None, prof)

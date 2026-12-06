@@ -88,12 +88,16 @@ def _take_card_facts(d, i, donors, took) -> None:
 
 def _take_reload_rates(host, theirs, name, took) -> None:
     """Into `host` (the profile's `host_measured`) the reload rates `theirs` (a sibling's `host_measured`) holds that it
-    lacks, per engine and stored dtype: a rate comes with its spread when the sibling kept it unsteady."""
+    lacks, per engine and stored dtype: a rate comes with its spread when the sibling kept it unsteady, and with its
+    engine's key (`weight_reload_under.<engine>`) when this profile keeps none for that engine."""
     for eng, by in (theirs.get("weight_reload_gbps") or {}).items():
         for st, val in (by or {}).items():
             if st in ((host.get("weight_reload_gbps") or {}).get(eng) or {}):
                 continue
             host.setdefault("weight_reload_gbps", {}).setdefault(eng, {})[st] = val
+            key = (theirs.get("weight_reload_under") or {}).get(eng)
+            if key is not None and eng not in (host.get("weight_reload_under") or {}):
+                host.setdefault("weight_reload_under", {})[eng] = key
             spread = ((theirs.get("weight_reload_spread") or {}).get(eng) or {}).get(st)
             if spread is not None:
                 host.setdefault("weight_reload_spread", {}).setdefault(eng, {})[st] = spread
@@ -123,7 +127,7 @@ def _take_host_facts(data, name, sibling, took) -> None:
         elif k == "weight_reload_source":
             have = host.setdefault(k, [])
             have.extend(x for x in (v or []) if x not in have)
-        elif k != "weight_reload_spread" and k not in host:
+        elif k not in ("weight_reload_spread", "weight_reload_under") and k not in host:
             host[k] = v
             took.append(f"host: {k} from {name}")
 

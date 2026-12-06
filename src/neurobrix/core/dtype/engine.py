@@ -469,7 +469,7 @@ AMP_SCALAR_FILL_OPS: FrozenSet[str] = _OP_CLASSES["scalar_fill"]   # nbxtensor/d
 # positions are ~0 after softmax either way). Surfaced by the MiniCPM-o
 # speech-AR LlamaModel causal mask (aten::full, 2026-08-02).
 # What a device without fp64 holds in place of the 64-bit floats (the vendor's own choice on MPS) is
-# the dtype table's `without_fp64` (config/dtypes.yml), read by `DtypeEngine.storage_dtype` alone.
+# the dtype table's `without_fp64` (nbxtensor/dtype/dtypes.yml), read by `DtypeEngine.storage_dtype` alone.
 _WIDE_NAMES: FrozenSet[str] = frozenset({"float64", "complex128", "double", "cdouble"})
 
 
@@ -577,7 +577,7 @@ class DtypeEngine:
 
     def storage_dtype(self, dtype: torch.dtype) -> torch.dtype:
         """`dtype` as this device holds it: float64 -> float32 and complex128 -> complex64 where the
-        device has no fp64, unchanged otherwise (config/dtypes.yml `without_fp64`). The ONE owner of
+        device has no fp64, unchanged otherwise (nbxtensor/dtype/dtypes.yml `without_fp64`). The ONE owner of
         the PyTorch branch's storage narrowing: the constant loader and the fp64 ceiling ask it, and
         Prism prices a compiled plan's constants with the same rule (`_itemsize.storage_dtype`). A
         dtype the table does not carry is refused by name."""

@@ -16,7 +16,6 @@ Injection: in `pytorch/prism/hardware_facts.device_memory_budget_bytes`, read th
 `neurobrix.triton.prism.hardware_facts.device_memory_budget_bytes` -> the guard and the Apple test are red."""
 from __future__ import annotations
 
-import copy
 import json
 import logging
 import os
@@ -337,44 +336,33 @@ def test_the_loader_resolves_with_the_pytorch_twin_on_the_pytorch_branch():
     assert loader._facts_twin() is hf
 
 
-def test_a_measured_family_keeps_what_it_states_when_the_torch_read_agrees():
-    before = get_vendor_config("nvidia", "volta")
+def test_the_pytorch_side_takes_the_shared_memory_torch_reads():
+    """The library's half, where the Triton side reads Volta's stated 96 KB, is not the PyTorch side's: its shared
+    memory per block is torch's read, whatever it reads."""
+    assert "max_shared_memory_per_block" not in get_vendor_config("nvidia", "volta")["memory"]
     hf.declare([dict(VOLTA, torch_facts=V100_FACTS)], vendor_profile_for_device)
-    assert get_vendor_config("nvidia", "volta") == before
-    assert before["memory"]["max_shared_memory_per_block"] == 98304
-
-
-def test_a_mismatch_on_a_measured_family_is_a_warning_naming_both_and_the_stated_is_kept(caplog):
+    assert get_vendor_config("nvidia", "volta")["memory"]["max_shared_memory_per_block"] == 98304
     odd = dict(V100_FACTS, shared_memory_per_block_bytes={"value": 49152, "source": "torch.cuda.x"})
     hf.declare([dict(VOLTA, torch_facts=odd)], vendor_profile_for_device)
+    assert get_vendor_config("nvidia", "volta")["memory"]["max_shared_memory_per_block"] == 49152
+
+
+def test_a_stated_key_is_kept_over_a_read_that_differs_and_both_are_named(caplog):
+    stated = {"memory": {"max_shared_memory_per_block": 98304}}
+    read = {"facts": {"shared_memory_per_block_bytes": {"value": 49152, "source": "torch.cuda.x"}}}
     with caplog.at_level(logging.WARNING, logger=hf.__name__):
-        mem = get_vendor_config("nvidia", "volta")["memory"]
-    assert mem["max_shared_memory_per_block"] == 98304
+        out = hf.merged(stated, read, where="nvidia/volta")
+    assert out["memory"]["max_shared_memory_per_block"] == 98304
     assert "stated 98304 (kept), read 49152 from torch.cuda.x" in caplog.text
 
 
-def test_a_torch_read_resolves_a_key_no_file_states(monkeypatch):
-    """The library's half of Ada without its documented shared memory: the torch read fills it."""
-    from nbxtensor.backend import device_files
-    from neurobrix.core.config import loader
-    real = device_files.read
-
-    def without_doc_smem(vendor, name):
-        half = copy.deepcopy(real(vendor, name))
-        if (vendor, name) == ("nvidia", "ada"):
-            (half.get("memory") or {}).pop("max_shared_memory_per_block", None)
-        return half
-    monkeypatch.setattr(device_files, "read", without_doc_smem)
-    loader._parsed_vendor_file.cache_clear()
-    loader._resolved_vendor_file.cache_clear()
-    try:
-        assert "max_shared_memory_per_block" not in get_vendor_config("nvidia", "ada")["memory"]
-        facts = hf._props_facts("cuda", _props(shared_memory_per_block_optin=101376, total_memory=25757220864))
-        hf.declare([dict(ADA, torch_facts=facts["facts"])], vendor_profile_for_device)
-        assert get_vendor_config("nvidia", "ada")["memory"]["max_shared_memory_per_block"] == 101376
-    finally:
-        loader._parsed_vendor_file.cache_clear()
-        loader._resolved_vendor_file.cache_clear()
+def test_a_torch_read_resolves_a_key_no_file_states():
+    """Ada's engine half states no shared memory (the documented figure is the library's half, the Triton side's):
+    the torch read fills it."""
+    assert "max_shared_memory_per_block" not in get_vendor_config("nvidia", "ada")["memory"]
+    facts = hf._props_facts("cuda", _props(shared_memory_per_block_optin=101376, total_memory=25757220864))
+    hf.declare([dict(ADA, torch_facts=facts["facts"])], vendor_profile_for_device)
+    assert get_vendor_config("nvidia", "ada")["memory"]["max_shared_memory_per_block"] == 101376
 
 
 def test_a_measured_value_beats_the_policy_and_loses_to_the_stated():

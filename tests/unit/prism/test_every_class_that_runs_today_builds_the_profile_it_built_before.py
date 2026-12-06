@@ -75,9 +75,9 @@ def _drop(cfg, dotted):
         node.pop(leaf, None)
 
 
-def _vendor_fingerprint_on(branch, vendor, arch):
-    """The fingerprint of one vendor class on one branch: its merged profile as that branch's twin resolves it on a card
-    of the class (the facts a first launch reads declared), its file by capability and its arena factor."""
+def _vendor_resolution_on(branch, vendor, arch):
+    """One vendor class on one branch: (its profile as that branch's twin resolves it on a card of the class, the facts a
+    first launch reads declared; its file by capability; its arena factor)."""
     import copy
     import importlib
     from neurobrix import branch_door
@@ -102,6 +102,14 @@ def _vendor_fingerprint_on(branch, vendor, arch):
         by_capability, arena = vendor_profile_for_device(vendor, arch, cc), declared_arena_factor(vendor, arch, cc)
     finally:
         branch_door._CHOSEN[0] = before
+    return cfg, by_capability, arena
+
+
+def _vendor_fingerprint(vendor, arch):
+    """The fingerprint of one vendor class: the device whole (the engine's half and the library's) as the Triton side
+    resolves it. The PyTorch side reads the engine's half alone (red line 34), held to this one by
+    `test_the_pytorch_side_resolves_each_class_as_the_triton_side_less_the_library_half`."""
+    cfg, by_capability, arena = _vendor_resolution_on("triton", vendor, arch)
     if (vendor, arch) in _ADDED_AUTOTUNE_BUCKETS_VENDORS and isinstance(cfg.get("autotune"), dict):
         cfg["autotune"].pop("buckets", None)
     for key in _DEAD_KEYS + (() if (vendor, arch) in _UNCHANGED else _RESOLVED_ANEW.get(vendor, ())):
@@ -109,13 +117,6 @@ def _vendor_fingerprint_on(branch, vendor, arch):
     for key in _VOLTA_COPIES_DELETED.get((vendor, arch), ()):
         _drop(cfg, key)
     return _sha({"config": cfg, "by_capability": by_capability, "arena": arena})
-
-
-def _vendor_fingerprint(vendor, arch):
-    """The fingerprint of one vendor class, the same on both branches (the one rule, once per branch); two branches
-    that resolve the class differently give both fingerprints, which match no main figure."""
-    torch_side, triton_side = (_vendor_fingerprint_on(b, vendor, arch) for b in ("pytorch", "triton"))
-    return torch_side if torch_side == triton_side else f"branches differ: pytorch {torch_side}, triton {triton_side}"
 
 
 #: The library's own pick of the device in force (nbxtensor ops/_configs._ACTIVE_PROFILE, the profile its kernels read),
@@ -213,3 +214,39 @@ def fingerprints_cached() -> dict:
     if not _CACHE:
         _CACHE.update(fingerprints())
     return _CACHE
+
+
+#: the keys the PyTorch side took from the library's half, answered there by policy (config/vendors/policies.yml)
+_POLICY_ANSWERED = ("precision.kernels_carry_fp64.compiled", "precision.attention_operands",
+                    "memory.sdpa_math_min_chunk_rows")
+
+
+def _minus(cfg, half):
+    """`cfg` with every key `half` states left out (a section emptied by it, too)."""
+    for key, value in half.items():
+        if isinstance(value, dict) and isinstance(cfg.get(key), dict):
+            _minus(cfg[key], value)
+            if not cfg[key]:
+                cfg.pop(key)
+        else:
+            cfg.pop(key, None)
+    return cfg
+
+
+@pytest.mark.parametrize("vendor,arch", existing_classes(), ids=lambda x: str(x))
+def test_the_pytorch_side_resolves_each_class_as_the_triton_side_less_the_library_half(vendor, arch):
+    """The PyTorch side's resolution of a class is the Triton side's with every key of the library's half left out
+    (nbxtensor/backend/devices; red line 34), but the keys it answers by policy, which its readers still read; its
+    file by capability and its arena factor are the Triton side's wherever the class names its own file."""
+    from nbxtensor.backend import device_files
+    torch_cfg, torch_file, torch_arena = _vendor_resolution_on("pytorch", vendor, arch)
+    triton_cfg, triton_file, triton_arena = _vendor_resolution_on("triton", vendor, arch)
+    for cfg in (torch_cfg, triton_cfg):
+        _minus(cfg, device_files.read(vendor, arch))
+        for key in _POLICY_ANSWERED:
+            _drop(cfg, key)
+    assert torch_cfg == triton_cfg
+    assert torch_arena == triton_arena
+    # intel/wcl's half of the library declares ptl_u's capability, which names ptl_u.yml on the Triton side; the
+    # PyTorch side, which reads no capability, names the class's own file
+    assert torch_file == (triton_file if triton_file == arch else arch)

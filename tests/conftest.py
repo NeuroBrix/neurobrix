@@ -98,9 +98,11 @@ def engine_log(caplog):
 
 @pytest.fixture(autouse=True)
 def _branch_door_unchosen():
-    """Each test starts with no branch chosen (`neurobrix.branch_door`): a process runs one branch, and a test
-    process runs many commands one after the other, each choosing its own."""
+    """Each test starts with no branch chosen (`neurobrix.branch_door`) and no profile declared to a branch's facts
+    twin: a process runs one branch, and a test process runs many commands one after the other, each choosing its own
+    (the side whose vendor files it reads, `core/config/loader._side`)."""
     from neurobrix import branch_door
-    branch_door._CHOSEN[0] = None
+    from neurobrix.core.config import loader
+    branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None     # nor any prism loader's declaration (`declare_facts`)
     yield
-    branch_door._CHOSEN[0] = None
+    branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None

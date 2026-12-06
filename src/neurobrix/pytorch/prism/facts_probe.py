@@ -1,45 +1,50 @@
-"""The hardware facts Prism's time estimate reads, MEASURED (the device's speeds by nbxtensor's backend.device_measure) — ONE code for the
-measuring tool (`tools/profile_facts.py`, the full measurement a committed profile records) and for the first launch on
-a machine (`autodetect`, `ensure_loader_rates`: the quick measurement a generated profile records), so a machine whose
-profile and vendor file carry no measured facts is measured where it runs instead of planned without them (the
-maintainer's S2, 2026-10-27 22:20).
+"""The hardware facts Prism's time estimate reads, MEASURED on the compiled engine's own runtime (torch) — ONE code for
+the measuring tool (`tools/profile_facts.py`, the full measurement a committed profile records) and for the first
+launch on a machine (`autodetect`, `ensure_loader_rates`: the quick measurement a generated profile records), so a
+machine whose profile and vendor file carry no measured facts is measured where it runs instead of planned without them
+(the maintainer's S2, 2026-10-27 22:20). The Triton engine's own measures are the Triton Prism's.
 
-  matmul_tflops.<dtype>   a square GEMM through the Triton matmul wrapper, 2*M*N*K / time, the best of the sizes
-  memory_gbps             a device-to-device copy, (read + write) bytes / time
+  matmul_tflops.<dtype>   a square GEMM through torch.mm, 2*M*N*K / time, the best of the sizes
+  memory_gbps             a device-to-device copy, (read + write) bytes / time (`copies`)
   h2d_gbps / d2h_gbps     a copy from page-locked host memory to the card and back
   h2d_pageable_gbps       the same from ordinary host memory
-  host_matmul_gflops      a float32 GEMM on the host, host_memory_gbps a host-memory copy: the LIBRARY's measures
-                          (`nbxtensor.backend.host_measure`), read by owed_facts.measure_host_facts
+  host_matmul_gflops      a float32 GEMM on the host through torch's CPU mm, host_memory_gbps a host-memory copy
+                          (`host_matmul_gflops`, `host_memory_gbps`), read by owed_facts.measure_host_facts
   storage_read_gbps       a sequential read of a named file, its pages dropped first
-  gemv_gbps               a decode step's matrix-vector product on each engine, the weight bytes it streams / time
-  vmm_chunk_bytes         the expandable pool's chunk (R16): the LIBRARY's rule for the card's memory class
-                          (`nbxtensor.memory.chunk_rule`, `ruled_chunk`) is READ; a class it does not answer is swept
-                          once (`sweep_chunk`) and kept: the device's allocation granularity x k, k the smallest whose
-                          map + unmap costs no more than an ordinary allocation of the same bytes (its median plus its
-                          spread) — the maintainer's criterion of 2026-11-02 06:40; absent when the device has no VMM
-  expert_copy             the expert store's miss copy, measured by the library next to its kernel
-                          (`nbxtensor.ops.moe_device_residency.measure_miss_copy`, autodetect's first launch)
-  weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per engine,
-                          per stored dtype, to the card ("device") and to host memory ("host": the host-held path),
-                          cold (the shards' pages dropped first) and warm (the same load again)
+  gemv_gbps               a decode step's matrix-vector product on the compiled engine, the weight bytes it streams / time
+  weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per stored
+                          dtype, to the card ("device") and to host memory ("host": the host-held path), cold (the
+                          shards' pages dropped first) and warm (the same load again)
   compiled memory         at the first --compiled launch, what the device's compiled ops hold beyond the tensors a
                           plan prices, where its vendor file does not state it (`measure_compiled_memory`, design 1815
                           §5, RL15: once, announced, kept in `measured.memory`): the op workspace and the conv3d
                           workspace (peak allocated beyond input, weight and output; CUDA, ROCm, XPU) and, on MPS, the
                           private reserve (the driver's memory beyond torch's own at a small graph's peak)
 
-R33: torch is imported by the compiled engine's loader measurement only; a Triton process never imports it here.
+The expandable pool's chunk (`vmm_chunk_bytes`) is the Triton engine's fact: a compiled launch reads none, so this
+Prism neither reads the library's rule nor sweeps it.
+
+R33: torch is imported by the compiled engine's measures only; a Triton process never imports this module.
 """
 from __future__ import annotations
 
 import os
 import time
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-# The device's speeds are measured by the library (its kernels, its copies); the page cache is evicted by it too.
-from nbxtensor.backend.device_measure import copies, matmul_tflops  # noqa: E402,F401  (read here as P.copies, ...)
 from neurobrix.core.runtime.io_rate import evict  # noqa: E402
+
+
+def _torch_device() -> Tuple[str, Callable[[], None]]:
+    """(device, synchronize) of the compiled engine on this machine as torch names it: a CUDA card, the Apple GPU, else
+    the host."""
+    import torch
+    if torch.cuda.is_available():
+        return "cuda", torch.cuda.synchronize
+    if getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
+        return "mps", torch.mps.synchronize
+    return "cpu", (lambda: None)
 
 
 def matmul_tflops_for_engine(
@@ -49,21 +54,13 @@ def matmul_tflops_for_engine(
     rep: int,
     engine: Optional[str] = None,
 ) -> Dict[str, float]:
-    """Measure square GEMM TFLOP/s on the requested engine.
-
-    When engine == 'compiled' (--compiled / --sequential, from host_footprint.engine_of), measures via
-    torch.mm directly so the PyTorch branch never depends on Triton's autotune.buckets ladder. Otherwise
-    delegates to nbxtensor's Triton measure.
-    """
-    if engine != "compiled":
-        return matmul_tflops(dtype, sizes, warmup, rep)
+    """Square GEMM TFLOP/s on the compiled engine (--compiled / --sequential, `host_footprint.engine_of`): torch.mm on
+    the engine's device, per size and the best of them. The Triton engine's GEMM is measured by the Triton Prism."""
+    if engine == "triton":
+        raise ValueError("matmul_tflops_for_engine: the PyTorch Prism measures the compiled engine's GEMM only "
+                         "(the Triton engine's: neurobrix.triton.prism.facts_probe)")
     import torch
-    if torch.cuda.is_available():
-        dev, sync = "cuda", torch.cuda.synchronize
-    elif getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
-        dev, sync = "mps", torch.mps.synchronize
-    else:
-        dev, sync = "cpu", (lambda: None)
+    dev, sync = _torch_device()
     td = {"float16": torch.float16, "float32": torch.float32, "bfloat16": torch.bfloat16}[dtype]
     best = 0.0
     out: Dict[str, float] = {}
@@ -85,6 +82,67 @@ def matmul_tflops_for_engine(
             best = tflops
     out["best"] = best
     return out
+
+
+def copies(nbytes: int, reps: int) -> Dict[str, float]:
+    """{"memory_gbps", "h2d_gbps", "d2h_gbps", "h2d_pageable_gbps"}: torch's copies of `nbytes` on the compiled engine's
+    device, as its runtime moves weights and activations — device to device ((read + write) bytes / time), page-locked
+    host to device and back, and ordinary (pageable) host memory to device. Each copy is made once untimed, then timed
+    over `reps` (the device-to-device one over 2 x `reps`, the pageable one over half)."""
+    import torch
+    dev, sync = _torch_device()
+    n = int(nbytes)
+    d0 = torch.empty(n, dtype=torch.uint8, device=dev)
+    d1 = torch.empty_like(d0)
+    pinned = torch.empty(n, dtype=torch.uint8, pin_memory=dev == "cuda")
+    pageable = torch.ones(n, dtype=torch.uint8)
+
+    def timed(dst, src, times: int) -> float:
+        dst.copy_(src)
+        sync()
+        t0 = time.perf_counter()
+        for _ in range(times):
+            dst.copy_(src)
+        sync()
+        return max(time.perf_counter() - t0, 1e-9) / times
+
+    t_dd = timed(d1, d0, 2 * reps)
+    t_hd = timed(d0, pinned, reps)
+    t_dh = timed(pinned, d0, reps)
+    t_pd = timed(d0, pageable, max(1, reps // 2))
+    return {"memory_gbps": 2 * n / t_dd / 1e9, "h2d_gbps": n / t_hd / 1e9, "d2h_gbps": n / t_dh / 1e9,
+            "h2d_pageable_gbps": n / t_pd / 1e9}
+
+
+def host_matmul_gflops(n: int) -> float:
+    """GFLOP/s of an n x n float32 GEMM on the host through torch's CPU mm (what the compiled engine's host path runs):
+    2*n^3 / the best of 3 timed runs after one warm run. The operands are drawn from a generator seeded 0."""
+    import torch
+    g = torch.Generator().manual_seed(0)
+    a = torch.randn((n, n), generator=g, dtype=torch.float32)
+    b = torch.randn((n, n), generator=g, dtype=torch.float32)
+    torch.mm(a, b)
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        torch.mm(a, b)
+        best = min(best, time.perf_counter() - t0)
+    return 2.0 * n ** 3 / max(best, 1e-9) / 1e9
+
+
+def host_memory_gbps(nbytes: int) -> float:
+    """GB/s of one host-memory copy of `nbytes` through torch ((read + write) bytes / the best of 3 timed runs after one
+    warm run)."""
+    import torch
+    src = torch.ones(int(nbytes), dtype=torch.uint8)
+    dst = torch.empty_like(src)
+    dst.copy_(src)
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        dst.copy_(src)
+        best = min(best, time.perf_counter() - t0)
+    return 2.0 * int(nbytes) / max(best, 1e-9) / 1e9
 
 
 def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
@@ -214,63 +272,9 @@ def weight_load_gbps(root: Path, comp: str, gb: float) -> dict:
     return out
 
 
-def vmm_first_replay(device: int):
-    """(replay s, child s) of the chunk probe's first replay, made ahead; None where the device has no VMM."""
-    from nbxtensor.memory import trace_replay as T
-    return None if T.vmm_granularity(device) is None else T.first_replay(device)
-
-
-def best_of_unconcluded(times) -> Tuple[int, dict]:
-    """The best candidate of a sweep with no chunk (`chunk_by_replay`'s times; 0 is the driver segments): the lowest
-    median replay, the larger chunk on a tie (fewer mappings, the cost the sweep measures), and its spread: plain data,
-    kept beside the chunk and replaced by a sweep that concludes (the maintainer, row 167: the rack's busy 4-card fresh
-    home wrote 0 on its four cards, kept for ever)."""
-    import statistics
-    import time as _time
-    off = times[0]
-    med0 = statistics.median(off)
-    cands = {c: v for c, v in times.items() if c and v}
-    best = min(cands, key=lambda c: (statistics.median(cands[c]), -c))
-    spread = {"concluded": False, "off_median_s": round(med0, 3), "bound_s": round(med0 + max(off) - med0, 3),
-                  "median_s": round(statistics.median(cands[best]), 3), "low_s": round(min(cands[best]), 3),
-                  "high_s": round(max(cands[best]), 3), "replays": len(cands[best]),
-                  "measured": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime())}
-    return best, spread
-
-
-def ruled_chunk(device: int, memory_mb) -> Optional[int]:
-    """The expandable pool's chunk the LIBRARY's rule gives `device` for its memory class (`nbxtensor.memory.chunk_rule`,
-    read from the profile's `memory_mb` exactly as the library's allocator reads it): READ, never swept (OWNER RESET
-    22/11 point 1; the allocator takes it before any measured chunk, so a sweep of a class the rule answers was run and
-    then ignored: 40-48 s of the reference GPU host's 61.7 s first launch). None: no VMM, no card size, or no entry for the class."""
-    if not memory_mb:
-        return None
-    from nbxtensor.memory import chunk_rule
-    return chunk_rule.vmm_chunk_bytes(int(device), int(memory_mb) * chunk_rule.MiB)
-
-
-def sweep_chunk(device: int, reps: int, ks: Sequence[int],
-                off_first: Optional[float] = None) -> Tuple[Optional[int], Optional[dict]]:
-    """The expandable pool's chunk on `device` for a class the library's rule does not answer (`ruled_chunk` None),
-    measured ONCE on a REAL run's allocations (R16; the maintainer 2026-11-02
-    17:15): the library's recorded allocation trace (`nbxtensor.memory.trace_replay`) replayed through the allocator on
-    this device alone, under the card size it was recorded on, with the range off (the driver segments) and then at
-    each chunk = granularity x k, `ks` ascending; the chunk is the first whose median replay is within R16 OFF's median
-    plus its spread. Returns (chunk, spread): (None, None) when the device has no VMM; (chunk, None) for a sweep that
-    concluded; (its best candidate, its spread) for a sweep where no chunk keeps up with the segments (a busy machine,
-    `best_of_unconcluded`, row 167), never a 0 as if measured. On the
-    V100 16 GB, quiet: OFF 2.16-2.29 s, 16 MiB 2.7 s, 32 MiB 2.0 s -> 32 MiB (vmm_v100.md)."""
-    from nbxtensor.memory import trace_replay as T
-    gran = T.vmm_granularity(device)
-    if gran is None:
-        return None, None
-    chunk, times = T.chunk_by_replay(device, gran, ks, reps, off_first=off_first)
-    return (chunk, None) if chunk is not None else best_of_unconcluded(times)
-
-
 def card_facts_in_a_child(index: int) -> dict:
     """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the backend's
-    `visible_env`, `nbxtensor.backend.install_help.one_device_env`, as the chunk probe's replay child): it reads the card
+    `visible_env`, `nbxtensor.backend.install_help.one_device_env`): it reads the card
     as its device 0 and opens no context on any other. Reading what the runtime takes on a card means initialising it,
     and a launch holds a context only on the cards its plan names — neither the launching process nor this child may
     open one on every card of the profile for having completed it. The facts are written to the generated profile
@@ -292,20 +296,19 @@ def card_facts_reader(devices):
     """The reader of the runtime's card facts at a first launch (reset 22/11 point 1: a read, never a measure): THIS
     process's own reading (`autodetect.runtime_card_facts`) when it sees ONE card and the profile names one — its launch
     opens its context there whatever the plan names, so the read costs no child and no second context — else `card_facts_in_a_child`, one short
-    process per card model that sees that card alone (no context on a card the plan may not name)."""
-    from nbxtensor import device as _dev
+    process per card model that sees that card alone (no context on a card the plan may not name). The cards seen are
+    the compiled engine's runtime's (`torch.cuda.device_count`, 0 where it has no runtime: the child answers {}, the
+    shadow refuses by name)."""
+    import torch
     from neurobrix.pytorch.prism import autodetect as A
-    try:
-        one = _dev.count() == 1 and len(devices) == 1
-    except _dev.NoGpuRuntime:   # no runtime here: the child answers {} as before, the shadow refuses by name
-        one = False
+    one = torch.cuda.device_count() == 1 and len(devices) == 1
     return A.runtime_card_facts if one else card_facts_in_a_child
 
 
 def card_facts_readers(devices):
-    """(read now, read after the chunk is written) — one of them None: `card_facts_reader`'s in-process reading is
-    taken FIRST, before any measure of this process holds memory on the card (review finding-1: read after torch's GEMM and
-    copies it kept 564 MiB against 306); the child, which reads the profile's chunk, after it is written."""
+    """(read now, read after the measures) — one of them None: `card_facts_reader`'s in-process reading is taken FIRST,
+    before any measure of this process holds memory on the card (review finding-1: read after torch's GEMM and copies
+    it kept 564 MiB against 306); the child, which holds nothing of this process, after the measures."""
     reader = card_facts_reader(devices)
     return (None, reader) if reader is card_facts_in_a_child else (reader, None)
 

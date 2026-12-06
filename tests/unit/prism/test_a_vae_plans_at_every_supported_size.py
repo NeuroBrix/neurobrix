@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from neurobrix import branch_door
 from neurobrix.nbx import NBXContainer
 from tests.unit.prism._graph import as_graph
 from tests.unit.prism._pinned_machine import (
@@ -83,6 +84,7 @@ def test_a_component_with_no_overflowing_op_and_a_large_add_plans(branch, mode, 
     pin_dedicated_card(monkeypatch, 32501, 306, "v100-32gb card")
     pin_host(monkeypatch, 257530, 200000, "dell host")
     pin_no_calibration(monkeypatch)
+    monkeypatch.setattr(branch_door, "_CHOSEN", [branch])   # the branch's process reads its vendor files on its side
     PrismSolver = importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver
     InputConfig = importlib.import_module(f"neurobrix.{branch}.prism.profiler").InputConfig
 

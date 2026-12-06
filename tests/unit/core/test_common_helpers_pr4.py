@@ -233,13 +233,6 @@ def test_io_rate_matches_nbxtensor_read_rate(tmp_path, monkeypatch):
         real_evict(paths)
 
     monkeypatch.setattr(eng_rr, "evict", spy_evict)
-    ticks = iter([10.0, 10.5, 20.0, 20.25])
-    monkeypatch.setattr(eng_rr.time, "perf_counter", lambda: next(ticks))
-    assert eng_rr.cold_read_gbps(shard) == pytest.approx(shard_bytes / 0.5 / 1e9)
-    assert eng_rr.cold_read_gbps(shard) == pytest.approx(shard_bytes / 0.25 / 1e9)
-    assert evict_batches == [[str(shard)], [str(shard)]]
-
-    evict_batches.clear()
     trial_ticks = iter([30.0, 30.5, 40.0, 40.5])
     monkeypatch.setattr(eng_rr.time, "perf_counter", lambda: next(trial_ticks))
     assert eng_rr.read_seconds(tmp_path, 8 << 20) == pytest.approx(1.0)

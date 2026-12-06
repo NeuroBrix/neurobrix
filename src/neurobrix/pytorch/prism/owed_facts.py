@@ -75,7 +75,8 @@ def each_rank_priced(ranked, priced, estimates):
 
 
 def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
-    """The host's GEMM and copy (`host_matmul_gflops`, `host_memory_gbps`), measured when Prism prices a plan that
+    """The host's GEMM and copy (`facts_probe.host_matmul_gflops`, `host_memory_gbps`: torch's CPU mm and copy, what the
+    compiled engine's host path runs), measured when Prism prices a plan that
     places a component on the host (`measure_owed`), never at every first launch — the coordinator's
     ruling of 22/11/2026 17:43, line 5. The host's block lies over the vendor's key by key (`loader.load_profile`): only
     what neither states is measured, once, and kept in the generated profile. Returns the keys written; [] when none is
@@ -85,7 +86,7 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     if path is None:
         return []
     from neurobrix.pytorch.prism.loader import vendor_block
-    from nbxtensor.backend import host_measure as H      # the library's measures (review finding-4: numpy measures are its own)
+    from neurobrix.pytorch.prism import facts_probe as H
     import time as _time
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
@@ -153,7 +154,7 @@ def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=
                 probes.append((*comps[0], st))
     if not probes:
         return []
-    launch_lines.say("reload", A.work_said(probes, None, 0))
+    launch_lines.say("reload", A.work_said(probes))
     from neurobrix.pytorch.prism import arena_probe as A
     measured = []
     for first, root, comp, st in probes:

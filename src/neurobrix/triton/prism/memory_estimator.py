@@ -2,10 +2,10 @@
 NeuroBrix Prism - Memory Estimator
 Tensor memory calculation utilities.
 
-Dtype widths come from config/dtypes.yml through core/dtype/itemsize.py (one table).
+Dtype widths come from the library table nbxtensor/dtype/dtypes.yml through nbxtensor.dtype.itemsize (one table).
 """
 
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
 from dataclasses import dataclass
 
 from neurobrix.core.config.system import bytes_to_mb, bytes_to_gb
@@ -99,7 +99,7 @@ def compute_tensor_bytes(shape: List[int], dtype: str) -> int:
     """
     Compute memory for a tensor in bytes.
 
-    ZERO HARDCODE: the width from config/dtypes.yml; an unknown dtype is refused by name.
+    ZERO HARDCODE: the width from the library table nbxtensor/dtype/dtypes.yml; an unknown dtype is refused by name.
 
     Args:
         shape: Tensor shape as list of integers

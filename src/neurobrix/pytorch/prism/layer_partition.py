@@ -48,7 +48,7 @@ def tensor_bytes(tensor: Dict[str, Any]) -> Optional[int]:
     """Bytes for one tensor, or None when the graph does not say.
 
     A symbolic or negative dimension means the size is not known: None says
-    so. The width is the dtype table's (config/dtypes.yml); a dtype it does
+    so. The width is the library dtype table's (nbxtensor/dtype/dtypes.yml); a dtype it does
     not carry is refused by name, never guessed.
     """
     n = 1

@@ -224,9 +224,9 @@ def test_measured_profile_timestamps_are_iso8601_utc(branch, tmp_path, monkeypat
     monkeypatch.setattr(facts_probe, "matmul_tflops_for_engine", lambda *_a, **_kw: {"best": 10.0})
     monkeypatch.setattr(facts_probe, "copies", lambda *_a, **_kw: {"h2d_gbps": 12.0})
     monkeypatch.setattr(facts_probe, "gemv_gbps", lambda *_a, **_kw: 100.0)
-    monkeypatch.setattr(kept, "chunk_owed", lambda *_a, **_kw: False)
-    monkeypatch.setattr(kept, "sweep_chunks", lambda *_a, **_kw: {})
-    if branch == "triton":
+    if branch == "triton":                      # the expandable pool's chunk: the Triton Prism's fact only
+        monkeypatch.setattr(kept, "chunk_owed", lambda *_a, **_kw: False)
+        monkeypatch.setattr(kept, "sweep_chunks", lambda *_a, **_kw: {})
         mdr = pytest.importorskip(
             "nbxtensor.ops.moe_device_residency",
             reason="the Triton branch needs nbxtensor.ops.moe_device_residency (with triton), not installed here",

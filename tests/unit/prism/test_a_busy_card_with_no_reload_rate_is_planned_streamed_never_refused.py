@@ -164,7 +164,6 @@ def test_the_doors_refusal_names_the_memory_other_processes_hold(branch, monkeyp
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_the_devices_reading_carries_what_others_hold_to_the_door(branch, monkeypatch):
     """`_prepare_devices` keeps the reading's held figure beside its free one (the door's words), the budget unmoved."""
-    from nbxtensor.memory.allocator import DeviceAllocator
     P = f"neurobrix.{branch}.prism"
     mod = importlib.import_module(f"{P}.solver")
     structure = importlib.import_module(f"{P}.structure")
@@ -173,7 +172,6 @@ def test_the_devices_reading_carries_what_others_hold_to_the_door(branch, monkey
         measured=True, source="injected: a V100-16GB another process holds 11 868 MB of")
     monkeypatch.delenv("NBX_PRISM_BUDGET_MB", raising=False)
     monkeypatch.setattr(mod, "read_device_sharing", lambda _index: reading)
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _index: FREE_MB))
     spec = structure.DeviceSpec(
         index=0, name="Tesla V100-SXM2-16GB", memory_mb=16151, compute_capability="7.0",
         supports_dtypes=["float32", "float16", "bfloat16"], architecture="volta",

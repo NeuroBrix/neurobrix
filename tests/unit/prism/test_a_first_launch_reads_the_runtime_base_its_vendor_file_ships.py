@@ -5,12 +5,18 @@ from neurobrix.pytorch.prism import other_card_models as O
 
 
 def test_the_vendor_figure_is_read_before_any_sibling_or_measure(monkeypatch, tmp_path):
-    from neurobrix.pytorch.prism import loader
+    """Each Prism reads the figure of its own engine's runtime release: the compiled base under "torch <release>"
+    (`kept_launch_facts.library_key`), the Triton base under the library's release."""
     import nbxtensor
-    monkeypatch.setattr(loader, "vendor_block", lambda d, k: {"runtime_base_mb": {"compiled": 187, "triton": 354},
-                                                              "runtime_base_library": nbxtensor.__version__})
-    monkeypatch.setattr(O, "base_from_siblings", lambda *a, **k: {"triton": 999})
-    assert O.shipped_or_sibling_base({}, tmp_path / "p.yml", "triton") == 354
+    import torch
+    from neurobrix.pytorch.prism import loader
+    from neurobrix.triton.prism import loader as triton_loader, other_card_models as TO
+    shipped = {"runtime_base_mb": {"compiled": 187, "triton": 354}}
+    monkeypatch.setattr(loader, "vendor_block", lambda d, k: dict(shipped, runtime_base_library=f"torch {torch.__version__}"))
+    monkeypatch.setattr(triton_loader, "vendor_block", lambda d, k: dict(shipped, runtime_base_library=nbxtensor.__version__))
+    monkeypatch.setattr(O, "base_from_siblings", lambda *a, **k: {"compiled": 999})
+    monkeypatch.setattr(TO, "base_from_siblings", lambda *a, **k: {"triton": 999})
+    assert TO.shipped_or_sibling_base({}, tmp_path / "p.yml", "triton") == 354
     assert O.shipped_or_sibling_base({}, tmp_path / "p.yml", "compiled") == 187
 
 

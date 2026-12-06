@@ -50,7 +50,6 @@ from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor
 from neurobrix.pytorch.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
 from neurobrix.pytorch.prism import hardware_facts
-from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -355,12 +354,11 @@ def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
     _log.debug(f"   [Auto-detect] Completed {path.name}: {added}")
 
 
-def work_said(probes, replay, replays: int) -> str:
-    """The time this launch expects, from what this machine measured: `replays` more chunk-probe children at what the
-    first cost (`replay`: replay s, child s), each reload probe at that cost plus its five loads at this storage's rate."""
+def work_said(probes) -> str:
+    """The time this launch expects, from what this machine measured: each reload probe's five loads at this storage's
+    rate."""
     from neurobrix.core.runtime.io_rate import read_seconds
-    child_s = replay[1] if replay else 0.0
-    s = child_s * replays + sum(child_s + read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
+    s = sum(read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
     took = f"{s / 60:.0f} min" if s >= 90 else f"{s:.0f} s"
     return f", up to about {took} (from what one measure took here; first kernel compiles add to it)" if s else ""
 
@@ -2388,23 +2386,23 @@ def _board_of(index: int, rows: Dict[int, Dict[str, Any]]) -> "Optional[int]":
 
 
 def runtime_card_facts(index: int) -> dict:
-    """{runtime_total_mb, runtime_context_mb} of a dedicated card as the engine's runtime sees it, READ through the
-    library (`nbxtensor.backend.process_memory.measure_runtime_context`): the total its allocator reports
-    (cudaMemGetInfo) and this process's own context on it (exact per-process NVML on Linux/TCC, or device-level NVML
-    used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) — or {} when the
-    runtime cannot answer (the census shadow then refuses the card by name). Never torch, never the engine's own query
-    of the driver's tool."""
-    from nbxtensor.backend.process_memory import measure_runtime_context
+    """{runtime_total_mb, runtime_context_mb} of a dedicated card as the PyTorch run's runtime sees it, READ through
+    torch (`neurobrix.pytorch.torch_device_memory.runtime_context`, red line R34): the total torch's `mem_get_info`
+    reports and this process's own context on the card, the one torch opens at that first device query, as NVIDIA's
+    driver attributes it (exact per-process NVML on Linux/TCC; on Windows WDDM, where NVML gives no per-process figure,
+    the card's used-memory rise around torch opening its context in a fresh child) — or {} when no figure can be read
+    (the census shadow then refuses the card by name). Before 0.7.11 the context was the library's bare runtime context
+    (the Triton twin's reading, nbxtensor's), not torch's: a profile generated since carries torch's. Never the
+    engine's own query of the driver's tool."""
+    from neurobrix.pytorch.torch_device_memory import NoTorchDevice, runtime_context
     try:
-        measured = measure_runtime_context(index)
-        if measured is None:
-            return {}
-        total, own = measured
-        if total <= 0 or not own or own <= 0:
-            return {}
-        return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
-    except _nbx_device.NoGpuRuntime:  # no runtime here: the facts are absent, said by the shadow's refusal
+        measured = runtime_context(index)
+    except NoTorchDevice:  # torch has no device here: the facts are absent, said by the shadow's refusal
         return {}
+    if measured is None:                   # no figure above 0 (runtime_context never answers a context of 0)
+        return {}
+    total, own = measured
+    return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
 
 
 def device_sharing(index: int):
@@ -2454,14 +2452,8 @@ def device_sharing(index: int):
 #: the quick first-launch probe (`facts_probe`): one GEMM size, 256 MB copies
 FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_bytes": 256 << 20, "copy_reps": 5,
                 "host_gemm_n": 2048, "host_copy_bytes": 256 << 20,
-                # the expandable pool's chunk (facts_probe.vmm_chunk_bytes): the multiples of the granularity tried,
-                # ascending, and the repetitions of each timing
-                "vmm_ks": (1, 2, 4, 8, 16, 32, 64), "vmm_reps": 3,
                 # one decode step's linear (a 7B model's MLP: x[1, 4096] @ W[14336, 4096]^T), timed over 50 launches
-                "gemv_kn": (4096, 14336), "gemv_reps": 50,
-                # the expert store's miss copy (moe_device_residency.measure_miss_copy): copy_bytes as that many experts
-                "expert_copy_blocks": (1024, 2048, 4096, 8192, 16384), "expert_copy_warps": (2, 4, 8, 16),
-                "expert_copy_reps": 5, "expert_copy_experts": 8}
+                "gemv_kn": (4096, 14336), "gemv_reps": 50}
 #: a load smaller than this is not a loader rate (its fixed costs dominate)
 LOADER_RATE_MIN_BYTES = 256 << 20
 #: draws of one measure agree when their spread is within this share of their median: the steadiness gate the
@@ -2525,8 +2517,8 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # the runtime's card facts, READ in this process when it sees one card (`card_facts_reader`), are read FIRST: the
     # context the driver attributes to this process is the launch's own only before any measure of this process holds
     # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
-    # 306 in a child); the child, which holds nothing of this process, keeps its place after the chunk is written
-    now, after_chunk = P.card_facts_readers(devices)
+    # 306 in a child); the child, which holds nothing of this process, keeps its place after the measures
+    now, after = P.card_facts_readers(devices)
     added.update(P.complete_runtime_card_facts(devices, now))
     if engine in _BASE_PROBES and isinstance(cpu := data.get("cpu"), dict):
         # the launched engine's runtime base, lazily (line 3 of the ruling of 22/11/2026 17:43): a sibling's measure
@@ -2540,11 +2532,9 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
             if mb is not None:
                 cpu["runtime_base_mb"] = {**base, engine: int(mb)}
                 added["runtime_base_mb"] = [engine]
-    # the chunk is READ from the library's rule where it answers the card's class (kept.chunk_owed); swept once else
-    owed_chunk = kept.chunk_owed(devices[0], first, 0)
-    replay = P.vmm_first_replay(0) if owed_chunk else None    # made ahead: it prices the rest
-    if not first or owed_chunk:
-        launch_lines.say("measure", work_said([], replay, q["vmm_reps"] * (1 + len(q["vmm_ks"])) - 1 if replay else 0))
+    # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none and sweeps none
+    if not first:
+        launch_lines.say("measure")
     dtypes = [t for t in (devices[0].get("supports_dtypes") or []) if t in ("float16", "float32", "bfloat16")]
     if not first:
         first = {"source": f"measured {stamp} at the first launch on this machine (autodetect, quick: one GEMM size, "
@@ -2557,29 +2547,18 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
     added.update(P.measure_compiled_memory(devices, first, engine, measured_of))   # design 1815 §5: --compiled ops, once
-    # every card model's chunk swept at once, each on its own first card, side by side (`kept.sweep_chunks`)
-    chunks = kept.sweep_chunks(devices, first, measured_of, q, replay)
-    if owed_chunk:
-        # the expandable pool's chunk on this machine's card (R16; 0: the device has no VMM, the pool keeps segments)
-        kept.set_chunk(first, chunks[devices[0].get("model")])
-        added["vmm_chunk_bytes"] = first["vmm_chunk_bytes"]
-    # written BEFORE any child probe reads the profile: on a clean machine the first child refused the vmm_chunk_bytes
-    # measured above and not yet written (the stable's install test, 2026-11-05)
-    added.update(P.complete_runtime_card_facts(devices, after_chunk))
-    # another card model's chunk swept here is written too, when nothing else was measured (it rode on the host
-    # facts' write until those left the first launch)
-    if added or chunks:
-        _write_first(path, data, devices, first, measured_of, added, q, chunks)
+    added.update(P.complete_runtime_card_facts(devices, after))
     if not added:
         return {}
+    _write_first(path, data, devices, first, measured_of)
     _log.debug(f"   [Auto-detect] measured on this machine and written into {path.name}: {added}")
     return added
 
 
-def _write_first(path, data, devices, first, measured_of, added, q, chunks=None) -> None:
+def _write_first(path, data, devices, first, measured_of) -> None:
     """The first launch's device facts onto every card of card 0's model (they share what card 0 measured), and each
-    other model's own facts onto its cards (`other_card_models`: a second write finds their chunk in the blocks and measures nothing), written."""
-    other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of, added, q, chunks))
+    other model's own facts onto its cards (`other_card_models`), written."""
+    other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of))
     write_profile_atomically(path, data)
 
 

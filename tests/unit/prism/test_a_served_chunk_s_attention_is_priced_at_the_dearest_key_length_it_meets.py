@@ -35,6 +35,7 @@ import importlib
 
 import pytest
 
+from neurobrix import branch_door
 from tests.unit.prism._pinned_machine import APPLE_M4_PRO, V100_32GB, profile
 
 BRANCHES = ("triton", "pytorch")
@@ -43,6 +44,7 @@ H, HK, D, ROWS, REACH, RECORDED_KEYS, LAST_MATH_KEYS = 32, 4, 128, 1024, 32768, 
 
 
 def _prism(branch):
+    branch_door._CHOSEN[0] = branch      # the branch's process: its vendor files read on its side (tests/conftest.py resets)
     solver = importlib.import_module(f"neurobrix.{branch}.prism.solver")
     profiler = importlib.import_module(f"neurobrix.{branch}.prism.profiler")
     return solver, profiler

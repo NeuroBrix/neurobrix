@@ -161,10 +161,9 @@ def pin_reload(monkeypatch, engine: str, stored: str, gbps: float, why: str) -> 
 def pin_dedicated_card(monkeypatch, driver_total_mb: int, own_context_mb: int, why: str) -> None:
     """Every discrete card reads as dedicated: nothing else on it, the runtime's own context.
 
-    BOTH readings `_prepare_devices` takes of a discrete card are pinned — the sharing facts and
-    the driver's free figure — so a machine whose own driver answers differently (a Mac has no
-    CUDA card at index 0; a rack card may be busy) plans the same card."""
-    from nbxtensor.memory.allocator import DeviceAllocator
+    The reading `_prepare_devices` takes of a discrete card (`read_device_sharing`, each twin's) is pinned, so a
+    machine whose own driver answers differently (a Mac has no CUDA card at index 0; a rack card may be busy) plans
+    the same card."""
     from neurobrix.triton.prism import solver as triton_solver_mod
     from neurobrix.triton.prism.memory_budget import DeviceReading as TritonDeviceReading
     free = driver_total_mb - own_context_mb
@@ -174,7 +173,6 @@ def pin_dedicated_card(monkeypatch, driver_total_mb: int, own_context_mb: int, w
     monkeypatch.setattr(triton_solver_mod, "read_device_sharing", lambda _index: TritonDeviceReading(
         kind="device", capacity_mb=driver_total_mb, free_mb=free,
         own_context_mb=own_context_mb, measured=True, source=f"injected: {why}"))
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _index: free))
 
 
 def pin_no_calibration(monkeypatch) -> None:
@@ -199,9 +197,7 @@ def pin_shared_card(monkeypatch, driver_total_mb: int, held_by_others_mb: int, o
                     why: str) -> None:
     """Every discrete card reads as SHARED: another process holds `held_by_others_mb` of it, so the
     law rounds the free reading down onto the ladder and the rung sits below the capacity."""
-    from nbxtensor.memory.allocator import DeviceAllocator
     free = driver_total_mb - own_context_mb - held_by_others_mb
     monkeypatch.setattr(solver_mod, "read_device_sharing", lambda _index: DeviceReading(
         kind="device", capacity_mb=driver_total_mb, free_mb=free, held_by_others_mb=held_by_others_mb,
         own_context_mb=own_context_mb, measured=True, source=f"injected: {why}"))
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _index: free))

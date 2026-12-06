@@ -2,14 +2,22 @@
 NeuroBrix Prism - Memory Estimator
 Tensor memory calculation utilities.
 
-Dtype widths come from config/dtypes.yml through core/dtype/itemsize.py (one table).
+Dtype widths come from the library's one table (`nbxtensor.dtype.itemsize`, `library_widths`), imported where a width
+is priced: importing the PyTorch Prism loads no nbxtensor (red line 34).
 """
 
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
 from dataclasses import dataclass
 
 from neurobrix.core.config.system import bytes_to_mb, bytes_to_gb
-from nbxtensor.dtype.itemsize import itemsize, known_dtypes
+
+
+def library_widths():
+    """The library's dtype widths (`nbxtensor.dtype.itemsize`: `itemsize`, `known_dtypes`, `storage_dtype`,
+    `itemsize_table`), imported where a plan prices a width, never at the PyTorch Prism's import (red line 34). The
+    widths a PyTorch plan prices stay the library's until the PyTorch branch's dtype rules land."""
+    import nbxtensor.dtype.itemsize as widths
+    return widths
 
 
 def estimate_op_workspace_bytes(
@@ -99,7 +107,7 @@ def compute_tensor_bytes(shape: List[int], dtype: str) -> int:
     """
     Compute memory for a tensor in bytes.
 
-    ZERO HARDCODE: the width from config/dtypes.yml; an unknown dtype is refused by name.
+    ZERO HARDCODE: the width from the library table nbxtensor/dtype/dtypes.yml; an unknown dtype is refused by name.
 
     Args:
         shape: Tensor shape as list of integers
@@ -108,7 +116,7 @@ def compute_tensor_bytes(shape: List[int], dtype: str) -> int:
     Returns:
         Size in bytes
     """
-    bytes_per_element = itemsize(dtype)
+    bytes_per_element = library_widths().itemsize(dtype)
 
     numel = 1
     for dim in shape:
@@ -145,12 +153,12 @@ def _bytes_of(dtype, role: str) -> int:
         # pass None: `InputConfig()` with no dtype (profiler.py:686).
         return _UNSPECIFIED_WIDTH
     try:
-        return itemsize(dtype)
+        return library_widths().itemsize(dtype)
     except (ValueError, TypeError):
         raise ValueError(
             f"compute_dtype_factor: unknown {role} dtype "
             f"{dtype!r}.\n"
-            f"  Known: {', '.join(known_dtypes())}.\n"
+            f"  Known: {', '.join(library_widths().known_dtypes())}.\n"
             f"  This used to default silently (source=2, target=4), which returns a "
             f"factor of 2.0 for any pair including identity and misreports every plan "
             f"that touches it by exactly 2x. Give the full dtype name at its source."

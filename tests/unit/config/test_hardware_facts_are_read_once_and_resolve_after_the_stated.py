@@ -192,7 +192,7 @@ def test_an_older_profile_is_completed_once(monkeypatch):
 def test_a_family_with_no_card_here_takes_the_read_granule_and_the_policies(which):
     from neurobrix.core.config import loader
     vendor, stem, device, answer = fx.DEVICES[which]
-    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / vendor / f"{stem}.yml"))
+    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / vendor / f"{stem}.yml"), "triton")
     assert "state_page_granule_bytes" not in (stated.get("memory") or {})     # neither half states it
     hf.declare([fx.device(device, answer)], vendor_profile_for_device)
     mem = get_vendor_config(vendor, stem)["memory"]
@@ -346,7 +346,7 @@ def test_a_80_gb_card_without_its_own_measure_reserves_a_tenth_and_volta_keeps_i
     h100 = {"brand": "nvidia", "model": "NVIDIA H100 80GB HBM3", "architecture": "hopper", "compute_capability": "9.0",
             "memory_mb": 80 << 10}
     from neurobrix.core.config import loader
-    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / "nvidia" / "hopper.yml"))
+    stated = loader._parsed_vendor_file(str(loader.CONFIG_ROOT / "vendors" / "nvidia" / "hopper.yml"), "triton")
     assert "deferred_drain_pressure_reserve_bytes" not in (stated.get("memory") or {})
     hf.declare([h100], vendor_profile_for_device)
     reserve = get_vendor_config("nvidia", "hopper")["memory"]["deferred_drain_pressure_reserve_bytes"]

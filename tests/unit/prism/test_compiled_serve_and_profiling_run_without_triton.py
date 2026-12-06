@@ -83,20 +83,20 @@ import yaml
 from neurobrix import branch_door
 branch_door.choose("compiled")
 from neurobrix.pytorch.prism import autodetect, loader
-from nbxtensor.backend import process_memory as pm
+from neurobrix.pytorch import torch_device_memory as tdm
 
-# 1. Invoke autodetect.runtime_card_facts with controlled measure_runtime_context
+# 1. Invoke autodetect.runtime_card_facts with a controlled torch reading (the PyTorch twin's, R34)
 seen_indices = []
-orig_measure = pm.measure_runtime_context
-def _fake_measure_runtime_context(index: int):
+orig_measure = tdm.runtime_context
+def _fake_runtime_context(index: int):
     seen_indices.append(index)
     return (12 * 1024 * 1024 * 1024, 320 * 1024 * 1024)
 
-pm.measure_runtime_context = _fake_measure_runtime_context
+tdm.runtime_context = _fake_runtime_context
 try:
     facts = autodetect.runtime_card_facts(0)
 finally:
-    pm.measure_runtime_context = orig_measure
+    tdm.runtime_context = orig_measure
 
 assert seen_indices == [0]
 assert facts == {"runtime_total_mb": 12288, "runtime_context_mb": 320}, facts
