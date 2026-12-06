@@ -28,6 +28,7 @@ INDEX = ["model.embed.weight", "model.norm.weight",
 def _executor(params, **attrs):
     ex = GraphExecutor.__new__(GraphExecutor)
     ex._dag = {"tensors": {f"param::{p}": {"shape": [1]} for p in params}}
+    ex.mode = "compiled"          # a PyTorch piece: a key is held under its own name, never as an encoded leaf
     for k, v in attrs.items():
         setattr(ex, k, v)
     return ex

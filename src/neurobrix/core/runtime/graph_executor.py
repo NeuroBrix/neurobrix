@@ -1957,7 +1957,7 @@ class GraphExecutor:
         if keys is None:
             keys = self.non_block_keys(nbx_path, component)
         held = self._weights or {}
-        keys = {k for k in keys if self._held_as(k, held) is None}   # idempotent, encoded too
+        keys = {k for k in keys if self._held_as(k, held, self.mode) is None}   # idempotent, encoded too
         if not keys:
             return 0
         if self.mode in ("triton", "triton_sequential"):
@@ -1976,12 +1976,15 @@ class GraphExecutor:
             return {k for k in (json.load(f).get("tensors") or {}) if not is_block_key(k)}
 
     @staticmethod
-    def _held_as(key, weights):
+    def _held_as(key, weights, mode):
         """The name under which `weights` holds the loader key `key`, or None: the key itself,
-        or — for an encoded build — the `<base>.weight` its storage leaf was assembled into
-        (`assemble_quantized` folds `.qweight`/`.scales`/`.qmins` into one tensor)."""
+        or — for an encoded build, which runs on the Triton engine only (`mode`) — the `<base>.weight`
+        its storage leaf was assembled into (`assemble_quantized` folds `.qweight`/`.scales`/`.qmins`
+        into one tensor). A PyTorch run asks the library nothing (red line 34)."""
         if key in weights and key != "_arenas":
             return key
+        if mode not in ("triton", "triton_sequential"):
+            return None
         from nbxtensor.quant.quantized_tensor import STORAGE_LEAVES
         for leaf in STORAGE_LEAVES:
             if key.endswith("." + leaf):
@@ -1998,7 +2001,7 @@ class GraphExecutor:
             return only, {}
         taken, keep = {}, set()
         for k in only:
-            name = self._held_as(k, lender)
+            name = self._held_as(k, lender, self.mode)
             if name is None:
                 keep.add(k)
             else:
