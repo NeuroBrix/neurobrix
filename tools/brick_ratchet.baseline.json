@@ -507,10 +507,6 @@
     125,
     3
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_native_op": [
-    63,
-    4
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
     112,
     2
@@ -1270,7 +1266,7 @@
   },
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
-   "src/neurobrix/core/runtime/graph_executor.py": 3277,
+   "src/neurobrix/core/runtime/graph_executor.py": 3274,
    "src/neurobrix/pytorch/prism/autodetect.py": 1801,
    "src/neurobrix/pytorch/prism/solver.py": 6007,
    "src/neurobrix/triton/prism/autodetect.py": 1809,

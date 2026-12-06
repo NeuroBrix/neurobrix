@@ -46,3 +46,37 @@ def test_the_compiled_and_sequential_paths_read_one_ceiling():
     kept = engine.fp64_ceiling(torch.arange, {"output_dtypes": ["torch.float32"]})
     assert narrowed(0, 4, dtype=torch.float64).dtype == torch.float32
     assert kept is torch.arange
+
+
+class _Resolver:
+    """The resolver's stand-in: the arange has scalar arguments only, read from the op record's args."""
+    def resolve_args(self, op_uid, attrs, op_type, op_data):
+        return [a["value"] for a in attrs["args"]]
+
+    def normalize_inputs(self, inputs):
+        return list(inputs)
+
+
+def _executor_run(hardware, device):
+    """The executor's sequential op path on the op record AS THE BUILD WRITES IT: `output_dtypes` sits on the op,
+    beside `attributes`, never inside them. What it would see if the executor did not carry the build's output
+    dtypes into the op's attributes: the ceiling reads no float64 and a float64 tensor comes out on a device
+    without fp64 (the Z-Image stop)."""
+    import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg <-> runtime import cycle)
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    engine = DtypeEngine(torch.float32, hardware=hardware, device=device)
+    ex = object.__new__(GraphExecutor)
+    ex._dtype_engine, ex._resolver, ex._op_interceptors, ex._op_uid_interceptors = engine, _Resolver(), {}, {}
+    ex._sequential_dispatcher = NativeATenDispatcher(device="cpu", compute_dtype=torch.float32, dtype_engine=engine)
+    stored = {}
+    ex._store_op_outputs = lambda uid, data, result: stored.setdefault(uid, result)
+    record = {"op_type": "aten::arange", "output_tensor_ids": ["aten.arange::25::out_0"],
+              "attributes": {k: v for k, v in _ARANGE.items() if k != "output_dtypes"},
+              "output_dtypes": _ARANGE["output_dtypes"]}
+    ex._execute_native_op("aten.arange::25", record, "aten::arange")
+    return stored["aten.arange::25"]
+
+
+def test_the_executor_carries_the_build_s_output_dtypes_to_the_sequential_ceiling():
+    assert _executor_run(("apple", "apple_m4_pro"), "mps:0").dtype == torch.float32
+    assert _executor_run(("nvidia", "volta"), "cuda:0").dtype == torch.float64
