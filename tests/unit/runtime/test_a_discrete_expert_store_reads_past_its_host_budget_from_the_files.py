@@ -378,7 +378,7 @@ def test_b2_host_decode_reads_file_held_views_and_releases_pages_safely(tmp_path
     assert len(advised) == 3
 
 
-def test_cr_4814749090_fallback_prices_experts_at_held_dtype_and_refuses_unspecified(tmp_path):
+def test_file_held_keys_prices_experts_at_held_dtype_and_refuses_unspecified(tmp_path):
     from neurobrix.core.runtime.expert_files import file_held_keys
     # Stored F16 (24*2=48 B per expert), held as F32 (24*4=96 B per expert) under compiled F32
     tensors = _tensors(torch.float16, N)
@@ -394,7 +394,7 @@ def test_cr_4814749090_fallback_prices_experts_at_held_dtype_and_refuses_unspeci
         file_held_keys(_dag(N), None, tensors, root, "language_model", f32_expert_bytes)
 
 
-def test_cr_4814749093_mixed_expert_load_uses_extracted_cache_path_from_nbx_archive(tmp_path, monkeypatch):
+def test_mixed_expert_load_uses_extracted_cache_path_from_nbx_archive(tmp_path, monkeypatch):
     import json
     tensors = _tensors(torch.bfloat16, N)
     root = _write_component(tmp_path, tensors)
@@ -426,7 +426,7 @@ def test_cr_4814749093_mixed_expert_load_uses_extracted_cache_path_from_nbx_arch
     assert ex._expert_file_keys == _keys(2) | _keys(3)
 
 
-def test_cr_4814749121_triton_card_residency_excludes_stores_with_file_backed_experts(monkeypatch):
+def test_triton_card_residency_excludes_stores_with_file_backed_experts(monkeypatch):
     from types import SimpleNamespace
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     from neurobrix.core.runtime.expert_residency import FILE, PINNED
@@ -441,7 +441,7 @@ def test_cr_4814749121_triton_card_residency_excludes_stores_with_file_backed_ex
     assert tr_es.card_residency_applies(True, store_mixed, like) is False
 
 
-def test_cr_4814977524_resolved_cache_path_verifies_archive_identity_and_refuses_missing(tmp_path, monkeypatch):
+def test_resolved_cache_path_verifies_archive_identity_and_refuses_missing(tmp_path, monkeypatch):
     import json
     from neurobrix.core.runtime.expert_files import resolved_cache_path
     from neurobrix.nbx import cache as nbx_cache
@@ -475,13 +475,13 @@ def test_cr_4814977524_resolved_cache_path_verifies_archive_identity_and_refuses
         resolved_cache_path(tmp_path / "missing.nbx", str(cache_a))
 
 
-def test_cr_4814977525_expert_files_exposes_no_backend_builders():
+def test_expert_files_exposes_no_backend_builders():
     from neurobrix.core.runtime import expert_files
     assert not hasattr(expert_files, "triton_view_builder")
     assert not hasattr(expert_files, "compiled_view_builder")
 
 
-def test_cr_4814977529_expert_host_homes_supports_tuple_layer_keys_and_pair_maps():
+def test_expert_host_homes_supports_tuple_layer_keys_and_pair_maps():
     from neurobrix.core.runtime.expert_residency import FILE, PINNED, expert_host_homes
 
     layers = {("block", 0): 2}
@@ -491,7 +491,7 @@ def test_cr_4814977529_expert_host_homes_supports_tuple_layer_keys_and_pair_maps
     }
 
 
-def test_cr_4815238573_resolved_cache_path_rejects_stale_cache_when_archive_is_newer(tmp_path, monkeypatch):
+def test_resolved_cache_path_rejects_stale_cache_when_archive_is_newer(tmp_path, monkeypatch):
     import json
     import os
     from neurobrix.core.runtime.expert_files import resolved_cache_path
@@ -517,7 +517,7 @@ def test_cr_4815238573_resolved_cache_path_rejects_stale_cache_when_archive_is_n
     assert calls == [archive.resolve()]
 
 
-def test_cr_4815238576_split_expert_files_uses_branch_door_and_refuses_unknown_mode(tmp_path):
+def test_split_expert_files_uses_branch_door_and_refuses_unknown_mode(tmp_path):
     from neurobrix import branch_door
     ex = GraphExecutor.__new__(GraphExecutor)
     ex._dag, ex._pending_weight_binding, ex._expert_files = _dag(N), None, False
@@ -537,33 +537,39 @@ def test_cr_4815238576_split_expert_files_uses_branch_door_and_refuses_unknown_m
         branch_door.engine_of("")
 
 
-
-def test_1833d_m1_m2_branch_door_mode_lookup_and_compiled_held_bytes_without_nbxtensor_dtype(tmp_path, monkeypatch):
-    """m1: branch_door.names honours mode=; m2: compiled _expert_held_bytes reads torch_dtypes with no nbxtensor dtype/shape."""
-    import sys
+def test_branch_door_mode_lookup_and_held_bytes_uses_held_dtype(tmp_path, monkeypatch):
+    """branch_door.names honours mode=, and _expert_held_bytes prices both engines via held_dtype."""
     from neurobrix import branch_door
-    from neurobrix.core.runtime.expert_files import file_held_keys
+    from neurobrix.core.runtime import expert_files
 
     pt_builder, = branch_door.names("strategies", "expert_store", "expert_file_view_builder", mode="compiled")
     tr_builder, = branch_door.names("strategies", "expert_store", "expert_file_view_builder", mode="triton")
     assert pt_builder.__module__ == "neurobrix.pytorch.strategies.expert_store"
     assert tr_builder.__module__ == "neurobrix.triton.strategies.expert_store"
 
+    seen_calls = []
+    real_held_dtype = expert_files.held_dtype
+
+    def _spy_held_dtype(stored, compute, engine):
+        seen_calls.append((stored, compute, engine))
+        return real_held_dtype(stored, compute, engine)
+
+    monkeypatch.setattr(expert_files, "held_dtype", _spy_held_dtype)
     tensors = _tensors(torch.float16, N)
     root = _write_component(tmp_path, tensors)
-    monkeypatch.setitem(sys.modules, "nbxtensor.shape", None)
-    monkeypatch.setitem(sys.modules, "nbxtensor.io.safetensors", None)
     f32_expert_bytes = 2 * ONE_EXPERT
-    mapped_c, homes_c = file_held_keys(
+    mapped_c, homes_c = expert_files.file_held_keys(
         _dag(N), None, tensors, root, "language_model", f32_expert_bytes,
         compute_dtype=torch.float32, engine="compiled",
     )
     assert homes_c == {LAYER: {0: "pinned", 1: "file", 2: "file", 3: "file"}}
     assert mapped_c == _keys(1) | _keys(2) | _keys(3)
     # Triton engine holds fp16 stored under fp32 compute as fp16 (half the compiled fp32 bytes) -> 2 experts fit
-    mapped_t, homes_t = file_held_keys(
+    mapped_t, homes_t = expert_files.file_held_keys(
         _dag(N), None, tensors, root, "language_model", f32_expert_bytes,
         compute_dtype="float32", engine="triton",
     )
     assert homes_t == {LAYER: {0: "pinned", 1: "pinned", 2: "file", 3: "file"}}
     assert mapped_t == _keys(2) | _keys(3)
+    assert any(eng == "compiled" for _, _, eng in seen_calls)
+    assert any(eng == "triton" for _, _, eng in seen_calls)

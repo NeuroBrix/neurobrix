@@ -170,7 +170,7 @@ def test_the_door_fires_ABOVE_the_cached_short_circuit(tmp_path):
     keyed on the .nbx's parent directory NAME, so two builds of one model always collide."""
     c = _cache(tmp_path)
     src_old = _nbx(tmp_path, "models/video/m/model.nbx")
-    d = _installed(tmp_path, name="m", source=src_old)
+    _installed(tmp_path, name="m", source=src_old)
     newer = _nbx(tmp_path, "builds/x/m/model.nbx")
     # the cache tree was written after `newer`, so is_cached() would short-circuit
     with pytest.raises(RuntimeError) as e:
@@ -178,7 +178,7 @@ def test_the_door_fires_ABOVE_the_cached_short_circuit(tmp_path):
     assert "silently serve it in place of what was asked for" in str(e.value)
 
 
-def test_cr_4815035414_allow_replace_never_serves_different_archive_cache(tmp_path, monkeypatch):
+def test_allow_replace_never_serves_different_archive_cache(tmp_path, monkeypatch):
     import os
     import zipfile
     c = _cache(tmp_path)

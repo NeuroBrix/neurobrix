@@ -100,20 +100,6 @@ def resolved_cache_path(nbx_path, cached: Optional[str] = None):
     raise FileNotFoundError(f"ZERO FALLBACK: container path does not exist: {nbx_path}")
 
 
-def _span_held_bytes(sp: Optional[ExpertFileSpan], width_fn: Callable[[ExpertFileSpan], int],
-                     layer: str, expert_idx: int) -> int:
-    """Return held byte size of one expert projection span, refusing missing or invalid span metadata."""
-    if sp is None or not sp.shape:
-        raise RuntimeError(
-            f"ZERO FALLBACK: routed expert {expert_idx} of {layer!r} has no valid span dtype/shape to price held bytes")
-    try:
-        return width_fn(sp)
-    except ValueError as exc:
-        raise RuntimeError(
-            f"ZERO FALLBACK: routed expert {expert_idx} of {layer!r} has no valid span dtype/shape to price held bytes"
-        ) from exc
-
-
 def _expert_held_bytes(spans: Dict[str, ExpertFileSpan], layers, binding: Optional[Dict[str, str]],
                        compute_dtype, engine: Optional[str]) -> Dict[Tuple[str, int], int]:
     """Per-(layer, expert) host bytes when held in `compute_dtype` under `engine`."""
@@ -121,36 +107,21 @@ def _expert_held_bytes(spans: Dict[str, ExpertFileSpan], layers, binding: Option
         raise RuntimeError(
             "ZERO FALLBACK: discrete expert file placement requires compute_dtype and engine "
             "to establish each expert's held size safely")
-    import math
-    from neurobrix import branch_door as _branch_door
-    if engine == "compiled":
-        from neurobrix.core.dtype.config import compiled_weight_dtype
-        from_safetensors, canonical_name, itemsize = _branch_door.names(
-            "torch_dtypes", "", "from_safetensors", "canonical_name", "itemsize", mode="compiled",
-        )
-        comp_name = canonical_name(compute_dtype)
-
-        def _width_bytes(sp: ExpertFileSpan) -> int:
-            held_name = compiled_weight_dtype(from_safetensors(sp.dtype), comp_name)
-            return int(math.prod(sp.shape)) * int(itemsize(held_name))
-    elif engine == "triton":
-        from nbxtensor.dtype import itemsize as _nbx_itemsize
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
-        from neurobrix.triton.weight_loader import stored_dtype_in_compute
-        comp_dt = parse_dtype(compute_dtype)
-
-        def _width_bytes(sp: ExpertFileSpan) -> int:
-            s_dt = parse_dtype(_nbx_itemsize.from_safetensors(sp.dtype))
-            return int(math.prod(sp.shape)) * int(_nbx_itemsize.itemsize(stored_dtype_in_compute(s_dt, comp_dt).name))
-    else:
-        raise RuntimeError(f"ZERO FALLBACK: no engine named {engine!r} (triton, compiled)")
+    from nbxtensor.dtype.nbx_dtype import dtype_size
+    from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO
+    from nbxtensor.shape import numel
     held_sizes: Dict[Tuple[str, int], int] = {}
     for layer, (g, u, d) in layers.items():
         for e in range(len(g)):
-            held_sizes[(layer, e)] = sum(
-                _span_held_bytes(spans.get(_key_of(proj[e], binding)), _width_bytes, layer, e)
-                for proj in (g, u, d)
-            )
+            total = 0
+            for proj in (g, u, d):
+                sp = spans.get(_key_of(proj[e], binding))
+                if sp is None or not sp.shape or sp.dtype not in _SF_DTYPE_INFO:
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: routed expert {e} of {layer!r} has no valid span dtype/shape to price held bytes")
+                hd = held_dtype(_SF_DTYPE_INFO[sp.dtype][1], compute_dtype, engine)
+                total += int(numel(sp.shape)) * int(dtype_size(hd))
+            held_sizes[(layer, e)] = total
     return held_sizes
 
 

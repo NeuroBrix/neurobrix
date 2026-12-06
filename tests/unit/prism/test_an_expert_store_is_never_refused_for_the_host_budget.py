@@ -489,7 +489,7 @@ def _write_weights_index(root, topo, dtype: str = "float16"):
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4814749101_can_read_discrete_expert_files_returns_false_when_cache_absent(
+def test_can_read_discrete_expert_files_returns_false_when_cache_absent(
     solver_mod, topo_mod, mode, monkeypatch, tmp_path,
 ):
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
@@ -499,7 +499,7 @@ def test_cr_4814749101_can_read_discrete_expert_files_returns_false_when_cache_a
     assert topo_mod.can_read_discrete_expert_files(topo, SimpleNamespace(cache_path=tmp_path / "missing"), "float16", mode) is False
 
 
-def test_cr_4814749096_compiled_file_backed_plan_rejected_when_page_release_unsupported(monkeypatch, tmp_path):
+def test_compiled_file_backed_plan_rejected_when_page_release_unsupported(monkeypatch, tmp_path):
     import mmap
     s, prof, devs = _solver(pt_solver, pt_topo, "compiled")
     container = _write_weights_index(tmp_path, s._expert_topology["lm"], "float16")
@@ -509,7 +509,7 @@ def test_cr_4814749096_compiled_file_backed_plan_rejected_when_page_release_unsu
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4814749106_host_ledger_checks_resolved_compute_dtype(solver_mod, topo_mod, mode, monkeypatch, tmp_path):
+def test_host_ledger_checks_resolved_compute_dtype(solver_mod, topo_mod, mode, monkeypatch, tmp_path):
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
     monkeypatch.setattr(solver_mod, "can_drop_pages", lambda: True)
     s, prof, devs = _solver(solver_mod, topo_mod, mode)
@@ -526,7 +526,7 @@ def test_cr_4814749106_host_ledger_checks_resolved_compute_dtype(solver_mod, top
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4814749118_two_discrete_expert_stores_coordinate_device_and_host(
+def test_two_discrete_expert_stores_coordinate_device_and_host(
     solver_mod, topo_mod, mode, monkeypatch, tmp_path,
 ):
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
@@ -568,7 +568,7 @@ def test_cr_4814749118_two_discrete_expert_stores_coordinate_device_and_host(
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_qa_1818_m1_dense_host_refusal_uses_typed_exception(solver_mod, topo_mod, mode):
+def test_dense_host_refusal_uses_typed_exception(solver_mod, topo_mod, mode):
     branch = "triton" if mode == "triton" else "pytorch"
     hrl = __import__(f"neurobrix.{branch}.prism.host_ram_ledger", fromlist=["HostDenseBudgetError", "settle_candidate_host_budget"])
     s, prof, devs = _solver(solver_mod, topo_mod, mode, host_mb=1_000)
@@ -594,7 +594,7 @@ def test_qa_1818_m1_dense_host_refusal_uses_typed_exception(solver_mod, topo_mod
         )
 
 
-def test_b1_can_drop_pages_twin_pair_drift_and_r34_pytorch_isolation(monkeypatch):
+def test_can_drop_pages_twin_pair_parity_and_pytorch_r34_isolation(monkeypatch):
     import mmap
     import subprocess
     import sys
@@ -640,7 +640,7 @@ def test_b1_can_drop_pages_twin_pair_drift_and_r34_pytorch_isolation(monkeypatch
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_qa_1833_m3_page_release_unsupported_uses_distinct_typed_exception(solver_mod, topo_mod, mode, monkeypatch, tmp_path):
+def test_page_release_unsupported_uses_distinct_typed_exception(solver_mod, topo_mod, mode, monkeypatch, tmp_path):
     import mmap
     branch = "triton" if mode == "triton" else "pytorch"
     hrl = __import__(
@@ -685,7 +685,7 @@ def test_qa_1833_m3_page_release_unsupported_uses_distinct_typed_exception(solve
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4814977533_store_budget_with_peers_does_not_fall_back_when_peer_floor_fails(solver_mod, topo_mod, mode):
+def test_store_budget_with_peers_does_not_fall_back_when_peer_floor_fails(solver_mod, topo_mod, mode):
     branch = "triton" if mode == "triton" else "pytorch"
     hrl = __import__(f"neurobrix.{branch}.prism.host_ram_ledger", fromlist=["store_budget_with_peers"])
     s, prof, devs = _solver(solver_mod, topo_mod, mode, usable_mb=6_000.0)
@@ -712,7 +712,7 @@ def test_cr_4814977533_store_budget_with_peers_does_not_fall_back_when_peer_floo
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4814977540_compulsory_host_weights_reserved_before_optional_pinning(
+def test_compulsory_host_weights_reserved_before_optional_pinning(
     solver_mod, topo_mod, mode, monkeypatch, tmp_path,
 ):
     import json
@@ -766,7 +766,7 @@ def test_cr_4814977540_compulsory_host_weights_reserved_before_optional_pinning(
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_1833b_m1_discrete_store_can_read_files_returns_false_when_cache_absent(
+def test_discrete_store_can_read_files_returns_false_when_cache_absent(
     solver_mod, topo_mod, mode, monkeypatch, tmp_path,
 ):
     branch = "triton" if mode == "triton" else "pytorch"
@@ -787,7 +787,7 @@ def test_1833b_m1_discrete_store_can_read_files_returns_false_when_cache_absent(
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4815238581_zero3_fallback_preserves_peer_store_device_floors(
+def test_zero3_fallback_preserves_peer_store_device_floors(
     solver_mod, topo_mod, mode, monkeypatch, tmp_path,
 ):
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
@@ -833,7 +833,7 @@ def test_cr_4815238581_zero3_fallback_preserves_peer_store_device_floors(
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4815238582_fractional_cache_floor_preserved_and_validated(solver_mod, topo_mod, mode):
+def test_fractional_cache_floor_preserved_and_validated(solver_mod, topo_mod, mode):
     branch = "triton" if mode == "triton" else "pytorch"
     hrl = __import__(f"neurobrix.{branch}.prism.host_ram_ledger", fromlist=["store_budget_with_peers"])
     # Two stores: 10 MiB dense + 1.5 MiB floor each, 23 MiB total room -> 11.5 MiB for first store -> 1.5 MiB cache
@@ -875,7 +875,7 @@ def test_cr_4815238582_fractional_cache_floor_preserved_and_validated(solver_mod
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4815238584_unified_multi_store_shortfall_declines_into_rejected(solver_mod, topo_mod, mode, tmp_path):
+def test_unified_multi_store_shortfall_declines_into_rejected(solver_mod, topo_mod, mode, tmp_path):
     branch = "triton" if mode == "triton" else "pytorch"
     hrl = __import__(f"neurobrix.{branch}.prism.host_ram_ledger", fromlist=["settle_candidate_host_budget", "UnifiedExpertStoreRoomError"])
     s, prof, devs = _solver(solver_mod, topo_mod, mode, usable_mb=2_000.0, host_mb=64_000.0)
@@ -932,7 +932,7 @@ def test_cr_4815238584_unified_multi_store_shortfall_declines_into_rejected(solv
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4815336596_spread_experts_preserves_fractional_cache_and_validates_floor(
+def test_spread_experts_preserves_fractional_cache_and_validates_floor(
     solver_mod, topo_mod, mode, monkeypatch,
 ):
     """Partial spreading preserves fractional home expert_cache_mb (>= floor_mb) and refuses sub-floor results."""
@@ -1030,7 +1030,7 @@ def test_cr_4815336596_spread_experts_preserves_fractional_cache_and_validates_f
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4815418273_peer_store_charges_preceding_zero3_streaming_window(
+def test_peer_store_charges_preceding_zero3_streaming_window(
     solver_mod, topo_mod, mode, monkeypatch, tmp_path,
 ):
     """Preceding zero3 streaming windows stay charged against co-resident peers until unloaded."""
@@ -1177,7 +1177,7 @@ def test_cr_4815418273_peer_store_charges_preceding_zero3_streaming_window(
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4816409310_spread_home_experts_never_returns_zero_slot_cache(
+def test_spread_home_experts_never_returns_zero_slot_cache(
     solver_mod, topo_mod, mode, monkeypatch,
 ):
     """Whole-block home selection preserves the runtime top_k cache floor so n_slots >= top_k."""
@@ -1236,14 +1236,10 @@ def test_cr_4816409310_spread_home_experts_never_returns_zero_slot_cache(
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4816409320_ordinary_zero3_reserves_feasible_later_store_or_window(
+def test_ordinary_zero3_reserves_feasible_later_store_or_window(
     solver_mod, topo_mod, mode, monkeypatch, tmp_path,
 ):
     """Ordinary zero3 component reserves a later store peer's feasible floor (or window when store does not fit)."""
-    from neurobrix.pytorch.prism import host_ram_ledger as pt_hrl
-    from neurobrix.triton.prism import host_ram_ledger as tr_hrl
-    hrl = pt_hrl if mode == "compiled" else tr_hrl
-
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
     monkeypatch.setattr(solver_mod, "can_drop_pages", lambda: True)
 
@@ -1307,7 +1303,7 @@ def test_cr_4816409320_ordinary_zero3_reserves_feasible_later_store_or_window(
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4816409328_store_budget_with_peers_reserves_ungranted_peer_window(
+def test_store_budget_with_peers_reserves_ungranted_peer_window(
     solver_mod, topo_mod, mode, monkeypatch, tmp_path,
 ):
     """store_budget_with_peers recomputes peak with current window=0 even when granted_windows is empty."""
@@ -1370,7 +1366,7 @@ def test_cr_4816409328_store_budget_with_peers_reserves_ungranted_peer_window(
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_cr_4816409333_capped_zero3_grant_never_exceeds_base_room(
+def test_capped_zero3_grant_never_exceeds_base_room(
     solver_mod, topo_mod, mode,
 ):
     """When peer_cap lowers residency and widens the streaming window, resident + eff_win <= base_room."""
@@ -1444,10 +1440,8 @@ def test_cr_4816409333_capped_zero3_grant_never_exceeds_base_room(
     assert res == pytest.approx(3.0)
     assert eff_win == pytest.approx(7.0)
 
-
-
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_1833d_b1_b2_no_window_fallback_and_single_engine_of(solver_mod, topo_mod, mode):
+def test_streaming_window_reads_without_shadowing_and_single_engine_of(solver_mod, topo_mod, mode):
     """Ledger reads window_mb and zero3_blocks unconditionally without shadowing, and host_footprint shares branch_door.engine_of."""
     from neurobrix import branch_door
     branch = "triton" if mode == "triton" else "pytorch"

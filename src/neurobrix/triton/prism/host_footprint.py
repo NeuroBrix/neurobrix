@@ -86,8 +86,6 @@ HOST_COMPUTE_BYTES = 4
 ENGINES = ("compiled", "triton")
 
 
-
-
 def _on_host(device) -> bool:
     return str(device).startswith("cpu")
 
