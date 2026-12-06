@@ -104,13 +104,18 @@ def answered(backend: Optional[str]) -> frozenset:
 
 
 def _launch_fact(backend: Optional[str], fact: str) -> Optional[Dict[str, Any]]:
-    """`{value, source}` of how the library launches on `backend`, None where it states none (or has no table)."""
+    """`{value, source}` of how the library launches on `backend`, None where it states none (no table, or the
+    library's named refusal `DeviceFactUnreadable` for that backend). Any other error of the library propagates."""
+    if not backend:
+        return None
     try:
         from nbxtensor.backend import device_facts
-        return (device_facts.launch_facts(backend) or {}).get(fact) if backend else None
+        launch_facts, refusal = device_facts.launch_facts, device_facts.DeviceFactUnreadable
     except (ImportError, AttributeError):
         return None
-    except Exception:  # noqa: BLE001 — the library's named refusal: it states no launch fact for that backend
+    try:
+        return (launch_facts(backend) or {}).get(fact)
+    except refusal:
         return None
 
 
@@ -181,8 +186,9 @@ def _log_facts(index: int, facts: Dict[str, Dict[str, Any]]) -> None:
 
 def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
     """Read the facts of every device of a generated `profile` and write them in: a `facts:` block per device and the
-    profile's `facts_read: <engine version>`; each fact logged once. When the library has no reader, the profile is
-    returned as it was (no stamp: the next launch completes it) and that is said by name. Returns `profile`."""
+    profile's `facts_read: <engine version>`; each fact logged once. When the library has no reader, the profile
+    is marked `facts_read: {engine, library, read: false, reason}` (said by name; no child is started again by this
+    engine and library version). Returns `profile`."""
     devices = [d for d in (profile.get("devices") or []) if isinstance(d, dict)]
     if not devices:
         return profile                      # a host with no device: nothing to read
@@ -190,6 +196,11 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
         answers = _read_in_child(len(devices))
     except FactsNotRead as exc:
         _log.warning(f"[hardware facts] {exc}")
+        if _reader_absent():
+            # stamped once for this engine and library version: the next launch starts no child; a new engine or
+            # library version, or a library that gains the reader, reads again (`_stamped`)
+            profile["facts_read"] = {"engine": _engine_version(), "library": _library_version(), "read": False,
+                                    "reason": str(exc)}
         return profile
     for index, (device, answer) in enumerate(zip(devices, answers)):
         if "refused" in answer:
@@ -202,13 +213,43 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
     return profile
 
 
+def _library_version() -> str:
+    """The installed nbxtensor's version ("none" when it is not installed): a marker stamped under one library version
+    is read again under another, which may have gained the reader."""
+    try:
+        from importlib.metadata import version
+        return version("nbxtensor")
+    except Exception:  # noqa: BLE001 — not installed / no metadata: that is the value the marker records
+        return "none"
+
+
+def _reader_absent() -> bool:
+    """True when THIS process's library offers no facts reader (a cheap import check, no child, no driver)."""
+    try:
+        _library_reader()
+    except FactsNotRead:
+        return True
+    return False
+
+
+def _stamped(profile: Dict[str, Any]) -> bool:
+    """The profile needs no read: stamped by this engine version, or marked `read: false` by it while the library
+    still has no reader."""
+    mark = profile.get("facts_read")
+    if isinstance(mark, dict):
+        return (mark.get("engine") == _engine_version() and mark.get("library") == _library_version()
+                and mark.get("read") is False and _reader_absent())
+    return mark == _engine_version()
+
+
 def complete(profile: Dict[str, Any]) -> bool:
     """An older generated profile (no `facts_read`, or another engine version's): its devices read once, in place.
     True when the profile changed (the caller writes it atomically)."""
-    if profile.get("facts_read") == _engine_version() or not profile.get("devices"):
+    if _stamped(profile) or not profile.get("devices"):
         return False
+    before = profile.get("facts_read")
     stamp(profile)
-    return "facts_read" in profile
+    return profile.get("facts_read") != before
 
 
 def device_memory_budget_bytes(index: int = 0) -> Optional[int]:

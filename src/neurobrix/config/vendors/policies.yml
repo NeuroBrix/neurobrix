@@ -23,8 +23,10 @@ memory.deferred_drain_cliff_bytes:
 
 memory.deferred_drain_pressure_reserve_bytes:
   # The queue drains early when the device's free memory falls within this reserve (same reader).
-  # DERIVED FROM VOLTA: the V100's measured 6 GiB on its 16 GiB, 6 / 16 (volta.yml states its own 6 GiB).
-  fraction_of_device_memory: 0.375
+  # The reserve is the runtime's growth MEASURED on that card, stated in its vendor file where measured (volta.yml: 6 GiB
+  # on the V100's 16 GiB, which is Volta's own figure and is NOT a share to apply to another card). Until a card
+  # measures its own, a sourced industry default: vLLM's `gpu_memory_utilization` default 0.9 (a 10 % reserve).
+  fraction_of_device_memory: 0.1
 
 memory.compiled_conv3d_workspace_input_fraction:
   # The compiled engine's conv3d workspace beside its input, as a fraction of the input (pytorch/prism/op_workspace).

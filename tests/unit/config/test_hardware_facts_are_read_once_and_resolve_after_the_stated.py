@@ -52,14 +52,17 @@ def test_a_first_launch_writes_each_devices_facts_stamped_and_logs_each_once(mon
     assert any("state_page_granule_bytes = 128" in l and "UNVERIFIED" in l for l in lines)
 
 
-def test_a_library_without_the_reader_is_said_by_name_and_nothing_is_written(monkeypatch, caplog):
+def test_a_library_without_the_reader_is_said_by_name_and_no_fact_is_written(monkeypatch, caplog):
     from nbxtensor.backend import device_facts
     monkeypatch.delattr(device_facts, "read", raising=False)
     monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
     profile = {"devices": [{"model": "x"}]}
     with caplog.at_level(logging.WARNING, logger=hf.__name__):
         hf.stamp(profile)
-    assert profile == {"devices": [{"model": "x"}]}
+    assert profile["devices"] == [{"model": "x"}]            # no fact written; the marker below says why
+    assert profile["facts_read"]["read"] is False and profile["facts_read"]["engine"] == hf._engine_version()
+    assert profile["facts_read"]["library"] == hf._library_version()
+    assert "no device_facts.read" in profile["facts_read"]["reason"]
     assert "facts not read: this nbxtensor has no device_facts.read" in caplog.text
 
 
@@ -117,7 +120,7 @@ def test_a_family_with_no_card_here_takes_the_read_granule_and_the_policies(whic
 def test_the_drain_fractions_reproduce_volta_16_gb():
     pol = hf.policies()
     assert int(pol["memory.deferred_drain_cliff_bytes"]["fraction_of_device_memory"] * (16 << 30)) == 2_000_000_000
-    assert int(pol["memory.deferred_drain_pressure_reserve_bytes"]["fraction_of_device_memory"] * (16 << 30)) == 6 << 30
+    assert get_vendor_config("nvidia", "volta")["memory"]["deferred_drain_pressure_reserve_bytes"] == 6 << 30  # stated
 
 
 @pytest.mark.parametrize("which", ["cuda volta", "metal m4 pro"])
@@ -196,3 +199,70 @@ def test_the_page_release_rule_is_the_librarys_launch_fact_where_no_file_states_
     from nbxtensor.backend.device_facts import launch_facts
     for vendor, stem, backend in (("amd", "cdna3", "hip"), ("intel", "bmg", "xpu"), ("apple", "apple_m1", "metal")):
         assert get_vendor_config(vendor, stem)["memory"]["async_release"] is launch_facts(backend)["async_release"]["value"]
+
+
+def _no_reader(monkeypatch):
+    from nbxtensor.backend import device_facts
+    monkeypatch.delattr(device_facts, "read", raising=False)
+    calls = []
+    monkeypatch.setattr(hf, "_read_in_child", lambda n: calls.append(n) or hf.read_here(n))
+    return calls
+
+
+def test_a_second_launch_with_no_reader_spawns_no_child(monkeypatch):
+    calls = _no_reader(monkeypatch)
+    profile = {"devices": [{"model": "x"}]}
+    assert hf.complete(profile) is True                      # the marker is written once
+    assert hf.complete(profile) is False                     # same engine, still no reader: nothing read
+    assert calls == [1]
+
+
+def test_a_new_engine_version_or_a_library_that_gains_the_reader_reads_again(monkeypatch):
+    calls = _no_reader(monkeypatch)
+    profile = {"devices": [{"model": "x"}]}
+    hf.complete(profile)
+    monkeypatch.setattr(hf, "_engine_version", lambda: "next")
+    assert hf.complete(profile) is True and calls == [1, 1]  # another engine version: read again
+    monkeypatch.setattr(hf, "_library_version", lambda: "9.9.9")
+    assert hf.complete(profile) is True and calls == [1, 1, 1]  # another library version: read again
+    hf.complete(profile)
+    _library_answers(monkeypatch, [fx.V100_SXM2_16GB])       # the library now has the reader
+    assert hf.complete(profile) is True
+    assert profile["facts_read"] == "next" and profile["devices"][0]["facts"] == fx.V100_SXM2_16GB
+
+
+def test_an_unexpected_library_error_in_the_launch_fact_propagates(monkeypatch):
+    from nbxtensor.backend import device_facts
+
+    def boom(backend):
+        raise KeyError("a bug, not a refusal")
+    monkeypatch.setattr(device_facts, "launch_facts", boom)
+    with pytest.raises(KeyError):
+        hf._launch_fact("hip", "async_release")
+
+
+def test_the_librarys_named_refusal_of_a_launch_fact_is_no_launch_fact(monkeypatch):
+    from nbxtensor.backend import device_facts
+
+    def refuse(backend):
+        raise device_facts.DeviceFactUnreadable("async_release", backend, "no table")
+    monkeypatch.setattr(device_facts, "launch_facts", refuse)
+    assert hf._launch_fact("hip", "async_release") is None
+
+
+@pytest.mark.parametrize("which", ["hip cdna3", "level zero bmg", "cuda ada"])
+def test_a_card_that_measured_no_pressure_reserve_gets_a_tenth_of_its_memory_not_voltas_share(which):
+    """The 0.375 share is the V100's own measurement (6 GiB of 16); another card's reserve, until it is measured, is the
+    vLLM `gpu_memory_utilization` default 0.9, a 10 % reserve (policies.yml)."""
+    vendor, stem, device, answer = fx.DEVICES[which]
+    hf.declare([dict(device, facts=answer)])
+    budget = answer["device_memory_budget_bytes"]["value"]
+    mem = get_vendor_config(vendor, stem)["memory"]
+    assert mem["deferred_drain_pressure_reserve_bytes"] == int(0.1 * budget)
+    assert "vLLM" in open(hf.POLICIES).read()
+
+
+def test_a_80_gb_card_without_its_own_measure_reserves_a_tenth_and_volta_keeps_its_six_gib():
+    assert hf.policies()["memory.deferred_drain_pressure_reserve_bytes"]["fraction_of_device_memory"] == 0.1
+    assert int(0.1 * (80 << 30)) < int(0.375 * (80 << 30)) // 3
+    assert get_vendor_config("nvidia", "volta")["memory"]["deferred_drain_pressure_reserve_bytes"] == 6 << 30
