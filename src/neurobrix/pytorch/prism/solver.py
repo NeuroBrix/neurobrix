@@ -66,7 +66,7 @@ from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor
 from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.config import get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
-from nbxtensor.ops import tiling_sizes as _ts
+from neurobrix.pytorch import tiling_sizes as _ts
 
 if TYPE_CHECKING:
     from nbx import NBXContainer, ComponentData
@@ -3613,7 +3613,7 @@ class PrismSolver:
                 )
                 up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
                 # Threshold: an upsample output over `op_level.upsample_overflow_card_fraction`
-                # of the card is worth fusing (nbxtensor/ops/tiling.yml).
+                # of the card is worth fusing (neurobrix/pytorch/tiling.yml).
                 up_overflow = _ts.upsample_overflows(up_out_bytes, comp_vram)
                 if not (conv_overflow or up_overflow):
                     continue
@@ -3670,7 +3670,7 @@ class PrismSolver:
             # to bound the per-band materialized output. Fires on rms_norm
             # ops whose output exceeds `op_level.rms_norm.overflow_card_fraction`
             # of the card; the band factor is `tiling_sizes.rms_norm_band_factor`
-            # (nbxtensor/ops/tiling.yml carries each value's reason).
+            # (neurobrix/pytorch/tiling.yml carries each value's reason).
             for uid in order:
                 op = ops.get(uid, {})
                 if op.get("op_type", "") != "custom::rms_norm":
@@ -5121,10 +5121,9 @@ class PrismSolver:
         if len(cards) != 1 or None in next(iter(cards)):
             return None, f"one chunk per turn: the decoder's cards are of several classes {sorted(map(str, cards))}"
         vendor, arch, cls = cards.pop()
-        from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
         page, _ = P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
                                        get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
-                                       PAGED_DECODE_TILE_CANDIDATES, _dtypes().itemsize)
+                                       _ts.page_tile_candidates(), _dtypes().itemsize)
         rows = P.session_prefill_rows(defaults)
         if untimed:
             # the rows this plan PRICES a served turn's prefill at: the request's when it states them (`served_prefill`

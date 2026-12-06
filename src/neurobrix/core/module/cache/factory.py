@@ -31,11 +31,11 @@ def paged_params(num_kv_heads, k_head_dim, v_head_dim, dtype, hardware, kv_plan)
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state.price import paged_cache_params
     from neurobrix.pytorch.torch_dtypes import itemsize
-    from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
+    from neurobrix.pytorch.tiling_sizes import page_tile_candidates
     dtype_name = str(dtype).replace("torch.", "")
     return paged_cache_params(num_kv_heads, k_head_dim, v_head_dim, dtype_name,
                               get_vendor_config(*hardware).get("memory"),
-                              int(getattr(kv_plan, "memory_bytes", 0) or 0), PAGED_DECODE_TILE_CANDIDATES, itemsize)
+                              int(getattr(kv_plan, "memory_bytes", 0) or 0), page_tile_candidates(), itemsize)
 
 
 class StateCacheFactory:
