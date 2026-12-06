@@ -83,7 +83,7 @@ def console(monkeypatch, capsys):
 def test_a_forced_triton_engine_is_refused_by_name_in_one_message(console, caplog):
     caplog.set_level(logging.DEBUG)
     with pytest.raises(SystemExit) as out:
-        offer_the_cpu_plan(_refusal(), forced=True, accept_slow=True, model=MODEL, argv=["run", "--triton"])
+        offer_the_cpu_plan(_refusal(), forced=True, accept_slow=True, model=MODEL)
     assert out.value.code == 1
     said = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert [r.getMessage() for r in said] == [f"Error: {REFUSAL}"], [r.getMessage() for r in said]
@@ -91,9 +91,10 @@ def test_a_forced_triton_engine_is_refused_by_name_in_one_message(console, caplo
     assert console.started == [], "a forced engine is never switched"
 
 
-def test_the_default_engine_without_consent_is_asked_for_the_pytorch_cpu_plan(console):
+def test_the_default_engine_without_consent_is_asked_for_the_pytorch_cpu_plan(console, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "run", "--model", MODEL])
     with pytest.raises(SystemExit) as out:
-        offer_the_cpu_plan(_refusal(), forced=False, accept_slow=False, model=MODEL, argv=["run", "--model", MODEL])
+        offer_the_cpu_plan(_refusal(), forced=False, accept_slow=False, model=MODEL)
     assert out.value.code == EXIT_SLOW_PLAN_CONSENT_REQUIRED
     said = console.err.getvalue()
     assert (f"Loading {MODEL} requires Full CPU execution under the PyTorch engine (--compiled) (no estimate)"
@@ -101,10 +102,10 @@ def test_the_default_engine_without_consent_is_asked_for_the_pytorch_cpu_plan(co
     assert "Re-run with --accept-slow to proceed." in said and console.started == []
 
 
-def test_the_default_engine_with_consent_starts_again_under_the_pytorch_engine(console):
+def test_the_default_engine_with_consent_starts_again_under_the_pytorch_engine(console, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "run", "--model", MODEL, "--accept-slow"])
     with pytest.raises(SystemExit):
-        offer_the_cpu_plan(_refusal(), forced=False, accept_slow=True, model=MODEL,
-                           argv=["run", "--model", MODEL, "--accept-slow"])
+        offer_the_cpu_plan(_refusal(), forced=False, accept_slow=True, model=MODEL)
     cmd, = console.started
     assert cmd[1:] == ["-m", "neurobrix", "run", "--model", MODEL, "--accept-slow", "--compiled"], cmd
     lines = [ln for ln in console.err.getvalue().splitlines() if ln]
@@ -115,8 +116,9 @@ def test_the_default_engine_with_consent_starts_again_under_the_pytorch_engine(c
 def test_a_yes_at_the_prompt_is_the_consent(console, monkeypatch):
     monkeypatch.setattr("sys.stdin", _Console(True))
     monkeypatch.setattr("builtins.input", lambda _p: "y")
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "chat", "--model", MODEL])
     with pytest.raises(SystemExit):
-        offer_the_cpu_plan(_refusal(), forced=False, accept_slow=False, model=MODEL, argv=["chat", "--model", MODEL])
+        offer_the_cpu_plan(_refusal(), forced=False, accept_slow=False, model=MODEL)
     cmd, = console.started
     assert cmd[-2:] == ["--compiled", "--accept-slow"], cmd
 
@@ -298,22 +300,23 @@ def _idle_card_refusal() -> RuntimeError:
     raise AssertionError("the last rung refuses")
 
 
-def test_the_idle_card_last_resort_gets_the_same_door(console, caplog):
+def test_the_idle_card_last_resort_gets_the_same_door(console, caplog, monkeypatch):
     """The idle-card refusal is the busy one's door: forced, one 'Error:' line and exit 1; the default engine without
     consent, the PyTorch CPU plan asked (exit 75); with it, the command again under --compiled."""
     caplog.set_level(logging.DEBUG)
     refusal = _idle_card_refusal()
     with pytest.raises(SystemExit) as out:
-        offer_the_cpu_plan(refusal, forced=True, accept_slow=True, model=MODEL, argv=["run", "--triton"])
+        offer_the_cpu_plan(refusal, forced=True, accept_slow=True, model=MODEL)
     assert out.value.code == 1 and console.started == []
     said = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(said) == 1 and said[0].startswith("Error: No plan fits the card under the Triton engine"), said
     assert "cannot run on this machine" not in said[0], said
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "run", "--model", MODEL])
     with pytest.raises(SystemExit) as out:
-        offer_the_cpu_plan(refusal, forced=False, accept_slow=False, model=MODEL, argv=["run", "--model", MODEL])
+        offer_the_cpu_plan(refusal, forced=False, accept_slow=False, model=MODEL)
     assert out.value.code == EXIT_SLOW_PLAN_CONSENT_REQUIRED and console.started == []
     assert "requires Full CPU execution under the PyTorch engine (--compiled)" in console.err.getvalue()
     with pytest.raises(SystemExit):
-        offer_the_cpu_plan(refusal, forced=False, accept_slow=True, model=MODEL, argv=["run", "--model", MODEL])
+        offer_the_cpu_plan(refusal, forced=False, accept_slow=True, model=MODEL)
     cmd, = console.started
     assert cmd[-2:] == ["--compiled", "--accept-slow"], cmd

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - **Pre-download plan inputs keep their fixed limits only**: the plan-input readers (`fetch_hub_plan_inputs`, `fetch_plan_inputs_url`, `fetch_remote_nbx_plan_inputs`, `extract_plan_inputs`, `extract_plan_inputs_from_zip`, `summarize_weights_index`) no longer take a timeout, size-limit, graph or per-tensor switch that no command used; they always apply the published limits (`MAX_HUB_JSON_BYTES`, `MAX_CENTRAL_DIR_BYTES`, `MAX_METADATA_MEMBER_BYTES`, `MAX_GRAPH_MEMBER_BYTES`, a 15 s wait) and always keep the graph and the per-tensor index.
+- **The engine switch after a refused Triton plan starts again with the command's own arguments only**: its internal helper no longer takes a list of arguments to start again with; it always uses the arguments of the running command, as every command already did.
 - **`NBXContainer.get_graph()`, its deprecated alias `get_topology()`, and `WeightLoader.get_graph()`**: nothing in the engine called them, and the container's two always answered `None` (the graph they named was never loaded into it). A component's graph is read from `NBXContainer.get_neural_components()` (`component.graph`).
 - **`neurobrix.core.config` no longer exports `get_block_sizes`, `get_bmm_config` and `get_sdpa_block_size`**: nothing read them, and they answered a tile size of their own (64/64/32/4) for any profile that did not state one.
 

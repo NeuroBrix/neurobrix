@@ -74,7 +74,7 @@ def test_the_forced_engine_s_error_line_is_the_typed_refusal(caplog, monkeypatch
     refusal = sp.busy_refusal(DOOR, 15558.0, "single_gpu", (5062.0, 284.0, "on cuda:0"), _SOLVE_SAID_CPU_PLAN, True)
     monkeypatch.setattr("neurobrix.process_restart.os.execv", lambda *_a: pytest.fail("a forced engine is never switched"))
     with pytest.raises(SystemExit) as out:
-        offer_the_cpu_plan(refusal, forced=True, accept_slow=True, model="m", argv=["run", "--triton"])
+        offer_the_cpu_plan(refusal, forced=True, accept_slow=True, model="m")
     assert out.value.code == 1
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1 and errors[0].startswith("Error: Re-planned on the memory free now"), errors

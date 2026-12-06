@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 from neurobrix import branch_door as _branch_door
 from neurobrix.cli.device_release import given_back
@@ -107,16 +107,15 @@ def gate_run_plan(
     return assessment
 
 
-def offer_the_cpu_plan(exc: BaseException, *, forced: bool, accept_slow: bool, model: Optional[str],
-                       argv: Optional[List[str]] = None) -> None:
+def offer_the_cpu_plan(exc: BaseException, *, forced: bool, accept_slow: bool, model: Optional[str]) -> None:
     """A command's door, for a refusal that carries the CPU plan of another engine (`core/slow_consent.
     engine_switch_question`: the Triton engine has no plan that fits the card, the PyTorch engine has the CPU plan).
     Returns when `exc` carries none. Else it does not return: the engine FORCED by its flag (`forced`), the refusal is
     said once, without a traceback, and the command exits 1; the engine the command resolved by default, the slow-plan
     consent is asked for that plan, naming its engine and its estimate (`--accept-slow`, a yes at the prompt, else exit
     75), and given it the command starts again under that engine, said in one line — a fresh process, since one
-    process runs one branch (`branch_door.choose`); the Triton branch never imports torch. `argv`: the command's
-    arguments (default: this process's)."""
+    process runs one branch (`branch_door.choose`); the Triton branch never imports torch, with this process's
+    command arguments."""
     question = engine_switch_question(exc, str(model or "model"))
     if question is None:
         return
@@ -130,7 +129,7 @@ def offer_the_cpu_plan(exc: BaseException, *, forced: bool, accept_slow: bool, m
                      f"{question.assessment.strategy_label} under the {name} engine (--{flag}), as consented.\n")
     sys.stderr.flush()
     sys.stdout.flush()
-    args = list(sys.argv[1:] if argv is None else argv)
+    args = sys.argv[1:]
     # the card given back first (`process_restart.start_again`): by the exec, or, where none replaces the process,
     # by the refused run's objects dropped and its devices given back before the child starts
     start_again([sys.executable, "-m", "neurobrix", *args, f"--{flag}",

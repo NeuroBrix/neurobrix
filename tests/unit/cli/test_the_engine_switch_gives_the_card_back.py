@@ -48,10 +48,10 @@ def test_every_descriptor_is_closed_on_exec_but_the_standard_three(monkeypatch, 
         raise SystemExit(0)
     monkeypatch.setattr(process_restart.os, "execv", _exec)
     monkeypatch.setattr(process_restart, "_exec_replaces_the_process", lambda: True)
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "run", "--model", MODEL, "--accept-slow"])
     try:
         with pytest.raises(SystemExit):
-            slow_consent.offer_the_cpu_plan(_refusal(), forced=False, accept_slow=True, model=MODEL,
-                                            argv=["run", "--model", MODEL, "--accept-slow"])
+            slow_consent.offer_the_cpu_plan(_refusal(), forced=False, accept_slow=True, model=MODEL)
     finally:
         os.close(fd)
     assert seen["cmd"][-1] == "--compiled", seen
@@ -99,8 +99,9 @@ def test_a_real_exec_leaves_no_inherited_descriptor(tmp_path):
         from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
         from neurobrix.cli.slow_consent import offer_the_cpu_plan
         sys.executable = {str(looker)!r}
+        sys.argv = ["neurobrix", "run", "--accept-slow"]
         offer_the_cpu_plan(CpuPlanUnderPyTorch("refused", strategy="cpu_execution", strategy_label="Full CPU execution"),
-                           forced=False, accept_slow=True, model="m", argv=["run", "--accept-slow"])
+                           forced=False, accept_slow=True, model="m")
     """))
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p), NBX_LOOK=look)
     out = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env, timeout=120)
@@ -141,12 +142,12 @@ def test_without_an_exec_the_run_is_dropped_and_each_device_given_back_before_th
         held["run"] = weakref.ref(executor)
         raise _refusal()
 
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "run", "--model", MODEL, "--accept-slow"])
     with pytest.raises(SystemExit) as out:
         try:
             _refused_run()
         except CpuPlanUnderPyTorch as exc:
-            slow_consent.offer_the_cpu_plan(exc, forced=False, accept_slow=True, model=MODEL,
-                                            argv=["run", "--model", MODEL, "--accept-slow"])
+            slow_consent.offer_the_cpu_plan(exc, forced=False, accept_slow=True, model=MODEL)
     assert out.value.code == 3, "the parent's status is the child's"
     assert events == [("count",), ("release", 0, True), ("release", 1, True), ("child", "--compiled")], events
 
