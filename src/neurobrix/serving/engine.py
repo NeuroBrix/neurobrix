@@ -106,6 +106,14 @@ def _temporal_axis(cached_defaults):
             _resolve_runtime("temporal_compression_ratio", container=cached_defaults, default=None))
 
 
+def _kv_tier_backend():
+    if _branch_door.side() == "pytorch":
+        from neurobrix.pytorch import kv_host_tier
+        return kv_host_tier
+    from neurobrix.triton import kv_host_tier
+    return kv_host_tier
+
+
 class InferenceEngine:
     """
     Persistent inference engine — load once, serve many.
@@ -319,21 +327,7 @@ class InferenceEngine:
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         from neurobrix.core.state.kv_tier import kv_tier_for
-        if _branch_door.side() == "pytorch":
-            from neurobrix.pytorch import kv_host_tier as _tier_backend
-        else:
-            from types import SimpleNamespace
-            from nbxtensor.memory import host_spill as _hs, kv_host_pages as _khp, kv_host_tier as _kht
-            _tier_backend = SimpleNamespace(
-                HostPagePool=_kht.HostPagePool,
-                PrefixIndex=_kht.PrefixIndex,
-                host_tier_pages=_kht.host_tier_pages,
-                sequence_pages=_kht.sequence_pages,
-                HostPages=_khp.HostPages,
-                HostSpill=_hs.HostSpill,
-                spill_bytes_per_position=_hs.spill_bytes_per_position,
-            )
-        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_tier_backend)    # conversations parked off the card
+        self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile, backend=_kv_tier_backend())
         _log.debug(f"[NeuroBrix] {tier_note}")
         if getattr(self._plan, "kv_cache_plan", None) is not None:
             reach, source = self.session_reach()

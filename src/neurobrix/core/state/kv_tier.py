@@ -24,7 +24,7 @@ class KVTier:
         self.slice_positions = int(slice_positions)     # host memory grows by one conversation of the plan at a time
         self.pinned = bool(pinned)
         self.source = source
-        self._backend = backend
+        self.backend = backend
         self.index: Optional[Any] = None
         self.pool: Optional[Any] = None
         self.host = None
@@ -142,7 +142,7 @@ def served_reach(kv_plan, tier: Optional[KVTier], window: int) -> "tuple[int, st
     card, source = session_ceiling(kv_plan)
     if tier is None or not window or window <= card:
         return card, source
-    spill_bpp = tier._backend.spill_bytes_per_position(
+    spill_bpp = tier.backend.spill_bytes_per_position(
         kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim
     )
     host = tier.spill_budget() // spill_bpp
@@ -176,7 +176,7 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     card = session_ceiling(kv_plan)[0]                 # the card's figure the served reach adds the host's to
     if not window or window <= card:
         return f"KV mid-decode spill: off (the plan's cache of {card} positions reaches the model's window {window})"
-    HostSpill = tier._backend.HostSpill
+    HostSpill = tier.backend.HostSpill
     cache.card_pages = -(-card // cache.page_tokens)
     cache.host_spill = HostSpill(kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
                                  tier.spill_budget)
