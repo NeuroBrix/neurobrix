@@ -200,6 +200,7 @@ def test_a_measured_familys_mismatch_is_a_warning_naming_both_and_the_stated_is_
         mem = get_vendor_config(vendor, stem)["memory"]
     assert mem["state_page_granule_bytes"] == 128
     assert "stated 128 (kept), read 256" in caplog.text
+    assert f"{vendor}/{stem}: memory.state_page_granule_bytes stated 128" in caplog.text    # names its vendor file
 
 
 def test_a_shared_vendor_file_takes_no_fact_its_devices_read_differently():

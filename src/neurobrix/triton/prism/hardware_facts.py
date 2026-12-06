@@ -381,7 +381,8 @@ def _value(cfg: Dict[str, Any], dotted: str) -> Tuple[bool, Any]:
 def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]) -> Dict[str, Any]:
     """Vendor file `vendor/stem` (both halves merged, `cfg`, not edited) of a device of `platform` (cuda, rocm, xpu,
     mps, cpu) resolved by the library (`device_files.merged`) with the facts in force and the policies: stated > read >
-    measured once > how the library launches > documented > policy. A copy.
+    measured once > how the library launches > documented > policy. A copy; what the library says of it (a stated value
+    the driver reads otherwise) names the vendor file `vendor/stem`, as the PyTorch twin's does.
 
     The memory a fraction policy applies to is the least of the file's devices' (each one's read
     `device_memory_budget_bytes`, else the memory its profile declares), handed to the library as that fact."""
@@ -394,7 +395,8 @@ def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]
                                                          "by its hardware profile"}
     answer = {"facts": facts, "documented": entry.get("documented") or {}, "refused": entry.get("refused") or {}}
     measured = {"memory": entry["measured"]} if entry.get("measured") else None
-    return device_files.merged(cfg, answer, measured, policies(), backend=BACKEND_OF_PLATFORM.get(platform))
+    return device_files.merged(cfg, answer, measured, policies(), backend=BACKEND_OF_PLATFORM.get(platform),
+                               where=f"{vendor}/{stem}")
 
 
 #: The memory a running accelerator always knows (read, else its profile's): a fraction policy applies on every one,

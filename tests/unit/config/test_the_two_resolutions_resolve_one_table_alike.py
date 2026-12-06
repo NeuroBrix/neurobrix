@@ -117,9 +117,9 @@ def test_a_policy_without_its_source_is_refused_by_both():
         torch_side.merged({}, None, None, bare, backend=BACKEND, launch=LAUNCH)
 
 
-@pytest.mark.xfail(strict=True, reason="OPEN (library): merged takes a measured mapping leaf by leaf, so a probe that "
-                                       "measured an empty table (no op holds a workspace) resolves to no key at all")
 def test_a_measured_empty_table_is_kept_whole_by_both():
+    """A probe that measured an empty table (no op holds a workspace) is a measured answer: both resolutions keep the
+    key, with its `{}`, rather than walk the table leaf by leaf and resolve no key at all."""
     measured = {"memory": {"compiled_op_workspace": {}}}
     library, twin = _both({}, None, measured, {})
     assert twin["memory"]["compiled_op_workspace"] == {}
