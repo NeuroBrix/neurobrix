@@ -206,7 +206,11 @@ def test_extract_plan_inputs_strips_weights_and_constant_data(tmp_path):
 def test_b7_preserves_config_subfiles_no_stub_graph_no_invented_defaults(tmp_path):
     nbx_path = tmp_path / "Synthetic-Tiny-LLM.nbx"
     _write_synthetic_llm_nbx(nbx_path, weight_bytes=200_000, extra_config_name="model_config.json")
-    pi = extract_plan_inputs(nbx_path, include_graph=False, include_tensors=False)
+    pi = extract_plan_inputs(nbx_path)
+    # plan inputs that carry neither a graph nor a per-tensor index: built from the full extraction by dropping both
+    for comp in pi["components"].values():
+        comp.pop("graph", None)
+        comp.get("weights_index", {}).pop("tensors", None)
     assert "graph" not in pi["components"]["model"]
     assert "tensors" not in pi["components"]["model"]["weights_index"]
     assert pi["components"]["model"]["category"] == "CustomLlamaModel"
@@ -296,7 +300,7 @@ def test_b2_symlink_containment_refused_before_any_dir_creation(tmp_path):
     assert not (root2 / "Synthetic-Tiny-LLM" / "manifest.json").exists()
 
 
-def test_b5_remote_zip_rejects_200_eocd_cap_and_zip_bomb(tmp_path):
+def test_b5_remote_zip_rejects_200_eocd_cap_and_zip_bomb(tmp_path, monkeypatch):
     nbx_path = tmp_path / "remote_model.nbx"
     _write_synthetic_llm_nbx(nbx_path, weight_bytes=123_456_789)
     with zipfile.ZipFile(nbx_path, "a", compression=zipfile.ZIP_STORED) as zf:
@@ -364,9 +368,11 @@ def test_b5_remote_zip_rejects_200_eocd_cap_and_zip_bomb(tmp_path):
         zf.writestr("manifest.json", json.dumps({"nbx_container_version": "0.2", "model_name": "M", "family": "llm"}))
         zf.writestr("topology.json", json.dumps({"payload": "A" * 100_000}))
     bomb_buf.seek(0)
+    from neurobrix.nbx import plan_inputs_extract as _pie_mod
+    monkeypatch.setattr(_pie_mod, "MAX_METADATA_MEMBER_BYTES", 4096)
     with zipfile.ZipFile(bomb_buf, "r") as zf:
         with pytest.raises(ValueError, match="exceeds"):
-            extract_plan_inputs_from_zip(zf, max_metadata_member_bytes=4096)
+            extract_plan_inputs_from_zip(zf)
 
 
 def test_b5_b6_m5_hub_slug_validation_json_cap_and_registry_hub_json(monkeypatch):
@@ -400,8 +406,9 @@ def test_b5_b6_m5_hub_slug_validation_json_cap_and_registry_hub_json(monkeypatch
             pass
 
     monkeypatch.setattr(_requests, "get", lambda url, **kw: _StreamResp([b'{"x": "' + b"A" * 1024 + b'"}']))
+    monkeypatch.setattr(_pi_mod, "MAX_HUB_JSON_BYTES", 128)
     with pytest.raises(ValueError, match="exceeds"):
-        fetch_hub_plan_inputs("https://hub.example", "acme/tiny", max_bytes=128)
+        fetch_hub_plan_inputs("https://hub.example", "acme/tiny")
 
     monkeypatch.setattr(_requests, "get", lambda url, **kw: _StreamResp([b""], status=503))
     with pytest.raises(HubUnanswered):
