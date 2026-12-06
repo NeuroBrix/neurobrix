@@ -34,7 +34,7 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
                                  "merged", "_policy_value", "_set", "_value"},
            # the PyTorch Prism imports the library's widths and tiles where a plan prices them, never at its import
            # (red line 34); the Triton Prism imports them at its top
-           "memory_estimator.py": {"library_widths"}, "solver.py": {"_ts"}}
+           "memory_estimator.py": {"library_widths"}, "solver.py": {"_tiling"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {

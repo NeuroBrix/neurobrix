@@ -67,7 +67,7 @@ from neurobrix.core.config import get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 
 
-def _ts():
+def _tiling():
     """The library's tiling sizes, imported where a plan prices a tile, never at the PyTorch Prism's import (red line
     34; the library's until the PyTorch tiling twin lands). Its widths: `memory_estimator.library_widths`."""
     from nbxtensor.ops import tiling_sizes
@@ -3461,7 +3461,7 @@ class PrismSolver:
                 continue                                    # depthwise
             if _in_shapes and _in_shapes[0] is not None and len(_in_shapes[0]) != 4:
                 continue                                    # not a 2-D conv
-            out[op_uid] = _ts().conv_band_factor(ws_b + out_b, out_b, card_bytes)
+            out[op_uid] = _tiling().conv_band_factor(ws_b + out_b, out_b, card_bytes)
         return out
 
     def _detect_op_level_tiling_pairs(
@@ -3507,7 +3507,7 @@ class PrismSolver:
                 dtype_bytes=dtype_bytes,
                 vram_per_gpu_bytes=comp_vram,
                 mode="compiled",
-                safety=_ts().op_budget_fraction(),
+                safety=_tiling().op_budget_fraction(),
                 # The component's weights sit on this card for the whole of its
                 # execution, so an op's transient has the op budget fraction of
                 # the card MINUS them, not that fraction of the card. Kept in step with the placement
@@ -3535,7 +3535,7 @@ class PrismSolver:
             _c3_resident = (int(getattr(alloc, "memory_mb", 0) * 1024 * 1024)
                             if not isinstance(alloc, tuple) else 0)
             _c3_uids = self._conv3d_chunk_uids(comp, profiler, input_config, dtype_bytes,
-                                               _ts().op_budget_bytes(comp_vram, _c3_resident))
+                                               _tiling().op_budget_bytes(comp_vram, _c3_resident))
             has_chains = bool(
                 self._identify_residual_chain_specs(comp.graph, input_config)
             )
@@ -3621,7 +3621,7 @@ class PrismSolver:
                 up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
                 # Threshold: an upsample output over `op_level.upsample_overflow_card_fraction`
                 # of the card is worth fusing (nbxtensor/ops/tiling.yml).
-                up_overflow = _ts().upsample_overflows(up_out_bytes, comp_vram)
+                up_overflow = _tiling().upsample_overflows(up_out_bytes, comp_vram)
                 if not (conv_overflow or up_overflow):
                     continue
 
@@ -3654,7 +3654,7 @@ class PrismSolver:
                 )
                 # Per-band budget: the conv band fraction of the card minus the conv
                 # output that stays full-resolution allocated (`tiling_sizes.conv_band_factor`).
-                tile_factor = _ts().conv_band_factor(
+                tile_factor = _tiling().conv_band_factor(
                     up_out_bytes + cudnn_ws_bytes + conv_out_bytes, conv_out_bytes, comp_vram)
 
                 plan.add_upsample_conv_fusion(uid, conv_uid, tile_factor)
@@ -3690,9 +3690,9 @@ class PrismSolver:
                     out_meta, comp_symbol_map
                 )
                 out_b = profiler._compute_size(out_sh, out_meta)
-                if not _ts().rms_norm_overflows(out_b, comp_vram):
+                if not _tiling().rms_norm_overflows(out_b, comp_vram):
                     continue
-                plan.add_tiled_op(uid, "custom::rms_norm", _ts().rms_norm_band_factor(out_b, comp_vram))
+                plan.add_tiled_op(uid, "custom::rms_norm", _tiling().rms_norm_band_factor(out_b, comp_vram))
 
             # P-PRISM-NEVER-REFUSE v2 S5: residual chain detection.
             # Add specs of detected chains to the plan so the runtime's
@@ -3706,7 +3706,7 @@ class PrismSolver:
                 # Tile factor: bands of at most `residual_chain.band_target_bytes`
                 # at runtime, from the bf16 estimate (bytes_fp32 / 2).
                 spec_with_tf = dict(spec)
-                spec_with_tf["tile_factor"] = _ts().residual_chain_band_factor(spec.get("bytes_fp32", 0))
+                spec_with_tf["tile_factor"] = _tiling().residual_chain_band_factor(spec.get("bytes_fp32", 0))
                 plan.add_residual_chain(spec_with_tf)
 
             for _uid in _c3_uids:
@@ -3738,7 +3738,7 @@ class PrismSolver:
             at = op.get("attributes") or {}
             if at.get("transposed"):
                 continue
-            need, _frame = _ts().conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
+            need, _frame = _tiling().conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
                                            at.get("dilation", 1), dtype_bytes, dtype_bytes)
             if need and need > budget_bytes:
                 out.append(uid)
@@ -3892,7 +3892,7 @@ class PrismSolver:
         P-PRISM-ACTIVATION-ESTIMATOR-TILING-AWARE 2026-05-11.
         Sized at `input_config` (`_request_shape_of`), never at the build.
         """
-        threshold_bytes = _ts().inplace_min_bytes()
+        threshold_bytes = _tiling().inplace_min_bytes()
         shape_of = self._request_shape_of(graph, input_config)
         ops = graph.get("ops", {})
         order = graph.get("execution_order", [])
@@ -4135,7 +4135,7 @@ class PrismSolver:
             up_out_meta = graph["tensors"].get(out_tids[0], {})
             up_out_shape = profiler._resolve_shape(up_out_meta, symbol_map)
             up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
-            up_overflow = _ts().upsample_overflows(up_out_bytes, comp_vram_bytes)
+            up_overflow = _tiling().upsample_overflows(up_out_bytes, comp_vram_bytes)
             if conv_overflow or up_overflow:
                 fusion_uids.add(uid)
         return fusion_uids
@@ -6342,7 +6342,7 @@ class PrismSolver:
         memo = self.__dict__.setdefault("_stream_decls", {})
         key = (str(cache_path), comp_name)
         if key not in memo:
-            memo[key] = _ts().load(cache_path, comp_name)
+            memo[key] = _ts.load(cache_path, comp_name)
         return memo[key]
 
     def _temporal_stream(self, container, comp_name: str, room_bytes: Optional[int]):
@@ -6412,7 +6412,7 @@ class PrismSolver:
                       if t in clip["tensors"] and not clip["tensors"][t].get("is_parameter")))
         seams = ({f"input::{s['name']}": first_w.dtypes[state_out[s["name"]]] for s in decl["states"]}
                  if first_w is not None else None)
-        states = sum(_ts().state_bytes({"states": [s]}, smap, width(state_out[s["name"]])) for s in decl["states"])
+        states = sum(_ts.state_bytes({"states": [s]}, smap, width(state_out[s["name"]])) for s in decl["states"])
         if seams is not None:
             # A fixed point: the next chunk, fed its states in those dtypes, makes its own in the same ones — the
             # third chunk then reads what the second read. A dtype that moves is a chain the price does not hold.
@@ -6449,8 +6449,8 @@ class PrismSolver:
             return peaks[(kind, length, parked)]
 
         def chunk_out(kind: str, length: int) -> int:
-            return tensor_bytes(clip, decl["output"]) * _ts().output_frames(decl, kind, length) // max(
-                1, _ts().clip_output_frames(clip, decl, smap))
+            return tensor_bytes(clip, decl["output"]) * _ts.output_frames(decl, kind, length) // max(
+                1, _ts.clip_output_frames(clip, decl, smap))
 
         def cost(sched, parked: bool = False) -> int:
             per = [(peak("first" if i == 0 else "next", n, parked), chunk_out("first" if i == 0 else "next", n))
@@ -6474,17 +6474,17 @@ class PrismSolver:
             fits_cost = (lambda c, r=_ratio, L=_limit: c * r <= L)
         # the states stay on the card when a chunk fits so (no transfer); parked only when nothing fits otherwise
         parked = False
-        sched = _ts().choose(decl, frames, lambda sc: fits_cost(cost(sc)))
+        sched = _ts.choose(decl, frames, lambda sc: fits_cost(cost(sc)))
         if sched is None and decl["states"]:
             parked = True
-            sched = _ts().choose(decl, frames, lambda sc: fits_cost(cost(sc, True)))
+            sched = _ts.choose(decl, frames, lambda sc: fits_cost(cost(sc, True)))
         if sched is None:
-            least = _ts().exact_schedule(decl, frames, 1)
+            least = _ts.exact_schedule(decl, frames, 1)
             declined[comp_name] = (f"no exact chunk of its {frames} frames fits the card (the shortest chunks need "
                                    f"{cost(least, parked) / 2**20:,.0f} MB, states parked on the host)" if least else
                                    f"no exact schedule of its {frames} frames")
             return None
-        bad = _ts().broken(decl, sched)
+        bad = _ts.broken(decl, sched)
         if bad:
             declined[comp_name] = f"its vendor's chunks {sched} are not exact for its derived graphs: {bad}"
             return None
@@ -6509,7 +6509,7 @@ class PrismSolver:
         memo = self.__dict__.setdefault("_vendor_tiling_decls", {})
         key = (str(cache_path), comp_name)
         if key not in memo:
-            memo[key] = _ts().load_vendor_tiling(cache_path, comp_name)
+            memo[key] = _ts.load_vendor_tiling(cache_path, comp_name)
         return memo[key]
 
     def _vendor_tiling(self, container, comp_name: str, room_bytes: Optional[int]):
@@ -6529,7 +6529,7 @@ class PrismSolver:
         prof = ActivationProfiler(clip)
         smap = prof.build_symbol_map(ic)
         syms = {v.get("name"): k for k, v in (clip.get("symbolic_context") or {}).get("symbols", {}).items()}
-        tile = _ts().vendor_tile_extent(decl)
+        tile = _ts.vendor_tile_extent(decl)
         cut = {}
         for axis, n in tile.items():                  # a tile never exceeds the request's own extent
             have = smap.get(syms.get(axis))
@@ -6944,7 +6944,7 @@ class PrismSolver:
                 g = frac ** (1.0 / 3.0)
                 t_tile = max(2, int(t_lat * g))
                 if t_tile < t_lat:
-                    t_overlap = max(1, _ts().temporal_halo(t_tile))
+                    t_overlap = max(1, _tiling().temporal_halo(t_tile))
                     # Spatial fraction left after the temporal shrink
                     sp_frac = frac / (t_tile / float(t_lat))
                     sp_tile = int(math.sqrt(latent_h * latent_w * min(1.0, sp_frac)))
@@ -6964,7 +6964,7 @@ class PrismSolver:
                         }
 
         overlap_src = t_spec["tile_size"] if t_spec else tile_size
-        overlap = _ts().spatial_overlap(overlap_src)
+        overlap = _tiling().spatial_overlap(overlap_src)
         if window_alignment > 1:
             overlap = ((overlap + window_alignment - 1) // window_alignment) * window_alignment
 
@@ -7157,7 +7157,7 @@ class PrismSolver:
         # position). Same proportional law as decode (`tiling_sizes.spatial_halo`,
         # min one lattice step).
         overlap = max(sp_ratio,
-                      ((_ts().spatial_halo(sp_tile) + sp_ratio - 1) // sp_ratio) * sp_ratio)
+                      ((_tiling().spatial_halo(sp_tile) + sp_ratio - 1) // sp_ratio) * sp_ratio)
         if overlap >= sp_tile:
             overlap = sp_ratio
         spec: Dict[str, Any] = {
@@ -7172,7 +7172,7 @@ class PrismSolver:
             "t_axis_out": int(t_axis_out),
         }
         if t_tile < num_frames:
-            t_overlap = max(t_ratio, (_ts().temporal_halo(t_tile) // t_ratio) * t_ratio)
+            t_overlap = max(t_ratio, (_tiling().temporal_halo(t_tile) // t_ratio) * t_ratio)
             if t_overlap >= t_tile:
                 t_overlap = t_ratio
             spec.update({
