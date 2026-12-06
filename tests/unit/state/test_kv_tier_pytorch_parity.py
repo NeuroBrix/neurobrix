@@ -173,30 +173,30 @@ def test_host_spill_partial_tight_budget_and_threshold_parity():
 
         pt_acc, pt_m, pt_l = pt_spill.partial(0, q, groups=groups, scale=0.5)
         lib_acc, lib_m, lib_l = lib_spill_obj.partial(0, q, groups=groups, scale=0.5)
+        assert np.allclose(pt_acc, lib_acc, atol=1e-6)
+        assert np.allclose(pt_m, lib_m, atol=1e-6)
+        assert np.allclose(pt_l, lib_l, atol=1e-6)
+
+        # Blocks and truncate parity
+        pt_blocks = list(pt_spill.blocks(0, 6))
+        lib_blocks = list(lib_spill_obj.blocks(0, 6))
+        assert len(pt_blocks) == len(lib_blocks) == 3
+        for (pk, pv), (lk, lv) in zip(pt_blocks, lib_blocks):
+            assert torch.equal(torch.from_numpy(pk.copy()), torch.from_numpy(lk.copy()))
+            assert torch.equal(torch.from_numpy(pv.copy()), torch.from_numpy(lv.copy()))
+
+        # Tighter budget where block < 1 across threads: BOTH must raise ZERO FALLBACK
+        too_tight_budget = spill_bytes + per_pos_scores - 1
+        pt_tight = pt_tier.HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes=too_tight_budget)
+        lib_tight = lib_spill.HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes=too_tight_budget)
+        pt_tight.append(0, kp, vp)
+        lib_tight.append(0, kp, vp)
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            pt_tight.partial(0, q, groups=groups, scale=0.5)
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            lib_tight.partial(0, q, groups=groups, scale=0.5)
     finally:
         torch.set_num_threads(orig_threads)
-    assert np.allclose(pt_acc, lib_acc, atol=1e-6)
-    assert np.allclose(pt_m, lib_m, atol=1e-6)
-    assert np.allclose(pt_l, lib_l, atol=1e-6)
-
-    # Blocks and truncate parity
-    pt_blocks = list(pt_spill.blocks(0, 6))
-    lib_blocks = list(lib_spill_obj.blocks(0, 6))
-    assert len(pt_blocks) == len(lib_blocks) == 3
-    for (pk, pv), (lk, lv) in zip(pt_blocks, lib_blocks):
-        assert torch.equal(torch.from_numpy(pk.copy()), torch.from_numpy(lk.copy()))
-        assert torch.equal(torch.from_numpy(pv.copy()), torch.from_numpy(lv.copy()))
-
-    # Tighter budget where block < 1 across threads: BOTH must raise ZERO FALLBACK
-    too_tight_budget = spill_bytes + per_pos_scores - 1
-    pt_tight = pt_tier.HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes=too_tight_budget)
-    lib_tight = lib_spill.HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes=too_tight_budget)
-    pt_tight.append(0, kp, vp)
-    lib_tight.append(0, kp, vp)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        pt_tight.partial(0, q, groups=groups, scale=0.5)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        lib_tight.partial(0, q, groups=groups, scale=0.5)
 
 
 def test_kv_tier_compiled_runs_without_nbxtensor():
