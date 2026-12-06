@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import torch
 
 
 class KVSession:
@@ -79,8 +78,7 @@ class KVSession:
 
 def held_ids(prompt_ids: Sequence[int], generated: Sequence[int], cache_len: int) -> List[int]:
     """The ids a cache of `cache_len` positions holds after a request: prompt then fed generated tokens."""
-    gen = generated.flatten().tolist() if isinstance(generated, torch.Tensor) else generated
-    fed = [int(t) for t in prompt_ids] + [int(t) for t in gen]
+    fed = [int(t) for t in prompt_ids] + [int(t) for t in generated]
     if cache_len > len(fed):
         raise RuntimeError(
             f"ZERO FALLBACK: the KV cache holds {cache_len} positions after the request, and only "

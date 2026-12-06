@@ -72,7 +72,7 @@ class FlowContext:
     # the decoder. None when the request is not binned.
     binned_request: Any = None
 
-    # A serving session's KV cache record (core/state/kv_session.KVSession): the autoregressive flows keep the
+    # A serving session's KV cache record (pytorch/kv_session.KVSession or nbxtensor.memory.kv_session.KVSession): the autoregressive flows keep the
     # session's positions between its turns and prefill only what they do not hold. None for every other request.
     kv_session: Any = None
     # The serving daemon's KV host tier (core/state/kv_tier.KVTier), or None: a conversation that leaves the cache is

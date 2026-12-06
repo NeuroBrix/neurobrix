@@ -94,6 +94,8 @@ try:
     cli._fail(RuntimeError("boom"), trace=False)
 except SystemExit as exc:
     assert exc.code == 1
+else:
+    raise AssertionError("cli._fail did not raise SystemExit")
 assert "nbxtensor" not in sys.modules
 print("CLI_OK")
 """

@@ -97,17 +97,15 @@ def test_serving_session_and_kv_session_compiled_run_without_nbxtensor():
     script = """
 import importlib.abc
 import sys
-import neurobrix
-
-pre_nbxt = {k for k in sys.modules if k == "nbxtensor" or k.startswith("nbxtensor.")}
 
 class _BlockNbxt(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if (fullname == "nbxtensor" or fullname.startswith("nbxtensor.")) and fullname not in pre_nbxt:
+        if fullname == "nbxtensor" or fullname.startswith("nbxtensor."):
             raise ImportError(f"blocked {fullname}")
         return None
 
 sys.meta_path.insert(0, _BlockNbxt())
+import neurobrix
 from neurobrix import branch_door
 branch_door.choose("compiled")
 

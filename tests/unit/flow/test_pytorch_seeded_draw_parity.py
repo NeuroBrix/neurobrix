@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 
 from nbxtensor.random import seeded_draw as lib_draw
@@ -104,7 +105,9 @@ def test_shared_steps_tensor_helpers_without_nbxtensor():
     assert shared_steps._is_tensor(t)
     assert shared_steps._is_tensor(arr)
     assert not shared_steps._is_tensor([1, 2])
-    assert np.allclose(shared_steps.float32_host(t.float()), np.array([1.0, 2.0], dtype=np.float32))
+    result = shared_steps.float32_host(t.float())
+    assert isinstance(result, np.ndarray) and result.dtype == np.float32
+    assert np.allclose(result, np.array([1.0, 2.0], dtype=np.float32))
     assert shared_steps.float32_host(arr) is arr
 
 
@@ -131,17 +134,15 @@ def test_core_flows_import_and_draw_without_nbxtensor():
     script = """
 import importlib.abc
 import sys
-import neurobrix
-
-pre_nbxt = {k for k in sys.modules if k == "nbxtensor" or k.startswith("nbxtensor.")}
 
 class _BlockNbxtensor(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if (fullname == "nbxtensor" or fullname.startswith("nbxtensor.")) and fullname not in pre_nbxt:
+        if fullname == "nbxtensor" or fullname.startswith("nbxtensor."):
             raise ImportError(f"blocked {fullname}")
         return None
 
 sys.meta_path.insert(0, _BlockNbxtensor())
+import neurobrix
 
 import torch
 import numpy as np
@@ -160,3 +161,27 @@ print("OK")
     proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
     assert "OK" in proc.stdout
+
+
+@pytest.mark.parametrize("logits", [[-np.inf, -np.inf], [0.5, np.nan, 1.0], [0.5, np.inf, 1.0]],
+                         ids=["all_masked", "a_nan_logit", "a_pos_inf_logit"])
+def test_unusable_distribution_refusal_matches_library(logits):
+    pt_stream = pt_draw.SeededDrawStream(7)
+    lib_stream = lib_draw.SeededDrawStream(7)
+    with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
+        pt_stream.draw(logits, temperature=1.0)
+    if hasattr(lib_draw, "UnusableDistribution"):
+        with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+            lib_stream.draw(logits, temperature=1.0)
+        assert pt_stream.draws == lib_stream.draws == 0
+    else:
+        assert pt_stream.draws == 0
+
+    with pytest.raises(pt_draw.UnusableDistribution, match="not finite"):
+        pt_stream.draw_chattts(logits, temperature=1.0, top_p=1.0, top_k=0)
+    if hasattr(lib_draw, "UnusableDistribution"):
+        with pytest.raises(lib_draw.UnusableDistribution, match="not finite"):
+            lib_stream.draw_chattts(logits, temperature=1.0, top_p=1.0, top_k=0)
+        assert pt_stream.draws == lib_stream.draws == 0
+    else:
+        assert pt_stream.draws == 0

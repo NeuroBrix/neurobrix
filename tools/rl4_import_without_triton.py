@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import importlib.abc
+import os
 import shutil
 import subprocess
 import sys
@@ -18,9 +19,13 @@ import traceback
 from pathlib import Path
 
 class _Blocker(importlib.abc.MetaPathFinder):
+    def __init__(self):
+        self.blocked: list[str] = []
+
     def find_spec(self, fullname, path=None, target=None):
         head = fullname.split(".", 1)[0]
         if head == "nbxtensor" or fullname == "neurobrix.triton" or fullname.startswith("neurobrix.triton.") or fullname == "neurobrix.kernels" or fullname.startswith("neurobrix.kernels."):
+            self.blocked.append(fullname)
             raise ImportError(f"RL4: {fullname!r} is blocked on the PyTorch/common import path")
         return None
 
@@ -67,7 +72,8 @@ def discover_modules(src_root: Path) -> list[str]:
 
 
 def _run_child_walk(src_dir: Path, names: list[str], extra_paths: list[str]) -> int:
-    sys.meta_path.insert(0, _Blocker())
+    blocker = _Blocker()
+    sys.meta_path.insert(0, blocker)
     sys.modules["triton"] = None
     for ep in extra_paths:
         if ep not in sys.path:
@@ -82,7 +88,7 @@ def _run_child_walk(src_dir: Path, names: list[str], extra_paths: list[str]) -> 
             frames = [f for f in traceback.extract_tb(exc.__traceback__) if "/neurobrix/" in f.filename or f.filename.endswith(".py")]
             where = f"{frames[-1].filename}:{frames[-1].lineno}" if frames else "?"
             failed.append((name, where, f"{type(exc).__name__}: {exc}"))
-    leaked = _is_blocked_loaded()
+    leaked = sorted(set(_is_blocked_loaded()) | set(blocker.blocked))
     for name, where, err in failed:
         print(f"FAIL {name} <- {where}: {err}")
     if leaked:
@@ -103,7 +109,7 @@ def run_stripped_copy(repo_src: Path, names: list[str], extra_paths: list[str]) 
             "PATH": "/usr/bin:/bin",
             "HOME": str(Path.home()),
             "CUDA_VISIBLE_DEVICES": "",
-            "PYTHONPATH": ":".join([str(copy_src), *extra_paths]),
+            "PYTHONPATH": os.pathsep.join([str(copy_src), *extra_paths]),
         }
         cmd = [sys.executable, str(Path(__file__).resolve()), "--in-place", "--src", str(copy_src), *names]
         return subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)

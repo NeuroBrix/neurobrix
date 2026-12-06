@@ -22,7 +22,7 @@ def _torch_backend() -> str:
         return "hip"
     if getattr(torch.version, "cuda", None):
         return "cuda"
-    if getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_built():
+    if getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
         return "metal"
     return "cpu"
 

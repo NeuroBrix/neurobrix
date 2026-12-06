@@ -37,7 +37,14 @@ from neurobrix.pytorch.device import set_torch_device
 from neurobrix.pytorch import mapped_pages
 
 set_torch_device(torch.device("cpu"))
-set_torch_device(0)
+seen_devices = []
+orig_set_device = torch.cuda.set_device
+torch.cuda.set_device = lambda dev: seen_devices.append(dev)
+try:
+    set_torch_device(0)
+finally:
+    torch.cuda.set_device = orig_set_device
+assert seen_devices == [0]
 assert isinstance(mapped_pages.ShardMaps(), mapped_pages.ShardMaps)
 assert "nbxtensor" not in sys.modules
 assert "triton" not in sys.modules
@@ -98,10 +105,19 @@ assert _dr.name(held) == "float16"
 assert expert_files.is_stored_in_held_dtype("float16", "float16", _dr) is True
 assert expert_files.is_stored_in_held_dtype("bfloat16", "float16", _dr) is False
 expert_file_view_builder = _es_mod.expert_file_view_builder
+import mmap as _mmap
 _vb, _note = expert_file_view_builder(torch.float16)
-held_as, _build, _access, _shard_maps = _vb()
-assert held_as("BF16") == "F16"
-assert held_as("F16") == "F16"
+if hasattr(_mmap.mmap, "madvise"):
+    held_as, _build, _access, _shard_maps = _vb()
+    assert held_as("BF16") == "F16"
+    assert held_as("F16") == "F16"
+else:
+    try:
+        _vb()
+    except RuntimeError as exc:
+        assert "ZERO FALLBACK" in str(exc)
+    else:
+        raise AssertionError("expected ZERO FALLBACK when mmap.madvise is unavailable")
 assert "nbxtensor.dtype.nbx_dtype" not in sys.modules
 assert "nbxtensor.memory" not in sys.modules
 assert "nbxtensor.io" not in sys.modules

@@ -141,6 +141,11 @@ def _chattts_window_penalty(z: np.ndarray, seen_ids, penalty: float, window: int
     return np.where(z < 0, z * alpha, z / alpha)
 
 
+class UnusableDistribution(ValueError):
+    """A draw was asked of logits it cannot sample: a NaN or +inf logit, or every logit masked (-inf). Refused by
+    name before the stream is drawn, so no draw is consumed."""
+
+
 class SeededDrawStream:
     """Seeded uniform draw stream matching `nbxtensor.random.seeded_draw.SeededDrawStream` (R30)."""
 
@@ -198,6 +203,9 @@ class SeededDrawStream:
             p = np.where(mask, p, 0.0)
             p /= p.sum()
 
+        if not np.all(np.isfinite(p)):      # a NaN or +inf logit, or every logit masked: 0/0 or inf-inf above
+            raise UnusableDistribution("SeededDrawStream.draw: the probabilities are not finite (a NaN or +inf logit, "
+                                       "or every logit masked); no token is drawn from them")
         return self._sample_inverse_cdf(p, diag_rec)
 
     def draw_chattts(
@@ -238,6 +246,9 @@ class SeededDrawStream:
         if eos_masked and 0 <= eos_id < z.shape[0]:
             z[eos_id] = -np.inf
         diag_rec = _make_diag(self.draws, z, kind="chattts")
+        if np.isnan(z).any() or np.isposinf(z).any() or not np.isfinite(z).any():
+            raise UnusableDistribution("SeededDrawStream.draw_chattts: the probabilities are not finite (a NaN or "
+                                       "+inf logit, or every logit masked); no token is drawn from them")
         zk = z - z[np.isfinite(z)].max()
         p = np.exp(zk)
         p[~np.isfinite(zk)] = 0.0

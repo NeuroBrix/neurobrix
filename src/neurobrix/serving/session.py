@@ -210,10 +210,7 @@ class ConversationSession:
         self.messages: List[Dict[str, str]] = []
         self._tokenizer = tokenizer
         from neurobrix import branch_door
-        if branch_door.side() == "pytorch":
-            from neurobrix.pytorch.kv_session import KVSession
-        else:
-            from nbxtensor.memory.kv_session import KVSession
+        KVSession = branch_door.names("kv_session", "", "KVSession")[0]
         self.kv = KVSession(ceiling, ceiling_source)
         self.policy = policy                          # compaction_policy(...), or what resolves it when first needed
         self.last_compaction: Optional[Dict[str, Any]] = None

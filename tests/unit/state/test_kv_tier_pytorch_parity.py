@@ -156,21 +156,25 @@ def test_host_spill_partial_tight_budget_and_threshold_parity():
 
     # Tight budget: scores_bytes allows block = 3 positions (< 16 positions), exercising blocked path
     n_threads = lib_threads()
-    assert torch.get_num_threads() == n_threads
-    per_pos_scores = 4 * heads * n_threads
-    spill_bytes = n_pages * page_tokens * pt_tier.spill_bytes_per_position(num_layers, kv_heads, k_dim, v_dim)
-    tight_budget = spill_bytes + per_pos_scores * 3
+    orig_threads = torch.get_num_threads()
+    torch.set_num_threads(n_threads)
+    try:
+        per_pos_scores = 4 * heads * n_threads
+        spill_bytes = n_pages * page_tokens * pt_tier.spill_bytes_per_position(num_layers, kv_heads, k_dim, v_dim)
+        tight_budget = spill_bytes + per_pos_scores * 3
 
-    pt_spill = pt_tier.HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes=tight_budget)
-    lib_spill_obj = lib_spill.HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes=tight_budget)
-    pt_spill.append(0, kp, vp)
-    lib_spill_obj.append(0, kp, vp)
-    assert pt_spill.nbytes() == lib_spill_obj.nbytes() == spill_bytes
-    assert pt_spill.length == lib_spill_obj.length == 16
-    assert pt_spill.reach() == lib_spill_obj.reach()
+        pt_spill = pt_tier.HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes=tight_budget)
+        lib_spill_obj = lib_spill.HostSpill(num_layers, kv_heads, k_dim, v_dim, budget_bytes=tight_budget)
+        pt_spill.append(0, kp, vp)
+        lib_spill_obj.append(0, kp, vp)
+        assert pt_spill.nbytes() == lib_spill_obj.nbytes() == spill_bytes
+        assert pt_spill.length == lib_spill_obj.length == 16
+        assert pt_spill.reach() == lib_spill_obj.reach()
 
-    pt_acc, pt_m, pt_l = pt_spill.partial(0, q, groups=groups, scale=0.5)
-    lib_acc, lib_m, lib_l = lib_spill_obj.partial(0, q, groups=groups, scale=0.5)
+        pt_acc, pt_m, pt_l = pt_spill.partial(0, q, groups=groups, scale=0.5)
+        lib_acc, lib_m, lib_l = lib_spill_obj.partial(0, q, groups=groups, scale=0.5)
+    finally:
+        torch.set_num_threads(orig_threads)
     assert np.allclose(pt_acc, lib_acc, atol=1e-6)
     assert np.allclose(pt_m, lib_m, atol=1e-6)
     assert np.allclose(pt_l, lib_l, atol=1e-6)
@@ -200,17 +204,15 @@ def test_kv_tier_compiled_runs_without_nbxtensor():
 import importlib.abc
 import sys
 from types import SimpleNamespace
-import neurobrix
-
-pre_nbxt = {k for k in sys.modules if k == "nbxtensor" or k.startswith("nbxtensor.")}
 
 class _BlockNbxtensor(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if (fullname == "nbxtensor" or fullname.startswith("nbxtensor.")) and fullname not in pre_nbxt:
+        if fullname == "nbxtensor" or fullname.startswith("nbxtensor."):
             raise ImportError(f"blocked {fullname}")
         return None
 
 sys.meta_path.insert(0, _BlockNbxtensor())
+import neurobrix
 
 from neurobrix import branch_door
 branch_door.choose("compiled")
