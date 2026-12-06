@@ -44,6 +44,7 @@ def test_cleanup_unloads_the_held_pieces_before_it_frees_the_base(branch, monkey
     s = mod.LayerStreamingStrategy.__new__(mod.LayerStreamingStrategy)
     s.context = SimpleNamespace(layer_segments={"lm": [["op0", "op1"]]})
     s._installed, s._installed_pieces, s._segment_executors = {"lm"}, {}, {"lm": [Piece(order)]}
+    s._host_tiers = {}                                    # as __init__ sets it
     s._ensure_flow_reads = lambda name, executor: None
     assert s.install_for_executor("lm", base) is True
     base.cleanup()

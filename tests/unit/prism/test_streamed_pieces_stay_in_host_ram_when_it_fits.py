@@ -66,7 +66,7 @@ def test_the_issue_machine_holds_streamed_pieces_up_to_the_budget(branch):
     assert held["bytes"] > budget - part.segments[-1].weight_bytes      # nothing a piece could still fill
     assert not set(held["pieces"]) & set(part.resident)                 # the card's pieces are not held twice
     assert held["bytes"] < STREAMED_MB * MB                              # 55 GB free: part, the disk serves the rest
-    assert held["pinned_bytes"] <= cc.pinned_cap_mb(_profile(cc).cpu) * MB
+    assert held["pinned_bytes"] <= cc.pinned_cap_mb(_profile(cc).cpu.ram_mb) * MB
     assert set(held["pinned"]) <= set(held["pieces"]) and held["pinned"]
     assert "held in host RAM between runs" in plan.selection_reason
 

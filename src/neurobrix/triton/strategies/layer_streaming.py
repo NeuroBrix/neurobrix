@@ -653,7 +653,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         that does not persist); in a serving daemon (`context.keep_host_tier`) only at the model's unload, the daemon's
         stop or a re-plan (`RuntimeExecutor.release_host_tiers`), whatever the card keeps between requests. Never at
         the end of a run."""
-        tier = (getattr(self, "_host_tiers", None) or {}).get(component_name)
+        tier = self._host_tiers.get(component_name)
         if tier is not None:
             tier.release()
 
@@ -661,21 +661,20 @@ class LayerStreamingStrategy(ExecutionStrategy):
         """The component's pieces Prism holds in host RAM between its runs (`core/runtime/host_held.py`), made at its
         first run from the plan (`layer_stream_host_held`) and the pinned-memory cap of the plan's host RAM
         (`cpu_config.pinned_cap_mb`, the cap Prism chose the page-locked share within)."""
-        tiers = self.__dict__.setdefault("_host_tiers", {})
-        if component_name not in tiers:
+        if component_name not in self._host_tiers:
             from neurobrix.core.runtime.host_held import HostHeldPieces
-            from neurobrix.triton.prism.cpu_config import CPUConfig, pinned_cap_mb
+            from neurobrix.triton.prism.cpu_config import pinned_cap_mb
             ram = int(getattr(self.context, "cpu_ram_mb", 0) or 0)
-            cap = int(pinned_cap_mb(CPUConfig("runtime", 1, 1, ram, "")) * 2 ** 20) if ram > 0 else None
+            cap = int(pinned_cap_mb(ram) * 2 ** 20) if ram > 0 else None
             entry = (getattr(self.context, "layer_host_held", None) or {}).get(component_name) or {}
-            tiers[component_name] = HostHeldPieces(component_name, entry, cap)
-        return tiers[component_name]
+            self._host_tiers[component_name] = HostHeldPieces(component_name, entry, cap)
+        return self._host_tiers[component_name]
 
     def _load_piece(self, component_name: str, index: int, seg_exec, nbx_path: str) -> None:
         """Piece `index`'s weights loaded for its run: a piece Prism holds in host RAM (`_host_tier`) from its host copy,
         read from the container at its first run only (`GraphExecutor.load_weights(host_held=)`); any other from the
         container."""
-        held = self._host_tier(component_name).piece(index)
+        held = self._host_tier(component_name).pieces.get(index)
         seg_exec.load_weights(nbx_path, component_name, **({"host_held": held} if held is not None else {}))
 
     def install_for_executor(self, component_name: str, executor) -> bool:

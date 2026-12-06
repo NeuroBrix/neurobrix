@@ -2,7 +2,7 @@
 container once: `layer_streaming` hands it its host copy (`load_weights(host_held=)`) at every load, and the copy is
 read at the first. A piece the card holds (`layer_stream_resident`) loads once and is never re-read; any other piece
 is read at every run, as before. Releasing the component gives the host bytes back. Both twins, no card: the pieces
-are stand-ins that count their container reads, as `GraphExecutor.load_weights` reads (`_native_held` contract:
+are stand-ins that count their container reads, as `GraphExecutor.load_weights` reads (`pinned_block.held_weights` contract:
 the container at the first load of a held piece, its host copy after).
 
 Before: the plan named the held pieces and every run still read all of them from the container."""
@@ -34,7 +34,7 @@ class Piece:
             self.reads[self.i] = self.reads.get(self.i, 0) + 1          # the container, every load
         elif host_held.host is None:
             self.reads[self.i] = self.reads.get(self.i, 0) + 1          # the container, the first load only
-            host_held.keep({"w": bytes(16)}, 16, lambda host: "lock")
+            host_held.keep({"w": bytes(16)}, 16, lambda host: SimpleNamespace(pinned=True, reason=""))
         self._weights_loaded = True
 
     def unload_weights(self):
@@ -58,9 +58,13 @@ def _strategy(LS, card_held, host_held):
                           layer_host_held={"lm": host_held}, cpu_ram_mb=64 * 1024, component_executors={}, topology={})
     s = LS.__new__(LS)
     s.context = ctx
-    s._produced, s._last_read = {}, {}
+    s._produced, s._last_read, s._host_tiers = {}, {}, {}
     s._nbx_path = lambda name: "/nowhere"
     return s
+
+
+def _held(tier):
+    return sum(p.nbytes for p in tier.pieces.values())
 
 
 def _run(s, pieces, n):
@@ -69,8 +73,7 @@ def _run(s, pieces, n):
         assert s._run_pieces("lm", base, pieces, {"t0": step}) == {f"t{len(pieces)}": step + len(pieces)}
 
 
-def test_over_two_runs_a_held_piece_is_read_once_a_streamed_one_twice_a_card_held_one_once(LS, monkeypatch):
-    monkeypatch.delenv("NBX_FORCE_PIN_REFUSAL", raising=False)
+def test_over_two_runs_a_held_piece_is_read_once_a_streamed_one_twice_a_card_held_one_once(LS):
     reads = {}
     # pieces 0..3: 0 on the card, 1 and 2 in host RAM (2 page-locked), 3 from the container
     s = _strategy(LS, {0}, {"pieces": [1, 2], "bytes": 32, "pinned": [2], "pinned_bytes": 16})
@@ -80,19 +83,18 @@ def test_over_two_runs_a_held_piece_is_read_once_a_streamed_one_twice_a_card_hel
     assert [h is not None for h in pieces[1].held] == [True, True]       # its host copy, at every load
     assert pieces[3].held == [None, None] and pieces[0].held == [None]
     tier = s._host_tier("lm")
-    assert tier.held_bytes() == 32 and tier.pinned_bytes() == 16
+    assert _held(tier) == 32 and tier.pinned_bytes() == 16
 
 
-def test_releasing_the_component_frees_its_host_bytes(LS, monkeypatch):
-    monkeypatch.delenv("NBX_FORCE_PIN_REFUSAL", raising=False)
+def test_releasing_the_component_frees_its_host_bytes(LS):
     reads = {}
     s = _strategy(LS, set(), {"pieces": [0, 1], "bytes": 32, "pinned": [0], "pinned_bytes": 16})
     pieces = [Piece(i + 1, reads) for i in range(2)]
     s._segment_executors, s._installed_pieces = {"lm": pieces}, {}
     _run(s, pieces, 2)
-    assert s._host_tier("lm").held_bytes() == 32
+    assert _held(s._host_tier("lm")) == 32
     s.uninstall_for_executor("lm", None)
-    assert s._host_tier("lm").held_bytes() == 0 and s._host_tier("lm").pinned_bytes() == 0
+    assert _held(s._host_tier("lm")) == 0 and s._host_tier("lm").pinned_bytes() == 0
     _run(s, pieces, 1)                                                    # loaded again: read again, once
     assert reads == {1: 2, 2: 2}, reads
 

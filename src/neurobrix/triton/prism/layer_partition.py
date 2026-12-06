@@ -156,7 +156,7 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     names &= set(reentered())
     budget = int(host_budget_mb * (1 << 20)) - (int(fp.get("total_bytes", 0)) - int(fp.get("resident_bytes", 0)))
     cpu = getattr(profile, "cpu", None)
-    cap = int(pinned_cap_mb(cpu) * (1 << 20)) if cpu is not None else 0
+    cap = int(pinned_cap_mb(cpu.ram_mb) * (1 << 20)) if cpu is not None else 0
     held = host_pieces({n: p for n, p in partitions.items() if n in names}, budget, cap)
     plan.layer_stream_host_held = held
     for name, entry in sorted(held.items()):

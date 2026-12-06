@@ -4,16 +4,20 @@ dtypes the disk path delivers — both engines' real loaders on a synthetic cont
 PyTorch (`GraphExecutor._load_weights_native` -> `pinned_block.held_weights`): the first load lands the piece on the
 host through the disk path's own loader (`WeightLoader.load_component` on "cpu", its `held_dtype` conversion), the
 pinned share goes through `pin_in_one_block` (a stand-in here: no card to register with), each load uploads it
-(`upload_held`, counted). A forced refusal (`NBX_FORCE_PIN_REFUSAL=1`) keeps it pageable, same bytes, no error.
+(`upload_held`, counted). A registration the driver refuses keeps it pageable, same bytes, no error; a device without
+page-locking (a torch built without CUDA, whose `cuda.cudart()` raises) never asks for it.
 
 Triton (`triton.weight_loader.held_component_weights`): the first load keeps each weight's bytes in the form its
 placement reads (the library's `held_form`), every later one places them (the library's `place_held`); the piece meant
-page-locked is page-locked through the library's `pin_host_buffer`, in one buffer, and a refused answer or the forced
-refusal holds it pageable, said once. The device is a stand-in: the library's `place_in_arena` runs for real, its
+page-locked is page-locked through the library's `pin_host_buffer`, in one buffer gathered without a second copy of
+the piece, and any answer but `pinned` (refused, unsupported, unified memory, no backend) holds it pageable, said
+once. The device is a stand-in: the library's `place_in_arena` runs for real, its
 host-to-device copy and its on-device bfloat16 widening captured; the pin is a stand-in answering a `HostPin`.
 
 What each test would do if the code were wrong: a second container read (red), a held weight in another dtype or with
-other bytes than the disk path's — a conversion made twice, or not made (red), a refusal raised (red), a piece meant
+other bytes than the disk path's — a conversion made twice, or not made (red), a refusal raised (red), a device
+without page-locking asked for it (red), a unified-memory answer counted as page-locked (red), the piece held twice
+while it is gathered (red), a piece meant
 page-locked left pageable, pinned weight by weight, or placed from bytes outside the page-locked buffer (red), the
 engine's own copy of the library's byte forms back in its loader (red)."""
 from __future__ import annotations
@@ -32,9 +36,9 @@ import pytest
 from nbxtensor.dtype.convert import bf16_bits_to_f16, f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 
-from nbxtensor.memory.host_pin import NO_BACKEND, PINNED, REFUSED, UNSUPPORTED, HostPin
+from nbxtensor.memory.host_pin import NO_BACKEND, PINNED, REFUSED, UNIFIED, UNSUPPORTED, HostPin
 
-from neurobrix.core.runtime.host_held import FORCE_PIN_REFUSAL, HostHeldPieces
+from neurobrix.core.runtime.host_held import HostHeldPieces
 
 COMP = "lm"
 _VALUES = np.linspace(-3.0, 3.0, 24, dtype=np.float32).reshape(4, 6) * np.float32(1.37)
@@ -51,7 +55,8 @@ def _reader_ceiling(monkeypatch):
     from neurobrix.core import workspace
     monkeypatch.setattr(workspace, "_LOAD_CEILING", 2)
     monkeypatch.setattr(workspace, "_READER", None)
-    monkeypatch.delenv(FORCE_PIN_REFUSAL, raising=False)
+    yield
+    _TIERS.clear()               # their page-locked bytes count against the process's cap in later tests
 
 
 def _container(root: Path) -> Path:
@@ -75,8 +80,12 @@ def _container(root: Path) -> Path:
     return root
 
 
+_TIERS = []      # the tiers the pieces below belong to, held as a strategy holds them (a piece holds its tier weakly)
+
+
 def _piece(pinned=True):
-    return HostHeldPieces(COMP, {"pieces": [0], "pinned": [0] if pinned else []}).piece(0)
+    _TIERS.append(HostHeldPieces(COMP, {"pieces": [0], "pinned": [0] if pinned else []}))
+    return _TIERS[-1].pieces.get(0)
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -90,7 +99,7 @@ def native(monkeypatch, tmp_path):
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     from neurobrix.pytorch.strategies import pinned_block as pb
     root = _container(tmp_path)
-    led = {"reads": [], "uploads": [], "pins": 0}
+    led = {"reads": [], "uploads": [], "pins": 0, "pinned": True}
     real_load, real_upload = wl.WeightLoader.load_component, pb.upload_held
 
     def load_component(self, component, device, dtype=None, only=None):
@@ -101,12 +110,13 @@ def native(monkeypatch, tmp_path):
         led["uploads"].append(pinned)
         return {k: t.clone() for k, t in real_upload(weights, device, pinned).items()}
 
-    def pin(weights):
+    def pin(weights):                                          # the stand-in card's registration, as it answers
         led["pins"] += 1
-        return "registered"
+        return SimpleNamespace(pinned=led["pinned"], reason="" if led["pinned"] else "cudaHostRegister refused (2)")
     monkeypatch.setattr(wl.WeightLoader, "load_component", load_component)
     monkeypatch.setattr(pb, "upload_held", upload_held)
     monkeypatch.setattr(pb, "pin_in_one_block", pin)
+    monkeypatch.setattr(pb, "page_locks", lambda device: True)  # the stand-in card has page-locking
 
     def load(host_held, compute=torch.float16):
         ge = GraphExecutor.__new__(GraphExecutor)
@@ -138,16 +148,67 @@ def test_native_a_held_piece_is_read_once_and_delivers_the_disk_path_s_bytes(nat
     assert piece.nbytes == sum(t.numel() * t.element_size() for t in disk.values())
 
 
-def test_native_a_forced_pin_refusal_holds_pageable_same_bytes(native, monkeypatch):
+def test_native_a_refused_registration_holds_pageable_same_bytes(native):
     torch, load, led = native
-    monkeypatch.setenv(FORCE_PIN_REFUSAL, "1")
+    led["pinned"] = False
     disk = load(None)
     piece = _piece()
     got = [load(piece) for _ in range(2)][-1]
-    assert led["pins"] == 0 and not piece.pinned and led["uploads"] == [False, False]
+    assert led["pins"] == 1 and not piece.pinned and piece.lock is None and led["uploads"] == [False, False]
     assert all(got[k].view(torch.uint8).equal(disk[k].view(torch.uint8)) for k in disk)
     piece.owner.release()
-    assert piece.owner.held_bytes() == 0 and piece.host is None
+    assert piece.nbytes == 0 and piece.host is None
+
+
+@pytest.mark.parametrize("device", ["cuda:0", "xpu:0", "cpu"])
+def test_native_a_torch_without_cuda_holds_pageable_and_never_asks_the_runtime(monkeypatch, device):
+    """A torch built without CUDA (an Intel XPU build, a CPU-only build): `torch.cuda.cudart()` raises an
+    AssertionError. Page-locking is decided from the device before any registration, so the piece is pageable."""
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.strategies import pinned_block as pb
+
+    def no_cuda():
+        raise AssertionError("Torch not compiled with CUDA enabled")
+    monkeypatch.setattr(torch.cuda, "cudart", no_cuda)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    uploads = []
+    monkeypatch.setattr(pb, "upload_held", lambda w, d, pinned: uploads.append((d, pinned)) or dict(w))
+    piece, want = _piece(), torch.arange(8, dtype=torch.float16)
+    for _ in range(2):
+        got = pb.held_weights(piece, lambda: {"w": want.clone()}, device)
+        assert got["w"].equal(want)
+    assert uploads == [(device, False)] * 2 and not piece.pinned and piece.lock is None
+
+
+def test_native_a_register_call_that_reports_failure_gives_a_pageable_block(monkeypatch):
+    """cudaHostRegister answering an error code is a named answer (`pinned` False, its reason), never a ZERO FALLBACK
+    error and never a run stop: the weights are the block's views, the same values, pageable; nothing is unregistered
+    when the block goes. A held piece meant page-locked stays pageable."""
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.strategies import pinned_block as pb
+    calls = []
+
+    class _Rt:
+        def cudaHostRegister(self, ptr, n, flags):
+            calls.append(("register", n))
+            return 2                                   # cudaErrorMemoryAllocation
+        def cudaHostUnregister(self, ptr):
+            calls.append(("unregister", ptr))
+            return 0
+    monkeypatch.setattr(torch.cuda, "cudart", lambda: _Rt())
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    w = {"a": torch.arange(6, dtype=torch.float32), "b": torch.ones(3, dtype=torch.float16)}
+    ref = {k: v.clone() for k, v in w.items()}
+    block = pb.pin_in_one_block(w)
+    assert block is not None and not block.pinned and "refused" in block.reason
+    assert all(w[k].equal(ref[k]) and not w[k].is_pinned() for k in w)
+    del block
+    assert [c[0] for c in calls] == ["register"]
+    uploads = []
+    monkeypatch.setattr(pb, "upload_held", lambda w, d, pinned: uploads.append(pinned) or dict(w))
+    piece = _piece()
+    got = pb.held_weights(piece, lambda: {k: v.clone() for k, v in ref.items()}, "cuda:0")
+    assert all(got[k].equal(ref[k]) for k in ref) and not piece.pinned and uploads == [False]
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -251,7 +312,7 @@ def test_triton_a_held_piece_is_read_once_page_locked_in_one_buffer_and_lands_th
     assert piece.nbytes == sum(np.asarray(a).size * 2 for a, _ in STORED.values())
     # page-locked through the library, once, in ONE buffer holding the whole piece
     assert piece.pinned and len(t.pins) == 1 and t.pins[0][1] >= piece.nbytes
-    assert isinstance(piece.lock, HostPin) and piece.lock.device_visible
+    assert isinstance(piece.lock, HostPin) and piece.lock.pinned
     # every later load reads the page-locked bytes: each copy's source inside the one buffer
     at, n = t.pins[0]
     later = t.sources[len(STORED):]
@@ -260,14 +321,14 @@ def test_triton_a_held_piece_is_read_once_page_locked_in_one_buffer_and_lands_th
     assert piece.lock is None and piece.owner.pinned_bytes() == 0
 
 
-@pytest.mark.parametrize("answer", [REFUSED, UNSUPPORTED, NO_BACKEND])
+@pytest.mark.parametrize("answer", [REFUSED, UNSUPPORTED, NO_BACKEND, UNIFIED])
 def test_triton_a_refused_pin_holds_pageable_same_bytes_said_once(triton, answer, caplog):
     t = triton
     t.answer[0] = answer
     disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, NBXDtype.float16))
     tier = HostHeldPieces(COMP, {"pieces": [0, 1], "pinned": [0, 1]})
     with caplog.at_level(logging.INFO, logger="neurobrix.core.runtime.host_held"):
-        got = [t.landed(t.W.held_component_weights(tier.piece(i), t.root, COMP, 0, NBXDtype.float16, None, None))
+        got = [t.landed(t.W.held_component_weights(tier.pieces.get(i), t.root, COMP, 0, NBXDtype.float16, None, None))
                for i in (0, 1, 0, 1)]
     assert got == [disk] * 4 and len(t.reads) == 3 * len(STORED)
     assert len(t.pins) == 2 and not any(p.pinned for p in tier.pieces.values()) and tier.pinned_bytes() == 0
@@ -275,19 +336,32 @@ def test_triton_a_refused_pin_holds_pageable_same_bytes_said_once(triton, answer
     assert len(said) == 1 and f"stand-in: {answer}" in said[0], said
 
 
-def test_triton_a_forced_pin_refusal_is_no_error_said_once(triton, monkeypatch, caplog):
-    t = triton
-    monkeypatch.setenv(FORCE_PIN_REFUSAL, "1")
-    disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, NBXDtype.float16))
-    piece = _piece()
-    with caplog.at_level(logging.INFO, logger="neurobrix.core.runtime.host_held"):
-        assert [t.landed(t.W.held_component_weights(piece, t.root, COMP, 0, NBXDtype.float16, None, None))
-                for _ in range(2)] == [disk, disk]
-    assert t.pins == [] and not piece.pinned
-    said = [r.getMessage() for r in caplog.records if "page-locking a held piece was refused" in r.getMessage()]
-    assert len(said) == 1 and FORCE_PIN_REFUSAL in said[0], said
-    piece.owner.release()
-    assert piece.owner.held_bytes() == 0
+def test_triton_gathering_a_piece_never_holds_it_twice(monkeypatch):
+    """The piece's weights are gathered into its one buffer weight by weight, each weight's own buffer dropped once
+    written: the host's resident peak rises by about one weight, never by the whole piece (a `b"".join` of the parts
+    held a second full copy). Read from the kernel's resident high-water mark, reset first (Linux)."""
+    from neurobrix.triton import weight_loader as W
+    status, clear = Path("/proc/self/status"), Path("/proc/self/clear_refs")
+    if not status.exists() or not clear.exists():
+        pytest.skip("the resident high-water mark is read from Linux's /proc")
+
+    def kb(name):
+        return next(int(line.split()[1]) for line in status.read_text().splitlines() if line.startswith(name + ":"))
+    n, count = 48 << 20, 6                            # each weight past glibc's largest mmap threshold: freed at once
+    held = {f"w{i}": (np.full(n, i + 1, dtype=np.uint8), (n,), NBXDtype.float16) for i in range(count)}
+    answers = []
+    monkeypatch.setattr(W, "pin_host_buffer",
+                        lambda buf: answers.append(memoryview(buf).nbytes) or HostPin(PINNED, "cuda", 0, 0))
+    try:
+        clear.write_text("5")
+    except OSError:
+        pytest.skip("this kernel does not reset the resident high-water mark")
+    before = kb("VmRSS")
+    W.page_lock_held(held)
+    rise = kb("VmHWM") - before
+    assert answers and answers[0] >= n * count
+    assert all(bytes(held[f"w{i}"][0][:4]) == bytes([i + 1]) * 4 for i in range(count))
+    assert rise < 3 * n // 1024, f"gathering {count} x {n >> 20} MB rose the resident peak by {rise >> 10} MB"
 
 
 def test_triton_loader_holds_no_byte_form_of_its_own():

@@ -214,27 +214,37 @@ def validate_dtype_isa(cpu: CPUConfig, preferred_dtype: Optional[str]) -> None:
         )
 
 
-def pinned_cap_mb(cpu: CPUConfig) -> float:
-    """The most host memory page-locked for weights: 40 % of the installed RAM (pinning doubles RAM usage while it
-    copies). One figure for zero3's offload (`should_pin_memory`) and the streamed pieces Prism holds on the host
-    (`layer_partition.hold_on_host`). 0 when the profile states no RAM."""
-    return cpu.ram_mb * 0.4 if cpu.ram_mb > 0 else 0.0
+#: The share of the installed RAM a process may hold page-locked for weights. Its source, by name: zero3's offload
+#: rule (`should_pin_memory`, the zero3 rewrite of 2026-03-03), written when pinning made a page-locked copy beside
+#: each pageable original (per-weight `pin_memory()`), so the weights at most twice this share. Neither zero3's one
+#: block registered in place (`pinned_block.py`) nor the streamed pieces Prism holds on the host (locked in place)
+#: doubles anything now: the figure is kept as the process's one ceiling on page-locked weights, shared by both, not
+#: as a doubling bound. No measurement states a bound for locking in place; a driver that refuses one answers it by
+#: name and the piece stays pageable.
+PINNED_SHARE_OF_RAM = 0.4
+
+
+def pinned_cap_mb(ram_mb: float) -> float:
+    """The most host memory a process holds page-locked for weights, of `ram_mb` installed: `PINNED_SHARE_OF_RAM` of
+    it. One figure for zero3's offload (`should_pin_memory`) and the streamed pieces Prism holds on the host
+    (`layer_partition.hold_on_host`, `layer_streaming._host_tier`). 0 when no RAM is stated."""
+    return ram_mb * PINNED_SHARE_OF_RAM if ram_mb > 0 else 0.0
 
 
 def should_pin_memory(cpu: CPUConfig, total_weight_mb: float) -> bool:
     """
     Decide whether to use pin_memory for CPU offload weights.
 
-    Pinning doubles RAM usage temporarily. Skip if weights > 40% of RAM (`pinned_cap_mb`).
+    Pinning doubles RAM usage temporarily. Skip if weights > `PINNED_SHARE_OF_RAM` of RAM (`pinned_cap_mb`).
     ZERO HARDCODE: threshold derived from cpu.ram_mb.
     """
     if cpu.ram_mb <= 0:
         return False
-    ram_budget_mb = pinned_cap_mb(cpu)
+    ram_budget_mb = pinned_cap_mb(cpu.ram_mb)
     if total_weight_mb > ram_budget_mb:
         logger.debug(
             f"[CPU] Skipping pin_memory: weights {total_weight_mb:.0f}MB "
-            f"> 40% of RAM ({ram_budget_mb:.0f}MB)"
+            f"> {PINNED_SHARE_OF_RAM:.0%} of RAM ({ram_budget_mb:.0f}MB)"
         )
         return False
     return True

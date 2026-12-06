@@ -28,6 +28,21 @@ def _no_tier_left_by_another_test():
     yield
 
 
+class _Answer:
+    """A pin's named answer, as both engines give it (`HostPin`, `PinnedHostBlock`): `pinned`, else its `reason`."""
+
+    def __init__(self, pinned, reason=""):
+        self.pinned, self.reason = pinned, reason
+
+
+def _lock(host):
+    return _Answer(True)
+
+
+def _held(tier):
+    return sum(p.nbytes for p in tier.pieces.values())
+
+
 def _deliver(piece, reads, pin, payload=b"\x01\x02\x03\x04"):
     """An engine's loader as the tier expects it: the container read at the first load only."""
     if piece.host is None:
@@ -46,115 +61,115 @@ def test_the_module_imports_nothing_cuda_only():
 
 def test_the_plan_s_pieces_are_held_and_the_pinned_ones_meant_page_locked():
     tier = H.HostHeldPieces("lm", ENTRY)
-    assert tier.piece(0) is None and tier.piece(2) is None          # the disk serves them
-    assert [i for i in sorted(tier.pieces) if not tier.piece(i).meant_pinned] == [1]
-    assert [i for i in sorted(tier.pieces) if tier.piece(i).meant_pinned] == [3, 4]
+    assert tier.pieces.get(0) is None and tier.pieces.get(2) is None          # the disk serves them
+    assert [i for i in sorted(tier.pieces) if not tier.pieces.get(i).meant_pinned] == [1]
+    assert [i for i in sorted(tier.pieces) if tier.pieces.get(i).meant_pinned] == [3, 4]
 
 
-def test_each_held_piece_is_read_once_over_two_runs(monkeypatch):
-    monkeypatch.delenv(H.FORCE_PIN_REFUSAL, raising=False)
+def test_each_held_piece_is_read_once_over_two_runs():
     tier, reads = H.HostHeldPieces("lm", ENTRY), []
     for _ in range(2):
         for i in (1, 3, 4):
-            assert _deliver(tier.piece(i), reads, pin=lambda host: "lock") == b"\x01\x02\x03\x04"
-    assert reads == [1, 3, 4] and tier.reads() == 3
-    assert tier.held_bytes() == 12 and tier.pinned_bytes() == 8
+            assert _deliver(tier.pieces.get(i), reads, pin=_lock) == b"\x01\x02\x03\x04"
+    assert reads == [1, 3, 4] and [p.reads for p in tier.pieces.values()] == [1, 1, 1]
+    assert _held(tier) == 12 and tier.pinned_bytes() == 8
 
 
-def test_a_forced_refusal_keeps_the_pinned_share_pageable_same_bytes(monkeypatch, caplog):
-    monkeypatch.setenv(H.FORCE_PIN_REFUSAL, "1")
-    tier, reads, pinned = H.HostHeldPieces("lm", ENTRY), [], []
-    with caplog.at_level(logging.INFO, logger=H.__name__):
-        for i in (1, 3, 4):
-            assert _deliver(tier.piece(i), reads, pin=lambda host: pinned.append(host)) == b"\x01\x02\x03\x04"
-    assert pinned == [] and tier.pinned_bytes() == 0 and tier.held_bytes() == 12
-    said = [r for r in caplog.records if "page-locking a held piece was refused" in r.getMessage()]
-    assert len(said) == 1 and H.FORCE_PIN_REFUSAL in said[0].getMessage()
-
-
-def test_a_driver_refusal_is_not_an_error(monkeypatch, caplog):
-    monkeypatch.delenv(H.FORCE_PIN_REFUSAL, raising=False)
+def test_a_refused_answer_keeps_the_pinned_share_pageable_same_bytes(caplog):
+    """The driver's refusal is the pin's named answer (`pinned` False, its `reason`): pageable, said once, never
+    raised."""
+    tier, reads, asked = H.HostHeldPieces("lm", ENTRY), [], []
 
     def refuse(host):
-        raise RuntimeError("cudaHostRegister failed (error 2)")
-    tier = H.HostHeldPieces("lm", ENTRY)
+        asked.append(bytes(host))
+        return _Answer(False, "cudaHostRegister of 4 host bytes refused (2)")
     with caplog.at_level(logging.INFO, logger=H.__name__):
-        for i in (3, 4):
-            assert _deliver(tier.piece(i), [], pin=refuse) == b"\x01\x02\x03\x04"
-    assert tier.pinned_bytes() == 0
-    assert sum("cudaHostRegister failed" in r.getMessage() for r in caplog.records) == 1
+        for i in (1, 3, 4):
+            assert _deliver(tier.pieces.get(i), reads, pin=refuse) == b"\x01\x02\x03\x04"
+    assert len(asked) == 2 and tier.pinned_bytes() == 0 and _held(tier) == 12
+    assert all(p.lock is None for p in tier.pieces.values())
+    said = [r.getMessage() for r in caplog.records if "page-locking a held piece was refused" in r.getMessage()]
+    assert len(said) == 1 and "refused (2)" in said[0]
 
 
-def test_an_engine_that_cannot_page_lock_holds_pageable(monkeypatch):
-    monkeypatch.delenv(H.FORCE_PIN_REFUSAL, raising=False)
+def test_a_pin_with_nothing_to_lock_is_pageable():
     tier = H.HostHeldPieces("lm", ENTRY)
-    _deliver(tier.piece(3), [], pin=None)
-    assert not tier.piece(3).pinned and tier.piece(3).nbytes == 4
+    _deliver(tier.pieces.get(3), [], pin=lambda host: None)
+    assert not tier.pieces.get(3).pinned and tier.pieces.get(3).lock is None
 
 
-def test_the_cap_bounds_the_page_locked_share(monkeypatch):
-    monkeypatch.delenv(H.FORCE_PIN_REFUSAL, raising=False)
+def test_a_device_without_page_locking_holds_pageable():
+    tier = H.HostHeldPieces("lm", ENTRY)
+    _deliver(tier.pieces.get(3), [], pin=None)
+    assert not tier.pieces.get(3).pinned and tier.pieces.get(3).nbytes == 4
+
+
+def test_the_cap_bounds_the_page_locked_share():
     tier = H.HostHeldPieces("lm", ENTRY, cap_bytes=6)
     for i in (3, 4):
-        _deliver(tier.piece(i), [], pin=lambda host: "lock")
-    assert [tier.piece(i).pinned for i in (3, 4)] == [True, False]       # the second would pass 6 bytes
-    assert tier.pinned_bytes() == 4 and tier.held_bytes() == 8
+        _deliver(tier.pieces.get(i), [], pin=_lock)
+    assert [tier.pieces.get(i).pinned for i in (3, 4)] == [True, False]       # the second would pass 6 bytes
+    assert tier.pinned_bytes() == 4 and _held(tier) == 8
 
 
-def test_a_release_gives_the_bytes_back_and_the_next_run_reads_again(monkeypatch):
-    monkeypatch.delenv(H.FORCE_PIN_REFUSAL, raising=False)
+def test_a_release_gives_the_bytes_back_and_the_next_run_reads_again():
     tier, reads = H.HostHeldPieces("lm", ENTRY), []
     for i in (1, 3):
-        _deliver(tier.piece(i), reads, pin=lambda host: "lock")
+        _deliver(tier.pieces.get(i), reads, pin=_lock)
     tier.release()
-    assert tier.held_bytes() == 0 and tier.pinned_bytes() == 0
+    assert _held(tier) == 0 and tier.pinned_bytes() == 0
     assert all(p.host is None and p.lock is None for p in tier.pieces.values())
-    _deliver(tier.piece(1), reads, pin=None)
+    _deliver(tier.pieces.get(1), reads, pin=None)
     assert reads == [1, 3, 1]
 
 
-@pytest.mark.parametrize("value,forced", [("1", True), ("0", False), ("", False)])
-def test_the_switch_is_read_in_one_place(monkeypatch, value, forced):
-    monkeypatch.setenv(H.FORCE_PIN_REFUSAL, value)
-    assert H.pin_refusal_forced() is forced
-
-
-def test_the_cap_is_the_process_s_summed_across_components(monkeypatch, caplog):
+def test_the_cap_is_the_process_s_summed_across_components(caplog):
     """The cap was checked per component (its own page-locked bytes) while it is the process's."""
-    monkeypatch.delenv(H.FORCE_PIN_REFUSAL, raising=False)
     lm, vision = H.HostHeldPieces("lm", ENTRY, cap_bytes=6), H.HostHeldPieces("vision", ENTRY, cap_bytes=6)
-    _deliver(lm.piece(3), [], pin=lambda host: "lock")
+    _deliver(lm.pieces.get(3), [], pin=_lock)
     with caplog.at_level(logging.INFO, logger=H.__name__):
-        _deliver(vision.piece(3), [], pin=lambda host: "lock")          # 4 + 4 > 6: another component's 4 count
-    assert lm.piece(3).pinned and not vision.piece(3).pinned and H.pinned_in_process() == 4
+        _deliver(vision.pieces.get(3), [], pin=_lock)          # 4 + 4 > 6: another component's 4 count
+    assert lm.pieces.get(3).pinned and not vision.pieces.get(3).pinned and H.pinned_in_process() == 4
     said = [r.getMessage() for r in caplog.records if "page-locking a held piece was refused" in r.getMessage()]
     assert len(said) == 1 and "every component's" in said[0] and "process's pinned-memory cap" in said[0]
     lm.release()                                                         # given back: the room is the next one's
     assert H.pinned_in_process() == 0
-    _deliver(vision.piece(4), [], pin=lambda host: "lock")
-    assert vision.piece(4).pinned and H.pinned_in_process() == 4
+    _deliver(vision.pieces.get(4), [], pin=_lock)
+    assert vision.pieces.get(4).pinned and H.pinned_in_process() == 4
 
 
-def test_a_component_dropped_without_its_release_leaves_the_count_when_collected(monkeypatch):
-    monkeypatch.delenv(H.FORCE_PIN_REFUSAL, raising=False)
+def test_a_component_dropped_without_its_release_leaves_the_count_when_collected():
     lm = H.HostHeldPieces("lm", ENTRY, cap_bytes=6)
-    _deliver(lm.piece(3), [], pin=lambda host: "lock")
+    _deliver(lm.pieces.get(3), [], pin=_lock)
     assert H.pinned_in_process() == 4
     del lm
     gc.collect()
     assert H.pinned_in_process() == 0
 
 
-def test_an_os_error_from_the_page_locking_call_is_a_refusal_not_an_error(monkeypatch, caplog):
-    """The PyTorch engine's page-locking goes through ctypes, which raises OSError (a missing library,
-    a refused call): it stays pageable with one log line, never raised."""
-    monkeypatch.delenv(H.FORCE_PIN_REFUSAL, raising=False)
-
-    def refuse(host):
-        raise OSError("libcudart.so: cannot open shared object file")
+def test_no_environment_switch_refuses_page_locking(monkeypatch):
+    """Shipped code holds no test-only path (owner rule 03/12): a proof refuses page-locking by handing a refusing pin,
+    never through a switch the process reads. The former `NBX_FORCE_PIN_REFUSAL=1` changes nothing."""
+    monkeypatch.setenv("NBX_FORCE_PIN_REFUSAL", "1")
     tier = H.HostHeldPieces("lm", ENTRY)
-    with caplog.at_level(logging.INFO, logger=H.__name__):
-        for i in (3, 4):
-            assert _deliver(tier.piece(i), [], pin=refuse) == b"\x01\x02\x03\x04"
-    assert tier.pinned_bytes() == 0 and tier.held_bytes() == 8
-    assert sum("cannot open shared object file" in r.getMessage() for r in caplog.records) == 1
+    _deliver(tier.pieces.get(3), [], pin=_lock)
+    assert tier.pieces.get(3).pinned
+    assert not hasattr(H, "os") and not hasattr(H, "FORCE_PIN_REFUSAL")
+
+
+def test_a_tier_dropped_without_its_release_gives_its_page_locks_back_at_once():
+    """A piece holds its tier weakly: the tier's last reference gone, its pieces and their locks go at once, with no
+    garbage-collection pass (a cycle piece <-> tier kept the page-locking until one)."""
+    given_back = []
+
+    class _Lock(_Answer):
+        def __del__(self):
+            given_back.append(True)
+    gc.disable()
+    try:
+        tier = H.HostHeldPieces("lm", ENTRY)
+        _deliver(tier.pieces.get(3), [], pin=lambda host: _Lock(True))
+        del tier
+        assert given_back == [True] and H.pinned_in_process() == 0
+    finally:
+        gc.enable()

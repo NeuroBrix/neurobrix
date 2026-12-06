@@ -57,13 +57,17 @@ class Piece:
         return {}
 
 
+def _held(tier):
+    return sum(p.nbytes for p in tier.pieces.values())
+
+
 def _strategy(side, keep):
     LS = importlib.import_module(f"neurobrix.{side}.strategies.layer_streaming").LayerStreamingStrategy
     s = LS.__new__(LS)
     s.context = SimpleNamespace(layer_resident={"lm": frozenset()}, layer_swapped=frozenset(), layer_segments={},
                                 layer_host_held={"lm": {"pieces": [0, 1], "bytes": 32, "pinned": [], "pinned_bytes": 0}},
                                 cpu_ram_mb=64 * 1024, component_executors={}, topology={}, keep_host_tier=keep)
-    s._produced, s._last_read = {}, {}
+    s._produced, s._last_read, s._host_tiers = {}, {}, {}
     s._nbx_path = lambda name: "/nowhere"
     reads = {}
     pieces = [Piece(i + 1, reads) for i in range(3)]          # 0 and 1 held in host RAM, 2 from the container
@@ -82,22 +86,20 @@ def test_the_strategy_context_says_whether_the_host_tier_is_kept(side):
     assert ctx.__dataclass_fields__["keep_host_tier"].default is False          # a one-shot run gives them back
 
 
-def test_a_daemon_reads_its_host_held_pieces_once_over_three_cold_requests(side, monkeypatch):
-    monkeypatch.delenv("NBX_FORCE_PIN_REFUSAL", raising=False)
+def test_a_daemon_reads_its_host_held_pieces_once_over_three_cold_requests(side):
     s, pieces, reads = _strategy(side, keep=True)
     for _ in range(3):
         _request(s, pieces)
     assert reads == {1: 1, 2: 1, 3: 3}, reads                # held: once; streamed from the container: every request
-    assert s._host_tier("lm").held_bytes() == 32
+    assert _held(s._host_tier("lm")) == 32
     s.release_host_tier("lm")                                # the model's unload, the daemon's stop, a re-plan
-    assert s._host_tier("lm").held_bytes() == 0
+    assert _held(s._host_tier("lm")) == 0
 
 
-def test_a_one_shot_run_still_gives_them_back_with_the_component(side, monkeypatch):
-    monkeypatch.delenv("NBX_FORCE_PIN_REFUSAL", raising=False)
+def test_a_one_shot_run_still_gives_them_back_with_the_component(side):
     s, pieces, reads = _strategy(side, keep=False)
     _request(s, pieces)
-    assert s._host_tier("lm").held_bytes() == 0
+    assert _held(s._host_tier("lm")) == 0
     _request(s, pieces)
     assert reads == {1: 2, 2: 2, 3: 2}, reads
 
@@ -153,8 +155,7 @@ def test_host_partial_is_served_cold_for_its_card_part():
     assert _engine("host_pinned")._resolve_warm_serving(_engine("host_pinned")._plan) is True
 
 
-def test_a_cold_request_drops_the_card_part_and_keeps_the_host_tier(side, monkeypatch):
-    monkeypatch.delenv("NBX_FORCE_PIN_REFUSAL", raising=False)
+def test_a_cold_request_drops_the_card_part_and_keeps_the_host_tier(side):
     s, pieces, reads = _strategy(side, keep=True)
     base = SimpleNamespace(_dag={"output_tensor_ids": [f"t{len(pieces)}"], "tensors": {}}, _persistent_tensor_ids=())
     s._run_pieces("lm", base, pieces, {"t0": 0})
@@ -164,7 +165,7 @@ def test_a_cold_request_drops_the_card_part_and_keeps_the_host_tier(side, monkey
     eng._executor = SimpleNamespace(strategy=s, executors={"lm": lm})
     eng._release_cold_request()
     assert lm._weights_loaded is False                       # the card part: released, as a cold plan's is
-    assert s._host_tier("lm").held_bytes() == 32             # the host tier: kept for the next request
+    assert _held(s._host_tier("lm")) == 32             # the host tier: kept for the next request
 
 
 def test_unload_gives_the_host_tier_back_after_the_components():

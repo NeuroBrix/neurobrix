@@ -105,11 +105,11 @@ def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k
 _LIVE: List["ExpertTrace"] = []     # every trace of this process, so an end that skips the exit handlers writes them too
 
 
-def write_pending(source: str = "recorded by an expert store's decode (written at the process's end)") -> None:
+def write_pending() -> None:
     """Write every trace of this process not written yet: what the exit handler does, for a process that ends without
     running its exit handlers (a forked serving daemon ends through `os._exit`)."""
     for trace in list(_LIVE):
-        trace.write(source)
+        trace.write("recorded by an expert store's decode (written at the process's end)")
 
 
 class ExpertTrace:

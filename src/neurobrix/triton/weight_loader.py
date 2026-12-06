@@ -15,6 +15,7 @@ non-block distinction is driven by the same BLOCK_RE regex
 partitioning is consistent across native and triton modes.
 """
 
+import mmap
 from pathlib import Path
 from typing import Dict, Optional, Set
 
@@ -116,7 +117,7 @@ def load_component_weights(
         krsc: loader keys of the convolution weights stored KRSC (`host_weight_layout`), from
             the hardware profile's `conv.weight_layout` and the graph's readers
             (`launch_keys.krsc_conv_weights`). None stores every weight in its file order.
-        keep: a streamed piece Prism holds in host RAM (`GraphExecutor._triton_held`): filled with each weight's
+        keep: a streamed piece Prism holds in host RAM (`GraphExecutor._load_weights_triton`): filled with each weight's
             host bytes in the form its placement reads (the library's `held_form`), for its `place_held` at every
             later load.
     """
@@ -378,29 +379,25 @@ def held_component_weights(piece, cache_path: str, component: str, device_idx: i
 
 def page_lock_held(held: Dict[str, tuple]):
     """Page-lock a held piece (`held`: {key: (bytes, shape, dtype)}) through the library (`nbxtensor.memory.
-    pin_host_buffer`) and return the live pin, which keeps the page-locking until the piece drops it.
+    pin_host_buffer`) and return its named answer: `pinned`, the live pin that keeps the page-locking until the piece
+    drops it, or its `reason` (refused, unsupported, unified memory, no backend), which `HostHeldPieces.page_lock` turns
+    into the pageable path, said once.
 
     The piece's bytes are gathered into ONE host buffer, laid out as the library lays out an arena (`arena_layout`),
     and `held` is pointed at its slices (the same bytes; `place_held` reads them as it read the weights' own buffers),
     so the piece costs one page-locking call, not one per weight — and a weight's own small buffer, sharing its pages
-    with its neighbour's, would be refused as already registered. A refusal (any answer the device cannot read in
-    place: refused, unsupported, no backend) is raised as the `RuntimeError` `HostHeldPieces.page_lock` turns into the
-    pageable fallback, said once; the gathered buffer then serves the piece pageable."""
+    with its neighbour's, would be refused as already registered. The buffer is anonymous memory whose pages exist once
+    written (`mmap`, page-aligned); each weight is written into it and its own buffer dropped at once, so the host
+    holds the piece once plus one weight, never twice. Refused, the buffer serves the piece pageable."""
     sizes = [memoryview(raw).nbytes for raw, _, _ in held.values()]
     layout = arena_layout(sizes)
-    parts, end = [], 0
-    for n, at, (raw, _, _) in zip(sizes, layout.offsets, held.values()):
-        parts += [bytes(at - end), raw]
-        end = at + n
-    block = memoryview(b"".join(parts))
-    del parts                       # the weights' own buffers go with `held`'s old entries, below
+    block = memoryview(mmap.mmap(-1, layout.total_bytes) if layout.total_bytes else bytearray())  # pages zero on use
     for n, at, key in zip(sizes, layout.offsets, list(held)):
-        _, shape, dtype = held[key]
-        held[key] = (block[at:at + n], shape, dtype)
-    answer = pin_host_buffer(block)
-    if not answer.device_visible:
-        raise RuntimeError(answer.reason or answer.status)
-    return answer
+        raw, shape, dtype = held[key]
+        block[at:at + n] = raw                                # its held form: bytes, one byte per element
+        held[key] = (block[at:at + n], shape, dtype)         # the weight's own buffer goes with its old entry
+        del raw
+    return pin_host_buffer(block)
 
 
 def stored_dtype_in_compute(nbx_dtype, compute_dtype):
