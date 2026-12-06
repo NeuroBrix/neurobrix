@@ -20,6 +20,7 @@ COMMON_AND_PYTORCH_UNHOOKED_MODULES = [
     "neurobrix.serving.session",
     "neurobrix.core.state.kv_session",
     "neurobrix.core.state.kv_tier",
+    "neurobrix.core.state.price",
     "neurobrix.core.flow.shared_steps",
     "neurobrix.core.flow.speech",
     "neurobrix.core.flow.speech_cfm",
