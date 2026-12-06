@@ -87,8 +87,6 @@ REQUIRED: Tuple[ProfileRead, ...] = (
                 absent="refused", **_TRITON_ACCEL),
     ProfileRead("autotune_screen_rtol", reader="nbxtensor/backend/launcher.py:_screen_rtol",
                 absent="refused", **_TRITON_ACCEL),
-    ProfileRead("autotune_screen_max_bytes", reader="nbxtensor/backend/launcher.py:_screen_configs",
-                absent="refused", **_TRITON_ACCEL),
     ProfileRead("conv.weight_layout", reader="nbxtensor/ops/launch_keys.py:conv_weight_layout",
                 absent="refused", **_TRITON_ACCEL),
 )
@@ -113,4 +111,6 @@ READ_WITH_A_DEFAULT: Tuple[Tuple[str, str, str], ...] = (
     ("pipelining.max_num_stages", "nbxtensor/ops/_configs.py:_safe_num_stages", "the Triton target's own cap"),
     ("memory.max_shared_memory_per_block", "nbxtensor/ops/_configs.py:_profiles_for", "no tile filtering"),
     ("device_prefix", "neurobrix/core/config/loader.py:get_device_prefix", "cuda"),
+    ("autotune_screen_max_bytes", "nbxtensor/backend/launcher.py:_screen_max_bytes",
+     "the library's policy, the smallest stated size (a smaller screen screens fewer bytes, never a wrong result)"),
 )

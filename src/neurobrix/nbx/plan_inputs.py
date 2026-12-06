@@ -6,6 +6,7 @@ safe-path materialization (`materialize_plan_inputs`), bounded Range ZIP reading
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -13,18 +14,22 @@ import re
 import struct
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from neurobrix.nbx.container import NBXContainer
 from neurobrix.nbx.plan_inputs_extract import (
+    CONTAINER_NAMES,
+    DECLARED_FROM_GRAPH,
+    DECLARED_GRAPH_DIGEST,
+    GRAPH_SHAPED_ENTRIES,
     MAX_GRAPH_MEMBER_BYTES,
     MAX_METADATA_MEMBER_BYTES,
     PLAN_INPUTS_SCHEMA,
+    PLAN_INPUTS_SCHEMA_CONTAINER_NAMES,
     extract_plan_inputs,
     extract_plan_inputs_from_zip,
+    rename_keys,
     require_safe_segment,
-    strip_graph_constant_data,
-    summarize_weights_index,
 )
 from neurobrix.nbx.spec import refuse_unsupported_nbx_container_version
 
@@ -43,8 +48,6 @@ __all__ = [
     "fetch_remote_nbx_plan_inputs",
     "materialize_plan_inputs",
     "require_safe_segment",
-    "strip_graph_constant_data",
-    "summarize_weights_index",
     "validate_hub_slug",
 ]
 
@@ -237,23 +240,64 @@ def _synthesize_weights_index_payload(
     return full_wi, shard_sizes_rel
 
 
-def _write_component_files(comp_path: Path, cname: str, spec: Dict[str, Any]) -> None:
+class _SchemaReading(NamedTuple):
+    """How a payload of one schema is read back into the container's files."""
+    names: Dict[str, str]            # the payload's name -> the container's name the planner reads
+    declarations_checked: bool       # its graph-derived declarations were checked against the graph when it was cut
+
+
+_READING_BY_SCHEMA = {
+    PLAN_INPUTS_SCHEMA: _SchemaReading(CONTAINER_NAMES, True),
+    PLAN_INPUTS_SCHEMA_CONTAINER_NAMES: _SchemaReading({}, False),
+}
+
+
+def _schema_reading(plan_inputs: Dict[str, Any]) -> _SchemaReading:
+    schema = plan_inputs.get("schema")
+    if schema not in _READING_BY_SCHEMA:
+        raise ValueError(f"plan-inputs schema {schema!r} is not one this engine reads ({sorted(_READING_BY_SCHEMA)}).")
+    return _READING_BY_SCHEMA[schema]
+
+
+def _write_json(path: Path, obj: Any) -> bytes:
+    raw = json.dumps(obj, allow_nan=False).encode("utf-8")
+    path.write_bytes(raw)
+    return raw
+
+
+def _write_component_files(comp_path: Path, spec: Dict[str, Any], reading: _SchemaReading) -> None:
+    """The component's files under the container's names. A declaration derived from the graph, checked against the
+    container's graph.json when the payload was cut, names the sha256 of the graph.json written here."""
     cfg_files = spec.get("config_files")
     if isinstance(cfg_files, dict) and cfg_files:
         for fname, cfg_obj in cfg_files.items():
             target = _safe_child_path(comp_path, fname, field="config_filename")
             if isinstance(cfg_obj, dict):
-                target.write_text(json.dumps(cfg_obj, allow_nan=False), encoding="utf-8")
+                _write_json(target, cfg_obj)
     elif isinstance(spec.get("config"), dict):
-        (comp_path / "config.json").write_text(json.dumps(spec["config"], allow_nan=False), encoding="utf-8")
-    for key in ("profile", "graph", "runtime", "stream", "stream_first", "stream_next"):
+        _write_json(comp_path / "config.json", spec["config"])
+    for key in ("profile", "runtime"):
         if isinstance(spec.get(key), dict):
-            (comp_path / f"{key}.json").write_text(json.dumps(spec[key], allow_nan=False), encoding="utf-8")
+            _write_json(comp_path / f"{key}.json", spec[key])
+    graph_digest = None
+    for key in GRAPH_SHAPED_ENTRIES:
+        if isinstance(spec.get(key), dict):
+            raw = _write_json(comp_path / f"{key}.json", rename_keys(spec[key], reading.names))
+            if key == "graph":
+                graph_digest = hashlib.sha256(raw).hexdigest()
+    for key in DECLARED_FROM_GRAPH:
+        if isinstance(spec.get(key), dict):
+            decl = dict(spec[key])
+            if reading.declarations_checked and graph_digest is not None and DECLARED_GRAPH_DIGEST in decl:
+                decl[DECLARED_GRAPH_DIGEST] = graph_digest
+            _write_json(comp_path / f"{key}.json", decl)
 
 
 def materialize_plan_inputs(plan_inputs: Dict[str, Any], root_dir: Path) -> Tuple[NBXContainer, Path]:
-    """Materialize validated `plan_inputs` under `root_dir/<model_name>` and return `(NBXContainer, cache_dir)`."""
-    manifest = dict(plan_inputs.get("manifest") or {})
+    """Materialize validated `plan_inputs` under `root_dir/<model_name>` and return `(NBXContainer, cache_dir)`: the
+    files the planner reads, under the container's names (`_schema_reading`: the payload's schema says which)."""
+    reading = _schema_reading(plan_inputs)
+    manifest = rename_keys(dict(plan_inputs.get("manifest") or {}), reading.names)
     if "model_name" not in manifest and plan_inputs.get("model_name") is not None:
         manifest["model_name"] = plan_inputs["model_name"]
     if "family" not in manifest and plan_inputs.get("family") is not None:
@@ -299,7 +343,7 @@ def materialize_plan_inputs(plan_inputs: Dict[str, Any], root_dir: Path) -> Tupl
     weight_paths_all: Dict[str, List[str]] = {}
     for cname, comp_path, spec, wi_obj, shards_rel in validated_components:
         comp_path.mkdir(parents=True, exist_ok=True)
-        _write_component_files(comp_path, cname, spec)
+        _write_component_files(comp_path, spec, reading)
         if wi_obj is not None:
             (comp_path / "weights_index.json").write_text(json.dumps(wi_obj, allow_nan=False), encoding="utf-8")
         if shards_rel:
