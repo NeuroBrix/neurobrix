@@ -1,9 +1,9 @@
-"""The Triton arena's hold over a component's walked activations, MEASURED on this device (the owner, 2026-11-02 15:01):
-the cache's smallest container, its first component run whole twice through the Triton executor on zero inputs at its
-built extents (no flow, no prompt), the first run seating what runs once (sweeps, recordings), every free byte then
-given back, the allocator's peak window around the second; hold = the window's peak - its start, divided by the walk
-Prism prices (`ComponentMemory`, the KV cache apart). `python -m neurobrix.pytorch.prism.arena_probe <dir> <component>
-<hardware id> [scale]` runs one probe in its own process and prints `NBX-ARENA-PROBE {json}`. Triton branch: no torch."""
+"""The compiled engine's reload probe, MEASURED on this device: a streamed component's weights loaded again as a
+streamed run reloads them (`reloads`), in a child process of its own (`child`), each draw handed to that run's own
+writer. `python -m neurobrix.pytorch.prism.arena_probe <dir> <component> <hardware id> compiled` runs one probe and
+prints `NBX-ARENA-PROBE {json}`; any other last argument is refused by name. The Triton arena's factor (its hold over a
+component's walked activations, measured at a numeric scale) is the Triton branch's: `python -m
+neurobrix.triton.prism.arena_probe <dir> <component> <hardware id> [scale]`."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict
 
 MARK = "NBX-ARENA-PROBE "
 #: the allocators' refusals, word for word: nbxtensor's (nbxtensor.memory.allocator: "the message is unchanged to the
@@ -27,60 +27,6 @@ class ProbeUncertified(ProbeOutOfMemory):
     """The probe's request formed a kernel key the certified directory does not serve: the probe runs certified-only
     and never sweeps (a probe that swept took a fresh Mac's first run to 42 minutes, 2026-11-07), so the largest
     request whose keys are all certified is its bound — the same bound as the device's own refusal."""
-
-
-_SPATIAL = ("height", "width")
-
-
-def scaled_names(dag: Dict[str, Any]) -> Tuple[str, ...]:
-    """The symbols a probe of this graph scales — in its inputs AND in the request Prism prices, the same ones, so the
-    hold and the priced walk grow together: the spatial symbols when its inputs carry them; else its sequence when it
-    has ONE (one seq_len build: the request names one length); else none (the probe runs at its built extents only).
-    Scaling the two last axes of every input instead grew a decoder's batch and hidden width while its priced walk
-    stayed at x1: a fresh Mac home measured whisper-large-v3-turbo's decoder at 28.27 where the lab's 1.477 holds."""
-    syms = [v for v in ((dag.get("symbolic_context") or {}).get("symbols") or {}).values()
-            if str(v.get("source", "")).startswith("input::")]
-    if any(v.get("name") in _SPATIAL for v in syms):
-        return _SPATIAL
-    if len({v.get("trace_value") for v in syms if v.get("name") == "seq_len"}) == 1:
-        return ("seq_len",)
-    return ()
-
-
-def _component_bytes(root: Path, component: str) -> int:
-    return sum(f.stat().st_size for f in (root / "components" / component).rglob("*.safetensors"))
-
-
-def smallest_container(cache: Path) -> Tuple[Path, str]:
-    """(container, neural component) the factor is measured on — never a model named in code: the smallest component
-    by weight bytes whose inputs carry spatial symbols (the probe's request then grows the walk it prices); else, in
-    the smallest container that has a component with one sequence length, its component of the most ops (a model's
-    walk — a lone projection such as an lm_head holds about its output, 0.99 on a V100 where the decoder holds 1.38);
-    else the cache's smallest component, probed at its built extents."""
-    from neurobrix.nbx.container import NBXContainer
-    pairs = []
-    for d in sorted(Path(cache).iterdir()):
-        if not ((d / "manifest.json").is_file() and (d / "components").is_dir()):
-            continue
-        comps = [(c.name, _component_bytes(d, c.name)) for c in NBXContainer.load(str(d)).get_neural_components()]
-        total = sum(n for _c, n in comps)
-        pairs += [(n, total, d, c) for c, n in comps if n > 0 and (d / "components" / c / "graph.json").is_file()]
-    if not pairs:
-        raise RuntimeError(f"ZERO FALLBACK: the arena factor is measured on a container of the cache and {cache} holds "
-                           f"none: import one model first (neurobrix import <org>/<name>)")
-    pairs.sort(key=lambda t: (t[0], str(t[2]), t[3]))
-    sequence = []
-    for n, total, d, c in pairs:                # smallest first: a graph is read only until a spatial one is found
-        dag = json.loads((d / "components" / c / "graph.json").read_text())
-        names = scaled_names(dag)
-        if names == _SPATIAL:
-            return d, c
-        if names:
-            sequence.append((total, -len(dag.get("ops") or {}), str(d), c, d))
-    if sequence:
-        best = min(sequence)
-        return best[4], best[3]
-    return pairs[0][2], pairs[0][3]
 
 
 def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n: int = 4) -> Dict[str, Any]:
@@ -144,24 +90,6 @@ def child(container_dir: str, component: str, hardware_id: str, scale) -> Dict[s
         said = r.stderr or r.stdout or ""
         raise (ProbeOutOfMemory if any(t in said for t in _OOM_TEXTS) else RuntimeError)(f"{where} failed: {said[-400:]}")
     return got
-
-
-def factor_on_card(usable_bytes: int, weight_bytes: int, run, reps: int, steady: float,
-                   grows: bool = True) -> Tuple[Optional[float], list]:
-    """The arena's factor over a LARGE walk: the request doubled while the next (its walk four-fold: two axes doubled)
-    still fits `usable_bytes` with the weights at the ratio just measured, then `reps` runs at the largest, their
-    median kept when they agree within `steady` (HAT-S on a V100-16GB: 3.50 at x1, 2.39 at x2, 1.48 at x4 — a fixed
-    hold a small walk over-weights); (None, runs) when they disagree. `run(scale)` -> {hold_bytes, walked_bytes}."""
-    scale, last = 1, run(1)
-    while grows and weight_bytes + 4 * last["hold_bytes"] <= usable_bytes:     # a graph with nothing to scale stays x1
-        try:
-            nxt = run(scale * 2)
-        except ProbeOutOfMemory:
-            break               # the device's own bound (the 4x prediction under-sized it): the largest that fitted
-        scale, last = scale * 2, nxt
-    runs = [last] + [run(scale) for _ in range(reps - 1)]
-    ratios = sorted(r["hold_bytes"] / r["walked_bytes"] for r in runs)
-    return (ratios[len(ratios) // 2] if ratios[-1] <= ratios[0] * (1 + steady) else None), runs
 
 
 if __name__ == "__main__":

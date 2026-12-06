@@ -79,7 +79,8 @@ def choose_engine(args, log) -> Optional[str]:
     from neurobrix.core.runtime import engines
     try:
         engines.require_engine(mode)
-    except (engines.PyTorchBranchNotInstalledError, engines.TritonBranchNotInstalledError) as exc:
+    except (engines.PyTorchBranchNotInstalledError, engines.TritonBranchNotInstalledError,
+            engines.CensusShadowNotCoveredError) as exc:
         log.error(f"Error: {exc}")
         return None
     _branch_door.choose(mode)                   # the branch this process runs: common code asks the door for its side
