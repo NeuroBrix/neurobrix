@@ -206,7 +206,8 @@ def expert_fill_order(layers: Dict[Hashable, int],
     return sorted(keys, key=lambda k: -frequency[str(k[0])][k[1]])
 
 
-def expert_host_homes(layers: Dict[Hashable, int], expert_bytes: Union[int, Mapping[Hashable, int]],
+def expert_host_homes(layers: Dict[Hashable, int],
+                      expert_bytes: Union[int, Mapping[Hashable, int], Mapping[Tuple[Hashable, int], int]],
                       pinned_bytes: Optional[int],
                       frequency: Optional[Dict[str, List[int]]] = None) -> Dict[Hashable, Dict[int, str]]:
     """{layer key: {expert: PINNED | FILE}} — where each routed expert lives on the host. `pinned_bytes` None: every
@@ -215,9 +216,11 @@ def expert_host_homes(layers: Dict[Hashable, int], expert_bytes: Union[int, Mapp
     prices the host by and the loader binds by, so both name the same experts."""
     homes: Dict[Hashable, Dict[int, str]] = {layer: {} for layer in layers}
     left = None if pinned_bytes is None else int(pinned_bytes)
-    per_layer = isinstance(expert_bytes, Mapping)
+    is_mapping = isinstance(expert_bytes, Mapping)
+    per_layer = is_mapping and bool(layers) and all(layer in expert_bytes for layer in layers)
+    by_pair = is_mapping and not per_layer
     for layer, e in expert_fill_order(layers, frequency):
-        need = int(expert_bytes[layer]) if per_layer else int(expert_bytes)
+        need = int(expert_bytes[(layer, e)]) if by_pair else (int(expert_bytes[layer]) if per_layer else int(expert_bytes))
         if left is None or left >= need:
             homes[layer][e] = PINNED
             if left is not None:
