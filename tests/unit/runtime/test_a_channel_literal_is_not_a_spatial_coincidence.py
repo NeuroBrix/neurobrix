@@ -21,7 +21,7 @@ MODEL = "Sana_1600M_4Kpx_BF16"
 
 def test_the_vae_channel_counts_stay_literal():
     VAE = installed_container(MODEL) / "components" / "vae" / "graph.json"
-    from neurobrix.triton.promotion import _spatial_promotion_pass
+    from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass
     dag = json.loads(VAE.read_text())
     ops = copy.deepcopy(dag["ops"])
     symbols = (dag.get("symbolic_context") or {}).get("symbols") or {}

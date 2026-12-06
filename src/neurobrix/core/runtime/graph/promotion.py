@@ -1,13 +1,13 @@
-"""Symbolic Promotion — shared between compiled and sequential triton modes.
+"""Symbolic Promotion — engine-neutral promotion shared across compiled, sequential, and triton modes.
 
 Promotes build-time seq_len constants to symbolic references so that ops
 like ones([23, 23]) become ones([s1, s1]) → ones([actual_seq_len, actual_seq_len]).
 
-Called by TritonSequence.compile() and _run_triton_sequential().
+Called by CompiledSequence, TritonSequence, and GraphExecutor.
 """
 
 import copy
-from typing import Dict, Optional
+from typing import Dict
 
 
 def promote_seq_len_scalars(dag: dict, tensors: dict, ops_meta: dict,
@@ -881,7 +881,6 @@ def _spatial_promotion_pass(dag, tensors, ops_meta, symbols,
 
         Returns (items, changed).
         """
-        n = len(items)
         out = list(items)
         changed = False
 

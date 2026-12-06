@@ -125,3 +125,31 @@ def test_a_branch_this_install_does_not_hold_is_refused_by_name(monkeypatch):
     monkeypatch.setattr(branch_door.importlib, "import_module", missing)
     with pytest.raises(RuntimeError, match="BRANCH NOT INSTALLED: the pytorch branch is not installed here"):
         branch_door.module("prism", "autodetect")
+
+
+CAN_DROP_PAGES_TWIN = (
+    "neurobrix.pytorch.mapped_pages",
+    "nbxtensor.io.mapped_shards",
+)
+
+
+def test_can_drop_pages_twin_pair_matches_without_drift(monkeypatch):
+    """PyTorch's stdlib mmap check and Triton's nbxtensor check are a registered twin pair that cannot drift."""
+    import importlib
+    import mmap
+    from neurobrix.pytorch.prism import expert_topology as pt_topo
+    from neurobrix.triton.prism import expert_topology as tr_topo
+
+    pt_mod, tr_mod = (importlib.import_module(m) for m in CAN_DROP_PAGES_TWIN)
+    assert pt_topo.can_drop_pages is pt_mod.can_drop_pages
+    assert tr_topo.can_drop_pages is tr_mod.can_drop_pages
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages()
+    with monkeypatch.context() as mp:
+        mp.setattr(mmap, "MADV_DONTNEED", 4, raising=False)
+        mp.setattr(mmap, "mmap", type("_MadviseMmap", (), {"madvise": lambda self, *a: None}))
+        assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is True
+    monkeypatch.delattr(mmap, "MADV_DONTNEED", raising=False)
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is False
+    monkeypatch.undo()
+    monkeypatch.setattr(mmap, "mmap", type("_NoMadviseMmap", (), {}))
+    assert pt_topo.can_drop_pages() is tr_topo.can_drop_pages() is False

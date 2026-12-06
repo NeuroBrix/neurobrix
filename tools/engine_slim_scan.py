@@ -20,10 +20,14 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               `device_facts.py` defining `read`), never by the bare name alone (`AMBIGUOUS FACT NAMES`, below);
               R34 TORCH READER: a module under `pytorch/` that imports torch and never nbxtensor computes its facts
               from torch, because the PyTorch branch never reaches the library (red line R34): its definitions are the
-              facts' torch twins, not findings (`_torch_branch_reader`). The same reading holds for `duplicate`: a
-              body of a torch reader that ONLY the library also holds is the library's torch twin (the one cure the
-              rule asks, importing the library's, is the one R34 forbids: `pytorch/prism/hardware_facts._value`, the
-              library's `device_files._at`); a body another engine function holds stays a duplicate;
+              facts' torch twins, not findings (`_torch_branch_reader`);
+              R34 TWIN, the one reading of `duplicate` for the PyTorch branch: a definition in a module under
+              `pytorch/` that imports no nbxtensor, whose body ONLY library definitions also hold, is the branch's own
+              copy of a library rule (the one cure the duplicate rule asks, importing the library's, is the one R34
+              forbids: `pytorch/prism/hardware_facts._value` beside the library's `device_files._at`, the PyTorch
+              tiling table beside `nbxtensor.ops.tiling_sizes`) when a test under `tests/` imports both the module and
+              each library module it copies, the drift test holding them equal (`_r34_twin`). Without that test,
+              beside an nbxtensor import, outside `pytorch/`, or equal to another engine body, it stays a duplicate;
 and, beside them, `pending`: a CALLER PENDING marker the stale rule no longer holds (CALLER PENDING, below).
 
 Two readings keep a definition the code uses through no name of the scanned code out of the findings (ruling on #125,
@@ -704,6 +708,40 @@ def _torch_branch_reader(p: Path, t: ast.Module, engine: Path) -> bool:
     return "torch" in roots and "nbxtensor" not in roots
 
 
+def _drift_pairs(repo: Path) -> Set[Tuple[str, str]]:
+    """{(neurobrix module, nbxtensor module)} that one test file under `repo/tests` imports together: the drift tests
+    an R34 twin is held equal by (`from a.b import c` read as both `a.b` and `a.b.c`)."""
+    pairs: Set[Tuple[str, str]] = set()
+    root = repo / "tests"
+    for p in (_py_files(root) if root.is_dir() else []):
+        t = _parse(p)
+        if t is None:
+            continue
+        mods: Set[str] = set()
+        for n in ast.walk(t):
+            if isinstance(n, ast.Import):
+                mods |= {a.name for a in n.names}
+            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                mods |= {n.module} | {f"{n.module}.{a.name}" for a in n.names}
+        pairs |= {(e, l) for e in mods if e.startswith("neurobrix.") for l in mods if l.startswith("nbxtensor.")}
+    return pairs
+
+
+def _r34_twin(p: Path, t: ast.Module, others, engine: Path, library: Path, repo: Path, drift) -> bool:
+    """Whether a definition of `p` whose body equals `others` [(path, name)] is an R34 TWIN (module docstring): `p`
+    under `pytorch/` importing no nbxtensor, every other body the library's, each library module held to `p`'s by a
+    test importing both (`drift`, `_drift_pairs`)."""
+    if not p.is_relative_to(engine / "pytorch") or not all(q.is_relative_to(library) for q, _ in others):
+        return False
+    for n in ast.walk(t):
+        if isinstance(n, ast.Import) and any(a.name.split(".")[0] == "nbxtensor" for a in n.names):
+            return False
+        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "nbxtensor" and not n.level:
+            return False
+    mine = _module_name(p, repo, library)
+    return all((mine, _module_name(q, repo, library)) in drift for q, _ in others)
+
+
 def _role(p: Path) -> str:
     """A module's role, as its file names it: its stem, or its package's name for an `__init__.py`."""
     return p.parent.name if p.stem == "__init__" else p.stem
@@ -859,6 +897,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
             k = body_key(node)
             if k:
                 groups[k].append((p, node.name, qual))
+    drift = None                    # the drift tests' module pairs, read once an R34 twin candidate appears
     for k, members in groups.items():
         if len(members) < 2:
             continue
@@ -867,11 +906,11 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 # a twin and its original (same qualified name, twin files) are one definition written per branch
                 others = [(q, m) for q, m, qq in members if (q, qq) != (p, qual)
                           and not (qq == qual and twins.twin_pair(p, q))]
-                # R34 TORCH READER: a body only the library also holds is the library's torch twin (the PyTorch
-                # branch never imports it); a body another engine function holds stays a duplicate
-                if others and _torch_branch_reader(p, eng_trees[p], ENGINE) and \
-                        all(q.is_relative_to(LIBRARY) for q, _ in others):
-                    continue
+                # R34 TWIN: the PyTorch branch's own copy of a library rule, held equal by a drift test
+                if others and p.is_relative_to(ENGINE / "pytorch"):
+                    drift = _drift_pairs(repo) if drift is None else drift
+                    if _r34_twin(p, eng_trees[p], others, ENGINE, LIBRARY, repo, drift):
+                        continue
                 if others:
                     findings.append(("duplicate", _rel(p, repo, library), name,
                                      "same body as " + ", ".join(f"{_rel(q, repo, library)}::{m}" for q, m in others)))

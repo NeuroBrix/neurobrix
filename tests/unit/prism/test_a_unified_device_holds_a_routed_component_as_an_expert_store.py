@@ -167,7 +167,7 @@ def test_the_rest_of_the_room_is_granted_as_the_expert_cache(tmp_path):
     a = plan.components["model"]
     room = s._usable_mb(dev) - ACT_MB                         # the KV as planned = as priced; no window
     assert a.resident_weight_mb == DENSE_MB
-    assert a.expert_cache_mb == int(room - DENSE_MB)
+    assert a.expert_cache_mb == pytest.approx(room - DENSE_MB)
     assert FLOOR_MB <= a.expert_cache_mb < EXPERTS * EXPERT / MB * LAYERS
     assert a.memory_mb == ACT_MB + DENSE_MB + a.expert_cache_mb
     assert plan.total_memory_mb == a.memory_mb

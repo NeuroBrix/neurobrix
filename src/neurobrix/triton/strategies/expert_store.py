@@ -56,13 +56,19 @@ def holds_expert_files(allocations: Dict[str, Any], component_name: str) -> bool
 
 def card_residency_applies(is_triton: bool, store: Any, like) -> bool:
     """Whether a decode token's residency is kept ON THE CARD (`NBXExpertStore.enable_device_decode`): the Triton
-    engine, half-precision experts COPIED into slots (not bound in place), the routing's reuse curve already recorded
+    engine, half-precision experts COPIED into slots (not bound in place) with every host expert pinned (never
+    file-backed: `_host_tables_for` requires page-locked tensors), the routing's reuse curve already recorded
     (the trace reads the routing back) — and a backend whose kernels read a tensor's `data_ptr()` as their address,
     which the residency's launches stand on (`nbxtensor.backend.capabilities.backend_kernels_read_data_ptr`; armed
     on "Triton, not in place" alone until 2026-11-11, whatever the backend). It decides; it builds nothing."""
     from nbxtensor.backend.capabilities import backend_kernels_read_data_ptr
     from nbxtensor.dtype.nbx_dtype import NBXDtype as _D
-    return bool(is_triton and not store.in_place and store.trace is None
+    has_file_experts = any(
+        h == FILE
+        for homes in (getattr(store, "host_homes", None) or {}).values()
+        for h in homes.values()
+    )
+    return bool(is_triton and not store.in_place and not has_file_experts and store.trace is None
                 and getattr(like[0], "_dtype", None) in (_D.float16, _D.bfloat16)
                 and backend_kernels_read_data_ptr())
 
@@ -274,3 +280,25 @@ def release_expert_store(state: Dict[str, Any]) -> None:
     for holder in (state.get('seq'), state.get('executor')):
         if holder is not None and getattr(holder, '_expert_store', None) is store:
             holder._expert_store = None
+
+
+def expert_file_view_builder(compute_dtype):
+    """Return `(view_builder, note_pages)` for Triton mapped expert file views (zero torch)."""
+    import mmap
+
+    def _builder():
+        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO, mapped_view
+        from neurobrix.triton.weight_loader import stored_dtype_in_compute
+        by_nbx = {info[1]: sf for sf, info in _SF_DTYPE_INFO.items()}
+        comp = parse_dtype(compute_dtype)
+
+        def held_as(sf):
+            return by_nbx[stored_dtype_in_compute(_SF_DTYPE_INFO[sf][1], comp)]
+
+        def build(m, span, key):
+            return mapped_view(m, span.offset, span.shape, span.dtype)
+
+        return held_as, build, mmap.ACCESS_READ
+
+    return _builder, False

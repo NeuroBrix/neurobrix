@@ -7,7 +7,7 @@ width; a dtype this table does not carry is refused by name (ValueError)."""
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict
+from typing import Any, Dict, Mapping
 
 import torch
 
@@ -98,3 +98,19 @@ def itemsize(dtype: Any) -> int:
     """Bytes per element of `dtype`, read from torch; refused by name when the table does not carry it."""
     return _TORCH_DTYPE_NAMES[canonical_name(dtype)].itemsize
 
+
+
+ATTENTION_OPERAND_ALIGNMENTS = ("narrowest", "widest")
+
+
+def attention_operand_alignment(vendor_profile: Mapping[str, Any]) -> str:
+    """The alignment the hardware profile declares for attention operands that disagree in dtype
+    (`precision.attention_operands`, one of ATTENTION_OPERAND_ALIGNMENTS). A profile that declares
+    none, or another word, is refused by name."""
+    said = (vendor_profile.get("precision") or {}).get("attention_operands")
+    if said not in ATTENTION_OPERAND_ALIGNMENTS:
+        raise ValueError(
+            f"hardware profile {vendor_profile.get('architecture')!r}: "
+            f"precision.attention_operands is {said!r}, not one of {ATTENTION_OPERAND_ALIGNMENTS}"
+        )
+    return said
