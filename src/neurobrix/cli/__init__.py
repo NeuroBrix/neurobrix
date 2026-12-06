@@ -259,6 +259,8 @@ def _add_plan_subparser(subparsers):
                    help='Fetch plan-inputs from the Hub even if the model is installed locally')
     p.add_argument('--hardware', default=None, help='Target hardware profile ID (default: auto-detect)')
     add_engine_flags(p)
+    from neurobrix.cli.slow_consent import add_accept_slow_argument
+    add_accept_slow_argument(p)   # the engine switch's consent, as `run` asks it
     p.add_argument('--height', type=int, default=None, help='Planned output height in pixels')
     p.add_argument('--width', type=int, default=None, help='Planned output width in pixels')
     p.add_argument('--steps', type=int, default=None, help='Planned denoising/inference steps')
