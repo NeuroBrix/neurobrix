@@ -42,7 +42,10 @@ _ADDED_AUTOTUNE_BUCKETS_VENDORS = frozenset({("nvidia", "ada"), ("nvidia", "turi
 #: Named, justified diffs of the hardware facts read at first launch (pytorch/prism/hardware_facts with torch,
 #: triton/prism/hardware_facts through the library; each class is fingerprinted on both branches and both must agree):
 #: - keys read by nothing, deleted from every file (a provenance text became a comment);
-_DEAD_KEYS = ("sdpa_smem_safety", "gpu_family", "memory.compiled_conv3d_workspace_source")
+_DEAD_KEYS = ("sdpa_smem_safety", "gpu_family", "memory.compiled_conv3d_workspace_source",
+              # the compiled runtime base keyed to library 0.1.11 (volta, apple_m4_pro): a compiled figure is read under
+              # its torch release only, so no reader matched it (ORCH 06/12, card 1877)
+              "measured.runtime_base_mb.compiled")
 #: - the keys a class now resolves from a policy (config/vendors/policies.yml) or no longer states, by class: the
 #:   Volta queue figures copied into every AMD and Intel file are deleted (the policy holds them, as a fraction of the
 #:   device's memory), the release rule comes from the policy there; cuDNN's conv3d workspace (none) is the CUDA policy
@@ -154,8 +157,13 @@ def _detected_fingerprint(twin, name, memory_mb, cc):
 
 def _shipped_fingerprint(hardware_id):
     """The fingerprint of a shipped hardware profile's devices as the engine's loader reads them."""
+    import copy
     from neurobrix.pytorch.prism.loader import load_profile
-    return _sha([{k: v for k, v in vars(d).items()} for d in load_profile(hardware_id).devices])
+    devices = [copy.deepcopy(vars(d)) for d in load_profile(hardware_id).devices]
+    for device in devices:
+        for key in _DEAD_KEYS:
+            _drop(device, key)
+    return _sha(devices)
 
 
 def existing_classes():
