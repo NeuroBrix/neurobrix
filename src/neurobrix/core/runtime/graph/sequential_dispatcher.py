@@ -587,13 +587,12 @@ class NativeATenDispatcher:
             # remedy the compiled engine applies (CUDA inputs pass through).
             if cpu_lacks_half_kernel(base_name):
                 op_fn = cpu_fp32_wrapper(op_fn)
+            # A device without fp64: the build's float64 / complex128 request narrowed by the DtypeEngine's one
+            # rule, as the compiled path's `compile_op` does.
+            if self._dtype_engine is not None:
+                op_fn = self._dtype_engine.fp64_ceiling(op_fn, attributes)
 
-            if kwargs:
-                result = op_fn(*inputs, **kwargs)
-            else:
-                result = op_fn(*inputs)
-
-            return result
+            return op_fn(*inputs, **kwargs)
 
         except Exception as e:
             logger.error(f"[Sandbox Error] Failed to dispatch {op_type}")
