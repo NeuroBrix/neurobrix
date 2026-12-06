@@ -2253,12 +2253,13 @@ class CompiledSequence(SequenceSteps):
             if _store is not None:
                 _routed = [e for e in range(_num_experts)
                            if boundaries_cpu[e] != (boundaries_cpu[e - 1] if e else 0)]
-                # ExpertStore 4 (CPU experts in decode, measured first): a call of at most
-                # `cpu_decode_tokens` tokens computes each routed expert NOT in a slot on the host,
-                # from its host weights, instead of copying it in; slotted experts compute on the
-                # device as before, every expert still in ascending order into the same output.
+                _store.note_routing(_layer_key, _routed)    # the FULL routed set, before the split
+                # Off-card experts at decode: a call of at most `host_compute_max_tokens` tokens (the
+                # system policy) computes each routed expert NOT in a slot on the host, from its pinned
+                # host weights, and only the activations cross; slotted experts compute on the device
+                # as before, every expert in ascending order into the same output.
                 _cpu_set = set()
-                if (_store.cpu_decode_tokens and hidden_states.shape[0] <= _store.cpu_decode_tokens):
+                if _store.host_compute_max_tokens and hidden_states.shape[0] <= _store.host_compute_max_tokens:
                     _cpu_set = {e for e in _routed if _store.residency.slot_of(_layer_key, e) is None}
                     _routed = [e for e in _routed if e not in _cpu_set]
                 _n_slots = _store.residency.n_slots
@@ -2291,18 +2292,8 @@ class CompiledSequence(SequenceSteps):
                 elif _store is not None and expert_id in _cpu_set:
                     if _hs_host is None:
                         _hs_host = hidden_states.to("cpu")
-                    _w = _host_expert(expert_id)
-                    _xi = _hs_host[expert_token_ids.to("cpu")]
-                    _eo = ((F.silu(_xi @ _w[0].t()) * (_xi @ _w[1].t())) @ _w[2].t())
-                    if not _store.cpu_experts:
-                        _log.debug(f"[ExpertStore] decode: experts outside the slots compute on the host "
-                                   f"(at most {_store.cpu_decode_tokens} tokens a call)")
-                    _store.cpu_experts += 1
-                    if _store._release is not None:
-                        for _t in _w:
-                            _store._release(_t)
-                    expert_scores = scores.flatten()[perm[start:end]].unsqueeze(-1).to(w_dtype)
-                    output.index_add_(0, expert_token_ids, to_card(_eo, _compute_dev) * expert_scores)
+                    _store.run_host_expert(_host_expert(expert_id), _hs_host, expert_token_ids,
+                                           scores.flatten()[perm[start:end]].unsqueeze(-1), w_dtype, _compute_dev, output, to_card)
                     start = end
                     continue
                 elif _store is not None:
@@ -2311,6 +2302,7 @@ class CompiledSequence(SequenceSteps):
                     _ev = _ready.get(expert_id)
                     if _ev is not None:
                         _ev.wait()
+                        _store.release_views(_host_expert(expert_id))
                     gate_w, up_w, down_w = _on_card[expert_id]
                 else:
                     gate_w = arena[_gate_w_slots[expert_id]]
@@ -3369,7 +3361,7 @@ class CompiledSequence(SequenceSteps):
         try:
             import json as _json_p
             comp = self.dag.get("component_name", "?")
-            with open(dump, "a") as f:
+            with open(dump, "a", encoding="utf-8") as f:
                 for op in self._ops:
                     _json_p.dump({"component": comp,
                                   "op_uid": getattr(op, "op_uid", None),
@@ -3443,7 +3435,7 @@ class CompiledSequence(SequenceSteps):
                     # The append above is in-memory only; the JSONL write is
                     # what any reader consumes. Recording into a list nothing
                     # flushes is the same silence in a smaller room.
-                    with open(dump_path, "a") as f:
+                    with open(dump_path, "a", encoding="utf-8") as f:
                         _json_d.dump({"engine": "compiled", "record": rec}, f)
                         f.write("\n")
                 return
@@ -3501,7 +3493,7 @@ class CompiledSequence(SequenceSteps):
             # to consume line-by-line. Cross-instance merge happens
             # naturally because every CompiledSequence appends to the
             # same file.
-            with open(dump_path, "a") as f:
+            with open(dump_path, "a", encoding="utf-8") as f:
                 _json_d.dump({"engine": "compiled",
                               "record": new_record}, f)
                 f.write("\n")
@@ -3713,7 +3705,7 @@ class CompiledSequence(SequenceSteps):
                                  if result.is_floating_point() else f"dtype={result.dtype}")
                     else:
                         _ols1 = type(result).__name__
-                    with open(_olp1, "a") as _olf1:
+                    with open(_olp1, "a", encoding="utf-8") as _olf1:
                         _olf1.write(f"{op.op_uid}\t{op.op_type}\t{_ols1}\n")
                 except Exception:
                     pass
@@ -4123,7 +4115,7 @@ class CompiledSequence(SequenceSteps):
                                 if result.is_floating_point() else f"dtype={result.dtype}")
                     else:
                         _ols = type(result).__name__
-                    with open(_olp, "a") as _olf:
+                    with open(_olp, "a", encoding="utf-8") as _olf:
                         _olf.write(f"{op.op_uid}\t{op.op_type}\t{_ols}\n")
                 except Exception:
                     pass

@@ -67,7 +67,7 @@ per component (core/io/weight_loader.py `load_component`), so a component's pinn
 outstanding until then, and afterwards they return to the allocator's free list, where the next component
 reuses them only where sizes fit. An eager plan's sum is the most its passes can hold (none reused), a
 lazy plan's largest pass what one component alone holds; the matrix's peaks lie between the two for
-eager plans and at or under the largest pass for lazy ones (66 cells, 2026-09-27). layer_streaming re-reads a segment from disk per run (no host cache) and KV
+eager plans and at or under the largest pass for lazy ones (66 cells, 2026-09-27). layer_streaming re-reads a segment from disk per run, except the pieces Prism holds in host memory between runs (`plan.layer_stream_host_held`, a steady term), and KV
 caches live on the card, except under cpu_execution, whose components are priced as host compute.
 
 Pure arithmetic, no torch: Prism is torch-free (R33).
@@ -97,6 +97,35 @@ def triton_load_copies_bytes(key_sizes: Mapping[str, Mapping[str, int]]) -> int:
     """What the Triton loader holds in host memory for the tensor it loads at one moment: the largest tensor, as read
     and as converted (`TRITON_COPIES_PER_TENSOR`), from {component: {weight: stored bytes}}."""
     return TRITON_COPIES_PER_TENSOR * max((n for ks in key_sizes.values() for n in ks.values()), default=0)
+
+
+def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key) -> Dict[str, int]:
+    """{component: the host bytes it holds for as long as it is loaded} (the module's `steady` rules): a host-computed
+    or host-sharded component's weights, and the streamed pieces Prism holds in host memory between runs
+    (`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) at the bytes the partition priced them."""
+    steady: Dict[str, int] = {}
+    host_held = getattr(plan, "layer_stream_host_held", None) or {}
+    for name, alloc in plan.components.items():
+        mem = plan.component_memory.get(name)
+        keys = key_sizes.get(name) or {}
+        shards = shard_sizes.get(name) or {}
+        host_shards = {s for s, d in (alloc.shard_map or {}).items() if _on_host(d)}
+        held = int((host_held.get(name) or {}).get("bytes", 0))
+        if engine == "compiled":
+            if _on_host(alloc.device):
+                if mem is None:
+                    raise ValueError(f"ZERO FALLBACK: {name} computes on the host and has no priced memory")
+                width = dtype_bytes[str(alloc.dtype)]
+                held += mem.weight_bytes * HOST_COMPUTE_BYTES // width + mem.activation_bytes + mem.overhead_bytes
+            elif host_shards and mem is not None:
+                total = sum(shards.values())
+                on_host = sum(shards.get(s, 0) for s in host_shards)
+                held += mem.weight_bytes * on_host // total if total else mem.weight_bytes
+        elif host_shards or _on_host(alloc.device):
+            held += sum(n for k, n in keys.items() if is_block_key(k))
+        if held:
+            steady[name] = int(held)
+    return steady
 
 
 def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
@@ -132,28 +161,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
     """
     if engine not in ENGINES:
         raise ValueError(f"ZERO FALLBACK: no host rules for engine {engine!r} (known: {ENGINES})")
-    steady: Dict[str, int] = {}
-    for name, alloc in plan.components.items():
-        mem = plan.component_memory.get(name)
-        keys = key_sizes.get(name) or {}
-        shards = shard_sizes.get(name) or {}
-        host_shards = {s for s, d in (alloc.shard_map or {}).items() if _on_host(d)}
-        held = 0
-        if engine == "compiled":
-            if _on_host(alloc.device):
-                if mem is None:
-                    raise ValueError(f"ZERO FALLBACK: {name} computes on the host and has no priced memory")
-                width = dtype_bytes[str(alloc.dtype)]
-                held = mem.weight_bytes * HOST_COMPUTE_BYTES // width + mem.activation_bytes + mem.overhead_bytes
-            elif host_shards and mem is not None:
-                total = sum(shards.values())
-                on_host = sum(shards.get(s, 0) for s in host_shards)
-                held = mem.weight_bytes * on_host // total if total else mem.weight_bytes
-        else:
-            if host_shards or _on_host(alloc.device):
-                held = sum(n for k, n in keys.items() if is_block_key(k))
-        if held:
-            steady[name] = int(held)
+    steady = _steady(plan, key_sizes, shard_sizes, engine, dtype_bytes, is_block_key)
     steady_bytes = (max(steady.values(), default=0) if plan.loading_mode == "lazy"
                     else sum(steady.values()))
     if engine == "compiled":
@@ -305,7 +313,7 @@ def process_footprint_now() -> int:
     import os
     import sys
     if sys.platform.startswith("linux"):
-        with open("/proc/self/status") as f:
+        with open("/proc/self/status", encoding="utf-8", errors="replace") as f:
             for line in f:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) << 10

@@ -36,6 +36,7 @@ if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
     import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 from neurobrix.core.runtime import liveness as _liveness
+from neurobrix.core.runtime.host_held import decoded_constant, decoded_constants_of
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
 import mmap
@@ -336,6 +337,14 @@ class GraphExecutor:
     #: (Janus-Pro-7B streamed on Apple silicon: gen_head's addmm asked M = 102400 / 4096 = 25).
     #: Rebuilt by every streamed run. None: not a streamed base, read this executor's own run.
     _pieces_capture = None
+    #: A `layer_streaming` piece Prism holds in host RAM between its component's runs (`core/runtime/host_held.py`
+    #: `HeldPiece`), as its strategy hands it to this load (`load_weights(host_held=)`): read from the container to
+    #: the host at its first load, uploaded from there at every later one. None: the container serves every load.
+    host_held = None
+    #: A streamed piece's graph constants as their decode left them on the host (`host_held.decoded_constant`), kept
+    #: with the piece from its first load so every later one only places them; None until then, and for an executor
+    #: that is not a piece. Given back with the plan's host tier (`host_held.drop_decoded_constants`).
+    decoded_constants: Optional[Dict[str, Any]] = None
 
     def __init__(
         self,
@@ -1069,7 +1078,7 @@ class GraphExecutor:
         Raises:
             GraphStructureError: If format is not tensor_dag v2.x or v3.x
         """
-        with open(graph_path) as f:
+        with open(graph_path, encoding="utf-8") as f:
             self._dag = json.load(f)
 
         # Architectural integer constants of this component (profile.json
@@ -1090,7 +1099,7 @@ class GraphExecutor:
             profile_path = Path(profile_path)
             if not profile_path.exists():
                 return set()
-            with open(profile_path) as _pf:
+            with open(profile_path, encoding="utf-8") as _pf:
                 _cfg = (json.load(_pf) or {}).get("config") or {}
             return {v for v in _cfg.values()
                     if isinstance(v, int) and not isinstance(v, bool) and v > 1}
@@ -1380,7 +1389,7 @@ class GraphExecutor:
         tp = _P(cache_path) / "topology.json"
         if not tp.is_file():
             return
-        with open(tp) as f:
+        with open(tp, encoding="utf-8") as f:
             topo = json.load(f)
         stamp_dag(self._dag, topo, self._dag.get("component_name") or self._component_name)
 
@@ -1919,7 +1928,7 @@ class GraphExecutor:
         import os as _os
         index = _os.path.join(str(nbx_path), "components", component, "weights_index.json")
         try:
-            with open(index) as f:
+            with open(index, encoding="utf-8") as f:
                 tensors = _json.load(f).get("tensors") or {}
         except (OSError, ValueError):
             # No index to read (an archive path, or a container without one):
@@ -1975,7 +1984,7 @@ class GraphExecutor:
         import os as _os
         from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         index = _os.path.join(str(nbx_path), "components", component, "weights_index.json")
-        with open(index) as f:
+        with open(index, encoding="utf-8") as f:
             return {k for k in (_json.load(f).get("tensors") or {}) if not is_block_key(k)}
 
     @staticmethod
@@ -2049,9 +2058,11 @@ class GraphExecutor:
         nbx_path: str,
         component: str,
         shard_map: Optional[Dict[str, str]] = None,
+        host_held: Any = None,
     ) -> None:
         """
-        Load weights from cache (extracted from NBX on first run).
+        Load weights from cache (extracted from NBX on first run). `host_held`: a streamed piece Prism holds in host RAM
+        (the class attribute says how): its weights come from its host copy, read from the container at its first load.
 
         ARCHITECTURE (ZERO HARDCODE):
         - Weights stored as fp32 in cache (preserves precision)
@@ -2064,15 +2075,14 @@ class GraphExecutor:
         if self._component_from is not None:
             # A piece loads under its component's state AS IT IS NOW (`_component_from`).
             src = self._component_from
-            self._runtime_height = src._runtime_height
-            self._runtime_width = src._runtime_width
+            self._runtime_height, self._runtime_width = src._runtime_height, src._runtime_width
             self._component_handler = src._component_handler
         if os.environ.get("NBX_WEIGHTS_LOAD_TRACE"):
             import traceback as _tb_wl
             _log.debug(f"[WEIGHTS_LOAD] component={component} mode={self.mode}")
             _tb_wl.print_stack()
-        self._load_args = {"nbx_path": nbx_path, "component": component,
-                           "shard_map": shard_map}
+        self._load_args = {"nbx_path": nbx_path, "component": component, "shard_map": shard_map}
+        self.host_held = host_held if not shard_map else None
         if self.mode in ("triton", "triton_sequential"):
             self._load_weights_triton(nbx_path, component, shard_map)
         else:
@@ -2105,30 +2115,25 @@ class GraphExecutor:
         # the whole component a second time.
         self._weights_loaded = True
 
-    def _split_expert_files(self, load_set, only):
-        """(the keys to load, the routed expert keys to map from the files) for this load.
-
-        A component the plan holds as an expert store on a unified device (`_expert_files`, set by
-        the factory from `ComponentAllocation.expert_files`) loads its dense part and maps its
-        routed experts from the container's shards (`core/runtime/expert_files.py`). Only the
-        component's own first load splits: a later load names its keys (`only`), and none of them
-        is a routed expert the first load did not map."""
-        if only is not None or not getattr(self, "_expert_files", False):
+    def _split_expert_files(self, load_set, only, nbx_path=None, component=None):
+        """(the keys to load, the routed expert keys to map from the files) for this load."""
+        if only is not None:
             return load_set, set()
-        if load_set is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: '{getattr(self, '_component_name', '?')}' maps its routed experts from "
-                f"its files and its load has no key set (no weights index to join the graph to): the "
-                f"experts cannot be told from the dense part")
-        from neurobrix.core.runtime.expert_files import expert_loader_keys
-        mapped = expert_loader_keys(self._dag, getattr(self, "_pending_weight_binding", None), load_set)
-        return set(load_set) - mapped, mapped
+        from neurobrix.core.runtime.expert_files import split_expert_files
+        load, mapped, homes = split_expert_files(
+            getattr(self, "_dag", None), getattr(self, "_pending_weight_binding", None), load_set, nbx_path,
+            component or getattr(self, "_component_name", "?"),
+            getattr(self, "_expert_files", False), getattr(self, "expert_host_pinned_mb", None),
+            getattr(self, "expert_host_homes", None))
+        if homes is not None:
+            self._expert_homes, self._expert_file_keys = homes, set(mapped)
+        return load, mapped
 
     def _expert_file_views(self, nbx_path, component, keys, compute_dtype):
         """{loader key: a host view of its stored bytes} for the routed experts `keys`, in this
         engine's tensor type (`expert_files.bind_views`): torch.frombuffer on the compiled engine,
         NBXTensor.from_raw on the triton one — both over the private shard map, no byte copied."""
-        from neurobrix.core.runtime.expert_files import bind_views, held_dtype, locate
+        from neurobrix.core.runtime.expert_files import bind_views, compiled_view_builder, held_dtype, locate
         spans = locate(nbx_path, component, keys)
         if self.mode in ("triton", "triton_sequential"):
             from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO, mapped_view
@@ -2141,25 +2146,11 @@ class GraphExecutor:
                 return mapped_view(m, span.offset, span.shape, span.dtype)
             access = mmap.ACCESS_READ
         else:
-            import torch
-            sf_of = {torch.bfloat16: "BF16", torch.float16: "F16", torch.float32: "F32", torch.float64: "F64"}
-            torch_of = {v: k for k, v in sf_of.items()}
-
-            from neurobrix.kernels.torch_interop import nbx_dtype_to_torch
-            def held_as(sf):
-                # the compiled loader converts every floating weight to the placement dtype
-                return (sf_of[nbx_dtype_to_torch(held_dtype(torch_of[sf], compute_dtype, "compiled"))]
-                        if sf in torch_of else sf)
-
-            access = mmap.ACCESS_COPY
-
-            def build(m, span, key):
-                dt = torch_of[span.dtype]
-                n = span.nbytes // torch.empty((), dtype=dt).element_size()
-                return torch.frombuffer(m, dtype=dt, count=n, offset=span.offset).view(span.shape)
+            held_as, build, access = compiled_view_builder(compute_dtype)
         views, maps = bind_views(spans, held_as, build, access)
         self._expert_maps = maps
         if self.mode not in ("triton", "triton_sequential"):
+            self._expert_view_ids = {id(v) for v in views.values()}
             for key, view in views.items():            # the torch store gives each copied view's pages back
                 maps.note(view, spans[key].shard, spans[key].offset, spans[key].nbytes)
         _log.debug(f"   [{'Triton' if self.mode.startswith('triton') else 'Compiled'}] '{component}': "
@@ -2176,6 +2167,10 @@ class GraphExecutor:
             raise RuntimeError("ZERO FALLBACK: the expert store copied a host tensor and this executor mapped no "
                                "expert file — nothing to give back, and nothing should have been copied from it")
         maps.give_back(view)
+
+    def release_mapped_expert_pages(self, view) -> None:
+        if id(view) in getattr(self, "_expert_view_ids", ()):
+            self._release_expert_pages(view)
 
     def _note_loader_rate(self, engine: str, nbx_path, component: str, where: str, landed: int,
                           seconds: float) -> None:
@@ -2195,7 +2190,7 @@ class GraphExecutor:
         from pathlib import Path as _P
         _wi = _P(nbx_path) / "components" / component / "weights_index.json"
         if _wi.exists():
-            _enc = _json.loads(_wi.read_text()).get("weight_encoding")
+            _enc = _json.loads(_wi.read_text(encoding="utf-8")).get("weight_encoding")
             if _enc:
                 raise RuntimeError(
                     f"UNSUPPORTED PATH: component '{component}' stores its "
@@ -2205,6 +2200,7 @@ class GraphExecutor:
                     f"next to this variant. (Chantier: compiled-mode "
                     f"encoded-weight execution.)")
         from neurobrix.core.io import WeightLoader
+        from neurobrix.pytorch.strategies.pinned_block import held_weights     # a piece Prism holds in host RAM
         from neurobrix.core.dtype.engine import compute_dtype_for_placement
         # The weights arrive in the dtype the component COMPUTES in — fp32 on
         # a host placement, the plan's dtype on a card — so the engine's
@@ -2218,16 +2214,15 @@ class GraphExecutor:
         _only = only if only is not None else self._consumed_in_loader_space(
             self.consumed_weight_names(), nbx_path, component)
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
-        _only, _mapped = self._split_expert_files(_only, only)
+        _only, _mapped = self._split_expert_files(_only, only, nbx_path, component)
         _t_load = time.perf_counter()
-        with WeightLoader(nbx_path) as loader:
-            if shard_map:
-                loaded = loader.load_component_with_shard_map(
-                    component, shard_map, torch_dtype, only=_only)
-            else:
-                loaded = loader.load_component(
-                    component, self.device, torch_dtype, only=_only)
-        if only is None:
+        def _read(device):          # the container's bytes on `device` (a piece held in host RAM: "cpu", once)
+            with WeightLoader(nbx_path) as loader:
+                return (loader.load_component_with_shard_map(component, shard_map, torch_dtype, only=_only)
+                        if shard_map else loader.load_component(component, device, torch_dtype, only=_only))
+        loaded = (held_weights(self.host_held, lambda: _read("cpu"), self.device)
+                  if self.host_held is not None and only is None else _read(self.device))
+        if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             from neurobrix.core.device_utils import device_sync as _device_sync_l
             for _d in sorted({str(self.device), *map(str, (shard_map or {}).values())}):
@@ -2246,8 +2241,7 @@ class GraphExecutor:
             self._weights = loaded
             self._weights.update(_taken)          # borrowed, not loaded: the lender's copy
         if _taken:
-            _log.debug(f"   [Compiled] '{component}': {len(_taken)} weights borrowed from the "
-                       f"base, not loaded")
+            _log.debug(f"   [Compiled] '{component}': {len(_taken)} weights borrowed from the base, not loaded")
         if _only is not None:
             _log.debug(f"   [Compiled] '{component}': loading {len(_only)} weights "
                        f"the graph or the flow reads")
@@ -2256,7 +2250,7 @@ class GraphExecutor:
 
     def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         """Load weights as NBXTensor (triton mode). Zero torch."""
-        from neurobrix.triton.weight_loader import load_component_weights
+        from neurobrix.triton.weight_loader import held_component_weights, load_component_weights
         from nbxtensor.memory import join_weights
         from nbxtensor.dtype.nbx_dtype import parse_dtype
 
@@ -2304,16 +2298,16 @@ class GraphExecutor:
         # A streamed piece takes the non-block weights its base holds by reference (`_borrow`):
         # one copy on the device, the base's, whose arenas outlive every piece's run.
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
-        _only, _mapped = self._split_expert_files(_only, only)
+        _only, _mapped = self._split_expert_files(_only, only, nbx_path, component)
         _t_load = time.perf_counter()
         if only is None:
             # what the component holds from its load to its release, said by the release line (`_cuda_peak_since_load`)
             self._held_window = (device_idx, _nbx_memory.open_window(device_idx))
-        loaded = load_component_weights(
-            nbx_path, component, device_idx, compute_dtype,
-            shard_map=shard_map, only=_only,
-            krsc=self._krsc_loader_keys(_only) if only is None else None)
-        if only is None:
+        _krsc = self._krsc_loader_keys(_only) if only is None else None
+        loaded = (held_component_weights(self.host_held, nbx_path, component, device_idx, compute_dtype, _only, _krsc)
+                  if self.host_held is not None and only is None else load_component_weights(
+                      nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=_only, krsc=_krsc))
+        if only is None and self.host_held is None:
             # the loader measures itself (S2): the bytes it landed and the time, written into a generated profile
             _nbx_device.synchronize()
             _host = bool(shard_map) and all(str(v).startswith("cpu") for v in shard_map.values())
@@ -2641,13 +2635,8 @@ class GraphExecutor:
         ZERO HARDCODE: dtype from graph tensor metadata (SOURCE OF TRUTH).
         ZERO FALLBACK: Error if constant marked but no data (unless computable).
         """
-        import base64
-        import io
-
         assert self._dag is not None
         tensors = self._dag.get("tensors", {})
-        const_count = 0
-        computable_count = 0
 
         for tid, tdata in tensors.items():
             # Check for computable buffers FIRST
@@ -2661,38 +2650,32 @@ class GraphExecutor:
                     if not hasattr(self, "_computable_specs"):
                         self._computable_specs = {}
                     self._computable_specs[weight_name] = computation_spec
-                    computable_count += 1
                 continue  # Skip loading constant_data for computable buffers
 
-            if not tdata.get("constant"):
-                continue
-
-            b64_data = tdata.get("constant_data")
-            if not b64_data:
+            if tdata.get("constant") and not tdata.get("constant_data"):
                 raise RuntimeError(
                     f"ZERO FALLBACK: Constant tensor '{tid}' has no constant_data.\n"
                     f"weight_name: {tdata.get('weight_name')}\n"
                     f"Graph may be corrupted or was built with an old format."
                 )
 
-            weight_name = tdata.get("weight_name")
-            if not weight_name:
-                continue
-
+        # The constants a load decodes (`host_held.decoded_constants_of`, the set Prism prices for a piece)
+        for weight_name, tdata in decoded_constants_of(self._dag).items():
             if self.mode in ("triton", "triton_sequential"):
-                self._load_constant_triton(b64_data, weight_name, tdata)
+                self._load_constant_triton(tdata["constant_data"], weight_name, tdata)
             else:
-                self._load_constant_native(b64_data, weight_name)
-            const_count += 1
+                self._load_constant_native(tdata["constant_data"], weight_name)
 
     def _load_constant_native(self, b64_data: str, weight_name: str):
-        """Load base64 constant via torch (native mode)."""
-        import torch  # the ATen branch's path
-        import base64, io
-        buffer = io.BytesIO(base64.b64decode(b64_data))
-        tensor = torch.load(buffer, map_location='cpu', weights_only=True)
-        # narrowed on the host first: a device without fp64 refuses the float64 tensor itself
-        tensor = tensor.to(self._dtype_engine.storage_dtype(tensor.dtype)).to(self.device)
+        """Load base64 constant via torch (native mode): decoded on the host (`host_held.decoded_constant`), placed."""
+        import base64, io, torch  # torch: the ATen branch's path
+
+        def _decode():
+            host = torch.load(io.BytesIO(base64.b64decode(b64_data)), map_location='cpu', weights_only=True)
+            # narrowed on the host first: a device without fp64 refuses the float64 tensor itself
+            return host.to(self._dtype_engine.storage_dtype(host.dtype))
+        # a copy even on a host placement: the kept host form is never the weight itself
+        tensor = decoded_constant(self, weight_name, _decode).to(self.device, copy=True)
         if tensor.is_floating_point() and tensor.dtype != self._placement_torch_dtype():
             tensor = self._dtype_engine.convert_constant(tensor)
         self._weights[weight_name] = tensor
@@ -2705,19 +2688,28 @@ class GraphExecutor:
 
     def _load_constant_triton(self, b64_data: str, weight_name: str,
                                tdata: dict):
-        """Load a base64 constant (the archive `torch.save` writes) through the library's torch-free reader."""
-        import base64
+        """Load a base64 constant (the archive `torch.save` writes) through the library's torch-free reader: decoded on
+        the host (`host_held.decoded_constant`), placed here."""
         from nbxtensor.tensor import NBXTensor
+        from nbxtensor.memory.device_transfer import parse_device_idx
+        decoded = decoded_constant(self, weight_name, lambda: self._decode_constant_triton(b64_data, weight_name, tdata))
+        if decoded is not None:     # (array, the dtype its bits are)
+            self._weights[weight_name] = NBXTensor.from_numpy(decoded[0], dtype=decoded[1],
+                                                              device=parse_device_idx(self.device))
+
+    def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
+        """The host form of a base64 constant: `(array, bits_are)` for `NBXTensor.from_numpy`, None when the archive
+        holds no storage."""
+        import base64
         from nbxtensor.dtype.nbx_dtype import parse_dtype
         from nbxtensor.dtype import itemsize as _isz
         from nbxtensor.io.constants import archived_storage, constant_array
-        from nbxtensor.memory.device_transfer import parse_device_idx
 
         shape = tuple(tdata.get("shape", []))
         dtype_str = tdata.get("dtype", "float32").replace("torch.", "")
         tensor_bytes = archived_storage(base64.b64decode(b64_data))
         if tensor_bytes is None:
-            return
+            return None
 
         # Shape vs bytes reconciliation. Some graphs declare the FULL shape
         # of a seq-dependent buffer (e.g. DeepSeek RoPE cos/sin_cached:
@@ -2782,9 +2774,8 @@ class GraphExecutor:
         # bf16 decoded to the compute dtype, fp64/complex128 held as the branch holds them (fp32/complex64 where its
         # kernels are fp32-max: the graph's explicit fp64 _to_copy is then an identity); bf16 bits kept as bf16 are
         # DECLARED to from_numpy (they travel as uint16), never retagged afterwards.
-        arr, bits_are = constant_array(tensor_bytes, dtype_str, shape, parse_dtype(self.dtype).name,
-                                       self._triton_stores_fp64())
-        self._weights[weight_name] = NBXTensor.from_numpy(arr, dtype=bits_are, device=parse_device_idx(self.device))
+        return constant_array(tensor_bytes, dtype_str, shape, parse_dtype(self.dtype).name,
+                              self._triton_stores_fp64())
 
     # =========================================================================
     # Execution: run() and helpers
@@ -3554,7 +3545,7 @@ class GraphExecutor:
                             "op_type": op_type,
                             **_TS.nbx_tid_stats(_t),
                         }
-                        with open(_td_path, "a") as _f_td:
+                        with open(_td_path, "a", encoding="utf-8") as _f_td:
                             _json_td.dump({"engine": "triton_seq",
                                            "record": _rec}, _f_td)
                             _f_td.write("\n")
@@ -3640,7 +3631,7 @@ class GraphExecutor:
                             "shape": list(_t.shape), "dtype": str(_t.dtype),
                             "nbytes": _nb, "hashed": _hb,
                             "sha": _inspection_sq.digest(_t, "sha256", _hb)})
-                    with open(_fp_path_sq, "a") as _f_sq:
+                    with open(_fp_path_sq, "a", encoding="utf-8") as _f_sq:
                         for _r in _recs_sq:
                             _json_fp_sq.dump(_r, _f_sq)
                             _f_sq.write("\n")
@@ -5398,7 +5389,7 @@ class GraphExecutor:
                                 for bi in range(_t.shape[0])]
                         except Exception:
                             _bn = None
-                    with open(_dpath_ds, "a") as _f:
+                    with open(_dpath_ds, "a", encoding="utf-8") as _f:
                         _json_ds.dump({"engine": "sequential", "record": {
                             "pass": _pass_ds, "tid": tid, "op_uid": op_uid, "op_type": _ot_ds,
                             "component": self._component_name,

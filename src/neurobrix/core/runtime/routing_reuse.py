@@ -15,7 +15,7 @@ import collections
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Mapping, Optional, Union
 
 
 def slot_ladder(top_k: int, n_experts: int) -> List[int]:
@@ -65,9 +65,51 @@ def load(model: str, component: str) -> Optional[Dict[str, object]]:
     p = path(model, component)
     if not p.is_file():
         return None
-    data = json.loads(p.read_text())
+    data = json.loads(p.read_text(encoding="utf-8"))
     data["curve"] = {int(k): float(v) for k, v in (data.get("curve") or {}).items()}
     return data
+
+
+def _validated_frequency(got: Mapping[str, object], recorded_n: Optional[int], component: str,
+                         n_experts: Optional[Union[int, Mapping[str, int]]]) -> Dict[str, List[int]]:
+    freq = {str(k): [int(c) for c in v] for k, v in got.items()}
+    if recorded_n is not None and n_experts is not None:
+        counts = set(n_experts.values()) if isinstance(n_experts, Mapping) else {int(n_experts)}
+        if int(recorded_n) not in counts:
+            raise ValueError(
+                f"ZERO FALLBACK: routing record for {component!r} has n_experts={recorded_n}, "
+                f"expected {sorted(counts)}")
+    for layer, vec in freq.items():
+        if isinstance(n_experts, Mapping):
+            want = n_experts.get(layer)
+        elif n_experts is not None:
+            want = int(n_experts)
+        else:
+            want = int(recorded_n) if recorded_n is not None else None
+        if want is not None and len(vec) != int(want):
+            raise ValueError(
+                f"ZERO FALLBACK: routing record for {component!r} layer {layer!r} counts "
+                f"{len(vec)} experts, expected {int(want)}")
+    return freq
+
+
+def recorded_frequency(cache_path, component: str,
+                       n_experts: Optional[Union[int, Mapping[str, int]]] = None) -> Optional[Dict[str, List[int]]]:
+    """{layer key: [calls per expert]} of a routed component, or None when nothing states it: the ARTIFACT's own
+    section first (components/<component>/profile.json `routing_reuse.frequency`), else this engine store's record
+    (`record`'s `frequency`) — the order an expert store fills its places in (`expert_residency.expert_fill_order`)."""
+    if cache_path is None:
+        return None
+    f = Path(cache_path) / "components" / component / "profile.json"
+    if f.exists():
+        rr = (json.loads(f.read_text(encoding="utf-8")) or {}).get("routing_reuse") or {}
+        got = rr.get("frequency")
+        if got:
+            return _validated_frequency(got, rr.get("n_experts"), component, n_experts)
+    from neurobrix.core.runtime.precision_contract import registry_model_name
+    data = load(str(registry_model_name(cache_path)), component)
+    got = (data or {}).get("frequency")
+    return _validated_frequency(got, (data or {}).get("n_experts"), component, n_experts) if got else None
 
 
 def frequency(sequence: Dict[str, List[List[int]]], n_experts: int) -> Dict[str, List[int]]:
@@ -97,7 +139,7 @@ def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k
         data["sequence"] = {str(k): v for k, v in sequence.items()}
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True))
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
     os.replace(tmp, p)
     return p
 
@@ -105,11 +147,11 @@ def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k
 _LIVE: List["ExpertTrace"] = []     # every trace of this process, so an end that skips the exit handlers writes them too
 
 
-def write_pending(source: str = "recorded by an expert store's decode (written at the process's end)") -> None:
+def write_pending() -> None:
     """Write every trace of this process not written yet: what the exit handler does, for a process that ends without
     running its exit handlers (a forked serving daemon ends through `os._exit`)."""
     for trace in list(_LIVE):
-        trace.write(source)
+        trace.write("recorded by an expert store's decode (written at the process's end)")
 
 
 class ExpertTrace:

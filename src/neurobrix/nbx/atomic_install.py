@@ -129,7 +129,7 @@ def abandoned_removal(name: str) -> bool:
 
 def _read_owner(lock: Path) -> dict:
     try:
-        return json.loads((lock / "owner.json").read_text())
+        return json.loads((lock / "owner.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         # A lock whose owner file is unreadable is still a lock. Saying "unknown"
         # is honest; inventing an owner to make the message tidy is not.
@@ -267,7 +267,7 @@ def _take(lock: Path, *, label: str, refusal: str, allow_break: bool = False, **
         "started": time.time(),
         "label": label,
         **record,
-    }, indent=2))
+    }, indent=2), encoding="utf-8")
 
 
 @contextmanager
@@ -383,7 +383,7 @@ def held_in_turn(lock, *, label: str, poll_seconds: float) -> Iterator[None]:
                 time.sleep(poll_seconds)
     try:
         (lock / "owner.json").write_text(json.dumps({"host": socket.gethostname(), "pid": os.getpid(),
-                                                     "started": time.time(), "label": label}))
+                                                     "started": time.time(), "label": label}), encoding="utf-8")
         yield
     finally:
         shutil.rmtree(lock, ignore_errors=True)

@@ -36,6 +36,9 @@ class CPUConfig:
     # profile declares them; None on a CPU of one class.
     performance_cores: Optional[int] = None
     efficiency_cores: Optional[int] = None
+    # Where `features` was read when the source cannot see every set (`autodetect.WINDOWS_FEATURES_SOURCE`: Windows'
+    # IsProcessorFeaturePresent, which has no constant above AVX-512F); None: a source that sees every set.
+    features_source: Optional[str] = None
 
     @property
     def ram_gb(self) -> float:
@@ -68,6 +71,7 @@ class CPUConfig:
             runtime_base_mb=dict(cpu_dict.get("runtime_base_mb") or {}),
             performance_cores=cpu_dict.get("performance_cores"),
             efficiency_cores=cpu_dict.get("efficiency_cores"),
+            features_source=cpu_dict.get("features_source"),
         )
 
 
@@ -127,6 +131,14 @@ def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compile
     logger.debug(f"[CPU] Threads: {intra_threads} from the profile for the Triton CPU backend — {cpu.model}")
 
 
+def _features_the_source_sees(source: Optional[str]) -> Optional[set]:
+    """The CPU features a profile's `features_source` can report at all; None: every set (Linux, macOS, no source)."""
+    if source is None:
+        return None
+    from neurobrix.triton.prism.autodetect import WINDOWS_FEATURES_SOURCE, WINDOWS_PROCESSOR_FEATURES
+    return set(WINDOWS_PROCESSOR_FEATURES) if source == WINDOWS_FEATURES_SOURCE else None
+
+
 def apply_dnnl_isa(cpu: CPUConfig) -> None:
     """
     Set DNNL_MAX_CPU_ISA based on detected CPU features.
@@ -139,8 +151,16 @@ def apply_dnnl_isa(cpu: CPUConfig) -> None:
         return
 
     feature_set = set(cpu.features)
-    for required_features, isa_name in _ISA_HIERARCHY:
+    seen = _features_the_source_sees(cpu.features_source)
+    for rung, (required_features, isa_name) in enumerate(_ISA_HIERARCHY):
         if any(f in feature_set for f in required_features):
+            above = {f for higher, _ in _ISA_HIERARCHY[:rung] for f in higher}
+            if seen is not None and above and not above & seen:
+                # the source cannot see any set above this one (Windows reports AVX-512F, never AVX512_BF16, VNNI or
+                # AMX): a cap here would hold oneDNN below a CPU that has them, so oneDNN reads the CPU itself
+                logger.debug(f"[CPU] DNNL_MAX_CPU_ISA not set: the features source '{cpu.features_source}' sees "
+                             f"nothing above {isa_name}; oneDNN probes the CPU itself")
+                return
             os.environ["DNNL_MAX_CPU_ISA"] = isa_name
             logger.debug(f"[CPU] DNNL_MAX_CPU_ISA={isa_name}")
             return
@@ -184,20 +204,37 @@ def validate_dtype_isa(cpu: CPUConfig, preferred_dtype: Optional[str]) -> None:
         )
 
 
+#: The share of the installed RAM a process may hold page-locked for weights. Its source, by name: zero3's offload
+#: rule (`should_pin_memory`, the zero3 rewrite of 2026-03-03), written when pinning made a page-locked copy beside
+#: each pageable original (per-weight `pin_memory()`), so the weights at most twice this share. Neither zero3's one
+#: block registered in place (`pinned_block.py`) nor the streamed pieces Prism holds on the host (locked in place)
+#: doubles anything now: the figure is kept as the process's one ceiling on page-locked weights, shared by both, not
+#: as a doubling bound. No measurement states a bound for locking in place; a driver that refuses one answers it by
+#: name and the piece stays pageable.
+PINNED_SHARE_OF_RAM = 0.4
+
+
+def pinned_cap_mb(ram_mb: float) -> float:
+    """The most host memory a process holds page-locked for weights, of `ram_mb` installed: `PINNED_SHARE_OF_RAM` of
+    it. One figure for zero3's offload (`should_pin_memory`) and the streamed pieces Prism holds on the host
+    (`layer_partition.hold_on_host`, `layer_streaming._host_tier`). 0 when no RAM is stated."""
+    return ram_mb * PINNED_SHARE_OF_RAM if ram_mb > 0 else 0.0
+
+
 def should_pin_memory(cpu: CPUConfig, total_weight_mb: float) -> bool:
     """
     Decide whether to use pin_memory for CPU offload weights.
 
-    Pinning doubles RAM usage temporarily. Skip if weights > 40% of RAM.
+    Pinning doubles RAM usage temporarily. Skip if weights > `PINNED_SHARE_OF_RAM` of RAM (`pinned_cap_mb`).
     ZERO HARDCODE: threshold derived from cpu.ram_mb.
     """
     if cpu.ram_mb <= 0:
         return False
-    ram_budget_mb = cpu.ram_mb * 0.4
+    ram_budget_mb = pinned_cap_mb(cpu.ram_mb)
     if total_weight_mb > ram_budget_mb:
         logger.debug(
             f"[CPU] Skipping pin_memory: weights {total_weight_mb:.0f}MB "
-            f"> 40% of RAM ({ram_budget_mb:.0f}MB)"
+            f"> {PINNED_SHARE_OF_RAM:.0%} of RAM ({ram_budget_mb:.0f}MB)"
         )
         return False
     return True

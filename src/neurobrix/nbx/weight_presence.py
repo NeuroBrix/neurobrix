@@ -80,7 +80,7 @@ def read_weights_index(component: str, comp_dir) -> Optional[dict]:
                 f"no weight the graph binds can be verified present.")
         return None
     try:
-        with open(index_path) as f:
+        with open(index_path, encoding="utf-8") as f:
             index = json.load(f)
     except (OSError, ValueError) as e:
         raise AbsentWeightError(

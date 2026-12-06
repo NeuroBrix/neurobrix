@@ -72,7 +72,7 @@ def cmd_upscale(args):
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
     from neurobrix.core.runtime.executor import RuntimeExecutor
     from neurobrix.core.runtime.output_dispatch import save_image
-    from neurobrix.cli.utils import find_model
+    from neurobrix.cli.utils import find_model, plan_why_unsaid
 
     if not args.model or not args.input or not args.output:
         log.error("Error: --model, --input and --output are required.")
@@ -108,7 +108,7 @@ def cmd_upscale(args):
 
     cache_path = container._cache_path
     assert cache_path is not None, "Container cache path must be set"
-    with open(cache_path / "topology.json") as f:
+    with open(cache_path / "topology.json", encoding="utf-8") as f:
         topology = json.load(f)
     input_var = _find_input_variable(topology)
 
@@ -134,8 +134,8 @@ def cmd_upscale(args):
     # The choice, said out loud. Prism scores every viable strategy and takes
     # the fastest — invisible unless printed, and an engine that decides
     # without saying so is indistinguishable from one that decides badly.
-    if getattr(execution_plan, "selection_reason", ""):
-        log.debug(f"   Why:      {execution_plan.selection_reason}")
+    if plan_why_unsaid(execution_plan):
+        log.debug(f"   Why:      {plan_why_unsaid(execution_plan)}")
     _cards = sorted({
         d for a in execution_plan.components.values()
         for d in (getattr(a, "devices", None) or [])

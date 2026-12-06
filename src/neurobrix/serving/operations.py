@@ -62,7 +62,7 @@ def serving_settings() -> Dict[str, Any]:
     (each value's provenance is written beside it there). A missing or
     non-positive value is refused by name — no figure lives in this code."""
     from neurobrix.core.workspace import SYSTEM_YML
-    cfg = (yaml.safe_load(SYSTEM_YML.read_text()) or {}).get("serving") or {}
+    cfg = (yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}).get("serving") or {}
     out = {}
     for key, types in _SETTINGS.items():
         v = cfg.get(key)
@@ -91,6 +91,8 @@ class Operation:
         self.started_at = time.time()
         self.detail: Optional[str] = None
         self.api_code: Optional[str] = None   # a failure that is the request's fault (its exception's api_code)
+        self.slow_consent: Optional[Dict[str, Any]] = None   # a slow plan asked mid-request: its question's record
+        self.accept_slow = False   # this request's own consent to a slow plan (bound around its work only)
 
     def record(self) -> Dict[str, Any]:
         rec = {"op_id": self.op_id, "method": self.method, "state": self.state,
@@ -101,6 +103,8 @@ class Operation:
             rec["detail"] = self.detail
         if self.api_code is not None:
             rec["api_code"] = self.api_code
+        if self.slow_consent is not None:
+            rec["slow_consent"] = self.slow_consent
         return rec
 
 
@@ -161,7 +165,7 @@ class OperationTable:
             op.steps = int(n_generated)
 
     def finish(self, op: Operation, honoured_at: Optional[int], error: Optional[str],
-               api_code: Optional[str] = None) -> str:
+               api_code: Optional[str] = None, slow_consent: Optional[Dict[str, Any]] = None) -> str:
         """Called AFTER the generation returned (or raised) and the devices
         were synced. `honoured_at` is the decode loop's own record that it read
         the stop flag (decode_stop); a stop flag set after the last token was
@@ -172,7 +176,7 @@ class OperationTable:
                 state = STOP_REASONS[op.stop_reason]
             elif error is not None:
                 state = "failed"
-                op.api_code = api_code
+                op.api_code, op.slow_consent = api_code, slow_consent
             else:
                 state = "completed"
             self._finish_locked(op, state, error)

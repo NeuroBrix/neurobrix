@@ -63,11 +63,16 @@ def test_the_grant_is_the_usable_room_less_what_is_held_less_the_window():
     assert plan.components["head"].resident_weight_mb == 0.0
 
 
-def test_no_room_grants_nothing():
+def test_a_room_under_the_window_is_refused_by_name():
+    """Nothing resident and an 800 MB window over a 40 MB room is a plan over the card by its own figures: the grant
+    refuses it by name, and the candidate loop steps down (tests/unit/prism/
+    test_a_window_the_grant_room_does_not_hold_steps_down.py). It granted 0 MB here, and the plan ran out of memory."""
+    import pytest
     s, prof, devs = _solver(usable_mb=3_000.0)
     plan = _plan()
-    s._zero3_resident_budgets(None, plan, devs, prof)
-    assert plan.components["lm"].resident_weight_mb == 0.0
+    from neurobrix.pytorch.prism.zero3_window import Zero3GrantRefused
+    with pytest.raises(Zero3GrantRefused, match=r"zero3 grant refused: 'lm' .* 800 MB window and its room there is 40 MB"):
+        s._zero3_resident_budgets(None, plan, devs, prof)
 
 
 def test_the_grant_never_exceeds_the_weights():

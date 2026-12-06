@@ -65,6 +65,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurobrix import decode_progress, decode_stop
+from neurobrix.core.slow_consent import request_consent
 from neurobrix.serving.engine import InferenceEngine
 from neurobrix.serving.operations import OperationTable, Operation, serving_settings
 from neurobrix.serving.fault_watchdog import abort_on_sticky_fault
@@ -182,9 +183,9 @@ class ServingDaemon:
         # `engine` is injected only by a test (a fake engine that yields tokens
         # without a model); the daemon builds its InferenceEngine.
         self._accept_slow = bool(accept_slow)
+        self._http = http
         self._engine = (engine if engine is not None
-                        else InferenceEngine(model_name, hardware_id, mode, max_context=max_context,
-                                             accept_slow=self._accept_slow, defer_slow_consent=(http is not None)))
+                        else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))
         # an Intel GPU refused at run time (pytorch/prism/intel_refusal.py): the daemon reloads once on the CPU plan — only
         # when it resolved the machine's profile itself (an explicit --hardware is the user's: it is not replaced)
         self._auto_hardware, self._intel_refused = not hardware_id, False
@@ -200,8 +201,8 @@ class ServingDaemon:
         # The one thread every engine call runs on (serving/worker.py).
         self._worker = InferenceWorker()
         # The OpenAI-compatible HTTP door, when asked (`serve --http`): {host, port, api_key_file}, each None
-        # for the setting's own value (serving/openai_api/door.py). Opened after the load, beside the socket.
-        self._http = http
+        # for the setting's own value (serving/openai_api/door.py), set before the engine is built (`_build_engine`).
+        # Opened after the load, beside the socket.
         self._door = None
         # Open connections and their threads, under their own lock.
         self._conn_lock = threading.Lock()
@@ -290,13 +291,13 @@ class ServingDaemon:
 
         cmd = self._foreground_command()
 
-        log_file = open(str(LOG_PATH), "w")
+        log_file = open(str(LOG_PATH), "w", encoding="utf-8")
 
         popen_kwargs = {
             "stdout": log_file,
             "stderr": log_file,
             "stdin": subprocess.DEVNULL,
-            "env": {**os.environ, "NBX_LOG": "debug"},       # the daemon's log holds every line
+            "env": {**os.environ, "NBX_LOG": "debug", "PYTHONIOENCODING": "utf-8"},       # the daemon's log holds every line
         }
 
         read_fd = None
@@ -363,6 +364,15 @@ class ServingDaemon:
         get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
         self._engine.hardware_id = get_or_create_default_profile()
 
+    def _build_engine(self, engine_cls, model_name: str, hardware_id: Optional[str], mode: str,
+                      max_context: Optional[int]):
+        """The daemon's engine, as the first load and the reload after an Intel GPU's refusal both build it: its model,
+        profile, mode and context window, with the daemon's slow-plan consent (`--accept-slow`) and, behind an HTTP
+        door, the slow-plan question deferred to the door's 409 (`defer_slow_consent`). The reload built it with its
+        name, profile and mode alone, so a daemon started with `--accept-slow` lost that consent after it."""
+        return engine_cls(model_name, hardware_id, mode, max_context=max_context, accept_slow=self._accept_slow,
+                          defer_slow_consent=(self._http is not None))
+
     def _reload_after_intel_refusal(self, exc: BaseException) -> Optional[str]:
         """An Intel GPU's refusal (pytorch/prism/intel_refusal.py: nbxtensor's IntelDeviceError in `exc`'s chain, with a
         result that says the chip cannot do it, naming a device this daemon's profile plans) — called on the engine's
@@ -382,9 +392,7 @@ class ServingDaemon:
         said = intel_refusal.sentence(devices, err, "the daemon loads the model again without it.")
         _log.warning(f"[Daemon] {said}")
         intel_refusal.record(devices, f"refused at run time: {err.call}: {err.result}", old.hardware_id)
-        _mc = getattr(old, "max_context", None)
-        new = (type(old)(old.model_name, None, old.mode, max_context=_mc)
-               if _mc is not None else type(old)(old.model_name, None, old.mode))
+        new = self._build_engine(type(old), old.model_name, None, old.mode, getattr(old, "max_context", None))
         get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
         new.hardware_id = get_or_create_default_profile()
         new.load()
@@ -399,8 +407,13 @@ class ServingDaemon:
     def slow_plan_consent_pending(self):
         return self._engine.slow_plan_consent_pending()
 
-    def grant_slow_consent(self) -> None:
-        self._worker.call(self._engine.grant_slow_consent, "grant_slow_consent")
+    def grant_slow_consent(self, asked) -> bool:
+        """The engine's grant to the pending plan `asked` (`InferenceEngine.grant_slow_consent`), on the engine's thread:
+        serialised with the re-plan a request adopts there, so it grants only the plan it was asked about."""
+        return self._worker.call(lambda: self._engine.grant_slow_consent(asked), "grant_slow_consent")
+
+    def slow_plan_label(self) -> Optional[str]:
+        return self._engine.slow_plan_label()
 
     def served_name(self) -> str:
         """The one name of the model this daemon serves (the API's model id): the hub name `import` recorded
@@ -479,11 +492,15 @@ class ServingDaemon:
         rec = {"state": "failed" if error is not None else "ready", "pid": os.getpid(),
                "model": self._engine.model_name, **daemon_identity()}
         if error is not None:
-            from neurobrix.core.slow_consent import SLOW_CONSENT_ERROR_CODE, SlowPlanConsentRequired
+            from neurobrix.core.slow_consent import (SLOW_CONSENT_ERROR_CODE, SlowPlanConsentRequired,
+                                                     engine_switch_question)
             rec["error"] = f"{type(error).__name__}: {error}"
-            if isinstance(error, SlowPlanConsentRequired):
+            # the engine's plan needs the user's consent, or none of its plans fits the card and another engine has
+            # the CPU plan: the structured answer, naming that engine and the estimate (the launcher's door decides)
+            switch = engine_switch_question(error, self._engine.model_name)
+            if switch is not None or isinstance(error, SlowPlanConsentRequired):
                 rec["error_code"] = SLOW_CONSENT_ERROR_CODE
-                rec["slow_consent"] = error.to_record()
+                rec["slow_consent"] = (switch or error).to_record()
         else:
             from neurobrix.core.paths import cache_dir
             from neurobrix.nbx.names import name_of
@@ -513,7 +530,7 @@ class ServingDaemon:
             path, self._ready_file = Path(self._ready_file), None
             tmp = path.with_name(path.name + ".tmp")
             try:
-                tmp.write_text(line + "\n")
+                tmp.write_text(line + "\n", encoding="utf-8")
                 os.replace(tmp, path)   # the launcher never reads half a record
             except OSError as e:
                 _log.debug(f"[Daemon] ready signal not delivered to {path}: {e}")
@@ -540,7 +557,7 @@ class ServingDaemon:
             SOCKET_PATH.unlink()
 
         # Write PID
-        PID_PATH.write_text(str(os.getpid()))
+        PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
 
         try:
             # The profile of this process's visible devices, resolved HERE (after a fork): see _resolve_hardware.
@@ -802,11 +819,15 @@ class ServingDaemon:
         """One work request of the socket door: an operation run on the worker,
         its stream events sent on `conn` as they come, then its reply."""
         stream = method == "generate" and bool(params.pop("stream", False))
+        # the request's consent to a slow plan (`--accept-slow`): this request's only, carried on its operation — the
+        # plan a re-plan after a device out-of-memory gives it then runs (`Replan.consented`); never the daemon's grant
+        accept_slow = params.pop("accept_slow", False) is True
         deliver = None
         try:
             op = self._ops.open(method, requested_id)
         except ValueError as e:
             return make_response(error=f"refused: {e}")
+        op.accept_slow = accept_slow
         if stream:
             deliver = stream_listener(conn, self._engine, op.op_id,
                                       on_send_failure=lambda e: self._orphan(op, e),
@@ -846,12 +867,14 @@ class ServingDaemon:
 
                 decode_progress.set_listener(_on_token)
                 decode_stop.bind(op.stop_event)
-                result, error, api_code = None, None, None
+                result, error, api_code, failure = None, None, None, None
                 try:
                     self._ensure_loaded()
-                    result = work()
+                    with request_consent(op.accept_slow):          # this request's consent, for its work only
+                        result = work()
                 except Exception as e:
                     traceback.print_exc()
+                    failure = e
                     api_code = getattr(e, "api_code", None)        # the request's fault, said as such to the door
                     self._check_sticky_fault(e)
                     try:                                           # on the worker: the daemon's engine thread
@@ -875,11 +898,12 @@ class ServingDaemon:
                     self._check_sticky_fault(e)
                     error = f"{error}; device sync failed: {e}" if error else f"device sync failed: {e}"
                     api_code = None                                # an engine failure: never answered as the request's 400
+                    failure = e                                    # nor as the consent the request was asked (409)
                     honoured = None   # an unsynced device is never an acknowledged stop
                 self._last_activity = time.monotonic()
                 if self._keep_alive == 0.0:
                     self._unload_weights("keep-alive=0")
-                state = self._ops.finish(op, honoured, error, api_code)
+                state = self._ops.finish(op, honoured, error, api_code, _asked_consent(failure))
                 return state, result
             finally:
                 events.put(end)
@@ -938,7 +962,7 @@ class ServingDaemon:
             elif output_path and fmt == "json":
                 # an embedding answer is already plain data: written as the cold run writes it (save_embeddings' file)
                 Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-                Path(output_path).write_text(json.dumps(result))
+                Path(output_path).write_text(json.dumps(result), encoding="utf-8")
                 result["output_path"] = output_path
             elif "outputs" in result:
                 # Can't serialize raw tensors — drop them
@@ -1157,7 +1181,7 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
     (Windows) it watches the file every `poll_s` until the file appears or
     the child exits; the file is removed once read."""
     if read_fd is not None:
-        with os.fdopen(read_fd, "r") as pipe:
+        with os.fdopen(read_fd, "r", encoding="utf-8") as pipe:
             line = pipe.readline()
         if line.strip():
             return json.loads(line)
@@ -1168,7 +1192,7 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
             poll_s = serving_settings()["ready_poll_s"]
         while True:
             if path.exists():
-                record = json.loads(path.read_text())
+                record = json.loads(path.read_text(encoding="utf-8"))
                 path.unlink()
                 return record
             code = proc.poll()
@@ -1183,6 +1207,15 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
     if code == EXIT_SLOW_PLAN_CONSENT_REQUIRED:
         rec["error_code"] = SLOW_CONSENT_ERROR_CODE
     return rec
+
+
+def _asked_consent(failure: Optional[BaseException]) -> Optional[Dict[str, Any]]:
+    """The record of the slow-plan consent a failed request was asked mid-way (a re-plan's slower plan,
+    `Replan.consent`), for its door's structured answer; None for any other failure."""
+    from neurobrix.core.runtime.replan import first_in_chain
+    from neurobrix.core.slow_consent import SlowPlanConsentRequired
+    asked = first_in_chain(failure, lambda e: isinstance(e, SlowPlanConsentRequired) and not e.engine)
+    return asked.to_record() if asked is not None else None
 
 
 def _raise_if_slow_consent(record: Dict[str, Any]) -> None:

@@ -43,7 +43,7 @@ def http_settings() -> Dict[str, Any]:
     """The door's settings, from `serving:` in config/system.yml; a missing or invalid one is refused by name."""
     import yaml
     from neurobrix.core.workspace import SYSTEM_YML
-    cfg = (yaml.safe_load(SYSTEM_YML.read_text()) or {}).get("serving") or {}
+    cfg = (yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}).get("serving") or {}
     out = {}
     for key, types in _HTTP_SETTINGS.items():
         v = cfg.get(key)
@@ -67,7 +67,7 @@ def read_api_key(path: Optional[str]) -> Optional[str]:
     """The API key, from a file (never from the command line, where `ps` shows it). An empty file is refused."""
     if path is None:
         return None
-    text = Path(path).read_text().strip()
+    text = Path(path).read_text(encoding="utf-8").strip()
     if not text:
         raise RuntimeError(f"ZERO FALLBACK: the API key file {path} is empty.")
     return text
@@ -94,7 +94,7 @@ def port_owner(port: int) -> str:
         inodes = set()
         for table in ("/proc/net/tcp", "/proc/net/tcp6"):
             try:
-                rows = Path(table).read_text().splitlines()[1:]
+                rows = Path(table).read_text(encoding="utf-8").splitlines()[1:]
             except OSError:
                 continue
             for row in rows:
@@ -108,7 +108,7 @@ def port_owner(port: int) -> str:
                 for fd in (proc / "fd").iterdir():
                     link = os.readlink(fd)
                     if link.startswith("socket:[") and link[8:-1] in inodes:
-                        comm = (proc / "comm").read_text().strip()
+                        comm = (proc / "comm").read_text(encoding="utf-8", errors="replace").strip()
                         return f"held by {comm} (PID {proc.name})"
             except OSError:
                 continue
@@ -195,11 +195,17 @@ class _Handler(BaseHTTPRequestHandler):
 
     def send_note(self) -> None:
         """The request's informational note (a max_tokens trimmed to the context end: routes.chat_completions) as the
-        header X-NeuroBrix-Note of its 200, JSON or stream alike; logged once. An HTTP header is latin-1: the note is
-        sent in ASCII."""
+        header X-NeuroBrix-Note of its 200, JSON, stream or bytes alike; logged once. A response the model served
+        (`_require_slow_consent` passed) under a slow plan also says so: the plan's label as the header
+        X-NeuroBrix-Slow-Plan (`core.slow_consent.SLOW_PLAN_HEADER`), read when the response goes out — the plan a
+        re-plan gave mid-request included. An HTTP header is latin-1: both are sent in ASCII."""
         if self.note:
             _log.info(f"[HTTP] {self.note}")
             self.send_header("X-NeuroBrix-Note", self.note.encode("ascii", "replace").decode("ascii"))
+        slow = self.door.daemon.slow_plan_label() if self.served_by_plan else None
+        if slow:
+            from neurobrix.core.slow_consent import SLOW_PLAN_HEADER
+            self.send_header(SLOW_PLAN_HEADER, slow.encode("ascii", "replace").decode("ascii"))
 
     def _send_json(self, status: int, obj: Any) -> None:
         payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -219,6 +225,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         if self.op_id is not None:
             self.send_header("X-NeuroBrix-Op-Id", self.op_id)
+        if status == 200:
+            self.send_note()
         self.end_headers()
         self.wfile.write(data)
 
@@ -294,11 +302,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif form is not None and "accept_slow" in form:
             body_ok = header_grants_slow_consent(str(form.pop("accept_slow")))
         header_ok = header_grants_slow_consent(self.headers.get(SLOW_CONSENT_HEADER))
+        # the request's consent counts for its own work (`routes._run` carries it on its operation: a plan a re-plan
+        # after a device out-of-memory gives this request runs, `Replan.consented`), never for the request after it
+        self.accept_slow = header_ok or body_ok
+        self.served_by_plan = True              # its 200 says the slow plan that served it (`send_note`)
         pending = self.door.daemon.slow_plan_consent_pending()
         if pending is None:
             return
-        if header_ok or body_ok:
-            self.door.daemon.grant_slow_consent()
+        if self.accept_slow:
+            # the loaded plan's pending question, answered: the grant covers THAT plan (`pending`, the one this check
+            # read) while it stays loaded — a re-plan, a reload or an unload clears it (`InferenceEngine._plan_loaded`),
+            # and a new descent asks again. A re-plan adopted since this check is such a descent: nothing is granted,
+            # and this request runs on its own consent alone, as any request's descent does
+            self.door.daemon.grant_slow_consent(pending)
             return
         raise errors.SlowConsentApiError(self.door.daemon.served_name(), pending)
 
@@ -326,6 +342,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._require_slow_consent(body=body)
             self._send_bytes(200, routes.audio_speech(door, self, body), "audio/wav")
             return None
+        if path == "/v1/plan":
+            return routes.plan(door, self, self._json(), from_query=False)
         if path.startswith("/v1/videos/"):
             body = self._json()
             self._require_slow_consent(body=body)
@@ -335,7 +353,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _serve(self) -> None:
         verb = self.command                     # the request's method, as http.server parsed it
         self.op_id = None
+        self.accept_slow = False                # the request's own consent to a slow plan (_require_slow_consent)
         self.note = None                        # the request's informational note, sent as a header (send_note)
+        self.served_by_plan = False             # a model route: its 200 carries the slow-plan label (send_note)
         self._sse = None
         door = self.door
         door.activity(+1)
@@ -347,6 +367,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"status": "ok", "model": door.daemon.served_name()})
             if verb == "GET" and path == "/v1/models":
                 return self._send_json(200, routes.models(door))
+            if verb == "GET" and path == "/v1/plan":
+                from urllib.parse import parse_qs, urlparse
+                qs = {k: v[-1] for k, v in parse_qs(urlparse(self.path).query).items() if v}
+                return self._send_json(200, routes.plan(door, self, qs, from_query=True))
             if verb == "GET" and path.startswith("/v1/models/"):
                 asked = path[len("/v1/models/"):]
                 if asked != door.daemon.served_name():

@@ -96,13 +96,13 @@ def record(tuned, key: tuple) -> None:
         op = _OP[0]
         if op is not None and (op, line) not in _RECORDED_OPS:
             _RECORDED_OPS.add((op, line))
-            with open(path + ".ops", "a") as fh:
+            with open(path + ".ops", "a", encoding="utf-8") as fh:
                 fh.write(f"{op}\t{line}\n")
                 fh.flush()
         if line in _RECORDED:
             return
         _RECORDED.add(line)
-        with open(path, "a") as fh:
+        with open(path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
             fh.flush()
 
@@ -371,7 +371,7 @@ def _bind_target(hardware: Optional[str], profile: Optional[dict]) -> None:
         path = profile_path(hardware)
         if not path.exists():
             raise RuntimeError(f"census: the hardware profile {hardware!r} is not at {path}; the shadow cannot choose a vendor profile")
-        profile = yaml.safe_load(path.read_text())
+        profile = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not profile:
         return
     devices = profile.get("devices") or []

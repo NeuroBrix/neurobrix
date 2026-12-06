@@ -17,6 +17,7 @@ ZERO HARDCODE: All config from NBX container + Prism hardware profile.
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
+from neurobrix.core.state.residency_tier import WARM_RESIDENCY_TIERS
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -139,9 +140,13 @@ class InferenceEngine:
         self._warm_serving = False  # True if strategy supports persistent weights
         self._topo_path = None     # the container's topology: its flow's phases decide warm serving
         self._device = None        # Primary device string (set during load)
-        self._slow_consent_granted = bool(accept_slow)
+        # slow-plan consent (the owner's rule 11): the daemon's own (`--accept-slow`) consents to every plan and every
+        # descent; a consent to the LOADED plan's pending question (`grant_slow_consent`) covers that plan only, while
+        # it stays loaded (`_plan_loaded` clears it); a new descent needs the request's own (`request_consent`)
+        self._accept_slow = bool(accept_slow)
+        self._slow_consent_granted = False
         self._defer_slow_consent = bool(defer_slow_consent)
-        self._slow_plan_assessment = None
+        self._slow_plan_assessment = None       # the loaded plan's slow-plan assessment (`_plan_loaded`)
         self._prewarm_deferred = False
 
 
@@ -149,14 +154,40 @@ class InferenceEngine:
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
         plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode)
-        stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
-        assessment = stamp_plan(plan, hw_profile)
-        self._slow_plan_assessment = assessment
-        if assessment.requires_slow_consent and not self._slow_consent_granted:
+        try:
+            self._plan_loaded(self._gate_slow(plan, hw_profile))
+        except SlowPlanConsentRequired as asked:
+            self._plan_loaded(asked.assessment)
             if not self._defer_slow_consent:
-                raise SlowPlanConsentRequired(self.model_name, assessment)
+                raise
             self._prewarm_deferred = True
         return plan, resolved_cfg
+
+    def _plan_loaded(self, assessment) -> None:
+        """The daemon now holds a plan whose slow-plan assessment is `assessment` (None: no plan, unloaded): loaded,
+        reloaded, or re-planned after a device out-of-memory (`_adopt_plan`). A consent given to the plan it replaces
+        covered that plan only: it is cleared, and a slow plan asks again (`slow_plan_consent_pending`)."""
+        self._slow_plan_assessment, self._slow_consent_granted = assessment, False
+
+    def _gate_slow(self, plan, hw_profile):
+        """The slow-plan consent of `plan` (the one served at load, or one a request's re-plan gives, `Replan.consent`):
+        returns its assessment when it needs none or the user gave it, else raises `SlowPlanConsentRequired`, the named
+        question. A new plan is a new descent: the consent given to the plan loaded before it does not cover it."""
+        from neurobrix.core.slow_consent import SlowPlanConsentRequired
+        stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
+        assessment = stamp_plan(plan, hw_profile)
+        if assessment.requires_slow_consent and not self._slow_consented():
+            raise SlowPlanConsentRequired(self.model_name, assessment)
+        return assessment
+
+    def _slow_consented(self) -> bool:
+        """Whether a NEW slow plan may run now (a descent: a plan loaded, or one a re-plan gives): the daemon started
+        with `--accept-slow`, or the consent of the request running on this thread (`core.slow_consent.request_consent`).
+        A consent given to the loaded plan's pending question (`grant_slow_consent`) covers that plan only: before, it
+        stayed session-wide, and after one consenting request every later request that ran out of device memory
+        descended to a slower plan unasked."""
+        from neurobrix.core.slow_consent import request_consented
+        return self._accept_slow or request_consented()
 
     def _maybe_prewarm(self) -> None:
         if not self._prewarm_deferred:
@@ -164,15 +195,31 @@ class InferenceEngine:
 
     def slow_plan_consent_pending(self):
         assessment = self._slow_plan_assessment
-        if assessment is not None and assessment.requires_slow_consent and not self._slow_consent_granted:
+        if (assessment is not None and assessment.requires_slow_consent
+                and not (self._accept_slow or self._slow_consent_granted)):
             return assessment
         return None
 
-    def grant_slow_consent(self) -> None:
+    def slow_plan_label(self) -> Optional[str]:
+        """The label of the slow plan the daemon serves now (its strategy as the consent names it), else None: every
+        response it serves carries it (`core.slow_consent.SLOW_PLAN_HEADER`), consented or not."""
+        assessment = self._slow_plan_assessment
+        return str(assessment.strategy_label) if assessment is not None and assessment.requires_slow_consent else None
+
+    def grant_slow_consent(self, asked) -> bool:
+        """Consent to the pending slow plan the caller was asked about (`asked`: the assessment its
+        `slow_plan_consent_pending` check returned): it covers that plan while it stays loaded (`_plan_loaded`). Run on
+        the daemon's engine thread, the one a re-plan is adopted on (`_adopt_plan`), so the plan cannot change under it.
+        Granted only while `asked` is still the loaded plan's assessment (each plan loaded is stamped anew:
+        `stamp_plan`); a plan adopted since the check is a new descent, which this consent never covers: False, nothing
+        granted, and that plan asks for its own consent."""
+        if asked is None or asked is not self._slow_plan_assessment:
+            return False
         self._slow_consent_granted = True
         if self._prewarm_deferred:
             self._prewarm_deferred = False
             self._prewarm()
+        return True
 
     def load(self) -> None:
         """
@@ -208,14 +255,14 @@ class InferenceEngine:
         from neurobrix.processors import open_declared
         open_declared(manifest, cache_path, [c.name for c in neural_components])
         defaults_path = cache_path / "runtime" / "defaults.json"
-        cached_defaults = json.loads(defaults_path.read_text()) if defaults_path.exists() else {}
+        cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
         # Same cascade as the CLI, same refusal. 1024/1024/8 stood here and made
         # the serving path plan for a request nobody sent — and it is the SAME
         # InputConfig the CLI now fills from the request.
         # The container's own output size, as the executor renders it (one authority).
         self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
-        _topo_components = (json.load(open(_topo_path)).get("components") or {}) if _topo_path.exists() else {}
+        _topo_components = (json.load(open(_topo_path, encoding="utf-8")).get("components") or {}) if _topo_path.exists() else {}
         height, width, vae_scale = _container_extent(manifest, cached_defaults, _topo_components)
         num_frames, temporal_compression = _temporal_axis(cached_defaults)
 
@@ -233,7 +280,7 @@ class InferenceEngine:
             vae_scale=vae_scale,
             num_frames=num_frames,
             temporal_compression=temporal_compression,
-            flow=(FlowBindings(json.load(open(_topo_path)), cache_path, manifest.get("model_name"))
+            flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
                   if _topo_path.exists() else None),
             max_context=self.max_context,
         )
@@ -270,7 +317,7 @@ class InferenceEngine:
             declare_hardware_profile(hw_profile)
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
-        self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode)
+        self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         from neurobrix.core.state.kv_tier import kv_tier_for
         self._executor.kv_tier, tier_note = kv_tier_for(self._plan, hw_profile)    # conversations parked off the card
         _log.debug(f"[NeuroBrix] {tier_note}")
@@ -280,7 +327,7 @@ class InferenceEngine:
 
         # Set persistent mode BEFORE setup/execute so GraphExecutors get the flag
         if self._warm_serving:
-            self._executor._persistent_mode = True
+            self._executor.hold_components(True)
 
         self._executor.setup()
 
@@ -549,11 +596,15 @@ class InferenceEngine:
 
     def _execute(self, inputs: Dict[str, Any], **kwargs) -> Dict[str, Any]:
         """One request through the executor with `run`'s recovery armed (cli/commands/run.py arm_replan): a device
-        out-of-memory at a component re-plans once and re-enters there; the daemon then serves under the new plan."""
+        out-of-memory at a component re-plans once and re-enters there, the new plan served warm or cold as this daemon
+        decides (`_resolve_warm_serving`, applied before the executor rebuilds a component); it then serves under it."""
         from neurobrix.cli.commands.run import arm_replan, compiled_sampler
         sampler = compiled_sampler(self.mode)
         arm_replan(self._executor, self.mode, self._container, self._hw_profile, self._input_config,
-                   self._container._cache_path, sampler, self._growth)
+                   self._container._cache_path, sampler, self._growth,
+                   persistent=lambda plan: self._resolve_warm_serving(plan, getattr(self, "_topo_path", None)),
+                   consented=self._slow_consented,
+                   consent=lambda plan: self._gate_slow(plan, self._hw_profile))
         try:
             return self._executor.execute(inputs, **kwargs)
         finally:
@@ -570,33 +621,38 @@ class InferenceEngine:
         resident blocks granted the room its own phase leaves. Served warm because its residency tier was host_pinned,
         Sana on a V100-16GB another process held 12 390 MB of kept the text encoder's 2 610 MB of resident blocks
         beside the transformer's 2 614 MB with 3 452 MB free, out of memory on both engines. Without the topology
-        (a stub plan) the residency tier decides, as it did."""
+        (a stub plan) the residency tier decides, as it did. A tier outside `WARM_RESIDENCY_TIERS` streams from disk
+        and is cold: `disk_stream`, and `host_partial`, whose card part streams exactly as `disk_stream`'s; the pieces
+        it holds in host RAM are kept by their own rule (`RuntimeExecutor.keep_host_tier`), not by warm serving."""
         residency = getattr(plan, "residency_plan", None)
-        if residency is not None and residency.residency_tier == "disk_stream":
+        if residency is not None and residency.residency_tier not in WARM_RESIDENCY_TIERS:
             return False
         if getattr(plan, "loading_mode", "lazy") == "eager":
             return True
         if topo_path is not None and topo_path.exists():
             from neurobrix.core.flow.base import holds_every_component
             engine_of = _branch_door.names("prism", "host_footprint", "engine_of")[0]
-            return bool(holds_every_component(json.load(open(topo_path)), engine_of(self.mode), plan.components))
+            return bool(holds_every_component(json.load(open(topo_path, encoding="utf-8")), engine_of(self.mode), plan.components))
         return residency is not None
 
     def _adopt_plan(self, plan) -> None:
-        """The plan a request re-planned to becomes the daemon's: its device, warm or cold serving, and its status."""
+        """The plan a request re-planned to becomes the daemon's: its device, warm or cold serving (the executor's, decided
+        at the re-plan before it rebuilt a component), and its status."""
         old, self._plan, self._device = self._plan.strategy, plan, plan.primary_device
-        self._warm_serving = self._resolve_warm_serving(plan, getattr(self, "_topo_path", None))
-        self._executor._persistent_mode = self._warm_serving
+        stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
+        self._plan_loaded(stamp_plan(plan, self._hw_profile))   # the consent to the plan it replaces covered that plan
+        self._warm_serving = bool(self._executor._persistent_mode)
         _log.warning(f"[NeuroBrix] the daemon now serves {self.model_name} under the re-planned {plan.strategy} "
                      f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")
 
     def _release_cold_request(self) -> None:
-        """Cold serving (`disk_stream` / legacy lazy): at the end of a request every component's host
-        copy leaves, so the daemon holds ONE copy at a time. Warm residency tiers (`vram_resident`,
-        `remote_vram_spill`, `host_pinned`) keep their corresponding tier resident between requests."""
+        """Cold serving (`disk_stream`, `host_partial` / legacy lazy): at the end of a request every component's
+        host copy leaves, so the daemon holds ONE copy at a time. Warm residency tiers (`WARM_RESIDENCY_TIERS`:
+        `vram_resident`, `remote_vram_spill`, `host_pinned`) keep their corresponding tier resident between requests.
+        The streamed pieces a plan holds in host RAM stay either way (the strategy's `context.keep_host_tier`)."""
         residency = getattr(getattr(self, "_plan", None), "residency_plan", None)
         if residency is not None:
-            if residency.residency_tier != "disk_stream":
+            if residency.residency_tier in WARM_RESIDENCY_TIERS:
                 return
         elif self._warm_serving:
             return
@@ -762,12 +818,10 @@ class InferenceEngine:
         """Release all VRAM. Engine can be re-loaded later."""
         # Clear persistent flags so weights can actually be freed
         if self._executor is not None:
-            for _, executor in self._executor.executors.items():
-                if hasattr(executor, '_persistent'):
-                    executor._persistent = False
-
+            self._executor.hold_components(False)
             for name in list(self._executor.executors.keys()):
                 self._executor._unload_component_weights(name)
+            self._executor.release_host_tiers()     # the streamed pieces held in host RAM, kept across requests
 
         # Memory Manager doctrine order: refs dropped above, then a
         # cycle collection so NBXTensor/arena finalizers actually run
@@ -780,6 +834,7 @@ class InferenceEngine:
         device_empty_cache(self._device)
 
         self._is_loaded = False
+        self._plan_loaded(None)                 # a consent to the unloaded plan covered that plan only
 
     def sync_devices(self) -> None:
         """Wait until every device the plan holds has drained its queued work.

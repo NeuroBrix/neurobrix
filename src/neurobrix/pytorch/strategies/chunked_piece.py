@@ -99,6 +99,17 @@ class ChunkedPiece:
     def _weights(self) -> Any:
         return getattr(self._holder, "_weights", None)
 
+    @property
+    def decoded_constants(self) -> Any:
+        """The stretch's decoded graph constants (`host_held.decoded_constant`): its holder's, which its passes keep
+        theirs in (`host_held._keeper`), one copy for the stretch."""
+        return getattr(self._holder, "decoded_constants", None)
+
+    @decoded_constants.setter
+    def decoded_constants(self, value: Any) -> None:
+        # given back with the plan's host tier (`host_held.drop_decoded_constants`): the holder's, not this wrapper's
+        self._holder.decoded_constants = value
+
     def __getattr__(self, name: str) -> Any:
         # Read-only facts of the piece (`_component_name`, `mode`, `device` ...) are its holder's.
         if name.startswith("__") or name in ("_holder",):

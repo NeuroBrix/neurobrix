@@ -49,7 +49,7 @@ def test_layer_streaming_says_its_tile_and_weights_overflow_the_rung(monkeypatch
     # tiles (Allegro's declared reference, once its container carries the declaration) over the rung.
     reasons = ("vae: its tile and weights still need", "vae: a spatial tile is not the untiled component",
                "vae: its vendor's tiles (mask_sum) need")
-    assert "cuda:0 (589 MB usable)" in line and any(r in line for r in reasons), msg
+    assert "cuda:0 (589 MB are usable there)" in line and any(r in line for r in reasons), msg
 
 
 def _encoder(tmp_path):
@@ -96,7 +96,7 @@ def test_a_compiled_placement_rung_names_the_encoders_decline_and_its_figure(tmp
     s._record_rung_tiling_decline("a component's placement", "cuda:0", 28_639.0, "enc")
     s._tiling_declined["enc"] = "a later rung's reason"            # the last write must not be the one printed
     msg = _refusal(s)
-    assert "a component's placement: no component tile on cuda:0 (28,639 MB usable) — enc: no axis" in msg, msg
+    assert "a component's placement: no component tile on cuda:0 (28,639 MB are usable there) — enc: no axis" in msg, msg
     assert "(s0*s1)" in msg and "a later rung's reason" not in msg, msg
 
 

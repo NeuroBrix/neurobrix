@@ -49,7 +49,7 @@ memory:
   # (7 579 - 157) / 6 215 = 1.19. The live tensors alone are 0.62x the walk: the excess is the pool's parking.
   # Output bit-equal to the judged artefact (7ab1111f). Native on the same request: 10 113 MB (sampled MPS driver).
   # Since 2026-11-03 (the owner 17:22, the maintainer 17:35 7c): MEASURED BY THE ENGINE at each machine's first Triton
-  # launch (autodetect._measure_arena_factor, pytorch/prism/arena_probe) into its generated profile — the hand-run
+  # launch (triton/prism/autodetect._measure_arena_factor, triton/prism/arena_probe) into its generated profile — the hand-run
   # measurement above (1.19) is kept as the reference a first launch is compared with, never served from here. The
   # first such launch on this M4 Pro (TinyLlama triton, 2026-11-03 20:02, output = its reference sha) wrote 1.477.
   triton_arena_activation_factor: null

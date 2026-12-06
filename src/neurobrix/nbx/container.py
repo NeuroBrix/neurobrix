@@ -8,6 +8,7 @@ Category is derived from config.json (_class_name or architectures).
 """
 
 import json
+import os
 import zipfile
 import hashlib
 from pathlib import Path
@@ -40,29 +41,7 @@ from .spec import (
 )
 
 
-def get_category_from_config(config: Dict[str, Any]) -> str:
-    """
-    Get category directly from config.json.
-
-    ZERO HARDCODE: Category IS the value from config, not a mapping.
-    Priority: _class_name > architectures[0] > model_type
-    """
-    # _class_name (diffusers) - USE DIRECTLY
-    class_name = config.get("_class_name")
-    if class_name:
-        return class_name
-
-    # architectures (transformers) - USE DIRECTLY
-    archs = config.get("architectures", [])
-    if archs:
-        return archs[0]
-
-    # model_type (transformers fallback)
-    model_type = config.get("model_type")
-    if model_type:
-        return model_type
-
-    return "unknown"
+from .plan_inputs_extract import component_config_priority, get_category_from_config, require_safe_segment
 
 
 # =============================================================================
@@ -173,53 +152,52 @@ class NBXContainer:
 
         # Component-based storage (UNIVERSAL DETECTION)
         self._components: Dict[str, ComponentData] = {}
+        self._preloaded_shard_sizes: Optional[Dict[str, Dict[str, int]]] = None
 
     @property
     def cache_path(self) -> Optional[Path]:
         """Get the cache path where .nbx was extracted (~/.neurobrix/cache/<name>)."""
         return self._cache_path
 
+    @property
+    def has_preloaded_plan_metadata(self) -> bool:
+        """True when this container carries pre-download plan metadata instead of local weight shards."""
+        return self._preloaded_shard_sizes is not None
+
+    def set_preloaded_plan_metadata(
+        self,
+        shard_sizes: Dict[str, Dict[str, int]],
+        weight_paths: Optional[Dict[str, List[str]]] = None,
+    ) -> None:
+        """Attach preloaded shard sizes and weight paths for weight-free planning."""
+        self._preloaded_shard_sizes = {k: dict(v) for k, v in shard_sizes.items()}
+        for cname, paths in (weight_paths or {}).items():
+            if cname in self._components and paths:
+                self._components[cname].weight_paths = list(paths)
+
     def get_shard_sizes(self) -> Dict[str, Dict[str, int]]:
         """
         Get actual shard sizes from NBX archive.
-        
-        ZERO HARDCODE: Reads real file sizes, no assumptions.
-        
-        Returns:
-            {component_name: {shard_path: size_bytes}}
-        """
-        import zipfile
-        from pathlib import Path
 
+        ZERO HARDCODE: Reads real file sizes, no assumptions.
+        """
+        if self._preloaded_shard_sizes is not None:
+            return {k: dict(v) for k, v in self._preloaded_shard_sizes.items()}
+        import zipfile
         shard_sizes: Dict[str, Dict[str, int]] = {}
         source = Path(self._source_path)
-
-        # Handle both ZIP files and extracted directories
         if source.is_dir():
-            # Already extracted - scan filesystem
             for shard_file in source.rglob("*.safetensors"):
                 rel_path = shard_file.relative_to(source).as_posix()
                 parts = rel_path.split('/')
-                # Format: components/transformer/weights/shard_XXX.safetensors
                 if len(parts) >= 3 and parts[0] == 'components':
-                    comp_name = parts[1]
-                    if comp_name not in shard_sizes:
-                        shard_sizes[comp_name] = {}
-                    shard_sizes[comp_name][rel_path] = shard_file.stat().st_size
+                    shard_sizes.setdefault(parts[1], {})[rel_path] = shard_file.stat().st_size
         else:
-            # ZIP file - read from archive
             with zipfile.ZipFile(str(self._source_path), 'r') as z:
                 for info in z.infolist():
-                    if '.safetensors' in info.filename:
-                        parts = info.filename.split('/')
-                        # Format: components/transformer/weights/block_XXXX.safetensors
-                        if len(parts) >= 3 and parts[0] == 'components':
-                            comp_name = parts[1]
-                            if comp_name not in shard_sizes:
-                                shard_sizes[comp_name] = {}
-                            # ZERO HARDCODE: Real size from ZIP metadata
-                            shard_sizes[comp_name][info.filename] = info.file_size
-
+                    parts = info.filename.split('/')
+                    if '.safetensors' in info.filename and len(parts) >= 3 and parts[0] == 'components':
+                        shard_sizes.setdefault(parts[1], {})[info.filename] = info.file_size
         return shard_sizes
 
     # =========================================================================
@@ -387,14 +365,14 @@ class NBXContainer:
 
         # Read and validate manifest from cache before reading components/graphs
         manifest_path = cache_path / "manifest.json"
-        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
         refuse_unsupported_nbx_container_version(manifest, str(cache_path))
         container._manifest = manifest
 
         # Read config from cache
         config_path = cache_path / "config.json"
         if config_path.exists():
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 container._config = json.load(f)
 
         # The flags the container carries per component (topology.json's
@@ -404,7 +382,7 @@ class NBXContainer:
         topology_path = cache_path / "topology.json"
         if topology_path.exists() and container._manifest:
             from neurobrix.nbx import component_flags
-            with open(topology_path) as f:
+            with open(topology_path, encoding="utf-8") as f:
                 _topology = json.load(f)
             component_flags.register(container._manifest.get("model_name"),
                                      _topology.get("extracted_values"))
@@ -450,7 +428,7 @@ class NBXContainer:
         # graph: what Prism prices as the state kept through a run (state engine step 4).
         if topology_path.exists():
             from neurobrix.core.optim.passes.invariant import stamp_dag
-            with open(topology_path) as f:
+            with open(topology_path, encoding="utf-8") as f:
                 _topo_state = json.load(f)
             for _name, _comp in container._components.items():
                 if _comp.graph is not None:
@@ -486,26 +464,20 @@ class NBXContainer:
 
         CACHE ARCHITECTURE: Reads from ~/.neurobrix/cache/<name>/components/<comp_name>/
         """
-        comp_dir = cache_path / "components" / comp_name
+        safe_comp_name = require_safe_segment(comp_name, field="component_name")
+        components_real = os.path.realpath(str(cache_path / "components"))
+        comp_dir = cache_path / "components" / safe_comp_name
+        comp_real = os.path.realpath(str(comp_dir))
+        if not comp_real.startswith(components_real + os.sep):
+            raise ValueError(f"Unsafe component directory {comp_name!r}")
 
-        # Load config (try config.json, then {name}_config.json, then any *config.json)
+        # Load config using the canonical priority shared with pre-download plan-inputs
         config = {}
-        config_candidates = [
-            comp_dir / "config.json",
-            comp_dir / f"{comp_name}_config.json",
-            comp_dir / "scheduler_config.json",
-            comp_dir / "tokenizer_config.json"
-        ]
-
-        # Also scan for any *config*.json files
-        for f in comp_dir.glob("*config*.json"):
-            if f not in config_candidates:
-                config_candidates.append(f)
-
-        for config_path in config_candidates:
+        available = [f.name for f in comp_dir.glob("*config*.json") if f.is_file()]
+        for config_path in [comp_dir / name for name in component_config_priority(comp_name, available)]:
             if config_path.exists():
                 try:
-                    with open(config_path) as f:
+                    with open(config_path, encoding="utf-8") as f:
                         config = json.load(f)
                     break
                 except Exception:
@@ -517,7 +489,7 @@ class NBXContainer:
         # Load graph.json (neural components only) - TensorDAG format
         graph_path = comp_dir / "graph.json"
         if graph_path.exists():
-            with open(graph_path) as f:
+            with open(graph_path, encoding="utf-8") as f:
                 graph = json.load(f)
         else:
             graph = None
@@ -525,7 +497,7 @@ class NBXContainer:
         # Load profile.json (build-time values - SOURCE OF TRUTH for dtype)
         profile_path = comp_dir / "profile.json"
         if profile_path.exists():
-            with open(profile_path) as f:
+            with open(profile_path, encoding="utf-8") as f:
                 profile = json.load(f)
         else:
             profile = None
@@ -534,7 +506,7 @@ class NBXContainer:
         runtime_path = comp_dir / "runtime.json"
         attributes = None
         if runtime_path.exists():
-            with open(runtime_path) as f:
+            with open(runtime_path, encoding="utf-8") as f:
                 runtime_data = json.load(f)
                 attributes = runtime_data.get("attributes", {})
 
@@ -543,12 +515,14 @@ class NBXContainer:
         weight_paths = []
         if weights_dir.exists():
             for weight_file in weights_dir.glob("*.safetensors"):
+                if not os.path.realpath(str(weight_file)).startswith(comp_real + os.sep):
+                    raise ValueError(f"Unsafe weight file path {weight_file!r}")
                 rel_path = weight_file.relative_to(cache_path).as_posix()
                 weight_paths.append(rel_path)
 
         weights_index = None
         if (comp_dir / "weights_index.json").exists():
-            with open(comp_dir / "weights_index.json") as f:
+            with open(comp_dir / "weights_index.json", encoding="utf-8") as f:
                 weights_index = json.load(f)
 
         # Create ComponentData

@@ -7,6 +7,10 @@ pinned host memory — is not available there: on Metal "pinned" host memory is 
 counted against the same working set as the device (`metal_device.py` `malloc_host`), so the 55 GB
 of Qwen3-30B-A3B's experts would be loaded into the 24 GB the machine has.
 
+The same views serve a DISCRETE card's expert store whose host budget does not pin every expert
+(Prism's `ComponentAllocation.expert_host_pinned_mb`): the experts the plan pins are loaded into pinned
+host memory, the others bound to views of the files (`file_held_keys`), never pinned.
+
 So the loader loads the DENSE part to the device as usual, and binds each routed expert weight to a
 VIEW of its bytes in its shard, mapped privately (copy-on-write, never written): nothing is read at
 load, a miss reads the expert's file pages when the store copies it into a device slot, and those
@@ -29,10 +33,10 @@ from __future__ import annotations
 import mmap
 import os
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterable, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from nbxtensor.io.mapped_shards import ShardMaps
-from neurobrix.core.runtime.expert_residency import routed_layers
+from neurobrix.core.runtime.expert_residency import FILE, expert_host_homes, routed_layers
 from neurobrix.nbx.weight_presence import AbsentWeightError, read_safetensors_header, read_weights_index
 
 
@@ -74,6 +78,65 @@ def expert_loader_keys(dag: dict, binding: Optional[Dict[str, str]], loader_keys
                                 f"not in the load set: {missing[:3]}")
     return out
 
+
+def _key_of(tid: str, binding: Optional[Dict[str, str]]) -> str:
+    name = tid[7:] if tid.startswith("param::") else tid
+    return (binding or {}).get(name, name)
+
+
+def file_held_keys(dag: dict, binding: Optional[Dict[str, str]], loader_keys: Iterable[str], nbx_path, component: str,
+                   pinned_bytes: Optional[int], frequency: Optional[Dict[str, List[int]]] = None
+                   ) -> Tuple[Set[str], Dict[str, Dict[int, str]]]:
+    """(the loader keys read from the files, {layer key: {expert: "pinned" | "file"}}) of a component's routed experts.
+    `pinned_bytes` None: a unified store, every expert read from the files. Otherwise a discrete store whose plan pins
+    that many bytes of experts: they are chosen by `expert_residency.expert_host_homes` (the rule Prism priced the host
+    by: the most routed first per `frequency`, else layer order), one expert's bytes read from its spans; the others
+    are read from the files. The layer key is `routed_layers`'s (the first gate weight id)."""
+    keys = expert_loader_keys(dag, binding, loader_keys)            # every routed expert is in the load set
+    layers = routed_layers(dag or {})
+
+    if pinned_bytes is None:
+        return keys, {layer: {e: FILE for e in range(len(g))} for layer, (g, _u, _d) in layers.items()}
+    g0, u0, d0 = next(iter(layers.values()))
+    spans = locate(nbx_path, component, [_key_of(g0[0], binding), _key_of(u0[0], binding), _key_of(d0[0], binding)])
+    homes = expert_host_homes({layer: len(g) for layer, (g, _u, _d) in layers.items()},
+                              sum(s.nbytes for s in spans.values()), pinned_bytes, frequency)
+    mapped = {_key_of(ids[e], binding) for layer, ids3 in layers.items() for ids in ids3
+              for e, home in homes[layer].items() if home == FILE}
+    return mapped, homes
+
+
+
+def _mapped_from_homes(dag: dict, binding: Optional[Dict[str, str]], component: str,
+                       homes: Dict[str, Dict[int, str]]) -> Set[str]:
+    layers = routed_layers(dag or {})
+    if set(homes) != set(layers) or any(len(homes[l]) != len(g) for l, (g, _u, _d) in layers.items()):
+        raise RuntimeError(
+            f"ZERO FALLBACK: '{component}' plan expert homes disagree with the executed graph's routed layers")
+    return {_key_of(ids[e], binding) for layer, ids3 in layers.items() for ids in ids3
+            for e, home in homes[layer].items() if home == FILE}
+
+
+def split_expert_files(dag: dict, binding: Optional[Dict[str, str]], load_set: Optional[Iterable[str]], nbx_path,
+                       component: str, expert_files: bool, pinned_mb: Optional[float],
+                       homes: Optional[Dict[str, Dict[int, str]]] = None):
+    """Split `load_set` into `(to_load, to_map, homes)` for `GraphExecutor._split_expert_files`."""
+    if not (expert_files or pinned_mb is not None or homes is not None):
+        return load_set, set(), None
+    if load_set is None:
+        raise RuntimeError(
+            f"ZERO FALLBACK: '{component}' maps its routed experts from its files and its load has no key "
+            f"set (no weights index to join the graph to): the experts cannot be told from the dense part")
+    if homes is not None and not expert_files:
+        mapped = _mapped_from_homes(dag, binding, component, homes)
+        return set(load_set) - mapped, mapped, homes
+    from neurobrix.core.runtime.routing_reuse import recorded_frequency
+    layers = routed_layers(dag or {})
+    expected = {layer: len(g) for layer, (g, _u, _d) in layers.items()}
+    pinned = None if expert_files else int(pinned_mb * 1024 * 1024)
+    freq = None if expert_files else recorded_frequency(nbx_path, component, n_experts=expected)
+    mapped, homes = file_held_keys(dag, binding, load_set, nbx_path, component, pinned, freq)
+    return set(load_set) - mapped, mapped, homes
 
 def locate(nbx_path, component: str, keys: Iterable[str]) -> Dict[str, ExpertFileSpan]:
     """{key: its span} for `keys`, read from the component's weights index and each shard's header —
@@ -119,6 +182,13 @@ def held_dtype(stored, compute, engine: str):
     raise RuntimeError(f"ZERO FALLBACK: no engine named {engine!r} (triton, compiled)")
 
 
+def is_stored_in_held_dtype(stored, compute, engine: str) -> bool:
+    """True when `stored` requires no conversion under `compute` on `engine` (file-held views stay byte-exact)."""
+    from nbxtensor.dtype.nbx_dtype import parse_dtype
+    s = parse_dtype(stored)
+    return held_dtype(s, compute, engine) == s
+
+
 def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
                build: Callable[[mmap.mmap, ExpertFileSpan, str], object],
                access: int = mmap.ACCESS_COPY) -> Tuple[Dict[str, object], ShardMaps]:
@@ -136,3 +206,22 @@ def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
                 f"a file-backed expert must be stored in its compute dtype")
         views[key] = build(maps.map(span.shard), span, key)
     return views, maps
+
+
+def compiled_view_builder(compute_dtype):
+    """Return `(held_as, build, access)` for compiled-mode mapped expert file views (lazy torch import)."""
+    import torch
+    from neurobrix.kernels.torch_interop import nbx_dtype_to_torch
+    sf_of = {torch.bfloat16: "BF16", torch.float16: "F16", torch.float32: "F32", torch.float64: "F64"}
+    torch_of = {v: k for k, v in sf_of.items()}
+
+    def held_as(sf):
+        return (sf_of[nbx_dtype_to_torch(held_dtype(torch_of[sf], compute_dtype, "compiled"))]
+                if sf in torch_of else sf)
+
+    def build(m, span, key):
+        dt = torch_of[span.dtype]
+        n = span.nbytes // torch.empty((), dtype=dt).element_size()
+        return torch.frombuffer(m, dtype=dt, count=n, offset=span.offset).view(span.shape)
+
+    return held_as, build, mmap.ACCESS_COPY

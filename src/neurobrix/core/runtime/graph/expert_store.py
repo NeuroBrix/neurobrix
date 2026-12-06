@@ -33,7 +33,8 @@ Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 
 
 class TorchExpertStore:
-    def __init__(self, residency: ExpertResidency, device: torch.device, like: Triple, release=None):
+    def __init__(self, residency: ExpertResidency, device: torch.device, like: Triple, release=None, *,
+                 host_compute_max_tokens: int):
         self.residency = residency
         self.trace = None     # an ExpertTrace (core/runtime/routing_reuse.py) the store notes each decode call into
         # A unified device (no CUDA streams): a missed expert is copied through ONE host staging
@@ -53,14 +54,43 @@ class TorchExpertStore:
         # orders a slot's copy after the work that read its former expert (module docstring).
         self._stream = torch.cuda.Stream(device=self.device) if self.device.type == "cuda" else None
         self.bytes_in = 0
-        # ExpertStore 4, measurement switch (NBX_EXPERT_CPU_DECODE_TOKENS, 0 = off): a dispatch of at most this many
-        # tokens computes its unslotted experts on the host (compiled_sequence.moe_fused_dispatch). A vendor key once
-        # measured; counted in `cpu_experts`.
-        import os
-        self.cpu_decode_tokens = int(os.environ.get("NBX_EXPERT_CPU_DECODE_TOKENS", "0"))
+        # A dispatch of at most this many tokens (decode) computes its experts NOT in a slot on the host, from their
+        # pinned host weights; a larger one uploads them (compiled_sequence.moe_fused_dispatch). The strategy hands the
+        # policy value (`experts.host_compute_max_tokens`, config/system.yml; 0 = never: required, never defaulted).
+        # The counts: `residency` hits and misses are the experts served from the card's slots (a miss = an upload);
+        # a host-computed expert takes no slot and is counted in `cpu_experts` alone, so at decode the slots keep what
+        # the last call above the threshold loaded. Prism prices every miss of the routing record as an upload (the
+        # dearer of the two paths), and the record notes every routed expert (`note_routing`), wherever it computes.
+        self.host_compute_max_tokens = int(host_compute_max_tokens)
         self.cpu_experts = 0
         self._inflight: Dict[Tuple, torch.cuda.Event] = {}   # (layer, expert) -> its prefetch copy's event
         self.hosts: Dict = {}                                 # layer -> host expert reader, registered by its call
+        self.host_homes: Dict = {}    # {layer: {expert: "pinned" | "file"}}, set by its strategy: plan text and log only
+
+    def release_views(self, triple: Triple) -> None:
+        """Give mapped host pages of `triple` back when this store tracks file-held views."""
+        if self._release is not None:
+            for t in triple:
+                self._release(t)
+
+    def run_host_expert(self, weights: Triple, hs_host, token_ids, scores_slice,
+                        w_dtype, compute_dev, output, to_card) -> None:
+        """Compute one off-card expert on the host from its mapped/pinned triple and release file views."""
+        xi = hs_host[token_ids.to("cpu")]
+        eo = (torch.nn.functional.silu(xi @ weights[0].t()) * (xi @ weights[1].t())) @ weights[2].t()
+        self.release_views(weights)
+        if not self.cpu_experts:
+            logging.getLogger(__name__).debug(
+                f"[ExpertStore] decode: experts outside the slots compute on the host "
+                f"(at most {self.host_compute_max_tokens} tokens a call)")
+        self.cpu_experts += 1
+        output.index_add_(0, token_ids, to_card(eo, compute_dev) * scores_slice.to(w_dtype))
+
+    def note_routing(self, layer, routed) -> None:
+        """The call's FULL routed set into the routing reuse curve (core/runtime/routing_reuse.py), once per call and
+        before the card/host split: the one writer of that record, which is kept for good once written."""
+        if self.trace is not None:
+            self.trace.note(layer, routed)
 
     @property
     def slot_bytes(self) -> int:
@@ -70,8 +100,6 @@ class TorchExpertStore:
                 ) -> Tuple[Dict[int, Triple], Dict[int, "torch.cuda.Event"]]:
         """({expert: device triple}, {expert: its copy's event}) for the experts `routed` names — an
         event for every miss copied now and for every hit a prefetch is still copying."""
-        if self.trace is not None:
-            self.trace.note(layer, routed)      # the routing reuse curve (core/runtime/routing_reuse.py)
         slots, missed = self.residency.assign(layer, routed)
         events: Dict[int, torch.cuda.Event] = {}
         for e in slots:
@@ -125,7 +153,7 @@ class TorchExpertStore:
         return len(slots)
 
     def summary(self) -> str:
-        return f"[expert store] {self.residency.summary()} bytes_in={self.bytes_in / 1e9:.2f} GB cpu_experts={self.cpu_experts}"
+        return f"[expert store] {self.residency.summary()} bytes_in={self.bytes_in / 1e9:.2f} GB host_computed={self.cpu_experts}"
 
     def _copy(self, layer, e: int, dst: Triple, src: Triple) -> None:
         for i, (d, s) in enumerate(zip(dst, src)):

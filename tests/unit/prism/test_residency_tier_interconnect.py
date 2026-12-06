@@ -10,6 +10,7 @@ import pytest
 
 from neurobrix.core.state.residency_tier import (
     VALID_RESIDENCY_TIERS,
+    WARM_RESIDENCY_TIERS,
     ResidencyPlan,
     compute_residency_plan,
 )
@@ -411,7 +412,7 @@ def test_inference_engine_status_and_release_cold_request():
         assert status["residency_plan"] == rp.to_dict()
 
         eng._release_cold_request()
-        if tier == "disk_stream":
+        if tier not in WARM_RESIDENCY_TIERS:          # disk_stream, and host_partial whose card part streams as it
             assert eng._warm_serving is False
             assert unloaded == ["unloaded"]
             assert comp._weights_loaded is False

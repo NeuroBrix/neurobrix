@@ -49,7 +49,7 @@ def main():
                       "python": "%d.%d" % sys.version_info[:2],
                       "library": os.path.basename(os.path.realpath(lib)), "library_sha256": libsha},
             "options": OPTIONS, "variants": VARIANTS,
-            "corpus_sha256": open(os.path.join(a.corpus, "CORPUS.sha256")).read().split()[-2:][0],
+            "corpus_sha256": open(os.path.join(a.corpus, "CORPUS.sha256"), encoding="utf-8").read().split()[-2:][0],
             "outputs": {}}
     for v, lang in VARIANTS.items():
         be = EspeakBackend(language=lang, **OPTIONS)

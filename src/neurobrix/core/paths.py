@@ -115,7 +115,7 @@ def read_config() -> dict:
     """The machine's configuration file as one object ({} when there is none): the paths, and the settings a person
     chose (`core.settings`). Refused by name when it cannot be read or is not a JSON object."""
     try:
-        text = CONFIG_FILE.read_text()
+        text = CONFIG_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
     except OSError as exc:                                # pragma: no cover
@@ -337,7 +337,7 @@ def installation_refusals(module_name: str, search_root=None) -> list:
         if not record.exists():
             continue
         try:
-            url = json.loads(record.read_text()).get("url") or ""
+            url = json.loads(record.read_text(encoding="utf-8")).get("url") or ""
         except (OSError, ValueError):
             continue
         if not url.startswith("file://"):

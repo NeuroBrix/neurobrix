@@ -83,7 +83,7 @@ class NBXCache:
         meta_path = cache_path / ".cache_meta.json"
 
         if meta_path.exists():
-            with open(meta_path) as f:
+            with open(meta_path, encoding="utf-8") as f:
                 return json.load(f)
         return None
 
@@ -131,7 +131,7 @@ class NBXCache:
         meta_path = cache_path / ".cache_meta.json"
         if meta_path.exists():
             try:
-                recorded = str((json.loads(meta_path.read_text()) or {}).get("source") or "")
+                recorded = str((json.loads(meta_path.read_text(encoding="utf-8")) or {}).get("source") or "")
             except Exception:                       # noqa: BLE001 — unreadable == unknown
                 recorded = ""
         if recorded:
@@ -196,7 +196,7 @@ class NBXCache:
         # instead of a door (the guardian, 2026-09-26).
         refuse_misnamed(cache_path, _manifest_of_archive(nbx_path))
         if self.is_cached(nbx_path) and not force:
-            with open(cache_path / "manifest.json") as f:
+            with open(cache_path / "manifest.json", encoding="utf-8") as f:
                 refuse_misnamed(cache_path, json.load(f))
             _log.debug(f"[Cache] Using cached: {cache_path}")
             return cache_path
@@ -333,7 +333,7 @@ class NBXCache:
             "total_bytes": total_bytes,
             "total_gb": round(total_bytes / 1e9, 2),
         }
-        with open(cache_path / ".cache_meta.json", 'w') as f:
+        with open(cache_path / ".cache_meta.json", 'w', encoding="utf-8") as f:
             json.dump(cache_meta, f, indent=2)
 
         _log.debug(f"[Cache] Done: {total} files, {total_bytes/1e9:.2f}GB extracted")
@@ -352,7 +352,7 @@ class NBXCache:
             if d.is_dir() and not is_install_artifact(d.name):
                 meta_path = d / ".cache_meta.json"
                 if meta_path.exists():
-                    with open(meta_path) as f:
+                    with open(meta_path, encoding="utf-8") as f:
                         meta = json.load(f)
                     cached.append({
                         "name": d.name,
@@ -442,7 +442,7 @@ def ensure_extracted(nbx_path: Path) -> Path:
     if nbx_path.is_dir():
         manifest_path = nbx_path / "manifest.json"
         if manifest_path.exists():
-            refuse_misnamed(nbx_path, json.loads(manifest_path.read_text()))
+            refuse_misnamed(nbx_path, json.loads(manifest_path.read_text(encoding="utf-8")))
             return nbx_path
         else:
             raise FileNotFoundError(

@@ -76,8 +76,8 @@ NOT_SEMANTIC = {
         "bytes, nbxtensor.memory.layout; the device's largest allocation, the profile) — COST.md section 2",
     ("pytorch/prism/solver.py", "_store_arena_over_allocation"): "Prism's decision on a fact of the library (an expert "
         "store's dense arena, nbxtensor.memory.layout) — COST.md section 2",
-    ("pytorch/prism/autodetect.py", "_measure_arena_factor"): "the engine measuring a profile fact at its first launch "
-        "(the arena's hold over Prism's walk, pytorch/prism/arena_probe): the hold is the library's own peak window",
+    ("triton/prism/autodetect.py", "_measure_arena_factor"): "the engine measuring a profile fact at its first launch "
+        "(the arena's hold over Prism's walk, triton/prism/arena_probe): the hold is the library's own peak window",
     ("pytorch/prism/solver.py", "_arena_door"): "Prism's policy over a plan, reading the two facts above — COST.md "
         "section 2",
     ("pytorch/prism/solver.py", "_arena_mb_of"): "reads the arena bytes the library laid out (ComponentMemory.arena_bytes) "
@@ -91,6 +91,14 @@ NOT_SEMANTIC = {
     ("core/module/temporal_stream_runner.py", "nbytes"): "a parked stream state answering the library's deferred-free "
         "batch (nbxtensor.memory.deferred_frees.DeferredFrees.add reads t.nbytes()) with the device bytes it holds: "
         "none, it waits in host memory; no size is computed",
+    ("pytorch/prism/cpu_config.py", "pinned_cap_mb"): "Prism's ceiling on the host RAM it plans page-locked, a "
+        "residency policy over the profile's RAM figure (as _host_pinned_budget_mb below): no tensor, layout or "
+        "allocation; its Triton twin is held to this entry",
+    ("core/runtime/host_held.py", "pinned_bytes"): "the engine's own tier summing the sizes of the pieces it holds "
+        "page-locked (each piece's nbytes as loaded): no allocation, the lock itself is the library's "
+        "(nbxtensor.memory.pin_host_buffer) or the PyTorch branch's",
+    ("core/runtime/host_held.py", "pinned_in_process"): "the sum of pinned_bytes over the engine's live tiers, read "
+        "by Prism's ceiling above: accounting of the engine's own held pieces, no allocation",
     ("core/state/residency_tier.py", "_host_pinned_budget_mb"): "Prism's host-tier budget in MB, a residency policy "
         "over the profile's host facts (host_measured, cpu.ram_mb, runtime_base_mb): no tensor, layout or allocation; "
         "the library exposes no host budget (its backend.host_memory reads the free RAM, a fact, not a policy)",

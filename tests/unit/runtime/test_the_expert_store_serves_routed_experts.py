@@ -190,7 +190,7 @@ def test_the_compiled_store_hands_out_the_host_bytes_after_evictions():
     gen = torch.Generator().manual_seed(5)
     host = {e: tuple(torch.randn(s, generator=gen).half().pin_memory() for s in ((F, H), (F, H), (H, F)))
             for e in range(E)}
-    store = TorchExpertStore(ExpertResidency(3), torch.device("cuda:0"), host[0])
+    store = TorchExpertStore(ExpertResidency(3), torch.device("cuda:0"), host[0], host_compute_max_tokens=0)
     try:
         for routed in ([0, 1, 2], [2, 5], [6, 7, 1], [0, 3], [5, 6, 7]):
             on_card, events = store.acquire("L", routed, host.__getitem__)

@@ -10,10 +10,14 @@ import sys
 from typing import Any, Optional
 
 from neurobrix import branch_door as _branch_door
+from neurobrix.cli.device_release import given_back
+from neurobrix.process_restart import start_again
 from neurobrix.core.slow_consent import (
     EXIT_SLOW_PLAN_CONSENT_REQUIRED,
+    ENGINE_NAMES,
     SlowPlanConsentRequired,
     build_slow_consent_message,
+    engine_switch_question,
 )
 
 __all__ = [
@@ -22,6 +26,7 @@ __all__ = [
     "add_accept_slow_argument",
     "enforce_cli_slow_consent",
     "gate_run_plan",
+    "offer_the_cpu_plan",
 ]
 
 _log = logging.getLogger(__name__)
@@ -49,9 +54,10 @@ def enforce_cli_slow_consent(
     assessment: Any,
     *,
     accept_slow: bool = False,
+    engine: Optional[str] = None,
 ) -> None:
     """Enforce the CLI slow-plan consent matrix on the process's console (`sys.stdin`, `sys.stderr`, `input`); exits
-    with code 75 if not consented."""
+    with code 75 if not consented. `engine`: the engine the plan runs under when it is not the run's (named)."""
     if not getattr(assessment, "requires_slow_consent", False):
         return
     warning = build_slow_consent_message(
@@ -59,6 +65,7 @@ def enforce_cli_slow_consent(
         str(assessment.strategy_label),
         assessment.estimate_display,
         for_http=False,
+        engine=engine,
     )
     if accept_slow:
         _log.warning("[SlowPlan] %s", warning)
@@ -95,4 +102,35 @@ def gate_run_plan(
         assessment,
         accept_slow=bool(getattr(args, "accept_slow", False)),
     )
+    if assessment.requires_slow_consent:
+        args.accept_slow = True       # consented (the flag, or a yes at the prompt): the run's consent from now on
     return assessment
+
+
+def offer_the_cpu_plan(exc: BaseException, *, forced: bool, accept_slow: bool, model: Optional[str]) -> None:
+    """A command's door, for a refusal that carries the CPU plan of another engine (`core/slow_consent.
+    engine_switch_question`: the Triton engine has no plan that fits the card, the PyTorch engine has the CPU plan).
+    Returns when `exc` carries none. Else it does not return: the engine FORCED by its flag (`forced`), the refusal is
+    said once, without a traceback, and the command exits 1; the engine the command resolved by default, the slow-plan
+    consent is asked for that plan, naming its engine and its estimate (`--accept-slow`, a yes at the prompt, else exit
+    75), and given it the command starts again under that engine, said in one line — a fresh process, since one
+    process runs one branch (`branch_door.choose`); the Triton branch never imports torch, with this process's
+    command arguments."""
+    question = engine_switch_question(exc, str(model or "model"))
+    if question is None:
+        return
+    if forced:
+        _log.error(f"Error: {question.refusal or exc}")
+        sys.exit(1)
+    if not accept_slow:
+        enforce_cli_slow_consent(question.model, question.assessment, accept_slow=False, engine=question.engine)
+    name, flag = ENGINE_NAMES[question.engine]
+    sys.stderr.write(f"No plan of the Triton engine fits the memory free on the card: running "
+                     f"{question.assessment.strategy_label} under the {name} engine (--{flag}), as consented.\n")
+    sys.stderr.flush()
+    sys.stdout.flush()
+    args = sys.argv[1:]
+    # the card given back first (`process_restart.start_again`): by the exec, or, where none replaces the process,
+    # by the refused run's objects dropped and its devices given back before the child starts
+    start_again([sys.executable, "-m", "neurobrix", *args, f"--{flag}",
+                 *([] if "--accept-slow" in args else ["--accept-slow"])], release=given_back(exc))

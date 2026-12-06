@@ -21,6 +21,6 @@ def log_topk(logits: torch.Tensor, step: int, tag: str = "") -> None:
     vals = [float(x) for x in top.values]
     rec = {"engine": "torch", "step": int(step), "ids": [int(i) for i in top.indices],
            "vals": [round(v, 6) for v in vals], "margin12": round(vals[0] - vals[1], 6), "tag": tag}
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         json.dump(rec, f)
         f.write("\n")

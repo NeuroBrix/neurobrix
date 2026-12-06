@@ -51,6 +51,13 @@ def measure_owed(mode, ranked, container, profile, busy_caps=None) -> None:
         profile.host_measured = load_profile(hw).host_measured
 
 
+def eligible(candidates, declined_why) -> list:
+    """`candidates` less those the cascade turns down before they are weighed (`declined_why(name)` not None: the
+    solver's `_declined_why`) — what is priced. A declined streamed candidate priced first ran its reload probe on a busy
+    card, and a probe that failed stopped the selection before the CPU plan the descent was for."""
+    return [c for c in candidates if declined_why(c[1]) is None]
+
+
 def each_rank_priced(ranked, priced, estimates):
     """`ranked` (rank by rank, `order_candidates`) yielded in order, except that a rank the selection reaches after the
     best one is priced before it is ordered: what that rank owes is measured and its candidates timed (`priced(group)`,
@@ -80,7 +87,7 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     from neurobrix.triton.prism.loader import vendor_block
     from nbxtensor.backend import host_measure as H      # the library's measures (review finding-4: numpy measures are its own)
     import time as _time
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     stated = {**((vendor_block(devices[0], "host_measured") if devices else None) or {}), **(data.get("host_measured") or {})}
     if "host_matmul_gflops" in stated:
@@ -88,7 +95,7 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     launch_lines.say("host")
     q = A.FIRST_LAUNCH
     data.setdefault("host_measured", {}).update({
-        "source": f"measured {_time.strftime('%Y-%m-%d %H:%M:%S %Z')} when a host-held plan was first priced on this "
+        "source": f"measured {_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())} when a host-held plan was first priced on this "
                   f"machine (autodetect, quick)",
         "host_matmul_gflops": round(H.host_matmul_gflops(q["host_gemm_n"])),
         "host_memory_gbps": round(H.host_memory_gbps(q["host_copy_bytes"]))})
@@ -114,12 +121,15 @@ def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=
     if path is None:
         return []
     from neurobrix.triton.prism.loader import vendor_block
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     if not devices:
         return []
     probes = []                  # the reload probes owed, decided first: what is said is what is done
     from neurobrix.core.paths import cache_dir
+    from neurobrix.nbx.atomic_install import is_install_artifact
+    # the cache's models, never an installation's staging tree or aside (its weights index may be empty mid-extraction)
+    cached = [r for r in Path(cache_dir()).glob("*") if not is_install_artifact(r.name)]
     held = (data.get("host_measured"), vendor_block(devices[0], "host_measured"))
     wanted = None if container_dir is None else {
         A.stored_major(container_dir, c.name) for c in (Path(container_dir) / "components").glob("*")}
@@ -133,7 +143,7 @@ def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=
         if any((((b or {}).get("weight_reload_gbps") or {}).get(engine) or {}).get(st) for b in held):
             continue
         # the asked model's own component first; the rate is the machine's: another's when none is large enough
-        for roots in ([Path(container_dir)] if container_dir is not None else [], list(Path(cache_dir()).glob("*"))):
+        for roots in ([Path(container_dir)] if container_dir is not None else [], cached):
             comps = sorted((sum(f.stat().st_size for f in c.rglob("*.safetensors")), str(c.parent.parent), c.name)
                            for root in roots for c in (root / "components").glob("*")
                            if A.stored_major(c.parent.parent, c.name) == name)

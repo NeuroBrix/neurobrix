@@ -17,7 +17,7 @@ import json
 import gc
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from neurobrix.core.runtime.loader import RuntimePackage
 
@@ -41,6 +41,11 @@ from neurobrix import branch_door as _branch_door      # Prism's names are asked
 from neurobrix.core.runtime.torch_allocator import (configure_torch_allocator, configure_memory_fraction,
                                                     bound_to_imposed_rung)
 from neurobrix.core.runtime.phase_trace import load_span
+
+
+#: what a run without consent to a slow plan is told when a plan ran out of device memory and Prism has no other on the
+#: card it judges to fit: the consent lets it descend below that plan, down to the CPU (`Replan.consented`)
+_DESCENT_NEEDS_CONSENT = "; consent to a slow plan (--accept-slow) lets the run descend to a slower one, down to the CPU"
 
 
 def _release_device_memory(mode: str, device, component_released: bool = False) -> None:
@@ -79,7 +84,8 @@ class RuntimeExecutor:
     """
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
 
-    def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "compiled"):
+    def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "compiled",
+                 keep_host_tier: bool = False):
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
@@ -140,9 +146,14 @@ class RuntimeExecutor:
         # Persistent mode: when True, FlowContext propagates _persistent to GraphExecutors
         # so cleanup() preserves weights in VRAM. Set by serving layer for warm strategies.
         self._persistent_mode = False
+        # A serving daemon's: the streamed pieces Prism holds in host RAM stay between requests, warm or cold serving
+        # alike, until `release_host_tiers` (the model's unload, the daemon's stop, a re-plan). False: a one-shot run
+        # gives them back with their component.
+        self.keep_host_tier = keep_host_tier
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
+        self._oom_strategies = set()       # the plans' strategies that ran out of device memory in this run
 
     def _get_loop_id(self) -> str:
         """Get loop_id from variables.json contract. ZERO HARDCODE."""
@@ -434,7 +445,7 @@ class RuntimeExecutor:
 
         self._arm_random_streams(inputs, merged_defaults)
         self._flow_ctx = ctx
-        self._completed, self._replanned = set(), set()
+        self._completed, self._replanned, self._oom_strategies = set(), set(), set()
         # Get and execute flow handler
         handler = self._create_flow_handler(flow_type, ctx)
         try:
@@ -596,7 +607,7 @@ class RuntimeExecutor:
                     io = self._graph_io.get(comp_name)
                     ppath = components_dir / comp_name / "profile.json"
                     if io is not None:
-                        engine = (TilingEngine.from_graph(io, json.loads(ppath.read_text()))
+                        engine = (TilingEngine.from_graph(io, json.loads(ppath.read_text(encoding="utf-8")))
                                   if ppath.exists() else None)
                     else:
                         engine = TilingEngine.from_component_config(
@@ -1009,7 +1020,7 @@ class RuntimeExecutor:
         tokenizer_config_path = cache_path / module_path / "tokenizer_config.json"
         if tokenizer_config_path.exists():
             try:
-                with open(tokenizer_config_path) as f:
+                with open(tokenizer_config_path, encoding="utf-8") as f:
                     tokenizer_config = json.load(f)
                 max_length = tokenizer_config.get("model_max_length")
                 if max_length is not None:
@@ -1108,56 +1119,39 @@ class RuntimeExecutor:
             return self.plan.components.get(comp_name)
         return None
 
+    @staticmethod
+    def _allocation_entry(alloc) -> Dict[str, Any]:
+        if hasattr(alloc, 'device'):
+            return {
+                'device': str(alloc.device),
+                'shard_map': getattr(alloc, 'shard_map', {}),
+                'dtype': getattr(alloc, 'dtype', None),
+                'strategy': getattr(alloc, 'strategy', 'single_gpu'),
+                'resident_weight_mb': float(getattr(alloc, 'resident_weight_mb', 0.0)),
+                'expert_cache_mb': float(getattr(alloc, 'expert_cache_mb', 0.0)),
+                'expert_files': bool(getattr(alloc, 'expert_files', False)),
+                'expert_host_pinned_mb': getattr(alloc, 'expert_host_pinned_mb', None),
+                'expert_host_homes': getattr(alloc, 'expert_host_homes', None),
+                'expert_frequency': getattr(alloc, 'expert_frequency', None),
+                'expert_cards': {k: dict(v) for k, v in (getattr(alloc, 'expert_cards', None) or {}).items()},
+            }
+        is_pair = isinstance(alloc, tuple) and len(alloc) >= 2
+        return {
+            'device': alloc[0] if is_pair else str(alloc),
+            'shard_map': alloc[1] if is_pair else {},
+            'dtype': (alloc[2] if len(alloc) > 2 else None) if is_pair else None,
+            'strategy': (alloc[3] if len(alloc) > 3 else 'single_gpu') if is_pair else 'single_gpu',
+            'resident_weight_mb': 0.0, 'expert_cache_mb': 0.0, 'expert_files': False,
+            'expert_host_pinned_mb': None, 'expert_host_homes': None, 'expert_frequency': None, 'expert_cards': {},
+        }
+
     def _init_strategy(self) -> None:
         """Initialize execution strategy from Prism's allocation decision."""
         allocations = {}
         for comp_name in self.executors:
             alloc = self._get_allocation(comp_name)
             if alloc is not None:
-                if hasattr(alloc, 'device'):
-                    device = str(alloc.device)
-                    # FIX: Use correct field name 'shard_map' (not 'shard_allocations')
-                    shard_map = getattr(alloc, 'shard_map', {})
-                    # FIX: Propagate dtype from allocation
-                    dtype = getattr(alloc, 'dtype', None)
-                    # FIX: Get strategy from allocation
-                    strategy = getattr(alloc, 'strategy', 'single_gpu')
-                    # zero3: the weights Prism keeps resident on the card across passes
-                    resident_weight_mb = float(getattr(alloc, 'resident_weight_mb', 0.0))
-                    # expert_store: the expert cache Prism sizes on the card beside the dense part
-                    expert_cache_mb = float(getattr(alloc, 'expert_cache_mb', 0.0))
-                    # expert_store on a unified device: the experts are mapped from the files
-                    expert_files = bool(getattr(alloc, 'expert_files', False))
-                    # expert_store on several cards (S3): {card: {"blocks", "cache_mb", "experts"}} held whole there
-                    expert_cards = {k: dict(v) for k, v in (getattr(alloc, 'expert_cards', None) or {}).items()}
-                elif isinstance(alloc, tuple) and len(alloc) >= 2:
-                    device, shard_map = alloc[0], alloc[1]
-                    dtype = alloc[2] if len(alloc) > 2 else None
-                    strategy = alloc[3] if len(alloc) > 3 else 'single_gpu'
-                    resident_weight_mb = 0.0
-                    expert_cache_mb = 0.0
-                    expert_files = False
-                    expert_cards = {}
-                else:
-                    device = str(alloc)
-                    shard_map = {}
-                    dtype = None
-                    strategy = 'single_gpu'
-                    resident_weight_mb = 0.0
-                    expert_cache_mb = 0.0
-                    expert_files = False
-                    expert_cards = {}
-                # Store all allocation info including dtype and strategy
-                allocations[comp_name] = {
-                    'device': device,
-                    'shard_map': shard_map,
-                    'dtype': dtype,
-                    'strategy': strategy,
-                    'resident_weight_mb': resident_weight_mb,
-                    'expert_cache_mb': expert_cache_mb,
-                    'expert_files': expert_files,
-                    'expert_cards': expert_cards,
-                }
+                allocations[comp_name] = self._allocation_entry(alloc)
 
         for _n, _a in allocations.items():     # what each component executes under, as the strategy will read it
             logger.debug(f"[Strategy] {_n}: {_a['strategy']} on {_a['device']}"
@@ -1172,20 +1166,16 @@ class RuntimeExecutor:
             topology=self.pkg.topology,
             runtime_package=self.pkg,
             loading_mode=getattr(self.plan, 'loading_mode', 'lazy'),
-            transient_components=frozenset(
-                getattr(self.plan, "transient_components", None) or ()),
-            layer_segments=dict(
-                getattr(self.plan, "layer_stream_plan", None) or {}),
-            layer_graphs=dict(
-                getattr(self.plan, "layer_stream_graph", None) or {}),
-            layer_moe=dict(
-                getattr(self.plan, "layer_stream_moe", None) or {}),
-            layer_chunks=dict(
-                getattr(self.plan, "layer_stream_chunks", None) or {}),
-            layer_swapped=frozenset(
-                getattr(self.plan, "layer_stream_swapped", None) or ()),
+            transient_components=frozenset(getattr(self.plan, "transient_components", None) or ()),
+            layer_segments=dict(getattr(self.plan, "layer_stream_plan", None) or {}),
+            layer_graphs=dict(getattr(self.plan, "layer_stream_graph", None) or {}),
+            layer_moe=dict(getattr(self.plan, "layer_stream_moe", None) or {}),
+            layer_chunks=dict(getattr(self.plan, "layer_stream_chunks", None) or {}),
+            layer_swapped=frozenset(getattr(self.plan, "layer_stream_swapped", None) or ()),
             layer_resident={k: frozenset(v) for k, v in
                             (getattr(self.plan, "layer_stream_resident", None) or {}).items()},
+            layer_host_held=dict(getattr(self.plan, "layer_stream_host_held", None) or {}),
+            cpu_ram_mb=int(getattr(self.plan, "cpu_ram_mb", 0) or 0), keep_host_tier=self.keep_host_tier,
             mode=self.mode,
             residency_plan=getattr(self.plan, "residency_plan", None),
         )
@@ -1199,10 +1189,14 @@ class RuntimeExecutor:
         self,
         comp_name: str,
         phase: str = "default",
-        loop_timestep: Optional[torch.Tensor] = None
+        loop_timestep: Optional[torch.Tensor] = None,
+        still: Optional[Callable[[], bool]] = None,
     ) -> Optional[Any]:
         """Execute a single component, the one component boundary of both engines' flows: a device out-of-memory there,
-        the recovery armed (`self.replan`), re-plans once and calls it again from this frame, finished outputs kept."""
+        the recovery armed (`self.replan`), re-plans once and calls it again from this frame, finished outputs kept.
+        `still`: the caller's test that the adopted plan still runs the call as the caller staged it (a guidance
+        engine's batch of both branches); False after a re-plan, the call is not retried here: `replan.Restaged` is
+        raised and the caller stages it again."""
         while True:
             try:
                 output = self._execute_component_call(comp_name, phase, loop_timestep)
@@ -1211,20 +1205,79 @@ class RuntimeExecutor:
                 if self.replan is None or not self.replan.is_device_oom(exc):
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
-                if comp_name in self._replanned:
+                # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
+                # ladder is finite (each re-plan declines one more strategy), its end the CPU
+                if comp_name in self._replanned and not self._slow_consented():
                     raise RuntimeError(
-                        f"{comp_name} ran out of device memory again after its one re-plan in this run ({failure}); "
-                        f"a component is re-planned once, never in a loop: this model cannot run on this machine "
-                        f"under the plan Prism gives it now") from exc
+                        f"{comp_name} ran out of device memory again after its one re-plan in this run ({failure}): "
+                        f"the plan Prism gives it now needs more device memory than is free; a component is "
+                        f"re-planned once, never in a loop{_DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
+            self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
             self._replan_after_oom(comp_name, failure)
+            if still is not None and not still():
+                from neurobrix.core.runtime.replan import Restaged
+                raise Restaged(f"{comp_name}: the adopted plan runs this call as its caller stages it again")
         self._completed.add(comp_name)
         return output
+
+    def hold_components(self, persistent: bool) -> None:
+        """Warm (True) or cold serving: whether every component executor keeps its weights between requests
+        (`_persistent`), the flag the executors built from now on take (`_build_executor`) and the one the flow running
+        now releases by (`FlowContext.persistent_mode`). Said by the serving daemon, and by a re-plan it armed."""
+        self._persistent_mode = bool(persistent)
+        for ex in self.executors.values():
+            ex._persistent = self._persistent_mode
+        if self._flow_ctx is not None:
+            self._flow_ctx.persistent_mode = self._persistent_mode
+
+    def _slow_consented(self) -> bool:
+        """The user consented to a slow plan (`Replan.consented`): a plan that ran out of device memory is then declined
+        and the run descends the ladder, never refused while a slower rung can run it (the owner's rule 11)."""
+        return bool(self.replan is not None and self.replan.consented is not None and self.replan.consented())
+
+    def _replanned_plan(self, comp_name: str, said: str, held: dict, again: bool = False):
+        """Prism's plan for the run after `comp_name`'s device out-of-memory, or the run's named refusal: Prism refuses,
+        gives the same plan for the components left, or moves a component that holds state between its calls. With the
+        user's consent to a slow plan the same plan is not the end, nor is a component's out-of-memory `again` after its
+        re-plan: Prism is asked below every strategy that failed in this run (`solve(declined=...)`) — one more each
+        time, so the descent is finite — down to CPU offload, then the CPU. The plan given passes the slow-plan consent
+        (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
+        from neurobrix.core.runtime.replan import signature
+        self._oom_strategies.add(self.plan.strategy)
+        left = [c for c in self.executors if c == comp_name or c not in self._completed]
+
+        def asked(**below):
+            try:
+                plan = self.replan.solve(**below)
+            except RuntimeError as refusal:
+                where = (f"below {', '.join(sorted(self._oom_strategies))} (out of device memory in this run)"
+                         if below else "with it")
+                raise RuntimeError(f"{said}; re-planned {where}, Prism refuses:\n{refusal}") from refusal
+            moved = [c for c in self.executors if signature(self.plan, c) != signature(plan, c)]
+            return plan, moved, not any(c in moved for c in left)
+
+        below = dict(declined=tuple(sorted(self._oom_strategies)))
+        new_plan, changed, same = asked(**(below if again else {}))
+        if same and not again and self._slow_consented():
+            new_plan, changed, same = asked(**below)
+        if same:
+            raise RuntimeError(
+                f"{said}; re-planned with it, Prism gives the same plan ({new_plan.strategy}) for the components left "
+                f"({', '.join(left)}): nothing else to try in this run — that plan needs more device memory than is free"
+                + ("" if self._slow_consented() else _DESCENT_NEEDS_CONSENT))
+        if any(c in held for c in changed):
+            raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
+                               f"which holds state between its calls: not rebuilt mid-run — the next run plans with it")
+        if self.replan.consent is not None:
+            self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
+        return new_plan, changed
 
     def _replan_after_oom(self, comp_name: str, failure: str) -> None:
         """Growth recorded, every component unloaded and the cache released, Prism asked again; its plan applied where it
         changes a component left, else (or on Prism's refusal) the run's named refusal."""
-        from neurobrix.core.runtime.replan import held_state, signature
+        from neurobrix.core.runtime.replan import held_state
+        again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)
         grown = self.replan.record_growth()
         said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
@@ -1234,27 +1287,27 @@ class RuntimeExecutor:
             raise RuntimeError(f"{said}; {comp_name} holds state between its calls ({', '.join(held[comp_name])}), so "
                                f"its failed call cannot be run again in this run: the next run plans with the record")
         loaded = [c for c, e in self.executors.items() if getattr(e, "_weights_loaded", False) and c != comp_name]
+        was_warm = self._persistent_mode
+        # a warm daemon's components keep their weights through an unload (`_unload_component_weights`): released cold,
+        # so the re-plan reads a card they no longer hold; the new plan's decision is taken below
+        self.hold_components(False)
         for name, ex in list(self.executors.items()):
             self._unload_component_weights(name)
             getattr(ex, "release_invariant_state", lambda: None)()
         # every component released: the re-plan reads the card's free memory, the range's free chunks returned
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
         try:
-            new_plan = self.replan.solve()
-        except RuntimeError as refusal:
-            raise RuntimeError(f"{said}; re-planned with it, Prism refuses:\n{refusal}") from refusal
-        left = [c for c in self.executors if c == comp_name or c not in self._completed]
-        changed = [c for c in self.executors if signature(self.plan, c) != signature(new_plan, c)]
-        if not any(c in changed for c in left):
-            raise RuntimeError(
-                f"{said}; re-planned with it, Prism gives the same plan ({new_plan.strategy}) for the components left "
-                f"({', '.join(left)}): nothing else to try in this run — this model cannot run on this machine as planned")
-        if any(c in held for c in changed):
-            raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
-                               f"which holds state between its calls: not rebuilt mid-run — the next run plans with it")
+            new_plan, changed = self._replanned_plan(comp_name, said, held, again=again)
+        except RuntimeError:
+            self.hold_components(was_warm)          # refused: the daemon keeps the decision it had
+            raise
         old_strategy, self.plan, self._strategy_name = self.plan.strategy, new_plan, new_plan.strategy
         from neurobrix.core.workspace import adopt_load_ceiling
         adopt_load_ceiling(self.plan)          # the loads again under the new plan read at its ceiling
+        # a daemon's warm or cold decision for the new plan (a run's persistence as it was), before any executor is
+        # rebuilt (`_build_executor` copies it): a plan priced phase by phase is served cold, its components never held
+        # together
+        self.hold_components(self.replan.persistent(new_plan) if self.replan.persistent is not None else was_warm)
         for c in changed:
             self.executors[c] = self._build_executor(c)
             self.__dict__.get("_stream_runtime", {}).pop(c, None)      # its stream pieces borrowed the old executor
@@ -1262,12 +1315,30 @@ class RuntimeExecutor:
         self._flow_ctx.plan, self._flow_ctx.strategy = self.plan, self.strategy
         self._input_synthesizer.plan = self.plan
         self._apply_plan_tiling(components=set(changed))
-        for c in loaded:            # what the flow had loaded is loaded again, under the new plan (flows may run it directly)
-            self._ensure_weights_loaded(c)
+        for c in self._held_beside_after_replan(comp_name, loaded):
+            self._ensure_weights_loaded(c)      # loaded again under the new plan (flows may run it directly)
         note = (f"[Prism] re-planned after a device out-of-memory: {said}; plan {old_strategy} -> {new_plan.strategy}, "
                 f"re-placed {', '.join(changed)}; the flow re-enters at {comp_name}, the outputs of "
                 f"{', '.join(sorted(self._completed - {comp_name})) or 'no finished component'} kept")
         logger.warning(note)                # a fact the user must know: shown whatever the level (nbxtensor.terminal)
+
+    def _held_beside_after_replan(self, comp_name: str, loaded: list) -> list:
+        """Which of `loaded` (what the flow had loaded when `comp_name` ran out of device memory) the new plan holds
+        beside `comp_name` as it re-enters: all of them under a warm plan, or a flow that declares no phases (Prism
+        prices them together, the SUM); under a cold plan, those of the phases that hold `comp_name` and those no phase
+        names — the flow's phases Prism priced the plan by (`core/flow/base.py resident_together`, `_phase_peak`). A
+        cold replacement reloaded the warm plan's whole set before the retry: a text encoder and a transformer held
+        beside the VAE that plan budgets alone."""
+        if self._persistent_mode:
+            return list(loaded)
+        from neurobrix.core.flow.base import resident_together
+        engine = _branch_door.module("prism", "host_footprint").engine_of(self.mode)
+        phases = resident_together(self.pkg.topology, engine, served=self.replan.persistent is not None)
+        named = set().union(*phases) if phases else set()
+        if comp_name not in named:
+            return list(loaded)
+        beside = set().union(*(ph for ph in phases if comp_name in ph))
+        return [c for c in loaded if c in beside or c not in named]
 
     def _execute_component_call(self, comp_name: str, phase: str, loop_timestep) -> Optional[Any]:
         """One call of a single component. ZERO HARDCODE."""
@@ -1733,6 +1804,15 @@ class RuntimeExecutor:
             # holding device memory leave before the next component (mochi's VAE met 1-2 GB of them on Metal)
             _release_device_memory(self.mode, getattr(executor, "device", None), component_released=True)
 
+    def release_host_tiers(self) -> None:
+        """Every component's streamed pieces held in host RAM given back (the strategy's `release_host_tier`): at a
+        re-plan, before Prism reads the free host RAM and the strategy is replaced, and at a serving daemon's unload
+        or stop. A strategy that holds none has nothing to give back."""
+        release = getattr(self.strategy, "release_host_tier", None)
+        if release is not None:
+            for name in self.executors:
+                release(name)
+
     # ========== UTILITY METHODS ==========
 
     def _get_primary_device(self) -> str:
@@ -1762,7 +1842,7 @@ class RuntimeExecutor:
                 f"Model graph invalid. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
             )
 
-        with open(graph_path) as f:
+        with open(graph_path, encoding="utf-8") as f:
             dag = json.load(f)
         # The graph binds by the same names: every `param::`/`buffer::` id the parser can read is its
         # fixed point (a lifted literal, `constant_T_*`, carries no module path and is no name).
