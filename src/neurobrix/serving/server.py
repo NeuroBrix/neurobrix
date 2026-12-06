@@ -403,6 +403,9 @@ class ServingDaemon:
     def grant_slow_consent(self) -> None:
         self._worker.call(self._engine.grant_slow_consent, "grant_slow_consent")
 
+    def slow_plan_label(self) -> Optional[str]:
+        return self._engine.slow_plan_label()
+
     def served_name(self) -> str:
         """The one name of the model this daemon serves (the API's model id): the hub name `import` recorded
         beside its cache entry, else (an entry installed before 0.6.3) the entry's name (neurobrix/nbx/names.py)."""

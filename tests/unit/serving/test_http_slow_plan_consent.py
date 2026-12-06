@@ -37,6 +37,9 @@ class _FakeDaemon:
             return self._assessment
         return None
 
+    def slow_plan_label(self):
+        return self._assessment.strategy_label if self._assessment.requires_slow_consent else None
+
     def grant_slow_consent(self) -> None:
         self._granted = True
         self._engine._slow_consent_granted = True
@@ -148,7 +151,7 @@ def test_http_header_grants_session_consent(monkeypatch):
         assert body["ok"] is True
         assert daemon.grant_calls == 1
 
-        # Subsequent request without header now succeeds (session-level consent)
+        # Subsequent request without header now succeeds: the grant covers the loaded plan while it stays loaded
         st2, body2 = _request(
             f"{base}/v1/chat/completions",
             method="POST",

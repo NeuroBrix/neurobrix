@@ -49,11 +49,22 @@ def zero3_window_mb(blocks: dict, resident_mb: Optional[float] = 0.0) -> float:
     return max(sum(largest[:2]), 0.0 if held else block + max(nonblock, default=0.0))
 
 
-def zero3_admission_mb(window_mb: float, store_floor: Optional[Tuple[float, float, float]]) -> float:
-    """What zero3 admission charges beside a component's activations: its window, or — for a routed component its grant
-    can serve as an expert store (no block streamed; `store_floor`: its dense part, the widest `top_k` experts, every
-    routed expert, else None) — the lesser of the window and that store's floor."""
-    return window_mb if store_floor is None else min(window_mb, store_floor[0] + store_floor[1])
+def expert_store_takes(store_floor: Optional[Tuple[float, float, float]], room_mb: float, weight_mb: float) -> bool:
+    """Whether the grant serves a routed component as an expert store in `room_mb` (`store_floor`: its dense part, the
+    widest `top_k` experts, every routed expert, else None — it cannot be one): that floor fits the room and its whole
+    weight `weight_mb` does not (where every weight fits, zero3 keeps them all resident). The one condition the grant
+    (`_expert_store_budget`) and zero3 admission (`zero3_admission_mb`) both read."""
+    return store_floor is not None and store_floor[0] + store_floor[1] <= room_mb < weight_mb
+
+
+def zero3_admission_mb(window_mb: float, store_floor: Optional[Tuple[float, float, float]], room_mb: float,
+                       weight_mb: float) -> float:
+    """What zero3 admission charges beside a component's activations in `room_mb` (the usable part less them): its
+    window — or, for a routed component the grant serves as an expert store in that room (`expert_store_takes`: no block
+    streamed), that store's floor. Before, a routed component was charged the lesser of the two whatever the room: one
+    whose floor overflowed the room, or whose whole weight fit it, was admitted at the floor, the grant kept it zero3,
+    and `zero3_grant_mb` streamed a window wider than the room with nothing resident — out of memory at run."""
+    return store_floor[0] + store_floor[1] if expert_store_takes(store_floor, room_mb, weight_mb) else window_mb
 
 
 def zero3_grant_mb(blocks: dict, room_mb: float, weight_mb: float) -> Tuple[float, float]:

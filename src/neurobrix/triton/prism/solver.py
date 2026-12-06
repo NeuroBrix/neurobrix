@@ -25,7 +25,7 @@ from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
-from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_grant_mb, zero3_window_mb
+from neurobrix.triton.prism.zero3_window import expert_store_takes, held_blocks, zero3_admission_mb, zero3_grant_mb, zero3_window_mb
 from neurobrix.triton.prism.per_card_kv import (
     compute_fgp_drain_costs_mb, compute_kv_floor_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_card_room_map, load_kv_cache_plan_dict, make_pages_policy_decision,
@@ -1595,8 +1595,8 @@ class PrismSolver:
         floor = self._expert_store_floor(name, weight_mb, mult)
         if floor is None:
             return None
-        dense_mb, floor_mb, routed_mb = floor
-        if not (dense_mb + floor_mb <= room_mb < weight_mb):
+        dense_mb, _, routed_mb = floor
+        if not expert_store_takes(floor, room_mb, weight_mb):
             return None
         cache_mb = float(int(min(room_mb - dense_mb, routed_mb)))
         return dense_mb, cache_mb
@@ -7504,9 +7504,11 @@ class PrismSolver:
         # (Sana 4Kpx compiled on mps, torch.cuda.set_device, 2026-09-21).
         # Selection consults the same device door the budget does.
         if (not _device_is_unified(largest.device_string, profile)
-                and self._live_activation_mb(mem, largest) + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, real_weight, cost_mult)) <= usable):
-            # charged its window, or a routed component its expert store's floor (`zero3_admission_mb`): the grant
-            # serves it as a store, and charged its full window it left zero3 before the grant could convert it
+                and self._live_activation_mb(mem, largest) + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, real_weight, cost_mult), usable - self._live_activation_mb(mem, largest), real_weight) <= usable):
+            # charged its window, or a routed component its expert store's floor where the grant serves it as a store
+            # in this room (`zero3_admission_mb`, `expert_store_takes` — the grant's one condition): charged its full
+            # window it left zero3 before the grant could convert it; charged the floor where the grant then kept it
+            # zero3, it streamed a window wider than the room with nothing resident
             return (f"zero3:{largest.device_string}", {s: "cpu" for s in shard_sizes.get(comp_name, {})})
 
         # Strategy 3.5: spatial component tiling — keep a spatial-overflow
@@ -8528,7 +8530,7 @@ class PrismSolver:
             # `_place_component`'s zero3 rung reads (it held `capacity_mb * 0.92`, a second
             # literal of the fraction, on the raw capacity instead of the rung).
             _mult = largest.get_cost_multiplier(self._get_component_dtype(container, comp_name))
-            if mem.activation_mb + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, mem.weight_mb * _mult, _mult)) > self._usable_mb(largest):
+            if mem.activation_mb + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, mem.weight_mb * _mult, _mult), self._usable_mb(largest) - mem.activation_mb, mem.weight_mb * _mult) > self._usable_mb(largest):
                 return None
             allocations[comp_name] = (f"zero3:{largest.device_string}", {s: "cpu" for s in shard_sizes.get(comp_name, {})})
 

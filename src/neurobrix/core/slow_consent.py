@@ -13,6 +13,8 @@ from typing import Any, Dict, Iterator, Optional, Tuple
 EXIT_SLOW_PLAN_CONSENT_REQUIRED: int = 75
 SLOW_CONSENT_ERROR_CODE: str = "slow_plan_consent_required"
 SLOW_CONSENT_HEADER: str = "X-NeuroBrix-Accept-Slow"
+# the label of a response a slow plan served (the HTTP door's 200, JSON or stream alike): its strategy as the consent names it
+SLOW_PLAN_HEADER: str = "X-NeuroBrix-Slow-Plan"
 SLOW_CONSENT_WARNING: str = "This may take a very long time."
 
 _TRUTHY_HEADER_VALUES = frozenset({"1", "true", "yes"})

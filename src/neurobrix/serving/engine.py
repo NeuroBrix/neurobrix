@@ -139,9 +139,13 @@ class InferenceEngine:
         self._warm_serving = False  # True if strategy supports persistent weights
         self._topo_path = None     # the container's topology: its flow's phases decide warm serving
         self._device = None        # Primary device string (set during load)
-        self._slow_consent_granted = bool(accept_slow)
+        # slow-plan consent (the owner's rule 11): the daemon's own (`--accept-slow`) consents to every plan and every
+        # descent; a consent to the LOADED plan's pending question (`grant_slow_consent`) covers that plan only, while
+        # it stays loaded (`_plan_loaded` clears it); a new descent needs the request's own (`request_consent`)
+        self._accept_slow = bool(accept_slow)
+        self._slow_consent_granted = False
         self._defer_slow_consent = bool(defer_slow_consent)
-        self._slow_plan_assessment = None
+        self._slow_plan_assessment = None       # the loaded plan's slow-plan assessment (`_plan_loaded`)
         self._prewarm_deferred = False
 
 
@@ -150,28 +154,39 @@ class InferenceEngine:
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
         plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode)
         try:
-            self._gate_slow(plan, hw_profile)
-        except SlowPlanConsentRequired:
+            self._plan_loaded(self._gate_slow(plan, hw_profile))
+        except SlowPlanConsentRequired as asked:
+            self._plan_loaded(asked.assessment)
             if not self._defer_slow_consent:
                 raise
             self._prewarm_deferred = True
         return plan, resolved_cfg
 
-    def _gate_slow(self, plan, hw_profile) -> None:
+    def _plan_loaded(self, assessment) -> None:
+        """The daemon now holds a plan whose slow-plan assessment is `assessment` (None: no plan, unloaded): loaded,
+        reloaded, or re-planned after a device out-of-memory (`_adopt_plan`). A consent given to the plan it replaces
+        covered that plan only: it is cleared, and a slow plan asks again (`slow_plan_consent_pending`)."""
+        self._slow_plan_assessment, self._slow_consent_granted = assessment, False
+
+    def _gate_slow(self, plan, hw_profile):
         """The slow-plan consent of `plan` (the one served at load, or one a request's re-plan gives, `Replan.consent`):
-        returns when it needs none or the user gave it, else raises `SlowPlanConsentRequired`, the named question."""
+        returns its assessment when it needs none or the user gave it, else raises `SlowPlanConsentRequired`, the named
+        question. A new plan is a new descent: the consent given to the plan loaded before it does not cover it."""
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
         stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
         assessment = stamp_plan(plan, hw_profile)
-        self._slow_plan_assessment = assessment
         if assessment.requires_slow_consent and not self._slow_consented():
             raise SlowPlanConsentRequired(self.model_name, assessment)
+        return assessment
 
     def _slow_consented(self) -> bool:
-        """Whether a slow plan may run now: the daemon's grant (started with `--accept-slow`, or its planned slow plan
-        consented to) or the consent of the request running on this thread (`core.slow_consent.request_consent`)."""
+        """Whether a NEW slow plan may run now (a descent: a plan loaded, or one a re-plan gives): the daemon started
+        with `--accept-slow`, or the consent of the request running on this thread (`core.slow_consent.request_consent`).
+        A consent given to the loaded plan's pending question (`grant_slow_consent`) covers that plan only: before, it
+        stayed session-wide, and after one consenting request every later request that ran out of device memory
+        descended to a slower plan unasked."""
         from neurobrix.core.slow_consent import request_consented
-        return self._slow_consent_granted or request_consented()
+        return self._accept_slow or request_consented()
 
     def _maybe_prewarm(self) -> None:
         if not self._prewarm_deferred:
@@ -179,11 +194,19 @@ class InferenceEngine:
 
     def slow_plan_consent_pending(self):
         assessment = self._slow_plan_assessment
-        if assessment is not None and assessment.requires_slow_consent and not self._slow_consent_granted:
+        if (assessment is not None and assessment.requires_slow_consent
+                and not (self._accept_slow or self._slow_consent_granted)):
             return assessment
         return None
 
+    def slow_plan_label(self) -> Optional[str]:
+        """The label of the slow plan the daemon serves now (its strategy as the consent names it), else None: every
+        response it serves carries it (`core.slow_consent.SLOW_PLAN_HEADER`), consented or not."""
+        assessment = self._slow_plan_assessment
+        return str(assessment.strategy_label) if assessment is not None and assessment.requires_slow_consent else None
+
     def grant_slow_consent(self) -> None:
+        """Consent to the loaded plan's pending slow plan: it covers that plan while it stays loaded (`_plan_loaded`)."""
         self._slow_consent_granted = True
         if self._prewarm_deferred:
             self._prewarm_deferred = False
@@ -605,6 +628,8 @@ class InferenceEngine:
         """The plan a request re-planned to becomes the daemon's: its device, warm or cold serving (the executor's, decided
         at the re-plan before it rebuilt a component), and its status."""
         old, self._plan, self._device = self._plan.strategy, plan, plan.primary_device
+        stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
+        self._plan_loaded(stamp_plan(plan, self._hw_profile))   # the consent to the plan it replaces covered that plan
         self._warm_serving = bool(self._executor._persistent_mode)
         _log.warning(f"[NeuroBrix] the daemon now serves {self.model_name} under the re-planned {plan.strategy} "
                      f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")
@@ -796,6 +821,7 @@ class InferenceEngine:
         device_empty_cache(self._device)
 
         self._is_loaded = False
+        self._plan_loaded(None)                 # a consent to the unloaded plan covered that plan only
 
     def sync_devices(self) -> None:
         """Wait until every device the plan holds has drained its queued work.

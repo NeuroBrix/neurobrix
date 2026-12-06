@@ -130,6 +130,8 @@ def test_b2_completions_nonstream_and_stream_honor_stop():
             return "demo-llm"
         def slow_plan_consent_pending(self):
             return None
+        def slow_plan_label(self):
+            return None
         def grant_slow_consent(self):
             pass
         def _call_engine(self, _m, _p):

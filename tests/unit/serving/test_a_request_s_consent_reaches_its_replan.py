@@ -45,7 +45,8 @@ class _Engine:
     _slow_consented = InferenceEngine._slow_consented
 
     def __init__(self, accept_slow=False):
-        self._slow_consent_granted, self._prewarm_deferred, self._slow_plan_assessment = accept_slow, False, None
+        self._accept_slow, self._slow_consent_granted = accept_slow, False
+        self._prewarm_deferred, self._slow_plan_assessment = False, None
 
     def sync_devices(self):
         pass

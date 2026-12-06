@@ -1,7 +1,7 @@
 """zero3 admission (`_place_component`'s Strategy 3 and `_try_zero3`, both Prism twins) charges a component's
 activations and the device figure its pass needs: the block window — or, for a routed component the grant can serve as
 an expert store (`_zero3_resident_budgets`: its dense part resident, the widest `top_k` experts in a cache, no block
-streamed), the lesser of the window and that store's floor. A routed component whose full window overflows the card
+streamed) in the room beside its activations (`expert_store_takes`), that store's floor. A routed component whose full window overflows the card
 was rejected before the grant could convert it: 3 000 MB usable, 500 MB of activations and five 4 000 MB routed blocks
 (an 8 000 MB window) left zero3, while its store (a 500 MB dense part, two 100 MB experts) fits.
 
@@ -40,7 +40,8 @@ def _solver(branch, routed: bool):
 def test_a_routed_component_is_charged_its_expert_store_floor(branch):
     s, _ = _solver(branch, routed=True)
     zw = importlib.import_module(f"neurobrix.{branch}.prism.zero3_window")
-    charged = zw.zero3_admission_mb(s._zero3_window_mb(None, "moe"), s._expert_store_floor("moe", 20500.0, 1.0))
+    charged = zw.zero3_admission_mb(s._zero3_window_mb(None, "moe"), s._expert_store_floor("moe", 20500.0, 1.0),
+                                    3000.0 - 500.0, 20500.0)
     assert charged == pytest.approx(500.0 + 200.0)
 
 
@@ -48,7 +49,8 @@ def test_a_routed_component_is_charged_its_expert_store_floor(branch):
 def test_a_component_that_is_not_routed_keeps_its_window(branch):
     s, _ = _solver(branch, routed=False)
     zw = importlib.import_module(f"neurobrix.{branch}.prism.zero3_window")
-    charged = zw.zero3_admission_mb(s._zero3_window_mb(None, "moe"), s._expert_store_floor("moe", 20500.0, 1.0))
+    charged = zw.zero3_admission_mb(s._zero3_window_mb(None, "moe"), s._expert_store_floor("moe", 20500.0, 1.0),
+                                    3000.0 - 500.0, 20500.0)
     assert charged == pytest.approx(8000.0)
 
 
