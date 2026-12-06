@@ -25,7 +25,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import yaml
 
 from nbxtensor.ops._configs import arch_smem_budget, configs_within_smem_budget, smem_bytes_for_config
 from nbxtensor.ops.matmul import _MATMUL_AUTOTUNE_AMPERE_PLUS, _MATMUL_AUTOTUNE_VOLTA

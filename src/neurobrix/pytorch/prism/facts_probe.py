@@ -500,7 +500,7 @@ def measure_compiled_memory(devices, first: dict, engine: Optional[str]) -> dict
     log = logging.getLogger(__name__)
     kind = TORCH_KIND[PLATFORM_OF_VENDOR[str(getattr(devices[0].get("brand"), "value", devices[0].get("brand")))]]
     launch_lines.say("compiled_memory", f" ({', '.join(owed)})")
-    stamp = time.strftime("%Y-%m-%d %H:%M:%S %Z")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     kept = []
     for name, answer in compiled_memory_in_a_child(kind, int(devices[0].get("index", 0)), owed).items():
         if "values" not in answer:

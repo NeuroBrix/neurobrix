@@ -389,7 +389,7 @@ def _say_once(message: str) -> None:
 def policies() -> Dict[str, Dict[str, Any]]:
     """`config/vendors/policies.yml`, parsed once (a copy is never handed out: read only)."""
     import yaml
-    return yaml.safe_load(POLICIES.read_text()) or {}
+    return yaml.safe_load(POLICIES.read_text(encoding="utf-8")) or {}
 
 
 def _value(cfg: Dict[str, Any], dotted: str) -> Tuple[bool, Any]:

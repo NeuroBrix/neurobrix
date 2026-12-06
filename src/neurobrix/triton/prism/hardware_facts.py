@@ -346,7 +346,7 @@ def policies() -> Dict[str, Dict[str, Any]]:
     """`config/vendors/policies.yml`, parsed once, in the library's policy forms (a copy is never handed out: read
     only)."""
     import yaml
-    return yaml.safe_load(POLICIES.read_text()) or {}
+    return yaml.safe_load(POLICIES.read_text(encoding="utf-8")) or {}
 
 
 def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]) -> Dict[str, Any]:
