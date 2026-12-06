@@ -136,7 +136,9 @@ held = expert_files.held_dtype("bfloat16", "float16", "compiled")
 assert held.name == "float16"
 assert expert_files.is_stored_in_held_dtype("float16", "float16", "compiled") is True
 assert expert_files.is_stored_in_held_dtype("bfloat16", "float16", "compiled") is False
-held_as, _build, _access = expert_files.compiled_view_builder(torch.float16)
+from neurobrix.pytorch.strategies.expert_store import expert_file_view_builder
+_vb, _note = expert_file_view_builder(torch.float16)
+held_as, _build, _access = _vb()
 assert held_as("BF16") == "F16"
 assert held_as("F16") == "F16"
 assert "nbxtensor.dtype.nbx_dtype" not in sys.modules

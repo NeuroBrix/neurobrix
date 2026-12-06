@@ -34,7 +34,6 @@ from __future__ import annotations
 import math
 import mmap
 import os
-import weakref
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
@@ -350,15 +349,12 @@ def is_stored_in_held_dtype(stored, compute, engine: str) -> bool:
     raise RuntimeError(f"ZERO FALLBACK: no engine named {engine!r} (triton, compiled)")
 
 
-_COMPILED_VIEW_PREDICATES: weakref.WeakSet = weakref.WeakSet()
-
-
 def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
                build: Callable[[mmap.mmap, ExpertFileSpan, str], object],
                access: int = mmap.ACCESS_COPY) -> Tuple[Dict[str, object], object]:
     """{key: view} over `spans`, mapped once via the active branch's `ShardMaps` and checked against `held_as`."""
     from neurobrix import branch_door as _branch_door
-    if held_as in _COMPILED_VIEW_PREDICATES or _branch_door.side() == "pytorch":
+    if getattr(held_as, "__module__", "").startswith("neurobrix.pytorch") or _branch_door.side() == "pytorch":
         from neurobrix.pytorch.mapped_pages import ShardMaps
     else:
         from nbxtensor.io.mapped_shards import ShardMaps
@@ -387,21 +383,6 @@ def build_expert_file_views(nbx_path, cached: Optional[str], component: str,
         for key, view in views.items():
             maps.note(view, spans[key].shard, spans[key].offset, spans[key].nbytes)
     return views, maps, spans, view_ids
-
-
-def compiled_view_builder(compute_dtype):
-    """Return `(held_as, build, access)` for compiled-mode mapped expert file views (lazy torch import)."""
-    import torch
-
-    sf_of = {torch.bfloat16: "BF16", torch.float16: "F16", torch.float32: "F32", torch.float64: "F64"}
-    torch_of = {v: k for k, v in sf_of.items()}
-
-    def held_as(sf):
-        if sf not in torch_of:
-            return sf
-        return sf_of[getattr(torch, held_dtype(torch_of[sf], compute_dtype, "compiled").value)]
-
-    _COMPILED_VIEW_PREDICATES.add(held_as)
 
 
 def refuse_unheld_expert_files(names: Iterable[str], container, component: str, device: str,
