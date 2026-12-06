@@ -196,9 +196,11 @@ class Zero3Strategy(TritonStrategy):
         if holds_expert_files(self.context.allocations, component_name):
             return  # its host experts are views of the container's files (expert_store.py)
 
+        # an expert store's experts read from the container's files stay views of them (expert_store.py)
+        file_held = getattr(executor, "_expert_file_keys", None) or ()
         total_mb = 0.0
-        for t in weights.values():
-            if hasattr(t, '_device') and getattr(t, '_device', None) == 'cpu':
+        for n, t in weights.items():
+            if n not in file_held and hasattr(t, '_device') and getattr(t, '_device', None) == 'cpu':
                 # NBXTensor and QuantizedTensor both carry their byte size
                 # (a quantized weight has no element size: int4 packed + scales).
                 total_mb += t._nbytes
@@ -227,7 +229,7 @@ class Zero3Strategy(TritonStrategy):
         pinned = 0
         for name in list(weights):
             tensor = weights[name]
-            if hasattr(tensor, '_device') and getattr(tensor, '_device', None) == 'cpu':
+            if name not in file_held and hasattr(tensor, '_device') and getattr(tensor, '_device', None) == 'cpu':
                 if not getattr(tensor, '_pinned', False):
                     weights[name] = tensor.pin_host()
                     pinned += 1

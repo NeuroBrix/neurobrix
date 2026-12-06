@@ -11,7 +11,9 @@ it: plan-level zero3, and the lazy_sequential brick in both engines. The state h
 * one resident pseudo-block -1 with every weight the ratchet would have streamed that is not a
   routed expert. It is bound before the priming sweep and re-bound at each pass's first op, like
   zero3's non-block weights, and no block streams;
-* the expert weights, which stay on pinned host memory, their arena slots bound to the host tensors;
+* the expert weights, which stay on the host, their arena slots bound to the host tensors: pinned, or —
+  past the host budget Prism pins them to (`expert_host_pinned_mb`) — views of the container's files
+  (`core/runtime/expert_files.py`); `store.host_homes` says which, per layer and expert;
 * the Triton engine's expert store (`triton/expert_store.py`, NBXTensor) sized `expert_cache_mb // one expert's bytes` slots. It is published
   as `_expert_store` on the sequence (the triton MoE closures) and on the executor
   (triton-sequential dispatch), which call it with the experts each fused op routes to.
@@ -27,9 +29,9 @@ and the held experts are the library's and the Triton engine's; a caller that sa
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Set
+from typing import Any, Dict, Iterable, Set
 
-from neurobrix.core.runtime.expert_residency import FUSED_OP, ExpertResidency, routed_layers
+from neurobrix.core.runtime.expert_residency import FILE, FUSED_OP, PINNED, ExpertResidency, routed_layers
 import logging
 _log = logging.getLogger(__name__)
 
@@ -65,6 +67,46 @@ def card_residency_applies(is_triton: bool, store: Any, like) -> bool:
                 and backend_kernels_read_data_ptr())
 
 
+
+def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: str, executor: Any,
+                          store: Any, layers: Dict[str, Any], n_slots: int,
+                          skip_layers: Iterable[str] = ()) -> int:
+    store.host_homes = (getattr(executor, "_expert_homes", None)
+                        or getattr(executor, "expert_host_homes", None)
+                        or {key: {e: PINNED for e in range(len(g))} for key, (g, _u, _d) in layers.items()})
+    n_file = sum(1 for homes in store.host_homes.values() for h in homes.values() if h == FILE)
+    skipped = set(skip_layers)
+    home_layers = {k: len(g) for k, (g, _u, _d) in layers.items() if k not in skipped}
+    if holds_expert_files(allocations, component_name) or n_slots <= 0 or not home_layers:
+        return n_file
+    from neurobrix.core.runtime.expert_residency import expert_fill_order
+    if hasattr(executor, "expert_frequency"):
+        freq = executor.expert_frequency
+    else:
+        from neurobrix.core.runtime.routing_reuse import recorded_frequency
+        freq = recorded_frequency(getattr(executor, "_cache_path", None), component_name,
+                                  n_experts={k: len(g) for k, (g, _u, _d) in layers.items()})
+    for key, e in reversed(expert_fill_order(home_layers, freq)[:n_slots]):
+        g, u, d = layers[key]
+        t = snap_fn(executor, {0: {"weight_tensor_ids": [g[e], u[e], d[e]]}})
+        trip = (t[g[e]], t[u[e]], t[d[e]])
+        store.acquire(key, [e], len(g), lambda _e, _t=trip: _t)
+    store.residency.hits = store.residency.misses = 0
+    store.residency.order.clear()
+    store.residency.last_routed.clear()
+    store.bytes_in = 0
+    return n_file
+
+
+
+def _attach_routing_record(component_name: str, executor: Any, store: Any, layers: Dict[str, Any], top_k: int) -> None:
+    from neurobrix.core.runtime import routing_reuse as _rr
+    _model = executor._registry_model_name() if hasattr(executor, "_registry_model_name") else None
+    if _model and _rr.load(_model, component_name) is None:
+        _n_exp = max(len(ids[0]) for ids in layers.values())
+        store.trace = _rr.ExpertTrace(_model, component_name, top_k, _n_exp)
+
+
 def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: Any, is_triton: bool,
                              blocks: Dict[int, Dict[str, Any]], dev_idx: int, transfer_stream: int,
                              transfer_stream_torch: Any) -> Dict[str, Any]:
@@ -79,7 +121,8 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     dense = [t for t in dict.fromkeys(t for e in blocks.values() for t in e.get('weight_tensor_ids', []))
              if t not in expert_tids]
     dense_entry = {'first_op': 0, 'last_op': -1, 'weight_tensor_ids': dense}
-    cpu_originals = z3._snapshot_cpu_originals(executor, {-1: dense_entry})
+    snap = z3._snapshot_cpu_originals
+    cpu_originals = snap(executor, {-1: dense_entry})
     dense_bytes = z3._host_bytes(dense_entry, cpu_originals)
     resident_mb = z3._resident_budget_mb(component_name)
     if dense_bytes > resident_mb * _MIB:
@@ -93,7 +136,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     like = None
     for key, (g, u, d) in layers.items():
         for e in range(len(g)):
-            trip = z3._snapshot_cpu_originals(executor, {0: {'weight_tensor_ids': [g[e], u[e], d[e]]}})
+            trip = snap(executor, {0: {'weight_tensor_ids': [g[e], u[e], d[e]]}})
             if len(trip) != 3:
                 raise RuntimeError(
                     f"ZERO FALLBACK: expert {e} of {key!r} has {len(trip)} of its 3 weights in the "
@@ -127,15 +170,10 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     from neurobrix.triton.expert_store import NBXExpertStore
     store = NBXExpertStore(residency, dev_idx, like,
                            in_place=holds_expert_files(z3.context.allocations, component_name))
-    seq._expert_store = store
-    executor._expert_store = store
-    # the decode's routing, recorded once per model as its reuse curve (core/runtime/routing_reuse.py), read by Prism
-    from neurobrix.core.runtime import routing_reuse as _rr
-    _model = executor._registry_model_name() if hasattr(executor, "_registry_model_name") else None
-    if _model and _rr.load(_model, component_name) is None:
-        _n_exp = max(len(ids[0]) for ids in layers.values())
-        store.trace = _rr.ExpertTrace(_model, component_name, top_k, _n_exp)
     holders = _hold_experts_on_cards(z3, component_name, executor, seq, is_triton, layers)
+    _n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers, n_slots, getattr(seq, '_expert_cards', None) or ())
+    seq._expert_store = executor._expert_store = store
+    _attach_routing_record(component_name, executor, store, layers, top_k)
     # A decode token's residency on the card (`NBXExpertStore.enable_device_decode`): half-precision experts copied
     # into slots (not bound in place), once the routing's reuse curve is recorded (the trace reads the routing back).
     if card_residency_applies(is_triton, store, like):
@@ -166,7 +204,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     z3._wait_for_block(state, -1, is_triton)
     z3._install_block_on_arena(state, -1)
     _log.debug(f"[ExpertStore] {component_name}: dense {dense_bytes / _MIB:.0f} MB resident (plan "
-        f"{resident_mb:.0f} MB), {len(layers)} routed layers x {widest} experts on the host, cache "
+        f"{resident_mb:.0f} MB), {len(layers)} routed layers x {widest} experts on the host ({_n_file} of them read from the files, the rest pinned), cache "
         f"{n_slots} slots x {slot_bytes / _MIB:.2f} MB = {n_slots * slot_bytes / _MIB:.0f} MB (plan "
         f"{cache_mb:.0f} MB), path=triton")
     return state

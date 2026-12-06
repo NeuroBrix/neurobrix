@@ -2110,30 +2110,25 @@ class GraphExecutor:
         # the whole component a second time.
         self._weights_loaded = True
 
-    def _split_expert_files(self, load_set, only):
-        """(the keys to load, the routed expert keys to map from the files) for this load.
-
-        A component the plan holds as an expert store on a unified device (`_expert_files`, set by
-        the factory from `ComponentAllocation.expert_files`) loads its dense part and maps its
-        routed experts from the container's shards (`core/runtime/expert_files.py`). Only the
-        component's own first load splits: a later load names its keys (`only`), and none of them
-        is a routed expert the first load did not map."""
-        if only is not None or not getattr(self, "_expert_files", False):
+    def _split_expert_files(self, load_set, only, nbx_path=None, component=None):
+        """(the keys to load, the routed expert keys to map from the files) for this load."""
+        if only is not None:
             return load_set, set()
-        if load_set is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: '{getattr(self, '_component_name', '?')}' maps its routed experts from "
-                f"its files and its load has no key set (no weights index to join the graph to): the "
-                f"experts cannot be told from the dense part")
-        from neurobrix.core.runtime.expert_files import expert_loader_keys
-        mapped = expert_loader_keys(self._dag, getattr(self, "_pending_weight_binding", None), load_set)
-        return set(load_set) - mapped, mapped
+        from neurobrix.core.runtime.expert_files import split_expert_files
+        load, mapped, homes = split_expert_files(
+            getattr(self, "_dag", None), getattr(self, "_pending_weight_binding", None), load_set, nbx_path,
+            component or getattr(self, "_component_name", "?"),
+            getattr(self, "_expert_files", False), getattr(self, "expert_host_pinned_mb", None),
+            getattr(self, "expert_host_homes", None))
+        if homes is not None:
+            self._expert_homes, self._expert_file_keys = homes, set(mapped)
+        return load, mapped
 
     def _expert_file_views(self, nbx_path, component, keys, compute_dtype):
         """{loader key: a host view of its stored bytes} for the routed experts `keys`, in this
         engine's tensor type (`expert_files.bind_views`): torch.frombuffer on the compiled engine,
         NBXTensor.from_raw on the triton one — both over the private shard map, no byte copied."""
-        from neurobrix.core.runtime.expert_files import bind_views, held_dtype, locate
+        from neurobrix.core.runtime.expert_files import bind_views, compiled_view_builder, held_dtype, locate
         spans = locate(nbx_path, component, keys)
         if self.mode in ("triton", "triton_sequential"):
             from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO, mapped_view
@@ -2146,25 +2141,11 @@ class GraphExecutor:
                 return mapped_view(m, span.offset, span.shape, span.dtype)
             access = mmap.ACCESS_READ
         else:
-            import torch
-            sf_of = {torch.bfloat16: "BF16", torch.float16: "F16", torch.float32: "F32", torch.float64: "F64"}
-            torch_of = {v: k for k, v in sf_of.items()}
-
-            from neurobrix.kernels.torch_interop import nbx_dtype_to_torch
-            def held_as(sf):
-                # the compiled loader converts every floating weight to the placement dtype
-                return (sf_of[nbx_dtype_to_torch(held_dtype(torch_of[sf], compute_dtype, "compiled"))]
-                        if sf in torch_of else sf)
-
-            access = mmap.ACCESS_COPY
-
-            def build(m, span, key):
-                dt = torch_of[span.dtype]
-                n = span.nbytes // torch.empty((), dtype=dt).element_size()
-                return torch.frombuffer(m, dtype=dt, count=n, offset=span.offset).view(span.shape)
+            held_as, build, access = compiled_view_builder(compute_dtype)
         views, maps = bind_views(spans, held_as, build, access)
         self._expert_maps = maps
         if self.mode not in ("triton", "triton_sequential"):
+            self._expert_view_ids = {id(v) for v in views.values()}
             for key, view in views.items():            # the torch store gives each copied view's pages back
                 maps.note(view, spans[key].shard, spans[key].offset, spans[key].nbytes)
         _log.debug(f"   [{'Triton' if self.mode.startswith('triton') else 'Compiled'}] '{component}': "
@@ -2181,6 +2162,10 @@ class GraphExecutor:
             raise RuntimeError("ZERO FALLBACK: the expert store copied a host tensor and this executor mapped no "
                                "expert file — nothing to give back, and nothing should have been copied from it")
         maps.give_back(view)
+
+    def release_mapped_expert_pages(self, view) -> None:
+        if id(view) in getattr(self, "_expert_view_ids", ()):
+            self._release_expert_pages(view)
 
     def _note_loader_rate(self, engine: str, nbx_path, component: str, where: str, landed: int,
                           seconds: float) -> None:
@@ -2224,7 +2209,7 @@ class GraphExecutor:
         _only = only if only is not None else self._consumed_in_loader_space(
             self.consumed_weight_names(), nbx_path, component)
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
-        _only, _mapped = self._split_expert_files(_only, only)
+        _only, _mapped = self._split_expert_files(_only, only, nbx_path, component)
         _t_load = time.perf_counter()
         def _read(device):          # the container's bytes on `device` (a piece held in host RAM: "cpu", once)
             with WeightLoader(nbx_path) as loader:
@@ -2308,7 +2293,7 @@ class GraphExecutor:
         # A streamed piece takes the non-block weights its base holds by reference (`_borrow`):
         # one copy on the device, the base's, whose arenas outlive every piece's run.
         _only, _taken = self._borrow(_only) if only is None else (_only, {})
-        _only, _mapped = self._split_expert_files(_only, only)
+        _only, _mapped = self._split_expert_files(_only, only, nbx_path, component)
         _t_load = time.perf_counter()
         if only is None:
             # what the component holds from its load to its release, said by the release line (`_cuda_peak_since_load`)

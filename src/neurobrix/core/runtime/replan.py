@@ -15,7 +15,8 @@ UNTYPED_OOM_KEY = "compiled_untyped_oom_message"
 
 # what of a plan decides how a component executes: its allocation, and the plan's per-component entries
 _ALLOCATION = ("devices", "dtype", "sharded", "shard_map", "strategy", "resident_weight_mb", "deferred_drain_cliff_bytes",
-               "attention_scores_budget_bytes", "expert_cache_mb", "expert_files", "expert_cards")
+               "attention_scores_budget_bytes", "expert_cache_mb", "expert_files", "expert_cards",
+               "expert_host_pinned_mb", "expert_host_homes", "expert_frequency")
 _PER_COMPONENT = ("component_tiling", "component_stream", "runtime_op_tiling", "batch_split_components",
                   "layer_stream_plan", "layer_stream_graph", "layer_stream_moe", "layer_stream_chunks",
                   "layer_stream_resident", "layer_stream_host_held")

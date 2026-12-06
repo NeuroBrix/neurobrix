@@ -29,7 +29,7 @@ against (byte identity: the same bytes land in the slots, the experts compute in
 from __future__ import annotations
 
 from collections import OrderedDict
-from typing import Any, Dict, Hashable, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple, Union
 
 #: The fused op the runtime's MoE recogniser emits (`moe_fusion.detect_and_fuse_moe`).
 FUSED_OP = "custom::moe_fused"
@@ -180,6 +180,51 @@ class ExpertResidency:
         self._lru.clear()
         self._free = list(range(self.n_slots - 1, -1, -1))
         self._prefetched.clear()
+
+
+#: Where an expert not in a card slot is read from: a pinned host copy, or a view of the container's file.
+PINNED, FILE = "pinned", "file"
+
+
+def expert_fill_order(layers: Dict[Hashable, int],
+                      frequency: Optional[Dict[str, List[int]]] = None) -> List[Tuple[Hashable, int]]:
+    """Every (layer, expert) of `layers` ({layer key: its expert count}) in the order a store's places are filled:
+    the most routed first when `frequency` ({str(layer key): [calls per expert]}, the routing record) counts every
+    layer, else layer order (the layers as given, experts ascending). Ties keep layer order; mismatched expert
+    counts in `frequency` are refused by name."""
+    keys = [(layer, e) for layer, n in layers.items() for e in range(int(n))]
+    if not frequency:
+        return keys
+    for layer, n in layers.items():
+        counts = frequency.get(str(layer))
+        if counts is not None and len(counts) != int(n):
+            raise ValueError(
+                f"ZERO FALLBACK: routing frequency for layer {layer!r} counts {len(counts)} experts, "
+                f"expected {int(n)}")
+    if any(str(layer) not in frequency for layer in layers):
+        return keys
+    return sorted(keys, key=lambda k: -frequency[str(k[0])][k[1]])
+
+
+def expert_host_homes(layers: Dict[Hashable, int], expert_bytes: Union[int, Mapping[Hashable, int]],
+                      pinned_bytes: Optional[int],
+                      frequency: Optional[Dict[str, List[int]]] = None) -> Dict[Hashable, Dict[int, str]]:
+    """{layer key: {expert: PINNED | FILE}} — where each routed expert lives on the host. `pinned_bytes` None: every
+    expert pinned (a plan that pins them all). Otherwise the experts are pinned in `expert_fill_order` while one
+    more of `expert_bytes` fits `pinned_bytes`; the rest are read from the container's files. The ONE rule Prism
+    prices the host by and the loader binds by, so both name the same experts."""
+    homes: Dict[Hashable, Dict[int, str]] = {layer: {} for layer in layers}
+    left = None if pinned_bytes is None else int(pinned_bytes)
+    per_layer = isinstance(expert_bytes, Mapping)
+    for layer, e in expert_fill_order(layers, frequency):
+        need = int(expert_bytes[layer]) if per_layer else int(expert_bytes)
+        if left is None or left >= need:
+            homes[layer][e] = PINNED
+            if left is not None:
+                left -= need
+        else:
+            homes[layer][e] = FILE
+    return homes
 
 
 def routed_layers(dag: Dict[str, Any]) -> Dict[str, Tuple[List[str], List[str], List[str]]]:
