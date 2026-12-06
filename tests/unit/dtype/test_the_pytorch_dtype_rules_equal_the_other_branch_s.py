@@ -163,6 +163,10 @@ def test_a_graph_dtype_is_named_alike():
             assert graph_dtype_name(value) == name
     assert graph_dtype_name(None) is None and graph_dtype_name("") is None
     assert graph_dtype_name(torch.bfloat16) == "bfloat16"
+    for name in NAMES:                                # the built-output reader names every dtype as the engine's reader
+        for value in (name, "torch." + name, getattr(torch, name, None)):
+            if value is not None:
+                assert PT.built_output_dtype_name({"output_dtypes": [value]}) == graph_dtype_name(value) == name
 
 
 def test_every_op_class_holds_the_same_ops():
