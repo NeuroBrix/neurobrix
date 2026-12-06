@@ -9,8 +9,7 @@ One ledger, no second budget:
   as steady host-RAM holders so they stay counted across phases and requests);
 - the graph constants every streamed piece keeps decoded on the host between its loads
   (`core/runtime/host_held.decoded_constant`), in the `extra_mb` slot (`decoded_constants_mb`, one entry per streamed
-  component, summed as steady holders like the held pieces: both are given back with the plan's host tier);
-- an extensible `per_component_extra_mb` slot.
+  component, summed as steady holders like the held pieces: both are given back with the plan's host tier).
 """
 from __future__ import annotations
 
@@ -66,16 +65,11 @@ def price_host_ram_ledger(
     single_component_only: bool = False,
     phase_peak_mb_fn: Optional[Callable[[Mapping[str, float]], float]] = None,
     layer_stream_host_held: Optional[Mapping[str, Any]] = None,
-    per_component_extra_mb: Optional[Mapping[str, float]] = None,
     extra_mb: Optional[Mapping[str, float]] = None,
     exclude: Optional[str] = None,
 ) -> HostRamLedger:
     """Sum or phase-peak every host-RAM holder of a plan against `budget_mb`."""
     merged = {k: float(v) for k, v in component_mb.items() if k != exclude and float(v) > 0}
-    if per_component_extra_mb:
-        for k, v in per_component_extra_mb.items():
-            if k != exclude and float(v) > 0:
-                merged[k] = merged.get(k, 0.0) + float(v)
     if single_component_only:
         comp_total = max(merged.values(), default=0.0)
     elif loads_on_demand and phase_peak_mb_fn is not None:

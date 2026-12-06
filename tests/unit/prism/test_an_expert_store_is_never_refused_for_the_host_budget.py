@@ -276,8 +276,7 @@ def test_m7_one_host_ram_ledger_accounts_all_holders_and_extras(solver_mod, topo
     ledger_mod = __import__(f"neurobrix.{mode if mode == 'triton' else 'pytorch'}.prism.host_ram_ledger",
                             fromlist=["price_host_ram_ledger"])
     led = ledger_mod.price_host_ram_ledger(
-        {"lm": 1_712.0, "aux": 3_000.0}, 6_000.0,
-        per_component_extra_mb={"aux": 500.0}, extra_mb={"decoded_constants": 1_000.0})
+        {"lm": 1_712.0, "aux": 3_500.0}, 6_000.0, extra_mb={"decoded_constants": 1_000.0})
     assert led.total_mb == 6_212.0 and not led.fits
 
 
