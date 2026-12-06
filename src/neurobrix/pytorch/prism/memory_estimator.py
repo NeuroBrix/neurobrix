@@ -109,13 +109,6 @@ def _bytes_of(dtype, role: str) -> int:
     no plan that works today reaches this refusal. A short name arriving later is a real
     defect at its source, and it now says so instead of halving itself.
     """
-    if dtype is None:
-        # ABSENCE is not an unrecognised name, and this refusal is only about names.
-        # A request that names no dtype has always been planned at the widest width, and
-        # that is the safe direction for a memory plan: it over-estimates. Under-estimating
-        # is what let mochi's VAE accept a plan 40x too small. Callers that legitimately
-        # pass None: `InputConfig()` with no dtype (profiler.py:686).
-        return _UNSPECIFIED_WIDTH
     try:
         return _dtypes().itemsize(dtype)
     except ValueError:
