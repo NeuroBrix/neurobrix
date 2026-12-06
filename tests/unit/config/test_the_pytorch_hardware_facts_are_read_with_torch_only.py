@@ -442,12 +442,13 @@ def test_the_apple_memory_is_torch_mps_recommended_max_memory(monkeypatch):
     assert A._detect_apple_memory_mb() == 18186
 
 
-def test_the_apple_memory_without_an_mps_device_is_the_host_ram(monkeypatch):
-    import torch
-    from neurobrix.pytorch.prism import autodetect as A
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
-    if hasattr(torch, "xpu"):
-        monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_an_apple_gpu_memory_that_cannot_be_read_is_refused_by_name_never_the_host_ram(monkeypatch, branch):
+    """CodeRabbit PR126: the host's RAM is not what the Apple GPU may hold (24 GiB against 18186 MiB on the M4 Pro); a
+    budget its reader does not answer refuses the detection by name, on both branches, and no profile records it."""
+    import importlib
+    A = importlib.import_module(f"neurobrix.{branch}.prism.autodetect")
+    monkeypatch.setattr(A.hardware_facts, "device_memory_budget_bytes", lambda index=0: None)
     monkeypatch.setattr(A, "_detect_apple_host_memory_mb", lambda: 24576)
-    assert A._detect_apple_memory_mb() == 24576
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: the memory the Apple GPU may hold"):
+        A._detect_apple_memory_mb()

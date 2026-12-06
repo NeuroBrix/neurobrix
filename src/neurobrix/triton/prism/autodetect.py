@@ -2204,13 +2204,17 @@ def _detect_apple_memory_mb() -> int:
     Measured 2026-09-09: recommendedMaxWorkingSetSize = 19069665280 bytes
     against hw.memsize = 25769803776.
 
-    The device is asked, never guessed. When the GPU API is not reachable the
-    machine is not going to run on it either, so total RAM is the honest
-    answer for what is then a host-only profile, and it is returned rather
-    than a made-up fraction of it.
+    The device is asked, never guessed. A budget the device does not answer is
+    refused by name: the host's RAM is not what the GPU may hold, and a profile
+    that recorded it would keep planning against it (rule 1, ZERO FALLBACK).
     """
     budget = hardware_facts.device_memory_budget_bytes(0)  # recommendedMaxWorkingSetSize, read by the library
-    return budget // (1024 * 1024) if budget else _detect_apple_host_memory_mb()
+    if not budget:
+        raise RuntimeError(
+            "ZERO FALLBACK: the memory the Apple GPU may hold (Metal's recommendedMaxWorkingSetSize, read by nbxtensor) "
+            "cannot be read. The host's RAM is not that budget; on a Mac, `python -m nbxtensor install-metal` installs "
+            "pyobjc-framework-Metal, which this reading needs; then run again to generate the hardware profile.")
+    return budget // (1024 * 1024)
 
 
 def _detect_apple_max_allocation_mb() -> int:
