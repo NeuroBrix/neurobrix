@@ -6,6 +6,7 @@ Red on main a025add: `card_facts_reader` does not exist and the launch always st
 compiled engine's runtime's (`torch.cuda.device_count`), never the library's count (R34)."""
 import pytest
 
+from neurobrix.core.config import engine_facts
 from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import facts_probe as P
 
@@ -41,5 +42,5 @@ def test_one_seen_card_starts_no_child(monkeypatch):
     monkeypatch.setattr(A, "runtime_card_facts", lambda index: {"runtime_total_mb": 16151, "runtime_context_mb": 306})
     monkeypatch.setattr(P, "card_facts_in_a_child", lambda index: pytest.fail("a child was started for a read"))
     devices = [{"index": 0, "model": "card", "memory_mb": 16384}]
-    assert P.complete_runtime_card_facts(devices, P.card_facts_reader(devices)) == {"runtime_card_facts": [0]}
-    assert devices[0]["runtime_context_mb"] == 306
+    assert engine_facts.complete_runtime_card_facts(devices, P.card_facts_reader(devices), "compiled") == {"runtime_card_facts": [0]}
+    assert devices[0]["runtime_context_mb"] == {"compiled": 306}

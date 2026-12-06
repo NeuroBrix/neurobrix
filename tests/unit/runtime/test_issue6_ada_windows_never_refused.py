@@ -77,6 +77,7 @@ def test_pytorch_modes_never_touch_triton_only_profile_keys_on_bucketless_profil
     from neurobrix import branch_door
     from neurobrix.cli.engine_choice import choose_engine, declare_for
     from neurobrix.core.runtime import engines
+    from neurobrix.core.config import engine_facts
     from neurobrix.pytorch.prism import autodetect, facts_probe as P, host_footprint
 
     def _forbid_triton(*args, **kwargs):
@@ -131,7 +132,7 @@ def test_pytorch_modes_never_touch_triton_only_profile_keys_on_bucketless_profil
     monkeypatch.setattr(autodetect, "generated_profile", lambda hid: prof_path if hid == hw_id else None)
     monkeypatch.setattr(autodetect.other_card_models, "from_siblings", lambda path, data, devices: {})
     monkeypatch.setattr(P, "card_facts_readers", lambda devices: ({}, {}))
-    monkeypatch.setattr(P, "complete_runtime_card_facts", lambda devices, now: {})
+    monkeypatch.setattr(engine_facts, "complete_runtime_card_facts", lambda devices, now, engine: {})
     monkeypatch.setattr(P, "copies", lambda copy_bytes, copy_reps: {"h2d_gbps": 12.0, "d2h_gbps": 12.0})
     monkeypatch.setattr(P, "gemv_gbps", lambda t, eng, k, n, reps: 100.0)
     monkeypatch.setattr(
@@ -303,7 +304,7 @@ def _ada_12gb_profile_spec():
             "model": "NVIDIA GeForce RTX 4070",
             "memory_mb": 12288,
             "runtime_total_mb": 12000,
-            "runtime_context_mb": 306,
+            "runtime_context_mb": {"compiled": 306, "triton": 306},
             "compute_capability": "8.9",
             "supports_dtypes": ["float32", "float16", "bfloat16"],
             "architecture": "ada",

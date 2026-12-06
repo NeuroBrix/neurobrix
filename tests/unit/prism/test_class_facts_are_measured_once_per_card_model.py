@@ -25,7 +25,11 @@ pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a 
 CALLS = []
 C16 = {"brand": "nvidia", "model": "Card-16", "architecture": "unknownarch", "supports_dtypes": ["float16"],
        "memory_mb": 16384}
-C32 = dict(C16, model="Card-32", memory_mb=32768)
+#: a second model whose device speeds its own block states (each engine's under its name, `engine_facts`): a first
+#: launch measures card 0's model's speeds only, so a model met beyond card 0 brings its own
+C32 = dict(C16, model="Card-32", memory_mb=32768,
+           measured={"matmul_tflops": {"triton": {"float16": 20.0}}, "memory_gbps": {"triton": 900.0},
+                     "h2d_gbps": {"triton": 12.0}, "d2h_gbps": {"triton": 11.0}})
 
 
 @pytest.fixture
@@ -77,7 +81,8 @@ def test_a_model_no_sibling_measured_is_measured(hw):
     _write(hw, "default-a", [dict(C16, index=0)])
     A.ensure_measured_facts("default-a")
     CALLS.clear()
-    _write(hw, "default-b", [dict(C32, index=0)])
+    unmeasured = {k: v for k, v in C32.items() if k != "measured"}       # a model nothing states the speeds of
+    _write(hw, "default-b", [dict(unmeasured, index=0)])
     A.ensure_measured_facts("default-b")
     assert ("vmm", 0) in CALLS and ("mm", "float16") in CALLS           # another model: measured on its own card
     assert not any(c[0] in ("hmm", "hmem") for c in CALLS)              # the host's facts were the machine's

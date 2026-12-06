@@ -24,7 +24,7 @@ def _reading(monkeypatch, spec):
 
 def test_a_dedicated_card_in_the_shadow_is_the_runtimes_total_less_its_context(monkeypatch):
     spec = copy.deepcopy(V100_16GB)
-    spec["devices"][0].update(runtime_total_mb=16151, runtime_context_mb=306)
+    spec["devices"][0].update(runtime_total_mb=16151, runtime_context_mb={"compiled": 306, "triton": 306})
     r = _reading(monkeypatch, spec)
     assert r.capacity_mb == 16151 and r.own_context_mb == 306, (r.capacity_mb, r.own_context_mb)
 

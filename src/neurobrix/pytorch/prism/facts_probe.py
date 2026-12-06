@@ -1,8 +1,9 @@
 """The hardware facts Prism's time estimate reads, MEASURED on the compiled engine's own runtime (torch) — ONE code for
-the measuring tool (`tools/profile_facts.py`, the full measurement a committed profile records) and for the first
-launch on a machine (`autodetect`, `ensure_loader_rates`: the quick measurement a generated profile records), so a
-machine whose profile and vendor file carry no measured facts is measured where it runs instead of planned without them
-(the maintainer's S2, 2026-10-27 22:20). The Triton engine's own measures are the Triton Prism's.
+the measuring tool's compiled-engine facts (`tools/profile_facts.py`, the full measurement a committed profile records)
+and for the first launch on a machine (`autodetect.ensure_measured_facts`: the quick measurement a generated profile
+records), so a machine whose profile and vendor file carry no measured facts is measured where it runs instead of
+planned without them (the maintainer's S2, 2026-10-27 22:20). The Triton engine's own measures are the Triton Prism's;
+each engine's are kept under its name in the profile both write (`neurobrix.core.config.engine_facts`).
 
   matmul_tflops.<dtype>   a square GEMM through torch.mm, 2*M*N*K / time, the best of the sizes
   memory_gbps             a device-to-device copy, (read + write) bytes / time (`copies`)
@@ -10,7 +11,6 @@ machine whose profile and vendor file carry no measured facts is measured where 
   h2d_pageable_gbps       the same from ordinary host memory
   host_matmul_gflops      a float32 GEMM on the host through torch's CPU mm, host_memory_gbps a host-memory copy
                           (`host_matmul_gflops`, `host_memory_gbps`), read by owed_facts.measure_host_facts
-  storage_read_gbps       a sequential read of a named file, its pages dropped first
   gemv_gbps               a decode step's matrix-vector product on the compiled engine, the weight bytes it streams / time
   weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per stored
                           dtype, to the card ("device") and to host memory ("host": the host-held path), cold (the
@@ -22,7 +22,8 @@ machine whose profile and vendor file carry no measured facts is measured where 
                           private reserve (the driver's memory beyond torch's own at a small graph's peak)
 
 The expandable pool's chunk (`vmm_chunk_bytes`) is the Triton engine's fact: a compiled launch reads none, so this
-Prism neither reads the library's rule nor sweeps it.
+Prism neither reads the library's rule nor sweeps it. The storage's read rate (`storage_read_gbps`) is no engine's: the
+tool reads it through the Triton Prism.
 
 R33: torch is imported by the compiled engine's measures only; a Triton process never imports this module.
 """
@@ -273,20 +274,20 @@ def weight_load_gbps(root: Path, comp: str, gb: float) -> dict:
 
 
 def card_facts_in_a_child(index: int) -> dict:
-    """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the backend's
-    `visible_env`, `nbxtensor.backend.install_help.one_device_env`): it reads the card
+    """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the variables torch's
+    runtime reads to hide cards, `neurobrix.pytorch.one_card_env.one_device_env`): it reads the card
     as its device 0 and opens no context on any other. Reading what the runtime takes on a card means initialising it,
     and a launch holds a context only on the cards its plan names — neither the launching process nor this child may
     open one on every card of the profile for having completed it. The facts are written to the generated profile
-    (`complete_runtime_card_facts`) and READ from it at every later launch. {} when the child cannot answer; a backend
-    that cannot show one card alone is refused by name (`one_device_env`)."""
+    (`engine_facts.complete_runtime_card_facts`, the context under its engine) and READ from it at every later launch.
+    {} when the child cannot answer; a backend that cannot show one card alone is refused by name (`one_device_env`)."""
     import json
     import subprocess
     import sys
-    from nbxtensor.backend.install_help import one_device_env
+    from neurobrix.pytorch.one_card_env import one_device_env, torch_runtime
     code = ("import json; from neurobrix.pytorch.prism import autodetect as A; "
             "print('CARD_FACTS ' + json.dumps(A.runtime_card_facts(0)))")
-    env = dict(one_device_env(int(index)), PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    env = dict(one_device_env(int(index), os.environ, torch_runtime()), PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300, env=env)
     said = [line[len("CARD_FACTS "):] for line in out.stdout.splitlines() if line.startswith("CARD_FACTS ")]
     return json.loads(said[-1]) if out.returncode == 0 and said else {}
@@ -311,30 +312,6 @@ def card_facts_readers(devices):
     it kept 564 MiB against 306); the child, which holds nothing of this process, after the measures."""
     reader = card_facts_reader(devices)
     return (None, reader) if reader is card_facts_in_a_child else (reader, None)
-
-
-def complete_runtime_card_facts(devices, measure) -> dict:
-    """The runtime's total and its own context on each card of a GENERATED profile that states neither
-    (written at generation since 2026-10-27): measured now by `measure(index)` — `card_facts_in_a_child`: autodetect's own reading in its own process, {}
-    when the runtime cannot answer — and set on the device entry. A
-    profile generated before, or at a moment the runtime could not answer, stayed without them for ever and every
-    plan on it was refused by name, telling the user to delete the file (the two-card `default-*` profile of the rack,
-    2026-11-11). Identical cards (one `model`) are measured once: the first card of a model answers for the others
-    (the launch-time cure, 2026-11-19). Returns {"runtime_card_facts": [device indices completed]} or {}."""
-    done, of_model = [], {}
-    for device in devices if measure is not None else ():     # None: no reader at this point (card_facts_readers)
-        if device.get("unified_memory") or device.get("runtime_context_mb") is not None:
-            continue
-        model = device.get("model")
-        facts = of_model.get(model) if model is not None else None
-        if facts is None:
-            facts = measure(int(device.get("index", 0)))
-            if facts and model is not None:
-                of_model[model] = facts
-        if facts:
-            device.update(facts)
-            done.append(int(device.get("index", 0)))
-    return {"runtime_card_facts": done} if done else {}
 
 
 # ---------------------------------------------------------------------------------------------------------------------

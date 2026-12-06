@@ -20,10 +20,12 @@ from neurobrix.pytorch.prism.work import Work
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
+#: a card whose facts were measured by both engines, each under its name (`engine_facts`)
 DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch", "supports_dtypes": ["float16"],
-       "runtime_total_mb": 16000, "runtime_context_mb": 300,
-       "measured": {"matmul_tflops": {"float16": 10.0}, "memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0,
-                    "vmm_chunk_bytes": 2 << 20}}
+       "runtime_total_mb": 16000, "runtime_context_mb": {"compiled": 300, "triton": 300},
+       "measured": {"matmul_tflops": {"compiled": {"float16": 10.0}, "triton": {"float16": 10.0}},
+                    "memory_gbps": {"compiled": 500.0, "triton": 500.0}, "h2d_gbps": {"compiled": 10.0, "triton": 10.0},
+                    "d2h_gbps": {"compiled": 9.0, "triton": 9.0}, "vmm_chunk_bytes": 2 << 20}}
 
 
 @pytest.fixture
@@ -58,7 +60,8 @@ def test_the_host_is_measured_when_a_host_placed_candidate_is_priced_once(home):
     assert calls == [] and profile.host_measured is None
     OF.measure_owed(solver._mode, [(0.0, "lazy_sequential", {"lm": "cuda:0", "vae": "cpu"}, None)],
                                     NS(cache_path=None), profile)
-    assert calls == ["gemm", "copy"] and _host(d)["host_memory_gbps"] == 20 == profile.host_measured["host_memory_gbps"]
+    assert calls == ["gemm", "copy"] and _host(d)["host_memory_gbps"] == {"compiled": 20}
+    assert profile.host_measured["host_memory_gbps"] == {"compiled": 20}      # the file as this test's loader reads it
     OF.measure_owed(solver._mode, [(0.0, "lazy_sequential", {"vae": "cpu"}, None)], NS(cache_path=None), profile)
     assert calls == ["gemm", "copy"], "measured again"
 

@@ -20,6 +20,8 @@ from typing import Any, Dict, Optional
 
 import yaml
 
+from neurobrix.core.config import engine_facts
+
 
 def set_chunk(block: dict, measured) -> None:
     """A sweep's answer, (chunk, spread) as `facts_probe.sweep_chunk` gives it, into a device's measured block: an
@@ -159,8 +161,9 @@ def read_key(source) -> str:
 
 #: the facts `drop_stale` drops with a stale key, per block
 _CHUNK_FACTS = ("vmm_chunk_bytes", "vmm_chunk_spread", "vmm_chunk_under")
-#: the engines whose kept reload rates this Prism measures and judges (the compiled engine's: the PyTorch Prism's)
-OWN_ENGINES = ("triton",)
+#: the engine whose facts this Prism measures, keeps and judges in the profile both Prisms write (the compiled engine's:
+#: the PyTorch Prism's; `neurobrix.core.config.engine_facts`)
+OWN_ENGINE = "triton"
 
 
 def drop_stale(data: dict) -> list:
@@ -169,9 +172,10 @@ def drop_stale(data: dict) -> list:
     and the reload rates were kept by card model alone and copied into every sibling profile): each device's chunk
     (`vmm_chunk_bytes` with its spread, keyed by `vmm_chunk_under`), the host's reload rates (keyed by
     `weight_reload_under.<engine>`), and a reader width kept with no key. A fact with no key is stale. Each engine's
-    rates carry their own key, and this Prism judges its own engines' only (`OWN_ENGINES`): the PyTorch Prism's
-    cleanup and this one never drop each other's facts in the profile both write. Returns what was dropped, worded
-    for the launch's account."""
+    rates carry their own key, and this Prism judges its own engine's only (`OWN_ENGINE`): the PyTorch Prism's
+    cleanup and this one never drop each other's facts in the profile both write. A fact each engine measures for
+    itself kept with no engine is no engine's, dropped too (`engine_facts.drop_unkeyed`). Returns what was dropped,
+    worded for the launch's account."""
     key, dropped = card_key(), []
     for i, d in enumerate(data.get("devices") or []):
         m = d.get("measured") or {}
@@ -180,40 +184,12 @@ def drop_stale(data: dict) -> list:
             for k in _CHUNK_FACTS:
                 m.pop(k, None)
     host = data.get("host_measured") or {}
-    under = host.get("weight_reload_under") or {}
-    for engine in OWN_ENGINES:
-        if (host.get("weight_reload_gbps") or {}).get(engine) and under.get(engine) != key:
-            dropped.append(f"host: weight_reload_gbps.{engine} measured under {under.get(engine) or 'no key'}")
-            _drop_reload(host, engine)
+    dropped += engine_facts.drop_stale_reloads(host, OWN_ENGINE, key)
+    dropped += engine_facts.drop_unkeyed(data)
     if isinstance(host.get("weight_read"), dict) and "workers" in host["weight_read"]:
         dropped.append("host: weight_read kept with no key")
         host.pop("weight_read")
     return dropped
-
-
-def _drop_reload(host: dict, engine: str) -> None:
-    """`engine`'s reload rates out of `host` (`host_measured`): its rates, spreads, key and source lines; a block left
-    empty goes with them, and a key of no engine that holds rates."""
-    for k in ("weight_reload_gbps", "weight_reload_spread"):
-        if isinstance(host.get(k), dict):
-            host[k] = {e: v for e, v in host[k].items() if e != engine}
-            if not host[k]:
-                host.pop(k)
-    under = _engine_keys(host)
-    host.pop("weight_reload_under", None)
-    if under:
-        host["weight_reload_under"] = under
-    if "weight_reload_source" in host:
-        host["weight_reload_source"] = [x for x in host["weight_reload_source"] or [] if not str(x).startswith(f"{engine} ")]
-        if not host["weight_reload_source"]:
-            host.pop("weight_reload_source")
-
-
-def _engine_keys(host: dict) -> dict:
-    """{engine: key} of `host`'s (`host_measured`) `weight_reload_under` for the engines that hold rates: a key of no
-    engine (one key for every engine, kept before the keys were per engine) is none."""
-    rates = host.get("weight_reload_gbps") or {}
-    return {e: k for e, k in (host.get("weight_reload_under") or {}).items() if e in rates}
 
 
 def _profile_path(hardware_id: Optional[str]) -> Optional[Path]:
@@ -304,8 +280,7 @@ def put_reload(host: dict, engine: str, stored: str, gbps: float, spread, stamp:
     `weight_reload_spread` when its draws were unsteady (`spread`: (low, high) GB/s), the spread dropped when they were
     steady. Returns how the rate came, worded for `weight_reload_source`."""
     host.setdefault("weight_reload_gbps", {}).setdefault(engine, {})[stored] = gbps
-    # each engine's rates under their own key (`drop_stale`): the other engine's kept beside, a key of no engine dropped
-    host["weight_reload_under"] = {**_engine_keys(host), engine: card_key()}
+    engine_facts.key_reload(host, engine, card_key())     # each engine's rates under their own key (`drop_stale`)
     spreads = host.setdefault("weight_reload_spread", {})
     if spread is None:
         (spreads.get(engine) or {}).pop(stored, None)

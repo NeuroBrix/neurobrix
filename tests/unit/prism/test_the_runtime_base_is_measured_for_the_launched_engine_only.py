@@ -19,8 +19,9 @@ from neurobrix.pytorch.prism import facts_probe as P
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch", "supports_dtypes": ["float16"],
-       "runtime_total_mb": 16000, "runtime_context_mb": 300,
-       "measured": {"matmul_tflops": {"float16": 10.0}, "memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0,
+       "runtime_total_mb": 16000, "runtime_context_mb": {"compiled": 300, "triton": 300},
+       "measured": {"matmul_tflops": {"compiled": {"float16": 10.0}, "triton": {"float16": 10.0}}, "memory_gbps": {"compiled": 500.0, "triton": 500.0},
+                    "h2d_gbps": {"compiled": 10.0, "triton": 10.0}, "d2h_gbps": {"compiled": 9.0, "triton": 9.0},
                     "vmm_chunk_bytes": 2 << 20, "expert_copy": {"bytes_per_s": 1e9},
                     "gemv_gbps": {"compiled": {"float16": 100.0}, "triton": {"float16": 100.0}}}}
 
@@ -42,8 +43,8 @@ def hw(tmp_path, monkeypatch):
 
 def _profile(directory, name, cpu):
     (directory / f"{name}.yml").write_text(yaml.safe_dump({"id": name, "cpu": cpu, "devices": [dict(DEV)],
-                                                           "host_measured": {"host_matmul_gflops": 300,
-                                                                             "host_memory_gbps": 20}}))
+                                                           "host_measured": {"host_matmul_gflops": {"compiled": 300, "triton": 300},
+                                                                             "host_memory_gbps": {"compiled": 20, "triton": 20}}}))
 
 
 def _base(directory, name):

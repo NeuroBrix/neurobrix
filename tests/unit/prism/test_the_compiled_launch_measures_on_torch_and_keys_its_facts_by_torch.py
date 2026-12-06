@@ -96,7 +96,7 @@ def test_the_host_facts_are_torch_s(tmp_path, monkeypatch):
     (tmp_path / "default-one.yml").write_text(yaml.safe_dump({"id": "default-one", "devices": [dict(C16, index=0)]}))
     assert OF.measure_host_facts("default-one") == ["host_matmul_gflops", "host_memory_gbps"]
     host = yaml.safe_load((tmp_path / "default-one.yml").read_text())["host_measured"]
-    assert (host["host_matmul_gflops"], host["host_memory_gbps"]) == (300, 20)
+    assert (host["host_matmul_gflops"], host["host_memory_gbps"]) == ({"compiled": 300}, {"compiled": 20})
 
 
 def test_a_compiled_first_launch_reads_no_chunk_rule_and_sweeps_no_chunk(tmp_path, monkeypatch):
@@ -120,7 +120,7 @@ def test_a_compiled_first_launch_reads_no_chunk_rule_and_sweeps_no_chunk(tmp_pat
     assert added["measured"] and not any(k.startswith("vmm_") for k in added), added
     written = yaml.safe_load((tmp_path / "default-mix.yml").read_text())["devices"]
     assert not any(k.startswith("vmm_") for d in written for k in (d.get("measured") or {})), written
-    assert written[0]["measured"]["matmul_tflops"] == {"float16": 10.0}
+    assert written[0]["measured"]["matmul_tflops"] == {"compiled": {"float16": 10.0}}
 
 
 def test_the_compiled_facts_are_keyed_by_torch():

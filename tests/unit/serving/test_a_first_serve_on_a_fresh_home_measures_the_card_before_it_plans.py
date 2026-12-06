@@ -43,15 +43,17 @@ def fresh_home(tmp_path, monkeypatch):
             monkeypatch.setattr(P, "vmm_first_replay", lambda *a, **k: None)
     monkeypatch.setattr("nbxtensor.device.count", lambda: 2)   # several cards seen: the child reads them (Triton)
     monkeypatch.setattr("torch.cuda.device_count", lambda: 2)   # the same seen by the compiled engine's runtime
-    measured = {"source": "measured at generation", "matmul_tflops": {"float16": 100.0}, "h2d_gbps": 12.0,
-                "d2h_gbps": 12.0, "d2d_gbps": 800.0, "vmm_chunk_bytes": 2 << 20,
+    both = lambda figure: {"compiled": figure, "triton": figure}     # noqa: E731  each engine's own (engine_facts)
+    measured = {"source": "measured at generation", "matmul_tflops": both({"float16": 100.0}), "h2d_gbps": both(12.0),
+                "d2h_gbps": both(12.0), "memory_gbps": both(800.0), "vmm_chunk_bytes": 2 << 20,
                 "gemv_gbps": {"compiled": {"float16": 700.0}, "triton": {"float16": 700.0}},
                 "expert_copy": {"block": 1024, "warps": 4}}
     (hw / "default-fresh.yml").write_text(yaml.safe_dump({
         "id": "default-fresh",
         "devices": [{"index": 0, "name": "a discrete card", "memory_mb": 16384, "supports_dtypes": ["float16"],
                      "measured": measured}],
-        "host_measured": {"source": "measured at generation", "host_matmul_gflops": 300, "host_memory_gbps": 20}}))
+        "host_measured": {"source": "measured at generation", "host_matmul_gflops": both(300),
+                          "host_memory_gbps": both(20)}}))
     container_dir = tmp_path / "container"
     (container_dir / "components").mkdir(parents=True)
     import neurobrix.cli.utils as U
@@ -83,7 +85,8 @@ def test_the_first_serve_reads_the_card_s_runtime_figures_before_it_plans(fresh_
     card = fresh_home.planned[-1].devices[0]
     assert (card.runtime_total_mb, card.runtime_context_mb) == (16151, 306)
     written = yaml.safe_load((fresh_home.hw / "default-fresh.yml").read_text())["devices"][0]
-    assert (written["runtime_total_mb"], written["runtime_context_mb"]) == (16151, 306)
+    engine = "triton" if mode == "triton" else "compiled"            # the context kept under the launched engine
+    assert (written["runtime_total_mb"], written["runtime_context_mb"]) == (16151, {engine: 306})
 
 
 def test_the_served_launch_names_its_profile_for_the_loader_s_own_rates(fresh_home, monkeypatch):

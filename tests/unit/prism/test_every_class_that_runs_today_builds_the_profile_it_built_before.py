@@ -69,6 +69,18 @@ _UNCHANGED = {("nvidia", "volta"), ("nvidia", "ampere"), ("nvidia", "hopper"), (
 #:   measure; their fingerprints are main's less those four keys. Volta keeps its own.
 _VOLTA_COPIES_DELETED = {("nvidia", "ampere"): _COPIED_DRAIN, ("nvidia", "hopper"): _COPIED_DRAIN}
 _VOLTA_COPIES_DELETED_ARCH = {"8.0": _COPIED_DRAIN, "9.0": _COPIED_DRAIN}
+#: - the measured figures each engine keeps under its own name ({compiled: x, triton: x}, the same figure both engines
+#:   held before): unwrapped to main's single figure when both engines state it alike, so any moved value stays red.
+def _one_figure_per_engine(cfg):
+    from neurobrix.core.config import engine_facts as E
+    for block, keys in (("measured", E.DEVICE_KEYED), ("host_measured", E.HOST_KEYED)):
+        facts = cfg.get(block)
+        for key in keys if isinstance(facts, dict) else ():
+            value = facts.get(key)
+            if isinstance(value, dict) and set(value) == set(E.ENGINES) and value["compiled"] == value["triton"]:
+                facts[key] = value["triton"]
+
+
 def _drop(cfg, dotted):
     *parents, leaf = dotted.split(".")
     node = cfg
@@ -119,6 +131,7 @@ def _vendor_fingerprint(vendor, arch):
         _drop(cfg, key)
     for key in _VOLTA_COPIES_DELETED.get((vendor, arch), ()):
         _drop(cfg, key)
+    _one_figure_per_engine(cfg)
     return _sha({"config": cfg, "by_capability": by_capability, "arena": arena})
 
 
@@ -135,6 +148,7 @@ def _active_fingerprint(arch):
     cfg = copy.deepcopy(_configs.vendor_profile_for_arch(arch))
     for key in _DEAD_KEYS + ("memory.state_page_granule_bytes",) + _VOLTA_COPIES_DELETED_ARCH.get(arch, ()):
         _drop(cfg, key)
+    _one_figure_per_engine(cfg)
     return _sha(cfg)
 
 

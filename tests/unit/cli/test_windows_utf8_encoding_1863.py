@@ -211,6 +211,7 @@ def test_measured_profile_timestamps_are_iso8601_utc(branch, tmp_path, monkeypat
     kept = importlib.import_module(f"neurobrix.{branch}.prism.kept_launch_facts")
     other = importlib.import_module(f"neurobrix.{branch}.prism.other_card_models")
     loader = importlib.import_module(f"neurobrix.{branch}.prism.loader")
+    from neurobrix.core.config import engine_facts
 
     hw_dir = tmp_path / "hardware"
     hw_dir.mkdir()
@@ -222,7 +223,7 @@ def test_measured_profile_timestamps_are_iso8601_utc(branch, tmp_path, monkeypat
     monkeypatch.setattr(other, "measured_of_others", lambda *_a, **_kw: {})
     monkeypatch.setattr(other, "place", lambda devices, first, _others: [d.__setitem__("measured", dict(first)) for d in devices])
     monkeypatch.setattr(facts_probe, "card_facts_readers", lambda _d: (lambda _i: {}, lambda _i: {}))
-    monkeypatch.setattr(facts_probe, "complete_runtime_card_facts", lambda *_a, **_kw: {})
+    monkeypatch.setattr(engine_facts, "complete_runtime_card_facts", lambda *_a, **_kw: {})
     monkeypatch.setattr(facts_probe, "matmul_tflops_for_engine", lambda *_a, **_kw: {"best": 10.0})
     monkeypatch.setattr(facts_probe, "copies", lambda *_a, **_kw: {"h2d_gbps": 12.0})
     monkeypatch.setattr(facts_probe, "gemv_gbps", lambda *_a, **_kw: 100.0)

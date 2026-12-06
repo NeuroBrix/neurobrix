@@ -56,13 +56,15 @@ def test_a_generated_profile_without_facts_is_probed_once_and_written(hw):
     assert set(A.ensure_measured_facts("default-abc")) == {"measured", "runtime_card_facts"}
     data = yaml.safe_load((hw / "default-abc.yml").read_text())
     for d in data["devices"]:
-        assert d["runtime_total_mb"] == 16000 and d["runtime_context_mb"] == 300
-        assert d["measured"]["matmul_tflops"] == {"float16": 10.0, "float32": 10.0} and d["measured"]["h2d_gbps"] == 10.0
+        # each engine's own figures, under its name (`engine_facts`, qa 1877a B4): this launch's, the compiled engine's
+        assert d["runtime_total_mb"] == 16000 and d["runtime_context_mb"] == {"compiled": 300}
+        assert d["measured"]["matmul_tflops"] == {"compiled": {"float16": 10.0, "float32": 10.0}}
+        assert d["measured"]["h2d_gbps"] == {"compiled": 10.0}
         assert "first launch" in d["measured"]["source"] and "weight_load_gbps" not in d["measured"]
         assert "vmm_chunk_bytes" not in d["measured"]          # the Triton engine's fact: a compiled launch reads none
     assert "host_measured" not in data and not any(c[0] in ("hmm", "hmem") for c in CALLS)
     assert OF.measure_host_facts("default-abc") == ["host_matmul_gflops", "host_memory_gbps"]
-    assert yaml.safe_load((hw / "default-abc.yml").read_text())["host_measured"]["host_memory_gbps"] == 20
+    assert yaml.safe_load((hw / "default-abc.yml").read_text())["host_measured"]["host_memory_gbps"] == {"compiled": 20}
     CALLS.clear()
     assert A.ensure_measured_facts("default-abc") == {} and CALLS == []
 
@@ -94,7 +96,7 @@ def test_the_loader_measures_itself_cold_then_warm_then_stops(hw):
     assert not A.note_loader_rate("default-abc", "triton", "bfloat16", "device", 4 * 10 ** 9, 1.0, "m:c")
     d = yaml.safe_load((hw / "default-abc.yml").read_text())["devices"][1]["measured"]
     assert d["weight_load_gbps"]["triton"]["BF16"]["device"] == {"cold": 1.0, "warm": 2.0}
-    assert d["matmul_tflops"]["float16"] == 10.0, "the probe's facts kept beside the loader's"
+    assert d["matmul_tflops"]["compiled"]["float16"] == 10.0, "the probe's facts kept beside the loader's"
 
 
 def test_the_engine_measures_its_per_token_reload_once_on_a_generated_profile(hw):
@@ -291,4 +293,4 @@ def test_a_probe_in_a_child_reads_the_facts_measured_before_it(hw, monkeypatch, 
     _profile(hw, "default-abc", {**DEV, "memory_mb": 16384})
     A.ensure_measured_facts("default-abc", "compiled")
     OF.measure_reload_rates("default-abc", "compiled")        # asked by Prism when it prices a streamed candidate
-    assert seen and all(m.get("matmul_tflops") and m.get("h2d_gbps") == 10.0 for m in seen), seen
+    assert seen and all(m.get("matmul_tflops") and m.get("h2d_gbps") == {"compiled": 10.0} for m in seen), seen

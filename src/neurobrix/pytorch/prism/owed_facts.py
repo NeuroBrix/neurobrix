@@ -12,6 +12,7 @@ from typing import List, Optional
 
 import yaml
 
+from neurobrix.core.config import engine_facts
 from neurobrix.pytorch.prism import launch_lines
 
 _log = logging.getLogger(__name__)
@@ -90,18 +91,18 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     import time as _time
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
-    stated = {**((vendor_block(devices[0], "host_measured") if devices else None) or {}), **(data.get("host_measured") or {})}
-    if "host_matmul_gflops" in stated:
+    from neurobrix.pytorch.prism.kept_launch_facts import OWN_ENGINE as engine   # its own, beside the other engine's
+    if not engine_facts.host_facts_owed(vendor_block(devices[0], "host_measured") if devices else None,
+                                        data.get("host_measured"), engine):
         return []
     launch_lines.say("host")
     q = A.FIRST_LAUNCH
-    data.setdefault("host_measured", {}).update({
-        "source": f"measured {_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())} when a host-held plan was first priced on this "
-                  f"machine (autodetect, quick)",
-        "host_matmul_gflops": round(H.host_matmul_gflops(q["host_gemm_n"])),
-        "host_memory_gbps": round(H.host_memory_gbps(q["host_copy_bytes"]))})
+    written = engine_facts.put_host_facts(
+        data, engine, round(H.host_matmul_gflops(q["host_gemm_n"])), round(H.host_memory_gbps(q["host_copy_bytes"])),
+        f"measured {_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())} when a host-held plan was first priced on this "
+        f"machine (autodetect, quick)")
     A.write_profile_atomically(path, data)
-    return ["host_matmul_gflops", "host_memory_gbps"]
+    return written
 
 
 def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=None,

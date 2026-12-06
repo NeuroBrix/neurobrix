@@ -92,12 +92,11 @@ def test_disagreeing_runs_write_nothing():
 def test_a_first_launch_never_probes_the_arena(monkeypatch, tmp_path):
     # 0.6.1: no probe at a user's first run, declared or not (the bounded probe on census shapes is 0.6.2's)
     from neurobrix.triton.prism import autodetect as AD
-    from neurobrix.triton.prism import facts_probe as P
     import yaml
     spec = {"id": "default-x", "devices": [{"index": 0, "brand": "nvidia", "architecture": "volta", "model": "V100",
                                             "measured": {"source": "s", "vmm_chunk_bytes": 1, "gemv_gbps": {"triton": {}},
                                                          "expert_copy": {"block": 4096, "warps": 4, "gbps": 3.4}},
-                                            "runtime_total_mb": 16151, "runtime_context_mb": 306}],
+                                            "runtime_total_mb": 16151, "runtime_context_mb": {"triton": 306}}],
             "host_measured": {"host_matmul_gflops": 1}}
     monkeypatch.setattr(AD, "HARDWARE_DIR", tmp_path)
     monkeypatch.setattr("neurobrix.core.paths.cache_dir", lambda: tmp_path / "no-cache")   # no reload probe here
@@ -122,7 +121,7 @@ def test_the_probe_sizes_a_unified_device_by_its_memory_and_a_card_by_its_runtim
     seen = []
     monkeypatch.setattr(A, "factor_on_card", lambda usable, w, run, reps, steady, grows: seen.append(usable) or (1.2, []))
     AD._measure_arena_factor("hw", {"unified_memory": True, "memory_mb": 18186})
-    AD._measure_arena_factor("hw", {"runtime_total_mb": 16151, "runtime_context_mb": 306})
+    AD._measure_arena_factor("hw", {"runtime_total_mb": 16151, "runtime_context_mb": {"triton": 306}})
     assert seen == [18186 << 20, 15845 << 20]
     with pytest.raises(RuntimeError, match="memory_mb on a unified device"):
         AD._measure_arena_factor("hw", {"memory_mb": 16384})
