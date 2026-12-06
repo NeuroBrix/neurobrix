@@ -122,6 +122,7 @@ def test_without_an_exec_the_run_is_dropped_and_each_device_given_back_before_th
     import weakref
     from types import SimpleNamespace
     from nbxtensor import device
+    from nbxtensor.memory.device_context import RELEASED, ContextRelease
 
     events, held = [], {}
     monkeypatch.setattr(process_restart.os, "execv", lambda *a: pytest.fail("no exec on this path"))
@@ -130,8 +131,8 @@ def test_without_an_exec_the_run_is_dropped_and_each_device_given_back_before_th
 
     def _release(index):
         events.append(("release", index, held["run"]() is None))
-        return SimpleNamespace(status="released", reason="")
-    monkeypatch.setattr(device, "release_device_context", _release, raising=False)
+        return ContextRelease(RELEASED, "cuda", index)
+    monkeypatch.setattr(device, "release_device_context", _release)     # the library's own attribute, patched
     monkeypatch.setattr(process_restart.subprocess, "run",
                         lambda cmd, env=None: events.append(("child", cmd[-1])) or SimpleNamespace(returncode=3))
 
@@ -153,14 +154,23 @@ def test_without_an_exec_the_run_is_dropped_and_each_device_given_back_before_th
 def test_a_device_the_library_cannot_give_back_is_said_and_the_child_still_starts(monkeypatch, caplog):
     from neurobrix import branch_door
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])     # only the Triton engine gives devices back through the library
-    from types import SimpleNamespace
     from nbxtensor import device
+    from nbxtensor.memory.device_context import REFUSED, ContextRelease
     from neurobrix.cli import device_release
 
     monkeypatch.setattr(device, "count", lambda: 1)
     monkeypatch.setattr(device, "release_device_context",
-                        lambda index: SimpleNamespace(status="refused", reason="no reset on this backend"),
-                        raising=False)
+                        lambda index: ContextRelease(REFUSED, "cuda", index, reason="no reset on this backend"))
     with caplog.at_level("WARNING"):
         device_release.give_back(None)
     assert "Device 0 is not given back" in caplog.text and "no reset on this backend" in caplog.text
+
+
+def test_the_release_is_called_as_the_library_states_it():
+    """`give_back` calls `nbxtensor.device.release_device_context(index)` with the device index alone, and reads the
+    `ContextRelease` it answers (`status`, `reason`): the library's own signature and answer, never a stand-in's."""
+    import inspect
+    from nbxtensor import device
+    from nbxtensor.memory.device_context import ContextRelease
+    assert list(inspect.signature(device.release_device_context).parameters) == ["index"]
+    assert {"status", "reason"} <= set(ContextRelease.__slots__)

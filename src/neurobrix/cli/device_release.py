@@ -10,8 +10,11 @@ Contract
 
 Only a process that runs the Triton engine gives devices back through the tensor library: a PyTorch-engine process never
 uses it (its frames are still cleared; its devices go with its exit). A process that never loaded the tensor library
-holds no device through it: nothing is given back there either. A device the library cannot give back (its backend has no reset) is said, once, and the run goes on:
-the child starts, the device's context lives until this process exits.
+holds no device through it: nothing is given back there either. A device the library cannot give back (its backend has no reset,
+or the driver refuses it: `ContextRelease` "refused", the library's state of that device left as it was) is said, once,
+and the run goes on: the child starts, the device's context lives until this process exits. Tensors of the refused run
+still alive at the release are no reason to refuse it (the library's per-device generation: their later frees are
+no-ops for the context they belonged to), so nothing here waits on them.
 """
 from __future__ import annotations
 
