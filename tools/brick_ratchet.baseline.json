@@ -636,7 +636,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::_detect_cpu_windows": [
-    66,
+    65,
     5
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::_detect_vendor_windows": [
@@ -648,7 +648,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::_parse_system_profiler": [
-    74,
+    73,
     3
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::detect_hardware": [
@@ -656,7 +656,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/autodetect.py::device_sharing": [
-    34,
+    33,
     5
    ],
    "src/neurobrix/pytorch/prism/chunked_region.py::TokenAxis._rule": [
@@ -984,7 +984,7 @@
     5
    ],
    "src/neurobrix/triton/prism/autodetect.py::_detect_cpu_windows": [
-    66,
+    65,
     5
    ],
    "src/neurobrix/triton/prism/autodetect.py::_detect_vendor_windows": [
@@ -996,7 +996,7 @@
     4
    ],
    "src/neurobrix/triton/prism/autodetect.py::_parse_system_profiler": [
-    74,
+    73,
     3
    ],
    "src/neurobrix/triton/prism/autodetect.py::detect_hardware": [
@@ -1004,12 +1004,8 @@
     2
    ],
    "src/neurobrix/triton/prism/autodetect.py::device_sharing": [
-    34,
+    33,
     5
-   ],
-   "src/neurobrix/triton/prism/autodetect.py::ensure_measured_facts": [
-    63,
-    3
    ],
    "src/neurobrix/triton/prism/chunked_region.py::TokenAxis._rule": [
     66,
@@ -1275,9 +1271,9 @@
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
    "src/neurobrix/core/runtime/graph_executor.py": 3278,
-   "src/neurobrix/pytorch/prism/autodetect.py": 1799,
+   "src/neurobrix/pytorch/prism/autodetect.py": 1795,
    "src/neurobrix/pytorch/prism/solver.py": 6007,
-   "src/neurobrix/triton/prism/autodetect.py": 1813,
+   "src/neurobrix/triton/prism/autodetect.py": 1808,
    "src/neurobrix/triton/prism/solver.py": 6141,
    "src/neurobrix/triton/sequence.py": 2452
   },

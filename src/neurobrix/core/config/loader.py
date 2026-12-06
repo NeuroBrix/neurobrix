@@ -48,7 +48,7 @@ def get_family_config(family: str) -> Dict[str, Any]:
             f"Available families: {list_families()}"
         )
 
-    with open(config_path) as f:
+    with open(config_path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -62,7 +62,7 @@ def get_precision_calibration_policy() -> Dict[str, Any]:
         raise FileNotFoundError(
             f"ZERO FALLBACK: precision calibration policy not found: {config_path}"
         )
-    with open(config_path) as f:
+    with open(config_path, encoding="utf-8") as f:
         policy = yaml.safe_load(f) or {}
     if "headroom_bits" not in policy:
         raise KeyError("ZERO FALLBACK: precision_calibration.yml carries no headroom_bits")
@@ -152,7 +152,7 @@ def declared_arena_factor(vendor: str, architecture: Optional[str], compute_capa
         value = None
     if value is not None:
         return float(value), f"vendors/{vendor}/{architecture}"
-    fam = ((yaml.safe_load((CONFIG_ROOT / "vendors" / "family_facts.yml").read_text()) or {})
+    fam = ((yaml.safe_load((CONFIG_ROOT / "vendors" / "family_facts.yml").read_text(encoding="utf-8")) or {})
            .get("triton_arena_activation_factor") or {}).get(str(vendor))
     if fam and fam.get("value") is not None:
         return float(fam["value"]), f"the {vendor} family: {fam.get('source')}"
@@ -208,7 +208,7 @@ def vendor_file(path) -> Dict[str, Any]:
 def _parsed_vendor_file(path: str) -> Dict[str, Any]:
     """One vendor file, parsed once per process. Never handed out: callers get a copy (`get_vendor_config`) or one
     leaf value (`vendor_param`), so no caller can alter what the next one reads."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         engine_half = yaml.safe_load(f) or {}
     # The device's kernel-relevant half lives in the library (nbxtensor/backend/devices/<vendor>/<name>.yml, API.md
     # section 11): the engine reads the two merged, a key written in both refused by name.

@@ -164,7 +164,7 @@ def build(src, heldout):
     r = random.Random(SEED["heldout" if heldout else "frozen"])
     P = _pools(src, heldout)
     size = {n: 3 * (h if heldout else f) for n, f, h in LAYERS}  # oversized: main() dedupes and cuts to the layer size
-    recorded = [] if heldout else json.load(open(os.path.join(src, "unknown_words.json")))
+    recorded = [] if heldout else json.load(open(os.path.join(src, "unknown_words.json"), encoding="utf-8"))
     # the word list has fewer distinct keys than the design's 6 000: the held-out set takes a tenth, the frozen set the rest
     ks = random.Random(0).sample(P["keys"], len(P["keys"]))
     cut = len(ks) // 10
@@ -211,7 +211,7 @@ def main():
         lines.append("%s  %s.txt  %d" % (sha(data), n, len(rows)))
         tot.update(data)
     lines.append("%s  ALL" % tot.hexdigest())
-    open(os.path.join(a.out, "CORPUS.sha256"), "w").write("\n".join(lines) + "\n")
+    open(os.path.join(a.out, "CORPUS.sha256"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
     print("\n".join(lines))
 
 

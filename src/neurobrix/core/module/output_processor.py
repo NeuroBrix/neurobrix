@@ -80,7 +80,7 @@ class OutputProcessor:
         vae_profile_path = pkg.cache_path / "components" / "vae" / "profile.json"
         if vae_profile_path.exists():
             try:
-                with open(vae_profile_path) as f:
+                with open(vae_profile_path, encoding="utf-8") as f:
                     vae_profile = json.load(f)
             except (OSError, ValueError) as e:
                 raise RuntimeError(

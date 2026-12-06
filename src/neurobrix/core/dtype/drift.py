@@ -32,7 +32,7 @@ def load_dump(path) -> Tuple[Dict[Tuple[str, str], dict], List[Tuple[str, str]]]
     walk compared different tiles (Apple silicon, Allegro-TI2V, 2026-10-24)."""
     recs: Dict[Tuple[str, str], dict] = {}
     order: List[Tuple[str, str]] = []
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
             if not line:

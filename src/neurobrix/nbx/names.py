@@ -41,7 +41,7 @@ def recorded_name(entry: Path) -> Optional[str]:
     if not path.exists():
         return None
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         name = data["name"]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise RuntimeError(f"ZERO FALLBACK: the name record {path} is unreadable ({e}); `neurobrix import "
@@ -62,7 +62,7 @@ def record_name(entry: Path, name: str, container_sha256: Optional[str] = None) 
     rec = {"name": name, "recorded_by": f"neurobrix {__version__} import"}
     if container_sha256:
         rec["container_sha256"] = container_sha256
-    tmp.write_text(json.dumps(rec) + "\n")
+    tmp.write_text(json.dumps(rec) + "\n", encoding="utf-8")
     os.replace(tmp, entry / RECORD)
 
 
@@ -72,7 +72,7 @@ def recorded_container_sha256(entry: Path) -> Optional[str]:
     if not path.exists():
         return None
     recorded_name(entry)                             # an unreadable record is refused by name there
-    return json.loads(path.read_text()).get("container_sha256")
+    return json.loads(path.read_text(encoding="utf-8")).get("container_sha256")
 
 
 def entry_of_container(cache: Path, sha256: str) -> Optional[Path]:

@@ -65,7 +65,7 @@ def load(model: str, component: str) -> Optional[Dict[str, object]]:
     p = path(model, component)
     if not p.is_file():
         return None
-    data = json.loads(p.read_text())
+    data = json.loads(p.read_text(encoding="utf-8"))
     data["curve"] = {int(k): float(v) for k, v in (data.get("curve") or {}).items()}
     return data
 
@@ -102,7 +102,7 @@ def recorded_frequency(cache_path, component: str,
         return None
     f = Path(cache_path) / "components" / component / "profile.json"
     if f.exists():
-        rr = (json.loads(f.read_text()) or {}).get("routing_reuse") or {}
+        rr = (json.loads(f.read_text(encoding="utf-8")) or {}).get("routing_reuse") or {}
         got = rr.get("frequency")
         if got:
             return _validated_frequency(got, rr.get("n_experts"), component, n_experts)
@@ -139,7 +139,7 @@ def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k
         data["sequence"] = {str(k): v for k, v in sequence.items()}
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True))
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
     os.replace(tmp, p)
     return p
 

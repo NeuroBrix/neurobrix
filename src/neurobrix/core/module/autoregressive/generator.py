@@ -235,7 +235,7 @@ class AutoregressiveGenerator:
             _row = logits.reshape(-1, logits.shape[-1])[0].detach().float()
             _top = torch.topk(_row, 4)
             _vals = [float(x) for x in _top.values]
-            with open(_topk_path, "a") as _tf:
+            with open(_topk_path, "a", encoding="utf-8") as _tf:
                 _json.dump({"engine": "torch", "step": int(step_idx),
                             "ids": [int(i) for i in _top.indices],
                             "vals": [round(v, 6) for v in _vals],
@@ -276,7 +276,7 @@ class AutoregressiveGenerator:
             # Documented diagnostic (src/neurobrix/project guidelines §8): buffer-immune
             # per-token decode trajectory with wall-clock, for pace measurement
             # on long/offloaded decodes. Default-off, zero hot-path cost.
-            with open(prog_path, "a") as pf:
+            with open(prog_path, "a", encoding="utf-8") as pf:
                 pf.write(f"t={time.time():.3f} step={step_idx} "
                          f"n={len(self._state.generated_tokens)} "
                          f"last={token_id} done={self._state.is_done}\n")

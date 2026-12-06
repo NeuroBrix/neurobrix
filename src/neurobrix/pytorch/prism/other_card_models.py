@@ -50,8 +50,8 @@ def sibling_profiles(directory, exclude=None):
         if exclude is not None and p.resolve() == Path(exclude).resolve():
             continue
         try:
-            out.append((p, yaml.safe_load(p.read_text()) or {}))
-        except (OSError, yaml.YAMLError) as exc:
+            out.append((p, yaml.safe_load(p.read_text(encoding="utf-8")) or {}))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             skipped.append(f"{p.name}: {exc}")
     return out, skipped
 
@@ -194,3 +194,4 @@ def shipped_or_sibling_base(device: dict, path, engine: str) -> Optional[int]:
     if shipped is not None and str(block["runtime_base_library"]) == str(nbxtensor.__version__):
         return int(shipped)
     return base_from_siblings(path.parent, exclude=path, engine=engine).get(engine)
+

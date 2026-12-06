@@ -139,7 +139,7 @@ def _sig_hash(sig: tuple) -> str:
 def _load_slab_size(seq, sig: tuple) -> Optional[int]:
     import json
     try:
-        with open(_size_cache_path(seq)) as f:
+        with open(_size_cache_path(seq), encoding="utf-8") as f:
             return json.load(f).get(_sig_hash(sig))
     except (OSError, ValueError):
         return None
@@ -152,12 +152,12 @@ def _store_slab_size(seq, sig: tuple, nbytes: int) -> None:
         path = _size_cache_path(seq)
         data = {}
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
         data[_sig_hash(sig)] = int(nbytes)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f)
     except OSError:
         pass  # cache is an optimization, never a failure source

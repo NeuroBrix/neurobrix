@@ -363,10 +363,10 @@ def extract_plan_inputs_from_zip(
 
 
 def _extract_from_dir(root: Path) -> Dict[str, Any]:
-    manifest = json.loads((root / "manifest.json").read_text()) if (root / "manifest.json").is_file() else {}
-    topology = json.loads((root / "topology.json").read_text()) if (root / "topology.json").is_file() else {}
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8")) if (root / "manifest.json").is_file() else {}
+    topology = json.loads((root / "topology.json").read_text(encoding="utf-8")) if (root / "topology.json").is_file() else {}
     defaults_p = root / "runtime" / "defaults.json"
-    runtime_defaults = json.loads(defaults_p.read_text()) if defaults_p.is_file() else {}
+    runtime_defaults = json.loads(defaults_p.read_text(encoding="utf-8")) if defaults_p.is_file() else {}
     comp_files: Dict[str, Dict[str, bytes]] = {}
     shard_sizes: Dict[str, Dict[str, int]] = {}
     comp_root = root / "components"

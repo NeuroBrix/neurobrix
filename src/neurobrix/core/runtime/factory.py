@@ -304,7 +304,7 @@ class ExecutorFactory:
                 f"Re-import the model with: neurobrix import ..."
             )
 
-        with open(manifest_path) as f:
+        with open(manifest_path, encoding="utf-8") as f:
             manifest = json.load(f)
 
         family = manifest.get("family")

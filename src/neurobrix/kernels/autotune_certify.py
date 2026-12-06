@@ -142,8 +142,8 @@ def keys_file(path: str) -> Dict[str, List[tuple]]:
     kernel the certifier has no tuner for is refused by name: a list that certified nothing must not read green."""
     import ast
     out: Dict[str, List[tuple]] = {}
-    lines = ([str(k) for k in json.loads(Path(path).read_text())] if str(path).endswith(".json")   # the sweep store
-             else [l.strip() for l in open(path) if l.strip()])
+    lines = ([str(k) for k in json.loads(Path(path).read_text(encoding="utf-8"))] if str(path).endswith(".json")   # the sweep store
+             else [l.strip() for l in open(path, encoding="utf-8") if l.strip()])
     if not lines:
         raise RuntimeError(f"--keys {path}: the file names no key — nothing would be certified")
     for n, line in enumerate(lines, 1):
@@ -216,7 +216,7 @@ def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, c
     import fcntl
     import tempfile
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(str(path) + ".lock", "a") as lk:
+    with open(str(path) + ".lock", "a", encoding="utf-8") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
             rows = C.read_refused(path)
@@ -1364,7 +1364,7 @@ def _write_file(path: Path, vendor: str, profile: str, qual: str, dtype: str, fr
     import fcntl
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = path.with_suffix(".json.lock")
-    with open(lock, "a+") as lk:
+    with open(lock, "a+", encoding="utf-8") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
             entries = _read_file(path)
@@ -1581,7 +1581,7 @@ class ReproveLedger:
         clean = lambda s: str(s).replace("\t", " ").replace("\n", " ")[:300]
         line = "\t".join([fname, ktext, f"{int(memory_class)}g", outcome, f"{float(seconds):.1f}", clean(reason),
                           _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")]) + "\n"
-        with open(self.path, "a") as fh:
+        with open(self.path, "a", encoding="utf-8") as fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
             try:
                 if fh.tell() == 0:
@@ -1904,7 +1904,7 @@ def _read_skip_keys(path: Optional[str]):
     if not p.exists():
         raise RuntimeError(f"--skip-keys {path}: no such file")
     out = set()
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line:
             qual, _, key = line.partition(" ")

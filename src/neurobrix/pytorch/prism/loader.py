@@ -317,7 +317,7 @@ def load_profile(hardware_id: str) -> PrismProfile:
             )
         raise FileNotFoundError(msg)
 
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         data = declare_facts(hardware_facts, yaml.safe_load(f))    # the facts in force
 
     # Parse Devices

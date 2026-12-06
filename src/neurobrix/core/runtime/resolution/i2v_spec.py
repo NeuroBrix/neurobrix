@@ -61,7 +61,7 @@ def _vae_temporal_ratio(ctx: Any) -> Optional[int]:
     pipelines expose a (t, h, w) tuple). Data-driven, never hardcoded.
     """
     prof_path = ctx.pkg.cache_path / "components" / "vae" / "profile.json"
-    prof = json.loads(prof_path.read_text())
+    prof = json.loads(prof_path.read_text(encoding="utf-8"))
     cfg = prof.get("config") if isinstance(prof.get("config"), dict) else prof
     ratio = (cfg.get("temporal_compression_ratio")
              or prof.get("temporal_compression_ratio"))
@@ -79,7 +79,7 @@ def _vae_latent_stats(ctx: Any) -> tuple:
     after vae.encode: `latent = (latent - mean) * (1/std)`.
     """
     prof_path = ctx.pkg.cache_path / "components" / "vae" / "profile.json"
-    prof = json.loads(prof_path.read_text())
+    prof = json.loads(prof_path.read_text(encoding="utf-8"))
     # profile.json nests the vendor config under "config"; fall back to
     # top-level for older layouts. (Reading top-level only silently returned
     # None -> normalization skipped -> the unnormalized condition poisoned the

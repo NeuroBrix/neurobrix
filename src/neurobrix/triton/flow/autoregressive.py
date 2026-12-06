@@ -287,7 +287,7 @@ class TritonAutoregressiveHandler:
                     # top-10
                     idx_sorted = sorted(range(len(vals)), key=lambda i: -vals[i])[:10]
                     top10 = [(i, vals[i]) for i in idx_sorted]
-                    with open(_dump_path, 'w') as _f:
+                    with open(_dump_path, 'w', encoding="utf-8") as _f:
                         # the whole first-token logits too: the identity proof of a prefill class (a row count
                         # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
                         _json_dl.dump({"engine": "triton", "vocab_size": len(vals),

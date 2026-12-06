@@ -43,7 +43,7 @@ def cache_path() -> Path:
 def read_cache() -> dict:
     """The cache's record, or {} when it is absent or not the record this module writes (then a check is due)."""
     try:
-        record = json.loads(cache_path().read_text())
+        record = json.loads(cache_path().read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         log.debug(f"update check: no usable cache ({e})")
         return {}

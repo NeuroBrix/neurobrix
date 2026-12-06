@@ -102,7 +102,7 @@ class FlowBindings:
     def graph(self, comp: str) -> Dict[str, Any]:
         if comp not in self._graphs:
             self._graphs[comp] = json.loads(
-                (self.cache_path / "components" / comp / "graph.json").read_text())
+                (self.cache_path / "components" / comp / "graph.json").read_text(encoding="utf-8"))
         return self._graphs[comp]
 
     # -- the rules ------------------------------------------------------------------------------
@@ -129,7 +129,7 @@ class FlowBindings:
         if asked:
             return int(asked)
         defaults_path = self.cache_path / "runtime" / "defaults.json"
-        defaults = json.loads(defaults_path.read_text()) if defaults_path.exists() else {}
+        defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
         from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN
         return int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
 
@@ -225,7 +225,7 @@ class FlowBindings:
                 if not cfg.exists():
                     continue
                 try:
-                    shape = self._declared_preprocessor_shape(json.loads(cfg.read_text()))
+                    shape = self._declared_preprocessor_shape(json.loads(cfg.read_text(encoding="utf-8")))
                 except Exception:
                     shape = None
                 if shape is not None:
@@ -255,7 +255,7 @@ class FlowBindings:
         if not names:
             return None
         from neurobrix.core.module.vision.image_dsp import clip_view_shape
-        shape = clip_view_shape(json.loads(cfg.read_text()))
+        shape = clip_view_shape(json.loads(cfg.read_text(encoding="utf-8")))
         return {n: shape for n in names}
 
     def vision_inputs(self, comp: str) -> Optional[Dict[str, Any]]:

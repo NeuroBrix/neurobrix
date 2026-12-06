@@ -313,7 +313,7 @@ def process_footprint_now() -> int:
     import os
     import sys
     if sys.platform.startswith("linux"):
-        with open("/proc/self/status") as f:
+        with open("/proc/self/status", encoding="utf-8", errors="replace") as f:
             for line in f:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) << 10

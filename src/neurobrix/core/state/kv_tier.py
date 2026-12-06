@@ -209,7 +209,7 @@ def kv_tier_for(plan, profile) -> "tuple[Optional[KVTier], str]":
                            "this profile states none")
     side = int((getattr(plan, "host_footprint", None) or {}).get("total_bytes", 0)) / 2 ** 20
     budget = max(0.0, PrismSolver._less_the_system_share(profile, ram) - side)
-    cap = ((yaml.safe_load(SYSTEM_YML.read_text()) or {}).get("serving") or {}).get("kv_host_tier_mb")
+    cap = ((yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}).get("serving") or {}).get("kv_host_tier_mb")
     if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap < 0):
         raise RuntimeError(f"ZERO FALLBACK: serving.kv_host_tier_mb in {SYSTEM_YML} is {cap!r}: a number of MB >= 0, "
                            f"or null for the computed budget")

@@ -69,7 +69,7 @@ def _dump_t3_logits(path: str, step: int, cond, uncond, comb) -> None:
         return {"l2": float(torch.linalg.vector_norm(f).item()),
                 "head": [round(float(x), 5) for x in f[:8].cpu().tolist()],
                 "argmax": int(f.argmax().item())}
-    with open(path, "a") as _fh:
+    with open(path, "a", encoding="utf-8") as _fh:
         _j.dump({"step": step, "cond": _st(cond),
                  "uncond": _st(uncond), "comb": _st(comb)}, _fh)
         _fh.write("\n")
@@ -326,7 +326,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         _forced_seq = None
         if _force_ids:
             import json as _j_fsi
-            _forced_seq = [int(t) for t in _j_fsi.load(open(_force_ids))]
+            _forced_seq = [int(t) for t in _j_fsi.load(open(_force_ids, encoding="utf-8"))]
             if _t3dump:
                 generated_ids = []  # filled by the teacher-forcing loop below
                 _log.debug(f"   [{lm_name}] TEACHER-FORCING {len(_forced_seq)} tokens; "
@@ -459,7 +459,7 @@ class TTSLLMEngine(ComponentFlowHandler):
 
         if _os_fsi.environ.get("NBX_DUMP_SPEECH_IDS"):
             import json as _jd_si
-            with open(_os_fsi.environ["NBX_DUMP_SPEECH_IDS"], "w") as _f_si:
+            with open(_os_fsi.environ["NBX_DUMP_SPEECH_IDS"], "w", encoding="utf-8") as _f_si:
                 _jd_si.dump([int(t) for t in speech_ids], _f_si)
             _log.debug(f"   [{lm_name}] Dumped {len(speech_ids)} speech ids -> "
                        f"{_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")

@@ -255,14 +255,14 @@ class InferenceEngine:
         from neurobrix.processors import open_declared
         open_declared(manifest, cache_path, [c.name for c in neural_components])
         defaults_path = cache_path / "runtime" / "defaults.json"
-        cached_defaults = json.loads(defaults_path.read_text()) if defaults_path.exists() else {}
+        cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
         # Same cascade as the CLI, same refusal. 1024/1024/8 stood here and made
         # the serving path plan for a request nobody sent — and it is the SAME
         # InputConfig the CLI now fills from the request.
         # The container's own output size, as the executor renders it (one authority).
         self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
-        _topo_components = (json.load(open(_topo_path)).get("components") or {}) if _topo_path.exists() else {}
+        _topo_components = (json.load(open(_topo_path, encoding="utf-8")).get("components") or {}) if _topo_path.exists() else {}
         height, width, vae_scale = _container_extent(manifest, cached_defaults, _topo_components)
         num_frames, temporal_compression = _temporal_axis(cached_defaults)
 
@@ -280,7 +280,7 @@ class InferenceEngine:
             vae_scale=vae_scale,
             num_frames=num_frames,
             temporal_compression=temporal_compression,
-            flow=(FlowBindings(json.load(open(_topo_path)), cache_path, manifest.get("model_name"))
+            flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
                   if _topo_path.exists() else None),
             max_context=self.max_context,
         )
@@ -632,7 +632,7 @@ class InferenceEngine:
         if topo_path is not None and topo_path.exists():
             from neurobrix.core.flow.base import holds_every_component
             engine_of = _branch_door.names("prism", "host_footprint", "engine_of")[0]
-            return bool(holds_every_component(json.load(open(topo_path)), engine_of(self.mode), plan.components))
+            return bool(holds_every_component(json.load(open(topo_path, encoding="utf-8")), engine_of(self.mode), plan.components))
         return residency is not None
 
     def _adopt_plan(self, plan) -> None:

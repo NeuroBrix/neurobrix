@@ -71,7 +71,7 @@ def smallest_container(cache: Path) -> Tuple[Path, str]:
     pairs.sort(key=lambda t: (t[0], str(t[2]), t[3]))
     sequence = []
     for n, total, d, c in pairs:                # smallest first: a graph is read only until a spatial one is found
-        dag = json.loads((d / "components" / c / "graph.json").read_text())
+        dag = json.loads((d / "components" / c / "graph.json").read_text(encoding="utf-8"))
         names = scaled_names(dag)
         if names == _SPATIAL:
             return d, c
@@ -113,7 +113,7 @@ def measure(container_dir: str, component: str, hardware_id: str, scale: int = 1
     from neurobrix.triton.dtype import declare_hardware_profile
     container, profile = NBXContainer.load(container_dir), load_profile(hardware_id)
     declare_hardware_profile(profile)
-    dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text())
+    dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text(encoding="utf-8"))
     field = {"height": "height", "width": "width", "time": "chunk_frames", "seq_len": "seq_len", "batch": "batch_size"}
     grow = set(scaled_names(dag))
     req = {field[i["name"]]: i["trace_value"] * (scale if i["name"] in grow else 1)
@@ -163,7 +163,7 @@ def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n
     alloc = ComponentAllocation(name=component, devices=["cuda:0" if engine == "triton" else dev.get_device_string()],
                                 dtype=dtype, memory_mb=0.0, architecture=dev.architecture,
                                 vendor=getattr(dev.brand, "value", dev.brand))
-    dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text())
+    dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text(encoding="utf-8"))
     executor = ExecutorFactory.create(component, alloc, str(container_dir), dag, mode=engine)
     executor.load_weights(container_dir, component)
     draws = []

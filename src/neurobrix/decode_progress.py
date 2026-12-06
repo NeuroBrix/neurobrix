@@ -109,7 +109,7 @@ def record(step_idx: int, n_generated: int, token_id: int, is_done: bool) -> Non
     """
     path = os.environ.get("NBX_DECODE_PROGRESS")
     if path:
-        with open(path, "a") as pf:
+        with open(path, "a", encoding="utf-8") as pf:
             pf.write(f"t={time.time():.3f} step={step_idx} "
                      f"n={n_generated} last={token_id} done={is_done}\n")
     emit(step_idx, n_generated, token_id, is_done)
