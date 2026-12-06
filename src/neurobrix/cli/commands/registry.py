@@ -866,7 +866,7 @@ def _suggest_run_command(name: str, cache_path) -> str:
     try:
         import json as _json
 
-        manifest = _json.loads((Path(cache_path) / "manifest.json").read_text())
+        manifest = _json.loads((Path(cache_path) / "manifest.json").read_text(encoding="utf-8"))
         family = manifest.get("family")
         if not family:
             raise ValueError("no family in manifest")
@@ -952,7 +952,7 @@ def list_record(args) -> dict:
         for model_dir, one_name, note in _named_entries(
                 [d for d in sorted(_cache_dir().iterdir()) if is_installed_model_dir(d)]):
             try:
-                manifest = json.loads((model_dir / "manifest.json").read_text())
+                manifest = json.loads((model_dir / "manifest.json").read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
                 manifest = {}
             models.append({"name": one_name, "entry": model_dir.name, "name_recorded": note is None, "note": note,
@@ -1007,7 +1007,7 @@ def cmd_list(args):
             manifest_path = model_dir / "manifest.json"
             if manifest_path.exists():
                 try:
-                    with open(manifest_path) as f:
+                    with open(manifest_path, encoding="utf-8") as f:
                         manifest = json.load(f)
                     family = manifest.get("family", "?")
                     license_id = manifest.get("license", "")
@@ -1708,7 +1708,7 @@ def _is_license_accepted(org: str, name: str) -> bool:
     if not _ACCEPTANCES_FILE.exists():
         return False
     try:
-        data = json.loads(_ACCEPTANCES_FILE.read_text())
+        data = json.loads(_ACCEPTANCES_FILE.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return False
     key = f"{org}/{name}"
@@ -1717,7 +1717,7 @@ def _is_license_accepted(org: str, name: str) -> bool:
     if name in data:
         # Legacy bare-name entry: migrate to the org/name key.
         data[key] = data.pop(name)
-        _ACCEPTANCES_FILE.write_text(json.dumps(data, indent=2))
+        _ACCEPTANCES_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
         return True
     return False
 
@@ -1728,11 +1728,11 @@ def _record_license_acceptance(org: str, name: str, license_id: str) -> None:
     data = {}
     if _ACCEPTANCES_FILE.exists():
         try:
-            data = json.loads(_ACCEPTANCES_FILE.read_text())
+            data = json.loads(_ACCEPTANCES_FILE.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             data = {}
     data[f"{org}/{name}"] = {
         "license": license_id,
         "accepted_at": datetime.now(timezone.utc).isoformat(),
     }
-    _ACCEPTANCES_FILE.write_text(json.dumps(data, indent=2))
+    _ACCEPTANCES_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")

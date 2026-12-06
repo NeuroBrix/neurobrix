@@ -687,7 +687,7 @@ class ActivationProfiler:
         if not graph_path.exists():
             raise FileNotFoundError(f"Graph not found: {graph_path}")
 
-        with open(graph_path, 'r') as f:
+        with open(graph_path, 'r', encoding="utf-8") as f:
             dag = json.load(f)
 
         return cls(dag)
@@ -1449,7 +1449,7 @@ class ActivationProfiler:
             _name = str(self.dag.get("component_name") or "component")
             _path = os.path.join(_curve_dir, f"{_name}.{mode}.{os.getpid()}.{id(_curve_dump)}.jsonl")
             os.makedirs(_curve_dir, exist_ok=True)
-            with open(_path, "w") as _fh:
+            with open(_path, "w", encoding="utf-8") as _fh:
                 _fh.write(_json.dumps({"component": _name, "mode": mode, "binding": binding,
                                        "symbols": {k: (v if isinstance(v, (int, float)) else str(v)) for k, v in symbol_map.items()},
                                        "widths": widths is not None, "peak_bytes": peak_bytes, "peak_op": peak_op_uid,

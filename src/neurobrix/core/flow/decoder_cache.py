@@ -101,7 +101,7 @@ def _session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
             f"ZERO FALLBACK: graph.json not found for '{lm_name}'.\n"
             f"Expected at: {graph_path}"
         )
-    with open(graph_path, 'r') as f:
+    with open(graph_path, 'r', encoding="utf-8") as f:
         return json.load(f)
 
 

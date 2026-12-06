@@ -24,7 +24,7 @@ def decoder_profile(pkg: Any, decoder_name: str) -> Dict[str, Any]:
     path = pkg.cache_path / "components" / decoder_name / "profile.json"
     if not path.exists():
         return {}
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def latent_affine(vae_profile: Dict[str, Any]) -> Optional[Tuple[List[float], List[float]]]:

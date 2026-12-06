@@ -387,7 +387,7 @@ def _maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
     rec = {"engine": engine, "stage": stage, "step": int(step),
            "ids": [int(i) for i in top], "vals": [round(v, 6) for v in vals],
            "margin12": round(vals[0] - vals[1], 6)}
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         _json.dump(rec, f)
         f.write("\n")
 

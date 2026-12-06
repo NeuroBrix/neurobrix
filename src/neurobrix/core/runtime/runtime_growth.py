@@ -53,7 +53,7 @@ def load(model: Optional[str], engine: str, architecture: str) -> Optional[float
     p = path(model)
     if not p.is_file():
         return None
-    value = ((json.loads(p.read_text()) or {}).get(engine) or {}).get(str(architecture))
+    value = ((json.loads(p.read_text(encoding="utf-8")) or {}).get(engine) or {}).get(str(architecture))
     if not isinstance(value, dict) or value.get("method") != METHODS.get(engine):
         return None              # another method's figure, or one that states none: not this measurement
     return float(value["mb"])
@@ -89,7 +89,7 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
     grown = max(after[d] - before[d] for d in after if d in before)
     grown = max(0.0, round(grown, 1))
     p = path(model)
-    data = json.loads(p.read_text()) if p.is_file() else {}
+    data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
     per = data.setdefault(engine, {})
     prior = per.get(str(architecture))
     method = METHODS[engine]
@@ -101,6 +101,6 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
                           "(core/runtime/runtime_growth.py)")
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1, sort_keys=True))
+        tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
         tmp.replace(p)
     return grown

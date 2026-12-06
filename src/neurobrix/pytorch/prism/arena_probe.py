@@ -48,7 +48,7 @@ def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n
     alloc = ComponentAllocation(name=component, devices=[dev.get_device_string()],
                                 dtype=dtype, memory_mb=0.0, architecture=dev.architecture,
                                 vendor=getattr(dev.brand, "value", dev.brand))
-    dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text())
+    dag = json.loads((Path(container_dir) / "components" / component / "graph.json").read_text(encoding="utf-8"))
     executor = ExecutorFactory.create(component, alloc, str(container_dir), dag, mode=engine)
     executor.load_weights(container_dir, component)
     draws = []

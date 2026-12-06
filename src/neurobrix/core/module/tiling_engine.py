@@ -195,9 +195,9 @@ class TilingEngine:
         """
         if not graph_path.exists() or not profile_path.exists():
             return None
-        with open(graph_path) as f:
+        with open(graph_path, encoding="utf-8") as f:
             graph = json.load(f)
-        with open(profile_path) as f:
+        with open(profile_path, encoding="utf-8") as f:
             profile = json.load(f)
         return cls.from_graph(graph, profile)
 

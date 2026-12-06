@@ -229,7 +229,7 @@ def best_of_unconcluded(times) -> Tuple[int, dict]:
     spread = {"concluded": False, "off_median_s": round(med0, 3), "bound_s": round(med0 + max(off) - med0, 3),
                   "median_s": round(statistics.median(cands[best]), 3), "low_s": round(min(cands[best]), 3),
                   "high_s": round(max(cands[best]), 3), "replays": len(cands[best]),
-                  "measured": _time.strftime("%Y-%m-%d %H:%M:%S %Z")}
+                  "measured": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime())}
     return best, spread
 
 

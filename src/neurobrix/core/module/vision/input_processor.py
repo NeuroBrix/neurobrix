@@ -181,7 +181,7 @@ def load_upscale_image(image_path: str, cache_path: Path):
     proc_file = (cache_path / "modules" / "processor"
                  / "preprocessor_config.json")
     if proc_file.exists():
-        with open(proc_file) as f:
+        with open(proc_file, encoding="utf-8") as f:
             proc_cfg = json.load(f)
 
     rescale_factor = (
@@ -204,7 +204,7 @@ def load_upscale_image(image_path: str, cache_path: Path):
     if pad_size is None:
         topo_file = cache_path / "topology.json"
         if topo_file.exists():
-            with open(topo_file) as f:
+            with open(topo_file, encoding="utf-8") as f:
                 _topo = json.load(f)
             for _comp_vals in (_topo.get("extracted_values") or {}).values():
                 if isinstance(_comp_vals, dict) and "window_size" in _comp_vals:
@@ -236,7 +236,7 @@ def is_conditioning_image(topology: dict, cache_path: Path) -> bool:
     preprocessing) — the branch order of :func:`prepare_image_inputs`."""
     import json
     manifest_file = Path(cache_path) / "manifest.json"
-    if manifest_file.exists() and (json.loads(manifest_file.read_text()) or {}).get("family") == "upscaler":
+    if manifest_file.exists() and (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family") == "upscaler":
         return False
     vlm_blk = ((topology or {}).get("flow", {}) or {}).get("vlm") or {}
     return not (vlm_blk.get("input") or {}).get("preprocessing")
@@ -252,7 +252,7 @@ def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[
     from PIL import Image
     from neurobrix.core.runtime.size_policy import resolve_size
     p = Path(cache_path) / "runtime" / "defaults.json"
-    defaults = json.loads(p.read_text()) if p.exists() else {}
+    defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     with Image.open(image_path) as im:
         image_hw = (int(im.height), int(im.width))
     return resolve_size(defaults, image_hw, height, width, where=str(p))
@@ -291,7 +291,7 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
 
     manifest_file = cache_path / "manifest.json"
     if manifest_file.exists():
-        family = (json.loads(manifest_file.read_text()) or {}).get("family")
+        family = (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family")
         if family == "upscaler":
             tensor, orig_hw = load_upscale_image(image_path, cache_path)
             # The private key travels WITH the inputs so the warm path
@@ -338,5 +338,5 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         if proc_cfg.exists():
             inputs["global.pixel_values"] = ImageInputProcessor.process(
                 "clip_centercrop", image_path,
-                preprocessor_config=json.loads(proc_cfg.read_text()))
+                preprocessor_config=json.loads(proc_cfg.read_text(encoding="utf-8")))
     return inputs

@@ -365,14 +365,14 @@ class NBXContainer:
 
         # Read and validate manifest from cache before reading components/graphs
         manifest_path = cache_path / "manifest.json"
-        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
         refuse_unsupported_nbx_container_version(manifest, str(cache_path))
         container._manifest = manifest
 
         # Read config from cache
         config_path = cache_path / "config.json"
         if config_path.exists():
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 container._config = json.load(f)
 
         # The flags the container carries per component (topology.json's
@@ -382,7 +382,7 @@ class NBXContainer:
         topology_path = cache_path / "topology.json"
         if topology_path.exists() and container._manifest:
             from neurobrix.nbx import component_flags
-            with open(topology_path) as f:
+            with open(topology_path, encoding="utf-8") as f:
                 _topology = json.load(f)
             component_flags.register(container._manifest.get("model_name"),
                                      _topology.get("extracted_values"))
@@ -428,7 +428,7 @@ class NBXContainer:
         # graph: what Prism prices as the state kept through a run (state engine step 4).
         if topology_path.exists():
             from neurobrix.core.optim.passes.invariant import stamp_dag
-            with open(topology_path) as f:
+            with open(topology_path, encoding="utf-8") as f:
                 _topo_state = json.load(f)
             for _name, _comp in container._components.items():
                 if _comp.graph is not None:
@@ -477,7 +477,7 @@ class NBXContainer:
         for config_path in [comp_dir / name for name in component_config_priority(comp_name, available)]:
             if config_path.exists():
                 try:
-                    with open(config_path) as f:
+                    with open(config_path, encoding="utf-8") as f:
                         config = json.load(f)
                     break
                 except Exception:
@@ -489,7 +489,7 @@ class NBXContainer:
         # Load graph.json (neural components only) - TensorDAG format
         graph_path = comp_dir / "graph.json"
         if graph_path.exists():
-            with open(graph_path) as f:
+            with open(graph_path, encoding="utf-8") as f:
                 graph = json.load(f)
         else:
             graph = None
@@ -497,7 +497,7 @@ class NBXContainer:
         # Load profile.json (build-time values - SOURCE OF TRUTH for dtype)
         profile_path = comp_dir / "profile.json"
         if profile_path.exists():
-            with open(profile_path) as f:
+            with open(profile_path, encoding="utf-8") as f:
                 profile = json.load(f)
         else:
             profile = None
@@ -506,7 +506,7 @@ class NBXContainer:
         runtime_path = comp_dir / "runtime.json"
         attributes = None
         if runtime_path.exists():
-            with open(runtime_path) as f:
+            with open(runtime_path, encoding="utf-8") as f:
                 runtime_data = json.load(f)
                 attributes = runtime_data.get("attributes", {})
 
@@ -522,7 +522,7 @@ class NBXContainer:
 
         weights_index = None
         if (comp_dir / "weights_index.json").exists():
-            with open(comp_dir / "weights_index.json") as f:
+            with open(comp_dir / "weights_index.json", encoding="utf-8") as f:
                 weights_index = json.load(f)
 
         # Create ComponentData

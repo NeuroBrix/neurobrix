@@ -35,7 +35,7 @@ _HOST_ALLOC_STRATEGIES = frozenset({"expert_store", "zero3", "layer_streaming"})
 
 def _read_plan_inputs_file(path_str: str) -> Tuple[Dict[str, Any], Optional[int]]:
     p = Path(path_str).expanduser()
-    pi = json.loads(p.read_text())
+    pi = json.loads(p.read_text(encoding="utf-8"))
     raw_sz = pi.get("download_size_bytes") or pi.get("fileSize")
     return pi, int(raw_sz) if raw_sz is not None else None
 

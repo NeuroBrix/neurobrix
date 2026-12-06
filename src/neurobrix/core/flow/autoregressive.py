@@ -813,7 +813,7 @@ class AutoregressiveHandler(FlowHandler):
                     idx_sorted = sorted(range(len(flat)),
                                         key=lambda i: -flat[i])[:10]
                     top10 = [(i, flat[i]) for i in idx_sorted]
-                    with open(_dump_path, 'w') as _f:
+                    with open(_dump_path, 'w', encoding="utf-8") as _f:
                         # PyTorch path dump tag (compiled or sequential mode);
                         # the matching triton-path dump in
                         # triton/flow/autoregressive.py uses "triton".

@@ -377,12 +377,12 @@ class CalibrationRecord:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), indent=1))
+        tmp.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
         os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: Path) -> "CalibrationRecord":
-        return cls.from_dict(json.loads(Path(path).read_text()))
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 def store_path(model_name: str, component: str) -> Path:
@@ -410,7 +410,7 @@ def load_embedded_record(cache_path, component: str) -> Optional[CalibrationReco
     p = embedded_record_path(cache_path, component)
     if p is None:
         return None
-    with open(p) as fh:
+    with open(p, encoding="utf-8") as fh:
         profile = json.load(fh)
     section = (profile or {}).get(EMBED_KEY)
     if not section:

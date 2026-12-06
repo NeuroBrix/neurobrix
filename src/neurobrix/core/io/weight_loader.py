@@ -145,7 +145,7 @@ class WeightLoader:
             self._file_list_cache = listed_files(self.nbx_path)
             manifest_file = self.nbx_path / "manifest.json"
             if manifest_file.exists():
-                with open(manifest_file) as f:
+                with open(manifest_file, encoding="utf-8") as f:
                     self._manifest = json.load(f)
             else:
                 self._manifest = {"components": {}}
@@ -280,7 +280,7 @@ class WeightLoader:
             if self.use_cache and self._cache_path:
                 cache_file = self._cache_path / index_path
                 if cache_file.exists():
-                    with open(cache_file) as f:
+                    with open(cache_file, encoding="utf-8") as f:
                         index = json.load(f)
                     self._weights_index_cache[component_name] = index
                     return index

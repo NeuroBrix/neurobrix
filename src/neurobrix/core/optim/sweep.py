@@ -50,7 +50,7 @@ def _family_of(model_dir: Path) -> str:
     mf = model_dir / "manifest.json"
     if mf.exists():
         try:
-            return json.loads(mf.read_text()).get("family", "?")
+            return json.loads(mf.read_text(encoding="utf-8")).get("family", "?")
         except Exception:
             pass
     return "?"
@@ -131,7 +131,7 @@ def sweep_model(model_dir: Path, out_dir: Path) -> dict:
         "reports": reports_payload,
     }
     out_path = out_dir / f"{model}.json"
-    out_path.write_text(json.dumps(payload, indent=1, default=str) + "\n")
+    out_path.write_text(json.dumps(payload, indent=1, default=str) + "\n", encoding="utf-8")
     return {
         "model": model,
         "n_components": len(comp_summaries),
@@ -204,7 +204,7 @@ def write_summary(rows: list[dict], out_dir: Path, date: str) -> None:
         + ".",
         "",
     ]
-    (out_dir / "SUMMARY.md").write_text("\n".join(lines))
+    (out_dir / "SUMMARY.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:

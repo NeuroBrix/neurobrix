@@ -70,7 +70,7 @@ def _find_registry_yaml() -> Optional[Path]:
     for parent in here.parents:
         pointer = parent / ".nbx_registry"
         if pointer.exists():
-            target = (parent / pointer.read_text().strip()).resolve()
+            target = (parent / pointer.read_text(encoding="utf-8").strip()).resolve()
             if target.exists():
                 return target
             raise FileNotFoundError(
@@ -97,7 +97,7 @@ def _load_registry() -> dict:
         return _REGISTRY_CACHE
     try:
         import yaml
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             loaded = yaml.safe_load(f)
     except Exception as e:
         raise RuntimeError(

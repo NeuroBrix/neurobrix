@@ -123,7 +123,7 @@ def _whisper_mel(audio_path: str, model_path: Path, n_mels_override,
     cfg = {}
     cp = model_path / "preprocessor_config.json"
     if cp.exists():
-        cfg = json.load(open(cp))
+        cfg = json.load(open(cp, encoding="utf-8"))
     if params:
         cfg = {**cfg, **params}
     n_fft = cfg.get("n_fft", 400)
@@ -164,7 +164,7 @@ def _conformer_mel(audio_path: str, model_path: Path, n_mels_override) -> np.nda
     sr, n_fft, win, hop, n_mels, fs = 16000, 512, 400, 160, 80, 2
     cp = model_path / "preprocessor_config.json"
     if cp.exists():
-        c = json.load(open(cp))
+        c = json.load(open(cp, encoding="utf-8"))
         sr = c.get("sampling_rate", sr); n_fft = c.get("n_fft", n_fft)
         win = c.get("win_length", win); hop = c.get("hop_length", hop)
         n_mels = c.get("n_mels", n_mels); fs = c.get("frame_stack", fs)
@@ -194,7 +194,7 @@ def nemo_mel_params(model_path: Path) -> dict:
     if yp.exists():
         try:
             import yaml
-            pp = (yaml.safe_load(open(yp)) or {}).get("preprocessor", {})
+            pp = (yaml.safe_load(open(yp, encoding="utf-8")) or {}).get("preprocessor", {})
             sr = pp.get("sample_rate", sr); n_fft = pp.get("n_fft", n_fft)
             n_mels = pp.get("features", n_mels); dither = pp.get("dither", dither)
             win = int(pp.get("window_size", 0.025) * sr)
@@ -205,7 +205,7 @@ def nemo_mel_params(model_path: Path) -> dict:
     cp = model_path / "config.json"
     if cp.exists():
         try:
-            pp = (json.load(open(cp)).get("perception", {}) or {}).get("preprocessor", {})
+            pp = (json.load(open(cp, encoding="utf-8")).get("perception", {}) or {}).get("preprocessor", {})
             if pp:
                 sr = pp.get("sample_rate", sr); n_fft = pp.get("n_fft", n_fft)
                 n_mels = pp.get("features", n_mels); dither = pp.get("dither", dither)
@@ -244,7 +244,7 @@ def _raw_waveform(audio_path: str, model_path: Path, input_shape) -> np.ndarray:
     sr = 16000
     cp = model_path / "preprocessor_config.json"
     if cp.exists():
-        sr = json.load(open(cp)).get("sampling_rate", sr)
+        sr = json.load(open(cp, encoding="utf-8")).get("sampling_rate", sr)
     audio = _load_audio(audio_path, sr)[None]       # [1, samples]
     if input_shape and len(input_shape) == 3:
         channels, target = input_shape[1], input_shape[2]
@@ -295,7 +295,7 @@ def whisper_seek_context(audio_path: str, model_path: Path,
         raise RuntimeError(
             "ZERO FALLBACK: long-form whisper needs the embedded "
             f"preprocessor_config.json (sampling rate, hop, window) — missing at {cp}.")
-    cfg = json.load(open(cp))
+    cfg = json.load(open(cp, encoding="utf-8"))
     sr = cfg.get("sampling_rate", cfg.get("sample_rate"))
     hop, n_fft, chunk_s = cfg.get("hop_length"), cfg.get("n_fft"), cfg.get("chunk_length")
     if None in (sr, hop, n_fft, chunk_s):
@@ -345,7 +345,7 @@ def fixed_window_mels(audio_path: str, model_path: Path,
         raise RuntimeError(
             "ZERO FALLBACK: long-form audio_llm needs the embedded "
             f"preprocessor_config.json (sampling rate, hop, window) — missing at {cp}.")
-    cfg = json.load(open(cp))
+    cfg = json.load(open(cp, encoding="utf-8"))
     sr = cfg.get("sampling_rate", cfg.get("sample_rate"))
     hop, n_fft, chunk_s = cfg.get("hop_length"), cfg.get("n_fft"), cfg.get("chunk_length")
     if None in (sr, hop, n_fft, chunk_s):

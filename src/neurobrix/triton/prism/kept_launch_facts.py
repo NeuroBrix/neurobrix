@@ -106,11 +106,11 @@ def driver_key() -> str:
     if root.is_dir():
         for dev in root.iterdir():
             try:
-                if not (dev / "class").read_text().strip().startswith("0x03") or not (dev / "driver").exists():
+                if not (dev / "class").read_text(encoding="utf-8").strip().startswith("0x03") or not (dev / "driver").exists():
                     continue
                 module = (dev / "driver" / "module").resolve().name
                 stated = Path("/sys/module") / module / "version"
-                found.add(f"{module} {stated.read_text().strip() if stated.exists() else '(no version stated)'}")
+                found.add(f"{module} {stated.read_text(encoding='utf-8').strip() if stated.exists() else '(no version stated)'}")
             except OSError:
                 continue
     return ", ".join(sorted(found)) if found else f"{platform.system()} {platform.release()} {platform.version()}"
@@ -131,7 +131,7 @@ def storage_key(source) -> str:
     major, minor = os.major(st.st_dev), os.minor(st.st_dev)
     where = f"device {major}:{minor}"
     try:
-        with open("/proc/self/mountinfo") as f:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
             for line in f:
                 fields = line.split()
                 if len(fields) > 2 and fields[2] == f"{major}:{minor}" and "-" in fields:
@@ -144,7 +144,7 @@ def storage_key(source) -> str:
     if block.exists():
         for model in (block.resolve() / "device" / "model", block.resolve().parent / "device" / "model"):
             if model.exists():
-                where += f", {model.read_text().strip()}"
+                where += f", {model.read_text(encoding='utf-8').strip()}"
                 break
     return where
 
@@ -212,7 +212,7 @@ def kept_read_width(hardware_id: Optional[str], source=None) -> Optional[int]:
     path = _profile_path(hardware_id)
     if path is None or source is None:
         return None
-    kept = _kept_widths(yaml.safe_load(path.read_text()) or {}).get(read_key(source)) or {}
+    kept = _kept_widths(yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(read_key(source)) or {}
     return int(kept["workers"]) if kept.get("workers") else None
 
 
@@ -231,14 +231,14 @@ def note_read_width(hardware_id: Optional[str], measured: Optional[dict], source
     from neurobrix.triton.prism import autodetect as A
     width = int(measured["workers"])
     at = (measured.get("draws") or {}).get(width) or []
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     key, widths = read_key(source), _kept_widths(data)
     kept = widths.get(key)
     if not at or (kept and (kept.get("settled") or not measured.get("settled") or measured.get("start") is not None)):
         return False
     widths[key] = {
         "workers": width, "low_gbps": round(min(at) / 1e9, 3), "high_gbps": round(max(at) / 1e9, 3),
-        "rounds": len(at), "settled": bool(measured.get("settled")), "measured": time.strftime("%Y-%m-%d %H:%M:%S %Z")}
+        "rounds": len(at), "settled": bool(measured.get("settled")), "measured": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     data.setdefault("host_measured", {})["weight_read"] = widths
     A.write_profile_atomically(path, data)
     return True

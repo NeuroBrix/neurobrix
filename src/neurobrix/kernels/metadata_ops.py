@@ -348,7 +348,7 @@ def _reshape(inputs: List[torch.Tensor], attrs: Dict[str, Any]) -> torch.Tensor:
     _rep = _os.environ.get("NBX_RESHAPE_REPORT")
     if _rep and -1 not in shape_list:
         try:
-            with open(_rep, "a") as _fh:
+            with open(_rep, "a", encoding="utf-8") as _fh:
                 _json.dump({
                     "model": _os.environ.get("NBX_RESHAPE_REPORT_MODEL", ""),
                     "op_uid": attrs.get("op_uid") or attrs.get("uid") or "",

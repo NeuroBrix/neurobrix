@@ -56,7 +56,7 @@ def read_manifest(cache_path: Optional[str]) -> Dict[str, Any]:
     p = Path(cache_path) / "manifest.json"
     if not p.exists():
         return {}
-    return json.loads(p.read_text())
+    return json.loads(p.read_text(encoding="utf-8"))
 
 
 def registry_model_name(cache_path: Optional[str]) -> Optional[str]:
@@ -296,7 +296,7 @@ def _dump_islands(component_name: str, dag: Dict[str, Any],
     if not path:
         return
     ops = dag.get("ops") or {}
-    with open(path, "a") as fh:
+    with open(path, "a", encoding="utf-8") as fh:
         for uid in dag.get("execution_order") or list(ops):
             if uid in pinned:
                 op = ops.get(uid) or {}

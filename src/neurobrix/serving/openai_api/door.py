@@ -43,7 +43,7 @@ def http_settings() -> Dict[str, Any]:
     """The door's settings, from `serving:` in config/system.yml; a missing or invalid one is refused by name."""
     import yaml
     from neurobrix.core.workspace import SYSTEM_YML
-    cfg = (yaml.safe_load(SYSTEM_YML.read_text()) or {}).get("serving") or {}
+    cfg = (yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}).get("serving") or {}
     out = {}
     for key, types in _HTTP_SETTINGS.items():
         v = cfg.get(key)
@@ -67,7 +67,7 @@ def read_api_key(path: Optional[str]) -> Optional[str]:
     """The API key, from a file (never from the command line, where `ps` shows it). An empty file is refused."""
     if path is None:
         return None
-    text = Path(path).read_text().strip()
+    text = Path(path).read_text(encoding="utf-8").strip()
     if not text:
         raise RuntimeError(f"ZERO FALLBACK: the API key file {path} is empty.")
     return text
@@ -94,7 +94,7 @@ def port_owner(port: int) -> str:
         inodes = set()
         for table in ("/proc/net/tcp", "/proc/net/tcp6"):
             try:
-                rows = Path(table).read_text().splitlines()[1:]
+                rows = Path(table).read_text(encoding="utf-8").splitlines()[1:]
             except OSError:
                 continue
             for row in rows:
@@ -108,7 +108,7 @@ def port_owner(port: int) -> str:
                 for fd in (proc / "fd").iterdir():
                     link = os.readlink(fd)
                     if link.startswith("socket:[") and link[8:-1] in inodes:
-                        comm = (proc / "comm").read_text().strip()
+                        comm = (proc / "comm").read_text(encoding="utf-8", errors="replace").strip()
                         return f"held by {comm} (PID {proc.name})"
             except OSError:
                 continue

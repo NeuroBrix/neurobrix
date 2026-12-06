@@ -291,13 +291,13 @@ class ServingDaemon:
 
         cmd = self._foreground_command()
 
-        log_file = open(str(LOG_PATH), "w")
+        log_file = open(str(LOG_PATH), "w", encoding="utf-8")
 
         popen_kwargs = {
             "stdout": log_file,
             "stderr": log_file,
             "stdin": subprocess.DEVNULL,
-            "env": {**os.environ, "NBX_LOG": "debug"},       # the daemon's log holds every line
+            "env": {**os.environ, "NBX_LOG": "debug", "PYTHONIOENCODING": "utf-8"},       # the daemon's log holds every line
         }
 
         read_fd = None
@@ -530,7 +530,7 @@ class ServingDaemon:
             path, self._ready_file = Path(self._ready_file), None
             tmp = path.with_name(path.name + ".tmp")
             try:
-                tmp.write_text(line + "\n")
+                tmp.write_text(line + "\n", encoding="utf-8")
                 os.replace(tmp, path)   # the launcher never reads half a record
             except OSError as e:
                 _log.debug(f"[Daemon] ready signal not delivered to {path}: {e}")
@@ -557,7 +557,7 @@ class ServingDaemon:
             SOCKET_PATH.unlink()
 
         # Write PID
-        PID_PATH.write_text(str(os.getpid()))
+        PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
 
         try:
             # The profile of this process's visible devices, resolved HERE (after a fork): see _resolve_hardware.
@@ -962,7 +962,7 @@ class ServingDaemon:
             elif output_path and fmt == "json":
                 # an embedding answer is already plain data: written as the cold run writes it (save_embeddings' file)
                 Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-                Path(output_path).write_text(json.dumps(result))
+                Path(output_path).write_text(json.dumps(result), encoding="utf-8")
                 result["output_path"] = output_path
             elif "outputs" in result:
                 # Can't serialize raw tensors — drop them
@@ -1181,7 +1181,7 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
     (Windows) it watches the file every `poll_s` until the file appears or
     the child exits; the file is removed once read."""
     if read_fd is not None:
-        with os.fdopen(read_fd, "r") as pipe:
+        with os.fdopen(read_fd, "r", encoding="utf-8") as pipe:
             line = pipe.readline()
         if line.strip():
             return json.loads(line)
@@ -1192,7 +1192,7 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
             poll_s = serving_settings()["ready_poll_s"]
         while True:
             if path.exists():
-                record = json.loads(path.read_text())
+                record = json.loads(path.read_text(encoding="utf-8"))
                 path.unlink()
                 return record
             code = proc.poll()

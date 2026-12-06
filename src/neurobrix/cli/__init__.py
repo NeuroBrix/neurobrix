@@ -753,8 +753,12 @@ def _utf8_streams(*streams) -> None:
     """stdout and stderr in UTF-8 wherever the platform's default is another code page (Windows' cp1252 when piped or
     redirected): a generated character outside it ended the run in UnicodeEncodeError."""
     for stream in streams:
-        if (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8" and hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        enc = (getattr(stream, "encoding", "") or "").lower().replace("_", "-")
+        if enc not in ("utf-8", "utf8") and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
 
 
 #: the loggers the engine's command line owns (nbxtensor/terminal.py configures them)

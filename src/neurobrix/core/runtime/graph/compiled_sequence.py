@@ -3361,7 +3361,7 @@ class CompiledSequence(SequenceSteps):
         try:
             import json as _json_p
             comp = self.dag.get("component_name", "?")
-            with open(dump, "a") as f:
+            with open(dump, "a", encoding="utf-8") as f:
                 for op in self._ops:
                     _json_p.dump({"component": comp,
                                   "op_uid": getattr(op, "op_uid", None),
@@ -3435,7 +3435,7 @@ class CompiledSequence(SequenceSteps):
                     # The append above is in-memory only; the JSONL write is
                     # what any reader consumes. Recording into a list nothing
                     # flushes is the same silence in a smaller room.
-                    with open(dump_path, "a") as f:
+                    with open(dump_path, "a", encoding="utf-8") as f:
                         _json_d.dump({"engine": "compiled", "record": rec}, f)
                         f.write("\n")
                 return
@@ -3493,7 +3493,7 @@ class CompiledSequence(SequenceSteps):
             # to consume line-by-line. Cross-instance merge happens
             # naturally because every CompiledSequence appends to the
             # same file.
-            with open(dump_path, "a") as f:
+            with open(dump_path, "a", encoding="utf-8") as f:
                 _json_d.dump({"engine": "compiled",
                               "record": new_record}, f)
                 f.write("\n")
@@ -3705,7 +3705,7 @@ class CompiledSequence(SequenceSteps):
                                  if result.is_floating_point() else f"dtype={result.dtype}")
                     else:
                         _ols1 = type(result).__name__
-                    with open(_olp1, "a") as _olf1:
+                    with open(_olp1, "a", encoding="utf-8") as _olf1:
                         _olf1.write(f"{op.op_uid}\t{op.op_type}\t{_ols1}\n")
                 except Exception:
                     pass
@@ -4115,7 +4115,7 @@ class CompiledSequence(SequenceSteps):
                                 if result.is_floating_point() else f"dtype={result.dtype}")
                     else:
                         _ols = type(result).__name__
-                    with open(_olp, "a") as _olf:
+                    with open(_olp, "a", encoding="utf-8") as _olf:
                         _olf.write(f"{op.op_uid}\t{op.op_type}\t{_ols}\n")
                 except Exception:
                     pass
