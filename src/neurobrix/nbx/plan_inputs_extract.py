@@ -1,22 +1,73 @@
-"""Standalone stdlib-only extraction of compact `neurobrix.plan-inputs/1` metadata from `.nbx` containers.
+"""Standalone stdlib-only extraction of compact `neurobrix.plan-inputs/2` metadata from `.nbx` containers.
 
 Reads only metadata (`manifest.json`, `topology.json`, `runtime/defaults.json`,
-`components/*/{*config*.json,profile.json,weights_index.json,graph.json,runtime.json,stream*.json}`)
-without loading `.safetensors` weights or retaining any constant numeric values.
+`components/*/{*config*.json,profile.json,weights_index.json,graph.json,runtime.json,stream*.json,
+vendor_tiling.json}`)
+without loading `.safetensors` weights. The payload is public (a hub publishes it): from the manifest and every
+graph it keeps only what the planner reads (the allow-lists below, each with its reader), never a constant value,
+and it shows a build-time name under the planner's neutral name (`PAYLOAD_NAMES`; the reader,
+`plan_inputs.materialize_plan_inputs`, maps it back with `CONTAINER_NAMES`).
 Zero non-stdlib dependencies so the Hub can vendor this single file directly.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Union
 
-PLAN_INPUTS_SCHEMA = "neurobrix.plan-inputs/1"
+PLAN_INPUTS_SCHEMA = "neurobrix.plan-inputs/2"
+#: the payloads published before the allow-list: the container's own names, read as they are
+PLAN_INPUTS_SCHEMA_CONTAINER_NAMES = "neurobrix.plan-inputs/1"
 _SUPPORTED_CONTAINER_VERSION = "0.2"
 _COMPACT_TENSOR_FIELDS = ("shard", "dtype", "shape", "size_bytes")
-_FIXED_SUBFILES = ("profile.json", "runtime.json", "stream.json", "stream_first.json", "stream_next.json")
+_FIXED_SUBFILES = ("profile.json", "runtime.json", "stream.json", "stream_first.json", "stream_next.json",
+                   "vendor_tiling.json")
+
+# --- What the planner reads: the allow-list. A key not named here never leaves the container. ---------------------
+#: manifest keys read while planning: the version gate (`nbx/spec.refuse_unsupported_nbx_container_version`), the
+#: name and family (`cli/commands/run.plan_container`), the dtype (`prism/request_config.py`), the component table
+#: (`prism/solver.py`), the modules (`cli/commands/run.py`, the prompt's tokenizer), the scale and the build size
+#: (`core/runtime/resolution/container_size.vae_scale_factor`)
+PLANNED_MANIFEST_KEYS = frozenset({
+    "nbx_container_version", "model_name", "family", "dtype", "components", "modules", "vae_scale_factor",
+    "trace_resolution",
+})
+#: graph-shaped files (graph.json, stream_first.json, stream_next.json): the keys Prism, its profiler and the
+#: plan-time graph passes read (`pytorch|triton/prism/{solver,profiler,layer_partition}.py`,
+#: `core/optim/passes/normalize.py`, `core/module/tiling_engine.py`)
+PLANNED_GRAPH_KEYS = frozenset({
+    "format", "version", "component_name", "torch_dtype", "input_tensor_ids", "output_tensor_ids",
+    "execution_order", "forks", "ops", "tensors", "symbolic_context",
+})
+#: a tensor record: shapes, dtypes, its role (input, parameter, constant, computable) and its links
+#: (`prism/runtime_widths.py`, `prism/layer_partition.py`, `prism/solver._graph_constant_bytes`); `constant_data`
+#: leaves as a presence mark only
+PLANNED_TENSOR_KEYS = frozenset({
+    "tensor_id", "shape", "dtype", "device", "symbolic_shape", "is_input", "is_parameter", "constant",
+    "constant_data", "is_computable", "weight_name", "input_name", "output_name", "output_index",
+    "producer_op_uid", "consumer_op_uids", "seam_alias_of",
+})
+#: an op record, priced by the profiler and rewritten by the plan-time passes (`prism/profiler.py`,
+#: `core/runtime/graph/moe_fusion.py`, `core/runtime/graph/promotion.py`); its attributes leave without a float
+PLANNED_OP_KEYS = frozenset({
+    "op_uid", "op_type", "input_tensor_ids", "output_tensor_ids", "input_shapes", "output_shapes",
+    "input_dtypes", "output_dtypes", "attributes", "device", "parent_module",
+})
+#: the symbols and their bounds (`core/runtime/shape_resolver.py`, `core/runtime/symbols.py`, `prism/loop_state.py`)
+PLANNED_SYMBOLIC_CONTEXT_KEYS = frozenset({"symbols", "expressions"})
+PLANNED_SYMBOL_KEYS = frozenset({"name", "source", "constraints", "trace_value"})
+#: the graph-shaped files of a component
+GRAPH_SHAPED_ENTRIES = ("graph", "stream_first", "stream_next")
+#: the declarations derived from a component's graph.json, which name its bytes' sha256 (`clip_graph_sha256`) and
+#: which Prism reads (`prism/temporal_stream.load`, `load_vendor_tiling`)
+DECLARED_FROM_GRAPH = ("stream", "vendor_tiling")
+DECLARED_GRAPH_DIGEST = "clip_graph_sha256"
+#: a build-time name the planner reads, shown in the payload under its neutral name (container -> payload)
+PAYLOAD_NAMES = {"trace": "build", "trace_value": "build_value", "trace_resolution": "build_resolution"}
+CONTAINER_NAMES = {v: k for k, v in PAYLOAD_NAMES.items()}
 
 #: Sourced ceilings: non-graph metadata JSONs are < 5 MB in real 0.2 containers.
 MAX_METADATA_MEMBER_BYTES = 32 * 1024 * 1024
@@ -80,6 +131,28 @@ def _is_kept_component_file(fname: str) -> bool:
     return "config" in fname and fname.endswith(".json")
 
 
+def rename_keys(value: Any, names: Dict[str, str]) -> Any:
+    """`value` with every dict key named in `names` renamed, at every depth (the payload's names both ways). A key
+    that already bears one of the new names is refused by name: the renaming must read back to what it was."""
+    taken = frozenset(names.values()) - frozenset(names)
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            clash = taken.intersection(node)
+            if clash:
+                raise ValueError(f"key {sorted(clash)[0]!r} is the name another key is shown under; "
+                                 f"the names {sorted(names)} cannot be renamed here")
+            return {names.get(k, k): walk(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return node
+    return walk(value)
+
+
+def _allowed(record: Any, keys: frozenset) -> Any:
+    return {k: v for k, v in record.items() if k in keys} if isinstance(record, dict) else record
+
+
 def _sanitize_strict_json(value: Any) -> Any:
     """Recursively replace non-finite floats so output is strict RFC 8259 JSON."""
     if isinstance(value, float):
@@ -106,34 +179,44 @@ def _strip_op_constant_values(value: Any) -> Any:
     return value
 
 
-def strip_graph_constant_data(graph: Dict[str, Any]) -> Dict[str, Any]:
-    """Strip all constant data blobs and float constant values from a `graph.json` dict."""
-    out = dict(graph)
-    tensors = graph.get("tensors")
-    if isinstance(tensors, dict):
-        compact_tensors: Dict[str, Any] = {}
-        for tid, meta in tensors.items():
-            if not isinstance(meta, dict):
-                compact_tensors[tid] = _sanitize_strict_json(meta)
-                continue
-            copied = {k: v for k, v in meta.items() if k not in ("constant_value", "data", "values")}
-            if copied.get("constant_data"):
-                copied["constant_data"] = "1"
-            compact_tensors[tid] = _sanitize_strict_json(copied)
-        out["tensors"] = compact_tensors
+def _planned_tensor(meta: Any) -> Any:
+    kept = _allowed(meta, PLANNED_TENSOR_KEYS)
+    if isinstance(kept, dict) and kept.get("constant_data"):
+        kept["constant_data"] = "1"
+    return kept
 
-    ops = graph.get("ops")
-    if isinstance(ops, dict):
-        compact_ops: Dict[str, Any] = {}
-        for uid, op in ops.items():
-            if isinstance(op, dict) and "attributes" in op:
-                copied_op = dict(op)
-                copied_op["attributes"] = _strip_op_constant_values(op["attributes"])
-                compact_ops[uid] = _sanitize_strict_json(copied_op)
-            else:
-                compact_ops[uid] = _sanitize_strict_json(op)
-        out["ops"] = compact_ops
-    return _sanitize_strict_json(out)
+
+def _planned_op(op: Any) -> Any:
+    kept = _allowed(op, PLANNED_OP_KEYS)
+    if isinstance(kept, dict) and "attributes" in kept:
+        kept["attributes"] = _strip_op_constant_values(kept["attributes"])
+    return kept
+
+
+def _planned_symbolic_context(context: Any) -> Any:
+    kept = _allowed(context, PLANNED_SYMBOLIC_CONTEXT_KEYS)
+    if isinstance(kept, dict) and isinstance(kept.get("symbols"), dict):
+        kept["symbols"] = {sid: _allowed(sym, PLANNED_SYMBOL_KEYS) for sid, sym in kept["symbols"].items()}
+    return kept
+
+
+def planned_graph(graph: Dict[str, Any]) -> Dict[str, Any]:
+    """What the planner reads of a graph-shaped file, under the payload's names: the allow-listed keys of the graph,
+    its tensors, ops and symbols; no constant value (a constant's data leaves as a presence mark, an attribute's
+    float as null)."""
+    out = _allowed(graph, PLANNED_GRAPH_KEYS)
+    if isinstance(out.get("tensors"), dict):
+        out["tensors"] = {tid: _planned_tensor(meta) for tid, meta in out["tensors"].items()}
+    if isinstance(out.get("ops"), dict):
+        out["ops"] = {uid: _planned_op(op) for uid, op in out["ops"].items()}
+    if "symbolic_context" in out:
+        out["symbolic_context"] = _planned_symbolic_context(out["symbolic_context"])
+    return _sanitize_strict_json(rename_keys(out, PAYLOAD_NAMES))
+
+
+def planned_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
+    """What the planner reads of the manifest, under the payload's names."""
+    return rename_keys(_allowed(manifest, PLANNED_MANIFEST_KEYS), PAYLOAD_NAMES)
 
 
 def _shard_entry_bytes(val: Any) -> int:
@@ -270,16 +353,26 @@ def _build_component_entry(
             "shards": {Path(k).name: int(v) for k, v in shard_sizes.items()},
             "tensor_count": 0,
         }
-    graph_raw = _read_json_bytes(files.pop("graph.json", None))
-    if graph_raw is not None:
-        entry["graph"] = strip_graph_constant_data(graph_raw)
-        del graph_raw
-    for extra_name in ("runtime.json", "stream.json", "stream_first.json", "stream_next.json"):
-        if extra_name in files:
-            extra_obj = _read_json_bytes(files.pop(extra_name))
-            if extra_obj is not None:
-                entry[extra_name[:-5]] = extra_obj
+    graph_digest = hashlib.sha256(files["graph.json"]).hexdigest() if "graph.json" in files else None
+    for key in GRAPH_SHAPED_ENTRIES:
+        graph_raw = _read_json_bytes(files.pop(f"{key}.json", None))
+        if graph_raw is not None:
+            entry[key] = planned_graph(graph_raw)
+            del graph_raw
+    for key in ("runtime",) + DECLARED_FROM_GRAPH:
+        extra_obj = _read_json_bytes(files.pop(f"{key}.json", None))
+        if extra_obj is not None:
+            if key in DECLARED_FROM_GRAPH:
+                _require_declared_from(extra_obj, graph_digest, comp_name, key)
+            entry[key] = extra_obj
     return entry
+
+
+def _require_declared_from(decl: Dict[str, Any], graph_digest: Optional[str], comp_name: str, name: str) -> None:
+    """A declaration leaves only with the graph it was derived from (the rule Prism holds a container to)."""
+    if decl.get(DECLARED_GRAPH_DIGEST) != graph_digest:
+        raise ValueError(f"Component {comp_name!r}: {name}.json was derived from a graph of sha256 "
+                         f"{decl.get(DECLARED_GRAPH_DIGEST)}, the component's graph.json is {graph_digest}")
 
 
 def _accumulate_totals(comp_summary: Dict[str, Any], dtype_totals: Dict[str, int]) -> int:
@@ -331,7 +424,7 @@ def _assemble_plan_inputs(
         "download_size_bytes": download_size_bytes,
         "total_weight_bytes": total_weight_bytes,
         "dtype_breakdown": dtype_breakdown,
-        "manifest": manifest,
+        "manifest": planned_manifest(manifest),
         "topology": topology,
         "runtime_defaults": runtime_defaults,
         "components": components,
