@@ -186,7 +186,7 @@ def _cfg_ctx():
 def _engine(module, ctx, fed):
     cls = module.CFGEngine if hasattr(module, "CFGEngine") else module.TritonCFGEngine
 
-    def _run(name, phase):
+    def _run(name, phase, still=None):    # the executor's call (`still`: its restaging test)
         fed.append((phase, ctx.variable_resolver.get("text_encoder_2.pooler_output")))
         return {"output_0": torch.zeros(ctx.variable_resolver.get("global.img").shape)}
 

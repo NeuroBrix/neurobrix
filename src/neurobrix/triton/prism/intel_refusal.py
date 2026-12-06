@@ -24,10 +24,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+
+from neurobrix.process_restart import start_again
 
 _log = logging.getLogger(__name__)
 
@@ -162,10 +163,13 @@ def stale() -> bool:
     return bool(old)
 
 
-def handle(exc: BaseException, hardware_id: Optional[str], hardware_given: bool, argv: List[str]) -> None:
+def handle(exc: BaseException, hardware_id: Optional[str], hardware_given: bool, argv: List[str],
+           release: Optional[Callable[[], None]] = None) -> None:
     """`neurobrix run`'s answer to an exception. Returns when the exception is not a refusal of an Intel chip this
     module may act on (the caller raises it as it is — after the named sentence, when one is due). Otherwise the
-    refusal is said and recorded and the request starts again in a fresh process: this call does not return."""
+    refusal is said and recorded and the request starts again in a fresh process (`process_restart.start_again`, the
+    card given back first; `release`: the caller's, for a system where no exec replaces the process): this call does
+    not return."""
     err = intel_error(exc)
     if err is None or err.result not in CANNOT or os.environ.get(ENV):
         return
@@ -181,10 +185,7 @@ def handle(exc: BaseException, hardware_id: Optional[str], hardware_given: bool,
     record(devices, f"refused at run time: {err.call}: {err.result}", hardware_id)
     print(said, file=sys.stderr, flush=True)
     sys.stdout.flush()
-    cmd, env = [sys.executable] + list(argv), dict(os.environ, **{ENV: said})
-    if sys.platform == "win32":   # Windows has no exec that replaces the process: the child's status is this one's
-        sys.exit(subprocess.run(cmd, env=env).returncode)
-    os.execve(sys.executable, cmd, env)
+    start_again([sys.executable] + list(argv), env=dict(os.environ, **{ENV: said}), release=release)
 
 
 def announce() -> None:

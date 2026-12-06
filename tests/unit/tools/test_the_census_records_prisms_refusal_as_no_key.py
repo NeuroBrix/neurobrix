@@ -22,8 +22,8 @@ def _run(stderr):
 
 
 def test_prisms_refusal_is_no_key_and_another_failure_is_a_defect(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", _run("ZERO FALLBACK\n" + D.CANNOT_RUN + ".\n\nComponents: ..."))
-    with pytest.raises(D.PlanRefused, match=D.CANNOT_RUN):
+    monkeypatch.setattr(subprocess, "run", _run("ZERO FALLBACK\n" + D.NO_PLAN_FITS + ".\n\nComponents: ..."))
+    with pytest.raises(D.PlanRefused, match=D.NO_PLAN_FITS):
         D.plan_record("Sana_1600M_4Kpx_BF16", ["--prompt", "x"], "triton", "v100-16g", 16160)
     monkeypatch.setattr(subprocess, "run", _run("Traceback ... KeyError: 'vae'"))
     with pytest.raises(SystemExit, match="could not be read") as e:

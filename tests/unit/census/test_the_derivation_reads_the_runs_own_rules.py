@@ -194,7 +194,7 @@ def test_a_spatial_downscaler_reads_pixels_whatever_its_time_map():
     (time a concrete 1) and Allegro-TI2V's / Wan2.1-I2V's (a time map neither class recognises)
     were bound latent-side: priced 8 x 8 too small per frame and derived at the latent grid while
     the walk encoded 160 x 352 pixels. Injection: the temporal-class requirement restored -> RED."""
-    from neurobrix.pytorch.prism.profiler import is_downscale_graph
+    from neurobrix.triton.prism.profiler import is_downscale_graph
 
     def dag(t_in, t_out):
         return {"tensors": {"input::x": {"shape": [1, 3, t_in, 112, 176]},

@@ -201,7 +201,10 @@ Loading, given apart: the Triton engine loads slower than the PyTorch engine (by
 Each cell ran this command (the PyTorch engine; the Triton cell adds `--triton`), from the repository root. The register
 records each model by its 0.6.2 directory name; today a model is named by its hub name, as below;
 `--hardware` named the card's profile, the one NeuroBrix creates once on the first launch on a machine, and `--certified-only` refuses any
-kernel setting the certified directory does not serve (no tuning during a measured run):
+kernel setting the certified directory does not serve (no tuning during a measured run). It still proves, once, an
+element-wise kernel variant no shipped proof table holds, at that variant's first launch on the machine (a short check on
+synthetic data, kept afterwards), so a measured `--certified-only` cell can include that first-launch proof: run the
+command once to warm up before the measured run, or say that the cell includes it:
 
 ```
 python -m neurobrix run --model zai-org/CogVideoX-5b-I2V --prompt 'a red apple rolling slowly across a wooden table' --seed 42 --input-image benchmarks/assets/apple_448.png --steps 4 --height 480 --width 720 --hardware <this card's profile> --certified-only --output <out>/output.mp4

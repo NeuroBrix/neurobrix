@@ -898,6 +898,9 @@ def _fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str =
     error reported late (Metal) is said here, once, not raised by torch's allocator at exit (SIGABRT)."""
     try: drain and drain()
     except Exception as late: e = RuntimeError(f"{e} — the device then reported: {late}")
+    from neurobrix.core.slow_consent import engine_switch_question
+    if not isinstance(e, str) and engine_switch_question(e, "model") is not None:
+        e, trace, unexpected = str(e), False, False      # a named refusal (the CPU plan is another engine's), said once
     from nbxtensor import terminal
     from nbxtensor.backend.install_help import compiler_missing
     log = __import__("logging").getLogger("neurobrix.cli")

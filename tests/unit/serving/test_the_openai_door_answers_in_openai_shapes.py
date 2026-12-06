@@ -62,8 +62,11 @@ class FakeEngine:
     def slow_plan_consent_pending(self):
         return None
 
-    def grant_slow_consent(self):
-        pass
+    def slow_plan_label(self):
+        return None
+
+    def grant_slow_consent(self, asked):
+        return True
     _warm_serving = True
     _session = None
     hardware_id = "none"
@@ -850,6 +853,43 @@ def test_a_history_compacted_before_the_ceiling_is_announced_in_the_reply(make):
     _, base2 = make(FakeEngine())
     _, none, _ = _post(base2 + "/v1/chat/completions", {"model": "fake-model", "messages": msgs})
     assert "compaction" not in none
+
+
+def _asks_consent_mid_request(engine):
+    """The request's work asks the slow-plan consent mid-way (a re-plan's slower plan, `Replan.consent`)."""
+    from neurobrix.core.slow_consent import SlowPlanConsentRequired, SlowPlanSummary
+
+    def asks(*a, **k):
+        raise SlowPlanConsentRequired("fake-model", SlowPlanSummary(
+            strategy="cpu_offload", strategy_label="CPU offload", estimate_s=None, estimate_rate=None,
+            estimate_display=None))
+    engine.complete_turn = asks
+
+
+def test_a_consent_asked_mid_request_is_the_409(make):
+    engine = FakeEngine()
+    _asks_consent_mid_request(engine)
+    _, base = make(engine)
+    status, body, _ = _post(base + "/v1/chat/completions",
+                            {"model": "fake-model", "messages": [{"role": "user", "content": "x"}]})
+    assert status == 409, (status, body)
+
+
+def test_a_device_sync_failure_after_a_consent_asked_is_the_500_with_both(make):
+    """A consent asked mid-request, then the device sync failing: an engine failure — the 500 saying both, never the
+    consent-only 409 (the consent's record does not survive a second, engine-side failure)."""
+    engine = FakeEngine()
+    _asks_consent_mid_request(engine)
+
+    def sync_fails():
+        raise RuntimeError("device sync failed on cuda:0")
+    engine.sync_devices = sync_fails
+    _, base = make(engine)
+    status, body, _ = _post(base + "/v1/chat/completions",
+                            {"model": "fake-model", "messages": [{"role": "user", "content": "x"}]})
+    _assert_error(status, body, 500, code="engine_error")
+    said = body["error"]["message"]
+    assert "device sync failed" in said and "CPU offload" in said, body
 
 
 def test_an_engine_failure_after_a_request_refusal_is_a_500_not_the_requests_400(make, monkeypatch):

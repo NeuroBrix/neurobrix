@@ -127,7 +127,7 @@ def synthetic(monkeypatch):
     """The synthetic graph served as the component's runtime graph; the plan-time contract empty
     and every tensor at its built dtype (fp32 throughout) — what is under test is the axis."""
     _census._bind_target("c4140-4xv100-16GB-nvlink", None)     # a committed V100 profile: its ladders
-    from neurobrix.pytorch.prism.loader import load_profile
+    from neurobrix.triton.prism.loader import load_profile
     from nbxtensor.ops import wrappers as W
     monkeypatch.setattr(W, "_NBX_HW_PROFILE", load_profile("c4140-4xv100-16GB-nvlink"))  # as the census binds it
 
