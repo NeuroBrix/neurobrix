@@ -15,11 +15,13 @@ import yaml
 
 from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import facts_probe as P
-from nbxtensor.backend import host_measure as H
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch", "supports_dtypes": ["float16"],
-       "runtime_total_mb": 16000, "runtime_context_mb": 300,
-       "measured": {"matmul_tflops": {"float16": 10.0}, "memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0,
+       "runtime_total_mb": 16000, "runtime_context_mb": {"compiled": 300, "triton": 300},
+       "measured": {"matmul_tflops": {"compiled": {"float16": 10.0}, "triton": {"float16": 10.0}}, "memory_gbps": {"compiled": 500.0, "triton": 500.0},
+                    "h2d_gbps": {"compiled": 10.0, "triton": 10.0}, "d2h_gbps": {"compiled": 9.0, "triton": 9.0},
                     "vmm_chunk_bytes": 2 << 20, "expert_copy": {"bytes_per_s": 1e9},
                     "gemv_gbps": {"compiled": {"float16": 100.0}, "triton": {"float16": 100.0}}}}
 
@@ -30,11 +32,8 @@ def hw(tmp_path, monkeypatch):
     import neurobrix.core.paths as paths
     (tmp_path / "cache").mkdir()
     monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path / "cache")         # no container: no reload probe owed
-    monkeypatch.setattr(P, "vmm_first_replay", lambda *a, **k: None)
-    monkeypatch.setattr(P, "sweep_chunk", lambda *a, **k: (2 << 20, None))  # the chunk: not this test's
-    monkeypatch.setattr(P, "ruled_chunk", lambda *a, **k: None)   # a class the library's rule does not answer: swept
-    for mod, name in ((P, "matmul_tflops"), (P, "copies"), (P, "card_facts_in_a_child"), (P, "gemv_gbps"),
-                      (H, "host_matmul_gflops"), (H, "host_memory_gbps")):
+    for mod, name in ((P, "matmul_tflops_for_engine"), (P, "copies"), (P, "card_facts_in_a_child"), (P, "gemv_gbps"),
+                      (P, "host_matmul_gflops"), (P, "host_memory_gbps")):
         monkeypatch.setattr(mod, name, lambda *a, _n=name, **k: (_ for _ in ()).throw(AssertionError(f"{_n} measured")))
     measured = []
     monkeypatch.setattr(A, "_measure_runtime_base_mb", lambda engine: measured.append(engine) or {"compiled": 800,
@@ -44,8 +43,8 @@ def hw(tmp_path, monkeypatch):
 
 def _profile(directory, name, cpu):
     (directory / f"{name}.yml").write_text(yaml.safe_dump({"id": name, "cpu": cpu, "devices": [dict(DEV)],
-                                                           "host_measured": {"host_matmul_gflops": 300,
-                                                                             "host_memory_gbps": 20}}))
+                                                           "host_measured": {"host_matmul_gflops": {"compiled": 300, "triton": 300},
+                                                                             "host_memory_gbps": {"compiled": 20, "triton": 20}}}))
 
 
 def _base(directory, name):

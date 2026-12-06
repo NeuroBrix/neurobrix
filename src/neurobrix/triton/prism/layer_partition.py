@@ -36,7 +36,6 @@ reported with its arithmetic rather than approximated.
 
 from __future__ import annotations
 
-import os
 
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
@@ -49,7 +48,7 @@ def tensor_bytes(tensor: Dict[str, Any]) -> Optional[int]:
     """Bytes for one tensor, or None when the graph does not say.
 
     A symbolic or negative dimension means the size is not known: None says
-    so. The width is the dtype table's (config/dtypes.yml); a dtype it does
+    so. The width is the library dtype table's (nbxtensor/dtype/dtypes.yml); a dtype it does
     not carry is refused by name, never guessed.
     """
     n = 1
@@ -385,10 +384,10 @@ class LayerPartitioner:
 
     # -- the partition ----------------------------------------------------
 
-    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
+    def parked_partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
                   parked_cap_bytes: Optional[float] = None,
                   pool_fit_slack: Optional[float] = None) -> Partition:
-        """The cut `_greedy` takes, held to `budget_bytes` at every piece CHANGE as well when the
+        """The cut `partition` takes, held to `budget_bytes` at every piece CHANGE as well when the
         allocator parks a freed arena (`parked_cap_bytes`; None: it parks nothing the next load
         cannot take back, the plan is the greedy one).
 
@@ -415,9 +414,9 @@ class LayerPartitioner:
         (triton-sequential) stepped from 1 508 to 1 427 MB, under its 1 461 MB floor, and was
         refused, where every cut from 1 461 to 1 470 MB fits every change at 1 439 MB."""
         if parked_cap_bytes is not None and pool_fit_slack is None:
-            raise ValueError("LayerPartitioner.partition: parked_cap_bytes given without pool_fit_slack — the pool's "
-                             "take-back rule is the profile's memory.alloc_pool_fit_slack_fraction")
-        part = self._greedy(budget_bytes, max_arena_bytes)
+            raise ValueError("LayerPartitioner.parked_partition: parked_cap_bytes given without pool_fit_slack — the "
+                             "pool's take-back rule is the profile's memory.alloc_pool_fit_slack_fraction")
+        part = self.partition(budget_bytes, max_arena_bytes)
         if parked_cap_bytes is None or not part.fits:
             return part
         cut_at = budget_bytes
@@ -430,7 +429,7 @@ class LayerPartitioner:
                 return part
             step = max(min(over, cut_at // 10), 1024 * 1024)
             cut_at = floor if cut_at - step < floor < cut_at else cut_at - step
-            again = self._greedy(cut_at, max_arena_bytes)
+            again = self.partition(cut_at, max_arena_bytes)
             if not again.fits:
                 again.refusal = (
                     f"the piece changes peak at {change / (1024*1024):.1f} MB against the "
@@ -445,14 +444,14 @@ class LayerPartitioner:
                pool_fit_slack: Optional[float] = None) -> Partition:
         """The cut for a component the flow RE-ENTERS (a language model per token, a denoiser per step): the pieces the
         budget holds beside the streaming window stay loaded between runs (`Partition.resident`), and only the rest is
-        reloaded at every run. Of the cuts `_greedy` takes at the plain cut's budget and at each halving of its weight
+        reloaded at every run. Of the cuts `partition` takes at the plain cut's budget and at each halving of its weight
         part down to the cut's floor, the one that reloads the fewest bytes per run (then the fewest pieces); the plain
         cut, every piece streamed, when none holds a piece. At the worst moment the device holds the held pieces, the
         largest streamed piece — or a streamed change with the outgoing arena parked (`_change_peak`) — and the
         activations' peak, all within `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
         two pieces both re-read per token, 716 reloads in 38 min, where 190 MB was missing (2026-10-27).
         A cut that runs stretches in slices or parks values on the host is kept as it is."""
-        plain = self.partition(budget_bytes, max_arena_bytes, parked_cap_bytes, pool_fit_slack)
+        plain = self.parked_partition(budget_bytes, max_arena_bytes, parked_cap_bytes, pool_fit_slack)
         if not plain.fits or len(plain.segments) < 2 or plain.chunks or plain.swapped:
             return plain
         best, best_streamed = plain, plain.total_weight_bytes
@@ -463,7 +462,7 @@ class LayerPartitioner:
             cut = live + (cut - live) // 2
             if cut < floor:
                 break
-            part = self._greedy(cut, max_arena_bytes)
+            part = self.partition(cut, max_arena_bytes)
             if not part.fits or part.chunks or part.swapped:
                 break
             held, peak = self._held_pieces(part, budget_bytes, parked_cap_bytes, pool_fit_slack)
@@ -499,7 +498,7 @@ class LayerPartitioner:
         """The lowest cut the greedy can take: the activations' peak (reserved in every piece) plus
         the most weight a single op reads (an op is never split across pieces) — or, when stretches
         run in slices (`_chunk_regions`), the peak those slices leave plus the most weight one op
-        or one stretch reads (a stretch is one piece). Below it `_greedy` refuses by construction;
+        or one stretch reads (a stretch is one piece). Below it `partition` refuses by construction;
         at or above it the op that reads the most fits in a piece."""
         if self._regions_used is not None:
             regions, reserve = self._regions_used
@@ -526,7 +525,7 @@ class LayerPartitioner:
             peak = max(peak, inc.weight_bytes + parked + out.live_bytes_at_exit)
         return peak
 
-    def _greedy(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
+    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The cut between ops (`_greedy_on` over the activation curve); when it refuses and the
         solver allows it, the same cut over the curve that running some stretches in slices of a
         token axis leaves (`_chunk_regions`), each such stretch a piece of its own."""

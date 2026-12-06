@@ -14,7 +14,7 @@ Supports:
   CPU        — x86_64 (AVX2/AVX512/AMX), ARM64 (NEON), RISC-V
   NVIDIA     — nvidia-smi
   AMD        — rocm-smi / rocminfo
-  Intel      — the PCI bus (sysfs / Win32_VideoController) + Level Zero
+  Intel      — the PCI bus (sysfs / Win32_VideoController) + torch.xpu
   Apple      — system_profiler / MPS
   Tenstorrent — tt-smi
   Moore Threads — mtsmi
@@ -47,10 +47,10 @@ from typing import Any, Dict, List, Optional, Tuple
 # ============================================================================
 
 from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_block   # the generated profiles' one place per machine
+from neurobrix.core.config import engine_facts
 from neurobrix.pytorch.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
 from neurobrix.pytorch.prism import hardware_facts
-from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -355,12 +355,11 @@ def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
     _log.debug(f"   [Auto-detect] Completed {path.name}: {added}")
 
 
-def work_said(probes, replay, replays: int) -> str:
-    """The time this launch expects, from what this machine measured: `replays` more chunk-probe children at what the
-    first cost (`replay`: replay s, child s), each reload probe at that cost plus its five loads at this storage's rate."""
+def work_said(probes) -> str:
+    """The time this launch expects, from what this machine measured: each reload probe's five loads at this storage's
+    rate."""
     from neurobrix.core.runtime.io_rate import read_seconds
-    child_s = replay[1] if replay else 0.0
-    s = child_s * replays + sum(child_s + read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
+    s = sum(read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
     took = f"{s / 60:.0f} min" if s >= 90 else f"{s:.0f} s"
     return f", up to about {took} (from what one measure took here; first kernel compiles add to it)" if s else ""
 
@@ -391,9 +390,6 @@ def get_or_create_default_profile() -> str:
 
     hardware_id = f"default-{tag}"
     path = HARDWARE_DIR / f"{hardware_id}.yml"
-    from neurobrix.pytorch.prism import intel_refusal
-    if path.exists() and intel_refusal.stale():       # an Intel refusal recorded under another driver / nbxtensor
-        path.unlink()                                  # version: the machine is detected again, the chip tried again
     if path.exists():
         _complete_measured_fields(path, update_shared=True)
     else:
@@ -671,7 +667,6 @@ def _hybrid_cores_windows() -> Dict[str, int]:
         return {}
     top = max(classes)
     return {"performance_cores": classes.count(top), "efficiency_cores": len(classes) - classes.count(top)}
-
 
 
 def _canonical_cpu_arch(machine: str) -> str:
@@ -981,7 +976,7 @@ def _detect_gpus(os_type: str) -> Tuple[List[Dict[str, Any]], str]:
 def _detect_gpus_linux() -> Tuple[List[Dict[str, Any]], str]:
     """
     Linux GPU detection cascade:
-    nvidia-smi → rocm → Intel (the PCI bus + Level Zero) → tt-smi → chinese SMI → the PCI bus → no device.
+    nvidia-smi → rocm → Intel (the PCI bus + torch.xpu) → tt-smi → chinese SMI → the PCI bus → no device.
 
     A detector's answer stands when it drives one device; the GPUs it found and could not drive ride with it, refused
     by name (`_refused`). When none drives anything, every GPU the PCI bus lists is refused by name and the machine
@@ -1034,7 +1029,7 @@ def _detect_gpus_darwin() -> Tuple[List[Dict[str, Any]], str]:
 def _detect_gpus_windows() -> Tuple[List[Dict[str, Any]], str]:
     """
     Windows GPU detection cascade:
-    nvidia-smi → rocm-smi → Intel (Win32_VideoController + Level Zero) → Win32_VideoController → no device
+    nvidia-smi → rocm-smi → Intel (Win32_VideoController + torch.xpu) → Win32_VideoController → no device
     """
     for detector, brand in [
         (_parse_nvidia_smi, "nvidia"),
@@ -1236,7 +1231,9 @@ def _refusals(devices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 @functools.lru_cache(maxsize=1)
 def _pci_platforms() -> Dict[int, Dict[str, Any]]:
     """{vendor id: {device id: platform row}} of `config/vendors/pci_platforms.yml` (the kernel's PCI id tables, each
-    row with its source), with each vendor's `no_target` reasons resolved into the rows."""
+    row with its source), with each vendor's `no_target` reasons resolved into the rows, and the device file that
+    drives an id (its `targets`: `target`, the file's name, and `compute_capability`, its compiler target) into that
+    id's row. A target id no platform row lists is refused by name: the table is malformed."""
     from neurobrix.core.config.loader import CONFIG_ROOT
     data = yaml.safe_load((CONFIG_ROOT / "vendors" / "pci_platforms.yml").read_text(encoding="utf-8")) or {}
     out: Dict[int, Dict[str, Any]] = {}
@@ -1246,6 +1243,12 @@ def _pci_platforms() -> Dict[int, Dict[str, Any]]:
         for row in vendor.get("platforms") or []:
             row = dict(row, no_target=reasons[row["no_target"]] if row.get("no_target") else None)
             rows.update({int(i): row for i in row["ids"]})
+        for name, target in (vendor.get("targets") or {}).items():
+            for i in target["ids"]:
+                if int(i) not in rows:
+                    raise ValueError(f"config/vendors/pci_platforms.yml: target {name} lists {int(i):#06x}, which no "
+                                     f"platform row lists")
+                rows[int(i)] = dict(rows[int(i)], target=name, compute_capability=str(target["compute_capability"]))
     return out
 
 
@@ -1263,66 +1266,62 @@ def _refused(gpu: Dict[str, Any], why: str) -> Dict[str, Any]:
 
 
 def _parse_xpu() -> List[Dict[str, Any]]:
-    """The Intel GPUs the operating system lists (`_listed_gpus`), each driven or refused by name. One is DRIVEN when a
-    device file lists its PCI id (nbxtensor/backend/devices/intel, `pci_device_ids`: the architecture Intel's compiler
-    targets) and the Level Zero loader reports it; its facts are then the device's own (`level_zero.gpu_facts`): its
-    integration with the host, the memory it may hold and its largest single allocation. No oneAPI tool is asked
-    (xpu-smi and sycl-ls are absent from an ordinary machine: they made every Intel laptop a GPU of architecture
-    "unknown", whose plan was refused)."""
+    """The Intel GPUs the operating system lists (`_listed_gpus`), each driven or refused by name. One is DRIVEN when the
+    engine's PCI table names the device file of its PCI id (`config/vendors/pci_platforms.yml`, `intel.targets`: the
+    architecture Intel's compiler targets, held equal to the library's device files by a test) and torch reports it
+    (`torch.xpu.get_device_properties`); its facts are then the device's own as torch states them: its name, its
+    integration with the host and the memory it may hold. Torch states no largest single allocation: this side writes
+    none (its compiled engine allocates each tensor apart; the Triton side, whose arena it bounds, asks Level Zero for
+    it). No oneAPI tool is asked (xpu-smi and sycl-ls are absent from an ordinary machine: they made every Intel laptop
+    a GPU of architecture "unknown", whose plan was refused)."""
     intel = [g for g in _listed_gpus() if _PCI_VENDOR_MAP.get(f"{g['vendor_id']:04x}") == "intel"]
     if not intel:
         return []
-    from nbxtensor.backend import device_files, level_zero
-    facts = level_zero.gpu_facts()
+    import torch
+    props = ([torch.xpu.get_device_properties(i) for i in range(torch.xpu.device_count())]
+             if torch.xpu.is_available() else None)
     taken: set = set()
     out = []
     for gpu in intel:
         row = _pci_platforms().get(gpu["vendor_id"], {}).get(gpu["device_id"]) or {}
-        found = device_files.for_pci_id("intel", gpu["device_id"])
-        if found is None:
-            out.append(_refused(gpu, row.get("no_target") or "no device file lists its PCI id (nbxtensor/backend/"
-                                                              "devices/intel/*.yml, pci_device_ids)"))
+        if not row.get("target"):
+            out.append(_refused(gpu, row.get("no_target") or "no device file lists its PCI id (config/vendors/"
+                                                              "pci_platforms.yml, intel.targets)"))
             continue
-        if facts is None:
-            out.append(_refused(gpu, f"the Level Zero loader ({', '.join(level_zero.LIBS)}), through which Intel GPUs "
-                                     f"are driven, is not installed — `neurobrix doctor` names the packages; then "
-                                     f"delete the generated hardware profile to detect the machine again"))
+        if props is None:
+            out.append(_refused(gpu, f"this torch {torch.__version__} drives no Intel GPU (torch.xpu.is_available() is "
+                                     f"False: it takes an XPU build of torch and Intel's GPU driver) — install them, "
+                                     f"then delete the generated hardware profile to detect the machine again"))
             continue
-        index = next((i for i, f in enumerate(facts) if f["pci_device_id"] == gpu["device_id"] and i not in taken),
-                     None)
+        index = next((i for i, p in enumerate(props) if int(p.device_id) == gpu["device_id"] and i not in taken), None)
         if index is None:
-            out.append(_refused(gpu, "the Level Zero loader reports no such GPU (the Intel compute runtime is not "
-                                     "installed for it) — `neurobrix doctor` names the packages"))
+            out.append(_refused(gpu, "torch.xpu reports no such GPU (the Intel compute runtime is not installed for "
+                                     "it) — `neurobrix doctor` names the packages"))
             continue
         taken.add(index)
-        from neurobrix.pytorch.prism import intel_refusal
-        why = intel_refusal.recorded(f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}")
-        if why:                              # refused at run time under these versions: planned without, said
-            out.append(_refused(gpu, why))
-            continue
-        out.append(_intel_device(index, facts[index], found, gpu))
+        out.append(_intel_device(index, props[index], row, gpu))
     return out
 
 
-def _intel_device(index: int, fact: Dict[str, Any], found: Tuple[str, Dict[str, Any]],
-                  gpu: Dict[str, Any]) -> Dict[str, Any]:
-    """The profile's device of an Intel GPU Level Zero reports: its architecture is its device file's (the compiler's
-    target), its precision the engine's half of that file, its memory the device's. An integrated GPU draws on the
-    host's memory: it is described as unified (`memory_mb` what the driver lets it hold, `host_memory_mb` the machine's,
-    `max_allocation_mb` its largest single allocation) and Prism plans it as one pool with the host."""
-    name, desc = found
+def _intel_device(index: int, props: Any, row: Dict[str, Any], gpu: Dict[str, Any]) -> Dict[str, Any]:
+    """The profile's device of an Intel GPU torch reports (`props`: torch.xpu.get_device_properties): its architecture
+    is its device file's (`row`, the engine's PCI table: the compiler's target), its precision the engine's half of that
+    file, its memory the device's. An integrated GPU draws on the host's memory: it is described as unified
+    (`memory_mb` what the driver lets it hold, `host_memory_mb` the machine's) and Prism plans it as one pool with the
+    host."""
+    name = row["target"]
     from neurobrix.core.config.loader import get_vendor_config
-    precision = get_vendor_config("intel", name).get("precision") or {}
+    precision = get_vendor_config("intel", name, side="pytorch").get("precision") or {}
     dtypes = ["float32"] + [d for d, key in (("float16", "supports_fp16"), ("bfloat16", "supports_bf16"))
                             if precision.get(key)]
+    integrated = bool(props.is_integrated_gpu)
     dev: Dict[str, Any] = {
-        "index": index, "brand": "intel", "model": fact["name"], "memory_mb": fact["memory_bytes"] >> 20,
-        "compute_capability": str(desc["compute_capability"]), "supports_dtypes": dtypes, "architecture": name,
-        "pcie_version": "N/A" if fact["integrated"] else _detect_pcie_version_sysfs(gpu.get("bus") or ""),
+        "index": index, "brand": "intel", "model": str(props.name), "memory_mb": int(props.total_memory) >> 20,
+        "compute_capability": row["compute_capability"], "supports_dtypes": dtypes, "architecture": name,
+        "pcie_version": "N/A" if integrated else _detect_pcie_version_sysfs(gpu.get("bus") or ""),
         "pci_id": f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}",
-        "max_allocation_mb": fact["max_allocation_bytes"] >> 20,
     }
-    if fact["integrated"]:
+    if integrated:
         dev["unified_memory"] = True
     return dev
 
@@ -1637,7 +1636,6 @@ def _parse_listed() -> Tuple[List[Dict[str, Any]], str]:
             gpu, f"no {vendor} runtime answered on this machine (its driver or compute runtime is not installed) — "
                  f"`neurobrix doctor` names the packages"))
     return out, "none"
-
 
 
 # ============================================================================
@@ -2388,23 +2386,24 @@ def _board_of(index: int, rows: Dict[int, Dict[str, Any]]) -> "Optional[int]":
 
 
 def runtime_card_facts(index: int) -> dict:
-    """{runtime_total_mb, runtime_context_mb} of a dedicated card as the engine's runtime sees it, READ through the
-    library (`nbxtensor.backend.process_memory.measure_runtime_context`): the total its allocator reports
-    (cudaMemGetInfo) and this process's own context on it (exact per-process NVML on Linux/TCC, or device-level NVML
-    used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) — or {} when the
-    runtime cannot answer (the census shadow then refuses the card by name). Never torch, never the engine's own query
-    of the driver's tool."""
-    from nbxtensor.backend.process_memory import measure_runtime_context
+    """{runtime_total_mb, runtime_context_mb} of a dedicated card as the PyTorch run's runtime sees it, READ through
+    torch (`neurobrix.pytorch.torch_device_memory.runtime_context`, red line R34): the total torch's `mem_get_info`
+    reports and this process's own context on the card, the one torch opens at that first device query, as NVIDIA's
+    driver attributes it (exact per-process NVML on Linux/TCC; on Windows WDDM, where NVML gives no per-process figure,
+    the card's used-memory rise around torch opening its context in a fresh child) — or {} when no figure can be read
+    (the census shadow then refuses the card by name); an NVML that cannot start rises with its status
+    (`nvidia_nvml.NvidiaProbeFailed`). Before 0.7.11 the context was the library's bare runtime context
+    (the Triton twin's reading, nbxtensor's), not torch's: a profile generated since carries torch's. Never the
+    engine's own query of the driver's tool."""
+    from neurobrix.pytorch.torch_device_memory import NoTorchDevice, runtime_context
     try:
-        measured = measure_runtime_context(index)
-        if measured is None:
-            return {}
-        total, own = measured
-        if total <= 0 or not own or own <= 0:
-            return {}
-        return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
-    except _nbx_device.NoGpuRuntime:  # no runtime here: the facts are absent, said by the shadow's refusal
+        measured = runtime_context(index)
+    except NoTorchDevice:  # torch has no device here: the facts are absent, said by the shadow's refusal
         return {}
+    if measured is None:                   # no figure above 0 (runtime_context never answers a context of 0)
+        return {}
+    total, own = measured
+    return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
 
 
 def device_sharing(index: int):
@@ -2454,14 +2453,8 @@ def device_sharing(index: int):
 #: the quick first-launch probe (`facts_probe`): one GEMM size, 256 MB copies
 FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_bytes": 256 << 20, "copy_reps": 5,
                 "host_gemm_n": 2048, "host_copy_bytes": 256 << 20,
-                # the expandable pool's chunk (facts_probe.vmm_chunk_bytes): the multiples of the granularity tried,
-                # ascending, and the repetitions of each timing
-                "vmm_ks": (1, 2, 4, 8, 16, 32, 64), "vmm_reps": 3,
                 # one decode step's linear (a 7B model's MLP: x[1, 4096] @ W[14336, 4096]^T), timed over 50 launches
-                "gemv_kn": (4096, 14336), "gemv_reps": 50,
-                # the expert store's miss copy (moe_device_residency.measure_miss_copy): copy_bytes as that many experts
-                "expert_copy_blocks": (1024, 2048, 4096, 8192, 16384), "expert_copy_warps": (2, 4, 8, 16),
-                "expert_copy_reps": 5, "expert_copy_experts": 8}
+                "gemv_kn": (4096, 14336), "gemv_reps": 50}
 #: a load smaller than this is not a loader rate (its fixed costs dominate)
 LOADER_RATE_MIN_BYTES = 256 << 20
 #: draws of one measure agree when their spread is within this share of their median: the steadiness gate the
@@ -2525,9 +2518,9 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # the runtime's card facts, READ in this process when it sees one card (`card_facts_reader`), are read FIRST: the
     # context the driver attributes to this process is the launch's own only before any measure of this process holds
     # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
-    # 306 in a child); the child, which holds nothing of this process, keeps its place after the chunk is written
-    now, after_chunk = P.card_facts_readers(devices)
-    added.update(P.complete_runtime_card_facts(devices, now))
+    # 306 in a child); the child, which holds nothing of this process, keeps its place after the measures
+    now, after = P.card_facts_readers(devices)
+    added.update(engine_facts.complete_runtime_card_facts(devices, now, kept.OWN_ENGINE))
     if engine in _BASE_PROBES and isinstance(cpu := data.get("cpu"), dict):
         # the launched engine's runtime base, lazily (line 3 of the ruling of 22/11/2026 17:43): a sibling's measure
         # of this engine, else one child of this engine now; the other engine's waits for its own first launch
@@ -2540,46 +2533,30 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
             if mb is not None:
                 cpu["runtime_base_mb"] = {**base, engine: int(mb)}
                 added["runtime_base_mb"] = [engine]
-    # the chunk is READ from the library's rule where it answers the card's class (kept.chunk_owed); swept once else
-    owed_chunk = kept.chunk_owed(devices[0], first, 0)
-    replay = P.vmm_first_replay(0) if owed_chunk else None    # made ahead: it prices the rest
-    if not first or owed_chunk:
-        launch_lines.say("measure", work_said([], replay, q["vmm_reps"] * (1 + len(q["vmm_ks"])) - 1 if replay else 0))
+    # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none and sweeps none
     dtypes = [t for t in (devices[0].get("supports_dtypes") or []) if t in ("float16", "float32", "bfloat16")]
-    if not first:
-        first = {"source": f"measured {stamp} at the first launch on this machine (autodetect, quick: one GEMM size, "
-                           f"{q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)",
-                 "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"]
-                                   for t in dtypes},
-                 **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}
-        added["measured"] = sorted(k for k in first if k != "source")
+    if engine_facts.device_speeds_owed(first, kept.OWN_ENGINE):     # the compiled engine's own, never the other's
+        launch_lines.say("measure")
+        added["measured"] = engine_facts.put_device_speeds(first, kept.OWN_ENGINE, {
+            "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"] for t in dtypes},
+            **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}, f"measured {stamp} at the first "
+            f"launch on this machine (autodetect, quick: one GEMM size, {q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)")
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
     added.update(P.measure_compiled_memory(devices, first, engine, measured_of))   # design 1815 §5: --compiled ops, once
-    # every card model's chunk swept at once, each on its own first card, side by side (`kept.sweep_chunks`)
-    chunks = kept.sweep_chunks(devices, first, measured_of, q, replay)
-    if owed_chunk:
-        # the expandable pool's chunk on this machine's card (R16; 0: the device has no VMM, the pool keeps segments)
-        kept.set_chunk(first, chunks[devices[0].get("model")])
-        added["vmm_chunk_bytes"] = first["vmm_chunk_bytes"]
-    # written BEFORE any child probe reads the profile: on a clean machine the first child refused the vmm_chunk_bytes
-    # measured above and not yet written (the stable's install test, 2026-11-05)
-    added.update(P.complete_runtime_card_facts(devices, after_chunk))
-    # another card model's chunk swept here is written too, when nothing else was measured (it rode on the host
-    # facts' write until those left the first launch)
-    if added or chunks:
-        _write_first(path, data, devices, first, measured_of, added, q, chunks)
+    added.update(engine_facts.complete_runtime_card_facts(devices, after, kept.OWN_ENGINE))
     if not added:
         return {}
+    _write_first(path, data, devices, first, measured_of)
     _log.debug(f"   [Auto-detect] measured on this machine and written into {path.name}: {added}")
     return added
 
 
-def _write_first(path, data, devices, first, measured_of, added, q, chunks=None) -> None:
+def _write_first(path, data, devices, first, measured_of) -> None:
     """The first launch's device facts onto every card of card 0's model (they share what card 0 measured), and each
-    other model's own facts onto its cards (`other_card_models`: a second write finds their chunk in the blocks and measures nothing), written."""
-    other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of, added, q, chunks))
+    other model's own facts onto its cards (`other_card_models`), written."""
+    other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of))
     write_profile_atomically(path, data)
 
 

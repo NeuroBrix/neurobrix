@@ -215,9 +215,10 @@ def test_an_encoded_weight_is_held_and_borrowed_as_the_tensor_it_was_assembled_i
     assembled = object()
     lender = {"head.weight": assembled, "norm.weight": object()}
     for leaf in ("qweight", "scales", "qmins"):
-        assert GraphExecutor._held_as(f"head.{leaf}", lender) == "head.weight"
-    assert GraphExecutor._held_as("block.0.w.qweight", lender) is None
+        assert GraphExecutor._held_as(f"head.{leaf}", lender, "triton") == "head.weight"
+    assert GraphExecutor._held_as("block.0.w.qweight", lender, "triton") is None
     piece = GraphExecutor.__new__(GraphExecutor)
+    piece.mode = "triton"                       # encoded builds run on the Triton engine only
     piece._borrow_from = type("Base", (), {"_weights": lender})()
     keep, taken = piece._borrow({"head.qweight", "head.scales", "head.qmins",
                                  "norm.weight", "block.0.w.weight"})

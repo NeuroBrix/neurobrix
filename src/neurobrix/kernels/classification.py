@@ -8,18 +8,11 @@ Classifies ATen ops by their execution strategy:
 Auto-aligned with dispatch.py — any op in dispatch is TRITON.
 """
 
-from enum import Enum, auto
 from typing import Dict
 
+from neurobrix.core.runtime.op_execution import OpExecution  # the engine-neutral classification (core)
 # the built graph's own op names (the alias map, the ops no kernel computes): the engine's, read by both branches
 from neurobrix.core.aten_names import METADATA_OPS as _METADATA_OPS, canonical_aten
-
-
-class OpExecution(Enum):
-    """Classification of how an ATen op is executed."""
-
-    TRITON = auto()     # Pure Triton kernel
-    METADATA = auto()   # PyTorch native (shape/view ops) or --triton metadata ops
 
 
 # ============================================================================

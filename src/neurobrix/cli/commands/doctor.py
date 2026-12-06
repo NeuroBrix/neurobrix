@@ -19,7 +19,6 @@ from neurobrix.core.runtime.win_vc_runtime import WinVCRuntimeError, missing_vc_
 import logging
 import shutil
 import subprocess
-from nbxtensor import device as _nbx_device
 from neurobrix import branch_door as _branch_door
 
 #: the diagnosis's facts (build, driver, PCI ids) under -v; the verdicts on stdout
@@ -91,6 +90,7 @@ def _triton_engine() -> tuple[bool, str]:
         return False, str(exc)
     from nbxtensor.backend.cpu_backend import triton_cpu_installed
     try:
+        from nbxtensor import device as _nbx_device
         from nbxtensor.backend.runtime import gpu_backend
         backend, visible = gpu_backend(), _nbx_device.count()   # a runtime that refuses to count: said, never 0
     except RuntimeError as exc:    # what to install (nbxtensor.backend.install_help), or the runtime's own refusal

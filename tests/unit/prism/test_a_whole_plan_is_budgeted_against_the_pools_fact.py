@@ -4,9 +4,7 @@ lowered the budget to the 11 GB rung and the plan moved; now the plan stays and 
 neighbour is still there. The cells feed the planner a reading through the same door the engine reads.
 """
 from __future__ import annotations
-import pytest
 from neurobrix.pytorch.prism.solver import DeviceState, PrismSolver
-from neurobrix.pytorch.prism.memory_budget import rung_down_mb
 from neurobrix.pytorch.prism.memory_budget import DeviceReading, execution_door
 
 
@@ -29,7 +27,6 @@ def test_the_effective_capacity_is_the_pools_fact_whatever_a_neighbour_holds():
 
 def test_prepare_devices_reads_the_driver_for_a_discrete_card(monkeypatch):
     from neurobrix.pytorch.prism import solver as S
-    from nbxtensor.memory.allocator import DeviceAllocator as D
     class _Dev:
         memory_mb = 32000
         runtime_total_mb = 32000           # the card as its runtime reads it (rule 1: the profile states it)
@@ -40,7 +37,6 @@ def test_prepare_devices_reads_the_driver_for_a_discrete_card(monkeypatch):
             return "cuda:0"
     class _Profile:
         devices = [_Dev()]
-    monkeypatch.setattr(D, "free_memory_mb", staticmethod(lambda idx: 9000.0))
     monkeypatch.setattr(S, "read_device_sharing", lambda idx: S.DeviceReading(
         kind="device", capacity_mb=32000.0, free_mb=9000.0, held_by_others_mb=23000.0, measured=True, source="test"))
     monkeypatch.setattr(S, "memory_state", lambda: type("M", (), {"measured": False, "available_mb": 0, "source": "test", "describe": lambda self: "test"})())

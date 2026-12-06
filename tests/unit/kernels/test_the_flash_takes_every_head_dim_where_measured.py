@@ -7,6 +7,8 @@ profile) routing it to the flash, a key where the hand table chooses the tile or
 import pytest
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 @pytest.fixture
 def prof(monkeypatch):

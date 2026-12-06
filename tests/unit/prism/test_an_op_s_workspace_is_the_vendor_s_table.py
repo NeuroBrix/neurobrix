@@ -18,6 +18,8 @@ import pytest
 from neurobrix.pytorch.prism.op_workspace import op_workspace_fraction, op_workspace_fractions
 from neurobrix.pytorch.prism.profiler import ActivationProfiler
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 def test_the_table_is_read_and_refused_by_name():
     assert op_workspace_fractions({"compiled_op_workspace": {}}) == {}

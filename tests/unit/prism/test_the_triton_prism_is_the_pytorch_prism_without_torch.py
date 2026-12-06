@@ -5,7 +5,7 @@ with every Torch line removed; code common to both branches reaches the one of t
 
 What this test does if the code is wrong:
 1. a module of one Prism has no twin in the other, or the twin lacks a function or class of its original (the only
-   members the Triton twin drops are the compiled engine's own measure, `facts_probe._compiled_loader`);
+   members the Triton twin drops are the compiled engine's own measures, in `facts_probe`);
 2. a module of the Triton Prism, imported in a process where torch and the PyTorch directory cannot be imported,
    fails or loads either;
 3. the door hands a branch the other branch's Prism, or lets one process choose both branches.
@@ -22,7 +22,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 #: what the Triton twin drops: the compiled engine's own measures, which the PyTorch Prism keeps
-DROPPED = {"facts_probe.py": {"_compiled_loader",
+DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "host_matmul_gflops", "host_memory_gbps",
                                # what --compiled ops hold beyond their tensors, measured once (design 1815 §5)
                                "compiled_memory_in_a_child", "measure_compiled_memory", "_owed",
                                "_first_card_of_each_model", "_measure_on"},
@@ -42,10 +42,18 @@ TRITON_ONLY = {
     },
     "attention_scratch.py": {"triton_scratch"},
     "autodetect.py": {"_measure_arena_factor"},
-    "facts_probe.py": {"_triton_loader"},
+    # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none (R34 PR7)
+    "facts_probe.py": {"_triton_loader", "best_of_unconcluded", "ruled_chunk", "sweep_chunk", "vmm_first_replay"},
+    "kept_launch_facts.py": {"_models_to_sweep", "chunk_owed", "set_chunk", "sweep_chunks"},
     # the Triton branch reads its hardware facts through the library (its reader, its backend table, its version, its
     # named refusal)
     "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal"},
+    # a Level Zero refusal is a verdict on the Triton kernels, which torch XPU never builds: the PyTorch side meets
+    # none, so it says, records, applies and drops none (R34, card 1877)
+    "intel_refusal.py": {"_versions", "refused_devices", "sentence", "record", "recorded", "stale"},
+    # the largest single allocation bounds the Triton engine's arena only (`solver._max_allocation_mb`): the PyTorch
+    # loader does not refuse a unified device whose profile lacks it (torch states none for an Intel GPU)
+    "loader.py": {"_refuse_unified_without_largest_allocation"},
     "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap", "_wider"},

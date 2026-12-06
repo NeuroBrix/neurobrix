@@ -12,6 +12,8 @@ from neurobrix.core.components.handlers.text_encoder_handler import finalized_te
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 F16, F32 = NBXDtype.float16, NBXDtype.float32
 
 

@@ -9,6 +9,9 @@ from __future__ import annotations
 import triton
 
 from neurobrix.kernels.autotune_certify import _num_stages_space, restrict_num_stages
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 
 def _cfg(bm, warps, ns):

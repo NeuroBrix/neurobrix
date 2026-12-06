@@ -93,3 +93,71 @@ def nvidia_identifiers() -> Dict[int, Tuple[str, ...]]:
             out[idx] = tuple(idents)
         return out
     return with_nvml(read, {})
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What a process holds on one card, as NVIDIA's driver attributes it — the PyTorch Prism's reading of its own runtime's
+# context (`pytorch/torch_device_memory.runtime_context`); the Triton twin reads the same accounting through its
+# library. The card is named by its PCI bus id ("0000:3b:00.0"): NVML numbers the physical cards, a runtime the
+# visible ones, and the bus id is the one name both give.
+# ---------------------------------------------------------------------------------------------------------------------
+#: NVML's "not available" (all bits set): a driver that does not attribute memory to a process (Windows WDDM, a
+#: container without the host's pid namespace) — no reading, never a guess
+_NVML_VALUE_NOT_AVAILABLE = (1 << 64) - 1
+#: NVML_ERROR_INSUFFICIENT_SIZE: the process list is longer than the buffer; the count is set
+_NVML_ERROR_INSUFFICIENT_SIZE = 7
+
+
+class _ProcessInfo(ctypes.Structure):
+    """nvmlProcessInfo_t (the _v3 queries' row)."""
+    _fields_ = [("pid", ctypes.c_uint), ("usedGpuMemory", ctypes.c_ulonglong),
+                ("gpuInstanceId", ctypes.c_uint), ("computeInstanceId", ctypes.c_uint)]
+
+
+class _MemoryInfo(ctypes.Structure):
+    """nvmlMemory_t."""
+    _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+
+def _read_by_bus(pci_bus_id: str, read: Callable[[Any, Any], Any]) -> Any:
+    """`read(nvml, handle)` for the NVIDIA GPU at `pci_bus_id`; None when NVML is absent (no NVIDIA driver) or knows no
+    GPU at that bus id — a measure that cannot be taken answers None, its caller refuses or skips by name. An NVML that
+    is there and cannot start raises NvidiaProbeFailed with its status (`with_nvml`): a broken driver is named, never
+    read as a card without a figure."""
+    def on_card(nvml: Any) -> Any:
+        handle = ctypes.c_ssize_t(0)
+        if nvml.nvmlDeviceGetHandleByPciBusId_v2(str(pci_bus_id).encode("ascii"), ctypes.byref(handle)) != 0:
+            return None
+        return read(nvml, handle)
+    return with_nvml(on_card, None)
+
+
+def process_held_bytes(pci_bus_id: str, pid: int) -> "int | None":
+    """The bytes NVML attributes to process `pid` on the NVIDIA GPU at `pci_bus_id`: 0 when the process holds no context
+    there; None when NVML gives no per-process figure (absent, refused, NVML_VALUE_NOT_AVAILABLE); an NVML that cannot
+    start raises NvidiaProbeFailed (`_read_by_bus`)."""
+    def read(nvml: Any, handle: Any) -> "int | None":
+        count = ctypes.c_uint(0)
+        status = nvml.nvmlDeviceGetComputeRunningProcesses_v3(handle, ctypes.byref(count), None)
+        if status not in (0, _NVML_ERROR_INSUFFICIENT_SIZE):
+            return None
+        room = count.value + 8                                  # processes starting meanwhile
+        rows = (_ProcessInfo * room)()
+        count = ctypes.c_uint(room)
+        if nvml.nvmlDeviceGetComputeRunningProcesses_v3(handle, ctypes.byref(count), rows) != 0:
+            return None
+        for row in rows[:count.value]:
+            if row.pid == int(pid):
+                used = int(row.usedGpuMemory)
+                return None if used >= _NVML_VALUE_NOT_AVAILABLE else used
+        return 0
+    return _read_by_bus(pci_bus_id, read)
+
+
+def device_used_bytes(pci_bus_id: str) -> "int | None":
+    """The memory in use on the NVIDIA GPU at `pci_bus_id`, every process together (nvmlDeviceGetMemoryInfo); None when
+    NVML cannot say; an NVML that cannot start raises NvidiaProbeFailed (`_read_by_bus`)."""
+    def read(nvml: Any, handle: Any) -> "int | None":
+        info = _MemoryInfo()
+        return None if nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(info)) != 0 else int(info.used)
+    return _read_by_bus(pci_bus_id, read)

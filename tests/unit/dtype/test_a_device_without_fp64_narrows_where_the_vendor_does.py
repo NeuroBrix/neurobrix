@@ -28,6 +28,8 @@ from neurobrix.core.config.loader import vendor_file  # the device whole: engine
 
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files state the CPU path's keys only
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 # The accelerators: a cpu/ vendor file describes the host CPU (its fp64 is config.DTYPE_SUPPORT["cpu"], above) and
 # holds only the keys the CPU path reads — the key census of 2026-11-01.
 PROFILES = accelerator_vendor_files()

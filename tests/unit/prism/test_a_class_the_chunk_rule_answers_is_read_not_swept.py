@@ -13,8 +13,10 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from neurobrix.pytorch.prism import autodetect as A
-from neurobrix.pytorch.prism import facts_probe as P
+from neurobrix.triton.prism import autodetect as A
+from neurobrix.triton.prism import facts_probe as P
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 CALLS = []
 C16 = {"brand": "nvidia", "model": "Card-16", "architecture": "unknownarch", "supports_dtypes": ["float16"],

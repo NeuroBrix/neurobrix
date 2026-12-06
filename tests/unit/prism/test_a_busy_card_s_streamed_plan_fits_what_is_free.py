@@ -26,6 +26,8 @@ from neurobrix.core.flow.residency import resident_beside
 from neurobrix.core.state.residency_tier import ResidencyPlan
 from tests.unit.prism import test_a_busy_card_with_no_reload_rate_is_planned_streamed_never_refused as busy_card
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 FREE_MB, HELD_MB = 3452.0, 12393.0        # the V100-16GB of the proof: 16 151 MB less 306 MB of context, 12 393 held
 SANA = {"flow": {"type": "iterative_process", "pre_loop": ["text_encoder"],
                  "loop": {"components": ["transformer"]}, "post_loop": ["vae"]}}

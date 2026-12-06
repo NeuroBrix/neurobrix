@@ -5,10 +5,18 @@ thousand per-op reads parse the file a thousand times — RED; a caller altering
 next caller reads — RED."""
 import types
 
+import pytest
 import yaml
 
+from neurobrix import branch_door
 from neurobrix.core.config import loader
 from nbxtensor.ops import wrappers as w
+
+
+@pytest.fixture(autouse=True)
+def _triton_side(monkeypatch):
+    """The per-op readers are the Triton kernels', and the key read is the library's half, merged on that side only."""
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
 
 
 def _volta_profile():

@@ -15,11 +15,15 @@ import yaml
 
 from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import owed_facts as OF
-from neurobrix.pytorch.prism import facts_probe as P
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch", "supports_dtypes": ["float16"],
-       "memory_mb": 16384, "runtime_total_mb": 16000, "runtime_context_mb": 300,
-       "measured": {"matmul_tflops": {"float16": 10.0}, "memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0,
+       "memory_mb": 16384, "runtime_total_mb": 16000,
+       "runtime_context_mb": {"compiled": 300, "triton": 300},
+       "measured": {"matmul_tflops": {"compiled": {"float16": 10.0}, "triton": {"float16": 10.0}},
+                    "memory_gbps": {"compiled": 500.0, "triton": 500.0},
+                    "h2d_gbps": {"compiled": 10.0, "triton": 10.0}, "d2h_gbps": {"compiled": 9.0, "triton": 9.0},
                     "vmm_chunk_bytes": 2 << 20, "gemv_gbps": {"compiled": {"float16": 100.0}}}}
 
 
@@ -35,16 +39,14 @@ def home(tmp_path, monkeypatch):
     with open(c / "w.safetensors", "wb") as f:
         f.truncate(2 * A.LOADER_RATE_MIN_BYTES)          # sparse: the size is what the probe reads
     monkeypatch.setattr(paths, "cache_dir", lambda: cache)
-    monkeypatch.setattr(P, "vmm_first_replay", lambda *a, **k: None)
-    monkeypatch.setattr(P, "sweep_chunk", lambda *a, **k: (2 << 20, None))
-    monkeypatch.setattr(P, "ruled_chunk", lambda *a, **k: None)   # a class the library's rule does not answer: swept
     monkeypatch.setattr(A, "_measure_runtime_base_mb", lambda engine: 800)
     probed = []
     monkeypatch.setattr(AP, "child", lambda d, comp, h, e: probed.append((comp, h, e)) or
                         {"container": d, "component": comp, "draws": []})
     (tmp_path / "default-abc.yml").write_text(yaml.safe_dump({
         "id": "default-abc", "cpu": {"model": "x"}, "devices": [dict(DEV)],
-        "host_measured": {"host_matmul_gflops": 300, "host_memory_gbps": 20}}))
+        "host_measured": {"host_matmul_gflops": {"compiled": 300, "triton": 300},
+                          "host_memory_gbps": {"compiled": 20, "triton": 20}}}))
     return cache / "M", probed
 
 

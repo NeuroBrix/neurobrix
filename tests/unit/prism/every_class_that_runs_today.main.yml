@@ -5,6 +5,9 @@
 # BY DESIGN (ORCH, 1815): vendor nvidia/ampere, vendor nvidia/hopper, active 8.0 and active 9.0 are main's figures with the four
 # Volta queue copies dropped (_VOLTA_COPIES_DELETED in the test), recomputed by the test's own functions on 589b81ef8
 # (ampere/hopper still stating them, the keys stripped) and equal to this tree's (the keys deleted). Volta is unchanged.
+# NAMED (ORCH 06/12, card 1877): vendor nvidia/volta, vendor apple/apple_m4_pro, active 7.0, active apple-m4-pro and the ten
+# shipped profiles on those cards are main's figures with measured.runtime_base_mb.compiled dropped (_DEAD_KEYS), recomputed by
+# the test's own functions on main 174ac264d and equal to this tree's (the key deleted from both vendor files).
 detected pytorch 10.0: bf489af56bcb45ef079d68cfeedd1957d1429ea1b43f179c91c6aa3da6b5e24d
 detected pytorch 10.3: 807970a3cc6c4987712c9c01be745e36d95c7f9fee986e7efdc3535db753f2ca
 detected pytorch 7.0: eaad2ace7e6a0ccdf526685b8451b3d6b2ec15d1e38d546d0f8eebe051c262b7
@@ -26,7 +29,7 @@ detected triton 9.0: 2ba9c5b76d29ece1fa00352c77f84cb354c626d3b2779a5730814ccf8b5
 shipped a10-24g: e85f05f411643f63101bae3f06d17558718d12079144f7f1a9faf506ccb1fd76
 shipped a100-40g: b589f839cf4359dcb9f4a08479d42793b1dac41718d6c976c69fb14240598d36
 shipped a100-80g: 5e960823317d7c235dd4791eed3c1a4fd2d700037b20369e1710fefc00a637e7
-shipped c4140-4xv100-16GB-nvlink: 1cd0bbb5239ac3a3775ee4fdfb183b15c265936cfd062c29124412c4bfa41a6c
+shipped c4140-4xv100-16GB-nvlink: 0253a731d6db84112e0a275856a7ac8e791d1f4029224add885a3159afd1b0c9
 shipped c4140-4xv100-custom-nvlink: 980ea46c37bf6939564737dd1178261147a636cc144ba8a2f83274ed4293a04e
 shipped cpu-only-x86: 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
 shipped h100-80g: e54488f8e4a1af59118f898b23516b25b4eb77080943ce686723e6c2e60bce07
@@ -38,17 +41,17 @@ shipped rtx3090-24g: 5bf90718c0b9be190e79b97e6f33bee23bd81be99c0399c03b765d325a3
 shipped rtx4080-16g: 58d8e51ad57c9bb02eb734314033698abe930f74cffeb24686d2be04b93b41a8
 shipped rtx4090-24g: 9a7ec383c4ca48ede26fc943391fdf211cd45088e5e4bc284e2eab9af69f6723
 shipped t4-16g: 84690c747adaf7dcd3a3574d3cdc59fb3c335ac084335c26ff9829f763467e51
-shipped test_profile: 14cb6dac65fa0eec4f0e9efc9ec96992aac56e9bd2bd51d0be9de8d9e0330ace
+shipped test_profile: c839b9efae82b93ef88af45290cc50e47384270a12acfb8b29b377de2ffda2c3
 shipped v100-16g: a5848cb183a4ee402a08b8633c0d49a787e228c7af2a326a835dd009bfb52872
-shipped v100-16g-x2-01: b65e91e9e6694395190d47d6c77f18cea4f623b1a9272879750e755fbe1d20a1
-shipped v100-16g-x2-tight-2000: 5955e6f3dcb8ef608489b6e6ca1fbe3bcb045720bd31b32fb9fbd2d95ad071a6
-shipped v100-16g-x2-tight-2200: 0c276af1d173924f59926487dc663cc0dfa907fa6ac2fe68a162109ffed4447e
+shipped v100-16g-x2-01: 20e4989be282e616dfd0936badb473343c18559a20101fa697261ac62543d888
+shipped v100-16g-x2-tight-2000: 4872960ee3452c4374b4f21440eb4651bebb0d0324e9ff22cbfdc0d9e9217960
+shipped v100-16g-x2-tight-2200: bc344367ce4187466f60f1814652682c26d88025afe202381092866d3901123e
 shipped v100-32g: d9ae1ce05116f6cb07be225f3c6592a19fea1f868c46a5d9d308ae4760ac2e65
-shipped v100-32g-2: 7856684b1a777d2d5a57701e4c411528290c6a900b046ff70e411610ba3c56e9
-shipped v100-32g-3: 26525c5848348c2d71dbcf2a158845e95050922999b7cea94d7e31b02ab276c3
-shipped v100-32g-tighthost: c727c4f84329bba38e859e7c15eb5214d527faa90351170248738c06919f9cd9
-shipped v100-32g-x2-nvlink: fc0a9c8cbedf10a0fbb9801163473edf27b09079248378c114d8ec3b24d1be05
-shipped v100-32g-x2-split20: d306a313a6d0c81595e89374c23479666b3b08478652694516263ee71fe06980
+shipped v100-32g-2: a95363364268c782220ebf126b1d354a5d69f4269cf593c3abcefa23fba7b65c
+shipped v100-32g-3: 5964698ceee34ebefe6ceefe091226c4355ecbb5f6197521f754be2c17688b50
+shipped v100-32g-tighthost: e0f4fe8315a470b198ea5ee44fb6cc893dc5dd2b699eed52fb58ee486a316a54
+shipped v100-32g-x2-nvlink: e732b4c58cd83120da6d9b237d540dfd866e8dba7db477553345007fc8513075
+shipped v100-32g-x2-split20: ce1c0f13da8ceda2a635dafae15342f9f732792c3ea7ed904d56878489a99825
 vendor amd/cdna: 0ae0ca04b6b27eb329707c0d8c516913d0f67d19bd449290c9c9356f0794f2c3
 vendor amd/cdna2: 74e4c9dc255b29077652f263acbf6acdb0f9b770c1530f70656852232c22f308
 vendor amd/cdna3: 396d83285465546238001be014a7ef619bea928f4a1ab8984ab960c396180e66
@@ -69,7 +72,7 @@ vendor apple/apple_m3_pro: caf3d27370a764590746cb3800f68dc0b1966f7689e696d794110
 vendor apple/apple_m3_ultra: 5c2bebef601bf080dc50784bacd7447512a836eb9d0f200ff5fd2a55140d6c14
 vendor apple/apple_m4: ad6cc2ab8c79ce18a7d4da400c32302401dd2cfead3a0396295a5beb5cb6e8bb
 vendor apple/apple_m4_max: 64901d7e0d09a06fd125c5c726494d470f6e13a16aa077778e0a51df5619ac14
-vendor apple/apple_m4_pro: 50e465c4219ddee17d8d289046f7188cb2bec79331a37db69f94cceb201193a7
+vendor apple/apple_m4_pro: 089d3712ed513e647d2fd446a8494f27099facfb83fb44d733e91df26db578c0
 vendor apple/apple_m5: fe1cb0b26ef2b2ad323c494b6fbbaa3fe3f75ef597e2800dd5a16e3b0ea29cfd
 vendor apple/apple_m5_max: 8d57932e2bd15b42ed9d8dee299c13188efe2b7ee32d07c702298c5fa5f0b871
 vendor apple/apple_m5_pro: 5772b5d3f76241beff9343bcc20b31fc7b52fc489039e0fb43bd693aee54f88c
@@ -92,9 +95,9 @@ vendor nvidia/ampere: 116ae549a009f642f94ce4bce2db0664ac6e954f49b92e4a83b540a3ef
 vendor nvidia/blackwell: b5f771291eeb9ed116fd92b25caa5a0613a93ac59e01917a413b9980b68e3cd4
 vendor nvidia/hopper: 55b88b28711b21c2cce0fafef44f7a4175ce7fb3b78369c37f6c9cbee6db263a
 vendor nvidia/turing: fc7bfad3013ea99448bc58080701a6d08f30ab7e199ba9c9f1fd71b121f70f3c
-vendor nvidia/volta: d4440692c15ce266428d03fab098d786fe0787373bbc527fd2df52d60df8d158
+vendor nvidia/volta: 77c2c9f9b1452639bde7b485bd81da61ba8d3e96c0c24cf6a34ed19d909049fe
 # the library's pick of the device in force (_ACTIVE_PROFILE), computed by `fingerprints()` on main 7d5231199 with the library of 1815 (nbxtensor 76bc541)
-active 7.0: 05438e6d4e22e4d3b06c91924811d54350e2b7ef7a7c9cef42f73d200141fdb1
+active 7.0: 490146dc39d655215f27aac1d4263e68ea86000e3bce3d48e1f9e9c31e17edb2
 active 8.0: 02b760db534eedf3c367e793dd2182ccb35f68ae5fc80f8b1e70136f383741f8
 active 9.0: 8a62b350cd259fe83139b85ea58f464e905fcedb9dcb8e9d3404627cefdd8848
-active apple-m4-pro: f50fc7daaed945eb5f44c5e285faf54e15a2e32512b4ec69ad960844b880ddca
+active apple-m4-pro: 6dd03b1ac762ec850bef0b9ea6708a959dbab3079d682444c668a8e169e3fb6e

@@ -21,6 +21,9 @@ import json
 
 from tests.unit.prism._pinned_machine import (APPLE_M4_PRO, V100_16GB, container_root, pin_no_calibration,
                                               profile)
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 MODEL = "TinyLlama-1.1B-Chat-v1.0"
 

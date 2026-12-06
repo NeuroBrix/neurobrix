@@ -19,6 +19,8 @@ import json
 import pytest
 import yaml
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 TWINS = ("pytorch", "triton")
 GB = 1 << 30
 

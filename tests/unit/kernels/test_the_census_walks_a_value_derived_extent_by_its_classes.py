@@ -25,6 +25,8 @@ from neurobrix.kernels import census
 from nbxtensor.ops.autotune_bucket import bucket_of
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 PROFILE = None
 
 

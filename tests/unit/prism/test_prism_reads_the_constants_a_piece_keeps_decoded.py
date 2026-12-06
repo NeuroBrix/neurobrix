@@ -14,6 +14,8 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 MB = 1 << 20
 PIECES = 4
 #: one rotary table per piece: 262 144 float32 = 1 MB decoded

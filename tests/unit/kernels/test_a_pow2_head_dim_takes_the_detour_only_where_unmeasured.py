@@ -15,6 +15,9 @@ from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops import _configs as K
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 REPO = Path(__file__).resolve().parents[3]
 

@@ -105,9 +105,23 @@ def engine_log(caplog):
 
 @pytest.fixture(autouse=True)
 def _branch_door_unchosen():
-    """Each test starts with no branch chosen (`neurobrix.branch_door`): a process runs one branch, and a test
-    process runs many commands one after the other, each choosing its own."""
+    """Each test starts with no branch chosen (`neurobrix.branch_door`) and no profile declared to a branch's facts
+    twin: a process runs one branch, and a test process runs many commands one after the other, each choosing its own
+    (the side whose vendor files it reads, `core/config/loader._side`)."""
     from neurobrix import branch_door
-    branch_door._CHOSEN[0] = None
+    from neurobrix.core.config import loader
+    branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None     # nor any prism loader's declaration (`declare_facts`)
     yield
-    branch_door._CHOSEN[0] = None
+    branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None
+
+
+@pytest.fixture
+def branch_side(request, _branch_door_unchosen):
+    """THE fixture of a test that reads a vendor file outside a command that chose its branch: the branch door's choice
+    set to the side the test's `branch_side` mark names ("triton" when it names none) — a vendor file is refused by
+    name to a process that chose no side (`core/config/loader._side`). Reset after the test by `_branch_door_unchosen`.
+    Applied per file: `pytestmark = pytest.mark.usefixtures("branch_side")`."""
+    from neurobrix import branch_door
+    mark = request.node.get_closest_marker("branch_side")
+    branch_door._CHOSEN[0] = mark.args[0] if mark else "triton"
+    yield branch_door._CHOSEN[0]

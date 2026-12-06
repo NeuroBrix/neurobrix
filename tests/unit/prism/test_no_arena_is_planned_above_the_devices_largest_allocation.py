@@ -21,7 +21,7 @@ serve and the pool is flushed and retried; a UNIFIED device serves the request b
 the Mac (same run): the last piece's 4.5 GB parked while the first piece's arena allocated at the
 step's wrap-around, 13.5 GB live against an 11.3 GB plan. The cut now holds every change — the
 incoming arena, the outgoing one where it parks and is not taken back, and the activations live
-across the cut, the last piece to the first included — to the budget (`partition(parked_cap_bytes=)`,
+across the cut, the last piece to the first included — to the budget (`parked_partition(parked_cap_bytes=)`,
 `PrismSolver._parked_cap_mb`).
 
 SEEN RED (each cell, on the commit before this rule and under its injection; the numbers are in the
@@ -136,12 +136,12 @@ def test_the_cut_holds_every_change_with_the_parked_arena():
     greedy = LayerPartitioner(g).partition(budget)
     assert greedy.fits and _changes(greedy.segments, math.inf) > budget, \
         ([s.weight_bytes / MB for s in greedy.segments], _changes(greedy.segments, math.inf) / MB)
-    priced = LayerPartitioner(g).partition(budget, parked_cap_bytes=math.inf, pool_fit_slack=1.0)
+    priced = LayerPartitioner(g).parked_partition(budget, parked_cap_bytes=math.inf, pool_fit_slack=1.0)
     assert priced.fits and _changes(priced.segments, math.inf) <= budget, \
         ([s.weight_bytes / MB for s in priced.segments], _changes(priced.segments, math.inf) / MB)
     assert priced.peak_resident_bytes <= budget
     # a cap below the outgoing piece: it is freed to the driver, nothing parks, the greedy cut stands
-    capped = LayerPartitioner(g).partition(budget, parked_cap_bytes=5 * MB, pool_fit_slack=1.0)
+    capped = LayerPartitioner(g).parked_partition(budget, parked_cap_bytes=5 * MB, pool_fit_slack=1.0)
     assert [s.weight_bytes for s in capped.segments] == [s.weight_bytes for s in greedy.segments]
 
 
@@ -175,7 +175,7 @@ def test_the_change_search_does_not_step_past_the_cuts_floor():
     greedy = lp.partition(1021 * MB)
     assert [s.weight_bytes // MB for s in greedy.segments] == [21, 19]
     assert _changes(greedy.segments, math.inf) == 1040 * MB
-    priced = LayerPartitioner(g).partition(1021 * MB, parked_cap_bytes=math.inf, pool_fit_slack=1.0)
+    priced = LayerPartitioner(g).parked_partition(1021 * MB, parked_cap_bytes=math.inf, pool_fit_slack=1.0)
     assert priced.fits, priced.refusal
     assert [s.weight_bytes // MB for s in priced.segments] == [20, 20]
     assert _changes(priced.segments, math.inf) <= 1021 * MB and priced.peak_resident_bytes <= 1021 * MB

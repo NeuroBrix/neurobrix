@@ -244,7 +244,6 @@ def to_torch64(x, device):
 
 
 def from_nbx(t):
-    import numpy as _np
     if hasattr(t, "numpy"):
         return t.numpy()
     if isinstance(t, (tuple, list)):
@@ -414,6 +413,8 @@ def main():
     g = sub.add_parser("generate"); g.add_argument("--out", default=str(OUT_DEFAULT)); g.add_argument("--ops", default=""); g.add_argument("--only-missing", action="store_true")
     i = sub.add_parser("index"); i.add_argument("--out", default=str(OUT_DEFAULT))
     args = ap.parse_args()
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the Triton kernels' tiles: the device read whole, the library's half with it
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     if args.cmd == "generate":
         generate(out, [o for o in args.ops.split(",") if o], args.only_missing)

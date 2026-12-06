@@ -552,6 +552,8 @@ def main() -> int:
     ap.add_argument("--out", default=None, help="a census report JSON beside the logs (optional: the table is the product)")
     ap.add_argument("--logs", required=True, help="where the shadow logs and key records go")
     a = ap.parse_args()
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the certified keys are the Triton kernels': their vendor files read whole
     global TOOL_REV
     TOOL_REV = tool_revision()
     vendor, _, profile = a.table.partition("/")

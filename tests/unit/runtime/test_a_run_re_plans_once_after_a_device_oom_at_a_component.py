@@ -18,6 +18,8 @@ import pytest
 
 from neurobrix.core.runtime.executor import RuntimeExecutor
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 class _Held:
     """A tensor the failed call held in its frame."""

@@ -33,6 +33,8 @@ from neurobrix.core.runtime import torch_allocator as TA
 from neurobrix.core.runtime.executor import RuntimeExecutor
 from neurobrix.core.io.weight_loader import WeightLoader
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 ROOT = Path(__file__).resolve().parents[3]
 
 

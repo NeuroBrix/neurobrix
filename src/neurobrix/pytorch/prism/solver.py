@@ -69,7 +69,7 @@ from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor
 from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.config import get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
-from neurobrix.pytorch import tiling_sizes as _ts
+from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
 if TYPE_CHECKING:
     from nbx import NBXContainer, ComponentData
@@ -856,7 +856,6 @@ def untiled_reason(blocking, components) -> str:
         kinds.append(f"{n}: peak at {getattr(m, 'peak_op_uid', '') or '?'} ({op.get('op_type', 'unknown op')})")
     return ("the TilingEngine bands convolutions and rms_norm only and none of the overflowing ops is one — "
             + "; ".join(kinds) + " — no tiled implementation exists for that op, so the rung cannot claim it")
-
 
 
 def _spatial_input(graph) -> tuple:
@@ -1894,10 +1893,6 @@ class PrismSolver:
         self.__dict__.setdefault("_arena_declined", {})[comp_name] = why
         return why
 
-    def _parked_cap_mb(self, dev: "DeviceState", profile) -> Optional[float]:
-        """None on the PyTorch branch: the compiled engine has no Triton allocator pool."""
-        return None
-
     def _arena_door(self, container, strat_name: str, allocs, devices, component_memory) -> Optional[str]:
         """Why the plan `strat_name` proposes asks some device for one arena over its largest
         allocation, or None. A component counts when it is held WHOLE on one accelerator: allocated
@@ -2168,13 +2163,12 @@ class PrismSolver:
         VAE decode was not moved by it: its tile is sized at the scale its graph measures."""
         if not container.cache_path:
             return None
-        import json as _json
         from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
         root = Path(str(container.cache_path))
 
         def read(rel):
             f = root / rel
-            return _json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+            return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
         declared = vae_scale_factor(read("manifest.json"), read("runtime/defaults.json"),
                                     read("topology.json").get("components") or {})
         return int(declared) if declared else None
@@ -2726,21 +2720,21 @@ class PrismSolver:
         # candidate to compare against, is untouched — re-scoring host placement
         # in general changes plans across every model and belongs behind the
         # battery, not in front of it.
-        _tiling = next((c for c in candidates if c[1] == "op_level_tiling"), None)
-        if _tiling is not None:
-            _t_alloc = _tiling[2] or {}
+        _tiling_rung = next((c for c in candidates if c[1] == "op_level_tiling"), None)
+        if _tiling_rung is not None:
+            _t_alloc = _tiling_rung[2] or {}
             _on_host = self._allocation_on_host
             _offloaded = {
                 name for name, a in _t_alloc.items() if not _on_host(a)}
             _demoted = []
             for i, cand in enumerate(candidates):
                 score, name, alloc, devs = cand
-                if name == "op_level_tiling" or score <= _tiling[0]:
+                if name == "op_level_tiling" or score <= _tiling_rung[0]:
                     continue
                 sent_home = sorted(n for n, a in (alloc or {}).items()
                                    if n in _offloaded and _on_host(a))
                 if sent_home:
-                    candidates[i] = (_tiling[0] - 1.0, name, alloc, devs)
+                    candidates[i] = (_tiling_rung[0] - 1.0, name, alloc, devs)
                     _demoted.append(f"{name} (sends {', '.join(sent_home)} to the host)")
             if _demoted:
                 logging.getLogger(__name__).debug(
@@ -3384,8 +3378,7 @@ class PrismSolver:
         a conv1d runs native); the factor `tiling_sizes.conv_band_factor` of its workspace and output. ONE decision for
         the price (`_compute_memory`) and the plan (`_detect_op_level_tiling_pairs`).
         `NBX_S5_SKIP_CONV_TILE=1` (diagnostic) tiles none."""
-        import os as _os_skipc
-        if _os_skipc.environ.get("NBX_S5_SKIP_CONV_TILE") == "1":
+        if os.environ.get("NBX_S5_SKIP_CONV_TILE") == "1":
             return {}
         ops = graph.get("ops", {})
         out: Dict[str, int] = {}
@@ -3397,7 +3390,7 @@ class PrismSolver:
                 continue                                    # depthwise
             if _in_shapes and _in_shapes[0] is not None and len(_in_shapes[0]) != 4:
                 continue                                    # not a 2-D conv
-            out[op_uid] = _ts.conv_band_factor(ws_b + out_b, out_b, card_bytes)
+            out[op_uid] = _tiling.conv_band_factor(ws_b + out_b, out_b, card_bytes)
         return out
 
     def _detect_op_level_tiling_pairs(
@@ -3443,7 +3436,7 @@ class PrismSolver:
                 dtype_bytes=dtype_bytes,
                 vram_per_gpu_bytes=comp_vram,
                 mode="compiled",
-                safety=_ts.op_budget_fraction(),
+                safety=_tiling.op_budget_fraction(),
                 # The component's weights sit on this card for the whole of its
                 # execution, so an op's transient has the op budget fraction of
                 # the card MINUS them, not that fraction of the card. Kept in step with the placement
@@ -3471,7 +3464,7 @@ class PrismSolver:
             _c3_resident = (int(getattr(alloc, "memory_mb", 0) * 1024 * 1024)
                             if not isinstance(alloc, tuple) else 0)
             _c3_uids = self._conv3d_chunk_uids(comp, profiler, input_config, dtype_bytes,
-                                               _ts.op_budget_bytes(comp_vram, _c3_resident))
+                                               _tiling.op_budget_bytes(comp_vram, _c3_resident))
             has_chains = bool(
                 self._identify_residual_chain_specs(comp.graph, input_config)
             )
@@ -3557,7 +3550,7 @@ class PrismSolver:
                 up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
                 # Threshold: an upsample output over `op_level.upsample_overflow_card_fraction`
                 # of the card is worth fusing (neurobrix/pytorch/tiling.yml).
-                up_overflow = _ts.upsample_overflows(up_out_bytes, comp_vram)
+                up_overflow = _tiling.upsample_overflows(up_out_bytes, comp_vram)
                 if not (conv_overflow or up_overflow):
                     continue
 
@@ -3590,7 +3583,7 @@ class PrismSolver:
                 )
                 # Per-band budget: the conv band fraction of the card minus the conv
                 # output that stays full-resolution allocated (`tiling_sizes.conv_band_factor`).
-                tile_factor = _ts.conv_band_factor(
+                tile_factor = _tiling.conv_band_factor(
                     up_out_bytes + cudnn_ws_bytes + conv_out_bytes, conv_out_bytes, comp_vram)
 
                 plan.add_upsample_conv_fusion(uid, conv_uid, tile_factor)
@@ -3626,9 +3619,9 @@ class PrismSolver:
                     out_meta, comp_symbol_map
                 )
                 out_b = profiler._compute_size(out_sh, out_meta)
-                if not _ts.rms_norm_overflows(out_b, comp_vram):
+                if not _tiling.rms_norm_overflows(out_b, comp_vram):
                     continue
-                plan.add_tiled_op(uid, "custom::rms_norm", _ts.rms_norm_band_factor(out_b, comp_vram))
+                plan.add_tiled_op(uid, "custom::rms_norm", _tiling.rms_norm_band_factor(out_b, comp_vram))
 
             # P-PRISM-NEVER-REFUSE v2 S5: residual chain detection.
             # Add specs of detected chains to the plan so the runtime's
@@ -3642,7 +3635,7 @@ class PrismSolver:
                 # Tile factor: bands of at most `residual_chain.band_target_bytes`
                 # at runtime, from the bf16 estimate (bytes_fp32 / 2).
                 spec_with_tf = dict(spec)
-                spec_with_tf["tile_factor"] = _ts.residual_chain_band_factor(spec.get("bytes_fp32", 0))
+                spec_with_tf["tile_factor"] = _tiling.residual_chain_band_factor(spec.get("bytes_fp32", 0))
                 plan.add_residual_chain(spec_with_tf)
 
             for _uid in _c3_uids:
@@ -3674,7 +3667,7 @@ class PrismSolver:
             at = op.get("attributes") or {}
             if at.get("transposed"):
                 continue
-            need, _frame = _ts.conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
+            need, _frame = _tiling.conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
                                            at.get("dilation", 1), dtype_bytes, dtype_bytes)
             if need and need > budget_bytes:
                 out.append(uid)
@@ -3828,7 +3821,7 @@ class PrismSolver:
         P-PRISM-ACTIVATION-ESTIMATOR-TILING-AWARE 2026-05-11.
         Sized at `input_config` (`_request_shape_of`), never at the build.
         """
-        threshold_bytes = _ts.inplace_min_bytes()
+        threshold_bytes = _tiling.inplace_min_bytes()
         shape_of = self._request_shape_of(graph, input_config)
         ops = graph.get("ops", {})
         order = graph.get("execution_order", [])
@@ -4071,7 +4064,7 @@ class PrismSolver:
             up_out_meta = graph["tensors"].get(out_tids[0], {})
             up_out_shape = profiler._resolve_shape(up_out_meta, symbol_map)
             up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
-            up_overflow = _ts.upsample_overflows(up_out_bytes, comp_vram_bytes)
+            up_overflow = _tiling.upsample_overflows(up_out_bytes, comp_vram_bytes)
             if conv_overflow or up_overflow:
                 fusion_uids.add(uid)
         return fusion_uids
@@ -5066,7 +5059,7 @@ class PrismSolver:
         vendor, arch, cls = cards.pop()
         page, _ = P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
                                        get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
-                                       _ts.page_tile_candidates(), _dtypes().itemsize)
+                                       _tiling.page_tile_candidates(), _dtypes().itemsize)
         rows = P.session_prefill_rows(defaults)
         if untimed:
             # the rows this plan PRICES a served turn's prefill at: the request's when it states them (`served_prefill`
@@ -5188,9 +5181,9 @@ class PrismSolver:
                 pool = min(pool, declared_host)
             return DeviceReading(kind="device", capacity_mb=pool, free_mb=min(free, pool), unified=True,
                                  measured=bool(getattr(host, "measured", False)), source=str(getattr(host, "source", "")))
-        from nbxtensor.device import NoGpuRuntime
+        from neurobrix.pytorch.torch_device_memory import NoTorchDevice
         try:
-            r = read_device_sharing(dev.index)          # a driver that refuses raises DeviceQueryError: the plan refused
+            r = read_device_sharing(dev.index)          # a driver that refuses raises torch's error: the plan refused
             # A card this process has not touched yet holds no context of ours, and the run creates one there the
             # moment it places anything on it: the profile's measured runtime context (the figure the census shadow
             # reads). Read as 0, every card but the first was budgeted 306 MB over what the run gets — the 4-card
@@ -5219,7 +5212,7 @@ class PrismSolver:
                 over = r.capacity_mb - float(total)
                 r = dataclasses.replace(r, capacity_mb=float(total), free_mb=max(0.0, r.free_mb - over))
             return r
-        except NoGpuRuntime:              # a plan for a target profile on a host with no GPU runtime: its card, unmeasured
+        except NoTorchDevice:             # a plan for a target profile on a host where torch has no device: its card, unmeasured
             return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(capacity),
                                  measured=False, source="no GPU runtime on this host: the profile's capacity, unmeasured")
 
@@ -5277,7 +5270,6 @@ class PrismSolver:
         # at exactly the sizes it exists for (Apple silicon, 9675411a).
         r = host_reading()
         door = budget_mb(r)
-        import os
         if os.environ.get("NBX_PRISM_BUDGET_MB"):
             # The door models a smaller CARD. On a unified-memory profile the host IS the card's
             # memory, and the door caps it (Apple silicon's 9675411a: the rungs where layer_streaming
@@ -6290,7 +6282,6 @@ class PrismSolver:
         chunk (`InputConfig.chunk_frames`), at the widths the engine executes; plus the clip's input and output the
         chunks read and fill, and the states carried between chunks."""
         import dataclasses
-        import json as _json
         from types import SimpleNamespace
         from neurobrix.pytorch.prism import temporal_stream as _ts
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
@@ -6304,7 +6295,7 @@ class PrismSolver:
             return None
         ic = self._input_config
         cache_path = getattr(container, "_cache_path")
-        clip = _json.loads((cache_path / "components" / comp_name / "graph.json").read_text(encoding="utf-8"))
+        clip = json.loads((cache_path / "components" / comp_name / "graph.json").read_text(encoding="utf-8"))
         smap = ActivationProfiler(clip).build_symbol_map(ic)
         frames = smap.get(decl["symbol"])
         if not isinstance(frames, int) or frames < 1:
@@ -6455,7 +6446,6 @@ class PrismSolver:
         one — at the tile's extent, plus the clip's input and output and the decoded tiles the vendor keeps until
         it blends them. `room_bytes` None: no fit asked (the vendor has no other path)."""
         import dataclasses
-        import json as _json
         from types import SimpleNamespace
         from neurobrix.pytorch.prism import temporal_stream as _ts
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
@@ -6463,7 +6453,7 @@ class PrismSolver:
         decl = self._vendor_tiling_declaration(comp_name)
         ic = self._input_config
         cache_path = getattr(container, "_cache_path")
-        clip = _json.loads((cache_path / "components" / comp_name / "graph.json").read_text(encoding="utf-8"))
+        clip = json.loads((cache_path / "components" / comp_name / "graph.json").read_text(encoding="utf-8"))
         prof = ActivationProfiler(clip)
         smap = prof.build_symbol_map(ic)
         syms = {v.get("name"): k for k, v in (clip.get("symbolic_context") or {}).get("symbols", {}).items()}
@@ -6882,7 +6872,7 @@ class PrismSolver:
                 g = frac ** (1.0 / 3.0)
                 t_tile = max(2, int(t_lat * g))
                 if t_tile < t_lat:
-                    t_overlap = max(1, _ts.temporal_halo(t_tile))
+                    t_overlap = max(1, _tiling.temporal_halo(t_tile))
                     # Spatial fraction left after the temporal shrink
                     sp_frac = frac / (t_tile / float(t_lat))
                     sp_tile = int(math.sqrt(latent_h * latent_w * min(1.0, sp_frac)))
@@ -6902,7 +6892,7 @@ class PrismSolver:
                         }
 
         overlap_src = t_spec["tile_size"] if t_spec else tile_size
-        overlap = _ts.spatial_overlap(overlap_src)
+        overlap = _tiling.spatial_overlap(overlap_src)
         if window_alignment > 1:
             overlap = ((overlap + window_alignment - 1) // window_alignment) * window_alignment
 
@@ -6967,7 +6957,6 @@ class PrismSolver:
           the spatial ratio always, the frame ratio only for the linear
           class (the causal class carries the whole clip in every tile).
         """
-        import math
         from neurobrix.pytorch.prism.profiler import (temporal_causal_downscale_ratio, temporal_downscale_ratio,
                                                    temporal_map_unread)
 
@@ -7096,7 +7085,7 @@ class PrismSolver:
         # position). Same proportional law as decode (`tiling_sizes.spatial_halo`,
         # min one lattice step).
         overlap = max(sp_ratio,
-                      ((_ts.spatial_halo(sp_tile) + sp_ratio - 1) // sp_ratio) * sp_ratio)
+                      ((_tiling.spatial_halo(sp_tile) + sp_ratio - 1) // sp_ratio) * sp_ratio)
         if overlap >= sp_tile:
             overlap = sp_ratio
         spec: Dict[str, Any] = {
@@ -7111,7 +7100,7 @@ class PrismSolver:
             "t_axis_out": int(t_axis_out),
         }
         if t_tile < num_frames:
-            t_overlap = max(t_ratio, (_ts.temporal_halo(t_tile) // t_ratio) * t_ratio)
+            t_overlap = max(t_ratio, (_tiling.temporal_halo(t_tile) // t_ratio) * t_ratio)
             if t_overlap >= t_tile:
                 t_overlap = t_ratio
             spec.update({
@@ -8834,8 +8823,6 @@ class PrismSolver:
         _mb = 1024 * 1024
         _normalized: Dict[str, Any] = {}
         _cap_mb = self._max_allocation_mb(target)
-        _parked_mb = self._parked_cap_mb(target, profile)
-        _fit_slack = None
 
         def _no(reason: str, crowded: bool = False, comp: Optional[str] = None):
             return None, reason, (crowded, comp)
@@ -9018,13 +9005,9 @@ class PrismSolver:
                                            beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)))
                 # One piece's weights are one arena: bounded by the device's largest allocation, in
                 # the partitioner's stored bytes (the arena holds them at the device's cost multiplier).
-                # And a piece CHANGE holds the outgoing arena where the pool parks it beside the
-                # incoming one (`_parked_cap_mb`, a unified device under the Triton engine).
                 _mult = target.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                 _arena_cap = None if _cap_mb is None else int(_cap_mb * _mb / _mult)
-                _parked_cap = None if _parked_mb is None else _parked_mb * _mb / _mult
-                part = _cutter.partition(segment_budget, max_arena_bytes=_arena_cap,
-                                         parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
+                part = _cutter.partition(segment_budget, max_arena_bytes=_arena_cap)
                 if part.fits and len(part.segments) < 2 and comp_name not in promoted:
                     # ONE piece. A component is streamed because the whole rungs cannot hold it
                     # (`_whole_component_mb` over the usable rung — the arena's activation figure);
@@ -9040,8 +9023,7 @@ class PrismSolver:
                     # it, and a bigger rung refused what a smaller one planned (Ming-Lite-Omni-1.5's
                     # vision tower on Apple silicon's profile: 12 288 refused, 11 264 planned).
                     _halves = _cutter.partition(int(part.peak_live_bytes + (part.total_weight_bytes + 1) // 2),
-                                                max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap,
-                                                pool_fit_slack=_fit_slack)
+                                                max_arena_bytes=_arena_cap)
                     if not (_halves.fits and len(_halves.segments) >= 2):
                         return _no(f"'{comp_name}' fits in ONE segment of {segment_budget / _mb:.0f} MB and "
                                    f"cannot be cut in two (" + (_halves.refusal or "one piece") + ")",
@@ -9057,8 +9039,7 @@ class PrismSolver:
                 if comp_name in _reentered:
                     # Re-entered every token or step: the pieces the rung holds beside the window stay loaded and
                     # only the rest is reloaded per run (S5, 2026-10-27) — a cut that holds none is the plain one.
-                    _held = _cutter.hybrid(segment_budget, max_arena_bytes=_arena_cap,
-                                           parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
+                    _held = _cutter.hybrid(segment_budget, max_arena_bytes=_arena_cap)
                     if _held.fits and _held.resident:
                         part = _held
                 partitions[comp_name] = part
@@ -9184,12 +9165,11 @@ class PrismSolver:
         if base is None:
             return {}
         if str(base) not in memo:
-            import json as _json
             from pathlib import Path as _P
             out: Dict[str, str] = {}
             for index in (_P(base) / "components").glob("*/weights_index.json"):
                 by: Dict[str, int] = {}
-                for v in (_json.loads(index.read_text(encoding="utf-8")).get("tensors") or {}).values():
+                for v in (json.loads(index.read_text(encoding="utf-8")).get("tensors") or {}).values():
                     d = str(v.get("dtype", "")) if isinstance(v, dict) else ""
                     if d.startswith(("float", "bfloat")):
                         by[d] = by.get(d, 0) + int(v.get("size_bytes") or 0)
@@ -9204,10 +9184,9 @@ class PrismSolver:
         base = getattr(container, "cache_path", None)
         if base is None:
             return out
-        import json as _json
         from pathlib import Path as _P
         for index in (_P(base) / "components").glob("*/weights_index.json"):
-            tensors = (_json.loads(index.read_text(encoding="utf-8")).get("tensors") or {})
+            tensors = (json.loads(index.read_text(encoding="utf-8")).get("tensors") or {})
             out[index.parent.name] = {str(v.get("dtype")) for v in tensors.values()
                                       if isinstance(v, dict) and str(v.get("dtype", "")).startswith(("float", "bfloat"))}
         return out
@@ -9291,10 +9270,9 @@ class PrismSolver:
         base = getattr(container, "cache_path", None)
         if base is None:
             return {}
-        import json as _json
         from pathlib import Path as _P
         path = _P(base) / "topology.json"
-        return _json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
     def _weight_sizes_by_component(self, container) -> Dict[str, Dict[str, int]]:
         """Per-component {weight_name: stored bytes} from the weights index.
@@ -9307,7 +9285,6 @@ class PrismSolver:
         base = getattr(container, "cache_path", None)
         if base is None:
             return out
-        import json as _json
         from pathlib import Path as _P
         comp_dir = _P(base) / "components"
         if not comp_dir.is_dir():
@@ -9317,7 +9294,7 @@ class PrismSolver:
             if not index.is_file():
                 continue
             try:
-                data = _json.loads(index.read_text(encoding="utf-8"))
+                data = json.loads(index.read_text(encoding="utf-8"))
             except Exception:
                 continue
             tensors = data.get("tensors")

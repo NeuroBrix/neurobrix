@@ -6,7 +6,9 @@ ZERO HARDCODE: All values from hardware profile YAML
 """
 
 import yaml
+from neurobrix.core.config import engine_facts
 from neurobrix.triton.prism import hardware_facts
+from neurobrix.triton.prism.kept_launch_facts import OWN_ENGINE
 from neurobrix.core.config.loader import declare_facts   # the facts in force, declared to this twin
 from pathlib import Path
 from typing import List, Optional
@@ -291,6 +293,31 @@ def launch_profile(hardware_id: str, mode: str, container_dir=None) -> PrismProf
     return load_profile(hardware_id)
 
 
+def _device_spec(d_data: dict, position: int, path) -> DeviceSpec:
+    """The device entry `d_data` (the `position`-th of the profile at `path`) as this Prism plans with it: each fact
+    its engine measures for itself (`engine_facts`) its own engine's figure, never the other's."""
+    where = f"{path}: device {d_data.get('index', position)}"
+    own = engine_facts.of_engine(d_data, engine_facts.CARD_KEYED, OWN_ENGINE, where)
+    return DeviceSpec(
+        index=d_data.get("index", position),
+        name=d_data.get("model", d_data.get("name", "Unknown GPU")),
+        memory_mb=d_data["memory_mb"],
+        compute_capability=d_data.get("compute_capability", "0.0"),
+        supports_dtypes=d_data.get("supports_dtypes", ["float32"]),
+        architecture=d_data.get("architecture", "unknown"),
+        brand=_parse_brand(d_data.get("brand", "nvidia")),
+        # None when the profile is silent, so DeviceSpec falls back to
+        # the architecture mapping rather than assuming "discrete".
+        unified_memory=d_data.get("unified_memory"),
+        # None when the profile is silent: no single-allocation limit below the device's memory.
+        max_allocation_mb=d_data.get("max_allocation_mb"),
+        runtime_total_mb=d_data.get("runtime_total_mb"),
+        runtime_context_mb=own.get("runtime_context_mb"),
+        measured=engine_facts.of_engine(d_data.get("measured") or vendor_block(d_data, "measured"),
+                                        engine_facts.DEVICE_KEYED, OWN_ENGINE, f"{where} measured"),
+    )
+
+
 def load_profile(hardware_id: str) -> PrismProfile:
     """
     Load hardware profile from YAML file.
@@ -322,23 +349,7 @@ def load_profile(hardware_id: str) -> PrismProfile:
     # Parse Devices
     devices = []
     for d_data in data.get("devices", []):
-        devices.append(DeviceSpec(
-            index=d_data.get("index", len(devices)),
-            name=d_data.get("model", d_data.get("name", "Unknown GPU")),
-            memory_mb=d_data["memory_mb"],
-            compute_capability=d_data.get("compute_capability", "0.0"),
-            supports_dtypes=d_data.get("supports_dtypes", ["float32"]),
-            architecture=d_data.get("architecture", "unknown"),
-            brand=_parse_brand(d_data.get("brand", "nvidia")),
-            # None when the profile is silent, so DeviceSpec falls back to
-            # the architecture mapping rather than assuming "discrete".
-            unified_memory=d_data.get("unified_memory"),
-            # None when the profile is silent: no single-allocation limit below the device's memory.
-            max_allocation_mb=d_data.get("max_allocation_mb"),
-            runtime_total_mb=d_data.get("runtime_total_mb"),
-            runtime_context_mb=d_data.get("runtime_context_mb"),
-            measured=d_data.get("measured") or vendor_block(d_data, "measured"),
-        ))
+        devices.append(_device_spec(d_data, len(devices), path))
         _refuse_unified_without_largest_allocation(devices[-1], path)
 
     # Parse Interconnect Topology
@@ -368,8 +379,9 @@ def load_profile(hardware_id: str) -> PrismProfile:
         preferred_dtype=data.get("preferred_dtype", None),
         # the vendor's block (the architecture's facts) under the profile's (this machine's, measured by the engine), key by
         # key, into its tables (weight_reload_gbps: {engine: {stored}}) — the reference GPU host's 1.12 rule, 2026-11-03 22:54
-        host_measured=_over(next((vendor_block(d, "host_measured") for d in data.get("devices", [])
-                                  if vendor_block(d, "host_measured")), None), data.get("host_measured")) or None,
+        host_measured=engine_facts.of_engine(
+            _over(next((vendor_block(d, "host_measured") for d in data.get("devices", []) if vendor_block(d, "host_measured")),
+                       None), data.get("host_measured")), engine_facts.HOST_KEYED, OWN_ENGINE, f"{path}: host_measured") or None,
         nodes=nodes,
         node_links=node_links,
         refused_devices=list(data.get("refused_devices") or []),

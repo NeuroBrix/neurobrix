@@ -187,8 +187,6 @@ def _cfg_repr(cfg) -> str:
 
 def sweep_matmul(M, N, K, dtype, dev):
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.ops.matmul import matmul_kernel
     from nbxtensor.ops import autotune_cache as atc
@@ -222,8 +220,6 @@ def sweep_bmm(B, M, N, K, dtype):
     replay census (302 baddbmm keys on this machine) has M > 1 in 301 of them — the prefill
     scores at the request's length — with N the key length and K the head dim."""
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.ops.baddbmm_op import baddbmm_kernel
     from nbxtensor.ops import autotune_cache as atc
@@ -257,8 +253,6 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     `kh=1` the 1-D convolutions a vocoder runs over a sequence, whose width is the request's.
     Request-dependent: B (frames as batch), H, W (resolution, tile extent, sequence length)."""
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.ops import wrappers as Wr
     from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.ops.conv2d import conv2d_forward_kernel
     from nbxtensor.ops import autotune_cache as atc
@@ -430,6 +424,8 @@ def main():
     ap.add_argument("--ladder", action="append", default=[])
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the bucket sweep measures the Triton kernels: their vendor files read whole
     if a.evaluate:
         return evaluate(a)
     if not a.out:

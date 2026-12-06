@@ -6,16 +6,25 @@ What this test would do if the code were wrong: a loader that reads the profile 
 test profile and the first assertion fails. Injection seen red on 2026-10-25, restored green.
 """
 from neurobrix.pytorch.prism import loader as L
+import pytest
 
-V = {"measured": {"source": "test", "matmul_tflops": {"float16": 1.0, "float32": 0.5}, "memory_gbps": 10.0, "h2d_gbps": 1.0},
-     "host_measured": {"source": "test", "host_matmul_gflops": 100.0, "host_memory_gbps": 20.0}}
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
+V = {"measured": {"source": "test", "matmul_tflops": {"compiled": {"float16": 1.0, "float32": 0.5},
+                                                     "triton": {"float16": 2.0, "float32": 0.7}},
+                  "memory_gbps": {"compiled": 10.0, "triton": 11.0}, "h2d_gbps": {"compiled": 1.0, "triton": 1.5}},
+     "host_measured": {"source": "test", "host_matmul_gflops": {"compiled": 100.0, "triton": 120.0},
+                       "host_memory_gbps": {"compiled": 20.0, "triton": 22.0}}}
 
 
 def test_the_vendor_file_supplies_the_blocks_a_profile_lacks(monkeypatch):
     import neurobrix.core.config.loader as CL
     monkeypatch.setattr(CL, "vendor_config_for_device", lambda vendor, arch, cc, **kw: dict(V))
     p = L.load_profile("test_profile")                      # the committed test profile carries no measured block
-    assert p.devices[0].measured == V["measured"] and p.host_measured == V["host_measured"]
+    # each figure as the compiled engine (this loader's) keeps it
+    assert p.devices[0].measured == {"source": "test", "matmul_tflops": {"float16": 1.0, "float32": 0.5},
+                                     "memory_gbps": 10.0, "h2d_gbps": 1.0}
+    assert p.host_measured == {"source": "test", "host_matmul_gflops": 100.0, "host_memory_gbps": 20.0}
 
 
 def test_a_profile_s_own_block_wins_and_a_vendor_without_one_gives_none(monkeypatch):

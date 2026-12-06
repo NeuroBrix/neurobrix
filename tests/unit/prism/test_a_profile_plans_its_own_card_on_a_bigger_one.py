@@ -14,14 +14,16 @@ import copy
 from neurobrix.pytorch.prism import solver as S
 from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, profile
 
-MEASURED = {"runtime_total_mb": 16151, "runtime_context_mb": 306}     # the rack's default-ff6008b7, measured 2026-10-27
+CONTEXT_MB = 306
+# the rack's default-ff6008b7, measured 2026-10-27 (the context each engine keeps under its name)
+MEASURED = {"runtime_total_mb": 16151, "runtime_context_mb": {"compiled": CONTEXT_MB, "triton": CONTEXT_MB}}
 
 
 def _reading(monkeypatch, driver_total_mb):
     spec = copy.deepcopy(V100_16GB)
     spec["id"] = "scenario-v100-16gb-measured"
     spec["devices"][0].update(MEASURED)
-    pin_dedicated_card(monkeypatch, driver_total_mb, MEASURED["runtime_context_mb"], f"a {driver_total_mb} MB card")
+    pin_dedicated_card(monkeypatch, driver_total_mb, CONTEXT_MB, f"a {driver_total_mb} MB card")
     prof = profile(spec)
     solver = S.PrismSolver()
     dev = prof.devices[0]
@@ -43,4 +45,4 @@ def test_the_16gb_profile_reads_a_32gb_card_as_its_own():
 
 def test_a_smaller_card_still_lowers_the_reading(monkeypatch):
     r, b = _reading(monkeypatch, 15000)
-    assert r.capacity_mb == 15000.0 and b == 15000.0 - MEASURED["runtime_context_mb"]
+    assert r.capacity_mb == 15000.0 and b == 15000.0 - CONTEXT_MB

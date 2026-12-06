@@ -10,6 +10,8 @@ from neurobrix.triton.prism import autodetect as A
 from neurobrix.triton.prism import facts_probe as P
 from neurobrix.triton.prism import other_card_models as O
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 CARD = {"brand": "apple", "model": "Card", "architecture": "anyarch", "supports_dtypes": ["float16"], "memory_mb": 16384,
         "index": 0}
 

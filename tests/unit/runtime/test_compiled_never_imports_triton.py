@@ -77,6 +77,8 @@ from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass, prom
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver
 from neurobrix.pytorch.prism import flow_bindings, runtime_widths, structure
+from neurobrix import branch_door
+branch_door.choose("compiled")      # this child runs the PyTorch branch: its vendor files are that side's
 
 # 2. Image DiT (Sana-style height/width symbols, NO seq_len symbol)
 s_b = {"type": "symbol", "id": "s0", "trace": 1}

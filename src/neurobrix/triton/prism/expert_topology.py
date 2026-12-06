@@ -49,7 +49,6 @@ _SHARED = _NeuroTax.resolve("shared_experts")
 _BLOCK_OF = re.compile(rf"^(?:param::)?{re.escape(_LAYERS)}\.(\d+)\.")
 
 
-
 @dataclass
 class RoutedLayer:
     """One routed layer, as its fused op reads it."""
@@ -125,7 +124,7 @@ def _tensor_bytes(tid: str, tensors: Dict[str, Any], sizes: Optional[Dict[str, A
             raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has a symbolic shape {t.get('shape')} "
                                "and no weights_index entry — its bytes cannot be read")
         n *= d
-    from nbxtensor.dtype import itemsize as _itemsize   # the one table (config/dtypes.yml)
+    from nbxtensor.dtype import itemsize as _itemsize   # the one table (nbxtensor/dtype/dtypes.yml)
     try:
         width = _itemsize.itemsize(t.get("dtype"))
     except (KeyError, ValueError) as e:
@@ -524,8 +523,6 @@ def expert_store_budget(topologies: Mapping[str, ExpertTopology], name: str, wei
     if cache_mb < floor_mb:
         return None
     return dense_mb, cache_mb
-
-
 
 
 def spread_home_experts(

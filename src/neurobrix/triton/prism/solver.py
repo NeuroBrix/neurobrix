@@ -840,7 +840,7 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
         if not shape or not all(isinstance(d, int) and d > 0 for d in shape):
             continue
         # ZERO FALLBACK: a dtype the table does not know is not silently halved or
-        # assumed 4 bytes — the caller gets a refusal naming it (config/dtypes.yml).
+        # assumed 4 bytes — the caller gets a refusal naming it (nbxtensor/dtype/dtypes.yml).
         width = _itemsize.itemsize(_itemsize.storage_dtype(tdata.get("dtype"), stores_fp64))
         n = 1
         for d in shape:
@@ -895,7 +895,6 @@ def untiled_reason(blocking, components) -> str:
         kinds.append(f"{n}: peak at {getattr(m, 'peak_op_uid', '') or '?'} ({op.get('op_type', 'unknown op')})")
     return ("the TilingEngine bands convolutions and rms_norm only and none of the overflowing ops is one — "
             + "; ".join(kinds) + " — no tiled implementation exists for that op, so the rung cannot claim it")
-
 
 
 def _spatial_input(graph) -> tuple:
@@ -4292,7 +4291,7 @@ class PrismSolver:
                 # Default-off diagnostic (rules/debugging-and-known-issues.md): the two
                 # strings that decide the weight multiplier, printed where they are USED.
                 # `compute_dtype_factor` once defaulted a miss to source=2/target=4 (2.0 for ANY
-                # pair); a name config/dtypes.yml does not carry is now refused by name.
+                # pair); a name nbxtensor/dtype/dtypes.yml does not carry is now refused by name.
                 _log.debug(f"[DTYPE_RESOLVE] {comp.name}: source_dtype={source_dtype!r} "
                            f"comp_dtype_str={comp_dtype_str!r} -> dtype_mult={dtype_mult} "
                            f"| target_dtype_str={target_dtype_str!r} "
@@ -9201,8 +9200,8 @@ class PrismSolver:
                 _mult = target.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                 _arena_cap = None if _cap_mb is None else int(_cap_mb * _mb / _mult)
                 _parked_cap = None if _parked_mb is None else _parked_mb * _mb / _mult
-                part = _cutter.partition(segment_budget, max_arena_bytes=_arena_cap,
-                                         parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
+                part = _cutter.parked_partition(segment_budget, max_arena_bytes=_arena_cap,
+                                                parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
                 if part.fits and len(part.segments) < 2 and comp_name not in promoted:
                     # ONE piece. A component is streamed because the whole rungs cannot hold it
                     # (`_whole_component_mb` over the usable rung — the arena's activation figure);
@@ -9217,9 +9216,9 @@ class PrismSolver:
                     # the halves alone to the factor made the cut a function of which path reached
                     # it, and a bigger rung refused what a smaller one planned (Ming-Lite-Omni-1.5's
                     # vision tower on Apple silicon's profile: 12 288 refused, 11 264 planned).
-                    _halves = _cutter.partition(int(part.peak_live_bytes + (part.total_weight_bytes + 1) // 2),
-                                                max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap,
-                                                pool_fit_slack=_fit_slack)
+                    _halves = _cutter.parked_partition(int(part.peak_live_bytes + (part.total_weight_bytes + 1) // 2),
+                                                       max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap,
+                                                       pool_fit_slack=_fit_slack)
                     if not (_halves.fits and len(_halves.segments) >= 2):
                         return _no(f"'{comp_name}' fits in ONE segment of {segment_budget / _mb:.0f} MB and "
                                    f"cannot be cut in two (" + (_halves.refusal or "one piece") + ")",

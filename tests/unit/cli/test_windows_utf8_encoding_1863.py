@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -144,7 +146,8 @@ def test_corrupt_cp1252_generated_profile_is_logged_and_remeasured(branch, tmp_p
     monkeypatch.setattr(loader, "HARDWARE_DIR", tmp_path / "pkg_hw")
     monkeypatch.setattr(loader, "GENERATED_DIR", hw_dir)
     monkeypatch.setattr(autodetect, "_visible_set_tag", lambda: "abcd1234")
-    monkeypatch.setattr(intel_refusal, "stale", lambda: False)
+    if branch == "triton":                    # the PyTorch side drops no Intel refusal record (its twin has no stale)
+        monkeypatch.setattr(intel_refusal, "stale", lambda: False)
     monkeypatch.setattr(autodetect, "_describes_the_whole_machine", lambda _data: False)
 
     detect_calls = []
@@ -209,6 +212,7 @@ def test_measured_profile_timestamps_are_iso8601_utc(branch, tmp_path, monkeypat
     kept = importlib.import_module(f"neurobrix.{branch}.prism.kept_launch_facts")
     other = importlib.import_module(f"neurobrix.{branch}.prism.other_card_models")
     loader = importlib.import_module(f"neurobrix.{branch}.prism.loader")
+    from neurobrix.core.config import engine_facts
 
     hw_dir = tmp_path / "hardware"
     hw_dir.mkdir()
@@ -220,13 +224,13 @@ def test_measured_profile_timestamps_are_iso8601_utc(branch, tmp_path, monkeypat
     monkeypatch.setattr(other, "measured_of_others", lambda *_a, **_kw: {})
     monkeypatch.setattr(other, "place", lambda devices, first, _others: [d.__setitem__("measured", dict(first)) for d in devices])
     monkeypatch.setattr(facts_probe, "card_facts_readers", lambda _d: (lambda _i: {}, lambda _i: {}))
-    monkeypatch.setattr(facts_probe, "complete_runtime_card_facts", lambda *_a, **_kw: {})
+    monkeypatch.setattr(engine_facts, "complete_runtime_card_facts", lambda *_a, **_kw: {})
     monkeypatch.setattr(facts_probe, "matmul_tflops_for_engine", lambda *_a, **_kw: {"best": 10.0})
     monkeypatch.setattr(facts_probe, "copies", lambda *_a, **_kw: {"h2d_gbps": 12.0})
     monkeypatch.setattr(facts_probe, "gemv_gbps", lambda *_a, **_kw: 100.0)
-    monkeypatch.setattr(kept, "chunk_owed", lambda *_a, **_kw: False)
-    monkeypatch.setattr(kept, "sweep_chunks", lambda *_a, **_kw: {})
-    if branch == "triton":
+    if branch == "triton":                      # the expandable pool's chunk: the Triton Prism's fact only
+        monkeypatch.setattr(kept, "chunk_owed", lambda *_a, **_kw: False)
+        monkeypatch.setattr(kept, "sweep_chunks", lambda *_a, **_kw: {})
         mdr = pytest.importorskip(
             "nbxtensor.ops.moe_device_residency",
             reason="the Triton branch needs nbxtensor.ops.moe_device_residency (with triton), not installed here",

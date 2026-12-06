@@ -6,6 +6,8 @@ import logging
 import pytest
 import yaml
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 @pytest.fixture(autouse=True)
 def _a_gpu_machine(monkeypatch):
@@ -75,6 +77,7 @@ def test_pytorch_modes_never_touch_triton_only_profile_keys_on_bucketless_profil
     from neurobrix import branch_door
     from neurobrix.cli.engine_choice import choose_engine, declare_for
     from neurobrix.core.runtime import engines
+    from neurobrix.core.config import engine_facts
     from neurobrix.pytorch.prism import autodetect, facts_probe as P, host_footprint
 
     def _forbid_triton(*args, **kwargs):
@@ -129,9 +132,7 @@ def test_pytorch_modes_never_touch_triton_only_profile_keys_on_bucketless_profil
     monkeypatch.setattr(autodetect, "generated_profile", lambda hid: prof_path if hid == hw_id else None)
     monkeypatch.setattr(autodetect.other_card_models, "from_siblings", lambda path, data, devices: {})
     monkeypatch.setattr(P, "card_facts_readers", lambda devices: ({}, {}))
-    monkeypatch.setattr(P, "complete_runtime_card_facts", lambda devices, now: {})
-    monkeypatch.setattr(autodetect.kept, "chunk_owed", lambda dev, first, idx: False)
-    monkeypatch.setattr(autodetect.kept, "sweep_chunks", lambda devices, first, measured_of, q, replay: {})
+    monkeypatch.setattr(engine_facts, "complete_runtime_card_facts", lambda devices, now, engine: {})
     monkeypatch.setattr(P, "copies", lambda copy_bytes, copy_reps: {"h2d_gbps": 12.0, "d2h_gbps": 12.0})
     monkeypatch.setattr(P, "gemv_gbps", lambda t, eng, k, n, reps: 100.0)
     monkeypatch.setattr(
@@ -303,7 +304,7 @@ def _ada_12gb_profile_spec():
             "model": "NVIDIA GeForce RTX 4070",
             "memory_mb": 12288,
             "runtime_total_mb": 12000,
-            "runtime_context_mb": 306,
+            "runtime_context_mb": {"compiled": 306, "triton": 306},
             "compute_capability": "8.9",
             "supports_dtypes": ["float32", "float16", "bfloat16"],
             "architecture": "ada",
@@ -447,7 +448,6 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
     policy's fraction of the card's memory holds it (config/vendors/policies.yml); the pressure floor, measured once on a
     card and not yet measured, is the one uncertified key, logged strictly once."""
     import nbxtensor.backend.host_memory as hm
-    from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.core.config.loader import get_vendor_config
     import neurobrix.triton.prism.host_footprint as tr_hf
     import neurobrix.triton.prism.loader as tr_loader
@@ -475,7 +475,6 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
     monkeypatch.setattr(hm, "memory_state", lambda: st)
     monkeypatch.setattr(tr_hf, "process_footprint_now", lambda: 0)
     monkeypatch.setattr(tr_solver, "read_device_sharing", lambda _i: dr)
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _i: 11694))
 
     container = _build_synthetic_llm_container(tmp_path)
     with caplog.at_level(logging.WARNING, logger="neurobrix.triton.prism.memory_budget"):
@@ -504,7 +503,6 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     synthetic 12 GB Ada (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan; ada.yml states no
     conv3d workspace and the CUDA policy prices none (cuDNN), so nothing is logged uncertified."""
     import neurobrix.core.host_memory as hm
-    from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.core.config.loader import get_vendor_config
     import neurobrix.pytorch.prism.host_footprint as pt_hf
     import neurobrix.pytorch.prism.loader as pt_loader
@@ -532,7 +530,6 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     monkeypatch.setattr(hm, "memory_state", lambda: st)
     monkeypatch.setattr(pt_hf, "process_footprint_now", lambda: 0)
     monkeypatch.setattr(pt_solver, "read_device_sharing", lambda _i: dr)
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _i: 11694))
 
     container = _build_synthetic_conv3d_video_container(tmp_path)
     with caplog.at_level(logging.WARNING, logger="neurobrix.pytorch.prism.op_workspace"):

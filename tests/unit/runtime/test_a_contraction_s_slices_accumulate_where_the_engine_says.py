@@ -29,6 +29,8 @@ from neurobrix.triton import dtype as TD
 from nbxtensor.dtype import operands as OP   # the Triton branch's rule
 from neurobrix.pytorch import torch_dtypes as PT   # the PyTorch branch's, which its DtypeEngine reads
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 FLOATS = ("float16", "bfloat16", "float32", "float64")
 WIDTH = {"float16": 2, "bfloat16": 2, "float32": 4, "float64": 8}
 

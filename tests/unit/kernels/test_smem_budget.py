@@ -32,6 +32,8 @@ from neurobrix.core.config.loader import vendor_file  # the device whole: engine
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 from tests.unit.accelerator_vendor_files import documentation_sourced_unmeasured
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 @pytest.fixture(autouse=True)
 def _the_library_profile_is_left_as_found():

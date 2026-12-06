@@ -228,6 +228,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True, help="the table (TSV), under the workshop's writable roots")
     ap.add_argument("--python", default=None, help="the engine interpreter (default: atelier's `engine`)")
     a = ap.parse_args(argv)
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the Triton cells' table: their arena factor read on the Triton side
     rows = gate_rows(a.rows)
     out = atelier.writable(a.out)
     tree = Path(a.tree).resolve()

@@ -25,6 +25,8 @@ from neurobrix.nbx import NBXContainer
 from tests.unit.prism._pinned_machine import (V100_16GB, container_root, pin_dedicated_card, pin_host,
                                               pin_no_calibration, profile)
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 NVIDIA = CONFIG_ROOT / "vendors" / "nvidia"
 ADDED = ("turing", "ada", "blackwell")
 

@@ -61,21 +61,6 @@ def evict(paths) -> None:
             _evict_file(path, size)
 
 
-def cold_read_gbps(path) -> float:
-    """Return sequential cold-read throughput in GB/s for ``path``."""
-    path_str = str(path)
-    size = os.stat(path_str).st_size
-    evict([path_str])
-    fd = os.open(path_str, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-    try:
-        t0 = time.perf_counter()
-        while os.read(fd, 64 << 20):
-            pass
-        return size / (time.perf_counter() - t0) / 1e9
-    finally:
-        os.close(fd)
-
-
 def _sample_chunks(files, max_bytes: int):
     chunks, total = [], 0
     for path in files:

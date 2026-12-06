@@ -54,6 +54,7 @@ def _detected(monkeypatch, detector, cc):
     return device
 
 
+@pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 @pytest.mark.parametrize("twin", sorted(TWINS))
 @pytest.mark.parametrize("cc", sorted(CARDS, key=lambda c: tuple(map(int, c.split(".")))))
 def test_the_capability_names_an_architecture_both_halves_describe(monkeypatch, twin, cc):
@@ -199,6 +200,7 @@ def test_a_maxwell_or_pascal_triton_plan_is_refused_with_the_remedy(monkeypatch,
         _triton_solver()._deferred_drain_mb(types.SimpleNamespace(device_string="cuda:0", spec=spec))
 
 
+@pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 def test_no_first_launch_probe_is_added_for_the_new_classes():
     """The new classes read the family's arena factor; the first launch measures none (the 2026-11-07 rule,
     held by tests/unit/prism/test_the_arena_factor_is_measured_where_no_vendor_declares_it.py)."""

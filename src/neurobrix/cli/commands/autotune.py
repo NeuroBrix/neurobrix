@@ -11,6 +11,8 @@ import functools
 import json
 from pathlib import Path
 
+from neurobrix import branch_door as _branch_door    # the branch this command runs: the Triton kernels' settings
+
 print = functools.partial(print, flush=True)   # a run of hours is read while it runs
 
 
@@ -107,6 +109,7 @@ def _refuse_without_a_checkpointer(allowed: bool) -> str:
 
 
 def cmd_autotune(args) -> int:
+    _branch_door.choose("triton")     # certified settings are the Triton kernels': the device read whole, library half too
     from nbxtensor.ops import autotune_certified as C
     action = getattr(args, "action", None)
     if action == "certify":
@@ -124,13 +127,12 @@ def cmd_autotune(args) -> int:
             print(f"ERROR: {exc}")
             return 3
         from neurobrix.kernels.autotune_certify import certify
-        kernels = [k for k in (args.kernels or "").split(",") if k] or None
-        print("=" * 70)
-        print(f"NeuroBrix autotune certify — profile {args.vendor + '/' if args.vendor else ''}{args.profile}")
+        print("=" * 70 + f"\nNeuroBrix autotune certify — profile {args.vendor + '/' if args.vendor else ''}{args.profile}")
         print("=" * 70)
         try:
-            summary = certify(args.profile, vendor=args.vendor, census_path=args.census, out=args.out,
-                              kernels=kernels, limit=args.limit, only_missing=args.only_missing,
+            summary = certify(args.profile, vendor=args.vendor, census_path=args.census, out=args.out, limit=args.limit,
+                              kernels=[k for k in (args.kernels or "").split(",") if k] or None,
+                              only_missing=args.only_missing,
                               reprove_unclocked=getattr(args, "reprove_unclocked", False),
                               reprove_generator=getattr(args, "reprove_generator", False),
                               working_set_mb=getattr(args, "working_set_mb", None),

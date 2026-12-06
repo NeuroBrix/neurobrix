@@ -14,16 +14,22 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from neurobrix.pytorch.prism import autodetect as A
-from neurobrix.pytorch.prism import owed_facts as OF
-from neurobrix.pytorch.prism import kept_launch_facts as K
-from neurobrix.pytorch.prism import facts_probe as P
+from neurobrix.triton.prism import autodetect as A
+from neurobrix.triton.prism import owed_facts as OF
+from neurobrix.triton.prism import kept_launch_facts as K
+from neurobrix.triton.prism import facts_probe as P
 from nbxtensor.backend import host_measure as H
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 CALLS = []
 C16 = {"brand": "nvidia", "model": "Card-16", "architecture": "unknownarch", "supports_dtypes": ["float16"],
        "memory_mb": 16384}
-C32 = dict(C16, model="Card-32", memory_mb=32768)
+#: a second model whose device speeds its own block states (each engine's under its name, `engine_facts`): a first
+#: launch measures card 0's model's speeds only, so a model met beyond card 0 brings its own
+C32 = dict(C16, model="Card-32", memory_mb=32768,
+           measured={"matmul_tflops": {"triton": {"float16": 20.0}}, "memory_gbps": {"triton": 900.0},
+                     "h2d_gbps": {"triton": 12.0}, "d2h_gbps": {"triton": 11.0}})
 
 
 @pytest.fixture
@@ -75,7 +81,8 @@ def test_a_model_no_sibling_measured_is_measured(hw):
     _write(hw, "default-a", [dict(C16, index=0)])
     A.ensure_measured_facts("default-a")
     CALLS.clear()
-    _write(hw, "default-b", [dict(C32, index=0)])
+    unmeasured = {k: v for k, v in C32.items() if k != "measured"}       # a model nothing states the speeds of
+    _write(hw, "default-b", [dict(unmeasured, index=0)])
     A.ensure_measured_facts("default-b")
     assert ("vmm", 0) in CALLS and ("mm", "float16") in CALLS           # another model: measured on its own card
     assert not any(c[0] in ("hmm", "hmem") for c in CALLS)              # the host's facts were the machine's
@@ -93,7 +100,7 @@ def test_a_kept_reload_rate_and_its_spread_come_along(hw):
            host_measured={"host_matmul_gflops": 300, "host_memory_gbps": 20,
                           "weight_reload_gbps": {"triton": {"BF16": 0.2, "F32": 0.19}},
                           "weight_reload_spread": {"triton": {"BF16": spread}},
-                          "weight_reload_under": K.card_key()})       # measured under this driver and library (1215)
+                          "weight_reload_under": {"triton": K.card_key()}})   # under this driver and library (1215)
     A.ensure_measured_facts("default-four")
     _write(hw, "default-one", [dict(C16, index=0)])
     A.ensure_measured_facts("default-one")
