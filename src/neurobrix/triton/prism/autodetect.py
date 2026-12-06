@@ -50,7 +50,7 @@ from neurobrix.triton.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_
 from neurobrix.triton.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
 from neurobrix.triton.prism import hardware_facts
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
+from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 

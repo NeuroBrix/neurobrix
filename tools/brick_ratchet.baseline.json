@@ -476,7 +476,7 @@
     4
    ],
    "src/neurobrix/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
-    247,
+    245,
     7
    ],
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
@@ -512,7 +512,7 @@
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
-    112,
+    111,
     2
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed": [
@@ -528,15 +528,15 @@
     6
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._prepare_execution": [
-    95,
+    94,
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton": [
-    90,
+    89,
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton_sequential_ops": [
-    323,
+    321,
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._store_op_outputs": [
@@ -1270,7 +1270,7 @@
   },
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
-   "src/neurobrix/core/runtime/graph_executor.py": 3278,
+   "src/neurobrix/core/runtime/graph_executor.py": 3268,
    "src/neurobrix/pytorch/prism/autodetect.py": 1795,
    "src/neurobrix/pytorch/prism/solver.py": 6007,
    "src/neurobrix/triton/prism/autodetect.py": 1808,
