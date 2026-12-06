@@ -31,11 +31,9 @@ def drop_pages(m: mmap.mmap, offset: int, nbytes: int) -> Tuple[int, int]:
 def _view_key(view) -> int:
     import torch
 
-    if isinstance(view, torch.Tensor):
-        return int(view.data_ptr())
-    raise RuntimeError(
-        f"ZERO FALLBACK: mapped_pages expected a torch.Tensor with data_ptr(), got {type(view).__name__}"
-    )
+    if not isinstance(view, torch.Tensor):
+        raise RuntimeError(f"ZERO FALLBACK: mapped_pages expected a torch.Tensor, got {type(view).__name__}")
+    return id(view)
 
 
 class ShardMaps:

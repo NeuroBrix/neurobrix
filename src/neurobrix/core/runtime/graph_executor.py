@@ -2118,10 +2118,7 @@ class GraphExecutor:
             return load_set, set()
         from neurobrix.core.runtime.expert_files import resolved_cache_path, split_expert_files
         mode = getattr(self, "mode", None)
-        dtype_reader = None
-        if mode not in (None, ""):
-            reader_fn, = _branch_door.names("strategies", "expert_store", "expert_dtype_reader", mode=mode)
-            dtype_reader = reader_fn()
+        dtype_reader = _branch_door.names("strategies", "expert_store", "expert_dtype_reader", mode=mode)[0]() if mode not in (None, "") else None
         load, mapped, homes = split_expert_files(
             getattr(self, "_dag", None), getattr(self, "_pending_weight_binding", None), load_set,
             resolved_cache_path(nbx_path, getattr(self, "_cache_path", None)),

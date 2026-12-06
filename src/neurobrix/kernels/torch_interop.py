@@ -6,10 +6,9 @@ another tensor library goes through DLPack. Moved here from kernels/nbx_tensor.p
 """
 from __future__ import annotations
 
-from nbxtensor import tensor as _nt
 import nbxtensor.backend.runtime as _nbx_runtime
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
+from nbxtensor.dtype.nbx_dtype import NBXDtype
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.interop import copy_to_address, host_bytes
 
