@@ -180,7 +180,8 @@ def child_env(scale) -> Dict[str, str]:
     """The child's environment. The ARENA measure (an integer scale) runs certified-only: it never sweeps, and a key
     the directory does not serve bounds the measure. The RELOAD probe (scale = the engine's mode) is part of a FIRST
     launch: it loads the weights as the run does, so it proves what the load meets once and keeps it, exactly as the
-    run would. Only a confirmation run (`--certified-only`, already in this environment) refuses an unproven variant."""
+    run would. A certified-only run proves an element-wise variant no table holds at its first launch and keeps it, as
+    a first launch does (nbxtensor.ops.ew_proof); it still runs no timing sweep."""
     if str(scale) in ("triton", "compiled"):
         return dict(os.environ)
     return dict(os.environ, NBX_AUTOTUNE_CERTIFIED_ONLY="1")
@@ -188,11 +189,10 @@ def child_env(scale) -> Dict[str, str]:
 
 def serves_nothing_certified(exc: BaseException) -> bool:
     """Whether the arena measure's certified-only child stopped because the store serves nothing for what it met: a key
-    the certified directory lacks (KeyNotCertified, a CERTIFIED-ONLY refusal) or an element-wise variant no proof table
-    holds (TileUnproven, "a confirmation run met"). Either bounds the measure (ProbeUncertified); any other error stops."""
-    text = str(exc)
-    return (type(exc).__name__ == "KeyNotCertified" or "CERTIFIED-ONLY" in text
-            or (type(exc).__name__ == "TileUnproven" and "a confirmation run met" in text))
+    the certified directory lacks (KeyNotCertified, a CERTIFIED-ONLY refusal). That bounds the measure
+    (ProbeUncertified); any other error stops, an element-wise variant the library refuses (TileUnproven) among them: a
+    variant no table holds is proven at its first launch even certified-only, so its refusal is a failed proof."""
+    return type(exc).__name__ == "KeyNotCertified" or "CERTIFIED-ONLY" in str(exc)
 
 
 def child(container_dir: str, component: str, hardware_id: str, scale) -> Dict[str, Any]:

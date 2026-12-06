@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from neurobrix.triton.neurotax import SynonymRegistry as _NeuroTax
+from neurobrix.triton.prism.zero3_window import expert_store_takes
 
 MB = 1024 * 1024
 
@@ -503,8 +504,8 @@ def expert_store_budget(topologies: Mapping[str, ExpertTopology], name: str, wei
     floor = expert_store_floor(topologies, name, weight_mb, mult)
     if floor is None:
         return None
-    dense_mb, floor_mb, routed_mb = floor
-    if not (dense_mb + floor_mb <= room_mb < weight_mb):
+    dense_mb, _, routed_mb = floor
+    if not expert_store_takes(floor, room_mb, weight_mb):
         return None
     cache_mb = float(int(min(room_mb - dense_mb, routed_mb)))
     return dense_mb, cache_mb

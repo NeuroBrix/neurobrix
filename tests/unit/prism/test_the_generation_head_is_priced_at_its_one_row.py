@@ -111,7 +111,7 @@ def test_a_size_no_plan_fits_ends_the_raise(monkeypatch):
 
     def refusing(self, container, prof, input_config=None, **kw):
         if (getattr(input_config, "seq_len", None) or 0) >= 512:
-            raise RuntimeError("This model cannot run on this machine")
+            raise RuntimeError("No plan fits the memory free")
         return real(self, container, prof, input_config, **kw)
     monkeypatch.setattr(PrismSolver, "solve_smart", refusing)
     plan, used = SP_solve_served(c, profile(V100_16GB), cfg, mode="compiled")

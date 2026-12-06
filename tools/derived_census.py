@@ -66,16 +66,17 @@ def plan_record(model: str, request: list, mode: str, hardware: str, rung: int) 
                         MODE_FLAGS[mode], "--hardware", hardware, "--explain-plan", "--json"],
                        env=env, capture_output=True, text=True, timeout=600, cwd=str(REPO))
     if r.returncode != 0:
-        if CANNOT_RUN in r.stderr:
+        if NO_PLAN_FITS in r.stderr:
             # Prism's one refusal (`PrismSolver._fail_error`): the exact ladder is exhausted for this mode on this
             # class — a fact of the catalogue, not a defect of the derivation; the model forms no key here
-            raise PlanRefused(f"{model}: {CANNOT_RUN} ({mode}, {hardware}, rung {rung})")
+            raise PlanRefused(f"{model}: {NO_PLAN_FITS} ({mode}, {hardware}, rung {rung})")
         raise SystemExit(f"{model}: the plan could not be read (rc {r.returncode}): {r.stderr[-800:]}")
     return json.loads(r.stdout)
 
 
-#: Prism's single refusal sentence (`PrismSolver._fail_error`), the one place the engine says a model does not run.
-CANNOT_RUN = "This model cannot run on this machine"
+#: The opening words of Prism's single capacity refusal (`PrismSolver._fail_error`), the one place the engine says no
+#: plan of it fits the memory (what binds against what is free, and the path that runs it, follow).
+NO_PLAN_FITS = "No plan fits"
 
 
 class PlanRefused(SystemExit):

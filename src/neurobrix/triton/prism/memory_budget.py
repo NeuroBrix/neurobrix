@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from nbxtensor import memory as _nbx_memory
@@ -202,6 +202,17 @@ def host_reading() -> DeviceReading:
     return DeviceReading(kind="host", capacity_mb=float(getattr(st, "total_mb", 0) or 0),
                          free_mb=float(getattr(st, "available_mb", 0) or 0),
                          measured=bool(getattr(st, "measured", False)), source=str(getattr(st, "source", "")))
+
+
+def host_budget_known(profile, budget: Callable[[object], float]) -> Optional[float]:
+    """The host budget `budget(profile)` (the solver's, `PrismSolver._host_budget_mb`) where something gives it — a host
+    reading, the installed figure, the budget door, a unified pool — a zero included (a reading under the lowest rung);
+    None where nothing does: the capacity refusal then says it is not measured, never a zero it did not read."""
+    installed = float(getattr(getattr(profile, "cpu", None), "ram_mb", 0) or 0)
+    unified = any(getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or []))
+    if installed <= 0 and not unified and door_mb() is None and not host_reading().measured:
+        return None
+    return budget(profile)
 
 
 def host_budget_mb() -> int:

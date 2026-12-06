@@ -73,10 +73,8 @@ def select_component_config(comp_name: str, config_files: Dict[str, Dict[str, An
     return {}
 
 
-def _is_kept_component_file(fname: str, *, include_graph: bool) -> bool:
-    if fname in _FIXED_SUBFILES or fname == "weights_index.json":
-        return True
-    if include_graph and fname == "graph.json":
+def _is_kept_component_file(fname: str) -> bool:
+    if fname in _FIXED_SUBFILES or fname in ("weights_index.json", "graph.json"):
         return True
     return "config" in fname and fname.endswith(".json")
 
@@ -147,7 +145,7 @@ def _shard_entry_bytes(val: Any) -> int:
     raise ValueError(f"Unsupported weights_index shard metadata: {val!r}")
 
 
-def summarize_weights_index(index: Dict[str, Any], include_tensors: bool = True) -> Dict[str, Any]:
+def summarize_weights_index(index: Dict[str, Any]) -> Dict[str, Any]:
     """Summarize a component's `weights_index.json` without inventing missing dtypes or shard names."""
     tensors = index.get("tensors") if isinstance(index.get("tensors"), dict) else {}
     shards: Dict[str, int] = {}
@@ -171,8 +169,7 @@ def summarize_weights_index(index: Dict[str, Any], include_tensors: bool = True)
         total_bytes += sz
         dtype_bytes[dt_s] = dtype_bytes.get(dt_s, 0) + sz
         shards[sh_s] = shards.get(sh_s, 0) + sz
-        if include_tensors:
-            compact_tensors[name] = {k: meta[k] for k in _COMPACT_TENSOR_FIELDS if k in meta}
+        compact_tensors[name] = {k: meta[k] for k in _COMPACT_TENSOR_FIELDS if k in meta}
 
     if not shards and raw_shards:
         shards = {str(k): _shard_entry_bytes(v) for k, v in raw_shards.items()}
@@ -190,7 +187,7 @@ def summarize_weights_index(index: Dict[str, Any], include_tensors: bool = True)
         "shards": shards,
         "tensor_count": len(tensors) if tensors else int(index.get("tensor_count") or 0),
     }
-    if include_tensors and compact_tensors:
+    if compact_tensors:
         out["tensors"] = compact_tensors
     return out
 
@@ -217,9 +214,6 @@ def _build_component_entry(
     comp_name: str,
     files: Dict[str, bytes],
     shard_sizes: Dict[str, int],
-    *,
-    include_graph: bool,
-    include_tensors: bool,
 ) -> Dict[str, Any]:
     config_files: Dict[str, Dict[str, Any]] = {}
     for fname, raw in files.items():
@@ -230,7 +224,7 @@ def _build_component_entry(
     config = select_component_config(comp_name, config_files)
     profile = _read_json_bytes(files.get("profile.json"))
     wi_raw = _read_json_bytes(files.get("weights_index.json"))
-    graph_raw = _read_json_bytes(files.get("graph.json")) if include_graph else None
+    graph_raw = _read_json_bytes(files.get("graph.json"))
 
     comp_dtype = (profile or {}).get("hints", {}).get("dtype") or config.get("torch_dtype")
     if comp_dtype is None and wi_raw is not None:
@@ -246,7 +240,7 @@ def _build_component_entry(
     if profile is not None:
         entry["profile"] = profile
     if wi_raw is not None:
-        wi = summarize_weights_index(wi_raw, include_tensors=include_tensors)
+        wi = summarize_weights_index(wi_raw)
         if shard_sizes:
             wi["shards"] = {Path(k).name: int(v) for k, v in shard_sizes.items()}
             wi["total_bytes"] = max(int(wi.get("total_bytes") or 0), sum(wi["shards"].values()))
@@ -300,8 +294,6 @@ def _assemble_plan_inputs(
     shard_sizes_by_comp: Dict[str, Dict[str, int]],
     *,
     download_size_bytes: Optional[int],
-    include_graph: bool,
-    include_tensors: bool,
 ) -> Dict[str, Any]:
     ver = _validate_manifest_version(manifest)
     components: Dict[str, Any] = {}
@@ -312,8 +304,6 @@ def _assemble_plan_inputs(
             cname,
             comp_files.get(cname, {}),
             shard_sizes_by_comp.get(cname, {}),
-            include_graph=include_graph,
-            include_tensors=include_tensors,
         )
         components[cname] = entry
         total_weight_bytes += _accumulate_totals(entry, dtype_breakdown)
@@ -339,14 +329,10 @@ def extract_plan_inputs_from_zip(
     zf: zipfile.ZipFile,
     *,
     download_size_bytes: Optional[int] = None,
-    include_graph: bool = True,
-    include_tensors: bool = True,
-    max_metadata_member_bytes: int = MAX_METADATA_MEMBER_BYTES,
-    max_graph_member_bytes: int = MAX_GRAPH_MEMBER_BYTES,
 ) -> Dict[str, Any]:
     """Extract compact plan-inputs from an open `.nbx` ZipFile without reading `.safetensors` weights."""
     names = {info.filename: info for info in zf.infolist() if not info.is_dir()}
-    read_meta = lambda fn: _read_json_bytes(_read_zip_member_bounded(zf, names[fn], max_metadata_member_bytes))
+    read_meta = lambda fn: _read_json_bytes(_read_zip_member_bounded(zf, names[fn], MAX_METADATA_MEMBER_BYTES))
     manifest = read_meta("manifest.json") if "manifest.json" in names else {}
     topology = read_meta("topology.json") if "topology.json" in names else {}
     runtime_defaults = read_meta("runtime/defaults.json") if "runtime/defaults.json" in names else {}
@@ -362,8 +348,8 @@ def extract_plan_inputs_from_zip(
         cname = parts[1]
         if fn.endswith(".safetensors"):
             shard_sizes.setdefault(cname, {})[Path(fn).name] = int(info.file_size)
-        elif len(parts) == 3 and _is_kept_component_file(parts[2], include_graph=include_graph):
-            cap = max_graph_member_bytes if parts[2] == "graph.json" else max_metadata_member_bytes
+        elif len(parts) == 3 and _is_kept_component_file(parts[2]):
+            cap = MAX_GRAPH_MEMBER_BYTES if parts[2] == "graph.json" else MAX_METADATA_MEMBER_BYTES
             comp_files.setdefault(cname, {})[parts[2]] = _read_zip_member_bounded(zf, info, cap)
 
     return _assemble_plan_inputs(
@@ -373,12 +359,10 @@ def extract_plan_inputs_from_zip(
         comp_files,
         shard_sizes,
         download_size_bytes=download_size_bytes,
-        include_graph=include_graph,
-        include_tensors=include_tensors,
     )
 
 
-def _extract_from_dir(root: Path, *, include_graph: bool, include_tensors: bool) -> Dict[str, Any]:
+def _extract_from_dir(root: Path) -> Dict[str, Any]:
     manifest = json.loads((root / "manifest.json").read_text()) if (root / "manifest.json").is_file() else {}
     topology = json.loads((root / "topology.json").read_text()) if (root / "topology.json").is_file() else {}
     defaults_p = root / "runtime" / "defaults.json"
@@ -390,7 +374,7 @@ def _extract_from_dir(root: Path, *, include_graph: bool, include_tensors: bool)
         for cdir in sorted(p for p in comp_root.iterdir() if p.is_dir()):
             cname = cdir.name
             for fpath in sorted(p for p in cdir.iterdir() if p.is_file()):
-                if _is_kept_component_file(fpath.name, include_graph=include_graph):
+                if _is_kept_component_file(fpath.name):
                     comp_files.setdefault(cname, {})[fpath.name] = fpath.read_bytes()
             for sf in cdir.rglob("*.safetensors"):
                 shard_sizes.setdefault(cname, {})[sf.name] = sf.stat().st_size
@@ -401,24 +385,15 @@ def _extract_from_dir(root: Path, *, include_graph: bool, include_tensors: bool)
         comp_files,
         shard_sizes,
         download_size_bytes=None,
-        include_graph=include_graph,
-        include_tensors=include_tensors,
     )
 
 
-def extract_plan_inputs(
-    source: Path | str, *, include_graph: bool = True, include_tensors: bool = True
-) -> Dict[str, Any]:
+def extract_plan_inputs(source: Path | str) -> Dict[str, Any]:
     """Extract compact plan-inputs from a local `.nbx` archive or extracted cache directory."""
     src = Path(source)
     if src.is_dir():
-        return _extract_from_dir(src, include_graph=include_graph, include_tensors=include_tensors)
+        return _extract_from_dir(src)
     if not src.is_file():
         raise FileNotFoundError(f"Container not found: {src}")
     with zipfile.ZipFile(src, "r") as zf:
-        return extract_plan_inputs_from_zip(
-            zf,
-            download_size_bytes=src.stat().st_size,
-            include_graph=include_graph,
-            include_tensors=include_tensors,
-        )
+        return extract_plan_inputs_from_zip(zf, download_size_bytes=src.stat().st_size)

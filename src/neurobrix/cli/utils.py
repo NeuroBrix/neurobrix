@@ -171,3 +171,13 @@ def format_size(size_bytes: int) -> str:
     elif size_bytes > 1024:
         return f"{size_bytes / 1024:.0f} KB"
     return f"{size_bytes} B"
+
+
+def plan_why_unsaid(plan) -> str:
+    """The plan's reason (`selection_reason`) as the run's 'Why:' line prints it: without the busy-card note Prism has
+    already said as a WARNING (`busy_replan["said"]`), so the note is read once. The plan's record keeps it whole."""
+    why = getattr(plan, "selection_reason", "") or ""
+    said = (getattr(plan, "busy_replan", None) or {}).get("said")
+    if said and why.startswith(said):
+        why = why[len(said):].lstrip("; ")
+    return why

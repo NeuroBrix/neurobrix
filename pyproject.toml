@@ -52,7 +52,7 @@ dependencies = [
     # between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and, in a release, by a FLOOR on the published version: the oldest release
     # the engine is proven with, so pip pulls the latest library (owner 03/12) (tools/library_pin.py reads both forms).
-    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@6f2f7e582d9b5d3f269fa61c98ebd637655b95bf",
+    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@26c475c20994ee846340d402accc9315d200d77c",
     # The grammar engine of constrained decoding (its own package, github.com/NeuroBrix/nbxgrammar): a floor on the
     # latest release (the ecosystem's dependency floors follow its latest releases), and only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
     # constrained request answers 501 constrained_decoding_not_installed, by name.

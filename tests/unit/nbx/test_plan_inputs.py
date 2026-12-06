@@ -206,7 +206,11 @@ def test_extract_plan_inputs_strips_weights_and_constant_data(tmp_path):
 def test_b7_preserves_config_subfiles_no_stub_graph_no_invented_defaults(tmp_path):
     nbx_path = tmp_path / "Synthetic-Tiny-LLM.nbx"
     _write_synthetic_llm_nbx(nbx_path, weight_bytes=200_000, extra_config_name="model_config.json")
-    pi = extract_plan_inputs(nbx_path, include_graph=False, include_tensors=False)
+    pi = extract_plan_inputs(nbx_path)
+    # plan inputs that carry neither a graph nor a per-tensor index: built from the full extraction by dropping both
+    for comp in pi["components"].values():
+        comp.pop("graph", None)
+        comp.get("weights_index", {}).pop("tensors", None)
     assert "graph" not in pi["components"]["model"]
     assert "tensors" not in pi["components"]["model"]["weights_index"]
     assert pi["components"]["model"]["category"] == "CustomLlamaModel"
@@ -296,7 +300,7 @@ def test_b2_symlink_containment_refused_before_any_dir_creation(tmp_path):
     assert not (root2 / "Synthetic-Tiny-LLM" / "manifest.json").exists()
 
 
-def test_b5_remote_zip_rejects_200_eocd_cap_and_zip_bomb(tmp_path):
+def test_b5_remote_zip_rejects_200_eocd_cap_and_zip_bomb(tmp_path, monkeypatch):
     nbx_path = tmp_path / "remote_model.nbx"
     _write_synthetic_llm_nbx(nbx_path, weight_bytes=123_456_789)
     with zipfile.ZipFile(nbx_path, "a", compression=zipfile.ZIP_STORED) as zf:
@@ -364,9 +368,11 @@ def test_b5_remote_zip_rejects_200_eocd_cap_and_zip_bomb(tmp_path):
         zf.writestr("manifest.json", json.dumps({"nbx_container_version": "0.2", "model_name": "M", "family": "llm"}))
         zf.writestr("topology.json", json.dumps({"payload": "A" * 100_000}))
     bomb_buf.seek(0)
+    from neurobrix.nbx import plan_inputs_extract as _pie_mod
+    monkeypatch.setattr(_pie_mod, "MAX_METADATA_MEMBER_BYTES", 4096)
     with zipfile.ZipFile(bomb_buf, "r") as zf:
         with pytest.raises(ValueError, match="exceeds"):
-            extract_plan_inputs_from_zip(zf, max_metadata_member_bytes=4096)
+            extract_plan_inputs_from_zip(zf)
 
 
 def test_b5_b6_m5_hub_slug_validation_json_cap_and_registry_hub_json(monkeypatch):
@@ -400,8 +406,9 @@ def test_b5_b6_m5_hub_slug_validation_json_cap_and_registry_hub_json(monkeypatch
             pass
 
     monkeypatch.setattr(_requests, "get", lambda url, **kw: _StreamResp([b'{"x": "' + b"A" * 1024 + b'"}']))
+    monkeypatch.setattr(_pi_mod, "MAX_HUB_JSON_BYTES", 128)
     with pytest.raises(ValueError, match="exceeds"):
-        fetch_hub_plan_inputs("https://hub.example", "acme/tiny", max_bytes=128)
+        fetch_hub_plan_inputs("https://hub.example", "acme/tiny")
 
     monkeypatch.setattr(_requests, "get", lambda url, **kw: _StreamResp([b""], status=503))
     with pytest.raises(HubUnanswered):
@@ -573,13 +580,20 @@ def test_b7_multi_shard_zero3_and_image_parity_in_both_twins(tmp_path, monkeypat
         PrismSolver = branch_door.names("prism", "", "PrismSolver")[0]
         plan_record = branch_door.names("prism", "solver", "plan_record")[0]
 
-        ic_full = request_input_config(args, full_container.get_manifest(), "llm", full_dir)
-        p_full = PrismSolver().solve_smart(full_container, hw, ic_full, mode=mode, replan=False)
+        def outcome(container, cdir):
+            # the plan's record, or the named refusal (the Triton engine on a card none of its plans fits: the
+            # PyTorch engine's CPU plan, `CpuPlanUnderPyTorch`) — the same from the index as from the shards
+            from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
+            ic = request_input_config(args, container.get_manifest(), "llm", cdir)
+            try:
+                return plan_record(PrismSolver().solve_smart(container, hw, ic, mode=mode, replan=False))
+            except CpuPlanUnderPyTorch as exc:
+                return ("refused", str(exc), exc.strategy)
 
-        ic_mat = request_input_config(args, mat_container.get_manifest(), "llm", mat_dir)
-        p_mat = PrismSolver().solve_smart(mat_container, hw, ic_mat, mode=mode, replan=False)
-
-        assert plan_record(p_full) == plan_record(p_mat)
+        o_full = outcome(full_container, full_dir)
+        assert o_full == outcome(mat_container, mat_dir)
+        if mode == "compiled":
+            assert isinstance(o_full, dict), o_full
 
 
 def test_m1_run_missing_local_shards_keeps_main_behavior_while_predownload_plan_uses_index(tmp_path):
@@ -706,7 +720,9 @@ def test_pytorch_block_parser_loads_no_nbxtensor_module(tmp_path):
     }
     (model_dir / "components" / "model" / "weights_index.json").write_text(json.dumps(wi))
 
-    bp_path = src_root / "neurobrix" / "pytorch" / "prism" / "block_parser.py"
+    pytorch_dir = src_root / "neurobrix" / "pytorch"
+    # R34: nbxtensor stays refused through the module loads AND the PyTorch parse calls, with the reader the PyTorch
+    # solver hands in (its own torch-backed `torch_dtypes`)
     child = f"""
 import importlib.util, json, sys
 from pathlib import Path
@@ -718,25 +734,35 @@ class RefuseNBXTensor:
             raise ImportError("refused R34: " + name)
 
 sys.meta_path.insert(0, RefuseNBXTensor())
-spec = importlib.util.spec_from_file_location("pytorch_block_parser_r34", {str(bp_path)!r})
-block_parser = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(block_parser)
 
+def load(rel):
+    spec = importlib.util.spec_from_file_location("pytorch_r34_" + rel.replace("/", "_"), Path({str(pytorch_dir)!r}) / (rel + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+block_parser, dtypes = load("prism/block_parser"), load("torch_dtypes")
 wi = json.loads((Path({str(model_dir)!r}) / "components" / "model" / "weights_index.json").read_text())
 comp = SimpleNamespace(weights_index=wi)
 c = SimpleNamespace(cache_path=Path({str(model_dir)!r}), get_component=lambda _n: comp)
-from_shards = block_parser.parse_blocks(c, "model")
-from_idx = block_parser.parse_blocks_from_index(c, "model")
+from_shards = block_parser.parse_blocks(c, "model", dtypes)
+from_idx = block_parser.parse_blocks_from_index(c, "model", dtypes)
 loaded_nbxtensor = sorted(m for m in sys.modules if m == "nbxtensor" or m.startswith("nbxtensor."))
-print(json.dumps({{"nbxtensor": loaded_nbxtensor, "shards": from_shards["key_sizes"], "idx": from_idx["key_sizes"]}}))
+print(json.dumps({{"nbxtensor": loaded_nbxtensor, "shards": from_shards["key_dtypes"], "idx": from_idx["key_dtypes"]}}))
 """
-    res = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, check=True)
+    res = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True)
+    assert res.returncode == 0, f"R34: the PyTorch parse path failed with nbxtensor refused:\n{res.stderr}"
     data = json.loads(res.stdout)
     assert data["nbxtensor"] == [], f"R34 violation: nbxtensor imported: {{data['nbxtensor']}}"
+    assert data["shards"]["layers.0.bf16"] == data["idx"]["layers.0.bf16"] == "bfloat16"
+    assert data["shards"]["layers.0.f16"] == data["idx"]["layers.0.f16"] == "float16"
 
     from neurobrix.pytorch.prism import block_parser as pt_bp
+    from neurobrix.pytorch import torch_dtypes as pt_dtypes
     from neurobrix.triton.prism import block_parser as tr_bp
+    from nbxtensor.dtype import itemsize as tr_dtypes
 
+    # each twin read by its own solver's reader gives the same blocks
     c = NBXContainer.load(str(model_dir))
-    assert pt_bp.parse_blocks(c, "model") == tr_bp.parse_blocks(c, "model")
-    assert pt_bp.parse_blocks_from_index(c, "model") == tr_bp.parse_blocks_from_index(c, "model")
+    assert pt_bp.parse_blocks(c, "model", pt_dtypes) == tr_bp.parse_blocks(c, "model", tr_dtypes)
+    assert pt_bp.parse_blocks_from_index(c, "model", pt_dtypes) == tr_bp.parse_blocks_from_index(c, "model", tr_dtypes)

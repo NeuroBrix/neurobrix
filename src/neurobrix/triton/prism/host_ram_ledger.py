@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Optional
 
+from neurobrix.triton.prism.zero3_window import Zero3GrantRefused
+
 
 @dataclass
 class HostRamLedger:
@@ -202,8 +204,13 @@ def zero3_device_costs(
     plan, by_name: Mapping[str, Any], dev, profile, granted: Mapping[str, int],
     lm: Optional[str], kv_priced: int, kv_planned: int, *,
     is_unified: Callable, live_act_mb: Callable, graph_constants_mb: Callable, container,
+    holding: Optional[str] = None, window_mb: Optional[Callable[[str], float]] = None,
 ) -> Dict[str, int]:
-    """Per-component device byte costs while settling a zero3/expert_store component."""
+    """Per-component device byte costs while settling a zero3/expert_store component (`holding`): a zero3 component or
+    an expert store its activations and overhead, its grant when it came first, an expert store on a unified device its
+    graph constants; a zero3 component granted after `holding` the window of its own pass too (`window_mb`, at no
+    residency: its widest) — granted first, a component took every MB beside the later one's activations and left it a
+    room under its window, over the usable part while it ran; any other component its whole cost."""
     mib = 1024 * 1024
     costs: Dict[str, int] = {}
     for n, m in plan.component_memory.items():
@@ -212,6 +219,8 @@ def zero3_device_costs(
             c = int(live_act_mb(m, by_name.get(a.device, dev)) * mib) + int(m.overhead_bytes) + granted.get(n, 0)
             if a.strategy == "expert_store" and is_unified(a.device, profile):
                 c += int(graph_constants_mb(container, n, by_name.get(a.device) or dev) * mib)
+            if a.strategy == "zero3" and window_mb is not None and n != holding and n not in granted:
+                c += int(window_mb(n) * mib)
         else:
             c = int(m.total_bytes)
         if n == lm:
@@ -248,6 +257,8 @@ def settle_candidate_host_budget(
 
     try:
         settle_zero3(container, plan, strat_devices, profile)
+    except Zero3GrantRefused as exc:
+        return _decline(str(exc))
     except RuntimeError as exc:
         if "needs" in str(exc) and "for its dense weights" in str(exc):
             return _decline(str(exc))

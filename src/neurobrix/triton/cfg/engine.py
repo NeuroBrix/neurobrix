@@ -21,6 +21,7 @@ from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
 from nbxtensor.memory.allocator import DeviceAllocator
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component   # shared CFG rules
+from neurobrix.core.runtime.replan import Restaged
 from neurobrix.core.runtime.resolution.negative_text_mask import negative_mask_for as _negative_mask_for
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
 from neurobrix.triton import i2v_conditioning as _i2v
@@ -174,6 +175,40 @@ class TritonCFGEngine(CFGSteps):
     # =========================================================================
     # BATCHED CFG
     # =========================================================================
+
+    def _guidance_pass(self, comp_name: str, batched: Dict[str, Any], batched_timestep, resolved: list,
+                       read: list):
+        """The loop component's pass over the guidance batch [uncond, cond] staged in the resolver (`batched`: the
+        inputs set from it; `resolved`, `read`: the inputs the resolver holds, read as staged), its primary output for
+        both branches: in one pass, or — when the plan splits this component's guidance (`ExecutionPlan.
+        cfg_split_components`) — one pass per branch, joined where the single pass would have produced them. A re-plan
+        after a device out-of-memory in the single pass that splits this component's guidance stages the call again
+        branch by branch (`replan.Restaged`): the batch the adopted plan does not price is never run again. R30 mirror
+        of core/cfg/engine.py."""
+        def by_branch():
+            # Every input staged is the [uncond, cond] concatenation on axis 0, so its halves are the branches' own.
+            inputs = dict(batched)
+            for _k in resolved:
+                inputs[_k] = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.resolved.get(_k))
+            for _k in read:
+                inputs[_k] = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(_k))
+            halves = []
+            for branch in range(2):
+                for _k, _t in inputs.items():
+                    self._ctx.variable_resolver.set(_k, _branch_half(_t, branch))
+                self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = _branch_half(batched_timestep, branch)
+                output = self._execute_component(comp_name, ("cfg_uncond", "cfg_cond")[branch])
+                halves.append(self._extract_primary_output(comp_name, output))
+            return NBXTensor.cat(halves, dim=0)
+
+        if comp_name in self._split_components():
+            return by_branch()
+        try:
+            output = self._execute_component(comp_name, "loop_cfg_batched",
+                                             still=lambda: comp_name not in self._split_components())
+        except Restaged:
+            return by_branch()
+        return self._extract_primary_output(comp_name, output)
 
     def _execute_batched_cfg(
         self,
@@ -330,33 +365,11 @@ class TritonCFGEngine(CFGSteps):
             self._ctx.variable_resolver.set("global.encoder_attention_mask", batched_mask)
         self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = batched_timestep
 
-        if comp_name in self._split_components():
-            # The plan priced this component at ONE branch's batch (`ExecutionPlan.
-            # cfg_split_components`): run the same prepared batch half by half and join the halves
-            # where the single pass would have produced them. Every input set above is the
-            # [uncond, cond] concatenation on axis 0, so its halves are the branches' own inputs.
-            # R30 mirror of core/cfg/engine.py.
-            batched = {encoder_key: batched_hidden, state_key: batched_state}
-            if batched_mask is not None:
-                batched["global.encoder_attention_mask"] = batched_mask
-            if _vace_restore is not None:
-                batched[_vace.CONTROL_VAR] = _torch_interop.torch_to_nbx(
-                    self._ctx.variable_resolver.resolved.get(_vace.CONTROL_VAR))
-            for _k in extra_restore:
-                batched[_k] = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(_k))
-            halves = []
-            for branch in range(2):
-                for _k, _t in batched.items():
-                    self._ctx.variable_resolver.set(_k, _branch_half(_t, branch))
-                self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = \
-                    _branch_half(batched_timestep, branch)
-                output = self._execute_component(comp_name, ("cfg_uncond", "cfg_cond")[branch])
-                halves.append(self._extract_primary_output(comp_name, output))
-            noise_pred_batched = NBXTensor.cat(halves, dim=0)
-        else:
-            # Execute once with batch=2
-            output = self._execute_component(comp_name, "loop_cfg_batched")
-            noise_pred_batched = self._extract_primary_output(comp_name, output)
+        batched = {encoder_key: batched_hidden, state_key: batched_state}
+        if batched_mask is not None:
+            batched["global.encoder_attention_mask"] = batched_mask
+        noise_pred_batched = self._guidance_pass(comp_name, batched, batched_timestep,
+                                                 [_vace.CONTROL_VAR] if _vace_restore is not None else [], list(extra_restore))
 
         # CFG in float32 for stability
         if noise_pred_batched._dtype != NBXDtype.float32:

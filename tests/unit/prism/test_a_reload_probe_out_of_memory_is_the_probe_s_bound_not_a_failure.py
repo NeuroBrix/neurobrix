@@ -6,7 +6,9 @@ first words; the busy re-plan was refused.
 
 What each test would do if the code were wrong, in both Prism twins: a child dead on the allocator's refusal comes
 back as a plain RuntimeError (red); the PyTorch twin does not know torch's refusal (red); any other failure is taken
-for an out-of-memory (red); the reload child dies without saying its cause by name (red)."""
+for an out-of-memory (red); the reload child dies without saying its cause by name (red), each twin's child asked in
+the mode that runs its reload (the PyTorch twin reloads under `compiled` only: asked `triton`, it answered its
+unsupported-mode line and the test passed without reaching the reload)."""
 from __future__ import annotations
 
 import importlib
@@ -73,9 +75,11 @@ def test_the_reload_child_says_its_cause_by_name(twin, tmp_path):
     """The real child, in reload mode, on a container that does not exist: it says its error in its MARK line."""
     A = importlib.import_module(twin)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
+    mode = "compiled" if twin == TWINS[0] else "triton"            # the mode each twin's child reloads under
     r = subprocess.run([sys.executable, "-m", twin, str(tmp_path / "nowhere"), "text_encoder", "default-abc",
-                        "triton"], capture_output=True, text=True, env=env, timeout=300)
+                        mode], capture_output=True, text=True, env=env, timeout=300)
     line = next((l for l in r.stdout.splitlines() if l.startswith(A.MARK)), None)
     assert line is not None, (r.returncode, r.stderr[-1500:])
     got = json.loads(line[len(A.MARK):])
     assert got["error"] and got["oom"] is False and got["uncertified"] is False, got
+    assert "nowhere" in got["error"], f"the child never reached its reload: {got['error']}"

@@ -3,7 +3,9 @@ owner's rule 7; the reference GPU host + Apple silicon, 2026-11-08 18:51): mochi
 out-of-memory in its VAE after the streamed transformer, recorded its growth (10 033 MB) and exited 1; only the second
 run, planned with the record, was green. The first run now records, releases the cache, asks Prism again and calls the
 VAE again, the transformer's latents kept (`RuntimeExecutor._execute_component`). The entry point arms it with its
-engine's facts (`cli/commands/run.py` `arm_replan`); same plan or Prism's refusal: the run's named refusal. No torch (R33).
+engine's facts (`cli/commands/run.py` `arm_replan`); same plan or Prism's refusal: the run's named refusal — unless the
+user consented to a slow plan: then the run descends below the plans that ran out of device memory (`Replan.consented`).
+Every re-planned plan passes the slow-plan consent (`Replan.consent`). No torch (R33).
 """
 from __future__ import annotations
 
@@ -30,18 +32,40 @@ class Replan:
     """What the run's engine gives its executor to recover from a device out-of-memory at a component."""
     is_device_oom: Callable[[BaseException], bool]      # this engine's device out-of-memory, anywhere in the chain
     record_growth: Callable[[], Optional[float]]        # records the run's measured growth, its MB (None: not measured)
-    solve: Callable[[], Any]                            # Prism's plan with the facts in force now; raises its refusal
+    solve: Callable[..., Any]                           # Prism's plan with the facts in force now; raises its refusal
+    # a serving daemon's warm or cold decision for a plan, applied before any executor is rebuilt (None: a run's,
+    # whose persistence the re-plan leaves as it was)
+    persistent: Optional[Callable[[Any], bool]] = None
+    # whether the user consented to a slow plan: then a run is never refused while a slower rung can run it (the owner's
+    # rule 11) — a plan that ran out of device memory is declined and Prism asked below it (`solve(declined=...)`), down
+    # to CPU offload, then the CPU (None or False: the plan Prism gives again is the run's named refusal, as before)
+    consented: Optional[Callable[[], bool]] = None
+    # the slow-plan consent a re-planned plan passes before it is applied (core/slow_consent.py): returns when the plan
+    # needs none or the user gave it, else asks or raises the named question (None: not asked)
+    consent: Optional[Callable[[Any], None]] = None
 
 
 def in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]) -> bool:
     """`exc` or one it was raised from passes `test` (both sequences raise "Failed at op" `from` the allocator's error)."""
+    return first_in_chain(exc, test) is not None
+
+
+class Restaged(Exception):
+    """Raised by the executor's component call (`RuntimeExecutor._execute_component(still=)`) when the plan a re-plan
+    after a device out-of-memory adopted no longer runs the call as its caller staged it (a guidance engine's batch of
+    both branches, for a component the adopted plan splits): the caller stages the call again under that plan, never
+    the executor retrying inputs priced for the previous one."""
+
+
+def first_in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]) -> Optional[BaseException]:
+    """The first of `exc` and those it was raised from that passes `test`, else None."""
     seen = set()
     while exc is not None and id(exc) not in seen:
         if test(exc):
-            return True
+            return exc
         seen.add(id(exc))
         exc = exc.__cause__ or exc.__context__
-    return False
+    return None
 
 
 def _fact(value):
