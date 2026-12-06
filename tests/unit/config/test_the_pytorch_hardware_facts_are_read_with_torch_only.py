@@ -390,7 +390,7 @@ def test_on_hip_the_page_granule_is_the_documented_rocm_policy():
     assert "hip" in hf.policies()["memory.state_page_granule_bytes"]["per_backend"]
     source = hf.policies()["memory.state_page_granule_bytes"]["source"]
     hosts = {urlparse(u).hostname for u in re.findall(r"https?://\S+", source)}
-    assert "rocm.docs.amd.com" in hosts                                   # the hip policy cites ROCm's own page
+    assert any(host == "rocm.docs.amd.com" for host in hosts)           # the hip policy cites ROCm's own page
 
 
 def test_devices_of_one_file_that_read_differently_give_it_no_read():
