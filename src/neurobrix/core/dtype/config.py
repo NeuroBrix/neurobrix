@@ -18,7 +18,8 @@ if TYPE_CHECKING:  # R33: torch is the ATen branch's; this table is shared
 
 # The torch views of the dtype table are built on first use, by the ATen
 # branch. A --triton process reads the string helpers only and never imports
-# torch (R33). Widths live in config/dtypes.yml, read through core/dtype/itemsize.py; `DTYPE_MAP` / `DTYPE_TO_STR` stay importable
+# torch (R33). Widths come from each engine's own dtype reader (pytorch/torch_dtypes, or the library's table on the
+# Triton branch); `DTYPE_MAP` / `DTYPE_TO_STR` stay importable
 # through the module __getattr__ below.
 _DTYPE_NAMES = ("bfloat16", "float16", "float32", "float64",
                 "complex64", "complex128",

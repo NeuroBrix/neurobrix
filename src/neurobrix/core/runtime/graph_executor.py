@@ -2707,7 +2707,7 @@ class GraphExecutor:
         # head_dim)). The native path gets the build shape for free via
         # torch.load's pickled metadata; we have to derive it from bytes.
         # Find the dim to shrink so that the shape matches byte count.
-        dtype_bytes = _isz.itemsize(dtype_str)     # config/dtypes.yml; an unknown dtype is refused
+        dtype_bytes = _isz.itemsize(dtype_str)     # the library's dtype table; an unknown dtype is refused
         declared_elems = 1
         for d in shape:
             declared_elems *= d

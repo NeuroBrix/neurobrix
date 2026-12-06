@@ -815,7 +815,7 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
     `triton.dtype.stores_fp64`; a device whose profile declares no fp64 under the
     DtypeEngine) holds a float64 as float32 and a complex128 as complex64. The
     width priced is the dtype table's for that stored dtype
-    (`core/dtype/itemsize.storage_dtype`), so the figure is what stays resident
+    (`nbxtensor.dtype.itemsize.storage_dtype`), so the figure is what stays resident
     rather than what the graph declares. The caller answers `stores_fp64` from
     `PrismSolver._constants_store_fp64`.
 
