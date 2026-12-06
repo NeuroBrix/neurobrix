@@ -65,6 +65,9 @@ MEASURED_ONCE = {
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
 NOT_READ = "facts not read: this nbxtensor has no device_facts.read"
+#: This branch's own completion marker on the generated profile (its blocks: `ANSWER_BLOCKS`): the PyTorch twin writes
+#: its own, `torch_facts:` and `torch_facts_read`, in the same file, from torch's reads.
+MARK = "facts_read"
 POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"     # engine data
 
 
@@ -189,8 +192,8 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
         if _reader_absent():
             # stamped once for this engine and library version: the next launch starts no child; a new engine or
             # library version, or a library that gains the reader, reads again (`_stamped`)
-            profile["facts_read"] = {"engine": _engine_version(), "library": _library_version(), "read": False,
-                                    "reason": str(exc)}
+            profile[MARK] = {"engine": _engine_version(), "library": _library_version(), "read": False,
+                             "reason": str(exc)}
         return profile
     for index, (device, answer) in enumerate(zip(devices, answers)):
         for block in ANSWER_BLOCKS.values():
@@ -202,7 +205,7 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
             if answer.get(part):
                 device[block] = answer[part]
         _log_facts(index, answer)
-    profile["facts_read"] = _engine_version()
+    profile[MARK] = _engine_version()
     return profile
 
 
@@ -228,7 +231,7 @@ def _reader_absent() -> bool:
 def _stamped(profile: Dict[str, Any]) -> bool:
     """The profile needs no read: stamped by this engine version, or marked `read: false` by it while the library
     still has no reader."""
-    mark = profile.get("facts_read")
+    mark = profile.get(MARK)
     if isinstance(mark, dict):
         return (mark.get("engine") == _engine_version() and mark.get("library") == _library_version()
                 and mark.get("read") is False and _reader_absent())
@@ -240,9 +243,9 @@ def complete(profile: Dict[str, Any]) -> bool:
     True when the profile changed (the caller writes it atomically)."""
     if _stamped(profile) or not profile.get("devices"):
         return False
-    before = profile.get("facts_read")
+    before = profile.get(MARK)
     stamp(profile)
-    return profile.get("facts_read") != before
+    return profile.get(MARK) != before
 
 
 def device_memory_budget_bytes(index: int = 0) -> Optional[int]:

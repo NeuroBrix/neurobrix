@@ -9,11 +9,13 @@ integrated), `torch.mps.recommended_max_memory` (Metal's recommendedMaxWorkingSe
 for is absent by name (`NOT_IN_TORCH`: the page granule, the VMM granularity); a vendor file states it, else a policy
 (`config/vendors/policies.yml`, engine data), else its reader refuses it by name.
 
-WRITTEN ONCE. At first launch every device of the generated hardware profile gains a `facts:` block, the profile is
-stamped `facts_read: <engine version>`, and each fact is logged once (`stamp`). The torch read runs in a child process
+WRITTEN ONCE. At first launch every device of the generated hardware profile gains a `torch_facts:` block, the profile
+is stamped `torch_facts_read: <engine version>`, and each fact is logged once (`stamp`). Both branches write the one
+generated profile of the machine: these are the PyTorch branch's own block and marker (`FACTS_BLOCK`, `MARK`), never the
+Triton twin's `facts:` and `facts_read`, so neither branch takes the other's read for its own. The torch read runs in a child process
 that loads this file alone (no engine, no library: `_CHILD`), so the CUDA context it opens stays out of the process that
-plans. A torch that sees no accelerator stamps `facts_read: {engine, torch, read: false, reason}` once per engine and
-torch version. An older profile is completed once through autodetect's `_complete_measured_fields` (`complete`).
+plans. A torch that sees no accelerator stamps `torch_facts_read: {engine, torch, read: false, reason}` once per
+engine and torch version. An older profile is completed once through autodetect's `_complete_measured_fields` (`complete`).
 
 RESOLVED ONCE. A vendor-file key resolves as
   stated in the device's file  >  read with torch (this block)  >  measured once  >  how torch launches  >  policy
@@ -45,7 +47,7 @@ _log = logging.getLogger(__name__)
 FACT_KEYS = ("state_page_granule_bytes", "unified_memory", "shared_memory_per_block_bytes", "compute_units",
              "vmm_granularity_bytes", "device_memory_budget_bytes", "max_buffer_bytes")
 
-#: The vendor-file key each read fact answers. The other facts are kept in the profile's `facts:` block only (the
+#: The vendor-file key each read fact answers. The other facts are kept in the profile's `torch_facts:` block only (the
 #: device's memory budget feeds the policies stated as a fraction of it).
 VENDOR_KEY = {"state_page_granule_bytes": "memory.state_page_granule_bytes",
               "shared_memory_per_block_bytes": "memory.max_shared_memory_per_block"}
@@ -101,6 +103,10 @@ MEASURED_ONCE = {
 MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["keys"])
 
 POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"     # engine data
+#: This branch's own block on each device of the generated profile and its own completion marker on the profile: the
+#: Triton twin writes `facts:` and `facts_read` in the same file, from its own reader.
+FACTS_BLOCK = "torch_facts"
+MARK = "torch_facts_read"
 #: The backend a platform's devices run on: the keys of a `per_backend` policy (policies.yml). The host CPU has none.
 BACKEND_OF_PLATFORM = {"cuda": "cuda", "rocm": "hip", "xpu": "xpu", "mps": "metal"}
 
@@ -246,10 +252,10 @@ def _log_facts(index: int, facts: Dict[str, Dict[str, Any]]) -> None:
 
 
 def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
-    """Read the facts of every device of a generated `profile` with torch and write them in: a `facts:` block per device
-    and the profile's `facts_read: <engine version>`; each fact logged once, each fact torch did not answer said. When
-    torch sees no accelerator, the profile is marked `facts_read: {engine, torch, read: false, reason}` (said by name;
-    no child is started again by this engine and torch version). Returns `profile`."""
+    """Read the facts of every device of a generated `profile` with torch and write them in: a `torch_facts:` block per
+    device and the profile's `torch_facts_read: <engine version>`; each fact logged once, each fact torch did not answer
+    said. When torch sees no accelerator, the profile is marked `torch_facts_read: {engine, torch, read: false, reason}`
+    (said by name; no child is started again by this engine and torch version). Returns `profile`."""
     devices = [d for d in (profile.get("devices") or []) if isinstance(d, dict)]
     if not devices:
         return profile                      # a host with no device: nothing to read
@@ -258,25 +264,25 @@ def stamp(profile: Dict[str, Any]) -> Dict[str, Any]:
     except FactsNotRead as exc:
         _log.warning(f"[hardware facts] {exc}")
         if getattr(exc, "lasting", False):
-            profile["facts_read"] = {"engine": _engine_version(), "torch": _torch_version(), "read": False,
-                                     "reason": str(exc)}
+            profile[MARK] = {"engine": _engine_version(), "torch": _torch_version(), "read": False,
+                             "reason": str(exc)}
         return profile
     for index, (device, answer) in enumerate(zip(devices, answers)):
         if "refused" in answer:
             _log.warning(f"[hardware facts] device {index}: torch refused its facts: {answer['refused']}")
-            device.pop("facts", None)
+            device.pop(FACTS_BLOCK, None)
             continue
-        device["facts"] = answer["facts"]
+        device[FACTS_BLOCK] = answer["facts"]
         _log_facts(index, answer["facts"])
         for key, why in sorted((answer.get("unread") or {}).items()):
             _log.warning(f"[hardware facts] device {index}: {key} not read: {why}")
-    profile["facts_read"] = _engine_version()
+    profile[MARK] = _engine_version()
     return profile
 
 
 def _stamped(profile: Dict[str, Any]) -> bool:
     """The profile needs no read: stamped by this engine version, or marked `read: false` by it under this torch."""
-    mark = profile.get("facts_read")
+    mark = profile.get(MARK)
     if isinstance(mark, dict):
         return (mark.get("engine") == _engine_version() and mark.get("torch") == _torch_version()
                 and mark.get("read") is False)
@@ -284,13 +290,13 @@ def _stamped(profile: Dict[str, Any]) -> bool:
 
 
 def complete(profile: Dict[str, Any]) -> bool:
-    """An older generated profile (no `facts_read`, or another engine version's): its devices read once, in place.
-    True when the profile changed (the caller writes it atomically)."""
+    """An older generated profile (no `torch_facts_read`, or another engine version's): its devices read once, in
+    place. True when the profile changed (the caller writes it atomically)."""
     if _stamped(profile) or not profile.get("devices"):
         return False
-    before = profile.get("facts_read")
+    before = profile.get(MARK)
     stamp(profile)
-    return profile.get("facts_read") != before
+    return profile.get(MARK) != before
 
 
 def device_memory_budget_bytes(index: int = 0) -> Optional[int]:
@@ -346,7 +352,7 @@ def declare(devices: Iterable[Dict[str, Any]], file_of: Callable[..., str]) -> N
         except (OSError, ValueError):          # UnsupportedArchitectureError is a FileNotFoundError
             continue
         entry = by_file.setdefault((vendor, stem), {"facts": {}, "memory_bytes": None, "conflict": set()})
-        facts = {k: v for k, v in (d.get("facts") or {}).items() if isinstance(v, dict) and "value" in v}
+        facts = {k: v for k, v in (d.get(FACTS_BLOCK) or {}).items() if isinstance(v, dict) and "value" in v}
         for key, fact in facts.items():
             seen = entry["facts"].get(key)
             if seen is not None and seen["value"] != fact["value"]:

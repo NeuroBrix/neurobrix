@@ -129,7 +129,7 @@ def exercise(h):
     h.stamp(profile)                                   # the real reading child (it sees the host's own torch)
     h._read_in_child = h.read_here                     # and in this process, on the stand-in
     h.complete({"devices": [dict(d) for d in profile["devices"]]})
-    h.declare([dict(d, facts=h.read_here(1)[0]["facts"]) for d in profile["devices"][:1]], stub_file_of)
+    h.declare([dict(d, torch_facts=h.read_here(1)[0]["facts"]) for d in profile["devices"][:1]], stub_file_of)
     h.resolve("nvidia", "volta", {"memory": {}}, "cuda")
     h.device_memory_budget_bytes(0)
 
@@ -233,13 +233,13 @@ def test_a_first_launch_writes_each_devices_torch_facts_stamped_and_logs_each_on
     profile = {"devices": [{"model": "Tesla V100-SXM2-16GB"}, {"model": "Tesla V100-SXM2-32GB"}]}
     with caplog.at_level(logging.INFO, logger=hf.__name__):
         hf.stamp(profile)
-    assert profile["facts_read"] == hf._engine_version()
-    assert profile["devices"][0]["facts"] == V100_FACTS
-    assert profile["devices"][1]["facts"]["device_memory_budget_bytes"]["value"] == 34089730048
+    assert profile["torch_facts_read"] == hf._engine_version()
+    assert profile["devices"][0]["torch_facts"] == V100_FACTS
+    assert profile["devices"][1]["torch_facts"]["device_memory_budget_bytes"]["value"] == 34089730048
     lines = [r.getMessage() for r in caplog.records if "device 0:" in r.getMessage()]
     assert len(lines) == len(V100_FACTS) and all("<- torch." in line for line in lines)
     for absent in hf.NOT_IN_TORCH:                     # no torch call: absent, never a default
-        assert all(absent not in d["facts"] for d in profile["devices"])
+        assert all(absent not in d["torch_facts"] for d in profile["devices"])
 
 
 def test_a_field_torch_does_not_answer_is_said_and_not_written(monkeypatch, caplog):
@@ -249,7 +249,7 @@ def test_a_field_torch_does_not_answer_is_said_and_not_written(monkeypatch, capl
     profile = {"devices": [{"model": "x"}]}
     with caplog.at_level(logging.WARNING, logger=hf.__name__):
         hf.stamp(profile)
-    assert "shared_memory_per_block_bytes" not in profile["devices"][0]["facts"]
+    assert "shared_memory_per_block_bytes" not in profile["devices"][0]["torch_facts"]
     assert "shared_memory_per_block_bytes not read: torch.cuda.get_device_properties.shared_memory_per_block_optin " \
            "answered 0" in caplog.text
 
@@ -284,11 +284,27 @@ def test_a_torch_that_sees_no_accelerator_is_marked_once_per_engine_and_torch(mo
     monkeypatch.setattr(hf, "_read_in_child", lambda n: calls.append(n) or hf.read_here(n))
     profile = {"devices": [{"model": "x"}]}
     assert hf.complete(profile) is True
-    assert profile["facts_read"]["read"] is False and profile["facts_read"]["torch"] == hf._torch_version()
-    assert "sees no accelerator" in profile["facts_read"]["reason"]
+    assert profile["torch_facts_read"]["read"] is False and profile["torch_facts_read"]["torch"] == hf._torch_version()
+    assert "sees no accelerator" in profile["torch_facts_read"]["reason"]
     assert hf.complete(profile) is False and calls == [1]          # the same engine and torch: no child again
     monkeypatch.setattr(hf, "_torch_version", lambda: "another")
     assert hf.complete(profile) is True and calls == [1, 1]        # another torch: read again
+
+
+def test_a_profile_the_triton_branch_read_is_read_again_with_torch_and_its_facts_are_not_taken(monkeypatch):
+    """CodeRabbit PR126: both branches write the machine's one generated profile. The Triton branch's read (its
+    `facts:` block and `facts_read` marker, from the library) is neither this branch's completion nor its facts: torch
+    reads the devices once for itself, into its own block and marker, and the Triton block is left as it was."""
+    from neurobrix.triton.prism import hardware_facts as triton_side
+    _stand_in_cuda(monkeypatch, V100_16)
+    monkeypatch.setattr(hf, "_read_in_child", hf.read_here)
+    triton_read = {"state_page_granule_bytes": {"value": 4096, "source": "a driver call"}}
+    profile = {"facts_read": triton_side._engine_version(), "devices": [dict(VOLTA, facts=triton_read)]}
+    assert hf.complete(profile) is True
+    assert profile["torch_facts_read"] == hf._engine_version() and profile["devices"][0]["torch_facts"] == V100_FACTS
+    assert profile["devices"][0]["facts"] == triton_read and profile["facts_read"] == triton_side._engine_version()
+    hf.declare([dict(VOLTA, facts=triton_read)], vendor_profile_for_device)
+    assert hf._IN_FORCE[("nvidia", "volta")]["facts"] == {}             # the other branch's read is not this one's
 
 
 def test_a_failed_child_is_said_and_marks_nothing(monkeypatch):
@@ -296,7 +312,7 @@ def test_a_failed_child_is_said_and_marks_nothing(monkeypatch):
         raise hf.FactsNotRead("facts not read: the reading child failed (exit 1)")
     monkeypatch.setattr(hf, "_read_in_child", failed)
     profile = {"devices": [{"model": "x"}]}
-    assert hf.complete(profile) is False and "facts_read" not in profile
+    assert hf.complete(profile) is False and "torch_facts_read" not in profile
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -318,14 +334,14 @@ def test_the_loader_resolves_with_the_pytorch_twin_on_the_pytorch_branch():
 
 def test_a_measured_family_keeps_what_it_states_when_the_torch_read_agrees():
     before = get_vendor_config("nvidia", "volta")
-    hf.declare([dict(VOLTA, facts=V100_FACTS)], vendor_profile_for_device)
+    hf.declare([dict(VOLTA, torch_facts=V100_FACTS)], vendor_profile_for_device)
     assert get_vendor_config("nvidia", "volta") == before
     assert before["memory"]["max_shared_memory_per_block"] == 98304
 
 
 def test_a_mismatch_on_a_measured_family_is_a_warning_naming_both_and_the_stated_is_kept(caplog):
     odd = dict(V100_FACTS, shared_memory_per_block_bytes={"value": 49152, "source": "torch.cuda.x"})
-    hf.declare([dict(VOLTA, facts=odd)], vendor_profile_for_device)
+    hf.declare([dict(VOLTA, torch_facts=odd)], vendor_profile_for_device)
     with caplog.at_level(logging.WARNING, logger=hf.__name__):
         mem = get_vendor_config("nvidia", "volta")["memory"]
     assert mem["max_shared_memory_per_block"] == 98304
@@ -349,7 +365,7 @@ def test_a_torch_read_resolves_a_key_no_file_states(monkeypatch):
     try:
         assert "max_shared_memory_per_block" not in get_vendor_config("nvidia", "ada")["memory"]
         facts = hf._props_facts("cuda", _props(shared_memory_per_block_optin=101376, total_memory=25757220864))
-        hf.declare([dict(ADA, facts=facts["facts"])], vendor_profile_for_device)
+        hf.declare([dict(ADA, torch_facts=facts["facts"])], vendor_profile_for_device)
         assert get_vendor_config("nvidia", "ada")["memory"]["max_shared_memory_per_block"] == 101376
     finally:
         loader._parsed_vendor_file.cache_clear()
@@ -367,7 +383,7 @@ def test_a_measured_value_beats_the_policy_and_loses_to_the_stated():
 
 def test_the_policies_and_torchs_launch_fill_what_nothing_states():
     facts = hf._props_facts("cuda", _props(total_memory=25757220864))["facts"]
-    hf.declare([dict(ADA, facts=facts)], vendor_profile_for_device)
+    hf.declare([dict(ADA, torch_facts=facts)], vendor_profile_for_device)
     mem = get_vendor_config("nvidia", "ada")["memory"]
     pol = hf.policies()
     assert mem["deferred_drain_cliff_bytes"] == int(pol["memory.deferred_drain_cliff_bytes"]
@@ -392,7 +408,7 @@ def test_on_hip_the_page_granule_is_the_documented_rocm_policy():
 def test_devices_of_one_file_that_read_differently_give_it_no_read():
     one = dict(V100_FACTS, shared_memory_per_block_bytes={"value": 1, "source": "a"})
     two = dict(V100_FACTS, shared_memory_per_block_bytes={"value": 2, "source": "b"})
-    hf.declare([dict(VOLTA, facts=one), dict(VOLTA, facts=two)], vendor_profile_for_device)
+    hf.declare([dict(VOLTA, torch_facts=one), dict(VOLTA, torch_facts=two)], vendor_profile_for_device)
     assert "shared_memory_per_block_bytes" not in hf._IN_FORCE[("nvidia", "volta")]["facts"]
 
 
@@ -405,7 +421,8 @@ def test_the_two_twins_resolve_by_the_same_rule():
     facts = {"shared_memory_per_block_bytes": {"value": 101376, "source": "s"},
              "device_memory_budget_bytes": {"value": 25757220864, "source": "s"}}
     for twin in (hf, triton_side):
-        twin.declare([dict(ADA, facts=facts, measured={"memory": {"compiled_op_workspace": {"aten::x": 0.5}}})],
+        block = "torch_facts" if twin is hf else "facts"         # each branch's own block of the profile
+        twin.declare([dict(ADA, **{block: facts}, measured={"memory": {"compiled_op_workspace": {"aten::x": 0.5}}})],
                      vendor_profile_for_device)
     try:
         got = [twin.resolve("nvidia", "ada", cfg, PLATFORM_OF_VENDOR["nvidia"]) for twin in (hf, triton_side)]
