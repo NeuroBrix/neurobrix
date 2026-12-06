@@ -2,6 +2,9 @@
 
 Guards against Windows locale bugs (e.g. cp1252 vs UTF-8, issue #131) where text I/O without explicit
 encoding or localized %Z timezone names fails on non-English locales.
+
+Scope: scans shipped wheel code under `src/neurobrix/` only; `tools/` holds maintainer scripts not
+packaged in the wheel and is intentionally out of scope.
 """
 from __future__ import annotations
 

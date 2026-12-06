@@ -761,11 +761,6 @@ def _utf8_streams(*streams) -> None:
                 pass
 
 
-def _ensure_utf8_console() -> None:
-    """Reconfigure stdout and stderr to UTF-8 once at CLI entry."""
-    _utf8_streams(sys.stdout, sys.stderr)
-
-
 #: the loggers the engine's command line owns (nbxtensor/terminal.py configures them)
 LOGGERS = ("neurobrix", "nbxtensor")
 
@@ -805,7 +800,7 @@ def _build_parser(show_dev: bool):
 
 def main():
     """Main entry point."""
-    _ensure_utf8_console()
+    _utf8_streams(sys.stdout, sys.stderr)
     from nbxtensor import terminal
     from neurobrix.core.paths import PathNotConfigured
 

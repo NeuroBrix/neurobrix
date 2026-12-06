@@ -36,6 +36,7 @@ from neurobrix.core.runtime.device_visibility import names_a_uuid as _names_a_uu
 from neurobrix.core.runtime.device_visibility import visible_devices as _visible_devices
 from neurobrix.core.runtime.nvidia_nvml import nvidia_identifiers as _nvidia_identifiers
 import subprocess
+import time as _time
 import yaml
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -45,7 +46,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # CONSTANTS
 # ============================================================================
 
-from neurobrix.triton.prism.loader import GENERATED_DIR as HARDWARE_DIR   # the generated profiles' one place per machine
+from neurobrix.triton.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_block   # the generated profiles' one place per machine
 from neurobrix.triton.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
@@ -288,18 +289,33 @@ def _describes_the_whole_machine(profile_data: Dict[str, Any]) -> bool:
     return len(profile_data.get("devices", [])) == machine
 
 
-def _detect_and_write(path: Path, update_shared: bool = False) -> Dict[str, Any]:
+def detect_and_write_profile(path: Path, update_shared: bool = False) -> Dict[str, Any]:
     """Detect hardware once and atomically write `path` (and `DEFAULT_PROFILE_PATH` if whole-machine)."""
-    return other_card_models.detect_and_write_profile(
-        path, DEFAULT_PROFILE_PATH, detect_hardware, write_profile_atomically,
-        _describes_the_whole_machine, launch_lines.say, _log, update_shared=update_shared)
+    launch_lines.say("detect")
+    profile_data = detect_hardware()
+    write_profile_atomically(path, profile_data)
+    if update_shared and _describes_the_whole_machine(profile_data):
+        # The shared default.yml is the MACHINE's most recent detection, so only a
+        # process that sees the whole machine may write it. The condition used
+        # to be `tag != "cpu"`, which fixed the one partial view that had been
+        # caught — a process seeing NO card turned a four-card rack into a CPU
+        # host for every reader (2026-09-13) — and left the privilege with
+        # every other one. A process pinned to two of four cards then wrote a
+        # 2x16GB machine over a 2x16GB+2x32GB rack (2026-09-17).
+        write_profile_atomically(DEFAULT_PROFILE_PATH, profile_data)
+    _log.debug(f"   [Auto-detect] Created profile: {path}")
+    return profile_data
 
 
-def _read_or_remeasure(path: Path, update_shared: bool = False):
-    """Read a generated profile as UTF-8, or log one line and re-measure on UnicodeDecodeError."""
-    return other_card_models.read_or_remeasure_profile(
-        path, DEFAULT_PROFILE_PATH, detect_hardware, write_profile_atomically,
-        _describes_the_whole_machine, launch_lines.say, _log, update_shared=update_shared)
+def read_or_remeasure_profile(path: Path, update_shared: bool = False) -> Tuple[Dict[str, Any], bool]:
+    """Read a generated hardware profile as UTF-8, or log one line and re-measure on UnicodeDecodeError."""
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}, False
+    except UnicodeDecodeError as exc:
+        _log.warning(
+            f"Generated hardware profile '{path.name}' cannot be decoded as UTF-8 ({exc}); re-measuring hardware."
+        )
+        return detect_and_write_profile(path, update_shared=update_shared), True
 
 
 def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
@@ -308,7 +324,7 @@ def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
     priced no engine base (deepseek-moe triton layer_streaming: 1 264 MB priced, 1 347 measured,
     2026-10-10). The missing measurement is taken here and written into the profile; what the file
     already says is kept."""
-    data, remeasured = _read_or_remeasure(path, update_shared=update_shared)
+    data, remeasured = read_or_remeasure_profile(path, update_shared=update_shared)
     if remeasured:
         return
     cpu = data.get("cpu")
@@ -368,7 +384,7 @@ def get_or_create_default_profile() -> str:
         if DEFAULT_PROFILE_PATH.exists():
             _complete_measured_fields(DEFAULT_PROFILE_PATH)
         else:
-            _detect_and_write(DEFAULT_PROFILE_PATH)
+            detect_and_write_profile(DEFAULT_PROFILE_PATH)
         return "default"
 
     hardware_id = f"default-{tag}"
@@ -379,7 +395,7 @@ def get_or_create_default_profile() -> str:
     if path.exists():
         _complete_measured_fields(path, update_shared=True)
     else:
-        _detect_and_write(path, update_shared=True)
+        detect_and_write_profile(path, update_shared=True)
     return hardware_id
 
 
@@ -883,7 +899,6 @@ def _detect_cpu_windows() -> Dict[str, Any]:
                 capture_output=True, text=True, timeout=10,
             )
             if result.returncode == 0:
-                import json
                 data = json.loads(result.stdout)
                 if isinstance(data, list):
                     data = data[0]
@@ -1376,7 +1391,6 @@ def _parse_tenstorrent() -> List[Dict[str, Any]]:
 
     # Try JSON
     try:
-        import json
         data = json.loads(result.stdout)
         for dev in data.get("devices", data if isinstance(data, list) else []):
             name = dev.get("board_type", dev.get("name", "Tenstorrent Accelerator"))
@@ -1486,7 +1500,6 @@ def _parse_system_profiler() -> List[Dict[str, Any]]:
         return []
 
     try:
-        import json
         data = json.loads(result.stdout)
     except Exception:
         return []
@@ -2111,7 +2124,6 @@ def _apple_supports_bf16(chip_name: str) -> bool:
     bf16 requires M2 or later AND macOS 14+ (Sonoma).
     M1 family does NOT support bf16 in hardware.
     """
-    import platform
     gen = _apple_chip_generation(chip_name)
     if gen < 2:
         return False
@@ -2132,7 +2144,6 @@ def _apple_chip_generation(chip_name: str) -> int:
     "Apple M1 Max" → 1, "Apple M4 Pro" → 4, "Apple M5" → 5
     Returns 0 if not recognized.
     """
-    import re
     m = re.search(r'\bm(\d+)', chip_name.lower())
     return int(m.group(1)) if m else 0
 
@@ -2389,7 +2400,6 @@ def device_sharing(index: int):
     card as shared, the safe side). `index` is the device as this process numbers it — the same
     index the allocator's free figure is read at; the board nvidia-smi is asked about is mapped
     from it through `CUDA_VISIBLE_DEVICES` (`_board_of`)."""
-    import os as _os
     try:
         q = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,display_active,memory.used,memory.total",
                             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
@@ -2408,7 +2418,7 @@ def device_sharing(index: int):
                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
         own, others = 0.0, 0.0
         if apps.returncode == 0:
-            me = _os.getpid()
+            me = os.getpid()
             for line in apps.stdout.strip().splitlines():
                 parts = [x.strip() for x in line.split(",")]
                 if len(parts) >= 3 and parts[0] == rows[board]["uuid"] and parts[1].isdigit():
@@ -2450,12 +2460,11 @@ ACTIVE_HARDWARE_ID: Optional[str] = None
 
 def stored_major(cache_path, component: str) -> Optional[str]:
     """The floating dtype most of `component`'s stored bytes are in (its weights index), or None."""
-    import json as _json
     index = Path(cache_path) / "components" / component / "weights_index.json"
     if not index.exists():
         return None
     by: Dict[str, int] = {}
-    for v in (_json.loads(index.read_text(encoding="utf-8")).get("tensors") or {}).values():
+    for v in (json.loads(index.read_text(encoding="utf-8")).get("tensors") or {}).values():
         d = str(v.get("dtype", "")) if isinstance(v, dict) else ""
         if d in STORED_DTYPES:
             by[d] = by.get(d, 0) + int(v.get("size_bytes") or 0)
@@ -2488,10 +2497,8 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     path = generated_profile(hardware_id)
     if path is None:
         return {}
-    from neurobrix.triton.prism.loader import vendor_block
     from neurobrix.triton.prism import facts_probe as P
-    import time as _time
-    data, _ = _read_or_remeasure(path)
+    data, _ = read_or_remeasure_profile(path)
     devices = data.get("devices") or []
     if not devices:
         return {}
@@ -2593,8 +2600,7 @@ def _measure_arena_factor(hardware_id: str, device: dict) -> float:
     steady = STEADY_SPREAD
     root, comp = A.smallest_container(cache_dir())
     weights = sum(f.stat().st_size for f in (root / "components" / comp).rglob("*.safetensors"))
-    import json as _json
-    grows = bool(A.scaled_names(_json.loads((root / "components" / comp / "graph.json").read_text(encoding="utf-8"))))
+    grows = bool(A.scaled_names(json.loads((root / "components" / comp / "graph.json").read_text(encoding="utf-8"))))
     factor, runs = A.factor_on_card(int(unified or int(total) - int(ctx)) << 20, weights,
                                     lambda k: A.child(str(root), comp, hardware_id, k), 3, steady, grows)
     if factor is None:
@@ -2625,8 +2631,6 @@ def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloa
     path = HARDWARE_DIR / f"{hardware_id}.yml"
     if not path.exists():
         return False
-    from neurobrix.triton.prism.loader import vendor_block
-    import time as _time
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     kept.drop_stale(data)          # rates of another driver or library are no rates to keep beside (qa on 1215)
@@ -2660,8 +2664,6 @@ def note_loader_rate(hardware_id: Optional[str], engine: str, stored: str, where
     path = HARDWARE_DIR / f"{hardware_id}.yml"
     if not path.exists():
         return False
-    from neurobrix.triton.prism.loader import vendor_block
-    import time as _time
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     if not devices:

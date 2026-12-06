@@ -27,7 +27,7 @@ def _subproc_env_cp1252() -> dict:
 
 
 def test_cli_console_utf8_under_cp1252_subprocess():
-    """Printing non-cp1252 characters fails under cp1252 without _ensure_utf8_console, and succeeds with it."""
+    """Printing non-cp1252 characters fails under cp1252 without _utf8_streams, and succeeds with it."""
     sample = "deepseek-moe — € é ā 端 ★"
     without = subprocess.run(
         [sys.executable, "-c", f"print({sample!r})"],
@@ -43,8 +43,8 @@ def test_cli_console_utf8_under_cp1252_subprocess():
             "-c",
             (
                 "import sys; "
-                "from neurobrix.cli import _ensure_utf8_console; "
-                "_ensure_utf8_console(); "
+                "from neurobrix.cli import _utf8_streams; "
+                "_utf8_streams(sys.stdout, sys.stderr); "
                 f"print({sample!r}, flush=True); "
                 f"print({sample!r}, file=sys.stderr, flush=True)"
             ),
@@ -78,8 +78,8 @@ def test_cli_console_utf8_under_cp1252_subprocess():
     assert sample.encode("utf-8") in main_run.stdout
 
 
-def test_ensure_utf8_console_reconfigures_and_handles_non_reconfigurable(monkeypatch):
-    from neurobrix.cli import _ensure_utf8_console
+def test_utf8_streams_reconfigures_and_handles_non_reconfigurable(monkeypatch):
+    from neurobrix.cli import _utf8_streams
 
     raw_out = io.BytesIO()
     raw_err = io.BytesIO()
@@ -94,7 +94,7 @@ def test_ensure_utf8_console_reconfigures_and_handles_non_reconfigurable(monkeyp
 
     monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(sys, "stderr", err)
-    _ensure_utf8_console()
+    _utf8_streams(sys.stdout, sys.stderr)
     out.write("— € 端")
     err.write("★")
     out.flush()
@@ -105,7 +105,7 @@ def test_ensure_utf8_console_reconfigures_and_handles_non_reconfigurable(monkeyp
     # Non-reconfigurable stream must not raise
     monkeypatch.setattr(sys, "stdout", _BrokenStream())
     monkeypatch.setattr(sys, "stderr", _BrokenStream())
-    _ensure_utf8_console()
+    _utf8_streams(sys.stdout, sys.stderr)
 
 
 def test_tokenizer_config_with_0x81_reads_under_cp1252_default(tmp_path, monkeypatch):
