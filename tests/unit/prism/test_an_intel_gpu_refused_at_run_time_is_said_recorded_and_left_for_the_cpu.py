@@ -35,10 +35,21 @@ def home(tmp_path, monkeypatch):
     return tmp_path, versions
 
 
+class _Replaced(BaseException):
+    """An exec replaced the process: the fake exec ends the call here, as the real one never returns."""
+
+
 @pytest.fixture
 def execs(monkeypatch):
+    from neurobrix import process_restart
     calls = []
-    monkeypatch.setattr(os, "execve", lambda *a: calls.append(a))
+
+    def _exec(*a):
+        calls.append(a)
+        raise _Replaced()
+    monkeypatch.setattr(process_restart, "_exec_replaces_the_process", lambda: True)
+    monkeypatch.setattr(process_restart, "_closed_on_exec", lambda: None)  # the test process's own descriptors untouched
+    monkeypatch.setattr(os, "execve", _exec)
     return calls
 
 
@@ -57,7 +68,8 @@ ARGV = ["-m", "neurobrix", "run", "--model", "m"]
 
 def test_the_refusal_is_said_recorded_for_its_device_and_the_run_started_again_once(home, execs, capsys):
     tmp, _ = home
-    R.handle(_failure(), "default-abc", False, ARGV)
+    with pytest.raises(_Replaced):
+        R.handle(_failure(), "default-abc", False, ARGV)
     said = capsys.readouterr().err.strip()
     assert "Arc A770 (8086:56a0)" in said and "Iris Xe" not in said                      # the device the error names
     assert "zeModuleCreate: ZE_RESULT_ERROR_MODULE_BUILD_FAILURE" in said and "error: unsupported" in said
@@ -94,8 +106,10 @@ def test_nothing_is_restarted_or_recorded_when_it_would_be_said_falsely(home, ex
 
 
 def test_on_windows_the_child_s_status_is_the_run_s(home, monkeypatch, capsys):
-    import sys
-    monkeypatch.setattr(sys, "platform", "win32")
+    from neurobrix import process_restart                      # the brick's own decision: no exec replaces the process
+    monkeypatch.setattr(process_restart, "_exec_replaces_the_process", lambda: False)
+    monkeypatch.setattr(process_restart.os, "execv", lambda *a: pytest.fail("no exec on this path"))
+    monkeypatch.setattr(process_restart.os, "execve", lambda *a: pytest.fail("no exec on this path"))
     seen = []
     monkeypatch.setattr(subprocess, "run", lambda cmd, env: seen.append((cmd, env)) or subprocess.CompletedProcess(cmd, 3))
     with pytest.raises(SystemExit) as e:
