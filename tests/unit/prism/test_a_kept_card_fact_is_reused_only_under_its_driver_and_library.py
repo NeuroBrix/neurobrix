@@ -8,8 +8,8 @@ What each test would do if the code were wrong: a chunk of another driver reused
 under the same key (red), a sibling's stale chunk taken (red), reload rates of another library kept (red)."""
 from __future__ import annotations
 
-from neurobrix.pytorch.prism import autodetect as A
-from neurobrix.pytorch.prism import kept_launch_facts as K
+from neurobrix.triton.prism import autodetect as A
+from neurobrix.triton.prism import kept_launch_facts as K
 from tests.unit.prism.test_class_facts_are_measured_once_per_card_model import (  # noqa: F401 — the fixture
     C16, CALLS, _read, _write, hw)
 
@@ -55,11 +55,11 @@ def test_reload_rates_kept_under_another_library_are_dropped_and_under_this_one_
     assert K.drop_stale(stale) and stale["host_measured"] == {}
     unkeyed = {"devices": [], "host_measured": dict(rates)}
     assert K.drop_stale(unkeyed) and unkeyed["host_measured"] == {}        # a rate with no key is stale
-    fresh = {"devices": [], "host_measured": dict(rates, weight_reload_under=K.card_key())}
+    fresh = {"devices": [], "host_measured": dict(rates, weight_reload_under={"triton": K.card_key()})}
     assert K.drop_stale(fresh) == [] and fresh["host_measured"]["weight_reload_gbps"]["triton"]["bfloat16"] == 2.0
     host = {}
     K.put_reload(host, "triton", "bfloat16", 2.5, None, "now")
-    assert host["weight_reload_under"] == K.card_key()
+    assert host["weight_reload_under"] == {"triton": K.card_key()}          # each engine's rates under their own key
 
 
 def test_the_driver_key_is_read_from_the_os_and_names_something():

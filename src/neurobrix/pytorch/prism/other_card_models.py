@@ -1,31 +1,13 @@
-"""The device facts of the card models of a machine that are not card 0's: each model's own block, with the
-expandable pool's chunk measured on its own first card."""
+"""The device facts of the card models of a machine that are not card 0's: each model's own block."""
 from typing import Any, Dict, Optional
 
 
-def measured_of_others(devices, measured_of, added, q, chunks=None) -> Dict[Any, dict]:
-    """{model: its device facts} of every card model of the machine but card 0's: its own block (its vendor file's),
-    with the expandable pool's chunk measured on its own first card (by its `index`, as the library reads it) where
-    that block states none. A mixed machine's 32 GB cards were left without a chunk and every run placed there was
-    refused (2026-11-17). `chunks`: {model: its sweep's (chunk, spread)} already swept side by side (`autodetect.
-    _sweep_chunks`); a model not in it is swept here. An unconcluded sweep's spread is kept beside its chunk."""
-    from neurobrix.pytorch.prism import facts_probe as P
+def measured_of_others(devices, measured_of) -> Dict[Any, dict]:
+    """{model: its device facts} of every card model of the machine but card 0's: its own block (its vendor file's).
+    The compiled engine reads no expandable-pool chunk, so none is measured here (the Triton Prism measures its own)."""
     others: Dict[Any, dict] = {}
     for d in (d for d in devices if d.get("model") != devices[0].get("model")):
-        own = others.setdefault(d.get("model"), measured_of(d))
-        from neurobrix.pytorch.prism.kept_launch_facts import chunk_owed
-        if chunk_owed(d, own, devices.index(d)):
-            if "index" not in d:
-                raise ValueError(f"profile {d.get('model')!r}: a device of this card model has no 'index' fact, so its "
-                                 f"expandable-pool chunk cannot be measured on its own card; add 'index' to every device "
-                                 f"of the profile's devices list")
-            chunk, spread = chunks[d.get("model")] if chunks and d.get("model") in chunks else \
-                P.sweep_chunk(int(d["index"]), q["vmm_reps"], q["vmm_ks"])
-            own["vmm_chunk_bytes"] = added.setdefault("vmm_chunk_bytes_of", {})[int(d["index"])] = int(chunk or 0)
-            from neurobrix.pytorch.prism.kept_launch_facts import card_key
-            own["vmm_chunk_under"] = card_key()
-            if spread is not None:
-                own["vmm_chunk_spread"] = dict(spread)
+        others.setdefault(d.get("model"), measured_of(d))
     return others
 
 
@@ -88,12 +70,16 @@ def _take_card_facts(d, i, donors, took) -> None:
 
 def _take_reload_rates(host, theirs, name, took) -> None:
     """Into `host` (the profile's `host_measured`) the reload rates `theirs` (a sibling's `host_measured`) holds that it
-    lacks, per engine and stored dtype: a rate comes with its spread when the sibling kept it unsteady."""
+    lacks, per engine and stored dtype: a rate comes with its spread when the sibling kept it unsteady, and with its
+    engine's key (`weight_reload_under.<engine>`) when this profile keeps none for that engine."""
     for eng, by in (theirs.get("weight_reload_gbps") or {}).items():
         for st, val in (by or {}).items():
             if st in ((host.get("weight_reload_gbps") or {}).get(eng) or {}):
                 continue
             host.setdefault("weight_reload_gbps", {}).setdefault(eng, {})[st] = val
+            key = (theirs.get("weight_reload_under") or {}).get(eng)
+            if key is not None and eng not in (host.get("weight_reload_under") or {}):
+                host.setdefault("weight_reload_under", {})[eng] = key
             spread = ((theirs.get("weight_reload_spread") or {}).get(eng) or {}).get(st)
             if spread is not None:
                 host.setdefault("weight_reload_spread", {}).setdefault(eng, {})[st] = spread
@@ -123,7 +109,7 @@ def _take_host_facts(data, name, sibling, took) -> None:
         elif k == "weight_reload_source":
             have = host.setdefault(k, [])
             have.extend(x for x in (v or []) if x not in have)
-        elif k != "weight_reload_spread" and k not in host:
+        elif k not in ("weight_reload_spread", "weight_reload_under") and k not in host:
             host[k] = v
             took.append(f"host: {k} from {name}")
 
@@ -180,18 +166,20 @@ def shipped_or_sibling_base(device: dict, path, engine: str) -> Optional[int]:
     """The launched engine's runtime base READ, never measured, where a figure exists (owner reset 22/11 point 1): the
     vendor file's shipped `measured.runtime_base_mb.<engine>` for this card model (config/vendors/<vendor>/<arch>.yml,
     with its source line), else a sibling profile's measure on this machine (`other_card_models.base_from_siblings`).
-    None: no figure anywhere — the one case the caller measures it once, says it, keeps it."""
+    None: no figure anywhere — the one case the caller measures it once, says it, keeps it. A compiled base is the
+    footprint of one torch release: the shipped figure is read when its `runtime_base_library` names this process's
+    (`kept_launch_facts.library_key`, "torch <release>"); a figure of an nbxtensor release is the Triton engine's."""
     from neurobrix.pytorch.prism.loader import vendor_block
-    import nbxtensor
+    from neurobrix.pytorch.prism.kept_launch_facts import library_key
     block = vendor_block(device, "measured") or {}
     shipped = (block.get("runtime_base_mb") or {}).get(engine)
-    # the base is the runtime's footprint for ONE library release (the reference GPU host 11-17/11: triton 206, 481, 643 as the
+    # the base is the runtime's footprint for ONE release (the reference GPU host 11-17/11: triton 206, 481, 643 as the
     # library moved): a figure measured on another release is not read — the sibling or the one measure answers
     if shipped is not None and "runtime_base_library" not in block:      # review finding-2: a figure must name its release
         raise RuntimeError(f"ZERO FALLBACK: the vendor file of {device.get('model', 'this card')} ships "
                            "measured.runtime_base_mb with no runtime_base_library: a runtime base is the footprint of "
-                           "one nbxtensor release, and a figure that names none cannot be read")
-    if shipped is not None and str(block["runtime_base_library"]) == str(nbxtensor.__version__):
+                           "one runtime release, and a figure that names none cannot be read")
+    if shipped is not None and str(block["runtime_base_library"]) == library_key():
         return int(shipped)
     return base_from_siblings(path.parent, exclude=path, engine=engine).get(engine)
 

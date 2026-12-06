@@ -14,10 +14,10 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from neurobrix.pytorch.prism import autodetect as A
-from neurobrix.pytorch.prism import owed_facts as OF
-from neurobrix.pytorch.prism import kept_launch_facts as K
-from neurobrix.pytorch.prism import facts_probe as P
+from neurobrix.triton.prism import autodetect as A
+from neurobrix.triton.prism import owed_facts as OF
+from neurobrix.triton.prism import kept_launch_facts as K
+from neurobrix.triton.prism import facts_probe as P
 from nbxtensor.backend import host_measure as H
 
 CALLS = []
@@ -93,7 +93,7 @@ def test_a_kept_reload_rate_and_its_spread_come_along(hw):
            host_measured={"host_matmul_gflops": 300, "host_memory_gbps": 20,
                           "weight_reload_gbps": {"triton": {"BF16": 0.2, "F32": 0.19}},
                           "weight_reload_spread": {"triton": {"BF16": spread}},
-                          "weight_reload_under": K.card_key()})       # measured under this driver and library (1215)
+                          "weight_reload_under": {"triton": K.card_key()}})   # under this driver and library (1215)
     A.ensure_measured_facts("default-four")
     _write(hw, "default-one", [dict(C16, index=0)])
     A.ensure_measured_facts("default-one")

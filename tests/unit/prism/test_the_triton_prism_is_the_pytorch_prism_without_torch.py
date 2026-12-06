@@ -5,7 +5,7 @@ with every Torch line removed; code common to both branches reaches the one of t
 
 What this test does if the code is wrong:
 1. a module of one Prism has no twin in the other, or the twin lacks a function or class of its original (the only
-   members the Triton twin drops are the compiled engine's own measure, `facts_probe._compiled_loader`);
+   members the Triton twin drops are the compiled engine's own measures, in `facts_probe`);
 2. a module of the Triton Prism, imported in a process where torch and the PyTorch directory cannot be imported,
    fails or loads either;
 3. the door hands a branch the other branch's Prism, or lets one process choose both branches.
@@ -22,7 +22,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TORCH_PRISM, TRITON_PRISM = SRC / "pytorch" / "prism", SRC / "triton" / "prism"
 #: what the Triton twin drops: the compiled engine's own measures, which the PyTorch Prism keeps
-DROPPED = {"facts_probe.py": {"_compiled_loader"}}
+DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "host_matmul_gflops", "host_memory_gbps"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {
@@ -31,7 +31,9 @@ TRITON_ONLY = {
     },
     "attention_scratch.py": {"triton_scratch"},
     "autodetect.py": {"_measure_arena_factor"},
-    "facts_probe.py": {"_triton_loader"},
+    # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none (R34 PR7)
+    "facts_probe.py": {"_triton_loader", "best_of_unconcluded", "ruled_chunk", "sweep_chunk", "vmm_first_replay"},
+    "kept_launch_facts.py": {"_models_to_sweep", "chunk_owed", "set_chunk", "sweep_chunks"},
     "memory_budget.py": {"apply_imposed_rung", "deferred_drain_policy"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_nbx", "_nbx_name", "_triton_remap"},
