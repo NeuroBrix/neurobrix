@@ -303,20 +303,21 @@ def complete(profile: Dict[str, Any]) -> bool:
     return profile.get(MARK) != before
 
 
-def device_memory_budget_bytes(index: int = 0) -> Optional[int]:
+def device_memory_budget_bytes(index: int = 0) -> int:
     """The memory device `index` may hold, asked of torch in this process (on Apple silicon torch.mps.
-    recommended_max_memory, Metal's recommendedMaxWorkingSetSize): None when torch sees no accelerator or does not
-    answer it (said)."""
+    recommended_max_memory, Metal's recommendedMaxWorkingSetSize). Refused by name (ZERO FALLBACK) when torch sees no
+    accelerator, refuses the device or does not answer it: the host's RAM is not that budget."""
     import torch
     platform = _platform(torch)
-    if platform is None:
-        return None
-    answer = _read_one(torch, platform, index)
-    if "refused" in answer:
-        _log.warning(f"[hardware facts] device {index}: memory budget refused by torch: {answer['refused']}")
-        return None
-    entry = answer["facts"].get("device_memory_budget_bytes")
-    return int(entry["value"]) if entry else None
+    answer = _read_one(torch, platform, index) if platform else {"refused": f"torch {torch.__version__} sees no GPU"}
+    why = answer.get("refused") or answer["unread"].get("device_memory_budget_bytes")
+    entry = None if why else answer["facts"].get("device_memory_budget_bytes")
+    if entry is None:
+        raise RuntimeError(f"ZERO FALLBACK: the memory the GPU may hold (device {index}: torch.mps.recommended_max_memory "
+                           f"on Apple silicon, Metal's recommendedMaxWorkingSetSize) cannot be read ({why or 'no answer'}"
+                           f"): the host's RAM is not that budget. Install a PyTorch build that sees the GPU, then run "
+                           f"again to generate the hardware profile.")
+    return int(entry["value"])
 
 
 # ---------------------------------------------------------------------------------------------------------------------

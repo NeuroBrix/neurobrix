@@ -1267,9 +1267,9 @@
   "modules": {
    "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2487,
    "src/neurobrix/core/runtime/graph_executor.py": 3264,
-   "src/neurobrix/pytorch/prism/autodetect.py": 1795,
+   "src/neurobrix/pytorch/prism/autodetect.py": 1794,
    "src/neurobrix/pytorch/prism/solver.py": 6007,
-   "src/neurobrix/triton/prism/autodetect.py": 1808,
+   "src/neurobrix/triton/prism/autodetect.py": 1807,
    "src/neurobrix/triton/prism/solver.py": 6141,
    "src/neurobrix/triton/sequence.py": 2452
   },

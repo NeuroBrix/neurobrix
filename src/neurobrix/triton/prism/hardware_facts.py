@@ -252,16 +252,20 @@ def complete(profile: Dict[str, Any]) -> bool:
     return profile.get(MARK) != before
 
 
-def device_memory_budget_bytes(index: int = 0) -> Optional[int]:
-    """The memory device `index` may hold, read by the library in this process (Metal's working set): None when its
-    backend answers no such fact or refuses it by name (said); FactsNotRead when the library has no reader."""
+def device_memory_budget_bytes(index: int = 0) -> int:
+    """The memory device `index` may hold, read by the library in this process (Metal's working set). Refused by name
+    (ZERO FALLBACK) when its backend answers no such fact or refuses it, FactsNotRead when the library has no reader:
+    the host's RAM is not that budget."""
     answer = _read_one(_library_reader(), index)
-    refused = answer.get("unread") or (answer["refused"].get("device_memory_budget_bytes") or {}).get("why")
-    if refused:
-        _log.warning(f"[hardware facts] device {index}: memory budget refused by the library: {refused}")
-        return None
-    entry = answer["facts"].get("device_memory_budget_bytes")
-    return int(entry["value"]) if entry else None
+    why = answer.get("unread") or (answer["refused"].get("device_memory_budget_bytes") or {}).get("why")
+    entry = None if why else answer["facts"].get("device_memory_budget_bytes")
+    if entry is None:
+        raise RuntimeError(f"ZERO FALLBACK: the memory the GPU may hold (device {index}: Metal's "
+                           f"recommendedMaxWorkingSetSize on Apple silicon, read by nbxtensor) cannot be read "
+                           f"({why or 'the library answers no such fact'}): the host's RAM is not that budget. On a "
+                           f"Mac, `python -m nbxtensor install-metal` installs pyobjc-framework-Metal, which this reading "
+                           f"needs; then run again to generate the hardware profile.")
+    return int(entry["value"])
 
 
 # ---------------------------------------------------------------------------------------------------------------------
