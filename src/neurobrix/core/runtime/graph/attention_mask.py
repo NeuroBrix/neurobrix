@@ -4,8 +4,7 @@ length, never a guess."""
 from __future__ import annotations
 
 import itertools
-
-import torch as _t
+from neurobrix import branch_door
 
 
 def require_causal_frozen_mask(mask, seq_q: int, seq_k: int, op_name: str,
@@ -60,6 +59,7 @@ def _is_causal_content(mask) -> bool:
 
 def _slice_is_causal(m, r0: int, band: int) -> bool:
     """Rows r0 .. r0 + band of one [q, k] slice against the lower triangle, built for those rows only."""
+    _t = branch_door.library("torch")
     s = m[r0:r0 + band]
     tri = _t.arange(s.shape[-1], device=s.device)[None, :] <= _t.arange(r0, r0 + len(s), device=s.device)[:, None]
     if s.dtype == _t.bool:

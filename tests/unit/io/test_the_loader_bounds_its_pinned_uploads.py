@@ -11,7 +11,7 @@ import torch
 from safetensors.torch import save_file
 
 from neurobrix.core import workspace
-from neurobrix.core.io import weight_loader as wl
+from neurobrix.pytorch.core.io import weight_loader as wl
 
 
 class _Events:

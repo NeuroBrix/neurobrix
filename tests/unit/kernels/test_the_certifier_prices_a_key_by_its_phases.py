@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops import autotune_cache as atc
 

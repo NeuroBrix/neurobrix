@@ -31,5 +31,5 @@ def test_the_cascade_reads_without_torch():
 def test_the_engine_and_prism_read_the_same_cascade():
     sys.path.insert(0, str(SRC))
     from neurobrix.core import guidance_cascade as G
-    from neurobrix.core.cfg import engine as E
+    from neurobrix.pytorch.core.cfg import engine as E
     assert E.guidance_cascade is G.guidance_cascade

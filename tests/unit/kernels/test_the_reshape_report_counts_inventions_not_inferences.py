@@ -23,7 +23,7 @@ import json
 import pytest
 import torch
 
-from neurobrix.kernels.metadata_ops import _reshape
+from neurobrix.pytorch.kernels.metadata_ops import _reshape
 
 
 def _records(tmp_path, monkeypatch, in_shape, target):

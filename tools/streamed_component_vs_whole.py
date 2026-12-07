@@ -63,7 +63,7 @@ def _plan(model, mode, host_free, rung, h, w):
 
 def _to_engine(arr, mode, device):
     if mode.startswith("triton"):
-        import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+        import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
         from nbxtensor.tensor import NBXTensor
         return NBXTensor.from_numpy(np.ascontiguousarray(arr)).to(device)
     import torch

@@ -113,10 +113,12 @@ def test_a_released_transient_is_reloaded_on_its_next_use():
 def test_the_plan_carries_the_classification_to_the_executor():
     """The solver's classification has to survive as far as the strategy."""
     import inspect
-    from neurobrix.core.runtime import executor as ex
+    from neurobrix.pytorch.core.runtime import executor as pytorch_executor
+    from neurobrix.triton.core.runtime import executor as triton_executor
 
-    src = inspect.getsource(ex)
-    assert "transient_components=frozenset(" in src, (
-        "RuntimeExecutor no longer passes the classification into "
-        "StrategyContext; the lifecycle budget is unenforced again"
-    )
+    for ex in (pytorch_executor, triton_executor):     # the executor's code lives in its two branch copies
+        src = inspect.getsource(ex)
+        assert "transient_components=frozenset(" in src, (
+            "RuntimeExecutor no longer passes the classification into "
+            "StrategyContext; the lifecycle budget is unenforced again"
+        )

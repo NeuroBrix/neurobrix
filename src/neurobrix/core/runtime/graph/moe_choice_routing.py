@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, Optional, Tuple
+from neurobrix import branch_door
 
 
 def choice_route_torch(
@@ -12,8 +13,8 @@ def choice_route_torch(
     choice_bias=None,
 ):
     """Choice-score MoE routing in fp32 (PyTorch twin of `triton/moe.choice_route_triton`)."""
-    import torch
-    import torch.nn.functional as F
+    torch = branch_door.library("torch")
+    F = branch_door.library("torch.nn.functional")
     from neurobrix.core.dtype.engine import routing_upcast_fp32
 
     logits = routing_upcast_fp32(gate_scores)
@@ -51,7 +52,7 @@ def _apply_choice_bias_torch(scores, choice_bias):
 
 def _apply_group_mask_torch(choice_scores, T: int, E: int, choice_routing: Dict[str, Any]):
     """Apply optional top-k group masking to choice scores."""
-    import torch
+    torch = branch_door.library("torch")
 
     n_group = int(choice_routing.get("n_group", 1))
     topk_group = int(choice_routing.get("topk_group", 1))

@@ -38,6 +38,6 @@ def to_device(value: Any, device: Optional[str]) -> Any:
         from neurobrix.core.runtime.tensor_compat import is_torch_tensor
         if not is_torch_tensor(value):
             return value.to(device)
-        from neurobrix.core.runtime.card_handoff import to_card         # card to card: never torch's own copy
+        from neurobrix.pytorch.core.runtime.card_handoff import to_card         # card to card: never torch's own copy
         return to_card(value, device)
     return value

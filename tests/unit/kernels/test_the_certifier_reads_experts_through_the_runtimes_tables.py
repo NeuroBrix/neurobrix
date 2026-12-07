@@ -17,7 +17,7 @@ pytestmark = pytest.mark.usefixtures("needs_device")
      (512, 256, 64, 8, False, True, "fp16", "int64", "fp16", "fp16", "int64", "int64", "int64")),
 ])
 def test_a_moe_key_is_synthesised_through_the_runtimes_table_builder(qual, key, monkeypatch):
-    from neurobrix.kernels import autotune_certify as A
+    from neurobrix.triton.kernels import autotune_certify as A
     from nbxtensor.memory import pointer_tables as PT
     import importlib
     A._bind_hardware_profile()

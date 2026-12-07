@@ -13,10 +13,6 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional, Union, List, Tuple
 from enum import Enum
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 
 
 class PredictionType(Enum):
@@ -53,7 +49,7 @@ class Scheduler(ABC):
     def set_timesteps(
         self,
         num_inference_steps: int,
-        device: Optional[Union[str, torch.device]] = None
+        device: Optional[Union[str, Any]] = None
     ):
         """
         Sets the discrete timesteps used for the diffusion chain.
@@ -67,11 +63,11 @@ class Scheduler(ABC):
     @abstractmethod
     def step(
         self,
-        model_output: torch.Tensor,
-        timestep: Union[float, torch.Tensor],
-        sample: torch.Tensor,
+        model_output: Any,
+        timestep: Union[float, Any],
+        sample: Any,
         return_dict: bool = True
-    ) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
+    ) -> Union[Any, Dict[str, Any]]:
         """
         Predict the sample at the previous timestep by reversing the SDE.
 
@@ -90,9 +86,9 @@ class Scheduler(ABC):
     @abstractmethod
     def scale_model_input(
         self,
-        sample: torch.Tensor,
-        timestep: Optional[Union[float, torch.Tensor]] = None
-    ) -> torch.Tensor:
+        sample: Any,
+        timestep: Optional[Union[float, Any]] = None
+    ) -> Any:
         """
         Ensures interchangeability with schedulers that need to scale the denoising model input.
         """
@@ -116,7 +112,7 @@ class DiffusionSchedulerBase(ABC):
     prediction_type: PredictionType
 
     # State
-    timesteps: Optional[torch.Tensor]
+    timesteps: Optional[Any]
     num_inference_steps: Optional[int]
 
     # ------------------------------------------------------------------
@@ -158,7 +154,7 @@ class DiffusionSchedulerBase(ABC):
     def set_timesteps(
         self,
         num_inference_steps: int,
-        device: torch.device,
+        device: Any,
         **kwargs
     ) -> None:
         """Configure the timestep schedule."""
@@ -167,12 +163,12 @@ class DiffusionSchedulerBase(ABC):
     @abstractmethod
     def step(
         self,
-        model_output: torch.Tensor,
-        timestep: Union[int, torch.Tensor],
-        sample: torch.Tensor,
+        model_output: Any,
+        timestep: Union[int, Any],
+        sample: Any,
         return_dict: bool = True,
         **kwargs
-    ) -> Union[Dict[str, torch.Tensor], torch.Tensor]:
+    ) -> Union[Dict[str, Any], Any]:
         """Compute one denoising step."""
         pass
 
@@ -180,9 +176,9 @@ class DiffusionSchedulerBase(ABC):
     @abstractmethod
     def scale_model_input(
         self,
-        sample: torch.Tensor,
-        timestep: Union[int, torch.Tensor],
-    ) -> torch.Tensor:
+        sample: Any,
+        timestep: Union[int, Any],
+    ) -> Any:
         """Scale the model input if required."""
         pass
 
@@ -211,7 +207,7 @@ class FlowSchedulerBase(ABC):
     """
 
     num_train_timesteps: int
-    timesteps: torch.Tensor
+    timesteps: Any
 
     # ------------------------------------------------------------------
     # Resumable renders — see core/runtime/render_checkpoint.py
@@ -252,7 +248,7 @@ class FlowSchedulerBase(ABC):
     def set_timesteps(
         self,
         num_inference_steps: int,
-        device: torch.device,
+        device: Any,
         **kwargs
     ) -> None:
         """Configure timestep schedule (typically 0->1 for flow)."""
@@ -261,21 +257,21 @@ class FlowSchedulerBase(ABC):
     @abstractmethod
     def step(
         self,
-        model_output: torch.Tensor,
-        timestep: Union[float, torch.Tensor],
-        sample: torch.Tensor,
+        model_output: Any,
+        timestep: Union[float, Any],
+        sample: Any,
         return_dict: bool = True,
         **kwargs
-    ) -> Union[Dict[str, torch.Tensor], torch.Tensor]:
+    ) -> Union[Dict[str, Any], Any]:
         """Compute one flow step."""
         pass
 
     @abstractmethod
     def scale_model_input(
         self,
-        sample: torch.Tensor,
-        timestep: Union[float, torch.Tensor],
-    ) -> torch.Tensor:
+        sample: Any,
+        timestep: Union[float, Any],
+    ) -> Any:
         """Scale input for flow models."""
         pass
 

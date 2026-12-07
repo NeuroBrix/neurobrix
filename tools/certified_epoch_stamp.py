@@ -47,7 +47,7 @@ import sys
 from pathlib import Path
 
 from nbxtensor.ops import autotune_certified as C
-from neurobrix.kernels.autotune_certify import unit_tile
+from neurobrix.triton.kernels.autotune_certify import unit_tile
 
 LEDGER = "reprove_epoch_ledger.tsv"
 TABLE_COLS = ["file", "keys", "re_proven", "failed", "seconds", "generators_dropped", "retired"]

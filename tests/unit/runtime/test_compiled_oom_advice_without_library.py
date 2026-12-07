@@ -154,7 +154,7 @@ branch_door._CHOSEN[0] = None
 assert branch_door.choose("triton") == "triton"
 assert "nbxtensor" in sys.modules
 
-import neurobrix._nbxtensor_host as host
+import neurobrix.triton._nbxtensor_host as host
 assert host._INSTALLED is True
 calls = []
 import nbxtensor.host

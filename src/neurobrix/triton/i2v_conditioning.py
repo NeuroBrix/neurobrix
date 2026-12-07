@@ -28,7 +28,7 @@ import numpy as np
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.memory.device_transfer import transfer_tensor
 from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 — the facts both branches read
-    _vae_latent_stats, _vae_temporal_ratio, condition_channel_dim, conditioning_spec)
+    vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
 
 CONDITION_VAR = "global.i2v_condition"
 
@@ -148,7 +148,7 @@ def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[NBXTensor]:
         img = res.get(f"{cond_comp}.output")
     if not isinstance(img, NBXTensor):
         return None
-    _, _, latent_channels = _vae_latent_stats(ctx)
+    _, _, latent_channels = vae_latent_stats(ctx)
     img = _to_channels_first(img, latent_channels).float()  # [B, C, F, H, W]
     dev_idx = img._device_idx
     b, c, f, h, w = img.shape
@@ -193,14 +193,14 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     if not isinstance(latent, NBXTensor):
         return None
 
-    _, _, latent_channels = _vae_latent_stats(ctx)
+    _, _, latent_channels = vae_latent_stats(ctx)
     latent = _to_channels_first(latent, latent_channels)  # [B, C, T, lh, lw]
     dev_idx = latent._device_idx
     b, _c, latent_t, lh, lw = latent.shape
 
     # Pixel frames folded per latent frame; profile-driven, with the flag's
     # mask_channels as fallback (the fold width IS the temporal ratio).
-    ratio = _vae_temporal_ratio(ctx) or int(spec.get("mask_channels") or 0)
+    ratio = vae_temporal_ratio(ctx) or int(spec.get("mask_channels") or 0)
     if not ratio:
         raise ValueError(
             "state_video_mask conditioning needs the vae temporal compression "
@@ -240,7 +240,7 @@ def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[NBXT
     if not isinstance(latent, NBXTensor):
         return None
 
-    mean, std, latent_channels = _vae_latent_stats(ctx)
+    mean, std, latent_channels = vae_latent_stats(ctx)
     latent = _to_channels_first(latent, latent_channels).float()
     dev_idx = latent._device_idx
     b, _c, latent_t, lh, lw = latent.shape

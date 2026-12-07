@@ -24,11 +24,14 @@ and no kernel we write can remove it. The runtime half of the audit
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import ast
 from pathlib import Path
 
 import pytest
+
+from tests.unit.separation import sepc_copy_marks
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 KERNELS = SRC / "kernels"          # the dispatch layer: dispatch, wrappers, adapter, classification, ops/
@@ -40,36 +43,7 @@ LIB = Path(importlib.util.find_spec("nbxtensor").origin).parent
 # Every file under kernels/ still allowed to import torch, with the reason it
 # is allowed and what would remove it. Adding a line here is a deliberate act
 # that must survive review; removing one is the goal.
-ALLOWED = {
-    "torch_interop.py": (
-        "the documented NBX<->torch BOUNDARY converters (nbx_dtype_to_torch / "
-        "nbx_to_torch / set_torch_device / torch_device_str), used at the edge "
-        "to hand a result to the compiled pipeline; moved out of nbx_tensor.py "
-        "when it entered nbxtensor (M1). R33 forbids conversion mid-compute, "
-        "not a hand-off at the boundary. Deferred imports, inside those "
-        "functions only."
-    ),
-    "metadata_ops.py": (
-        "the COMPILED-mode metadata op set (view/reshape/gather/slice). Called "
-        "only from core/runtime/graph_executor; the triton dispatcher has its "
-        "own pure-Python metadata section. Since 2026-09-03 the kernels "
-        "package no longer re-exports it eagerly, so importing a kernel no "
-        "longer pulls it. Removing it entirely means porting those ops, which "
-        "the triton path does not need."
-    ),
-    "ops/residual_chain_torch.py": (
-        "the compiled half of the band-streamed residual chain, split out of "
-        "residual_chain.py on 2026-09-03 precisely so the NBX half imports no "
-        "torch. Imported only on the compiled branch of tiling_engine."
-    ),
-    "ops/fused_upsample_conv_torch.py": (
-        "the compiled half of the fused upsample-conv and the tiled conv "
-        "(_fused_upsample_conv2d_torch, _tiled_conv2d_spatial_torch, "
-        "_rms_norm_direct, tiled_rms_norm_spatial) and the dispatchers that "
-        "pick a branch by tensor type, split out of fused_upsample_conv.py "
-        "when its NBX half entered nbxtensor (M1). Deferred imports."
-    ),
-}
+ALLOWED = {}
 
 
 def _torch_importers(root: Path = KERNELS) -> dict[str, list[int]]:
@@ -117,12 +91,23 @@ METAL_FILES = ("metal_backend.py", "triton_ext_driver.py", "launcher_contract.py
 METAL_ALLOCATOR_FILES = ("metal_device.py",)
 
 
-def test_no_torch_import_anywhere_under_triton():
+@functools.cache
+def _importers_cached(root: Path) -> dict[str, list[int]]:
+    return _torch_importers(root)
+
+
+def _triton_files() -> list[str]:
+    return sorted(str(p.relative_to(TRITON)) for p in TRITON.rglob("*.py") if "triton_kernels_ref" not in str(p))
+
+
+@pytest.mark.parametrize("rel", sepc_copy_marks.params("torch_import_under_triton", _triton_files()))
+def test_no_torch_import_anywhere_under_triton(rel):
     """The owner's universal R33 (2026-09-05): zero torch under src/neurobrix/triton,
-    the Metal backend included, conditional and dead-branch imports counted."""
-    found = _torch_importers(TRITON)
+    the Metal backend included, conditional and dead-branch imports counted; one
+    case per file, the branch copies SEP-c cleans marked from the generated list."""
+    found = {f: n for f, n in _importers_cached(TRITON).items() if f == rel}
     unlisted = {f: n for f, n in found.items() if f not in TRITON_ALLOWED}
-    unlisted.update({f"nbxtensor/{f}": n for f, n in _torch_importers(LIB).items()})
+    unlisted.update({f"nbxtensor/{f}": n for f, n in _importers_cached(LIB).items()})
     assert not unlisted, (
         "torch imported under src/neurobrix/triton:\n"
         + "\n".join(f"  {f} (lines {n})" for f, n in unlisted.items())

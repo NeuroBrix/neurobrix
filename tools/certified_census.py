@@ -487,7 +487,7 @@ def directory_idents(vendor_profile: str, idents, memory_class: int) -> set:
     failure into "not served": the 2026-09-26 census printed "0 served, 743 to certify" over a
     directory holding thousands of entries. It also asked `any_class`, which calls an entry
     proven on a 32 GB card served to a 16 GB census. Nothing is swallowed here."""
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.ops import autotune_certified as C
     import importlib
     from nbxtensor.ops.autotune_cache import _autotuners

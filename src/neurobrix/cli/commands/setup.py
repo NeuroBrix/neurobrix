@@ -9,18 +9,23 @@ import subprocess
 import sys
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from neurobrix.core.runtime.setup_resolver import (
-    SetupPlan,
-    detect_hardware_fast,
-    is_windows_vcredist_error,
-    load_runtime_matrix,
-    resolve_runtime_plan,
-)
+from neurobrix.core.runtime.setup_resolver import SetupPlan, detect_hardware_fast, is_windows_vcredist_error, load_runtime_matrix
 from neurobrix.core.runtime.win_vc_runtime import (
     WinVCRuntimeError,
     find_torch_lib_dir,
     install_applocal_vc_runtime,
 )
+from neurobrix import branch_door
+
+
+def resolve_runtime_plan(*args, **kwargs):
+    """`resolve_runtime_plan` of `neurobrix.core.runtime.setup_resolver` on the branch this process runs, read through
+    the branch door at each call: a module-level name, as tests patch it on this module. Step-b scaffold: step c
+    moves what it resolves into common code and this forwarder goes."""
+    resolve_runtime_plan = branch_door.library(f"neurobrix.{branch_door.side()}.core.runtime.setup_resolver",
+                                               "resolve_runtime_plan")
+    return resolve_runtime_plan(*args, **kwargs)
+
 
 _ARCH_RE = re.compile(r"^(sm|compute)_(\d+)(\d)(?:\+ptx)?$", re.IGNORECASE)
 _STRIP_PIP_ENV = (

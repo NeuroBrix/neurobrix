@@ -32,7 +32,7 @@ import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime impo
 # source module is what intercepts it — patching the old one would silently
 # patch nothing, which is the failure mode this file exists to prevent.
 import nbxtensor.ops.residual_chain as _rc
-import neurobrix.kernels.ops.residual_chain_torch as _rc_torch
+import neurobrix.pytorch.kernels.ops.residual_chain_torch as _rc_torch
 from neurobrix.core.module.tiling_engine import (
     OpLevelTilingEngine,
     OpLevelTilingPlan,

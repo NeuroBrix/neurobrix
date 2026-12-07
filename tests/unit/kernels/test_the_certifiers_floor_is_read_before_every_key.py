@@ -14,7 +14,7 @@ import pytest
 
 from neurobrix.triton.prism import host_footprint as HF    # the certifier runs the Triton branch
 from nbxtensor.ops import autotune_certified as C
-from neurobrix.kernels import autotune_certify as CF
+from neurobrix.triton.kernels import autotune_certify as CF
 
 
 def test_each_key_is_priced_over_the_footprint_read_just_before_it(tmp_path, monkeypatch):

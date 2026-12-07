@@ -28,11 +28,11 @@ from pathlib import Path
 import pytest
 import torch
 
-from neurobrix.core.flow import audio_llm as AL
-from neurobrix.core.flow import audio_utils
-from neurobrix.core.flow import table_gather
-from neurobrix.core.flow.autoregressive import GraphLMSession
-from neurobrix.core.flow.table_gather import gather_rows
+from neurobrix.pytorch.core.flow import audio_llm as AL
+from neurobrix.pytorch.core.flow import audio_utils
+from neurobrix.pytorch.core.flow import table_gather
+from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
+from neurobrix.pytorch.core.flow.table_gather import gather_rows
 
 HOST = "cpu"
 # A second device beside the host: a CUDA card, or Apple's (the cross-device lookup and the

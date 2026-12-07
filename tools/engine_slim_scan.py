@@ -92,7 +92,8 @@ date the code states and the list keeps, never a git history the tool would have
 CALL SITES, MODULE-AWARE. The parameter rule of `wrapper` reads the call sites of a MODULE-LEVEL function `f` of
 module M as module plus name (`_calls_module`): a bare `f(...)` counts; an attribute call counts only when its receiver
 resolves to M through the calling file's imports (`m.f(...)`, `pkg.m.f(...)`), or is the calling module itself
-(`sys.modules[__name__].f(...)`, or a name assigned it). `self.f(...)` or `obj.f(...)` of another class never keeps a
+(`sys.modules[__name__].f(...)`, or a name assigned it); a name the calling module imports back from M
+(`from M import f`) and reads off itself is M's `f`. `self.f(...)` or `obj.f(...)` of another class never keeps a
 parameter of M's `f` alive: a coincidence of names hid `mark(sync)` behind tools/container_judge.py's own `self.mark`.
 A method's (or a nested function's) call sites are still read by name: its receiver is an object, not a module.
 A function HANDED ON AS A VALUE (an argument of a call, read as its call sites are: module-aware for a module-level
@@ -115,6 +116,7 @@ import ast
 import datetime
 import hashlib
 import importlib.util
+import json
 import re
 import sys
 from collections import defaultdict
@@ -633,10 +635,60 @@ def body_key(fn) -> Optional[str]:
     return hashlib.sha256(ast.dump(mod, include_attributes=False).encode()).hexdigest()[:16]
 
 
-def pass_through(fn) -> Optional[str]:
-    """The callable `fn` only hands its parameters on to (its whole body, docstring aside, is `return g(params...)` or
-    `g(params...)`, every parameter passed once and nothing else computed), or None."""
-    body = _docstring_dropped(fn.body)
+def _door_binding(st: ast.stmt) -> bool:
+    """`x = branch_door.library("m")` / `a, b = ...library("m", "a", "b")` / `...library("a.b")`: the branch door's
+    pass-through read of a library, i.e. the import it replaces (the brick ratchet reads it the same way)."""
+    call = st.value if isinstance(st, (ast.Assign, ast.Expr)) else None
+    if not isinstance(call, ast.Call):
+        return False
+    f = call.func
+    name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+    return name == "library" and bool(call.args) and all(isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                                         for a in call.args)
+
+
+#: the separation's data file and its key listing the door bindings that replaced a FUNCTION-LOCAL import
+LOCAL_BINDINGS = ("tests/unit/separation/sepc_copy_modules.json", "door_bindings_of_local_imports")
+
+
+def local_bindings(repo: Path) -> Dict[Tuple[str, str], Set[str]]:
+    """{(path, qualified function): the binding statements} of the door bindings the separation recorded as standing
+    where the function's own import stood (`<path>::<function>::<statement>`); empty without the data file."""
+    data = repo / LOCAL_BINDINGS[0]
+    if not data.is_file():
+        return {}
+    out: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
+    for item in json.loads(data.read_text(encoding="utf-8")).get(LOCAL_BINDINGS[1], {}).get("items", []):
+        path, fn, stmt = item.split("::", 2)
+        out[(path, fn)].add(stmt)
+    return out
+
+
+def _qualnames(tree: ast.AST) -> Dict[int, str]:
+    """{id(function node): its qualified name}: functions and classes nest, any other statement is transparent."""
+    out: Dict[int, str] = {}
+
+    def walk(body, prefix):
+        for n in body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out[id(n)] = prefix + n.name
+                walk(n.body, prefix + n.name + ".")
+            elif isinstance(n, ast.ClassDef):
+                walk(n.body, prefix + n.name + ".")
+            else:
+                walk([c for c in ast.iter_child_nodes(n) if isinstance(c, (ast.stmt, ast.excepthandler))], prefix)
+    walk(getattr(tree, "body", []), "")
+    return out
+
+
+def pass_through(fn, body_bindings: Iterable[str] = ()) -> Optional[str]:
+    """The callable `fn` only hands its parameters on to (its whole body, docstring and door bindings aside, is
+    `return g(params...)` or `g(params...)`, every parameter passed once and nothing else computed), or None. A door
+    binding is an import, not body: a module-level import moved into the function as one changes nothing here. A
+    binding in `body_bindings` (its statement, as `ast.unparse` writes it) stands where the function's OWN import
+    stood: that import was body, and so is the binding."""
+    kept = set(body_bindings)
+    body = [st for st in _docstring_dropped(fn.body) if not _door_binding(st) or ast.unparse(st) in kept]
     if len(body) != 1:
         return None
     st = body[0]
@@ -925,6 +977,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                                      "same body as " + ", ".join(f"{_rel(q, repo, library)}::{m}" for q, m in others)))
 
     # 3. wrapper
+    local = local_bindings(repo)
     lib_classes: Dict[str, Set[str]] = {
         _module_name(q, repo, library): {n.name for n in ast.walk(qt) if isinstance(n, ast.ClassDef)}
         for q, qt in lib_trees.items() if qt is not None
@@ -938,9 +991,10 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 imported_from_lib.update(a.asname or a.name for a in n.names)
         lib_names_by_module[mod] = imported_from_lib
         module_level = {id(n) for n in t.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        qual = _qualnames(t)
         for node in ast.walk(t):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                target = pass_through(node)
+                target = pass_through(node, local.get((_rel(p, repo, library), qual.get(id(node), "")), ()))
                 if target:
                     findings.append(("wrapper", _rel(p, repo, library), node.name, f"only hands its parameters to {target}"))
                 sites = calls.get(node.name, [])
@@ -987,11 +1041,13 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
     for p, t in eng_trees.items():
         if _torch_branch_reader(p, t, ENGINE):
             continue
+        qual = _qualnames(t)
         for node in ast.walk(t):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 bare = node.name.lstrip("_")
                 lib = bare if bare in facts else SYNONYMS.get(bare)
-                if lib and lib in facts and _names_the_fact(lib, p, homes) and pass_through(node) is None:
+                if lib and lib in facts and _names_the_fact(lib, p, homes) and pass_through(
+                        node, local.get((_rel(p, repo, library), qual.get(id(node), "")), ())) is None:
                     engine_dir = repo / "src" / "neurobrix"
                     if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
                         drift = _drift_pairs(repo) if drift is None else drift
@@ -1176,6 +1232,8 @@ def _calls_module(c: ast.Call, mod: str, bound: Dict[str, str]) -> bool:
     if not isinstance(c.func, ast.Attribute):
         return False
     recv = ast.unparse(c.func.value)
+    if recv in bound and bound[recv] == bound[_SELF_MODULE] and bound.get(c.func.attr) == f"{mod}.{c.func.attr}":
+        return True      # read off the calling module itself, which imports the name back from `mod`: `mod`'s own
     if recv in bound:
         return bound[recv] == mod
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", recv):

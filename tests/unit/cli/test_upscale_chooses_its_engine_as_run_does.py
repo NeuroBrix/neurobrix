@@ -45,14 +45,14 @@ def test_with_no_flag_upscale_and_run_choose_the_same_engine(monkeypatch):
 
 
 def test_mode_is_the_flag_and_two_choices_are_refused(monkeypatch):
-    from neurobrix.cli.commands.upscale import _mode_as_flag
+    from neurobrix.cli.commands.upscale import mode_as_flag
     monkeypatch.setattr("neurobrix.core.runtime.engines.require_engine", lambda mode: None)
     log = logging.getLogger("t")
     a = _upscale("--mode", "sequential")
-    _mode_as_flag(a)
+    mode_as_flag(a)
     assert choose_engine(a, log) == "sequential"
     b = _upscale("--mode", "sequential", "--compiled")
-    _mode_as_flag(b)
+    mode_as_flag(b)
     assert choose_engine(b, log) is None              # two engines asked: refused, as two flags are on `run`
 
 

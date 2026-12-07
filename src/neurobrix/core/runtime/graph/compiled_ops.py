@@ -17,11 +17,10 @@ ZERO DEPENDENCY: This module does NOT import from sequential_dispatcher.py
 """
 
 import math
-import torch
-import torch.nn.functional as F
 
 from neurobrix.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
 from typing import Any, Callable, Dict, Optional
+from neurobrix import branch_door
 
 
 # Row-stride alignment the memory-efficient attention kernel wants on its bias
@@ -45,6 +44,7 @@ def _cast_attn_mask(mask, query):
     and shape are unchanged; the kernel reads the same numbers (2026-09-05:
     0.29 s of copies per 20-step PixArt request).
     """
+    torch = branch_door.library("torch")
     if mask is None or not isinstance(mask, torch.Tensor):
         return mask
     if mask.dtype == torch.bool or mask.dim() == 0:
@@ -91,10 +91,11 @@ def _mask_axis_short(mask_extent: int, seq: int) -> bool:
 # (no consumer in an inference graph). Cached: a fresh torch.tensor(0, device=)
 # per call is a pageable host-to-device copy followed by a stream sync.
 _PLACEHOLDER_PHILOX: Dict[Any, tuple] = {}
-_PLACEHOLDER_ZEROS: Dict[tuple, torch.Tensor] = {}
+_PLACEHOLDER_ZEROS: Dict[tuple, Any] = {}
 
 
 def _placeholder_philox(device) -> tuple:
+    torch = branch_door.library("torch")
     key = str(device)
     pair = _PLACEHOLDER_PHILOX.get(key)
     if pair is None:
@@ -104,7 +105,8 @@ def _placeholder_philox(device) -> tuple:
     return pair
 
 
-def _placeholder_zeros(shape, device, dtype) -> torch.Tensor:
+def _placeholder_zeros(shape, device, dtype) -> Any:
+    torch = branch_door.library("torch")
     key = (tuple(shape), str(device), dtype)
     t = _PLACEHOLDER_ZEROS.get(key)
     if t is None:
@@ -150,6 +152,7 @@ def _safe_is_causal(val: Any) -> bool:
     CRITICAL: Flex FlowMatch passes is_causal as a tensor. DtypeEngine may
     downcast it to fp16. Must extract bool value or default to False.
     """
+    torch = branch_door.library("torch")
     if isinstance(val, bool):
         return val
     if isinstance(val, torch.Tensor):
@@ -161,6 +164,7 @@ def _safe_is_causal(val: Any) -> bool:
 
 def _safe_dropout(val: Any) -> float:
     """Convert dropout_p to Python float. Handles tensor and numeric args."""
+    torch = branch_door.library("torch")
     if isinstance(val, (int, float)):
         return float(val)
     if isinstance(val, torch.Tensor):
@@ -170,6 +174,7 @@ def _safe_dropout(val: Any) -> float:
 
 def _tensor_to_int(val: Any) -> Any:
     """Convert 0-d tensor to Python int if needed."""
+    torch = branch_door.library("torch")
     if isinstance(val, torch.Tensor) and val.ndim == 0:
         return int(val.item())
     return val
@@ -194,7 +199,7 @@ class CompiledOpResolver:
     No dependency on NativeATenDispatcher.
     """
 
-    def __init__(self, device: torch.device, dtype: torch.dtype, graph_dtype: Optional[torch.dtype] = None,
+    def __init__(self, device: Any, dtype: Any, graph_dtype: Optional[Any] = None,
                  amp_enabled: bool = True, use_triton: bool = False,
                  activations_fp16_safe: bool = False, fp32_op_uids=None,
                  narrow_op_uids=None, hardware=None, attention_budget=None):
@@ -328,6 +333,7 @@ class CompiledOpResolver:
         after the other and holds an intermediate beside its input and output — HAT-S at 2048 px on 16 GB, the
         shifted-window roll held three 2 304 MB maps where its price holds two (2026-10-22). The Triton engine's
         `roll_wrapper` does the same, by its own code (R30)."""
+        torch = branch_door.library("torch")
         from itertools import product
 
         def roll_one_output(x, shifts, dims=()):
@@ -369,6 +375,7 @@ class CompiledOpResolver:
         For these cases, we MUST passthrough the input - the [0] output shape
         is a builder bug, not the actual expected output.
         """
+        torch = branch_door.library("torch")
         output_shapes = attrs.get("output_shapes", [])
         input_shapes = attrs.get("input_shapes", [])
         expected_output_shape = output_shapes[0] if output_shapes else None
@@ -413,6 +420,7 @@ class CompiledOpResolver:
 
     def _make_rsqrt(self) -> Callable:
         """Create stable rsqrt function that prevents division by zero."""
+        torch = branch_door.library("torch")
         def rsqrt_stable(inp):
             if isinstance(inp, torch.Tensor):
                 clamped = torch.clamp(inp, min=1e-10)
@@ -426,13 +434,13 @@ class CompiledOpResolver:
         (`graph/run_generator`: the one that draws the initial and scheduler
         noise, as the vendor pipeline's single generator); else, on a run
         with none (seedless), torch's global stream."""
+        torch = branch_door.library("torch")
         is_uniform = op_name in ("rand", "rand_like")
         is_like = op_name.endswith("_like")
         aten_fn = getattr(torch.ops.aten, op_name)
 
         def pinned_rand(*args, **kwargs):
-            from nbxtensor.random.rng_pin import (
-                pinned_seed, pinned_normal, pinned_uniform)
+            pinned_seed, pinned_normal, pinned_uniform = branch_door.library("nbxtensor.random.rng_pin", "pinned_seed", "pinned_normal", "pinned_uniform")
             from neurobrix.core.runtime.graph import run_generator
             if is_like and args and isinstance(args[0], torch.Tensor):
                 ref = args[0]
@@ -509,6 +517,7 @@ class CompiledOpResolver:
 
     def _make_squeeze_unsqueeze(self, op_name: str) -> Callable:
         """Create squeeze/unsqueeze wrapper that converts dim to Python int."""
+        torch = branch_door.library("torch")
         if op_name == "squeeze":
             raw_op = torch.squeeze
         else:
@@ -527,6 +536,7 @@ class CompiledOpResolver:
 
     def _make_transpose(self) -> Callable:
         """Create transpose wrapper that converts dims to Python ints."""
+        torch = branch_door.library("torch")
         raw_op = torch.transpose
 
         def transpose_wrapper(input_tensor, dim0, dim1):
@@ -537,6 +547,7 @@ class CompiledOpResolver:
 
     def _make_split_chunk(self, op_name: str) -> Callable:
         """Create split/chunk wrapper that converts args to Python ints."""
+        torch = branch_door.library("torch")
         raw_op = torch.split if op_name == "split" else torch.chunk
 
         def split_wrapper(input_tensor, split_size_or_sections, dim=0):
@@ -551,6 +562,7 @@ class CompiledOpResolver:
 
         ATen signature: torch.embedding(weight, indices, ...)
         """
+        torch = branch_door.library("torch")
         raw_op = torch.embedding
 
         def embedding_wrapper(weight, indices, *args, **kwargs):
@@ -562,6 +574,7 @@ class CompiledOpResolver:
 
     def _make_gather_index_select(self, op_name: str) -> Callable:
         """Create gather/index_select wrapper with int conversion."""
+        torch = branch_door.library("torch")
         if op_name == "gather":
             raw_op = torch.gather
         else:
@@ -576,6 +589,7 @@ class CompiledOpResolver:
 
     def _make_scatter_ops(self, op_name: str) -> Callable:
         """Create scatter/scatter_add/index_add wrapper with int conversion."""
+        torch = branch_door.library("torch")
         if op_name == "scatter":
             raw_op = torch.scatter
         elif op_name == "scatter_add":
@@ -656,6 +670,7 @@ class CompiledOpResolver:
 
         NeuroBrix executes the op as built. DtypeEngine handles dtype.
         """
+        torch = branch_door.library("torch")
         raw_name = op_name.replace("aten::", "")
         base_name = raw_name.split(".")[0]
 
@@ -781,6 +796,7 @@ class CompiledOpResolver:
         Graph contains hardcoded output_size from build time. When scale factors
         are available, we recompute output_size from actual input dimensions.
         """
+        F = branch_door.library("torch.nn.functional")
         raw_op = F.interpolate
         is_1d = op_name.endswith("1d")
         # "_upsample_nearest_exact{1,2}d" → F.interpolate mode "nearest-exact"
@@ -852,6 +868,7 @@ class CompiledOpResolver:
             input_sizes[dim] = (n_windows - 1) * step + size.
         Mirror of the as_strided framing recompute.
         """
+        torch = branch_door.library("torch")
         def unfold_backward_wrapper(grad, input_sizes, dim, size, step, *args, **kwargs):
             input_sizes = list(input_sizes)
             if (isinstance(dim, int) and isinstance(size, int) and isinstance(step, int)
@@ -871,6 +888,7 @@ class CompiledOpResolver:
         product, frozen at the frugal build size, e.g. 550 = 5*10*11 against
         a runtime 3*60*90). Mirror of the sequential dispatcher's fix (R30).
         """
+        torch = branch_door.library("torch")
         def native_group_norm(x, weight, bias, n, c, hxw, groups, eps,
                               *args, **kwargs):
             if isinstance(x, torch.Tensor):
@@ -889,6 +907,7 @@ class CompiledOpResolver:
         LIVE input so the framing tracks the variable frame axis. Non-framing
         as_strided (stride[-1] != 1 or non-3D) passes through unchanged.
         """
+        torch = branch_door.library("torch")
         def as_strided_wrapper(input_tensor, size=None, stride=None,
                                storage_offset=0, *args, **kwargs):
             if (isinstance(size, (list, tuple)) and isinstance(stride, (list, tuple))
@@ -932,6 +951,7 @@ class CompiledOpResolver:
         Gemma2 creates scalar -inf tensors for attention masking, then tries
         to cat them. 0-dimensional tensors cannot be concatenated.
         """
+        torch = branch_door.library("torch")
         def cat_wrapper(tensors, dim=0, *args, **kwargs):
             if isinstance(tensors, (list, tuple)):
                 # Filter out 0-dimensional and empty tensors
@@ -1007,6 +1027,7 @@ class CompiledOpResolver:
 
     def _make_pack_padded_sequence(self) -> Callable:
         """pack_padded_sequence — memory layout change, no arithmetic."""
+        torch = branch_door.library("torch")
         def pack_padded(inp, lengths, batch_first=False):
             return torch.nn.utils.rnn.pack_padded_sequence(
                 inp, lengths.cpu(), batch_first=batch_first)
@@ -1035,6 +1056,7 @@ class CompiledOpResolver:
         In triton mode: crash. cuDNN is not Triton.
         In native mode: dtype alignment + aten dispatch.
         """
+        torch = branch_door.library("torch")
         if self.use_triton:
             def cudnn_rnn_crash(*args, **kwargs):
                 raise RuntimeError(
@@ -1077,6 +1099,8 @@ class CompiledOpResolver:
 
     def _get_pytorch_op(self, op_name: str) -> Callable:
         """Resolve op via PyTorch (native/compiled mode only)."""
+        torch = branch_door.library("torch")
+        F = branch_door.library("torch.nn.functional")
         if op_name in self._op_cache:
             return self._op_cache[op_name]
 

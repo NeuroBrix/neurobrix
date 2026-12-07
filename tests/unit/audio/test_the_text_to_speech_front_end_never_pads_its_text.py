@@ -62,7 +62,7 @@ def test_the_triton_front_end_hands_the_text_at_its_own_length(monkeypatch, n):
 @pytest.mark.parametrize("n", LENGTHS)
 def test_the_pytorch_front_end_hands_the_text_at_its_own_length(monkeypatch, n):
     pytest.importorskip("torch")
-    from neurobrix.core import audio_frontend as fe
+    from neurobrix.pytorch.core import audio_frontend as fe
     monkeypatch.setattr(fe, "_load_voicepack", lambda engine, count, device: None)
     _a_text_of(monkeypatch, n)
     engine, r = _engine("cpu")

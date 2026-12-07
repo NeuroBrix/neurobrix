@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.separation import sepc_copy_marks
+
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "src"
 TOOL = REPO / "tools" / "r33_import_without_torch.py"
@@ -37,7 +39,7 @@ ORCHESTRATOR_MODULES = [
     "neurobrix.core.module.scheduler.base",
     "neurobrix.core.dtype",
     "neurobrix.core.dtype.config",
-    "neurobrix.core.dtype.converter",
+    "neurobrix.pytorch.core.dtype.converter",
     "neurobrix.core.runtime.graph",
     "neurobrix.pytorch.prism.cpu_config",
     "neurobrix.pytorch.prism",
@@ -70,13 +72,13 @@ ORCHESTRATOR_MODULES = [
     "neurobrix.core.module.tokenizer.sp_tokenizer",
     "neurobrix.core.module.tokenizer.factory",
     "neurobrix.core.module.vision.input_processor",
-    "neurobrix.core.module.audio.input_processor",
+    "neurobrix.pytorch.core.module.audio.input_processor",
     "neurobrix.cli.commands.run",
     "neurobrix.cli.commands.upscale",
     "neurobrix.core.module.text",
     "neurobrix.core.module.text.processor",
     "neurobrix.core.runtime.output_dispatch",
-    "neurobrix.core.module.audio.output_processor",
+    "neurobrix.triton.core.module.audio.output_processor",
     "neurobrix.serving.engine",
     # the absent-weight rule both engines' loaders and binds apply (2026-10-04)
     "neurobrix.nbx.weight_presence",
@@ -89,10 +91,13 @@ def _run(names, extra_path=None):
     return subprocess.run([sys.executable, str(TOOL), *names], capture_output=True, text=True, env=env)
 
 
-def test_the_shared_orchestrator_imports_without_torch():
-    proc = _run(ORCHESTRATOR_MODULES)
+@pytest.mark.parametrize("module", sepc_copy_marks.params("torch_at_import_under_triton", ORCHESTRATOR_MODULES,
+                                                           walks_all=False))
+def test_the_shared_orchestrator_imports_without_torch(module):
+    names = [module]                 # one case per module: the branch copies SEP-c cleans are marked
+    proc = _run(names)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr[-3000:]}"
-    assert f"{len(ORCHESTRATOR_MODULES)}/{len(ORCHESTRATOR_MODULES)} imported without torch" in proc.stdout
+    assert f"{len(names)}/{len(names)} imported without torch" in proc.stdout
 
 
 def test_the_gate_is_seen_failing_on_an_injected_import(tmp_path):

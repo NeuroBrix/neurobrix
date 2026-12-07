@@ -101,7 +101,7 @@ def test_the_writer_stamps_the_same_identity_the_reader_expects():
     """One door: `certify._backend()` writes what `running_generator()` reads.
     Two hands and two spellings is how ec938641's gate refused all 945."""
     _target_or_skip()
-    from neurobrix.kernels.autotune_certify import _backend
+    from neurobrix.triton.kernels.autotune_certify import _backend
     written = proof_backend({"backend": _backend()})
     assert written == running_generator(), (
         f"the certifier stamps {written!r} but the gate expects "

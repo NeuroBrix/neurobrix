@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 
 @pytest.fixture(autouse=True, scope="module")
 def _profile():
-    from neurobrix.kernels import autotune_certify as Z
+    from neurobrix.triton.kernels import autotune_certify as Z
     Z._bind_hardware_profile()
 
 

@@ -59,7 +59,7 @@ def test_the_entry_the_served_directory_already_holds_is_refused():
 
 
 def test_a_kernel_the_table_does_not_name_is_answered_none_never_guessed():
-    assert degenerate_extent("neurobrix.kernels.ops.rms_norm.rms_norm_kernel", (0, 0, 0)) is None
+    assert degenerate_extent("neurobrix.triton.kernels.ops.rms_norm.rms_norm_kernel", (0, 0, 0)) is None
 
 
 def test_the_recorder_consults_the_refusal_and_writes_nothing(tmp_path, monkeypatch):

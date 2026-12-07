@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from neurobrix.core.flow.vlm import VLMEngine
+from neurobrix.pytorch.core.flow.vlm import VLMEngine
 
 
 def test_the_compiled_head_casts_the_hidden_row_never_the_weight(monkeypatch):

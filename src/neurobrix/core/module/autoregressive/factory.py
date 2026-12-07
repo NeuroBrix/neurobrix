@@ -76,11 +76,11 @@ class AutoregressiveFactory:
             return cls._CLASS_CACHE[cache_key]
 
         # Import the module
-        import importlib
-        full_module = f"neurobrix.core.module.autoregressive.{module_path}"
+        from neurobrix import branch_door
+        full_module = f"neurobrix.pytorch.core.module.autoregressive.{module_path}"
 
         try:
-            module = importlib.import_module(full_module)
+            module = branch_door.library(full_module)
             generator_class = getattr(module, class_name)
             cls._CLASS_CACHE[cache_key] = generator_class
             return generator_class

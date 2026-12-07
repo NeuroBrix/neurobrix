@@ -162,7 +162,7 @@ def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import _configs as CF
     from nbxtensor.ops.matmul import matmul_kernel
-    from neurobrix.kernels import autotune_certify as A
+    from neurobrix.triton.kernels import autotune_certify as A
     from nbxtensor.dtype.nbx_dtype import NBXDtype as D
     # the card's own profile, as the CLI binds it — for this test only: left bound, it changed the allocator tests
     # that follow in the directory (their pool read the card's profile, 16 red, 2026-11-04)

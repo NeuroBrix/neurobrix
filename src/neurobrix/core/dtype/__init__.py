@@ -25,7 +25,6 @@ from neurobrix.core.dtype.config import (
 )
 
 # Converter - safe conversion functions
-from neurobrix.core.dtype.converter import safe_dtype_convert
 
 # DtypeEngine (the ATen branch's engine) and the torch dtype maps resolve
 # on request: a --triton process imports this package for the string
@@ -56,3 +55,9 @@ __all__ = [
     # DtypeEngine
     "DtypeEngine",
 ]
+
+
+# SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__, "pytorch", members={"safe_dtype_convert": "converter"}, fallback=__getattr__)

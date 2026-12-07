@@ -18,24 +18,8 @@ Samplers:
 - GreedySampler: Deterministic greedy decoding
 """
 
-from neurobrix.core.module.autoregressive.generator import (
-    AutoregressiveGenerator,
-    VQImageGenerator,
-    GenerationState,
-)
 from neurobrix.core.module.autoregressive.factory import AutoregressiveFactory
-from neurobrix.core.module.autoregressive.samplers import (
-    SamplerBase,
-    SamplerConfig,
-    CombinedSampler,
-    TopPSampler,
-    TopKSampler,
-    TemperatureSampler,
-    GreedySampler,
-    RepetitionPenaltySampler,
-    sample_top_k,
-    sample_top_p,
-)
+from neurobrix.core.module.autoregressive.samplers import SamplerConfig
 
 __all__ = [
     # Generators
@@ -56,3 +40,13 @@ __all__ = [
     "sample_top_k",
     "sample_top_p",
 ]
+
+# SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__, "pytorch", members={"AutoregressiveGenerator": "generator", "VQImageGenerator": "generator", "GenerationState": "generator"})
+
+# SEP-b scaffold: names of submodules split between the branches, read through the branch door on first use (the process's branch)
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__, members={"SamplerBase": "samplers", "CombinedSampler": "samplers", "TopPSampler": "samplers", "TopKSampler": "samplers", "TemperatureSampler": "samplers", "GreedySampler": "samplers", "RepetitionPenaltySampler": "samplers", "sample_top_k": "samplers", "sample_top_p": "samplers"}, fallback=__getattr__)

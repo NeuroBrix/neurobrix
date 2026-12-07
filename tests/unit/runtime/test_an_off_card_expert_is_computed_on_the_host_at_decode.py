@@ -17,7 +17,7 @@ torch = pytest.importorskip("torch")
 
 from neurobrix.core.runtime.expert_residency import ExpertResidency   # noqa: E402
 from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence   # noqa: E402
-from neurobrix.core.runtime.graph.expert_store import TorchExpertStore   # noqa: E402
+from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore   # noqa: E402
 
 E, TOP_K, H, F = 6, 2, 16, 8
 

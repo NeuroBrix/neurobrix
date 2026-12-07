@@ -24,6 +24,7 @@ import tempfile
 import json
 import os
 import re
+from neurobrix import branch_door
 
 if TYPE_CHECKING:
     from nbx import NBXContainer
@@ -155,7 +156,7 @@ class SPTokenizer:
         if kwargs.get("return_tensors") == "pt":
             # The caller asked for the ATen branch's container (its text
             # preprocessor); the Triton branch never asks (R33).
-            import torch
+            torch = branch_door.library("torch")
             return {"input_ids": torch.from_numpy(ids), "attention_mask": torch.from_numpy(mask)}
         return {"input_ids": ids, "attention_mask": mask}
 
@@ -508,7 +509,7 @@ class BPETokenizer:
         if kwargs.get("return_tensors") == "pt":
             # The caller asked for the ATen branch's container (its text
             # preprocessor); the Triton branch never asks (R33).
-            import torch
+            torch = branch_door.library("torch")
             return {"input_ids": torch.from_numpy(ids), "attention_mask": torch.from_numpy(mask)}
         return {"input_ids": ids, "attention_mask": mask}
 
@@ -988,7 +989,7 @@ class HFTokenizer:
         if kwargs.get("return_tensors") == "pt":
             # The caller asked for the ATen branch's container (its text
             # preprocessor); the Triton branch never asks (R33).
-            import torch
+            torch = branch_door.library("torch")
             return {"input_ids": torch.from_numpy(ids), "attention_mask": torch.from_numpy(mask)}
         return {"input_ids": ids, "attention_mask": mask}
 
@@ -1217,7 +1218,7 @@ class TiktokenTokenizer:
             ids = [self._bos_id] + ids
 
         if return_tensors == "pt":
-            import torch
+            torch = branch_door.library("torch")
             return torch.tensor([ids], dtype=torch.long)
         return ids
 
@@ -1285,7 +1286,7 @@ class TekkenTokenizer:
                return_tensors: Optional[str] = None, **kwargs) -> Any:
         ids = self._inner.encode(text, bos=add_special_tokens, eos=False)
         if return_tensors == "pt":
-            import torch
+            torch = branch_door.library("torch")
             return torch.tensor([ids], dtype=torch.long)
         return ids
 

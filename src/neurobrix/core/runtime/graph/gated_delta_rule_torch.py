@@ -22,27 +22,28 @@ Outputs:
 """
 from __future__ import annotations
 
-from typing import Optional, Tuple, Union
+from typing import Optional, Tuple, Union, Any
+from neurobrix import branch_door
 
-import torch
-import torch.nn.functional as F
 
 _CHUNK_SIZE = 64
 
 
-def _l2_norm_f32(x: torch.Tensor, eps: float) -> torch.Tensor:
+def _l2_norm_f32(x: Any, eps: float) -> Any:
+    torch = branch_door.library("torch")
     return x * torch.rsqrt((x * x).sum(dim=-1, keepdim=True) + eps)
 
 
 def _serial_recurrence(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    g: torch.Tensor,
-    beta: torch.Tensor,
-    state: Optional[torch.Tensor],
-) -> Tuple[torch.Tensor, torch.Tensor]:
+    q: Any,
+    k: Any,
+    v: Any,
+    g: Any,
+    beta: Any,
+    state: Optional[Any],
+) -> Tuple[Any, Any]:
     """Direct float32 recurrence for ``L < _CHUNK_SIZE`` (including decode ``L = 1``)."""
+    torch = branch_door.library("torch")
     B, L, Hv, dk = q.shape
     dv = v.shape[-1]
     s = (
@@ -65,10 +66,11 @@ def _serial_recurrence(
 
 
 def _solve_chunk_wy(
-    k_c: torch.Tensor, v_c: torch.Tensor, g_c: torch.Tensor, b_c: torch.Tensor,
-    chunk_size: int, device: torch.device,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    k_c: Any, v_c: Any, g_c: Any, b_c: Any,
+    chunk_size: int, device: Any,
+) -> Tuple[Any, Any, Any, Any]:
     """Solve the intra-chunk WY triangular system (I + A) W = diag(beta*exp(gc)) K and (I + A) U = diag(beta) V."""
+    torch = branch_door.library("torch")
     gc = g_c.cumsum(dim=-1)
     diff = gc.unsqueeze(-1) - gc.unsqueeze(-2)
     lower_mask = torch.tril(torch.ones((chunk_size, chunk_size), dtype=torch.bool, device=device))
@@ -87,14 +89,16 @@ def _solve_chunk_wy(
 
 
 def _chunked_recurrence(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    g: torch.Tensor,
-    beta: torch.Tensor,
-    state: Optional[torch.Tensor],
-) -> Tuple[torch.Tensor, torch.Tensor]:
+    q: Any,
+    k: Any,
+    v: Any,
+    g: Any,
+    beta: Any,
+    state: Optional[Any],
+) -> Tuple[Any, Any]:
     """WY-form chunked float32 recurrence for arbitrary ``L >= _CHUNK_SIZE``."""
+    torch = branch_door.library("torch")
+    F = branch_door.library("torch.nn.functional")
     chunk_size = _CHUNK_SIZE
     B, L, Hv, dk = q.shape
     dv = v.shape[-1]
@@ -158,19 +162,20 @@ def _chunked_recurrence(
 
 
 def execute_gated_delta_rule_torch(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    g: torch.Tensor,
-    beta: torch.Tensor,
-    state: Optional[torch.Tensor] = None,
+    q: Any,
+    k: Any,
+    v: Any,
+    g: Any,
+    beta: Any,
+    state: Optional[Any] = None,
     *,
     qk_l2norm: bool = True,
     eps: float = 1e-6,
     scale: Optional[float] = None,
     return_state: bool = False,
-) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+) -> Union[Any, Tuple[Any, Any]]:
     """Execute ``custom::gated_delta_rule`` in PyTorch for any ``L >= 1``."""
+    torch = branch_door.library("torch")
     B, L, Hk, dk = q.shape
     Hv = v.shape[2]
     if Hk <= 0 or Hv % Hk != 0:

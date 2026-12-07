@@ -4,7 +4,9 @@ The owner's rule (Hocine Benkelaya, 2026-11-10): the code is written in bricks �
 named component with one responsibility and a written contract. This tool is its guard 6. It decides nothing about a
 design (the design page and the other agent's reread do); it counts, in the packages `tools/brick_ratchet.json` names:
 
-  length     a function's CODE lines — no docstring, no comment-only line, no blank line;
+  length     a function's CODE lines — no docstring, no comment-only line, no blank line, no door-binding line
+             (`x = branch_door.library("m")`: the import it replaces, moved from the module's top into the function;
+             the module's count leaves it out too, so moving an import there never reads as growth);
   depth      the if / for / while / try nested inside one function (an `elif` and a `with` add none);
   direction  an import against the declared direction between components (the json's `direction` table);
   private    a private name taken from another module (`from x import _name`);
@@ -19,6 +21,10 @@ design (the design page and the other agent's reread do); it counts, in the pack
 Two tiers. NEW code is held to the limits of its package (the json: today's 95th percentile, dated; lowered when the
 percentile falls, never raised). EXISTING offenders are listed in `tools/brick_ratchet.baseline.json`: none may grow,
 none may be added, and one that no longer offends must leave the list (`--update` rewrites it, downward only).
+A package's `sep_c_copy` section in the baseline holds, in the same shapes, the findings of the branch copies the
+separation leaves for its cleanup step: `check` accepts an entry there exactly like a baseline entry, `--update` keeps
+the section but only shrinks it (an entry no longer found leaves; it never adds one), and the release gate refuses a
+release while it holds anything.
 A `@...jit` kernel body is exempt from the length limit — one loop nest is one kernel — recognised by its decorator.
 
 TWINS (the owner's founding rules, RED_LINES.md line 19: the same mathematics once per branch is by design, not a
@@ -91,6 +97,20 @@ def depth(node: ast.AST, at: int = 0) -> int:
             step = 1 if isinstance(child, _BRANCH) and not elif_ else 0
             deepest = max(deepest, depth(child, at + step))
     return deepest
+
+
+def door_binding_lines(tree: ast.AST) -> set:
+    """The lines that hold nothing but door bindings (`x = branch_door.library("m")`, `a, b = ...library("m", "a",
+    "b")`, `branch_door.library("a.b")`): each is the import it replaces, never a function's length; a line that holds
+    any other statement too stays counted."""
+    door, other = set(), set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.stmt) or hasattr(node, "body") or hasattr(node, "cases"):   # compound: its lines
+            continue
+        value = node.value if isinstance(node, (ast.Assign, ast.Expr)) else None
+        span = set(range(node.lineno, node.end_lineno + 1))
+        (door if isinstance(value, ast.Call) and _door_library(value) else other).update(span)
+    return door - other
 
 
 def _is_kernel(fn: ast.AST) -> bool:
@@ -181,7 +201,23 @@ def _bindings(tree: ast.AST) -> dict:
         elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
             for alias in node.names:
                 out[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and _door_library(node.value):
+            # `x = branch_door.library("m")` is `import m as x`; `a, b = ...library("m", "a", "b")` is
+            # `from m import a, b` (the door's pass-through read of a library, step b of the separation)
+            args = [a.value for a in node.value.args]
+            targets = node.targets[0].elts if isinstance(node.targets[0], ast.Tuple) else node.targets
+            dotted = [args[0]] if len(args) == 1 else [f"{args[0]}.{m}" for m in args[1:]]
+            for t, d in zip(targets, dotted):
+                if isinstance(t, ast.Name):
+                    out[t.id] = d
     return out
+
+
+def _door_library(call: ast.Call) -> bool:
+    f = call.func
+    name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+    return name == "library" and bool(call.args) and all(isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                                         for a in call.args)
 
 
 def _chain(node: ast.AST):
@@ -355,7 +391,7 @@ def measure(repo: Path = REPO, config: dict = None) -> dict:
             if (orig := original_of(rel, lambda r: (repo / r).is_file())) is not None:
                 st["twins"][rel] = orig
             tree = ast.parse(source)
-            held = code_lines(source, tree)
+            held = code_lines(source, tree) - door_binding_lines(tree)
             for key, length, deep, kernel in _functions(tree, held):
                 st["functions"][f"{rel}::{key}"] = [length, deep, kernel]
             module = _module_name(path, root, pkg["top"])
@@ -458,11 +494,46 @@ def _seq(value):
     return value if isinstance(value, list) else [value]
 
 
+SEP_C_COPY = "sep_c_copy"
+_LISTED, _KEYED = ("private", "direction", "mute"), ("functions", "modules")
+
+
+def _with_copies(base: dict, copies: dict) -> dict:
+    """A package's baseline with its `sep_c_copy` entries added: each is accepted exactly like a baseline entry."""
+    out = dict(base)
+    for kind in _LISTED:
+        out[kind] = list(base.get(kind, [])) + [x for x in copies.get(kind, []) if x not in base.get(kind, [])]
+    for kind in _KEYED:
+        out[kind] = {**copies.get(kind, {}), **base.get(kind, {})}
+    return out
+
+
+def updated(found: dict, baseline: dict) -> dict:
+    """The baseline `--update` writes: today's offenders, each package's `sep_c_copy` section kept but only shrunk
+    (an entry still found stays there at today's figure, one no longer found leaves, none is ever added), its entries
+    kept out of the package's own lists."""
+    out = {}
+    for name, now in found.items():
+        sep = ((baseline or {}).get(name) or {}).get(SEP_C_COPY)
+        out[name] = dict(now)
+        if sep is None:
+            continue
+        kept = {kind: [x for x in sep.get(kind, []) if x in now[kind]] for kind in _LISTED if kind in sep}
+        kept |= {kind: {k: now[kind][k] for k in sep.get(kind, {}) if k in now[kind]} for kind in _KEYED if kind in sep}
+        for kind in _LISTED:
+            out[name][kind] = [x for x in now[kind] if x not in kept.get(kind, [])]
+        for kind in _KEYED:
+            out[name][kind] = {k: v for k, v in now[kind].items() if k not in kept.get(kind, {})}
+        out[name][SEP_C_COPY] = kept
+    return out
+
+
 def check(found: dict, baseline: dict) -> list:
     """Every refusal, by name: what is worse than the baseline, then what the baseline lists that no longer offends."""
     worse, stale = [], []
     for name, now in found.items():
         base = baseline.get(name) or {"functions": {}, "private": [], "direction": [], "reach": 0, "modules": {}, "mute": []}
+        base = _with_copies(base, base.get(SEP_C_COPY, {}))
         twins = now.get("twins", {})
         worse += _tensor_grown(name, now["tensor_logic"], base.get("tensor_logic", {}), twins)
         worse += [f"{name} tensor logic: {m} — a JUSTIFIED entry must match its file exactly (remove it when its hits "
@@ -545,7 +616,7 @@ def main(argv=None) -> int:
         if worse:
             print("\n".join(worse), file=sys.stderr)
             return 1
-        BASELINE.write_text(json.dumps(found, indent=1, sort_keys=True) + "\n")
+        BASELINE.write_text(json.dumps(updated(found, baseline), indent=1, sort_keys=True) + "\n")
         return 0
     if baseline is None:
         print(f"{BASELINE} does not exist: run --update once to record today's state", file=sys.stderr)

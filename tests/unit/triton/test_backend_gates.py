@@ -34,10 +34,12 @@ def test_run_command_imports_both_gates():
 
     from neurobrix.cli import engine_choice
     from neurobrix.cli.commands import run as run_cmd
-    from neurobrix.cli.commands import upscale as upscale_cmd
+    from neurobrix.pytorch.cli.commands import upscale as upscale_pytorch
+    from neurobrix.triton.cli.commands import upscale as upscale_triton
 
     # run and upscale choose their engine through the one rule (cli/engine_choice.py), which holds the gates
-    for cmd in (run_cmd, upscale_cmd):
+    # (upscale's command lives in both branch copies: each is read)
+    for cmd in (run_cmd, upscale_pytorch, upscale_triton):
         assert "choose_engine(" in inspect.getsource(cmd), cmd.__name__
     source = inspect.getsource(engine_choice)
     assert "ensure_triton_metal_or_raise" in source

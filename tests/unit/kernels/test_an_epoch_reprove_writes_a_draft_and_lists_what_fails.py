@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from nbxtensor.ops import autotune_certified as C
-from neurobrix.kernels import autotune_certify as CF
+from neurobrix.triton.kernels import autotune_certify as CF
 
 QUAL = "pkg.mod.toy_kernel"
 

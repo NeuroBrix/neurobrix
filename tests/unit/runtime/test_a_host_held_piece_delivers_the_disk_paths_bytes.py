@@ -95,7 +95,7 @@ def _piece(pinned=True):
 @pytest.fixture
 def native(monkeypatch, tmp_path):
     torch = pytest.importorskip("torch")
-    from neurobrix.core.io import weight_loader as wl
+    from neurobrix.pytorch.core.io import weight_loader as wl
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     from neurobrix.pytorch.strategies import pinned_block as pb
     root = _container(tmp_path)

@@ -33,8 +33,8 @@ class _Tuner:
 @pytest.fixture
 def rig(monkeypatch, tmp_path):
     tuner = _Tuner()
-    monkeypatch.setattr(atc, "_autotuners", lambda: iter([("neurobrix.kernels.ops.fake.fake_kernel", tuner)]))
-    monkeypatch.setattr(atc, "_arch_fingerprint", lambda: "cuda-70")
+    monkeypatch.setattr(atc, "_autotuners", lambda: iter([("neurobrix.triton.kernels.ops.fake.fake_kernel", tuner)]))
+    monkeypatch.setattr(atc, "arch_fingerprint", lambda: "cuda-70")
     # the generator too, as the arch: on a host with no visible device it cannot be named, and an
     # unnamed generator has no artifact (91672434) — the rig would then test nothing but that refusal
     monkeypatch.setattr(atc, "_running_generator", lambda: "triton 3.8.0 cuda-70")
@@ -61,7 +61,7 @@ def test_a_swept_key_is_captured_with_its_margin_and_seeded_back(rig):
     atc.note_timings(tuner, key, {tuner.configs[0]: 1.0, tuner.configs[1]: 1.3})
     assert atc.capture() == 1
     doc = json.load(open(atc._artifact_path()))
-    rec = doc["neurobrix.kernels.ops.fake.fake_kernel::" + repr(key)]
+    rec = doc["neurobrix.triton.kernels.ops.fake.fake_kernel::" + repr(key)]
     assert rec["kwargs"] == {"BLOCK_M": 64, "BLOCK_N": 64}
     assert rec["timing"]["best_ms"] == 1.0 and abs(rec["timing"]["margin"] - 0.3) < 1e-9
     tuner.cache.clear()
@@ -71,7 +71,7 @@ def test_a_swept_key_is_captured_with_its_margin_and_seeded_back(rig):
 def test_the_membership_gate_refuses_a_config_outside_the_kernels_space(rig):
     tuner, tmp = rig
     os.makedirs(atc._DIR, exist_ok=True)
-    json.dump({"neurobrix.kernels.ops.fake.fake_kernel::(1, 2, 3, 'fp16', 'fp16', 'fp16')":
+    json.dump({"neurobrix.triton.kernels.ops.fake.fake_kernel::(1, 2, 3, 'fp16', 'fp16', 'fp16')":
                {"kwargs": {"BLOCK_M": 999, "BLOCK_N": 64}, "num_warps": 4, "num_stages": 2, "num_ctas": 1, "maxnreg": None}},
               open(atc._artifact_path(), "w"))
     assert atc.seed() == 0 and not tuner.cache

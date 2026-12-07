@@ -14,13 +14,9 @@ from __future__ import annotations
 
 from typing import Dict, Any, Optional, List
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
-
 from ..base import ComponentHandler, ComponentConfig
 from ..registry import register_handler
+from neurobrix import branch_door
 
 
 def _cat(tensors, dim):
@@ -32,7 +28,7 @@ def _cat(tensors, dim):
     """
     if hasattr(type(tensors[0]), 'cat'):
         return type(tensors[0]).cat(tensors, dim=dim)
-    import torch
+    torch = branch_door.library("torch")
     return torch.cat(tensors, dim=dim)
 
 
@@ -179,10 +175,10 @@ class TextEncoderComponentHandler(ComponentHandler):
 
     def finalize_embeddings(
         self,
-        hidden_state: torch.Tensor,
-        attention_mask: Optional[torch.Tensor] = None,
+        hidden_state: Any,
+        attention_mask: Optional[Any] = None,
         tokenizer_config: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, torch.Tensor]:
+    ) -> Dict[str, Any]:
         """
         Finalize embeddings after encoding.
 
@@ -201,7 +197,7 @@ class TextEncoderComponentHandler(ComponentHandler):
         Returns:
             Dict containing 'hidden_state' and 'attention_mask' (potentially modified)
         """
-        result: Dict[str, torch.Tensor] = {}
+        result: Dict[str, Any] = {}
         if tokenizer_config is None:
             result["hidden_state"] = hidden_state
             if attention_mask is not None:

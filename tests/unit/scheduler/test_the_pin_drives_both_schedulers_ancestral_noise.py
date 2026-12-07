@@ -30,7 +30,7 @@ def _step(torch, cls, eps, t, sample):
 
 def test_the_compiled_scheduler_adds_the_pinned_noise(monkeypatch):
     torch = pytest.importorskip("torch")
-    from neurobrix.core.module.scheduler.diffusion.euler import EulerAncestralDiscreteScheduler as E
+    from neurobrix.pytorch.core.module.scheduler.diffusion.euler import EulerAncestralDiscreteScheduler as E
     rng = np.random.default_rng(0)
     sample = torch.from_numpy(rng.standard_normal((1, 2, 4, 4)).astype(np.float32))
     eps = torch.from_numpy(rng.standard_normal((1, 2, 4, 4)).astype(np.float32))
@@ -48,7 +48,7 @@ def test_the_compiled_scheduler_adds_the_pinned_noise(monkeypatch):
 
 def test_both_engines_add_the_same_pinned_noise(monkeypatch):
     torch = pytest.importorskip("torch")
-    from neurobrix.core.module.scheduler.diffusion.euler import EulerAncestralDiscreteScheduler
+    from neurobrix.pytorch.core.module.scheduler.diffusion.euler import EulerAncestralDiscreteScheduler
     from neurobrix.triton.scheduler.euler import TritonEulerAncestralDiscreteScheduler
     from nbxtensor.tensor import NBXTensor
     rng = np.random.default_rng(1)
