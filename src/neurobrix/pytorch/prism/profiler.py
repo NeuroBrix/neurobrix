@@ -587,7 +587,7 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
 
     NOT applied to the compiled engine, by measurement owed and not by symmetry: there the view is
     free too, but on fp16 hardware a contraction outside an fp16-safe contract runs under
-    `DtypeEngine._make_fp32_wrapper` (core/dtype/engine.py), which copies EVERY float operand to
+    `DtypeEngine._make_fp32_wrapper` (pytorch/core/dtype/engine.py), which copies EVERY float operand to
     fp32 — the weight included, twice its fp16 bytes, per call. The transpose's bytes were the only
     price near that copy, so the compiled estimate keeps them until the copy is measured and priced
     as what it is.

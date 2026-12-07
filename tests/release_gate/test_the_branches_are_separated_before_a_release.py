@@ -2,16 +2,13 @@
 
 Step b of the separation splits every mixed module mechanically: the torch-bound code is copied verbatim into both
 branches, reached from the common path through a door stub, and what the copies still do wrong is recorded, not fixed.
-Six records hold that debt, and each is driven to zero by step c (SEP-c):
+Five records hold that debt, and each is driven to zero by step c (SEP-c):
   (a) the brick ratchet's `sep_c_copy` section (tools/brick_ratchet.baseline.json): the copies' findings it accepts;
   (b) tests/unit/separation/sepc_copy_modules.json: the copies the guards mark xfail(strict) per guard;
   (c) the door stubs: a `forward(...)` of neurobrix.branch_door anywhere in src/neurobrix outside branch_door.py;
   (d) the door's library reads: a `library(...)` of neurobrix.branch_door outside branch_door.py (the function-local
       library reads of the common code, P3 of step b);
-  (e) the PyTorch-only common files' marks: the common files and modules sepc_copy_modules.json's `census_shadow_common`
-      key marks xfail(strict) on rule common and the common smoke (their module-level torch reads; only the PyTorch
-      paths read them, after the engine choice: moving them into the PyTorch branch clears them);
-  (f) the door bindings that replaced a function-local import: sepc_copy_modules.json's `door_bindings_of_local_imports`
+  (e) the door bindings that replaced a function-local import: sepc_copy_modules.json's `door_bindings_of_local_imports`
       key (the slim scanner reads each as the function's body, as its import was).
 This test is RED while any of them holds anything, with each count named. It is not part of the unit suite (it lives
 outside tests/unit and carries no mark): the release workflow (.github/workflows/publish.yml) runs it before anything
@@ -28,7 +25,6 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src" / "neurobrix"
 DOOR = "neurobrix.branch_door"
-CENSUS = "census_shadow_common"
 LOCAL = "door_bindings_of_local_imports"
 
 
@@ -43,16 +39,11 @@ def _marks_data() -> dict:
 
 
 def copy_modules_marked() -> int:
-    return sum(len(g["items"]) for k, g in _marks_data().items() if isinstance(g, dict) and k not in (CENSUS, LOCAL))
+    return sum(len(g["items"]) for k, g in _marks_data().items() if isinstance(g, dict) and k != LOCAL)
 
 
 def local_import_bindings() -> int:
     return len(_marks_data().get(LOCAL, {}).get("items", []))
-
-
-def census_shadow_marks() -> int:
-    census = _marks_data().get(CENSUS, {})
-    return sum(len(census.get(guard, [])) for guard in ("rule_common", "import_smoke_common"))
 
 
 def _door_calls(tree: ast.AST, package: str, member: str = "forward") -> int:
@@ -92,7 +83,6 @@ def test_no_separation_scaffolding_is_left_at_a_release():
               "copy modules marked in sepc_copy_modules.json": copy_modules_marked(),
               "door stubs (forward) outside branch_door.py": door_stubs(),
               "door library reads (library) outside branch_door.py": door_stubs("library"),
-              "PyTorch-only common file marks in sepc_copy_modules.json": census_shadow_marks(),
               "door bindings of function-local imports in sepc_copy_modules.json": local_import_bindings()}
     assert not any(counts.values()), ("the separation's step b scaffolding still stands (SEP-c drives each to zero): "
                                       + "; ".join(f"{k}: {v}" for k, v in counts.items()))

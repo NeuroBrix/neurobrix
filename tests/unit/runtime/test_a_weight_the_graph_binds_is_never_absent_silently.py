@@ -325,7 +325,7 @@ def test_the_consumers_are_the_container_weights_an_op_reads():
 
 def test_compiled_bind_refuses_a_weight_the_graph_binds_and_nothing_fills():
     torch = _torch()
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     full = {"param::post_quant_conv.weight": torch.ones(4, 4, 1, 1),
             "param::post_quant_conv.bias": torch.zeros(4)}
     seq = CompiledSequence(_dag(), torch.device("cpu"), torch.float32)
@@ -368,7 +368,7 @@ def test_compiled_bind_refuses_before_its_defaults_fill_a_missing_norm():
     # The compiled bind fills an empty `.norm.` slot with ones/zeros. A norm weight the container
     # lacks must be refused BEFORE that, as --triton refuses it (it has no such default) — R30.
     torch = _torch()
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     dag = _dag()
     for old, new in (("post_quant_conv.weight", "block.0.norm.weight"),
                      ("post_quant_conv.bias", "block.0.norm.bias")):

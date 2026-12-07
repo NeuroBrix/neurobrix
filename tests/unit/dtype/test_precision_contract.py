@@ -10,7 +10,7 @@ validation_outputs/precision_census_2026_09_05 (the calibration).
 import pytest
 import torch
 
-from neurobrix.core.dtype.engine import DtypeEngine, _FP16_GEMM_OPS, _FP16_NEED_FP32
+from neurobrix.pytorch.core.dtype.engine import DtypeEngine, _FP16_GEMM_OPS, _FP16_NEED_FP32
 
 
 def _mm_out_dtype(engine: DtypeEngine, op_uid=None) -> torch.dtype:
@@ -173,7 +173,7 @@ def test_narrowable_set_follows_the_graph_consumers():
 
 
 def test_scalar_div_outside_an_island_runs_fp16_under_the_contract():
-    from neurobrix.core.dtype.engine import _scalar_divisor_is_plain
+    from neurobrix.pytorch.core.dtype.engine import _scalar_divisor_is_plain
     plain = {"args": [{"type": "tensor"}, {"type": "scalar", "value": 1.0}]}
     eps = {"args": [{"type": "tensor"}, {"type": "scalar", "value": 1e-15}]}
     tensor = {"args": [{"type": "tensor"}, {"type": "tensor", "tensor_id": "x"}]}

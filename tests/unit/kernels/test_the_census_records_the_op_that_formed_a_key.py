@@ -44,7 +44,8 @@ def test_a_shadow_records_the_op_of_each_key(tmp_path):
     rec = tmp_path / "keys"
     env = dict(os.environ)
     env.update({"CUDA_VISIBLE_DEVICES": "", "NBX_CENSUS": "1", "NBX_CENSUS_DEVICES": "1",
-                "NBX_KEY_RECORD": str(rec), "PYTHONPATH": str(REPO / "src")})
+                "NBX_KEY_RECORD": str(rec),
+                "PYTHONPATH": os.pathsep.join([str(REPO / "src")] + [p for p in [os.environ.get("PYTHONPATH")] if p])})
     r = subprocess.run([sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True, timeout=600)
     assert r.returncode == 0 and "OK" in r.stdout, r.stderr[-2000:]
     keys = rec.read_text().splitlines()

@@ -138,7 +138,7 @@ def _resolve_drain_policy(planned_cliff: Optional[int] = None):
     return cliff, floor, reserve, interval, count_limit
 
 
-# Same pattern as core/runtime/graph/compiled_sequence.BLOCK_RE and
+# Same pattern as pytorch/core/runtime/graph/compiled_sequence.BLOCK_RE and
 # triton/weight_loader.BLOCK_RE (single definition in nbx.weight_presence).
 # Used by TritonSequence.get_op_blocks to partition ops by transformer layer.
 from neurobrix.nbx.weight_presence import BLOCK_RE
@@ -239,7 +239,7 @@ class ExprArg:
 # NOP-propagation accumulator ops (deactivated-MoE-expert path: when
 # args[0] is None the op passes the base accumulator through instead of
 # nulling the output slot). R30: must mirror the semantics of
-# core/runtime/graph/compiled_sequence.py:_ACCUMULATOR_OPS (the
+# pytorch/core/runtime/graph/compiled_sequence.py:_ACCUMULATOR_OPS (the
 # reference oracle), which lists the aten:: MoE-aggregation ops
 # {scatter_reduce, scatter_add, index_add, scatter, index_put}. The
 # triton NOP check compares the BARE op name (op_type.split("::")[-1]),

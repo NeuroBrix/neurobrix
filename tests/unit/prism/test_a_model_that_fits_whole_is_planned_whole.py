@@ -227,7 +227,7 @@ def test_orpheus_lm_head_is_priced_at_its_logits_on_triton(monkeypatch):
 
 def test_the_compiled_estimate_keeps_the_transposed_weight(monkeypatch):
     """Not symmetry for its own sake: on fp16 hardware the compiled engine's fp32 wrapper copies the
-    weight for a contraction outside an fp16-safe contract (core/dtype/engine.py
+    weight for a contraction outside an fp16-safe contract (pytorch/core/dtype/engine.py
     `_make_fp32_wrapper`), and the transpose's bytes are the only price near that copy. The day the
     copy is measured and priced as itself, this cell is re-read."""
     no_door(monkeypatch)

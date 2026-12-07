@@ -24,7 +24,7 @@ import torch
 import torch.nn.functional as F
 import yaml
 
-from neurobrix.core.runtime.graph.device_attention import attention_in_chunks
+from neurobrix.pytorch.core.runtime.graph.device_attention import attention_in_chunks
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 
@@ -114,7 +114,7 @@ def test_prism_adds_the_scores_to_the_attentions_in_op_figure():
 
 def test_the_entry_cuts_at_the_plans_budget_and_refuses_without_it(monkeypatch):
     """On the meta device (shapes only): the entry routes; the exactness cells above prove the cut."""
-    from neurobrix.core.runtime.graph import device_attention as DA
+    from neurobrix.pytorch.core.runtime.graph import device_attention as DA
     seen = []
     monkeypatch.setattr(DA, "attention_in_chunks", lambda *a, **k: seen.append((a[7], k.get("heads"))) or a[0])
     apple, nvidia = ("apple", "apple_m4_pro"), ("nvidia", "volta")
@@ -170,8 +170,8 @@ def test_the_plan_states_the_budget_its_attention_was_priced_at():
 def test_the_compiled_resolvers_attention_op_reaches_the_cut(monkeypatch):
     """The compiled engine's own op (`CompiledOpResolver`, the graph's `_scaled_dot_product_efficient_attention`, as
     Allegro's transformer builds it) cuts at the budget it was given — the path a run takes, not the entry alone."""
-    from neurobrix.core.runtime.graph import device_attention as DA
-    from neurobrix.core.runtime.graph.compiled_ops import CompiledOpResolver
+    from neurobrix.pytorch.core.runtime.graph import device_attention as DA
+    from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
     seen = []
     monkeypatch.setattr(DA, "attention_in_chunks", lambda *a, **k: seen.append((a[7], k.get("heads"))) or a[0])
     q = torch.empty(2, 24, 4096, 64, device="meta", dtype=torch.float16)

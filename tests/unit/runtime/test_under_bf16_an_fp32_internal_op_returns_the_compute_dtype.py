@@ -16,7 +16,7 @@ half-IO kernel), fp32 otherwise. A contract island keeps fp32 whatever C.
 The decision is one pure function — `amp_fp32_output_dtype(c, graph, safe, narrowed)`, the
 library's (nbxtensor/dtype/outputs.py), which both engines import: the Triton wrapper and Prism's
 width pass through triton/dtype.py, `compile_op` and the PyTorch-sequential `amp_cast_result`
-through core/dtype/engine.py; `test_the_two_engines_twins_are_one_rule` holds them one object.
+through pytorch/core/dtype/engine.py; `test_the_two_engines_twins_are_one_rule` holds them one object.
 The graph dtype each engine reads is the DAG's `torch_dtype`:
 `test_every_engine_reads_the_graph_dtype_from_the_container_s_torch_dtype`.
 
@@ -32,7 +32,7 @@ round, before the graph refinement: inject.py, injections.txt):
   * the rule ignoring the graph (bf16 always — 4398f9d2's rule) in triton/dtype.py: red —
     test_the_triton_rule_under_bf16_follows_the_graph_*, test_the_triton_wrapper_keeps_
     fp32_for_an_fp32_graph_under_bf16, test_the_two_engines_twins_are_one_rule (+ Prism);
-    in core/dtype/engine.py: red — every test_compiled_keeps_fp32_for_an_fp32_graph row
+    in pytorch/core/dtype/engine.py: red — every test_compiled_keeps_fp32_for_an_fp32_graph row
     (compiled AND sequential) and the twins test.
   * a wrapper / compile_op / amp_cast_result reading the COMPUTE dtype as the graph's: red —
     the fp32-graph row of that engine and mode (+ the refusal-at-wrap/compile tests).
@@ -113,7 +113,7 @@ def test_the_two_engines_twins_are_one_rule():
     """Each engine hands out its own branch's rule (`pytorch/torch_dtypes`, the Triton branch's library),
     held here to answer equally everywhere."""
     pytest.importorskip("torch")
-    from neurobrix.core.dtype import engine as E
+    from neurobrix.pytorch.core.dtype import engine as E
     for c, g, safe, narrowed, built in itertools.product(
             _HALF, _GRAPHS, (False, True), (False, True), (None,) + _GRAPHS):
         assert (E.amp_fp32_output_dtype(c, g, safe, narrowed, built)
@@ -279,7 +279,7 @@ torch = pytest.importorskip("torch")
 def _engine(c, safe=False, narrow=(), islands=(), graph="same"):
     """`graph`: the component's graph dtype (DtypeEngine's `graph_dtype`, the container's
     torch_dtype parsed) — by default the compute dtype's."""
-    from neurobrix.core.dtype.engine import DtypeEngine
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     return DtypeEngine(c, graph_dtype=c if graph == "same" else graph,
                        activations_fp16_safe=safe, narrow_op_uids=frozenset(narrow),
                        fp32_op_uids=frozenset(islands))
@@ -360,7 +360,7 @@ def test_every_engine_reads_the_graph_dtype_from_the_container_s_torch_dtype():
     """The call sites: each engine's dtype engine holds the DAG's own `torch_dtype` — never a
     model name, never the compute dtype. A segment or sub-graph carries the key (layer_partition
     keeps the top-level keys; the const-fold sub-DAGs copy it)."""
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     from neurobrix.triton.sequence import TritonSequence
     from neurobrix.triton.sequential import TritonSequentialDispatcher
     for g in ("float32", "bfloat16"):

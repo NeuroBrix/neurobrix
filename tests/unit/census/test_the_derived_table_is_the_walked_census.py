@@ -44,7 +44,9 @@ def test_the_derived_rows_are_the_walked_rows(workshop_configuration, tmp_path):
             f"sys.exit(D.main(['table', '--models', {MODEL!r}, '--hardware', {PROFILE!r}, '--table', 'nvidia/volta',"
             f" '--rungs', '16384', '--logs', {str(tmp_path)!r}]))")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=1800,
-                       env={**__import__("os").environ, "PYTHONPATH": str(REPO / "src"), "CUDA_VISIBLE_DEVICES": ""})
+                       env={**__import__("os").environ, "CUDA_VISIBLE_DEVICES": "",
+                            "PYTHONPATH": __import__("os").pathsep.join(
+                                [str(REPO / "src")] + [p for p in [__import__("os").environ.get("PYTHONPATH")] if p])})
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
     derived = _rows(scratch / "16g.jsonl", MODEL)
     assert set(derived) == {"triton", "triton-sequential"}, derived.keys()

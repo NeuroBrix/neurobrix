@@ -1,6 +1,6 @@
 """Triton DtypeEngine — AMP rules for triton mode. Zero torch dependency.
 
-Same AMP logic as core/dtype/engine.py but uses NBXDtype instead of torch.dtype.
+Same AMP logic as pytorch/core/dtype/engine.py but uses NBXDtype instead of torch.dtype.
 Wraps op functions with input casting for numerical stability.
 
 Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
@@ -21,7 +21,7 @@ from nbxtensor.dtype.convert import saturate_scalar  # noqa: F401 — the librar
 
 
 # ============================================================================
-# AMP OP SETS — identical to core/dtype/engine.py
+# AMP OP SETS — identical to pytorch/core/dtype/engine.py
 # ============================================================================
 
 AMP_FP32_OPS: FrozenSet[str] = frozenset({
@@ -42,7 +42,7 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "poisson_nll_loss", "cosine_embedding_loss", "nll_loss",
     "mse_loss", "smooth_l1_loss", "huber_loss",
     # FALLBACK only — the primary protection is `built_output_is_complex`
-    # (container output_dtypes). See the note in core/dtype/engine.py: do not
+    # (container output_dtypes). See the note in pytorch/core/dtype/engine.py: do not
     # try to complete this pair, and note this set LEVELS to fp32 while the
     # complex rule is a FLOOR that preserves float64.
     "polar", "view_as_complex",
@@ -95,7 +95,7 @@ AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "linear", "prelu", "div",
 })
 
-# Must stay identical to core/dtype/engine.py _FP16_NEED_FP32.
+# Must stay identical to pytorch/core/dtype/engine.py _FP16_NEED_FP32.
 # mm / bmm / addmm handle their own fp32 output internally (see wrappers.py):
 # the kernel accumulates in fp32 and is instructed to store into an fp32 output
 # buffer when inputs are half-precision. This keeps inputs in fp16 (zero copy,
@@ -119,7 +119,7 @@ _FLOATING = frozenset({NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32, NB
 
 # ---------------------------------------------------------------------------
 # Saturating narrowing of scalars and one-element constants — the R30 mirror of
-# core/dtype/engine.py's AMP_SCALAR_FILL_OPS / AMP_CREATION_FILL_OPS clamp
+# pytorch/core/dtype/engine.py's AMP_SCALAR_FILL_OPS / AMP_CREATION_FILL_OPS clamp
 # (duplicated, not imported: that module imports torch, R33), extended to the
 # one-element operand of `where`.
 #
@@ -378,7 +378,7 @@ def fp32_constant_names(dag: dict, narrow_op_uids=(), fp32_op_uids=()) -> set:
 class TritonDtypeEngine:
     """AMP-driven dtype engine for triton mode. Zero torch dependency.
 
-    Same logic as core/dtype/engine.py DtypeEngine but operates on
+    Same logic as pytorch/core/dtype/engine.py DtypeEngine but operates on
     NBXDtype instead of torch.dtype.
     """
 

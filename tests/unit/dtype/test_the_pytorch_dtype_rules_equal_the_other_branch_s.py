@@ -179,7 +179,7 @@ def test_every_op_class_holds_the_same_ops():
 
 
 def test_the_dtype_engine_computes_with_the_rules_classes():
-    from neurobrix.core.dtype import engine as E
+    from neurobrix.pytorch.core.dtype import engine as E
     classes = PT.op_classes()
     assert E.AMP_FP32_OPS == classes["float32"]
     assert E.AMP_FP16_OPS == classes["lower"]
@@ -190,7 +190,7 @@ def test_the_dtype_engine_computes_with_the_rules_classes():
 
 
 def test_the_dtype_engine_stores_and_accumulates_by_the_rules():
-    from neurobrix.core.dtype.engine import DtypeEngine
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     engine = DtypeEngine(torch.float16)
     for name in FLOATS:
         dtype = getattr(torch, name)

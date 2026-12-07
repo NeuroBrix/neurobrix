@@ -21,7 +21,7 @@ Runnable:  PYTHONPATH=src python3 -m pytest tests/unit/runtime/test_seq_promotio
 """
 from __future__ import annotations
 
-from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 
 
 def _make_dag(slice_ends):

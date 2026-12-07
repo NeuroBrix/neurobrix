@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from neurobrix.core.runtime.graph.compiled_ops import CompiledOpResolver
+from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
 
 
 def _roll():

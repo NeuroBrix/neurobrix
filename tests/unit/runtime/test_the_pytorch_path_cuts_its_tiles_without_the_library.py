@@ -5,7 +5,7 @@ R34): the PyTorch branch's own sizes (`neurobrix/pytorch/tiling_sizes.py`) and p
 What each test would do if the code were wrong:
   1. the AST scan names every file of the PyTorch path that imports the library's tiling sizes, its tiling table, its
      page bookkeeping or its paged decode module (red on f74a3cba4: pytorch/prism/solver.py, profiler.py,
-     attention_scratch.py, core/module/tiling_engine.py, core/runtime/graph/device_attention.py,
+     attention_scratch.py, core/module/tiling_engine.py, pytorch/core/runtime/graph/device_attention.py,
      core/module/cache/factory.py, core/runtime/graph/paged_kv_cache.py), and every compiled-only file of them that
      still reaches the Triton branch, the kernels package or the branch door;
   2. a child process with those library modules, `neurobrix.triton` and `neurobrix.kernels` refused at import, on the
@@ -30,11 +30,11 @@ LIBRARY_TILING = ("nbxtensor.ops.tiling_sizes", "nbxtensor.ops.tiling_policy", "
 #: the PyTorch path's files that size tiles, attention chunks or KV pages
 PYTORCH_PATH = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/prism/solver.py",
                 "pytorch/prism/profiler.py", "pytorch/prism/attention_scratch.py", "core/module/tiling_engine.py",
-                "core/runtime/graph/device_attention.py", "pytorch/core/module/cache/factory.py",
+                "pytorch/core/runtime/graph/device_attention.py", "pytorch/core/module/cache/factory.py",
                 "pytorch/core/runtime/graph/paged_kv_cache.py")
 
 #: those that only a PyTorch run reaches: they import their own side directly, never the other one nor the door
-COMPILED_ONLY = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "core/runtime/graph/device_attention.py",
+COMPILED_ONLY = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/core/runtime/graph/device_attention.py",
                  "pytorch/core/module/cache/factory.py", "pytorch/core/runtime/graph/paged_kv_cache.py")
 
 
@@ -118,7 +118,7 @@ _CHILD = textwrap.dedent("""
     assert engine is not None and engine.overlap == 8, engine
 
     # the compiled attention's chunks: priced by the PyTorch Prism, cut by the compiled engine
-    from neurobrix.core.runtime.graph import device_attention as da
+    from neurobrix.pytorch.core.runtime.graph import device_attention as da
     from neurobrix.pytorch.prism import attention_scratch as ats
     memory = {"compiled_sdpa_full_scores": True, "compiled_sdpa_chunks_in_flight": 2, "sdpa_math_min_chunk_rows": 32,
               "compiled_sdpa_scores_device_fraction": 0.05}

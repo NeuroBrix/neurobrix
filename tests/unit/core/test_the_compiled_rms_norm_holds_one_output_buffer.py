@@ -6,7 +6,7 @@ What this test would do if the code were wrong: `* weight` out of place -> the p
 import pytest
 import torch
 
-from neurobrix.core.dtype.engine import rms_norm_fp32
+from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="the allocator's peak is read on a device")

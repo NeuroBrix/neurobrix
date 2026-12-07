@@ -174,7 +174,7 @@ _WIDTHS = ("float64", "complex128", "float32", "complex64", "float16", "bfloat16
 
 @pytest.mark.parametrize("stores_fp64", [True, False])
 def test_both_engines_hold_every_dtype_at_the_same_width(stores_fp64):
-    from neurobrix.core.dtype.engine import DtypeEngine
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     from neurobrix.triton.dtype import TritonDtypeEngine
     core = DtypeEngine(torch.float16, graph_dtype=torch.float16)
     core.device_has_fp64 = stores_fp64

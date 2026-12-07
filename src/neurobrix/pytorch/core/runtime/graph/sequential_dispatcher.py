@@ -1,28 +1,29 @@
+import torch
 from neurobrix import branch_door
 
 
-def placement_device(value) -> "Any":
+def placement_device(value) -> "torch.device":
     """The device a graph attribute stands for, on THIS process's card:
     `cuda:<any>` is the current CUDA device, `cpu` is the cpu; a
     `torch.device` is treated by its type. The index in the graph is never
     used — it is the builder's, and placement belongs to Prism."""
-    torch = branch_door.library("torch")
     kind = value.type if isinstance(value, torch.device) else str(value or "cpu").split(":")[0]
     if kind == "cuda":
         return torch.device("cuda", torch.cuda.current_device())
     return torch.device(kind)
+import torch.nn.functional as F
 
-from neurobrix.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
+from neurobrix.pytorch.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
 import logging
 from typing import List, Any, Dict, Optional
 
 from neurobrix.core.dtype.config import parse_dtype
-from neurobrix.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
+from neurobrix.pytorch.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
 
 logger = logging.getLogger(__name__)
 
 
-def _fix_sdpa_kv_layout(q: Any, k: Any, v: Any):
+def _fix_sdpa_kv_layout(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
     """
     Fix K/V tensor layout for SDPA.
 
@@ -54,7 +55,7 @@ class NativeATenDispatcher:
 
     # No local DTYPE_MAP — uses neurobrix.core.dtype.config.parse_dtype()
 
-    def __init__(self, device: Optional[str] = None, compute_dtype: Optional[Any] = None,
+    def __init__(self, device: Optional[str] = None, compute_dtype: Optional[torch.dtype] = None,
                  dtype_engine=None, attention_budget=None):
         # Prism's attention scores budget for this component (pytorch/prism/attention_scratch.py); None: none stated.
         self._attention_budget = attention_budget
@@ -80,7 +81,6 @@ class NativeATenDispatcher:
         This resolves them to actual PyTorch types.
         SOURCE OF TRUTH: The graph attributes dict.
         """
-        torch = branch_door.library("torch")
         if not isinstance(attr_value, dict):
             return attr_value
 
@@ -179,7 +179,6 @@ class NativeATenDispatcher:
         """
         Dispatch operation to native PyTorch.
         """
-        torch = branch_door.library("torch")
         if op_type in ("custom::rms_norm", "custom::gated_delta_rule"):
             return self._dispatch_custom_op(op_type, inputs, attributes)
 
@@ -575,7 +574,7 @@ class NativeATenDispatcher:
             # full-class ops carry a bf16/fp32-min mask sentinel next to a
             # Prism-remapped dtype kwarg — the scalar overflows fp16 unless
             # clamped to the RESOLVED target dtype's finite range.
-            from neurobrix.core.dtype.engine import clamp_creation_fill_args
+            from neurobrix.pytorch.core.dtype.engine import clamp_creation_fill_args
             inputs, kwargs = clamp_creation_fill_args(
                 base_name, list(inputs), kwargs)
 
@@ -612,8 +611,6 @@ class NativeATenDispatcher:
 
     def _resolve_op(self, op_name: str) -> Any:
         """Dynamically find the PyTorch function."""
-        torch = branch_door.library("torch")
-        F = branch_door.library("torch.nn.functional")
         if op_name in self._op_cache:
             return self._op_cache[op_name]
 
@@ -640,7 +637,6 @@ class NativeATenDispatcher:
 
     def _tensor_to_int(self, val: Any) -> Any:
         """Convert 0-d tensor to Python int if needed."""
-        torch = branch_door.library("torch")
         if isinstance(val, torch.Tensor) and val.ndim == 0:
             return int(val.item())
         return val
@@ -666,7 +662,7 @@ class NativeATenDispatcher:
         if not epsilon:
             epsilon = attributes.get("kwargs", {}).get("epsilon", 1e-6)
         # fp32-variance RMSNorm; the dtype-upcast policy lives in the engine.
-        from neurobrix.core.dtype.engine import rms_norm_fp32
+        from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
         return rms_norm_fp32(x, weight, epsilon)
 
     def _dispatch_gated_delta_rule(self, inputs: List[Any], attributes: Dict[str, Any]) -> Any:

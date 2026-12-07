@@ -10,7 +10,7 @@ Architecture (decomposed):
 - Op dispatch delegated to kernels/ infrastructure:
   - kernels/dispatch.py: Triton kernel dispatch (--triton mode)
   - kernels/metadata_ops.py: execute_metadata_op() for PyTorch native
-  - core/runtime/graph/sequential_dispatcher.py: NativeATenDispatcher for ATen ops
+  - pytorch/core/runtime/graph/sequential_dispatcher.py: NativeATenDispatcher for ATen ops
 
 Execution Modes:
 - "compiled": Pre-compiled PyTorch execution sequence (DEFAULT, zero-overhead)
@@ -50,7 +50,6 @@ from neurobrix.core.runtime.op_execution import OpExecution
 
 if TYPE_CHECKING:
     from neurobrix.core.components.base import ComponentHandler
-    from .graph.compiled_sequence import CompiledSequence
 
 from .graph.execution_context import ExecutionContext
 from .graph.tensor_resolver import TensorResolver
@@ -384,7 +383,7 @@ class GraphExecutor:
         # Prism's attention scores budget for this component (`ComponentAllocation.attention_scores_budget_bytes`),
         # handed to the compiled engines; None where the plan states none.
         self._attention_scores_budget_bytes: Optional[int] = None
-        self._compiled_seq: Optional["CompiledSequence"] = None  # For compiled mode (zero-overhead)
+        self._compiled_seq: Optional["Any"] = None  # For compiled mode (zero-overhead)
         self._compiled_exec_count = 0  # Track executions for verbose control
 
         self._dag = None
@@ -1157,7 +1156,7 @@ class GraphExecutor:
         # LLM family keeps AMP everywhere: RMSNorm pow→mean→rsqrt overflows without it.
 
         if self.mode not in ("triton", "triton_sequential"):
-            from neurobrix.core.dtype.engine import DtypeEngine
+            DtypeEngine = _branch_door.library("neurobrix.pytorch.core.dtype.engine", "DtypeEngine")
             from neurobrix.core.dtype.config import parse_dtype as _cfg_parse_dtype
             self._graph_dtype = _cfg_parse_dtype(graph_dtype_str) if graph_dtype_str else None
             amp_enabled = self._should_enable_amp()
@@ -1444,7 +1443,7 @@ class GraphExecutor:
         the weight loader, the resolver's leaf alignment, the input and
         constant conversions, and the compiled sequence alike, so a
         host-placed component never meets operands of two dtypes."""
-        from neurobrix.core.dtype.engine import compute_dtype_for_placement
+        compute_dtype_for_placement = _branch_door.library("neurobrix.pytorch.core.dtype.engine", "compute_dtype_for_placement")
         return compute_dtype_for_placement(getattr(self, "device", ""), get_torch_dtype(self.dtype))
 
     def _should_enable_amp(self) -> bool:
@@ -1663,7 +1662,7 @@ class GraphExecutor:
         # MoE fusion already applied in _init_from_dag() (runs for ALL modes).
         # Create and compile the CompiledSequence (100% autonomous) — the
         # ATen branch's module, imported here on its own path (R33).
-        from .graph.compiled_sequence import CompiledSequence
+        CompiledSequence = _branch_door.library("neurobrix.pytorch.core.runtime.graph.compiled_sequence", "CompiledSequence")
         torch = _branch_door.library("torch")
         self._compiled_seq = CompiledSequence(
             dag=self._dag,
@@ -4930,9 +4929,9 @@ class GraphExecutor:
         Uses DtypeEngine AMP rules for numerical stability (fp32 upcast for
         pow/rsqrt/softmax, overflow protection for fp16 add/sub, etc.).
 
-        Delegates to: core/runtime/sequential_dispatcher.py
+        Delegates to: pytorch/core/runtime/graph/sequential_dispatcher.py
         """
-        from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+        NativeATenDispatcher = _branch_door.library("neurobrix.pytorch.core.runtime.graph.sequential_dispatcher", "NativeATenDispatcher")
 
         if self._sequential_dispatcher is None:
             self._sequential_dispatcher = NativeATenDispatcher(device=self.device, compute_dtype=self._placement_torch_dtype(),
@@ -5139,7 +5138,7 @@ class GraphExecutor:
 
         # ROUTING IN FP32 (same as compiled path). The fp32-upcast policy is
         # owned by the dtype engine (single source); see routing_upcast_fp32.
-        from neurobrix.core.dtype.engine import routing_upcast_fp32
+        routing_upcast_fp32 = _branch_door.library("neurobrix.pytorch.core.dtype.engine", "routing_upcast_fp32")
         _compute_dev = hidden_states.device
 
         if blended:

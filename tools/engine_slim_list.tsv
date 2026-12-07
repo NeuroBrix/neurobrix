@@ -4,7 +4,7 @@
 # the test prints the current count against it and never fails on it.
 # nbxtensor: ef8261ffdfaf1eccf52c52b709f9a7319f152118
 # engine_lines: 116731
-# findings: 143
+# findings: 141
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -38,9 +38,7 @@ duplicate	src/neurobrix/triton/samplers.py	__init__	the Triton branch's twin of 
 duplicate	src/neurobrix/triton/scheduler/ddim.py	_init_step_index	the per-class hook the census shadows (triton/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
 duplicate	src/neurobrix/triton/scheduler/unipc_multistep.py	_init_step_index	the per-class hook the census shadows (triton/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
 fact	src/neurobrix/core/dtype/config.py	parse_dtype	the PyTorch branch's reader: it hands a torch.dtype (the library hands NBXDtype, never torch) and applies the engine's half remap under the compute dtype Prism chose — the remap is the engine's decision
-fact	src/neurobrix/core/dtype/engine.py	storage_dtype	the DtypeEngine's torch.dtype face of the library's rule (`nbxtensor.dtype.itemsize.storage_dtype`), with the device's fp64 fact this engine holds: the rule is the library's, the torch dtype is the PyTorch branch's
 fact	src/neurobrix/core/memory/manager.py	release_flow_memory	the compiled engine's own release: torch's device sync and cache flush (device_utils) on the flow's device; nbxtensor's syncs and empties the DeviceAllocator pool (no torch, R33) — the same discipline, two allocators
-fact	src/neurobrix/core/runtime/graph/compiled_sequence.py	_parse_dtype	returns a torch.dtype with the sequence's Prism remap (compute_dtype); nbxtensor's parse_dtype returns an NBXDtype — two types
 fact	src/neurobrix/core/runtime/precision_contract.py	kind	a different function under the same name: the precision class of an op (precision / casting / passthrough), not a dtype's kind
 fact	src/neurobrix/pytorch/prism/plan_advice.py	what_would_have_fit	a name collision: the plan's advice over its component verdicts, where the library's answers an allocator refusal — two facts, one name
 fact	src/neurobrix/pytorch/prism/structure.py	memory_gb	a name collision: a profile device's raw memory in GB, where the library's is the rounded memory class a certified entry is keyed by
@@ -69,7 +67,7 @@ wrapper	src/neurobrix/core/module/tokenizer/tiktoken_bpe.py	token_bytes	polymorp
 wrapper	src/neurobrix/core/module/tokenizer/tiktoken_bpe.py	token_to_id	the tokenizer protocol's token lookup, called by name on whichever tokenizer the container names
 wrapper	src/neurobrix/core/paths.py	InvalidPath	a named refusal: the CLI tells it from a missing configured location by its type (cli/__init__.py) and prints its own remedy
 wrapper	src/neurobrix/core/paths.py	installation_refusals(search_root)	the tests point it at a fake installation tree (tests/unit/triton/test_a_backend_built_on_ephemeral_storage_is_refused); the engine looks the package up on sys.path
-wrapper	src/neurobrix/core/runtime/graph/device_attention.py	_plain	the plain-SDPA entry of the attention dispatch table, called positionally like its other entries
+wrapper	src/neurobrix/pytorch/core/runtime/graph/device_attention.py	_plain	the plain-SDPA entry of the attention dispatch table, called positionally like its other entries
 wrapper	src/neurobrix/core/runtime/graph/execution_context.py	get_tensor	the execution context's protocol, called by name on either branch's context
 wrapper	src/neurobrix/core/runtime/graph/moe_fusion.py	detect_and_fuse_moe(refusals)	the tests read the refusals it collects (tests/unit/runtime/test_a_stacked_expert_block_routed_softmax_first_is_fused)
 wrapper	src/neurobrix/core/runtime/graph_executor.py	GraphStructureError	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `Exception` would name nothing
