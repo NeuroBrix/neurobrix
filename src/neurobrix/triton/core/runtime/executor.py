@@ -948,15 +948,9 @@ class RuntimeExecutor:
                                               _flag, default=None)
                     if _val is not None:
                         config = dict(config, **{_flag: _val})
-                # Two totally separate scheduler implementations; the coordinator
-                # (this shared entry point) picks by mode. Triton gets the
-                # zero-torch NBXTensor scheduler; PyTorch gets the torch one.
-                if self.mode in ("triton", "triton_sequential"):
-                    from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
-                    self.modules[mod_name] = TritonSchedulerFactory.create(config)
-                else:
-                    from neurobrix.core.module.scheduler.factory import SchedulerFactory
-                    self.modules[mod_name] = SchedulerFactory.create(config)
+                # The Triton branch's copy: its zero-torch NBXTensor schedulers.
+                from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
+                self.modules[mod_name] = TritonSchedulerFactory.create(config)
             elif mod_type == "tokenizer":
                 self._setup_tokenizer(mod_name, mod_data)
             else:

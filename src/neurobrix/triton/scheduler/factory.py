@@ -17,6 +17,7 @@ _ALIASES = {
     # (order<=2). Used by Wan video (flow_prediction + use_flow_sigmas).
     "UniPCMultistepScheduler": TritonUniPCMultistepScheduler,
     "unipc": TritonUniPCMultistepScheduler,
+    "unipc_multistep": TritonUniPCMultistepScheduler,
     "DPMSolverMultistepScheduler": TritonDPMSolverPPScheduler,
     "DPMSolverSinglestepScheduler": TritonDPMSolverPPScheduler,
     "dpmsolver++": TritonDPMSolverPPScheduler,
@@ -40,6 +41,10 @@ _ALIASES = {
 }
 
 
+# Flow-matching Euler names (the core factory's flow.flow_euler entries that map to FlowEulerScheduler).
+_FLOW_EULER = ("FlowMatchEulerDiscreteScheduler", "FlowEulerScheduler", "flow_euler", "flux")
+
+
 class TritonSchedulerFactory:
     @staticmethod
     def create(config: dict):
@@ -48,12 +53,17 @@ class TritonSchedulerFactory:
         # factory maps FlowMatchEulerDiscreteScheduler to the FlowEuler algorithm,
         # so the triton mirror must too (different algorithm; routing it to DPM++
         # would change Sana/Flex output). Matches core/module/scheduler/factory.py.
-        if name in ("FlowMatchEulerDiscreteScheduler", "FlowEulerScheduler",
-                    "flow_euler"):
+        from neurobrix import branch_door
+        if branch_door.chosen() == "pytorch":
+            raise RuntimeError(
+                f"BRANCH REFUSED: TritonSchedulerFactory builds the Triton branch's schedulers and this "
+                f"process runs the PyTorch branch; its schedulers come from "
+                f"neurobrix.core.module.scheduler.factory.SchedulerFactory ({name!r} asked).")
+        if name in _FLOW_EULER:
             return TritonFlowEulerScheduler(config)
         cls = _ALIASES.get(name)
         if cls is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: no triton scheduler for '{name}'. "
-                f"Known: {sorted(_ALIASES)} + flow_euler.")
+                f"Known: {sorted(_ALIASES)} + {list(_FLOW_EULER)}.")
         return cls(config)

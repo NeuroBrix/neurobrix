@@ -108,6 +108,11 @@ class SchedulerFactory:
 
         # Import the module
         from neurobrix import branch_door
+        if branch_door.chosen() == "triton":
+            raise RuntimeError(
+                f"BRANCH REFUSED: SchedulerFactory builds the PyTorch branch's schedulers and this process "
+                f"runs the Triton branch; its schedulers come from "
+                f"neurobrix.triton.scheduler.factory.TritonSchedulerFactory ({class_name} asked).")
         full_module = f"neurobrix.pytorch.core.module.scheduler.{module_path}"
 
         try:
