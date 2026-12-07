@@ -8,6 +8,8 @@ with a literal name are all seen; a grep would miss the last three):
    nor `neurobrix.triton`, nor `neurobrix.pytorch`: a brick both branches pass through carries no library of either;
 2. `pytorch/` never imports nbxtensor, triton or `neurobrix.triton`;
 3. `triton/` never imports torch or `neurobrix.pytorch`.
+In both branches no file reads a library through `branch_door.library` (the common code's step-b scaffold, a read the
+import scanner does not see), and no PyTorch file reads the library's noise pin `nbxtensor.random.rng_pin`.
 
 And a runtime smoke: with `sys.modules['nbxtensor'] = sys.modules['neurobrix.triton'] = None`,
 every module of `neurobrix.pytorch` imports; with `sys.modules['torch'] = None`,
@@ -162,6 +164,47 @@ def test_each_file_of_the_triton_branch_imports_only_its_own_libraries(path):
     found = [f for f in _violations_of(rule) if f.split(":", 1)[0] == f"neurobrix/{path}"]
     shown = "\n".join(found[:400])
     assert not found, f"rule '{rule}': {len(found)} forbidden import(s)\n{shown}"
+
+
+# --- a branch reads its libraries by import, never through the door's library read --------------------------------
+
+def door_reads_of(path: Path):
+    """(line, module) for every `branch_door.library("<module>", ...)` call of the file (the door bound under any
+    name: `branch_door.library`, `_branch_door.library`): a library read the import scanner above does not see."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "library" \
+                and isinstance(node.func.value, ast.Name) and node.func.value.id.endswith("branch_door") \
+                and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            yield node.lineno, node.args[0].value
+
+
+@pytest.mark.parametrize("side", ["pytorch", "triton"])
+def test_no_file_of_a_branch_reads_a_library_through_the_door(side):
+    """The door's library read is the common code's step-b scaffold; a branch imports its own libraries, and a read of
+    the other branch's library through the door is the forbidden import under another spelling."""
+    found = [f"{p.relative_to(SRC)}:{line} {module}" for p in sorted((PKG / side).rglob("*.py"))
+             for line, module in door_reads_of(p)]
+    assert not found, f"{side}/: {len(found)} door library read(s)\n" + "\n".join(found)
+
+
+def test_no_file_of_the_pytorch_branch_reads_the_librarys_noise_pin():
+    """`NBX_FORCE_RAND_SEED` is served on the PyTorch branch by its own pin (`neurobrix/pytorch/rng_pin.py`, held equal
+    to the library's by its drift test); a PyTorch file reading `nbxtensor.random.rng_pin`, by import or through the
+    door, names the file and the line."""
+    found = sorted({f"{p.relative_to(SRC)}:{line}" for p in sorted((PKG / "pytorch").rglob("*.py"))
+                    for line, module in [*imports_of(p), *door_reads_of(p)]
+                    if _hits(module, ("nbxtensor.random.rng_pin",))})
+    assert not found, "\n".join(found)
+
+
+@pytest.mark.parametrize("source", ["from neurobrix import branch_door\nx = branch_door.library('nbxtensor.random')",
+                                    "import neurobrix.branch_door as _branch_door\n"
+                                    "def f():\n    a, b = _branch_door.library('torch', 'a', 'b')"])
+def test_the_door_scanner_sees_a_library_read(tmp_path, source):
+    probe = tmp_path / "probe.py"
+    probe.write_text(source + "\n", encoding="utf-8")
+    assert len(list(door_reads_of(probe))) == 1, list(door_reads_of(probe))
 
 
 # --- the scanner's own teeth: each kind of import it claims to see, seen ---------------------------------------------

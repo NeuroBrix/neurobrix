@@ -1,5 +1,4 @@
 import torch
-from neurobrix import branch_door
 
 
 def placement_device(value) -> "torch.device":
@@ -19,6 +18,7 @@ from typing import List, Any, Dict, Optional
 
 from neurobrix.core.dtype.config import parse_dtype
 from neurobrix.pytorch.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
+from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +197,6 @@ class NativeATenDispatcher:
         # initial and scheduler noise, as the vendor pipeline's single
         # generator); a run with none (seedless) keeps torch's global stream.
         if base_name in ("randn_like", "rand_like", "randn", "rand"):
-            pinned_seed, pinned_normal, pinned_uniform = branch_door.library("nbxtensor.random.rng_pin", "pinned_seed", "pinned_normal", "pinned_uniform")
             from neurobrix.core.runtime.graph import run_generator
             kw = self._extract_kwargs(attributes)
             ref = inputs[0] if (inputs and isinstance(inputs[0], torch.Tensor)) else None
