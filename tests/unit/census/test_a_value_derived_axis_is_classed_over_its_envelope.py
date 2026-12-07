@@ -34,7 +34,7 @@ sys.path.insert(0, str(REPO / "tools"))
 
 import derived_census as D  # noqa: E402
 from neurobrix.triton.prism import runtime_widths as RW  # noqa: E402
-from neurobrix.kernels import census as _census  # noqa: E402
+from neurobrix.triton import census as _census  # noqa: E402
 
 MODEL, COMP = "synthetic-value-axis", "predictor"
 S1 = {"type": "symbol", "id": "s1", "trace": 23}

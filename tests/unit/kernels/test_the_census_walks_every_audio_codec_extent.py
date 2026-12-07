@@ -34,6 +34,7 @@ import numpy as np
 import pytest
 
 from neurobrix.kernels import census
+from neurobrix.triton import census as triton_census
 from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -83,7 +84,7 @@ def test_the_census_tool_walks_the_extents_without_being_asked(monkeypatch, tmp_
 def _recording_run(ran, key_of):
     def run(n):
         ran.append(n)
-        for obs in census._OBSERVERS:
+        for obs in triton_census._OBSERVERS:
             obs.add(f"k::({key_of(n)},)")
     return run
 
@@ -96,7 +97,7 @@ def test_the_snac_codec_is_walked_although_no_frame_survives_the_shadow(shadow, 
 
     def execute(name, method, _):
         frames.append(rv["c0"].shape[1])
-        for obs in census._OBSERVERS:
+        for obs in triton_census._OBSERVERS:
             obs.add(f"codec::({rv['c0'].shape[1]},)")      # an exact extent: every frame count a class
         rv["codec.decoder.output_0"] = "wav"
 
@@ -142,7 +143,7 @@ def test_the_dual_ar_codec_is_walked_over_its_frames(shadow, monkeypatch):
     def execute(name, method, _):
         t = rv["codec.decoder.x"].shape[2]
         seen.append(t)
-        for obs in census._OBSERVERS:
+        for obs in triton_census._OBSERVERS:
             obs.add(f"codec::({t},)")
 
     e = da.TritonDualAREngine.__new__(da.TritonDualAREngine)
@@ -180,4 +181,4 @@ def test_a_live_dual_ar_run_decodes_its_own_frames_once(monkeypatch):
 
 def test_a_walk_whose_stage_never_ran_is_refused(shadow):
     with pytest.raises(RuntimeError, match="no extent recorded a key"):
-        census.walk_extent(1, 40, lambda n: None, name="a stage its filter kept from running")
+        triton_census.walk_extent(1, 40, lambda n: None, name="a stage its filter kept from running")

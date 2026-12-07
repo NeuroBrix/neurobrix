@@ -852,13 +852,17 @@ def run_command(args):
     backend) is said by name, recorded, and the request started again once on the CPU (pytorch/prism/intel_refusal.py);
     anything else is the run's own."""
     from neurobrix.cli.engine_choice import asked_mode
-    if (mode := asked_mode(args)) is not None:
+    if (mode := asked_mode(args)) is None:
+        # several engine flags: no branch is chosen, none is read; cmd_run's choice refuses them (and an error before
+        # that choice is refused the same way, by explicit_engine_mode in the handler below)
+        autodetect = intel_refusal = None
+    else:
         from neurobrix.core.runtime import engines
         engines.require_engine(mode)           # a PyTorch mode without torch: refused by name before any Prism is read
         _branch_door.choose(mode)              # the hardware is read below, by this branch's Prism
-    autodetect, intel_refusal = _branch_door.names("prism", "", "autodetect", "intel_refusal")
-    intel_refusal.announce()
-    autodetect.ACTIVE_HARDWARE_ID = None       # this run's: set once its profile is chosen (cmd_run)
+        autodetect, intel_refusal = _branch_door.names("prism", "", "autodetect", "intel_refusal")
+        intel_refusal.announce()
+        autodetect.ACTIVE_HARDWARE_ID = None   # this run's: set once its profile is chosen (cmd_run)
     try:
         return cmd_run(args)
     except Exception as exc:
@@ -900,9 +904,6 @@ def _execute(executor, inputs, args):
 
 def cmd_run(args):
     """Generate output using NeuroBrix Runtime."""
-    from neurobrix.core.runtime.loader import NBXRuntimeLoader
-    from neurobrix.core.runtime.executor import RuntimeExecutor
-
     # A confirmation run serves the certified directory only (the owner's method, 2026-09-28):
     # said to the engine before any kernel is defined, and never answered by a daemon, whose
     # process keeps its own autotune state.
@@ -950,6 +951,10 @@ def cmd_run(args):
     execution_mode = choose_engine(args, log)
     if execution_mode is None:
         return 1
+    # the runtime this run builds, imported only now: the executor resolves to the chosen branch's (nothing
+    # branch-bound is imported before the choice)
+    from neurobrix.core.runtime.loader import NBXRuntimeLoader
+    from neurobrix.core.runtime.executor import RuntimeExecutor
     if execution_mode in ("triton", "triton_sequential"):
         prewarm_compiler = _branch_door.library("nbxtensor.backend.launcher", "prewarm_compiler")
         prewarm_compiler()          # Triton's 1.3 s cache key, computed while the model loads

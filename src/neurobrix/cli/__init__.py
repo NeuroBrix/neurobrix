@@ -825,9 +825,10 @@ def main():
     if os.environ.get("NBX_CENSUS") == "1":
         # The certification census (kernels/census.py): this process becomes a shadow —
         # no device memory, no launch, no value, no weight file — and records every key
-        # the dispatch would hand the launcher. Installed before any engine import.
+        # the dispatch would hand the launcher. Only requested here: the Triton branch's
+        # start-up installs it when the branch is chosen, before any of its own services.
         from neurobrix.kernels import census as _census
-        _census.install(hardware=getattr(args, "hardware", None))
+        _census.request(hardware=getattr(args, "hardware", None))
     # the update notice from the cache and the local metadata only; the index is asked by a detached child
     importlib.import_module("neurobrix.cli.update_check").warn(args)
 

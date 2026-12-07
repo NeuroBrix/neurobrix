@@ -46,7 +46,7 @@ HARDWARE = "v100-32g"
 def census_hardware(monkeypatch):
     """Bind HARDWARE as `derived_census.derive_keys` does; every global it sets is restored after."""
     from neurobrix.triton.prism.loader import load_profile
-    from neurobrix.kernels import census as _census
+    from neurobrix.triton import census as _census
     from nbxtensor.backend import launcher as _launcher
     from nbxtensor import tensor as T
     from nbxtensor.ops import wrappers as W

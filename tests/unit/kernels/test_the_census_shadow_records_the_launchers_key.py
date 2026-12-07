@@ -21,7 +21,7 @@ import pytest
 
 SCRIPT = r'''
 import os
-from neurobrix.kernels import census
+from neurobrix.triton import census
 census.install()
 from nbxtensor.tensor import NBXTensor; from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.ops import wrappers as W
@@ -108,7 +108,7 @@ def test_the_shadow_refuses_while_a_device_is_visible(tmp_path):
         # the door is exercised by that refusal, proven by the census forming
         # keys with no device. Nothing to see here.
         pytest.skip("Metal: NBX_CENSUS=1 hides the device intrinsically")
-    script = "from neurobrix.kernels import census\ncensus.install()\n"
+    script = "from neurobrix.triton import census\ncensus.install()\n"
     env = dict(os.environ)
     env.update({"NBX_CENSUS": "1",
                 "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")})

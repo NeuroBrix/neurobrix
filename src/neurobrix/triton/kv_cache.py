@@ -363,7 +363,7 @@ class TritonAttentionInterceptor:
         return self.cache.replay_key(int(os.environ.get("NBX_KV_BUCKET", "256")))
 
     def skip_positions(self, n: int) -> None:
-        """A census shadow skips `n` positions of the decode at once (kernels/census.py::pace):
+        """A census shadow skips `n` positions of the decode at once (triton/census.py::pace):
         every layer's counter moves as if `n` tokens had been written. Never on a live run —
         the caller asks the shadow first; here the counters simply move."""
         self.cache.skip_positions(n)
