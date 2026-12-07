@@ -22,7 +22,7 @@ import torch.nn.functional as F
 
 from neurobrix.pytorch.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
 from typing import Any, Callable, Dict, Optional
-from neurobrix import branch_door
+from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 
 
 # Row-stride alignment the memory-efficient attention kernel wants on its bias
@@ -256,7 +256,8 @@ class CompiledOpResolver:
         # ── NATIVE MODE: special handlers for complex ATen signatures ──
         # [PINNED NOISE] R30 mirror of the sequential dispatcher's block and
         # the triton rand wrappers: under NBX_FORCE_RAND_SEED all engines
-        # draw from ONE shared numpy RandomState (nbxtensor/random/rng_pin.py), so a
+        # draw from ONE shared numpy RandomState (this branch's pytorch/rng_pin.py,
+        # the Triton branch's library twin nbxtensor/random/rng_pin.py), so a
         # stochastic vocoder (s3gen CFM + NSF/SineGen source) is reproducible
         # per engine and draw-coupled across engines. The compiled path was
         # the uncovered side (MiniCPM-o HiFT pin rows, 2026-08-02). Default
@@ -432,7 +433,6 @@ class CompiledOpResolver:
         aten_fn = getattr(torch.ops.aten, op_name)
 
         def pinned_rand(*args, **kwargs):
-            pinned_seed, pinned_normal, pinned_uniform = branch_door.library("nbxtensor.random.rng_pin", "pinned_seed", "pinned_normal", "pinned_uniform")
             from neurobrix.core.runtime.graph import run_generator
             if is_like and args and isinstance(args[0], torch.Tensor):
                 ref = args[0]
