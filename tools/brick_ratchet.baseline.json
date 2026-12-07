@@ -67,14 +67,6 @@
     63,
     5
    ],
-   "src/neurobrix/core/dtype/engine.py::DtypeEngine.amp_cast_inputs": [
-    101,
-    4
-   ],
-   "src/neurobrix/core/dtype/engine.py::DtypeEngine.compile_op": [
-    63,
-    5
-   ],
    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._get_encoder_dtype": [
     21,
     5
@@ -163,66 +155,6 @@
     63,
     1
    ],
-   "src/neurobrix/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_attention": [
-    76,
-    1
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_view_reshape.view_or_reshape": [
-    25,
-    6
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence.__init__": [
-    69,
-    2
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_arg": [
-    77,
-    5
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op": [
-    263,
-    3
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op.moe_fused_dispatch": [
-    160,
-    3
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_op": [
-    71,
-    2
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._eliminate_detach_ops": [
-    72,
-    3
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._eliminate_weight_transpose_ops": [
-    96,
-    3
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._execute_const_fold": [
-    65,
-    3
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._maybe_dump_tid_native": [
-    78,
-    4
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._promote_seq_len_scalars_to_symbolic": [
-    218,
-    7
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner": [
-    280,
-    8
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner_multi_device": [
-    199,
-    8
-   ],
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence.compute_op_devices": [
-    65,
-    5
-   ],
    "src/neurobrix/core/runtime/graph/moe_fusion.py::_detect_gate_blends": [
     86,
     4
@@ -255,10 +187,6 @@
     329,
     7
    ],
-   "src/neurobrix/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
-    241,
-    7
-   ],
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
     172,
     9
@@ -284,11 +212,11 @@
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native": [
-    123,
+    122,
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
-    111,
+    110,
     2
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed": [
@@ -370,6 +298,14 @@
    "src/neurobrix/pytorch/core/cfg/engine.py::CFGEngine._execute_batched_cfg": [
     122,
     2
+   ],
+   "src/neurobrix/pytorch/core/dtype/engine.py::DtypeEngine.amp_cast_inputs": [
+    101,
+    4
+   ],
+   "src/neurobrix/pytorch/core/dtype/engine.py::DtypeEngine.compile_op": [
+    63,
+    5
    ],
    "src/neurobrix/pytorch/core/flow/audio.py::AudioEngine._execute_forward_stage": [
     43,
@@ -455,9 +391,73 @@
     64,
     2
    ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_attention": [
+    76,
+    1
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_view_reshape.view_or_reshape": [
+    25,
+    6
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence.__init__": [
+    69,
+    2
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_arg": [
+    77,
+    5
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op": [
+    264,
+    3
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op.moe_fused_dispatch": [
+    160,
+    3
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_op": [
+    71,
+    2
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._eliminate_detach_ops": [
+    72,
+    3
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._eliminate_weight_transpose_ops": [
+    96,
+    3
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._execute_const_fold": [
+    65,
+    3
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._maybe_dump_tid_native": [
+    78,
+    4
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._promote_seq_len_scalars_to_symbolic": [
+    218,
+    7
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner": [
+    280,
+    8
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._run_inner_multi_device": [
+    199,
+    8
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence.compute_op_devices": [
+    65,
+    5
+   ],
    "src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py::KVCacheAttentionWrapper.intercept_attention": [
     104,
     3
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
+    241,
+    7
    ],
    "src/neurobrix/pytorch/kernels/metadata_ops.py::_reshape": [
     160,
@@ -1121,8 +1121,8 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2482,
-   "src/neurobrix/core/runtime/graph_executor.py": 3175,
+   "src/neurobrix/core/runtime/graph_executor.py": 3169,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2484,
    "src/neurobrix/pytorch/prism/autodetect.py": 1774,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1807,
@@ -1130,21 +1130,21 @@
    "src/neurobrix/triton/sequence.py": 2451
   },
   "mute": [
-   "src/neurobrix/core/runtime/graph/sequential_dispatcher.py",
    "src/neurobrix/core/runtime/loader.py",
    "src/neurobrix/core/runtime/resolution/input_resolver.py",
    "src/neurobrix/core/runtime/resolution/variable_resolver.py",
-   "src/neurobrix/pytorch/core/cfg/engine.py"
+   "src/neurobrix/pytorch/core/cfg/engine.py",
+   "src/neurobrix/pytorch/core/runtime/graph/sequential_dispatcher.py"
   ],
   "private": [
    "src/neurobrix/core/module/tokenizer/tekken_bpe.py <- neurobrix.core.module.tokenizer.tiktoken_bpe._byte_pair_merge",
    "src/neurobrix/core/module/tokenizer/tekken_bpe.py <- neurobrix.core.module.tokenizer.tiktoken_bpe._sanitize_surrogates",
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py <- neurobrix.core.runtime.graph.promotion._spatial_promotion_pass",
    "src/neurobrix/core/runtime/graph_executor.py <- neurobrix.core.device_utils._parse_device",
    "src/neurobrix/core/runtime/graph_executor.py <- neurobrix.core.runtime.graph.promotion._spatial_promotion_pass",
    "src/neurobrix/pytorch/core/flow/iterative_process.py <- neurobrix.core.flow.iterative_steps._dump_final_latent",
    "src/neurobrix/pytorch/core/flow/next_token_diffusion.py <- neurobrix.core.flow.shared_steps._require_default",
    "src/neurobrix/pytorch/core/flow/rnnt.py <- neurobrix.core.module.audio.mel_dsp._mel_filters",
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py <- neurobrix.core.runtime.graph.promotion._spatial_promotion_pass",
    "src/neurobrix/pytorch/core/runtime/resolution/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/pytorch/prism/profiler.py <- neurobrix.pytorch.prism.runtime_widths._SDPA",
    "src/neurobrix/pytorch/prism/solver.py <- neurobrix.pytorch.prism.profiler._is_attention",

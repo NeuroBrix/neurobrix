@@ -6,7 +6,7 @@ DtypeEngine (`accumulation_dtype`), never to the pass dtype the partials arrive 
 half partial, the dtype itself for float32 and float64, the sum stored once in the op's own dtype.
 
 The rule is one pure function per engine module (`contraction_accumulator_dtype`, torch-free twins
-in core/dtype/engine.py and triton/dtype.py) plus its width form for Prism
+in pytorch/core/dtype/engine.py and triton/dtype.py) plus its width form for Prism
 (`contraction_accumulator_bytes`); the executor answers with the engine its mode runs; Prism prices
 the accumulator at that width.
 
@@ -23,7 +23,7 @@ import pytest
 import torch
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-from neurobrix.core.dtype import engine as DE
+from neurobrix.pytorch.core.dtype import engine as DE
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 from neurobrix.triton import dtype as TD
 from nbxtensor.dtype import operands as OP   # the Triton branch's rule

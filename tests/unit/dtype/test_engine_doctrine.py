@@ -21,8 +21,8 @@ from typing import Iterable
 
 import torch
 
-from neurobrix.core.dtype import engine as engine_module
-from neurobrix.core.dtype.engine import (
+from neurobrix.pytorch.core.dtype import engine as engine_module
+from neurobrix.pytorch.core.dtype.engine import (
     AMP_FP32_OPS,
     AMP_FP16_OPS,
     AMP_PROMOTE_OPS,

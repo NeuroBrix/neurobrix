@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from neurobrix.core.dtype.engine import DtypeEngine
+from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 from neurobrix.core.dtype.built_island import is_built_fp32_island
 
 ISLAND = {"input_dtypes": ["float32", "float32"], "output_dtypes": ["float32"]}

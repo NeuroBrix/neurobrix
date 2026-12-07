@@ -22,7 +22,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.runtime.graph.compiled_sequence import choice_route_torch
+from neurobrix.pytorch.core.runtime.graph.compiled_sequence import choice_route_torch
 from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe, unfused_routers
 from neurobrix.pytorch.neurotax import moe_tokens
 

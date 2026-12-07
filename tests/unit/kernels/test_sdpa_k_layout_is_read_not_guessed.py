@@ -17,7 +17,7 @@ the same ambiguous shapes.
 import pytest
 
 from neurobrix.core.runtime.graph_executor import GraphExecutor
-from neurobrix.core.runtime.graph.compiled_ops import _k_is_pre_transposed
+from neurobrix.pytorch.core.runtime.graph.compiled_ops import _k_is_pre_transposed
 
 
 def _dag(*, transposed: bool, seq: int, head_dim: int = 64, heads: int = 32):

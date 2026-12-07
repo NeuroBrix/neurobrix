@@ -27,6 +27,7 @@ import torch
 
 from neurobrix.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
 from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
+from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
 # R30: the same "what would have fit" sentence as the triton sequence. It fires on
 # a DeviceOOMError, which this path raises wherever an NBXTensor allocation sits in
@@ -326,7 +327,7 @@ def _placement_of(op, args, ops=()) -> str:
 
 
 
-from .moe_choice_routing import choice_route_torch, resolve_choice_routing_slot, route_choice_on_device  # noqa: E402,F401
+from neurobrix.core.runtime.graph.moe_choice_routing import choice_route_torch, resolve_choice_routing_slot, route_choice_on_device  # noqa: E402,F401
 
 
 class CompiledSequence(SequenceSteps):
@@ -2014,9 +2015,8 @@ class CompiledSequence(SequenceSteps):
           verbatim. Normalization already happened per gate in the graph, so
           `norm_topk_prob` is deliberately NOT applied in this mode.
         """
-        to_card = _branch_door.library("neurobrix.pytorch.core.runtime.card_handoff", "to_card")
-        F = _branch_door.library("torch.nn.functional")
-        from neurobrix.core.dtype.engine import routing_upcast_fp32
+        import torch.nn.functional as F
+        from neurobrix.pytorch.core.dtype.engine import routing_upcast_fp32
 
         attrs = op_data.get("attributes", {})
         output_tensor_ids = op_data.get("output_tensor_ids", [])
@@ -2160,7 +2160,7 @@ class CompiledSequence(SequenceSteps):
             # live arena tensors — metadata only, rebuilt each call so a
             # weight rebind is followed.
             if _stacked_attrs is not None:
-                from .moe_fusion import expert_weight_lists as _ewl
+                from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists as _ewl
                 _st = _stacked_attrs["stacked_experts"]
                 _lut = {_st["input_linear_tid"]: arena[_in_slot_c],
                         _st["output_linear_tid"]: arena[_out_slot_c]}
@@ -3911,7 +3911,6 @@ class CompiledSequence(SequenceSteps):
         the prefetch of the block after that. The callback is skipped
         entirely (no branch cost beyond the None check) when None.
         """
-        to_card = _branch_door.library("neurobrix.pytorch.core.runtime.card_handoff", "to_card")
         _current_device_idx = self.device.index if self.device.index is not None else 0
         # Routed by declared backend capability in `neurobrix.pytorch.device.set_torch_device`:
         # on a single-device backend there is no selection to make, and asking

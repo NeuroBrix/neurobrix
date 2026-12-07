@@ -27,7 +27,7 @@ import pytest
 import torch
 
 from neurobrix.core.dtype.config import compiled_weight_dtype, is_floating_name
-from neurobrix.core.dtype.engine import DtypeEngine
+from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 from neurobrix.pytorch.core.io.weight_loader import WeightLoader
 from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_dtypes as _pt_dtypes
 from neurobrix.triton.prism.runtime_widths import runtime_dtypes as _tr_dtypes

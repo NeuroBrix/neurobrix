@@ -5,7 +5,7 @@ them on a 20-step PixArt request (2026-09-05)."""
 import pytest
 import torch
 
-from neurobrix.core.runtime.graph import compiled_ops as CO
+from neurobrix.pytorch.core.runtime.graph import compiled_ops as CO
 
 
 def _hardware():

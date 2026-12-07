@@ -23,7 +23,7 @@ No model name, no module name and no hand-written list take part: the
 retired by the 2026-09-05 census (validation_outputs/precision_census_2026_09_05).
 
 Consumers:
-  * compiled / sequential (``core/dtype/engine.DtypeEngine``): the flag AND
+  * compiled / sequential (``pytorch/core/dtype/engine.DtypeEngine``): the flag AND
     the per-op islands (``fp32_op_uids``) AND the structural narrowing set.
   * triton / triton_sequential (``TritonDtypeEngine``): the flag only — that
     engine has no per-op island yet (D-PRECISION-CONTRACT-TRITON-PARITY), so

@@ -72,11 +72,11 @@ _KNOWN = _FLOAT | _COMPLEX | frozenset({"int8", "int16", "int32", "int64", "uint
 
 
 # ---------------------------------------------------------------------------
-# The ATen engine's AMP classes — MIRRORED from core/dtype/engine.py (it imports torch).
+# The ATen engine's AMP classes — MIRRORED from pytorch/core/dtype/engine.py (it imports torch).
 # A test reads the engine's own sets and fails on any drift.
 # ---------------------------------------------------------------------------
 
-# core/dtype/engine.py:420-484 AMP_FP32_OPS. Unlike the Triton set it keeps the nearest
+# pytorch/core/dtype/engine.py:420-484 AMP_FP32_OPS. Unlike the Triton set it keeps the nearest
 # upsamples and holds no `rms_norm` (the compiled rms_norm is `rms_norm_fp32`, below).
 ATEN_AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "acos", "asin", "cosh", "erfinv", "exp", "expm1",
@@ -102,7 +102,7 @@ ATEN_AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "cumprod", "cumsum", "sum",
     "linalg_vector_norm", "linalg_matrix_norm",
 })
-# core/dtype/engine.py:488-514 AMP_FP16_OPS.
+# pytorch/core/dtype/engine.py:488-514 AMP_FP16_OPS.
 ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "_convolution", "conv1d", "conv2d", "conv3d", "conv_tbc", "convolution",
     "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
@@ -115,20 +115,20 @@ ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "prelu",
     "div",
 })
-# core/dtype/engine.py:519 _FP16_NEED_FP32, :525 _FP16_GEMM_OPS, :531-534 _FP32_OPS_HALF_IO.
+# pytorch/core/dtype/engine.py:519 _FP16_NEED_FP32, :525 _FP16_GEMM_OPS, :531-534 _FP32_OPS_HALF_IO.
 ATEN_FP16_NEED_FP32: FrozenSet[str] = frozenset({"mm", "bmm", "div", "addmm"})
 ATEN_FP16_GEMM_OPS: FrozenSet[str] = frozenset({"mm", "bmm", "addmm"})
 ATEN_FP32_OPS_HALF_IO: FrozenSet[str] = frozenset({
     "native_layer_norm", "layer_norm", "native_group_norm", "group_norm",
     "_softmax", "softmax", "_log_softmax", "log_softmax",
 })
-# core/dtype/engine.py:538-552 AMP_PROMOTE_OPS.
+# pytorch/core/dtype/engine.py:538-552 AMP_PROMOTE_OPS.
 ATEN_AMP_PROMOTE_OPS: FrozenSet[str] = frozenset({
     "addcdiv", "addcmul", "atan2", "bilinear", "cross",
     "dot", "vdot", "grid_sampler", "grid_sampler_2d", "grid_sampler_3d", "index_put",
     "tensordot", "scatter_add", "index_add",
 })
-# core/dtype/engine.py:577-579 AMP_CREATION_FILL_OPS (the clamp; output = the resolved dtype).
+# pytorch/core/dtype/engine.py:577-579 AMP_CREATION_FILL_OPS (the clamp; output = the resolved dtype).
 ATEN_AMP_CREATION_FILL_OPS: FrozenSet[str] = frozenset({"full", "new_full", "full_like"})
 
 
@@ -318,7 +318,7 @@ def _aten_kwarg_remap(name: str, c: str) -> str:
 
 
 def _aten_to_copy(name: str, c: str) -> str:
-    """`DtypeEngine._make_to_copy` (core/dtype/engine.py:1055-1071): a half target becomes
+    """`DtypeEngine._make_to_copy` (pytorch/core/dtype/engine.py:1055-1071): a half target becomes
     the compute dtype (whatever it is); fp32 and every other target are preserved."""
     return c if name in _HALF else name
 
@@ -922,7 +922,7 @@ class _TritonRules(_Rules):
 
 
 class _AtenRules(_Rules):
-    """`DtypeEngine.compile_op` (core/dtype/engine.py:665-817) in its order, then torch's own
+    """`DtypeEngine.compile_op` (pytorch/core/dtype/engine.py:665-817) in its order, then torch's own
     promotion for what it leaves unwrapped."""
 
     def storage_dtype_name(self, name: str) -> str:

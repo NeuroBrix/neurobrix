@@ -29,7 +29,7 @@ def _dag(returned):
 
 def _engines():
     from neurobrix.triton.sequence import TritonSequence
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     return [TritonSequence, CompiledSequence]
 
 

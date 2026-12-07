@@ -196,8 +196,8 @@ _MAY_OMIT = {
     "memory.compiled_allocator_retention":
         "stated as a table where the compiled allocator keeps the heaps it frees (Apple: dedicated_heap_min_bytes, "
         "round_bytes) and as null where it reuses freed memory (NVIDIA): the reference's null leaf is the other "
-        "profiles' table; AMD states it once a compiled plan runs there (core/runtime/graph/compiled_sequence.py refuses "
-        "a vendor file that states nothing)",
+        "profiles' table; AMD states it once a compiled plan runs there "
+        "(pytorch/core/runtime/graph/compiled_sequence.py refuses a vendor file that states nothing)",
 }
 _MAY_OMIT.update({
     "block_sizes.dequant_gemv.min_programs":
