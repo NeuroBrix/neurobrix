@@ -427,10 +427,11 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
             # randn_tensor semantics (a torch.Generator is device-bound; on a
             # multi-device plan the sample may live elsewhere).
             from nbxtensor.random import rng_stream
-            from nbxtensor.random.rng_pin import pinned_seed, pinned_normal
+            from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal
             if pinned_seed() is not None:
-                # The diagnostic pin (NBX_FORCE_RAND_SEED, nbxtensor/random/rng_pin) is a contract of BOTH engines: the Triton
-                # scheduler draws its ancestral noise from it (randn_like_wrapper), so this one does too, in the same
+                # The diagnostic pin (NBX_FORCE_RAND_SEED; this branch's pytorch/rng_pin, the library's stream) is a
+                # contract of BOTH engines: the Triton scheduler draws its ancestral noise from that stream
+                # (randn_like_wrapper), so this one does too, in the same
                 # order and shape — a pinned cross-engine drift that parted at the second step's input (Allegro-TI2V on
                 # Metal, 2026-10-25) was this draw, not a kernel.
                 noise = torch.from_numpy(pinned_normal(tuple(sample.shape))).to(device=sample.device, dtype=_out_dtype)

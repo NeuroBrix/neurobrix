@@ -359,8 +359,6 @@
    "src/neurobrix/kernels/torch_interop.py::nbx_dtype_to_torch::torch = branch_door.library('torch')",
    "src/neurobrix/kernels/torch_interop.py::torch_to_nbx::from_dlpack = branch_door.library('nbxtensor.interop', 'from_dlpack')",
    "src/neurobrix/kernels/torch_interop.py::nbx_to_torch::torch = branch_door.library('torch')",
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_pinned_rand.pinned_rand::pinned_seed, pinned_normal, pinned_uniform = branch_door.library('nbxtensor.random.rng_pin', 'pinned_seed', 'pinned_normal', 'pinned_uniform')",
-   "src/neurobrix/pytorch/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch::pinned_seed, pinned_normal, pinned_uniform = branch_door.library('nbxtensor.random.rng_pin', 'pinned_seed', 'pinned_normal', 'pinned_uniform')",
    "src/neurobrix/serving/engine.py::InferenceEngine.load::declare_hardware_profile = _branch_door.library('neurobrix.triton.dtype', 'declare_hardware_profile')"
   ]
  }
