@@ -1252,7 +1252,6 @@
     "src/neurobrix/triton/core/module/text/processor.py -> torch",
     "src/neurobrix/triton/core/module/vendor_tiling.py -> torch",
     "src/neurobrix/triton/core/runtime/executor.py -> torch",
-    "src/neurobrix/triton/core/runtime/graph/paged_kv_cache.py -> torch",
     "src/neurobrix/triton/core/runtime/output_dispatch.py -> torch",
     "src/neurobrix/triton/core/runtime/resolution/i2v_conditioning.py -> torch",
     "src/neurobrix/triton/core/validators/tensor_validator.py -> torch",

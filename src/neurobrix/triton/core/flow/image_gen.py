@@ -39,27 +39,6 @@ class ImageGenLeg(FlowLeg):
     """Compiled-engine image-gen leg over the flow.image_gen contract."""
 
 
-    def _load_query_tokens(self) -> Dict[str, torch.Tensor]:
-        """Load the query-token constants from the container asset
-        (runtime/image_gen_constants.safetensors — the conds.pt loading
-        precedent). Keys: <prefix>.{s}x{s}."""
-        from pathlib import Path
-        from safetensors import safe_open
-        base = Path(self.ctx.pkg.cache_path
-                    if hasattr(self.ctx.pkg, "cache_path")
-                    else self.ctx.pkg.path)
-        asset = base / "runtime" / "image_gen_constants.safetensors"
-        if not asset.exists():
-            raise RuntimeError(
-                "ZERO FALLBACK: runtime/image_gen_constants.safetensors "
-                "absent from the container — rebuild with the image_gen "
-                "contract (query-token constants).")
-        out: Dict[str, torch.Tensor] = {}
-        with safe_open(str(asset), framework="pt", device="cpu") as f:
-            for k in f.keys():
-                out[k] = f.get_tensor(k)
-        return out
-
     # ── the leg ──
 
     def run(self, state: Dict[str, Any]) -> None:

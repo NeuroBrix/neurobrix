@@ -6,6 +6,7 @@ called from another file reported dead, or a function that computes something re
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -100,6 +101,24 @@ def test_a_door_binding_is_an_import_not_body_so_a_wrapper_stays_one(tmp_path):
     got = {(k, p, s) for k, p, s, _ in S.scan(r, r / "site" / "nbxtensor")}
     assert ("wrapper", "src/neurobrix/door_read.py", "plain") in got, sorted(got)
     assert ("wrapper", "src/neurobrix/door_read.py", "more") not in got, sorted(got)
+
+
+def test_a_door_binding_that_replaced_the_functions_own_import_is_body(tmp_path):
+    """A door binding the separation recorded (its data file, `door_bindings_of_local_imports`) as standing where the
+    function's OWN import stood is body, as that import was: the function is no wrapper, as it was none before. The
+    same binding not recorded (a module-level import moved in) stays an import. Red when a recorded binding is read
+    as an import (a function that held its own import becomes a wrapper)."""
+    r = _repo(tmp_path)
+    _write(r, "src/neurobrix/door_read.py",
+           "from neurobrix import branch_door\n\n"
+           "def own(q, k):\n    F = branch_door.library(\"nbxtensor.shape\")\n    return F.numel(q, k)\n\n"
+           "def moved(q, k):\n    F = branch_door.library(\"nbxtensor.shape\")\n    return F.numel(q, k)\n")
+    _write(r, "tools/use_door.py", "from neurobrix.door_read import own, moved\nown(1, 2), moved(1, 2)\n")
+    _write(r, "tests/unit/separation/sepc_copy_modules.json", json.dumps({"door_bindings_of_local_imports": {
+        "items": ["src/neurobrix/door_read.py::own::F = branch_door.library('nbxtensor.shape')"]}}))
+    got = {(k, p, s) for k, p, s, _ in S.scan(r, r / "site" / "nbxtensor")}
+    assert ("wrapper", "src/neurobrix/door_read.py", "own") not in got, sorted(got)
+    assert ("wrapper", "src/neurobrix/door_read.py", "moved") in got, sorted(got)
 
 
 def test_the_line_count_is_the_engines_code_lines(tmp_path):

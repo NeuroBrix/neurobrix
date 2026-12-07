@@ -107,11 +107,11 @@ class SchedulerFactory:
             return cls._CLASS_CACHE[cache_key]
 
         # Import the module
-        import importlib
-        full_module = f"neurobrix.core.module.scheduler.{module_path}"
+        from neurobrix import branch_door
+        full_module = f"neurobrix.pytorch.core.module.scheduler.{module_path}"
 
         try:
-            module = importlib.import_module(full_module)
+            module = branch_door.library(full_module)
             scheduler_class = getattr(module, class_name)
             cls._CLASS_CACHE[cache_key] = scheduler_class
             return scheduler_class
