@@ -38,7 +38,7 @@ def _run(body: str, census: bool) -> subprocess.CompletedProcess:
     env = dict(os.environ, PYTHONPATH=SRC, TOOLCHAINS="Metal")
     if census:
         env.update(NBX_CENSUS="1", NBX_CENSUS_DEVICES="1", CUDA_VISIBLE_DEVICES="")
-    pre = ("from neurobrix.kernels import census\ncensus.install(hardware='default-9f169c79')\n"
+    pre = ("from neurobrix.triton import census\ncensus.install(hardware='default-9f169c79')\n"
            if census else "")
     code = pre + textwrap.dedent(body)
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,

@@ -27,11 +27,12 @@ the common smoke: every module of the common code found on disk). Rules pytorch 
 the branch copies the separation's step b keeps verbatim are marked xfail(strict=True, "SEP-c pytorch cleanup" /
 "SEP-c triton cleanup") from the generated data file `sepc_copy_modules.json` (read from the AST by the split's
 generator, never by running this test). Rule common and the common smoke: only the files and modules of the data
-file's `census_shadow_common` key are marked xfail(strict=True, "SEP-c item 1: the census shadow patches GraphExecutor
-before the branch choice"), generated from the SEP-c list of step b (the module-level library reads the door cannot
-take without a logic change, and the compiled-only file that may not reach the door): the census shadow's fix clears
-them first. A new offender anywhere else stays red, a marked file or module that becomes clean turns its mark red, and
-the release gate refuses a release while the data file lists one."""
+file's `census_shadow_common` key are marked xfail(strict=True, "SEP-c: PyTorch-only files left in the common code,
+with module-level torch reads"), generated from the SEP-c list of step b (the module-level library reads the door
+cannot take without a logic change, and the compiled-only file that may not reach the door): only the PyTorch paths
+read them, after the engine choice, and moving them into the PyTorch branch clears them. A new offender anywhere else
+stays red, a marked file or module that becomes clean turns its mark red, and the release gate refuses a release while
+the data file lists one."""
 import ast
 import functools
 import json

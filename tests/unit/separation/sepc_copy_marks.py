@@ -7,9 +7,10 @@ module or file marks exactly those `xfail(strict=True)`: a new offender anywhere
 becomes clean turns its mark red (the entry must leave the data file). The release gate refuses a release while any
 list holds a module.
 
-The key `census_shadow_common` holds, per common guard (rule common, the common smoke), the common files and modules
-the census shadow keeps on a library at import (SEP-c item 1: it patches GraphExecutor before the branch choice),
-generated from step b's SEP-c list; the same strict marks, its own reason, its own count at the release gate.
+The key `census_shadow_common` holds, per common guard (rule common, the common smoke), the PyTorch-only files and
+modules left in the common code on a library at import (their module-level torch reads; only the PyTorch paths read
+them, after the engine choice: moving them into the PyTorch branch clears them), generated from step b's SEP-c list;
+the same strict marks, its own reason, its own count at the release gate.
 """
 from __future__ import annotations
 

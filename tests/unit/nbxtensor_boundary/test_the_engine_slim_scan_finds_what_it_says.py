@@ -314,7 +314,7 @@ def test_the_three_parameters_the_module_aware_reading_found_are_gone():
     # the census derives Triton keys, so the Triton twin holds it and the PyTorch twin, which nothing passes it to, not
     import ast
     for rel, fn, param in (("src/neurobrix/triton/kernels/autotune_certify.py", "synthesize", "values"),
-                           ("src/neurobrix/kernels/census.py", "install", "hardware_profile"),
+                           ("src/neurobrix/triton/census.py", "install", "hardware_profile"),
                            ("src/neurobrix/pytorch/prism/runtime_widths.py", "runtime_dtypes", "operand_reads")):
         tree = ast.parse((REPO / rel).read_text())
         node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == fn)

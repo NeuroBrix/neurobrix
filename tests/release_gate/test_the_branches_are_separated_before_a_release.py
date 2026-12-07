@@ -8,9 +8,9 @@ Six records hold that debt, and each is driven to zero by step c (SEP-c):
   (c) the door stubs: a `forward(...)` of neurobrix.branch_door anywhere in src/neurobrix outside branch_door.py;
   (d) the door's library reads: a `library(...)` of neurobrix.branch_door outside branch_door.py (the function-local
       library reads of the common code, P3 of step b);
-  (e) the census shadow's marks: the common files and modules sepc_copy_modules.json's `census_shadow_common` key marks
-      xfail(strict) on rule common and the common smoke (SEP-c item 1: the census shadow patches GraphExecutor before
-      the branch choice; its fix clears them first);
+  (e) the PyTorch-only common files' marks: the common files and modules sepc_copy_modules.json's `census_shadow_common`
+      key marks xfail(strict) on rule common and the common smoke (their module-level torch reads; only the PyTorch
+      paths read them, after the engine choice: moving them into the PyTorch branch clears them);
   (f) the door bindings that replaced a function-local import: sepc_copy_modules.json's `door_bindings_of_local_imports`
       key (the slim scanner reads each as the function's body, as its import was).
 This test is RED while any of them holds anything, with each count named. It is not part of the unit suite (it lives
@@ -92,7 +92,7 @@ def test_no_separation_scaffolding_is_left_at_a_release():
               "copy modules marked in sepc_copy_modules.json": copy_modules_marked(),
               "door stubs (forward) outside branch_door.py": door_stubs(),
               "door library reads (library) outside branch_door.py": door_stubs("library"),
-              "census shadow marks in sepc_copy_modules.json (SEP-c item 1)": census_shadow_marks(),
+              "PyTorch-only common file marks in sepc_copy_modules.json": census_shadow_marks(),
               "door bindings of function-local imports in sepc_copy_modules.json": local_import_bindings()}
     assert not any(counts.values()), ("the separation's step b scaffolding still stands (SEP-c drives each to zero): "
                                       + "; ".join(f"{k}: {v}" for k, v in counts.items()))

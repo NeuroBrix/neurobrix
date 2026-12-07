@@ -9,16 +9,17 @@ strategy, ladder rung and tile unit. CERTIFICATION — the keys are swept and or
 synthetic tensors (`neurobrix autotune certify --census <this file>`). VERIFICATION — one judged
 run per served mode at zero miss; a miss is a census defect.
 
-How the shape-only pass works: the engine runs as a SHADOW (`kernels/census.py`, installed by
-the CLI under NBX_CENSUS=1): no device memory, no launch, no value, no weight file — the
-allocator answers fake pointers, the launcher answers None, every autotuned kernel's `run`
-answers None behind the one wrapper that forms and records its key (`_configs.run_with_notice`,
-the same door the live record uses), value reads answer zero, and each component's parameters
-are shadow tensors shaped from the graph's own param specs. The run is started with NO visible
-device (`CUDA_VISIBLE_DEVICES=`), which is the door: whatever the stack does, no context can
-exist on a card. The profile is the census's INPUT (`--hardware <profile>`); the plan, the
-strategy, the rung and the tile unit are the engine's own for that profile, because the engine
-solves them itself from the profile and the graphs.
+How the shape-only pass works: the engine runs as a SHADOW (`triton/census.py`, requested by
+the CLI under NBX_CENSUS=1 and installed by the Triton branch at the engine choice): no device
+memory, no launch, no value, no weight file — the allocator answers fake pointers, the launcher
+answers None, every autotuned kernel's `run` answers None behind the one wrapper that forms and
+records its key (`_configs.run_with_notice`, the same door the live record uses), value reads
+answer zero, and each component's parameters are shadow tensors shaped from the graph's own
+param specs. The run is started with NO visible device (`CUDA_VISIBLE_DEVICES=`), which is the
+door: whatever the stack does, no context can exist on a card. The profile is the census's
+INPUT (`--hardware <profile>`); the plan, the strategy, the rung and the tile unit are the
+engine's own for that profile, because the engine solves them itself from the profile and the
+graphs.
 
 A frozen dimension where a symbolic one is expected is detected BEFORE any key is harvested
 (`tools/where_the_symbol_chain_breaks.py`: a declared input symbol whose chain breaks on a

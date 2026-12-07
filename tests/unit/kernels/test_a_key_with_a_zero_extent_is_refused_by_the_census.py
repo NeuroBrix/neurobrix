@@ -65,7 +65,7 @@ def test_a_kernel_the_table_does_not_name_is_answered_none_never_guessed():
 def test_the_recorder_consults_the_refusal_and_writes_nothing(tmp_path, monkeypatch):
     """The refusal exists to be CALLED: a helper the recorder never consults is silence
     wearing the shape of a check."""
-    from neurobrix.kernels import census
+    from neurobrix.triton import census
 
     rec = tmp_path / "keys"
     monkeypatch.setenv("NBX_KEY_RECORD", str(rec))

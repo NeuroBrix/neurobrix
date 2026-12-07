@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 
 import derived_census as D  # noqa: E402
-from neurobrix.kernels import census as _census  # noqa: E402
+from neurobrix.triton import census as _census  # noqa: E402
 
 MODEL, COMP = "synthetic-triton-widths", "linear"
 S1 = {"type": "symbol", "id": "s1", "trace": 40}

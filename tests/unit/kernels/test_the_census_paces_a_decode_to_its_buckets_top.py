@@ -29,10 +29,11 @@ REPO = Path(__file__).resolve().parents[3]
 
 PROBE = textwrap.dedent("""
     import json
-    from neurobrix.kernels import census
+    from neurobrix.kernels import census as census_state
+    from neurobrix.triton import census
     census.install(hardware="v100-16g")      # a committed V100 profile (Tesla V100-SXM2-16GB, 7.0), as the run names it
     paced = {n: census.pace(n) for n in (64, 65, 255, 256, 1024)}
-    census._ACTIVE["census"] = False
+    census_state._ACTIVE["census"] = False
     live = {n: census.pace(n) for n in (64, 1024)}
     from neurobrix.triton import kv_cache as kvc
     # the interceptor asks its cache to skip (the cache protocol, triton/kv_cache.py): the paged cache's length moves

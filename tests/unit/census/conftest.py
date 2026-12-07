@@ -1,6 +1,6 @@
 """Census cells bind a compile target for the process; none may leave it bound.
 
-`neurobrix.kernels.census._bind_target` declares a hardware profile's compile target to the library
+`neurobrix.triton.census._bind_target` declares a hardware profile's compile target to the library
 (`nbxtensor.device.declare_target` -> `nbxtensor.backend.launcher.bind_target`) and forgets the device
 description in force. The census process is one-shot, so the bind stays; a pytest process is not. Two cells
 bound a V100 target and every kernel test after them in the same process compiled for it, ran the x86 NVIDIA

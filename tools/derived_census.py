@@ -2595,7 +2595,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     items the derivation cannot place yet (`unhandled`, a Counter: a model with any is not derived)."""
     from neurobrix.triton.prism.loader import load_profile
     from nbxtensor.ops import autotune_certified as C
-    from neurobrix.kernels import census as _census
+    from neurobrix.triton import census as _census
     from types import SimpleNamespace
     a = SimpleNamespace(model=model, hardware=hardware, mode=mode)
     plan = plan_record(a.model, request, a.mode, a.hardware, rung)
