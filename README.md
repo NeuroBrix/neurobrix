@@ -17,6 +17,10 @@
   <a href="https://www.pythonweekly.com/p/python-weekly-issue-771-november-12-2026"><img src="https://img.shields.io/badge/featured%20in-Python%20Weekly%20%23771-3776AB?logo=python&logoColor=white" alt="Featured in Python Weekly #771"/></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/sponsors/NeuroBrix"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor NeuroBrix"/></a>
+</p>
+
 <p align="center"><img src="https://raw.githubusercontent.com/NeuroBrix/neurobrix/main/docs/assets/neurobrix-demo.gif" alt="A terminal: neurobrix serve loads TinyLlama, then neurobrix chat answers a question about GPUs, streamed token by token" width="720"></p>
 
 ```bash
@@ -490,6 +494,28 @@ is licensed CC-BY-NC-SA-4.0 (non-commercial use only). You are responsible for u
 model within its license. The hub's packages contain the original published weights
 repackaged in the `.nbx` format. If you are a model author and believe a package does not
 respect your license, open an issue on this repository.
+
+## Support NeuroBrix
+
+NeuroBrix is open source and built in the open. If it saves you time or runs your models on the GPU you already own, you can help it grow through [GitHub Sponsors](https://github.com/sponsors/NeuroBrix).
+Questions about supporting the project: contact@neurobrix.org
+
+## Sponsors
+Our goal: to be the first place people go to run AI models and agents on their own machines, and to make local AI easy for everyone. Our public goal is **50 monthly sponsors**. Thank you to everyone who backs it.
+
+| Monthly tier | What you get |
+|---|---|
+| **$5 Supporter** | Supporter badge |
+| **$25 Backer** | Your name in this README |
+| **$100 Bronze** | Your logo in this README |
+| **$500 Silver** | Your logo in this README and on neurobrix.org |
+| **$2,000 Gold** | Large logo at the top of this README and on neurobrix.org, plus a quarterly call with the maintainer |
+
+One-time: **$10** badge · **$100** your name in this README for a year · **$1,000** company logo in this README for a year.
+
+[Become a sponsor](https://github.com/sponsors/NeuroBrix) · contact@neurobrix.org
+
+Be the first sponsor: [github.com/sponsors/NeuroBrix](https://github.com/sponsors/NeuroBrix). Sponsors are listed here by tier (Gold, Silver, Bronze, Backers) as they join.
 
 ## License
 
