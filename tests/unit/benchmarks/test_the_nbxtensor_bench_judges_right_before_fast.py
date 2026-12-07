@@ -267,7 +267,7 @@ def test_an_input_the_graph_forms_as_a_view_reaches_the_op_as_that_view():
     # transposed VIEW; the bench gave a contiguous [K, N] array and addmv paid a copy per row the engine never makes.
     # The instance names the root and the view; both contenders replay it before the op. RED on 5e1301ad (no prelude).
     torch = pytest.importorskip("torch")
-    from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+    from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
     inst = {"key": "v1", "op_type": "aten::addmm", "inputs": ["bias", "x", "aten.t::1::out_0"],
             "shapes": [[3], [2, 4], [4, 3]], "dtypes": ["float32"] * 3, "symbols": {}, "attributes": {},
             "args": [{"type": "tensor", "tensor_id": "bias"}, {"type": "tensor", "tensor_id": "x"},

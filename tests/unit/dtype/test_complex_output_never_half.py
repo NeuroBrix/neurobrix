@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import torch
 
-from neurobrix.core.dtype.engine import DtypeEngine
+from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 
 
 def _engine(compute_dtype=torch.float16) -> DtypeEngine:
@@ -239,11 +239,11 @@ def test_every_dispatch_site_passes_the_op_record():
 # ─────────────────────────────────────────────────────────────────────
 
 def test_both_branches_read_the_container_identically():
-    """core/dtype/engine.py (the PyTorch branch's rule) and triton/dtype.py (the
+    """pytorch/core/dtype/engine.py (the PyTorch branch's rule) and triton/dtype.py (the
     Triton branch's) read `built_output_is_complex` the same way on a plain
     string, a torch.dtype and an NBXDtype.
     """
-    from neurobrix.core.dtype.engine import built_output_is_complex as core
+    from neurobrix.pytorch.core.dtype.engine import built_output_is_complex as core
     from neurobrix.triton.dtype import built_output_is_complex as triton
 
     cases = [
@@ -273,7 +273,7 @@ def test_predicate_fires_on_the_real_containers_if_present():
     import os
     import pytest
 
-    from neurobrix.core.dtype.engine import built_output_is_complex as core
+    from neurobrix.pytorch.core.dtype.engine import built_output_is_complex as core
     from neurobrix.triton.dtype import built_output_is_complex as triton
 
     g = os.path.expanduser(
@@ -298,7 +298,7 @@ def test_compiled_resolver_seam_applies_the_floor():
     """`compile_op` takes its dict POSITIONALLY, so the keyword gate above
     cannot see the compiled path. Pin it by behaviour, at the seam the
     compiled sequence actually calls."""
-    from neurobrix.core.runtime.graph.compiled_ops import CompiledOpResolver
+    from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
 
     r = CompiledOpResolver(device=torch.device("cpu"), dtype=torch.float16)
     complex_op = r.get_op_func("mul", {"output_dtypes": ["complex64"]},
@@ -320,7 +320,7 @@ def test_compiled_sequence_hands_the_resolver_the_output_dtypes():
     import pathlib
 
     path = (pathlib.Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-            / "core" / "runtime" / "graph" / "compiled_sequence.py")
+            / "pytorch" / "core" / "runtime" / "graph" / "compiled_sequence.py")
     assert path.is_file(), f"compiled sequence not found at {path}"
     tree = ast.parse(path.read_text(), filename=str(path))
     merged = [

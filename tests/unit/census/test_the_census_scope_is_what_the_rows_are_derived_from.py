@@ -156,7 +156,9 @@ def _table(tmp_path, *extra):
             f"sys.exit(D.main(['table', '--models', {MODEL!r}, '--hardware', {PROFILE!r}, '--table', 'nvidia/volta',"
             f" '--modes', 'triton', '--rungs', '16384', '--logs', {str(tmp_path / 'logs')!r}] + {list(extra)!r}))")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=1800,
-                       env={**__import__("os").environ, "PYTHONPATH": str(REPO / "src"), "CUDA_VISIBLE_DEVICES": ""})
+                       env={**__import__("os").environ, "CUDA_VISIBLE_DEVICES": "",
+                            "PYTHONPATH": __import__("os").pathsep.join(
+                                [str(REPO / "src")] + [p for p in [__import__("os").environ.get("PYTHONPATH")] if p])})
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
     return r.stdout
 

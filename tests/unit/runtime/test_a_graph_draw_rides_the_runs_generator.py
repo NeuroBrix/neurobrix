@@ -23,8 +23,8 @@ import pytest
 import torch
 
 from neurobrix.core.runtime.graph import run_generator
-from neurobrix.core.runtime.graph.compiled_ops import CompiledOpResolver
-from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
+from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
 
 SEED = 7
 POSTERIOR = (1, 4, 1, 4, 8)            # [B, C, F=1, H, W]: an encoded first frame

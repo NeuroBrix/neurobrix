@@ -31,7 +31,7 @@ OTHER_BRANCH = ("nbxtensor", "neurobrix.triton", "neurobrix.kernels", "triton")
 RUNTIME_MODULES = (
     "pytorch/torch_dtypes.py", "core/aten_names.py", "core/dtype/__init__.py", "core/dtype/built_island.py",
     "core/dtype/calibration.py", "core/dtype/config.py", "pytorch/core/dtype/converter.py", "core/dtype/drift.py",
-    "core/dtype/engine.py", "core/dtype/entry_width.py", "core/state/price.py",
+    "pytorch/core/dtype/engine.py", "core/dtype/entry_width.py", "core/state/price.py",
 )
 #: of them, those the Triton branch imports too: no torch at their top (R33)
 SHARED_MODULES = ("core/aten_names.py", "core/dtype/entry_width.py", "core/dtype/built_island.py", "core/state/price.py")
@@ -116,7 +116,7 @@ sys.meta_path.insert(0, Closed())
 for module in sys.argv[1:]:
     importlib.import_module(module)
 import torch
-from neurobrix.core.dtype.engine import DtypeEngine
+from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 from neurobrix.core.state.price import session_chunk_attention_bytes
 from neurobrix.pytorch import torch_dtypes
 engine = DtypeEngine(torch.float16)

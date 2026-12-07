@@ -310,7 +310,7 @@ def test_b2_host_decode_reads_file_held_views_and_releases_pages_safely(tmp_path
     """B2 / #120: at decode, off-card file-held experts compute on host via their mapped view with exact bytes
     and return each file-held view to guarded store._release (never releasing pinned experts)."""
     from neurobrix.core.runtime.expert_residency import ExpertResidency
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
 
     E_C, K_C, H_C, F_C = 4, 2, 12, 8

@@ -15,7 +15,7 @@ def choice_route_torch(
     """Choice-score MoE routing in fp32 (PyTorch twin of `triton/moe.choice_route_triton`)."""
     torch = branch_door.library("torch")
     F = branch_door.library("torch.nn.functional")
-    from neurobrix.core.dtype.engine import routing_upcast_fp32
+    routing_upcast_fp32 = branch_door.library("neurobrix.pytorch.core.dtype.engine", "routing_upcast_fp32")
 
     logits = routing_upcast_fp32(gate_scores)
     if logits.dim() == 3:
@@ -40,7 +40,7 @@ def choice_route_torch(
 
 def _apply_choice_bias_torch(scores, choice_bias):
     """Add optional fp32 choice bias to unbiased routing scores."""
-    from neurobrix.core.dtype.engine import routing_upcast_fp32
+    routing_upcast_fp32 = branch_door.library("neurobrix.pytorch.core.dtype.engine", "routing_upcast_fp32")
 
     if choice_bias is None:
         return scores

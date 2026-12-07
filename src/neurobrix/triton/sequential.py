@@ -1,6 +1,6 @@
 """Triton Sequential Dispatcher — zero torch, op-by-op execution.
 
-Ported from core/runtime/graph/sequential_dispatcher.py.
+Ported from pytorch/core/runtime/graph/sequential_dispatcher.py.
 Resolves graph.json args dynamically and dispatches to Triton kernels.
 No pre-compilation (no arena, no closures). Useful for debugging
 individual ops and validating graph correctness.

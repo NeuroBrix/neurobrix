@@ -62,7 +62,7 @@ def test_triton_promotion_sizes_exact_slice_ends_keep_plus_one():
 
 
 def test_compiled_promotion_sizes_exact_slice_ends_keep_plus_one():
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     dag = _dag()
     seq = CompiledSequence.__new__(CompiledSequence)
     seq.dag = dag
@@ -75,7 +75,7 @@ def test_both_mirrors_skip_a_seq_len_whose_build_value_is_a_config_constant():
     int is a collision on BOTH mirrors — the triton promotion (which also
     serves the PyTorch-sequential oracle) takes the same set."""
     from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     dag = _dag()
     dag["symbolic_context"]["symbols"]["s6"]["trace_value"] = 24  # collides with a head count of 24
     dag["tensors"]["input::encoder_hidden_states"]["symbolic_shape"]["dims"][1]["trace"] = 24

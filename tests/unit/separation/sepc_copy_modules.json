@@ -250,13 +250,13 @@
    "src/neurobrix/core/module/tokenizer/sp_tokenizer.py::TekkenTokenizer.encode::torch = branch_door.library('torch')",
    "src/neurobrix/core/paths.py::refuse_a_backend_on_cleared_storage::mb = branch_door.library('nbxtensor.backend', 'metal_backend')",
    "src/neurobrix/core/runtime/engines.py::require_engine::TritonMetalNotInstalledError, ensure_triton_metal_or_raise = branch_door.library('nbxtensor.backend.metal_backend', 'TritonMetalNotInstalledError', 'ensure_triton_metal_or_raise')",
-   "src/neurobrix/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_pinned_rand.pinned_rand::pinned_seed, pinned_normal, pinned_uniform = branch_door.library('nbxtensor.random.rng_pin', 'pinned_seed', 'pinned_normal', 'pinned_uniform')",
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op::F = _branch_door.library('torch.nn.functional')",
+   "src/neurobrix/core/runtime/graph/__init__.py::__getattr__::compiled_sequence = branch_door.library('neurobrix.pytorch.core.runtime.graph', 'compiled_sequence')",
    "src/neurobrix/core/runtime/graph/moe_choice_routing.py::choice_route_torch::torch = branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph/moe_choice_routing.py::choice_route_torch::F = branch_door.library('torch.nn.functional')",
+   "src/neurobrix/core/runtime/graph/moe_choice_routing.py::choice_route_torch::routing_upcast_fp32 = branch_door.library('neurobrix.pytorch.core.dtype.engine', 'routing_upcast_fp32')",
+   "src/neurobrix/core/runtime/graph/moe_choice_routing.py::_apply_choice_bias_torch::routing_upcast_fp32 = branch_door.library('neurobrix.pytorch.core.dtype.engine', 'routing_upcast_fp32')",
    "src/neurobrix/core/runtime/graph/moe_choice_routing.py::_apply_group_mask_torch::torch = branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph/run_generator.py::draw::rng_stream = branch_door.library('nbxtensor.random', 'rng_stream')",
-   "src/neurobrix/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch::pinned_seed, pinned_normal, pinned_uniform = branch_door.library('nbxtensor.random.rng_pin', 'pinned_seed', 'pinned_normal', 'pinned_uniform')",
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve_normalized::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.get_input_dtype::_dtypes = _branch_door.library('neurobrix.pytorch', 'dtype_rules')",
@@ -274,6 +274,9 @@
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed::NBXTensor = _branch_door.library('nbxtensor.tensor', 'NBXTensor')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed::NBXDtype = _branch_door.library('nbxtensor.dtype.nbx_dtype', 'NBXDtype')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed::upsample_bilinear2d_wrapper = _branch_door.library('nbxtensor.ops.linalg_wrappers', 'upsample_bilinear2d_wrapper')",
+   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag::DtypeEngine = _branch_door.library('neurobrix.pytorch.core.dtype.engine', 'DtypeEngine')",
+   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._placement_torch_dtype::compute_dtype_for_placement = _branch_door.library('neurobrix.pytorch.core.dtype.engine', 'compute_dtype_for_placement')",
+   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._compile_execution_sequence::CompiledSequence = _branch_door.library('neurobrix.pytorch.core.runtime.graph.compiled_sequence', 'CompiledSequence')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._compile_execution_sequence::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._held_as::STORAGE_LEAVES = _branch_door.library('nbxtensor.quant.quantized_tensor', 'STORAGE_LEAVES')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._krsc_loader_keys::_lk = _branch_door.library('nbxtensor.ops', 'launch_keys')",
@@ -323,9 +326,11 @@
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._value_fingerprint::NBXDtype = _branch_door.library('nbxtensor.dtype.nbx_dtype', 'NBXDtype')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_all_ops::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._check_nan_inf::torch = _branch_door.library('torch')",
+   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_native_op::NativeATenDispatcher = _branch_door.library('neurobrix.pytorch.core.runtime.graph.sequential_dispatcher', 'NativeATenDispatcher')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_native_op::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native::F = _branch_door.library('torch.nn.functional')",
+   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native::routing_upcast_fp32 = _branch_door.library('neurobrix.pytorch.core.dtype.engine', 'routing_upcast_fp32')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._store_op_outputs::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.accumulation_dtype::TritonDtypeEngine = _branch_door.library('neurobrix.triton.dtype', 'TritonDtypeEngine')",
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.accumulation_dtype::parse_dtype = _branch_door.library('nbxtensor.dtype.nbx_dtype', 'parse_dtype')",
@@ -354,23 +359,9 @@
    "src/neurobrix/kernels/torch_interop.py::nbx_dtype_to_torch::torch = branch_door.library('torch')",
    "src/neurobrix/kernels/torch_interop.py::torch_to_nbx::from_dlpack = branch_door.library('nbxtensor.interop', 'from_dlpack')",
    "src/neurobrix/kernels/torch_interop.py::nbx_to_torch::torch = branch_door.library('torch')",
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_pinned_rand.pinned_rand::pinned_seed, pinned_normal, pinned_uniform = branch_door.library('nbxtensor.random.rng_pin', 'pinned_seed', 'pinned_normal', 'pinned_uniform')",
+   "src/neurobrix/pytorch/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch::pinned_seed, pinned_normal, pinned_uniform = branch_door.library('nbxtensor.random.rng_pin', 'pinned_seed', 'pinned_normal', 'pinned_uniform')",
    "src/neurobrix/serving/engine.py::InferenceEngine.load::declare_hardware_profile = _branch_door.library('neurobrix.triton.dtype', 'declare_hardware_profile')"
-  ]
- },
- "census_shadow_common": {
-  "reason": "SEP-c: PyTorch-only files left in the common code, with module-level torch reads",
-  "why": "module-level library reads the door cannot take without a logic change, and the compiled-only file its test keeps off the door; only the PyTorch paths read them, after the engine choice (none is reached before it), and moving them into the PyTorch branch clears them",
-  "rule_common": [
-   "core/dtype/engine.py",
-   "core/runtime/graph/compiled_sequence.py",
-   "core/runtime/graph/device_attention.py"
-  ],
-  "import_smoke_common": [
-   "neurobrix.core.dtype.engine",
-   "neurobrix.core.runtime.graph.compiled_ops",
-   "neurobrix.core.runtime.graph.compiled_sequence",
-   "neurobrix.core.runtime.graph.device_attention",
-   "neurobrix.core.runtime.graph.sequential_dispatcher"
   ]
  }
 }

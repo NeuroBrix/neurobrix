@@ -244,7 +244,7 @@ def run_graph(dag, feeds, fused_engine=None):
 
 def compiled_engine(uid, op, env):
     """The compiled engine's own dispatch closure (CompiledSequence), on CPU."""
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     cs = CompiledSequence.__new__(CompiledSequence)
     cs._tensor_id_to_slot, cs._slot_to_tensor_id = {}, {}
     cs._next_slot, cs._num_intermediates = 0, 0

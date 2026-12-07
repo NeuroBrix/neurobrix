@@ -170,7 +170,7 @@ def test_graph_constant_does_not_hijack_op_device_compiled():
     """CompiledSequence.compute_op_devices: a constant:True tensor bound on device 0 must not
     pull remote-card layer ops (like SDPA) back onto device 0."""
     import torch
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence, CompiledOp
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence, CompiledOp
 
     class _FakeTensor:
         def __init__(self, dev_str: str, n: int):

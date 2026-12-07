@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher, placement_device
+from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher, placement_device
 
 
 def _gpu():

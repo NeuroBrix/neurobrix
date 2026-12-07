@@ -26,13 +26,9 @@ Every rule runs per file and every smoke per module (the branch smokes: the modu
 the common smoke: every module of the common code found on disk). Rules pytorch / triton and the two branch smokes:
 the branch copies the separation's step b keeps verbatim are marked xfail(strict=True, "SEP-c pytorch cleanup" /
 "SEP-c triton cleanup") from the generated data file `sepc_copy_modules.json` (read from the AST by the split's
-generator, never by running this test). Rule common and the common smoke: only the files and modules of the data
-file's `census_shadow_common` key are marked xfail(strict=True, "SEP-c: PyTorch-only files left in the common code,
-with module-level torch reads"), generated from the SEP-c list of step b (the module-level library reads the door
-cannot take without a logic change, and the compiled-only file that may not reach the door): only the PyTorch paths
-read them, after the engine choice, and moving them into the PyTorch branch clears them. A new offender anywhere else
-stays red, a marked file or module that becomes clean turns its mark red, and the release gate refuses a release while
-the data file lists one."""
+generator, never by running this test). Rule common and the common smoke carry no mark. A new offender anywhere
+else stays red, a marked file or module that becomes clean turns its mark red, and the release gate refuses a release
+while the data file lists one."""
 import ast
 import functools
 import json
@@ -144,7 +140,7 @@ def _common_modules() -> list:
     return names
 
 
-@pytest.mark.parametrize("path", sepc_copy_marks.census_params("rule_common", _common_files()))
+@pytest.mark.parametrize("path", _common_files())
 def test_each_file_of_the_common_code_imports_only_its_own_libraries(path):
     rule = "common"
     found = [f for f in _violations_of(rule) if f.split(":", 1)[0] == f"neurobrix/{path}"]
@@ -271,7 +267,7 @@ def test_each_branch_smoke_walks_the_modules_its_cases_name(package, blocked):
     assert walked == set(_walked(package)), sorted(walked ^ set(_walked(package)))
 
 
-@pytest.mark.parametrize("module", sepc_copy_marks.census_params("import_smoke_common", _common_modules()))
+@pytest.mark.parametrize("module", _common_modules())
 def test_every_module_of_the_common_code_imports_without_either_branchs_libraries(module):
     failed = _one(_smoke("common", ("torch", "nbxtensor", "neurobrix.triton")), module)
     assert not failed, f"{len(failed)} common module(s):\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())

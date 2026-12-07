@@ -120,7 +120,7 @@ def read_triton_resolver(node, env):
 
 
 def read_compiled_sequence(node, env, in_list=False):
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence, ExprArg, ListArg
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence, ExprArg, ListArg
     cs = CompiledSequence.__new__(CompiledSequence)
     cs._shape_resolver = _aten(env)
     arg = cs._compile_arg(node, {})

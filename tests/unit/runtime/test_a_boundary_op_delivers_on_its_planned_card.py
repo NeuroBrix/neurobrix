@@ -8,7 +8,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from neurobrix.core.runtime.graph.compiled_sequence import CompiledOp, CompiledSequence, TensorArena  # noqa: E402
+from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledOp, CompiledSequence, TensorArena  # noqa: E402
 
 
 def test_an_arena_reading_boundary_op_hands_its_result_to_its_planned_card():

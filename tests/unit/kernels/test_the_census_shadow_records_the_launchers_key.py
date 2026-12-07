@@ -37,8 +37,8 @@ print("OUT", tuple(out.shape), out.dtype)
 def _run(tmp_path, extra_env):
     env = dict(os.environ)
     env.update({"CUDA_VISIBLE_DEVICES": "", "NBX_CENSUS": "1", "NBX_CENSUS_DEVICES": "4",
-                "PYTHONPATH": os.pathsep.join(p for p in [env.get("PYTHONPATH", ""),
-                                                          os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")] if p)})
+                "PYTHONPATH": os.pathsep.join([os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")]
+                                              + [p for p in [os.environ.get("PYTHONPATH")] if p])})
     env.update(extra_env)
     return subprocess.run([sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True, timeout=600)
 
@@ -81,7 +81,8 @@ print("NOT A SHADOW")
     env = dict(os.environ)
     env.pop("NBX_CENSUS", None)
     env.update({"CUDA_VISIBLE_DEVICES": "", "NBX_KEY_RECORD": "",
-                "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")})
+                "PYTHONPATH": os.pathsep.join([os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")]
+                                              + [p for p in [os.environ.get("PYTHONPATH")] if p])})
     r = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-2000:]
     assert "NOT A SHADOW" in r.stdout
@@ -111,7 +112,8 @@ def test_the_shadow_refuses_while_a_device_is_visible(tmp_path):
     script = "from neurobrix.triton import census\ncensus.install()\n"
     env = dict(os.environ)
     env.update({"NBX_CENSUS": "1",
-                "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")})
+                "PYTHONPATH": os.pathsep.join([os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")]
+                                              + [p for p in [os.environ.get("PYTHONPATH")] if p])})
     env.pop("CUDA_VISIBLE_DEVICES", None)
     r = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=600)
     assert r.returncode != 0

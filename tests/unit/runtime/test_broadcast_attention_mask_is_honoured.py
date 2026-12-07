@@ -16,7 +16,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.runtime.graph import compiled_ops as CO
+from neurobrix.pytorch.core.runtime.graph import compiled_ops as CO
 
 B, H, S, D = 2, 3, 9, 4          # S != D: the K layout is unambiguous from the shape
 

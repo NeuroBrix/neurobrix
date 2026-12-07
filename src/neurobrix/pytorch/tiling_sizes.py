@@ -2,8 +2,8 @@
 
 One module for the PyTorch branch's planner and its runtime alike — `pytorch/prism` prices with it, the compiled
 TilingEngine (core/module/tiling_engine.py, through the branch door), the compiled attention's chunks
-(pytorch/prism/attention_scratch.chunk_plan, run by core/runtime/graph/device_attention.py) and the compiled paged KV
-cache's page size (core/module/cache/factory.py) cut with it: the plan and the run read one rule.
+(pytorch/prism/attention_scratch.chunk_plan, run by pytorch/core/runtime/graph/device_attention.py) and the compiled
+paged KV cache's page size (core/module/cache/factory.py) cut with it: the plan and the run read one rule.
 
 The PyTorch branch never reaches the library (red line R34), so it keeps its own sizes: its values are read from
 `pytorch/tiling.yml` beside this module (a missing key is refused by name), equal to the library's own table, and its

@@ -62,7 +62,7 @@ REQUIRED: Tuple[ProfileRead, ...] = (
     ProfileRead("memory.compiled_sdpa_chunks_in_flight", reader="neurobrix/pytorch/prism/attention_scratch.py:chunks_in_flight",
                 absent="refused", when="memory.compiled_sdpa_full_scores", **_PYTORCH_ACCEL),
     ProfileRead("memory.compiled_allocator_retention",
-                reader="neurobrix/core/runtime/graph/compiled_sequence.py:__init__", absent="refused", **_PYTORCH_ACCEL),
+                reader="neurobrix/pytorch/core/runtime/graph/compiled_sequence.py:__init__", absent="refused", **_PYTORCH_ACCEL),
     ProfileRead("precision.supports_fp64", reader="neurobrix/core/dtype/config.py:device_supports_fp64",
                 absent="refused", **_PYTORCH_ACCEL),
     ProfileRead("precision.kernels_carry_fp64.compiled", reader="neurobrix/core/dtype/config.py:device_supports_fp64",

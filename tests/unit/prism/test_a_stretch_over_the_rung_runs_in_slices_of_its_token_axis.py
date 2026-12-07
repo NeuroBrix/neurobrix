@@ -286,7 +286,7 @@ def test_a_contraction_s_slices_are_summed_in_the_engine_s_accumulator(mode, mon
       2026-10-21: no pin (`_pins_of` returns nothing) -> bf16 partials summed -> the partial-dtype
         assertion red in both engines; before the pin existed the value assertion was red in
         sequential (max 0.0957 > 0.05)."""
-    from neurobrix.core.dtype import engine as DE
+    from neurobrix.pytorch.core.dtype import engine as DE
     from neurobrix.pytorch.strategies import chunked_piece as CP
     # placed as on a card: the host's fp32 rule would leave no half partial to sum
     monkeypatch.setattr(DE, "compute_dtype_for_placement", lambda device, dtype: dtype)
@@ -409,7 +409,7 @@ def test_a_pinned_op_computes_and_keeps_fp32_from_the_next_run(mode, monkeypatch
 
     Injection (seen red, then restored green, 2026-10-21): `precision_contract` returns the resolved
     contract without the plan's pins -> the output stays half in the four modes."""
-    from neurobrix.core.dtype import engine as DE
+    from neurobrix.pytorch.core.dtype import engine as DE
     if mode.startswith("triton"):
         if not _cuda():
             pytest.skip("the Triton modes live on a card")
