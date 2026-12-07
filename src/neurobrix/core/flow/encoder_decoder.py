@@ -9,8 +9,6 @@ ZERO SEMANTIC: No knowledge of "Whisper" or "speech".
 ZERO HARDCODE: All parameters from NBX container.
 """
 
-
-
 import logging
 log = logging.getLogger(__name__)
 

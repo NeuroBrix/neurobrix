@@ -3,7 +3,6 @@
 
 __all__ = ["StateCacheFactory"]
 
-
 # SEP-b scaffold: names of submodules split between the branches, read through the branch door on first use (the process's branch)
 from neurobrix.branch_door import forward  # noqa: E402
 

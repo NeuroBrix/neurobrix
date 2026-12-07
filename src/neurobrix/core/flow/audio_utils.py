@@ -7,8 +7,6 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 """
 from __future__ import annotations
 
-
-
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 

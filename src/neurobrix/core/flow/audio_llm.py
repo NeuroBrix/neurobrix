@@ -10,7 +10,6 @@ ZERO SEMANTIC: No knowledge of specific models.
 ZERO HARDCODE: All parameters from NBX container.
 """
 
-
 import logging
 log = logging.getLogger(__name__)
 

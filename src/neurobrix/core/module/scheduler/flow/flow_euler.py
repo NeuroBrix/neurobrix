@@ -13,7 +13,6 @@ ZERO FALLBACK: shift MUST come from NBX config.
 
 import math
 
-
 from ..config import SchedulerConfigError
 
 

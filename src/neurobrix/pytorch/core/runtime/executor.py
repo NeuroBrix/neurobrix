@@ -1387,7 +1387,7 @@ class RuntimeExecutor:
         cascade, and the outputs of leading extent `per_pass` are joined on the batch axis in order — in the run's
         tensor kind (torch or NBXTensor), as the temporal stream runner joins its chunks. An output no pass batches
         (a scalar, a table) is the first pass's; a later pass that returns another is refused by name."""
-        from neurobrix.core.module.temporal_stream_runner import empty_like_shape, is_nbx
+        from neurobrix.core.module.temporal_stream_runner import empty_like_shape
         if fed <= 0 or per_pass <= 0 or fed % per_pass:
             raise ValueError(f"ZERO FALLBACK: {comp_name}: {per_pass} items per pass do not cover {fed} items")
         def leading(t):

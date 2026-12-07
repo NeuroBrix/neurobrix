@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from dataclasses import dataclass, field
-from typing import Dict, Any, Optional, TYPE_CHECKING
+from typing import Dict, Any, Optional
 
 if TYPE_CHECKING:
     from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver

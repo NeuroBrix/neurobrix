@@ -47,7 +47,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional
 
-
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 
 from neurobrix.core.aten_names import is_metadata_op

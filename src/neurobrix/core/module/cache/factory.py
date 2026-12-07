@@ -10,13 +10,7 @@ Usage:
     wrapper = StateCacheFactory.create(ctx, lm_name, device, dtype)
 """
 
-from typing import TYPE_CHECKING
-
 # The rule and its history live in core.runtime_values.
-
-
-if TYPE_CHECKING:
-    from neurobrix.core.flow.base import FlowContext
 
 
 # SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.module.cache.factory, neurobrix.triton.core.module.cache.factory),

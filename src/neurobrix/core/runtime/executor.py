@@ -12,14 +12,11 @@ from __future__ import annotations
 import gc
 import logging
 
-
 logger = logging.getLogger(__name__)
 from neurobrix.core.config import get_device_prefix
 
 # Import modular components
 from neurobrix.core.flow import get_flow_handler
-
-
 
 
 #: what a run without consent to a slow plan is told when a plan ran out of device memory and Prism has no other on the

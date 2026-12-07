@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 
 
-
 def _executor(monkeypatch, mode):
     from neurobrix import branch_door
     ex = branch_door.module("core.runtime", "executor", mode=mode)    # the copy of the side this parameter's mode runs

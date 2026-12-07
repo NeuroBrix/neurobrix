@@ -23,7 +23,6 @@ import logging
 import sys
 import traceback
 from typing import Callable, Optional
-from neurobrix import branch_door
 
 _log = logging.getLogger(__name__)
 

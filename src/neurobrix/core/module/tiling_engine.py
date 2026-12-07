@@ -21,7 +21,6 @@ Algorithm: Accumulate-and-divide (SwinIR/Swin2SR pattern)
 """
 from __future__ import annotations
 
-
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 import json
 import logging

@@ -30,8 +30,8 @@ device: a table is data.
 """
 from __future__ import annotations
 import sys
-from typing import Dict, Iterable, List, Optional, Tuple
-from neurobrix.kernels.census_table import key_line, rows_for, table_path  # this file's pure names: one object, shared state
+from typing import Optional
+from neurobrix.kernels.census_table import key_line as key_line, rows_for as rows_for, table_path as table_path  # this file's pure names: one object, shared state
 
 
 def census_row(kernel_qual: str, key: tuple, memory_gb: Optional[int]) -> str:

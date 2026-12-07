@@ -2,7 +2,7 @@
  "about": "Per guard, the branch copies that import the other branch's libraries (AST), generated from the separation split; each gets a strict xfail in its guard. Step c drives every list to empty.",
  "torch_import_under_triton": {
   "reason": "SEP-c triton cleanup",
-  "why": "triton copies step b keeps verbatim (ORCH 05:49); SEP-c removes their other-mode path",
+  "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
   "items": [
    "cli/commands/upscale.py",
    "core/audio_frontend.py",
@@ -39,7 +39,7 @@
  },
  "torch_at_import_under_triton": {
   "reason": "SEP-c triton cleanup",
-  "why": "triton copies step b keeps verbatim (ORCH 05:49); SEP-c removes their other-mode path",
+  "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
   "items": [
    "neurobrix.triton.core.audio_frontend",
    "neurobrix.triton.core.flow.audio_llm",
@@ -68,14 +68,14 @@
  },
  "pytorch_torch_version_under_triton": {
   "reason": "SEP-c triton cleanup",
-  "why": "triton copies step b keeps verbatim (ORCH 05:49); SEP-c removes their other-mode path",
+  "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
   "items": [
    "core/runtime/setup_resolver.py"
   ]
  },
  "rule_pytorch": {
   "reason": "SEP-c pytorch cleanup",
-  "why": "pytorch copies step b keeps verbatim (ORCH 05:49) and the dead other-mode path of a moved file (lead P1c)",
+  "why": "pytorch copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
    "pytorch/cli/commands/upscale.py",
    "pytorch/core/module/audio/output_processor.py",
@@ -96,14 +96,14 @@
  },
  "import_smoke_pytorch": {
   "reason": "SEP-c pytorch cleanup",
-  "why": "pytorch copies step b keeps verbatim (ORCH 05:49) and the dead other-mode path of a moved file (lead P1c)",
+  "why": "pytorch copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
    "neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch"
   ]
  },
  "rule_triton": {
   "reason": "SEP-c triton cleanup",
-  "why": "triton copies step b keeps verbatim (ORCH 05:49) and the dead other-mode path of a moved file (lead P1c)",
+  "why": "triton copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
    "triton/cli/commands/upscale.py",
    "triton/core/audio_frontend.py",
@@ -142,7 +142,7 @@
  },
  "import_smoke_triton": {
   "reason": "SEP-c triton cleanup",
-  "why": "triton copies step b keeps verbatim (ORCH 05:49) and the dead other-mode path of a moved file (lead P1c)",
+  "why": "triton copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
    "neurobrix.triton.core.audio_frontend",
    "neurobrix.triton.core.flow.audio_llm",
@@ -171,7 +171,7 @@
  },
  "census_shadow_common": {
   "reason": "SEP-c item 1: the census shadow patches GraphExecutor before the branch choice",
-  "why": "module-level library reads the door cannot take without a logic change (ORCH 13:39 (d)) and the compiled-only file its test keeps off the door (ORCH 14:19); the census shadow's fix clears them",
+  "why": "module-level library reads the door cannot take without a logic change, and the compiled-only file its test keeps off the door; the census shadow's fix clears them",
   "rule_common": [
    "core/dtype/engine.py",
    "core/runtime/graph/compiled_sequence.py",

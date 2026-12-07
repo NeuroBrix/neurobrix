@@ -15,7 +15,7 @@ wrong-modality file (e.g. .png from STT).
 """
 from typing import Any, Dict, Optional
 from pathlib import Path
-from neurobrix.core.config import get_family_config, get_output_processing
+from neurobrix.core.config import get_output_processing
 from neurobrix.core.runtime.output_dispatch import container_upscale_factor, dump_decoded_frames, extract_text, extract_token_count, write_video_h264, default_extension_for_mode, embedding_declaration, get_output_format, png_save_kwargs, save_text, say_frames_delivered  # this file's pure names: one object, shared state
 
 

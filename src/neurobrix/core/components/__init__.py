@@ -42,7 +42,6 @@ __all__ = [
     "TextEncoderComponentHandler",
 ]
 
-
 # SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
 from neurobrix.branch_door import forward  # noqa: E402
 

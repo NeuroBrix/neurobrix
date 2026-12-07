@@ -16,8 +16,6 @@ Usage:
 from __future__ import annotations
 
 
-
-
 def diffusion_max_length(topology: dict, encoder_name: str, tokenizer_vals: dict):
     """The length a text prompt is tokenized to for `encoder_name` (TextProcessor's cascade): the
     encoder's declared `shapes.input_ids` in the topology, then the tokenizer's

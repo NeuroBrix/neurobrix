@@ -23,10 +23,10 @@ def to_card(*args, **kwargs):
     """SEP-b: `neurobrix.pytorch.core.runtime.card_handoff.to_card`, read through the branch door at the call
     (this common module imports no branch at its top)."""
     from neurobrix import branch_door
-    return getattr(branch_door.module("core.runtime.card_handoff", mode="compiled"), "to_card")(*args, **kwargs)
+    return getattr(branch_door.library("neurobrix.pytorch.core.runtime.card_handoff"), "to_card")(*args, **kwargs)
 
 
-from typing import Dict, List, Any, Optional, TYPE_CHECKING
+from typing import Dict, List, Any, Optional
 
 from neurobrix.core.dtype.config import parse_dtype as _parse_dtype
 from neurobrix.core.runtime import symexpr as _symexpr

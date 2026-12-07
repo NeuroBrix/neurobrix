@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, List, Optional
 
 # Primary-output surface names, in preference order — the SINGLE source of
 # truth for "which named output is a component's principal output". Consumed

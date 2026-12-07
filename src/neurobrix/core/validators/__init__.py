@@ -9,7 +9,6 @@ from .nbx_validator import NBXValidator, validate_nbx, ValidationLevel, NBXValid
 
 __all__ = ["TensorValidator", "NBXValidator", "validate_nbx", "ValidationLevel", "NBXValidationError"]
 
-
 # SEP-b scaffold: names of submodules split between the branches, read through the branch door on first use (the process's branch)
 from neurobrix.branch_door import forward  # noqa: E402
 

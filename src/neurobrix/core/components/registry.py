@@ -55,7 +55,7 @@ class _DoorHandler:
 
     def resolve(self) -> Type[ComponentHandler]:
         from neurobrix import branch_door
-        return getattr(branch_door.module("core.components", self.sub, mode=self.mode), self.name)
+        return getattr(branch_door.library(f'neurobrix.{branch_door.side_of(self.mode)}.core.components.{self.sub}'), self.name)
 
 
 def _handler(handler_type: str) -> Type[ComponentHandler]:

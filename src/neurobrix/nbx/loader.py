@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass, field
 
-
 from .cache import ensure_extracted
 
 from neurobrix.core.workspace import weight_reader as _weight_reader
@@ -139,9 +138,9 @@ class FastNBXLoader:
     def load_weights(
         self,
         component: str,
-        dtype: Optional[torch.dtype] = None,
+        dtype: Optional[Any] = None,
         verbose: bool = True,
-    ) -> Dict[str, torch.Tensor]:
+    ) -> Dict[str, Any]:
         """
         Load all weights for a component directly to GPU (PARALLEL).
 
@@ -196,7 +195,7 @@ class FastNBXLoader:
 
         return all_weights
 
-    def load_all_components(self) -> Dict[str, Dict[str, torch.Tensor]]:
+    def load_all_components(self) -> Dict[str, Dict[str, Any]]:
         """The weights of every neural component: component_name -> weights dict."""
         # Filter to neural components only
         topology = self.load_topology()
@@ -273,8 +272,8 @@ def fast_load_weights(
     nbx_path: str,
     component: str,
     device: str = "cpu",
-    dtype: Optional[torch.dtype] = None,
-) -> Dict[str, torch.Tensor]:
+    dtype: Optional[Any] = None,
+) -> Dict[str, Any]:
     """
     Convenience function to load just weights for a component.
 

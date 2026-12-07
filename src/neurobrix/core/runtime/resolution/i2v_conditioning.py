@@ -22,9 +22,7 @@ The built 20ch condition is stored in `variable_resolver` under
 (batched / sequential) can channel-concat it onto the (possibly batched) state.
 """
 
-
-
-from neurobrix.core.runtime.resolution.i2v_spec import condition_channel_dim, conditioning_spec
+from neurobrix.core.runtime.resolution.i2v_spec import condition_channel_dim as condition_channel_dim, conditioning_spec as conditioning_spec
 import logging
 log = logging.getLogger(__name__)
 

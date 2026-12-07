@@ -7,7 +7,6 @@ import itertools
 from neurobrix import branch_door
 
 
-
 def require_causal_frozen_mask(mask, seq_q: int, seq_k: int, op_name: str,
                                align_lengths: bool = True) -> None:
     """A mask SHORTER than the sequence it must cover froze at the build length.

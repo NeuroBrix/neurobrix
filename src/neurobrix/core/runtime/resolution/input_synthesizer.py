@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, List, Optional
 import logging
 from neurobrix import branch_door
 _log = logging.getLogger(__name__)

@@ -19,9 +19,6 @@ ZERO SEMANTIC: No knowledge of specific models.
 ZERO HARDCODE: All parameters from NBX container.
 """
 
-
-
-
 # The rule and its history live in core.runtime_values.
 import logging
 log = logging.getLogger(__name__)

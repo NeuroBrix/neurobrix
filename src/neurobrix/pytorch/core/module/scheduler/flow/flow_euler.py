@@ -13,7 +13,7 @@ ZERO FALLBACK: shift MUST come from NBX config.
 import torch
 from typing import Dict, Any, Union, Optional
 from neurobrix.core.module.scheduler.base import FlowSchedulerBase
-from neurobrix.core.module.scheduler.config import FlowSchedulerConfig, SchedulerConfigError
+from neurobrix.core.module.scheduler.config import FlowSchedulerConfig
 from neurobrix.core.module.scheduler.flow.flow_euler import dynamic_shift_mu, flow_sigma_schedule, validate_dynamic_shift_length, validate_sigma_schedule  # this file's pure names: one object, shared state
 
 

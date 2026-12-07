@@ -1,4 +1,4 @@
-"""Release gate: no release while the separation's step b scaffolding stands (ORCH 11:41).
+"""Release gate: no release while the separation's step b scaffolding stands.
 
 Step b of the separation splits every mixed module mechanically: the torch-bound code is copied verbatim into both
 branches, reached from the common path through a door stub, and what the copies still do wrong is recorded, not fixed.

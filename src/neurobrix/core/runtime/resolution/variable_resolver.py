@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-
 from typing import Dict, Any, List, Optional, Union
 import logging
 from neurobrix import branch_door

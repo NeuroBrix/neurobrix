@@ -7,8 +7,8 @@ ZERO HARDCODE / ZERO SILENT FALLBACK:
 """
 from __future__ import annotations
 import sys
-from dataclasses import asdict, dataclass, field, replace
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from dataclasses import replace
+from typing import Any, Dict, List, Optional, Tuple
 from neurobrix.pytorch.torch_version import VALIDATED_TORCH
 from neurobrix.core.runtime.command_line import printable
 from neurobrix.core.runtime.setup_resolver import DetectedDevice, HardwareProbe, INTEL_MAC_REFUSAL_REASON, SetupPlan, TRITON_NEEDS_A_DEVICE, TRITON_NEEDS_A_DEVICE_REMEDY, cuda_driver_floor, desired_backend_for, parse_ver, prerelease_python_refusal, select_primary_device, accelerators, cuda_arch_runnable, is_intel_mac, load_runtime_matrix, provision_remedy, python_not_used_line  # this file's pure names: one object, shared state

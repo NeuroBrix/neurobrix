@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from typing import Dict, Any, Optional, List
 
-
 from ..base import ComponentHandler, ComponentConfig
 from ..registry import register_handler
 from neurobrix import branch_door

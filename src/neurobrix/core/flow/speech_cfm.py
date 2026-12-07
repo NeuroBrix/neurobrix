@@ -34,7 +34,6 @@ FALLBACK on missing contract keys; no model names anywhere.
 
 import functools
 
-
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
 log = logging.getLogger(__name__)

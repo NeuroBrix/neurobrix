@@ -7,7 +7,7 @@ Classifies ATen ops by their execution strategy:
 
 Auto-aligned with dispatch.py — any op in dispatch is TRITON.
 """
-from neurobrix.core.aten_names import METADATA_OPS as _METADATA_OPS, canonical_aten
+from neurobrix.core.aten_names import canonical_aten
 
 def kernel_for(op_type: str):
     """The library kernel of a built graph's op (`aten::multiply`, `custom::rms_norm`, `mul`), its ATen alias resolved

@@ -64,8 +64,6 @@ def key_line(tuned, key: tuple) -> Optional[str]:
     return f"{qual}::{key_repr(tuple(key))}"
 
 
-
-
 def record(tuned, key: tuple) -> None:
     """Called where the launch-time key is formed (nbxtensor/ops/_configs.py: run_with_notice)."""
     _say_once = _branch_door.library("nbxtensor.ops.autotune_certified", "say_once")

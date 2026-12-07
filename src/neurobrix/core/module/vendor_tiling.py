@@ -28,8 +28,6 @@ from typing import List
 import numpy as np
 
 
-
-
 def at(rank: int, axis: int, index) -> tuple:
     sl = [slice(None)] * rank
     sl[axis] = index

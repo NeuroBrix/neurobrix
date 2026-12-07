@@ -126,7 +126,7 @@ def library(module_name: str, *members: str) -> Any:
     the tuple in order). It does what the import statement did, no more: `importlib.import_module(module_name)` (a
     missing or blocked module raises the same ModuleNotFoundError), a member read off the module else imported as its
     submodule, a member that is neither refused with the statement's ImportError. It picks no side: the module named is
-    the module read. Step-b scaffold (ORCH 09:56 / 10:29): the release gate counts these calls outside this file, step c
+    the module read. Step-b scaffold: the release gate counts these calls outside this file, step c
     moves each read into its branch, to zero."""
     mod = importlib.import_module(module_name)
     if not members:
