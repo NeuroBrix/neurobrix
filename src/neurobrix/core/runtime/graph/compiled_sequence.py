@@ -27,7 +27,6 @@ import torch
 
 from neurobrix.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
 from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
-from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
 # R30: the same "what would have fit" sentence as the triton sequence. It fires on
 # a DeviceOOMError, which this path raises wherever an NBXTensor allocation sits in
@@ -2015,7 +2014,8 @@ class CompiledSequence(SequenceSteps):
           verbatim. Normalization already happened per gate in the graph, so
           `norm_topk_prob` is deliberately NOT applied in this mode.
         """
-        import torch.nn.functional as F
+        to_card = _branch_door.library("neurobrix.pytorch.core.runtime.card_handoff", "to_card")
+        F = _branch_door.library("torch.nn.functional")
         from neurobrix.core.dtype.engine import routing_upcast_fp32
 
         attrs = op_data.get("attributes", {})
@@ -3911,6 +3911,7 @@ class CompiledSequence(SequenceSteps):
         the prefetch of the block after that. The callback is skipped
         entirely (no branch cost beyond the None check) when None.
         """
+        to_card = _branch_door.library("neurobrix.pytorch.core.runtime.card_handoff", "to_card")
         _current_device_idx = self.device.index if self.device.index is not None else 0
         # Routed by declared backend capability in `neurobrix.pytorch.device.set_torch_device`:
         # on a single-device backend there is no selection to make, and asking

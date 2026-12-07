@@ -161,13 +161,12 @@ def _mac(monkeypatch, mps_available=True):
     monkeypatch.setattr(doctor, "_apple_silicon", lambda: True)
     monkeypatch.setattr(doctor, "_nvidia_smi_gpus", lambda: [])
     monkeypatch.setattr(doctor, "_driver_version", lambda: None)
-    import builtins
-    real = builtins.__import__
+    real = doctor._branch_door.library
     def no_triton(name, *a, **k):
         if name == "triton" or name.startswith("triton."):
             raise ImportError("No module named 'triton'")
         return real(name, *a, **k)
-    monkeypatch.setattr(builtins, "__import__", no_triton)
+    monkeypatch.setattr(doctor._branch_door, "library", no_triton)
 
 
 def test_on_a_mac_the_mps_gpu_is_seen_and_the_triton_engine_is_sent_to_its_source_build(monkeypatch, capsys,

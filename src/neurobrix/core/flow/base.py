@@ -13,9 +13,9 @@ This module provides:
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
+from neurobrix import branch_door
 
 if TYPE_CHECKING:
-    import torch
     from neurobrix.core.runtime.loader import RuntimePackage
     from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
     from neurobrix.core.runtime.graph_executor import GraphExecutor
@@ -81,7 +81,7 @@ class FlowContext:
     # The request's decode constraint (core/state/constraint.Constraint), or None: both generators mask each step by it
     constraint: Any = None
 
-    def compute_dtype(self) -> 'torch.dtype':
+    def compute_dtype(self) -> 'Any':
         """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a torch.dtype — the
         compiled side's reading of `resolve_compute_dtype` (the one resolution, below)."""
         from neurobrix.core.dtype.config import get_torch_dtype
@@ -155,7 +155,7 @@ class ComponentFlowHandler(FlowHandler):
     def __init__(
         self,
         ctx: FlowContext,
-        execute_component_fn: Callable[[str, str, Optional["torch.Tensor"]], Any],
+        execute_component_fn: Callable[[str, str, Optional["Any"]], Any],
         resolve_inputs_fn: Callable[[str], Dict[str, Any]],
         ensure_weights_fn: Callable[[str], None],
         unload_weights_fn: Callable[[str], None],
@@ -166,10 +166,10 @@ class ComponentFlowHandler(FlowHandler):
         self._ensure_weights_loaded = ensure_weights_fn
         self._unload_component_weights = unload_weights_fn
 
-    def _get_component_output(self, comp_name: str) -> Optional["torch.Tensor"]:
+    def _get_component_output(self, comp_name: str) -> Optional["Any"]:
         """A component's primary output tensor — the compiled handlers' lookup (torch is imported here, not at load). The
         Triton handlers that read outputs (audio_llm, vlm, rnnt) define their own, on NBXTensor."""
-        import torch
+        torch = branch_door.library("torch")
         resolved = self.ctx.variable_resolver.resolved
         for key in [f"{comp_name}.output_0", f"{comp_name}.last_hidden_state", f"{comp_name}.output"]:
             if key in resolved and isinstance(resolved[key], torch.Tensor):

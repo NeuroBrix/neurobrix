@@ -4,7 +4,9 @@ The owner's rule (Hocine Benkelaya, 2026-11-10): the code is written in bricks �
 named component with one responsibility and a written contract. This tool is its guard 6. It decides nothing about a
 design (the design page and the other agent's reread do); it counts, in the packages `tools/brick_ratchet.json` names:
 
-  length     a function's CODE lines — no docstring, no comment-only line, no blank line;
+  length     a function's CODE lines — no docstring, no comment-only line, no blank line, no door-binding line
+             (`x = branch_door.library("m")`: the import it replaces, moved from the module's top into the function;
+             the module's count leaves it out too, so moving an import there never reads as growth);
   depth      the if / for / while / try nested inside one function (an `elif` and a `with` add none);
   direction  an import against the declared direction between components (the json's `direction` table);
   private    a private name taken from another module (`from x import _name`);
@@ -97,6 +99,20 @@ def depth(node: ast.AST, at: int = 0) -> int:
     return deepest
 
 
+def door_binding_lines(tree: ast.AST) -> set:
+    """The lines that hold nothing but door bindings (`x = branch_door.library("m")`, `a, b = ...library("m", "a",
+    "b")`, `branch_door.library("a.b")`): each is the import it replaces, never a function's length; a line that holds
+    any other statement too stays counted."""
+    door, other = set(), set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.stmt) or hasattr(node, "body") or hasattr(node, "cases"):   # compound: its lines
+            continue
+        value = node.value if isinstance(node, (ast.Assign, ast.Expr)) else None
+        span = set(range(node.lineno, node.end_lineno + 1))
+        (door if isinstance(value, ast.Call) and _door_library(value) else other).update(span)
+    return door - other
+
+
 def _is_kernel(fn: ast.AST) -> bool:
     for dec in fn.decorator_list:
         target = dec.func if isinstance(dec, ast.Call) else dec
@@ -185,7 +201,23 @@ def _bindings(tree: ast.AST) -> dict:
         elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
             for alias in node.names:
                 out[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and _door_library(node.value):
+            # `x = branch_door.library("m")` is `import m as x`; `a, b = ...library("m", "a", "b")` is
+            # `from m import a, b` (the door's pass-through read of a library, step b of the separation)
+            args = [a.value for a in node.value.args]
+            targets = node.targets[0].elts if isinstance(node.targets[0], ast.Tuple) else node.targets
+            dotted = [args[0]] if len(args) == 1 else [f"{args[0]}.{m}" for m in args[1:]]
+            for t, d in zip(targets, dotted):
+                if isinstance(t, ast.Name):
+                    out[t.id] = d
     return out
+
+
+def _door_library(call: ast.Call) -> bool:
+    f = call.func
+    name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+    return name == "library" and bool(call.args) and all(isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                                         for a in call.args)
 
 
 def _chain(node: ast.AST):
@@ -359,7 +391,7 @@ def measure(repo: Path = REPO, config: dict = None) -> dict:
             if (orig := original_of(rel, lambda r: (repo / r).is_file())) is not None:
                 st["twins"][rel] = orig
             tree = ast.parse(source)
-            held = code_lines(source, tree)
+            held = code_lines(source, tree) - door_binding_lines(tree)
             for key, length, deep, kernel in _functions(tree, held):
                 st["functions"][f"{rel}::{key}"] = [length, deep, kernel]
             module = _module_name(path, root, pkg["top"])

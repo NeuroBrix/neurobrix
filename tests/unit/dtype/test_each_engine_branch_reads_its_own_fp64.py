@@ -296,8 +296,9 @@ def test_a_compiled_serve_does_not_read_the_triton_surface():
     from neurobrix.serving import engine
     src = inspect.getsource(engine)
     site = src.index("declare_hardware_profile(hw_profile)")
-    assert re.search(r'if self\.mode in TRITON_ENGINES:\s*\n\s*from neurobrix\.triton\.dtype import '
-                     r'declare_hardware_profile\s*\n\s*declare_hardware_profile\(hw_profile\)', src), \
+    assert re.search(r'if self\.mode in TRITON_ENGINES:\s*\n\s*(?:from neurobrix\.triton\.dtype import '
+                     r'declare_hardware_profile|declare_hardware_profile = \w+\.library\("neurobrix\.triton\.dtype", '
+                     r'"declare_hardware_profile"\))\s*\n\s*declare_hardware_profile\(hw_profile\)', src), \
         "the serving engine declares the Triton surface in every mode"
     assert src.count("declare_hardware_profile(") == 1 and "set_hardware_profile(" not in src and site
 

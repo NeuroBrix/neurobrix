@@ -43,16 +43,7 @@ LIB = Path(importlib.util.find_spec("nbxtensor").origin).parent
 # Every file under kernels/ still allowed to import torch, with the reason it
 # is allowed and what would remove it. Adding a line here is a deliberate act
 # that must survive review; removing one is the goal.
-ALLOWED = {
-    "torch_interop.py": (
-        "the documented NBX<->torch BOUNDARY converters (nbx_dtype_to_torch / "
-        "nbx_to_torch / set_torch_device / torch_device_str), used at the edge "
-        "to hand a result to the compiled pipeline; moved out of nbx_tensor.py "
-        "when it entered nbxtensor (M1). R33 forbids conversion mid-compute, "
-        "not a hand-off at the boundary. Deferred imports, inside those "
-        "functions only."
-    ),
-}
+ALLOWED = {}
 
 
 def _torch_importers(root: Path = KERNELS) -> dict[str, list[int]]:

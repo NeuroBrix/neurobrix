@@ -14,11 +14,9 @@ from __future__ import annotations
 import gc
 from typing import Dict, Optional, Any
 
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_memory_stats
+from neurobrix import branch_door
 
 
 class MemoryManager:
@@ -31,7 +29,7 @@ class MemoryManager:
 
     @staticmethod
     def unload_weights(
-        weights_dict: Dict[str, torch.Tensor],
+        weights_dict: Dict[str, Any],
     ) -> None:
         """
         Unload weights and free device memory: every device holding one of them synchronised BEFORE the references
@@ -46,7 +44,7 @@ class MemoryManager:
         """
         import sys
         if "nbxtensor.tensor" in sys.modules:       # the library's weights exist only once it is loaded
-            from nbxtensor.memory import release_weights
+            release_weights = branch_door.library("nbxtensor.memory", "release_weights")
             if release_weights(weights_dict):
                 return
         devices = {str(v.device) for v in weights_dict.values()

@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List
 
 from neurobrix.core.runtime import symexpr as _symexpr
+from neurobrix import branch_door
 
 
 def is_nbx(t: Any) -> bool:
@@ -39,10 +40,10 @@ def _out_frames(dag: Dict[str, Any], out_tid: str, axis: int, symbol: str, frame
 
 def empty_like_shape(ref: Any, shape: List[int]) -> Any:
     if is_nbx(ref):
-        from nbxtensor.tensor import NBXTensor
+        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
         dev = f"cuda:{getattr(ref, '_device_idx', 0)}" if ref._device == "cuda" else ref._device
         return NBXTensor.empty(shape, dtype=ref.dtype, device=dev)
-    import torch
+    torch = branch_door.library("torch")
     return torch.empty(*shape, dtype=ref.dtype, device=ref.device)
 
 
@@ -94,7 +95,7 @@ class ParkedTensor:
             self._host = t.to_cpu(pinned=t._device == "cuda")
             self._device = getattr(t, "_device_idx", 0) if t._device == "cuda" else None
         else:
-            import torch
+            torch = branch_door.library("torch")
             self._host = torch.empty(tuple(t.shape), dtype=t.dtype, pin_memory=t.is_cuda)
             self._host.copy_(t)
             self._device = t.device

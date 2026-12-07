@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from dataclasses import dataclass, field
 from typing import Dict, Any, Optional, TYPE_CHECKING
 
@@ -41,13 +39,13 @@ class ExecutionContext:
 
     # Hardware settings (from Prism allocation)
     device: str
-    dtype: torch.dtype
+    dtype: Any
 
     # Mutable tensor store (populated during execution)
-    tensor_store: Dict[str, torch.Tensor] = field(default_factory=dict)
+    tensor_store: Dict[str, Any] = field(default_factory=dict)
 
     # Weight tensors (loaded from ~/.neurobrix/cache/)
-    weights: Dict[str, torch.Tensor] = field(default_factory=dict)
+    weights: Dict[str, Any] = field(default_factory=dict)
 
     # Input tensors (provided to run())
     inputs: Dict[str, Any] = field(default_factory=dict)
@@ -75,11 +73,11 @@ class ExecutionContext:
         self.op_outputs.clear()
         self.inputs.clear()
 
-    def store_tensor(self, tensor_id: str, tensor: torch.Tensor) -> None:
+    def store_tensor(self, tensor_id: str, tensor: Any) -> None:
         """Store a tensor in the tensor store."""
         self.tensor_store[tensor_id] = tensor
 
-    def get_tensor(self, tensor_id: str) -> Optional[torch.Tensor]:
+    def get_tensor(self, tensor_id: str) -> Optional[Any]:
         """Get a tensor from the store, or None if not found."""
         return self.tensor_store.get(tensor_id)
 

@@ -19,6 +19,8 @@ submodule is imported as `neurobrix.<side>.prism.<member>`. Only the chosen side
   * `names(brick, sub, *names)` — the named members of that module (a member that is a submodule is imported).
   * `forward(module_name, fixed_side=None, members=None, fallback=None)` — the PEP 562 `__getattr__` of a common path whose
     names live in a branch (`members`: the re-exports of a common package whose submodule moved to one branch).
+  * `library(module_name, *members)` — what a function-local `import` / `from ... import` of a library or branch module
+    in common code returns, read at that point (step-b scaffold, counted by the release gate).
 Nothing here holds tensor or memory logic; nothing here imports either side at its top.
 """
 from __future__ import annotations
@@ -62,7 +64,7 @@ def choose(mode: str) -> str:
     first, _CHOSEN[0] = _CHOSEN[0] is None, side
     if first and side == "triton":
         try:
-            import neurobrix.triton._nbxtensor_host as _nbxtensor_host
+            _nbxtensor_host = library("neurobrix.triton._nbxtensor_host")
             _nbxtensor_host.install()
         except BaseException:
             _CHOSEN[0] = None          # a refused choice chooses nothing
@@ -116,6 +118,31 @@ def names(brick: str, sub: str, *members: str, mode: Optional[str] = None) -> Tu
         else:
             out.append(importlib.import_module(f"{mod.__name__}.{name}"))
     return tuple(out)
+
+
+def library(module_name: str, *members: str) -> Any:
+    """A library (torch, nbxtensor, triton) or branch module that common code reads inside a function, at that read:
+    `import X` is `library("X")`, `from X import a, b` is `library("X", "a", "b")` (one member: that member, several:
+    the tuple in order). It does what the import statement did, no more: `importlib.import_module(module_name)` (a
+    missing or blocked module raises the same ModuleNotFoundError), a member read off the module else imported as its
+    submodule, a member that is neither refused with the statement's ImportError. It picks no side: the module named is
+    the module read. Step-b scaffold (ORCH 09:56 / 10:29): the release gate counts these calls outside this file, step c
+    moves each read into its branch, to zero."""
+    mod = importlib.import_module(module_name)
+    if not members:
+        return mod
+    out = []
+    for name in members:
+        if hasattr(mod, name):
+            out.append(getattr(mod, name))
+            continue
+        try:
+            out.append(importlib.import_module(f"{module_name}.{name}"))
+        except ModuleNotFoundError as exc:
+            if exc.name != f"{module_name}.{name}":
+                raise
+            raise ImportError(f"cannot import name {name!r} from {module_name!r}", name=module_name) from None
+    return out[0] if len(out) == 1 else tuple(out)
 
 
 def forward(module_name: str, fixed_side: Optional[str] = None, members: Optional[dict] = None, fallback=None):

@@ -11,11 +11,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 import logging
+from neurobrix import branch_door
 _log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -182,14 +181,14 @@ class InputSynthesizer:
             if triton:
                 dtype = dominant_dtype
             else:
-                import torch
+                torch = branch_door.library("torch")
                 dtype = getattr(torch, dominant_dtype, torch.float16)
 
         # The two constructions of the rule table below.
         if triton:
             import numpy as np
-            from nbxtensor.tensor import NBXTensor
-            from nbxtensor.dtype.nbx_dtype import parse_dtype as _nbx_dtype
+            NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
+            _nbx_dtype = branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
 
             def _np_dtype(name):
                 name = str(name).replace("torch.", "")
@@ -218,7 +217,7 @@ class InputSynthesizer:
                 ids[..., 2] = ids[..., 2] + np.arange(latent_w, dtype=np.float32)[None, :]
                 return _place(ids.reshape(-1, 3), rule_dtype or "float32")
         else:
-            import torch
+            torch = branch_door.library("torch")
 
             def _full2(row, n):
                 return torch.tensor([row], device=device, dtype=dtype).repeat(n, 1)

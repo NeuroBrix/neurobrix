@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from neurobrix.core.flow.base import FlowContext
-    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
 
 
 # SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.module.cache.factory, neurobrix.triton.core.module.cache.factory),

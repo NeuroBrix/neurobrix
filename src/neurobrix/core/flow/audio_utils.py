@@ -7,11 +7,8 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; the Triton flows share two functions of this module
-    import torch
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 

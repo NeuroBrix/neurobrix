@@ -21,10 +21,6 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass, field
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: the ATen branch loads through torch; the Triton branch has its own loader
-    import torch
 
 from .cache import ensure_extracted
 

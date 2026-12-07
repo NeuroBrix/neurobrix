@@ -18,7 +18,10 @@ What this file does if the tool is wrong:
    percentile; a falling one forces no chase, and the functions already over the limit are held by their entries.
 4. a package's `sep_c_copy` section (the branch copies' findings the separation leaves for its cleanup): an entry there
    not accepted like a baseline entry, a section `--update` drops or lets grow, or an entry it keeps after it no
-   longer offends — red.
+   longer offends — red;
+5. a door read of a library in common code (`x = branch_door.library("m")`) not bound like the import it replaces
+   (its hits lost) — red; a door-binding line counted in a function's or a module's length (the import it replaces,
+   moved from the module's top), or a line holding another statement besides a binding left uncounted — red.
 
 No card. Run: python -m pytest tests/unit/brick_ratchet
 """
@@ -169,6 +172,48 @@ def test_each_tensor_mechanism_is_one_hit_and_comments_strings_and_torch_are_non
              '    torch.cuda.cudart().cudaHostUnregister(block.data_ptr())\n    t = torch.empty(3)\n    st = o.untyped_storage()\n    torch.cuda.cudart().cudaHostRegister(t.data_ptr(), 4, 0)\n'
              '    return st.data_ptr(), o.untyped_storage().data_ptr(), ops[op](o)\n')
     assert _hits(quiet) == [], _hits(quiet)
+
+
+def test_a_door_read_of_a_library_binds_like_the_import_it_replaces():
+    """`x = branch_door.library("m")` is `import m as x` and `a, b = branch_door.library("m", "a", "b")` is
+    `from m import a, b` (the branch door's pass-through read of a library in common code, step b of the
+    separation): the same hits are read through either form, none lost to the door."""
+    imported = ('from nbxtensor.memory.allocator import DeviceAllocator as DA\nimport ctypes as _ct\n\n\n'
+                'def f(d, s, n):\n    DA.memcpy(d, s, n, 1)\n    return (_ct.c_char * 8)()\n')
+    door = ('from neurobrix import branch_door\n\n\ndef f(d, s, n):\n'
+            '    DA = branch_door.library("nbxtensor.memory.allocator", "DeviceAllocator")\n'
+            '    _ct = branch_door.library("ctypes")\n    DA.memcpy(d, s, n, 1)\n    return (_ct.c_char * 8)()\n')
+    pair = ('from neurobrix import branch_door\n\n\ndef f(d, s, n):\n'
+            '    DA, _ = branch_door.library("nbxtensor.memory.allocator", "DeviceAllocator", "other")\n'
+            '    _ct = branch_door.library("ctypes")\n    DA.memcpy(d, s, n, 1)\n    return (_ct.c_char * 8)()\n')
+    assert len(_hits(imported)) == 2, _hits(imported)
+    assert _hits(door) == _hits(imported) == _hits(pair), (_hits(door), _hits(pair))
+
+
+def test_a_door_binding_line_is_not_counted_in_a_functions_length(tmp_path):
+    """A function whose only growth is door-binding lines (the module-top imports they replace moved to its first
+    lines, each on its own line) measures the same length, and its module counts no binding line either; a binding
+    sharing its line with another statement does not hide that statement."""
+    before = ('"""Reads a library."""\nimport torch\nimport torch.nn.functional as F\nfrom m import a, b\n\n\n'
+              'def f(x):\n    """Doc."""\n    y = torch.relu(x)\n    return F.gelu(y) + a(b)\n')
+    after = ('"""Reads a library."""\nfrom neurobrix import branch_door\n\n\n'
+             'def f(x):\n    """Doc."""\n    torch = branch_door.library("torch")\n'
+             '    F = branch_door.library("torch.nn.functional")\n    a, b = branch_door.library("m", "a", "b")\n'
+             '    branch_door.library("torch.cuda")\n    y = torch.relu(x)\n    return F.gelu(y) + a(b)\n')
+    joined = after.replace('    a, b = branch_door.library("m", "a", "b")\n    branch_door.library("torch.cuda")\n',
+                           '    a, b = branch_door.library("m", "a", "b"); branch_door.library("torch.cuda")\n')
+    hidden = after.replace('    y = torch.relu(x)\n', '').replace('branch_door.library("torch.cuda")\n',
+                                                                     'branch_door.library("torch.cuda"); y = torch.relu(x)\n')
+    unbound = "".join(line for line in after.splitlines(keepends=True) if "branch_door.library(" not in line)
+    lengths, modules = {}, {}
+    for name, src in (("before", before), ("after", after), ("joined", joined), ("hidden", hidden),
+                      ("unbound", unbound)):
+        _write(tmp_path / name, {"pkg/__init__.py": '"""Pkg."""\n', "pkg/flow.py": src})
+        measured = B.measure(tmp_path / name, CONFIG)["pkg"]
+        lengths[name], modules[name] = measured["functions"]["pkg/flow.py::f"][0], measured["modules"]["pkg/flow.py"]
+    assert lengths["after"] == lengths["joined"] == lengths["before"] == 3, lengths
+    assert modules["after"] == modules["joined"] == modules["unbound"] == 4, modules   # the door import + f's 3
+    assert lengths["hidden"] == 3, lengths        # `y = ...` behind a binding on one line: still counted (not 2)
 
 
 def test_one_more_tensor_mechanism_in_the_engine_is_refused_and_said_to_belong_in_nbxtensor(tmp_path):

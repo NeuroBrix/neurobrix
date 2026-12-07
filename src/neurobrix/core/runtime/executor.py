@@ -8,10 +8,7 @@ ZERO SEMANTIC: Executes flow defined in topology.json mechanically.
 ZERO HARDCODE: All bindings come from topology.json connections.
 """
 from __future__ import annotations
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 import gc
 import logging
 

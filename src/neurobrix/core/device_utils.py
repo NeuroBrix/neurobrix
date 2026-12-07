@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Dict, Optional, Tuple
 
 from neurobrix.core.runtime.tensor_compat import aten
+from neurobrix import branch_door
 
 
 # R33: this module imports no torch. The device belongs to whichever engine
@@ -80,7 +81,7 @@ def device_sync(device: Optional[str] = None) -> None:
         # CPU, XPU: no explicit sync needed (operations are synchronous)
         return
     if kind == "cuda":
-        from nbxtensor import device as _nbx_device      # the Triton branch only (R34)
+        _nbx_device = branch_door.library("nbxtensor", "device")      # the Triton branch only (R34)
         _nbx_device.drain(idx)
 
 
@@ -120,7 +121,7 @@ def device_empty_cache(device: Optional[str] = None) -> None:
         # CPU: no cache to clear
         return
     if kind == "cuda":
-        from nbxtensor import memory as _nbx_memory      # the Triton branch only (R34)
+        _nbx_memory = branch_door.library("nbxtensor", "memory")      # the Triton branch only (R34)
         _nbx_memory.empty_cache_pool()
 
 
@@ -182,7 +183,7 @@ def device_memory_stats(device: Optional[str] = None) -> Dict[str, float]:
         # CPU / unknown: no GPU memory to report
         return empty
     if kind == "cuda":
-        from neurobrix.triton.device_ops import memory_stats
+        memory_stats = branch_door.library("neurobrix.triton.device_ops", "memory_stats")
         return memory_stats(idx)
     return empty
 
@@ -231,7 +232,7 @@ def device_multinomial(probs, num_samples: int = 1):
     Workaround: compute on CPU, transfer result back to device.
     This is explicit — not a silent fallback. MPS simply lacks this op.
     """
-    import torch
+    torch = branch_door.library("torch")
     if probs.device.type == "mps":
         result = torch.multinomial(probs.cpu(), num_samples)
         return result.to(probs.device)
@@ -275,7 +276,7 @@ class SampledDevicePeak:
 
 def sampled_device_peak() -> Optional[SampledDevicePeak]:
     """A started sampler of the compiled branch's device when its runtime keeps no peak (MPS), else None."""
-    import torch
+    torch = branch_door.library("torch")
     if torch.cuda.is_available() or not (hasattr(torch, "mps") and torch.backends.mps.is_available()):
         return None
     return SampledDevicePeak(torch.mps.driver_allocated_memory, cache_read=lambda: (

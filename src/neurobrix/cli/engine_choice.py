@@ -92,8 +92,8 @@ def triton_backend_refusal() -> Optional[str]:
     else the refusal with its install line: on a CPU-only machine without triton-cpu the library's own
     (`ensure_triton_cpu_or_raise`: the Triton engine needs a GPU or triton-cpu, --compiled runs on the CPU). Every
     command that runs a Triton mode asks this (`run` through `choose_engine`, `serve`). Fetches nothing."""
-    from nbxtensor.backend.cpu_backend import TritonCPUNotInstalledError, ensure_triton_cpu_or_raise
-    from nbxtensor.backend.metal_backend import TritonMetalNotInstalledError, ensure_triton_metal_or_raise
+    TritonCPUNotInstalledError, ensure_triton_cpu_or_raise = _branch_door.library("nbxtensor.backend.cpu_backend", "TritonCPUNotInstalledError", "ensure_triton_cpu_or_raise")
+    TritonMetalNotInstalledError, ensure_triton_metal_or_raise = _branch_door.library("nbxtensor.backend.metal_backend", "TritonMetalNotInstalledError", "ensure_triton_metal_or_raise")
     from neurobrix.core.paths import BackendOnClearedStorage, refuse_a_backend_on_cleared_storage
     # A census shadow (NBX_CENSUS=1, kernels/census.py) launches nothing: it runs with NO visible device on purpose
     # (the door that proves it cannot touch a card), so the presence gates, which answer for a process that WILL
@@ -121,10 +121,10 @@ def declare_for(mode: str, hw_profile, plan=None, proof_card=None) -> None:
     by name (no proof runs there)."""
     TRITON_ENGINES = _branch_door.names("prism", "runtime_widths", "TRITON_ENGINES")[0]
     if mode in TRITON_ENGINES:
-        from neurobrix.triton.dtype import declare_hardware_profile
+        declare_hardware_profile = _branch_door.library("neurobrix.triton.dtype", "declare_hardware_profile")
         declare_hardware_profile(hw_profile)
         if plan is not None:
-            from nbxtensor.ops.ew_proof_child import declare_proof_cards
+            declare_proof_cards = _branch_door.library("nbxtensor.ops.ew_proof_child", "declare_proof_cards")
             declare_proof_cards(run_cards(plan, proof_card, hw_profile))
     elif proof_card is not None:
         raise ValueError(f"--proof-card {proof_card}: the element-wise proofs run in the Triton modes only, not in "

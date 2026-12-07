@@ -47,13 +47,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional
 
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 
 from neurobrix.core.aten_names import is_metadata_op
+from neurobrix import branch_door
 
 FORMAT = "nbx-precision-calibration/1"
 from neurobrix.core.paths import engine_home as _engine_home
@@ -157,8 +155,8 @@ class RangeCensus:
     outputs, empty tensors and non-tensor results are not recorded."""
 
     def __init__(self) -> None:
-        self._acc: Dict[str, torch.Tensor] = {}       # largest finite magnitude
-        self._nonfinite: Dict[str, torch.Tensor] = {}  # any non-finite value seen
+        self._acc: Dict[str, Any] = {}       # largest finite magnitude
+        self._nonfinite: Dict[str, Any] = {}  # any non-finite value seen
         self._acc_host: Dict[str, float] = {}         # outputs measured on the host (`observe_host`)
         self._nonfinite_host: Dict[str, bool] = {}
         self.passes = 0
@@ -185,7 +183,7 @@ class RangeCensus:
         recomputed through a masked copy — a 4K render's 8 GiB activations
         cannot afford a copy per op (Sana 4K OOM under the census, 2026-09-05)."""
         if is_torch_tensor(result):
-            import torch
+            torch = branch_door.library("torch")
             if result.numel() == 0 or not (result.is_floating_point() or result.is_complex()):
                 return None
             x = result.detach()
@@ -198,7 +196,7 @@ class RangeCensus:
             if not parts:
                 return None
             mx, nf = parts[0]
-            import torch
+            torch = branch_door.library("torch")
             for m, f in parts[1:]:
                 mx = torch.maximum(mx, m.to(mx.device))
                 nf = nf | f.to(nf.device)
@@ -206,9 +204,9 @@ class RangeCensus:
         return None
 
     @staticmethod
-    def _finite_max_masked(x: torch.Tensor) -> torch.Tensor:
+    def _finite_max_masked(x: Any) -> Any:
         """max|x| over the finite elements — the copy path, taken lazily."""
-        import torch
+        torch = branch_door.library("torch")
         a = x.abs()
         if a.dtype != torch.float32:
             a = a.float()
@@ -232,7 +230,7 @@ class RangeCensus:
             self._acc[op_uid] = mx.clone()
             self._nonfinite[op_uid] = nf.clone()
         else:
-            import torch
+            torch = branch_door.library("torch")
             torch.maximum(acc, mx.to(acc.device), out=acc)
             flag = self._nonfinite[op_uid]
             torch.logical_or(flag, nf.to(flag.device), out=flag)

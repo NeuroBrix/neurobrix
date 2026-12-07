@@ -634,10 +634,23 @@ def body_key(fn) -> Optional[str]:
     return hashlib.sha256(ast.dump(mod, include_attributes=False).encode()).hexdigest()[:16]
 
 
+def _door_binding(st: ast.stmt) -> bool:
+    """`x = branch_door.library("m")` / `a, b = ...library("m", "a", "b")` / `...library("a.b")`: the branch door's
+    pass-through read of a library, i.e. the import it replaces (the brick ratchet reads it the same way)."""
+    call = st.value if isinstance(st, (ast.Assign, ast.Expr)) else None
+    if not isinstance(call, ast.Call):
+        return False
+    f = call.func
+    name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+    return name == "library" and bool(call.args) and all(isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                                         for a in call.args)
+
+
 def pass_through(fn) -> Optional[str]:
-    """The callable `fn` only hands its parameters on to (its whole body, docstring aside, is `return g(params...)` or
-    `g(params...)`, every parameter passed once and nothing else computed), or None."""
-    body = _docstring_dropped(fn.body)
+    """The callable `fn` only hands its parameters on to (its whole body, docstring and door bindings aside, is
+    `return g(params...)` or `g(params...)`, every parameter passed once and nothing else computed), or None. A door
+    binding is an import, not body: a module-level import moved into the function as one changes nothing here."""
+    body = [st for st in _docstring_dropped(fn.body) if not _door_binding(st)]
     if len(body) != 1:
         return None
     st = body[0]

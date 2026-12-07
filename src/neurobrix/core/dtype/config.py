@@ -11,10 +11,8 @@ ZERO HARDCODE: All dtype-related constants defined here.
 """
 from __future__ import annotations
 
-from typing import Dict, Optional, TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: torch is the ATen branch's; this table is shared
-    import torch
+from typing import Dict, Optional, Any
+from neurobrix import branch_door
 
 # The torch views of the dtype table are built on first use, by the ATen
 # branch. A --triton process reads the string helpers only and never imports
@@ -30,7 +28,7 @@ _TORCH_MAPS = None
 def _torch_maps():
     global _TORCH_MAPS
     if _TORCH_MAPS is None:
-        import torch
+        torch = branch_door.library("torch")
         dtype_map = {name: getattr(torch, name) for name in _DTYPE_NAMES}
         _TORCH_MAPS = (dtype_map, {v: k for k, v in dtype_map.items()})
     return _TORCH_MAPS
@@ -44,7 +42,7 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def get_torch_dtype(dtype_str: str) -> torch.dtype:
+def get_torch_dtype(dtype_str: str) -> Any:
     """
     Convert dtype string to torch.dtype.
 
@@ -54,11 +52,11 @@ def get_torch_dtype(dtype_str: str) -> torch.dtype:
     Returns:
         torch.dtype (defaults to float32 if unknown)
     """
-    import torch
+    torch = branch_door.library("torch")
     return _torch_maps()[0].get(dtype_str, torch.float32)
 
 
-def parse_dtype(dtype_str: str, compute_dtype: Optional[torch.dtype] = None) -> torch.dtype:
+def parse_dtype(dtype_str: str, compute_dtype: Optional[Any] = None) -> Any:
     """
     Parse dtype string to torch.dtype with optional Prism remap.
 
@@ -77,7 +75,7 @@ def parse_dtype(dtype_str: str, compute_dtype: Optional[torch.dtype] = None) -> 
         Resolved torch.dtype
     """
     # Strip "torch." prefix
-    import torch
+    torch = branch_door.library("torch")
     clean = dtype_str[6:] if dtype_str.startswith("torch.") else dtype_str
     parsed = _torch_maps()[0].get(clean, torch.float32)
 

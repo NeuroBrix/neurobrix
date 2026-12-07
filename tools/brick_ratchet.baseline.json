@@ -1,9 +1,7 @@
 {
  "neurobrix": {
   "direction": [
-   "src/neurobrix/core/runtime/graph_executor.py -> nbxtensor.memory.device_transfer",
    "src/neurobrix/core/state/kv_tier.py -> neurobrix.serving.session",
-   "src/neurobrix/kernels/torch_interop.py -> torch",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion",
@@ -58,7 +56,7 @@
     2
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    286,
+    283,
     4
    ],
    "src/neurobrix/cli/commands/run.py::request_input_config": [
@@ -90,19 +88,19 @@
     4
    ],
    "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor": [
-    370,
+    350,
     3
    ],
    "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor": [
-    136,
+    130,
     0
    ],
    "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node": [
-    118,
+    112,
     5
    ],
    "src/neurobrix/core/module/tiling_engine.py::TilingEngine.tiled_execute": [
-    69,
+    68,
     3
    ],
    "src/neurobrix/core/module/tokenizer/json_bpe.py::_Decoder._decode_step": [
@@ -182,7 +180,7 @@
     5
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op": [
-    264,
+    263,
     3
    ],
    "src/neurobrix/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op.moe_fused_dispatch": [
@@ -258,27 +256,27 @@
     7
    ],
    "src/neurobrix/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
-    243,
+    241,
     7
    ],
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
-    173,
+    172,
     9
    ],
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.get_input_dtype": [
-    18,
+    17,
     6
    ],
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve_normalized": [
-    34,
+    33,
     5
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._compute_computable_buffers": [
-    75,
+    72,
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_all_ops": [
-    80,
+    79,
     5
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_compiled_graph": [
@@ -286,7 +284,7 @@
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native": [
-    125,
+    123,
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
@@ -294,7 +292,7 @@
     2
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed": [
-    90,
+    85,
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._normalize_sdpa_scaling": [
@@ -310,15 +308,15 @@
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton": [
-    89,
+    87,
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton_sequential_ops": [
-    314,
+    307,
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._store_op_outputs": [
-    101,
+    100,
     6
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.bind_weight_keys": [
@@ -342,7 +340,7 @@
     7
    ],
    "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs": [
-    169,
+    165,
     3
    ],
    "src/neurobrix/core/runtime/resolution/output_extractor.py::OutputExtractor.produces_encoder_hidden_states": [
@@ -350,7 +348,7 @@
     5
    ],
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._resolve_single": [
-    122,
+    120,
     4
    ],
    "src/neurobrix/core/runtime/shape_resolver.py::SymbolicShapeResolver.bind_from_inputs": [
@@ -682,7 +680,7 @@
     1
    ],
    "src/neurobrix/serving/engine.py::InferenceEngine.load": [
-    73,
+    72,
     1
    ],
    "src/neurobrix/serving/openai_api/door.py::port_owner": [
@@ -1123,8 +1121,8 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2484,
-   "src/neurobrix/core/runtime/graph_executor.py": 3247,
+   "src/neurobrix/core/runtime/graph/compiled_sequence.py": 2482,
+   "src/neurobrix/core/runtime/graph_executor.py": 3174,
    "src/neurobrix/pytorch/prism/autodetect.py": 1774,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1807,

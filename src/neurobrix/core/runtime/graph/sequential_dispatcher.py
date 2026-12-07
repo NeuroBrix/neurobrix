@@ -1,16 +1,16 @@
-import torch
+from neurobrix import branch_door
 
 
-def placement_device(value) -> "torch.device":
+def placement_device(value) -> "Any":
     """The device a graph attribute stands for, on THIS process's card:
     `cuda:<any>` is the current CUDA device, `cpu` is the cpu; a
     `torch.device` is treated by its type. The index in the graph is never
     used — it is the builder's, and placement belongs to Prism."""
+    torch = branch_door.library("torch")
     kind = value.type if isinstance(value, torch.device) else str(value or "cpu").split(":")[0]
     if kind == "cuda":
         return torch.device("cuda", torch.cuda.current_device())
     return torch.device(kind)
-import torch.nn.functional as F
 
 from neurobrix.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
 import logging
@@ -22,7 +22,7 @@ from neurobrix.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
 logger = logging.getLogger(__name__)
 
 
-def _fix_sdpa_kv_layout(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
+def _fix_sdpa_kv_layout(q: Any, k: Any, v: Any):
     """
     Fix K/V tensor layout for SDPA.
 
@@ -54,7 +54,7 @@ class NativeATenDispatcher:
 
     # No local DTYPE_MAP — uses neurobrix.core.dtype.config.parse_dtype()
 
-    def __init__(self, device: Optional[str] = None, compute_dtype: Optional[torch.dtype] = None,
+    def __init__(self, device: Optional[str] = None, compute_dtype: Optional[Any] = None,
                  dtype_engine=None, attention_budget=None):
         # Prism's attention scores budget for this component (pytorch/prism/attention_scratch.py); None: none stated.
         self._attention_budget = attention_budget
@@ -80,6 +80,7 @@ class NativeATenDispatcher:
         This resolves them to actual PyTorch types.
         SOURCE OF TRUTH: The graph attributes dict.
         """
+        torch = branch_door.library("torch")
         if not isinstance(attr_value, dict):
             return attr_value
 
@@ -178,6 +179,7 @@ class NativeATenDispatcher:
         """
         Dispatch operation to native PyTorch.
         """
+        torch = branch_door.library("torch")
         if op_type in ("custom::rms_norm", "custom::gated_delta_rule"):
             return self._dispatch_custom_op(op_type, inputs, attributes)
 
@@ -196,8 +198,7 @@ class NativeATenDispatcher:
         # initial and scheduler noise, as the vendor pipeline's single
         # generator); a run with none (seedless) keeps torch's global stream.
         if base_name in ("randn_like", "rand_like", "randn", "rand"):
-            from nbxtensor.random.rng_pin import (
-                pinned_seed, pinned_normal, pinned_uniform)
+            pinned_seed, pinned_normal, pinned_uniform = branch_door.library("nbxtensor.random.rng_pin", "pinned_seed", "pinned_normal", "pinned_uniform")
             from neurobrix.core.runtime.graph import run_generator
             kw = self._extract_kwargs(attributes)
             ref = inputs[0] if (inputs and isinstance(inputs[0], torch.Tensor)) else None
@@ -611,6 +612,8 @@ class NativeATenDispatcher:
 
     def _resolve_op(self, op_name: str) -> Any:
         """Dynamically find the PyTorch function."""
+        torch = branch_door.library("torch")
+        F = branch_door.library("torch.nn.functional")
         if op_name in self._op_cache:
             return self._op_cache[op_name]
 
@@ -637,6 +640,7 @@ class NativeATenDispatcher:
 
     def _tensor_to_int(self, val: Any) -> Any:
         """Convert 0-d tensor to Python int if needed."""
+        torch = branch_door.library("torch")
         if isinstance(val, torch.Tensor) and val.ndim == 0:
             return int(val.item())
         return val

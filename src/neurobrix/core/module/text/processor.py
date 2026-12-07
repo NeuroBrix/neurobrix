@@ -15,11 +15,7 @@ Usage:
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 
-
-if TYPE_CHECKING:  # R33: the ATen branch imports it; this brick serves both engines
-    import torch
 
 
 def diffusion_max_length(topology: dict, encoder_name: str, tokenizer_vals: dict):

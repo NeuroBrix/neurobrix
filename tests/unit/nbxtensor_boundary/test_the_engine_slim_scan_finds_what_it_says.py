@@ -86,6 +86,22 @@ def test_each_kind_is_found_and_nothing_in_use_is(tmp_path):
     assert not {s for k, p, s in got if k == "wrapper" and s in ("helper", "caller", "entry", "scaled")}, sorted(got)
 
 
+def test_a_door_binding_is_an_import_not_body_so_a_wrapper_stays_one(tmp_path):
+    """A module-level import moved into the function as a door binding (`F = branch_door.library("m")`, the separation's
+    step b) is the import it replaces: the function still only hands its parameters on. Anything else computed beside
+    the binding still makes it no wrapper. Red when the binding is read as body (the wrapper is lost)."""
+    r = _repo(tmp_path)
+    _write(r, "src/neurobrix/door_read.py",
+           "from neurobrix import branch_door\n\n"
+           "def plain(q, k):\n    \"\"\"Doc.\"\"\"\n    F = branch_door.library(\"nbxtensor.shape\")\n"
+           "    return F.numel(q, k)\n\n"
+           "def more(q, k):\n    F = branch_door.library(\"nbxtensor.shape\")\n    n = 2\n    return F.numel(q, k)\n")
+    _write(r, "tools/use_door.py", "from neurobrix.door_read import plain, more\nplain(1, 2), more(1, 2)\n")
+    got = {(k, p, s) for k, p, s, _ in S.scan(r, r / "site" / "nbxtensor")}
+    assert ("wrapper", "src/neurobrix/door_read.py", "plain") in got, sorted(got)
+    assert ("wrapper", "src/neurobrix/door_read.py", "more") not in got, sorted(got)
+
+
 def test_the_line_count_is_the_engines_code_lines(tmp_path):
     """Code lines — no docstring, comment-only or blank line (the brick ratchet's count): a docstring or a reason
     written in a comment never reads as growth. Red when every line of text is counted."""

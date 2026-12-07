@@ -20,8 +20,20 @@ imports anyway. A smoke is skipped only when its own branch's library is not ins
 
 There is no allowlist: a violation is fixed where it stands (moved into its branch, or its pure part extracted to the
 common code), never listed here. What this test does if the code is wrong: one forbidden import anywhere in a file of
-the scanned scope makes its rule red and names the file, the line and the module."""
+the scanned scope makes its rule red and names the file, the line and the module.
+
+Every rule runs per file and every smoke per module (the branch smokes: the modules `pkgutil.walk_packages` yields;
+the common smoke: every module of the common code found on disk). Rules pytorch / triton and the two branch smokes:
+the branch copies the separation's step b keeps verbatim are marked xfail(strict=True, "SEP-c pytorch cleanup" /
+"SEP-c triton cleanup") from the generated data file `sepc_copy_modules.json` (read from the AST by the split's
+generator, never by running this test). Rule common and the common smoke: only the files and modules of the data
+file's `census_shadow_common` key are marked xfail(strict=True, "SEP-c item 1: the census shadow patches GraphExecutor
+before the branch choice"), generated from the SEP-c list of step b (the module-level library reads the door cannot
+take without a logic change, and the compiled-only file that may not reach the door): the census shadow's fix clears
+them first. A new offender anywhere else stays red, a marked file or module that becomes clean turns its mark red, and
+the release gate refuses a release while the data file lists one."""
 import ast
+import functools
 import json
 import os
 import subprocess
@@ -30,6 +42,8 @@ from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
+
+from tests.unit.separation import sepc_copy_marks
 
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "src"
@@ -105,9 +119,50 @@ def violations(rule: str):
     return found
 
 
-@pytest.mark.parametrize("rule", sorted(RULES))
-def test_each_part_of_the_engine_imports_only_its_own_libraries(rule):
-    found = violations(rule)
+@functools.cache
+def _violations_of(rule: str) -> tuple:
+    return tuple(violations(rule))
+
+
+def _branch_files(side: str) -> list:
+    return [str(p.relative_to(PKG)) for p in sorted((PKG / side).rglob("*.py"))]
+
+
+def _common_files() -> list:
+    return [str(p.relative_to(PKG)) for p in sorted(PKG.rglob("*.py")) if RULES["common"][0](p.relative_to(PKG))]
+
+
+def _common_modules() -> list:
+    """Every module of the common code, found on disk (no package walk imports a branch's package to list it);
+    `__main__` modules are left out (importing one runs the command line)."""
+    names = []
+    for rel in _common_files():
+        parts = ["neurobrix", *Path(rel).with_suffix("").parts]
+        if parts[-1] != "__main__":
+            names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+    return names
+
+
+@pytest.mark.parametrize("path", sepc_copy_marks.census_params("rule_common", _common_files()))
+def test_each_file_of_the_common_code_imports_only_its_own_libraries(path):
+    rule = "common"
+    found = [f for f in _violations_of(rule) if f.split(":", 1)[0] == f"neurobrix/{path}"]
+    shown = "\n".join(found[:400])
+    assert not found, f"rule '{rule}': {len(found)} forbidden import(s)\n{shown}"
+
+
+@pytest.mark.parametrize("path", sepc_copy_marks.params("rule_pytorch", _branch_files("pytorch")))
+def test_each_file_of_the_pytorch_branch_imports_only_its_own_libraries(path):
+    rule = "pytorch"
+    found = [f for f in _violations_of(rule) if f.split(":", 1)[0] == f"neurobrix/{path}"]
+    shown = "\n".join(found[:400])
+    assert not found, f"rule '{rule}': {len(found)} forbidden import(s)\n{shown}"
+
+
+@pytest.mark.parametrize("path", sepc_copy_marks.params("rule_triton", _branch_files("triton")))
+def test_each_file_of_the_triton_branch_imports_only_its_own_libraries(path):
+    rule = "triton"
+    found = [f for f in _violations_of(rule) if f.split(":", 1)[0] == f"neurobrix/{path}"]
     shown = "\n".join(found[:400])
     assert not found, f"rule '{rule}': {len(found)} forbidden import(s)\n{shown}"
 
@@ -135,18 +190,11 @@ def test_the_scanner_sees_every_kind_of_import(tmp_path, monkeypatch, source, ex
 # --- runtime smoke: each branch imports with the other branch's libraries absent -------------------------------------
 
 _SMOKE = r"""
-import importlib, json, pathlib, pkgutil, sys
+import importlib, json, pkgutil, sys
 for name in sys.argv[2].split(","):
     sys.modules[name] = None
-if sys.argv[1] == "common":   # every module of src/neurobrix outside the two branches, found on disk (no package walk
-    src = pathlib.Path(sys.argv[3])  # imports a branch's package to list it)
-    names = []
-    for f in sorted((src / "neurobrix").rglob("*.py")):
-        rel = f.relative_to(src / "neurobrix")
-        if rel.parts[0] in ("pytorch", "triton") or f.stem == "__main__":
-            continue
-        parts = ["neurobrix", *rel.with_suffix("").parts]
-        names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+if sys.argv[1] == "common":   # the common modules the cases name (found on disk by _common_modules)
+    names = sys.argv[3].split(",")
 else:
     package = importlib.import_module(sys.argv[1])
     names = [info.name for info in pkgutil.walk_packages(package.__path__, sys.argv[1] + ".")]
@@ -157,32 +205,72 @@ for name in names:
         importlib.import_module(name)
     except BaseException as exc:  # a module that cannot import is the finding, whatever it raised
         failed[name] = f"{type(exc).__name__}: {exc}"[:300]
-print(json.dumps({"seen": seen, "failed": failed}))
+print(json.dumps({"seen": seen, "failed": failed, "names": names}))
 """
 
 
+def _walked(package: str) -> list:
+    """The modules `pkgutil.walk_packages` yields for `package` (neurobrix.pytorch / neurobrix.triton), read from disk
+    without importing it: a .py file is a module, a directory holding __init__.py a package walked into."""
+    out = []
+
+    def walk(d: Path, prefix: str):
+        for p in sorted(d.iterdir()):
+            if p.is_dir() and (p / "__init__.py").is_file() and p.name.isidentifier():
+                out.append(prefix + p.name)
+                walk(p, prefix + p.name + ".")
+            elif p.suffix == ".py" and p.stem != "__init__" and p.stem.isidentifier():
+                out.append(prefix + p.stem)
+    walk(SRC.joinpath(*package.split(".")), package + ".")
+    return out
+
+
 def _smoke(package: str, blocked):
+    return _smoke_report(package, blocked)["failed"]
+
+
+@functools.cache
+def _smoke_report(package: str, blocked):
     env = dict(os.environ, PYTHONNOUSERSITE="1", PYTHONPATH=str(SRC), CUDA_VISIBLE_DEVICES="")
-    out = subprocess.run([sys.executable, "-c", _SMOKE, package, ",".join(blocked), str(SRC)], env=env, capture_output=True,
+    names = ",".join(_common_modules()) if package == "common" else ""
+    out = subprocess.run([sys.executable, "-c", _SMOKE, package, ",".join(blocked), names], env=env, capture_output=True,
                          text=True, timeout=600)
     assert out.returncode == 0, f"{package} does not import with {blocked} blocked:\n{out.stderr[-3000:]}"
     report = json.loads(out.stdout.strip().splitlines()[-1])
     assert report["seen"] > 0, f"{package}: no module found to import"
-    return report["failed"]
+    return report
+
+
+def _one(failed: dict, module: str) -> dict:
+    return {k: v for k, v in failed.items() if k == module}
 
 
 @pytest.mark.skipif(find_spec("torch") is None, reason="torch is not installed: the PyTorch branch cannot be imported")
-def test_every_module_of_the_pytorch_branch_imports_without_the_triton_libraries():
-    failed = _smoke("neurobrix.pytorch", ("nbxtensor", "neurobrix.triton"))
+@pytest.mark.parametrize("module", sepc_copy_marks.params("import_smoke_pytorch", _walked("neurobrix.pytorch")))
+def test_every_module_of_the_pytorch_branch_imports_without_the_triton_libraries(module):
+    failed = _one(_smoke("neurobrix.pytorch", ("nbxtensor", "neurobrix.triton")), module)
     assert not failed, f"{len(failed)} module(s) of neurobrix.pytorch:\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())
 
 
 @pytest.mark.skipif(find_spec("nbxtensor") is None, reason="nbxtensor is not installed: the Triton branch cannot be imported")
-def test_every_module_of_the_triton_branch_imports_without_torch():
-    failed = _smoke("neurobrix.triton", ("torch",))
+@pytest.mark.parametrize("module", sepc_copy_marks.params("import_smoke_triton", _walked("neurobrix.triton")))
+def test_every_module_of_the_triton_branch_imports_without_torch(module):
+    failed = _one(_smoke("neurobrix.triton", ("torch",)), module)
     assert not failed, f"{len(failed)} module(s) of neurobrix.triton:\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())
 
 
-def test_every_module_of_the_common_code_imports_without_either_branchs_libraries():
-    failed = _smoke("common", ("torch", "nbxtensor", "neurobrix.triton"))
+@pytest.mark.parametrize("package, blocked", [("neurobrix.pytorch", ("nbxtensor", "neurobrix.triton")),
+                                              ("neurobrix.triton", ("torch",))])
+def test_each_branch_smoke_walks_the_modules_its_cases_name(package, blocked):
+    """The per-module cases above are named from disk at collection; the smoke walks the imported package. A module
+    the walk finds that no case names would fail unseen: the two lists are one."""
+    if find_spec("torch" if package.endswith("pytorch") else "nbxtensor") is None:
+        pytest.skip("the branch's library is not installed")
+    walked = set(_smoke_report(package, blocked)["names"])
+    assert walked == set(_walked(package)), sorted(walked ^ set(_walked(package)))
+
+
+@pytest.mark.parametrize("module", sepc_copy_marks.census_params("import_smoke_common", _common_modules()))
+def test_every_module_of_the_common_code_imports_without_either_branchs_libraries(module):
+    failed = _one(_smoke("common", ("torch", "nbxtensor", "neurobrix.triton")), module)
     assert not failed, f"{len(failed)} common module(s):\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())

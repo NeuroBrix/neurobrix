@@ -56,19 +56,19 @@ _ACTIVE = {"census": False}
 
 
 def key_line(tuned, key: tuple) -> Optional[str]:
-    from nbxtensor.ops import autotune_cache as _atc
-    from nbxtensor.ops.autotune_certified import key_repr
+    _atc = _branch_door.library("nbxtensor.ops", "autotune_cache")
+    key_repr = _branch_door.library("nbxtensor.ops.autotune_certified", "key_repr")
     qual = _atc._qual_of(tuned) or getattr(getattr(tuned, "base_fn", None), "__name__", None)
     if not qual:
         return None
     return f"{qual}::{key_repr(tuple(key))}"
 
 
-from nbxtensor.ops.autotune_certified import say_once as _say_once  # noqa: E402  the library's once-said line
 
 
 def record(tuned, key: tuple) -> None:
     """Called where the launch-time key is formed (nbxtensor/ops/_configs.py: run_with_notice)."""
+    _say_once = _branch_door.library("nbxtensor.ops.autotune_certified", "say_once")
     path = os.environ.get("NBX_KEY_RECORD")
     if not path:
         return
@@ -80,7 +80,7 @@ def record(tuned, key: tuple) -> None:
         return
     line = key_line(tuned, key)
     if line is not None:
-        from nbxtensor.ops.autotune_certified import degenerate_extent
+        degenerate_extent = _branch_door.library("nbxtensor.ops.autotune_certified", "degenerate_extent")
         bad = degenerate_extent(line.split("::", 1)[0], tuple(key))
         if bad is not None:
             # An extent of zero names a launch that cannot exist and a tensor the certifier
@@ -121,7 +121,7 @@ def pace(length: int) -> int:
     if not _ACTIVE["census"] or length < 1:
         return 0
     try:
-        from nbxtensor.ops.autotune_bucket import bucket_of
+        bucket_of = _branch_door.library("nbxtensor.ops.autotune_bucket", "bucket_of")
         nxt = int(length) + 1
         top = max(int(bucket_of(dim, nxt)) for dim in ("M", "N", "K"))
         return max(0, top - nxt)
@@ -171,6 +171,7 @@ def walk_extent(lo: int, hi: int, run, name: str = ""):
     exact extent), so two extents with one key set bracket a range with that key set, and the
     walk meets every class once at the cost of one run per class and a log of the class's
     width. Returns the last run's result. Said in clear: classes met, runs, wall."""
+    _say_once = _branch_door.library("nbxtensor.ops.autotune_certified", "say_once")
     import time as _t
     lo, hi = max(1, int(lo)), max(1, int(hi))
     if hi < lo:
@@ -226,10 +227,10 @@ def _shadow_params_for(executor, nbx_path, component) -> Dict[str, Any]:
     and buffer shapes, each in the dtype the loader would give it under the component's
     compute dtype (`weight_loader.stored_dtype_in_compute`, the loader's own rule).
     Nothing is opened."""
-    from nbxtensor.ops import launch_keys as _lk
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
-    from neurobrix.triton.weight_loader import stored_dtype_in_compute
+    _lk = _branch_door.library("nbxtensor.ops", "launch_keys")
+    NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
+    parse_dtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
+    stored_dtype_in_compute = _branch_door.library("neurobrix.triton.weight_loader", "stored_dtype_in_compute")
     tensors = (executor._dag or {}).get("tensors", {})
     # The convolution weights the loader stores KRSC on this arch (`conv.weight_layout`): the
     # shadow binds the view the run binds, the logical (K, C, R, S) over channels-innermost memory.
@@ -271,7 +272,7 @@ def install(hardware: Optional[str] = None) -> None:
     """
     if _ACTIVE["census"]:
         return
-    from nbxtensor import device as _device
+    _device = _branch_door.library("nbxtensor", "device")
     # THE DOOR: the library's shadow refuses while a device is visible (a path it does not cover would succeed on real
     # hardware in silence). `--allow-visible-devices` does not exist: the census has no honest use for a card.
     try:
@@ -290,7 +291,7 @@ def install(hardware: Optional[str] = None) -> None:
     # walks the table from there.
     import importlib as _il
     import pkgutil as _pu
-    from neurobrix.triton import scheduler as _sched_pkg
+    _sched_pkg = _branch_door.library("neurobrix.triton", "scheduler")
 
     def _init_step_index_shadow(self, timestep):
         self._step_index = 0
@@ -343,7 +344,7 @@ def install(hardware: Optional[str] = None) -> None:
     # A sampler draws from probabilities the shadow cannot make (zero logits, NaN after the
     # filters — openaudio, 2026-09-21): under the shadow every draw is token 0.
     try:
-        from neurobrix.triton.flow import dual_ar as _dual_ar
+        _dual_ar = _branch_door.library("neurobrix.triton.flow", "dual_ar")
         if hasattr(_dual_ar, "_sample_token_np"):
             _dual_ar._sample_token_np = lambda *a, **k: 0
     except Exception:  # noqa: BLE001 — a tree without that flow has nothing to shadow
@@ -390,7 +391,7 @@ def _bind_target(hardware: Optional[str], profile: Optional[dict]) -> None:
         # 163 840) — the exact defect this function was written to close, still open for
         # every non-CUDA brand. The profile is resolved WITHOUT a target
         # (`vendor_profile_for_arch`), which is why that door exists.
-        from nbxtensor.backend.device_names import arch_string
+        arch_string = _branch_door.library("nbxtensor.backend.device_names", "arch_string")
         # the capability when it NAMES the compile target (Intel: "lnl", its device file's), else the model's arch string
         model = cc.lower() if cc and not cc.replace(".", "").isdigit() else arch_string(dev.get("model"))
         if not model:
@@ -398,7 +399,7 @@ def _bind_target(hardware: Optional[str], profile: Optional[dict]) -> None:
                 "census: the hardware profile's device names no model, so no vendor profile "
                 "can be resolved for it; a census under no vendor profile is a census of "
                 "nothing (the ladder goes unread and every key is composed exact)")
-        from nbxtensor.backend import device_files
+        device_files = _branch_door.library("nbxtensor.backend", "device_files")
         device_files.forget()
         if not device_files.for_arch(model):
             raise RuntimeError(
@@ -406,5 +407,5 @@ def _bind_target(hardware: Optional[str], profile: Optional[dict]) -> None:
                 f"refusing rather than recording a catalogue of exact keys a bucketed "
                 f"launcher will never ask for")
         return
-    from nbxtensor import device as _device
+    _device = _branch_door.library("nbxtensor", "device")
     _device.declare_target(brand, cc)     # the target bound, a profile resolved empty before it read again

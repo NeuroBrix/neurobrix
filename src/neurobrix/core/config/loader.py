@@ -17,6 +17,7 @@ import yaml
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
 from functools import lru_cache
+from neurobrix import branch_door
 
 
 # Config root directory
@@ -222,7 +223,7 @@ def _parsed_vendor_file(path: str, side: str) -> Dict[str, Any]:
         engine_half = yaml.safe_load(f) or {}
     if side != "triton":
         return engine_half
-    from nbxtensor.backend import device_files
+    device_files = branch_door.library("nbxtensor.backend", "device_files")
     p = Path(path)
     return device_files.merge(device_files.read(p.parent.name, p.stem), engine_half, f"{p.parent.name}/{p.stem}: ")
 

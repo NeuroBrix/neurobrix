@@ -12,10 +12,7 @@ Architecture (Strategy Pattern):
           └── ImageStrategy        — gen_head logits, gen_embed+aligner, CFG
 """
 
-from typing import Any, Dict, TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
+from typing import Any, Dict
 
 import logging
 log = logging.getLogger(__name__)

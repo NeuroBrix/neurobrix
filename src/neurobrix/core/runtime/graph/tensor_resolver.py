@@ -16,8 +16,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 
 
@@ -64,7 +62,7 @@ class TensorResolver:
         """
         self._ctx = ctx
 
-    def resolve(self, tensor_id: str) -> torch.Tensor:
+    def resolve(self, tensor_id: str) -> Any:
         """
         Resolve a tensor ID to a live torch.Tensor.
 
@@ -82,7 +80,7 @@ class TensorResolver:
         Raises:
             RuntimeError: If tensor cannot be resolved
         """
-        import torch  # the ATen branch's path
+        torch = _branch_door.library("torch")  # the ATen branch's path
         # 1. Check if already in store (op outputs, cached weights/inputs)
         if tensor_id in self._ctx.tensor_store:
             return self._ctx.tensor_store[tensor_id]
@@ -169,7 +167,7 @@ class TensorResolver:
         # 6. Critical Failure: Not found
         raise RuntimeError(f"ZERO FALLBACK: Tensor '{tensor_id}' could not be resolved.")
 
-    def resolve_normalized(self, tensor_id: str) -> torch.Tensor:
+    def resolve_normalized(self, tensor_id: str) -> Any:
         """
         Resolve tensor and normalize (device + contiguity + dtype).
 
@@ -187,7 +185,7 @@ class TensorResolver:
         Returns:
             Normalized torch.Tensor
         """
-        import torch  # the ATen branch's path
+        torch = _branch_door.library("torch")  # the ATen branch's path
         tensor = self.resolve(tensor_id)
 
         if not isinstance(tensor, torch.Tensor):
@@ -353,7 +351,7 @@ class TensorResolver:
             result.append(t)
         return result
 
-    def get_input_dtype(self, input_name: str) -> Optional[torch.dtype]:
+    def get_input_dtype(self, input_name: str) -> Optional[Any]:
         """
         Get the expected dtype for an input.
 
@@ -394,7 +392,7 @@ class TensorResolver:
                         if graph_dtype.is_floating_point:
                             # Wider than the graph's OWN parameters (core/dtype/entry_width): a model built
                             # float32 throughout is at its width, not wider (orpheus-3b, 2026-10-18).
-                            from neurobrix.pytorch import dtype_rules as _dtypes   # the ATen branch's path
+                            _dtypes = _branch_door.library("neurobrix.pytorch", "dtype_rules")   # the ATen branch's path
                             if not enters_at_built_width(graph_dtype.itemsize, self._ctx.dtype.itemsize, tensors, _dtypes().itemsize):
                                 return self._ctx.dtype  # Prism dtype
                             return graph_dtype
@@ -421,7 +419,7 @@ class TensorResolver:
         Returns:
             Resolved argument value
         """
-        import torch  # the ATen branch's path
+        torch = _branch_door.library("torch")  # the ATen branch's path
         if not isinstance(arg_info, dict):
             return arg_info
 
