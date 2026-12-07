@@ -3092,7 +3092,7 @@ class TritonSequence(SequenceSteps):
         _nbx_device.select_for_launch(self.device_idx)
 
         # Phase 1 — set per-component dtype context for self-managed wrappers
-        # (conv2d_wrapper reads _NBX_COMPUTE_DTYPE for output dtype, the
+        # (conv2d_wrapper reads the library's Compute.dtype for its output dtype, the
         # opt-in cast-back wrap variant reads the policy's activations_fp16_safe
         # for rms_norm/div). Restore prior values after to keep nested or
         # multi-component runs correct. Single-threaded NeuroBrix runtime,

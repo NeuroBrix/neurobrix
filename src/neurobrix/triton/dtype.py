@@ -313,14 +313,14 @@ from neurobrix.core.flow.base import resolve_compute_dtype  # noqa: E402,F401  (
 # - conv2d/_convolution: VRAM-preserving doctrine (Phase 1). Skip Step 1
 #   upcast (kernel already accumulates fp32 internally), narrow input/
 #   weight to common dtype on mismatch, set output = compute_dtype from
-#   _NBX_COMPUTE_DTYPE. Wrap by DtypeEngine would shadow that policy.
+#   the library's compute record (nbxtensor.dtype.policy.Compute.dtype). Wrap by DtypeEngine would shadow that policy.
 #
 # - upsample_nearest{1,2,3}d: pure index lookup. Wrapper is dtype-
 #   passthrough trivially. Listed here so DtypeEngine doesn't apply
 #   AMP_PROMOTE_OPS or any other transform that would inflate dtype.
 #
 # Universal hardware: each wrapper internally gates on
-# _NBX_HAS_NATIVE_BF16 so the policy is no-op on Ampere+ for the
+# the library's Compute.native_bf16 so the policy is no-op on Ampere+ for the
 # matmul family, and the conv/upsample doctrines operate on dtype tags
 # only (no hardware gate). The Phase 1 cleanup removed the
 # `not self.has_native_bf16` gate that previously restricted self-
@@ -547,7 +547,7 @@ class TritonDtypeEngine:
                 return self._wrap_fp32_internal_compute_dtype_output(func, force_cast_back=True,
                                                                      built=built)
         # Self-managed wrappers are NEVER wrapped — universal hardware
-        # (mm/bmm/addmm self-gate on _NBX_HAS_NATIVE_BF16 internally;
+        # (mm/bmm/addmm self-gate on the library's Compute.native_bf16;
         # conv2d/upsample_nearest are dtype-tag-driven). See _SELF_MANAGED_OPS
         # docstring for the per-op doctrine.
         # Scalars and one-element constants narrowed into a half dtype saturate
