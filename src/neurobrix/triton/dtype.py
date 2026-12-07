@@ -77,7 +77,7 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
 #     contract — the per-component `activations_fp16_safe` flag (the
 #     component's calibration record, resolved by
 #     core/runtime/precision_contract.resolve, read at call time via
-#     _w._NBX_ACTIVATIONS_FP16_SAFE) or the op's membership of the record's
+#     nbxtensor.dtype.policy.compute().activations_fp16_safe) or the op's membership of the record's
 #     narrow set. Otherwise (default, conservative — no record, or a record
 #     whose islands this engine cannot pin per op) the output stays fp32.
 # A contract island (`_wrap_fp32`) is decided BEFORE this rule and keeps its
@@ -732,7 +732,7 @@ class TritonDtypeEngine:
             `native_*_norm` tuple included (the compiled engine's `_to_compute_dtype`);
             on a graph of another dtype coerced to bf16 compute: never (fp32 kept);
           * compute dtype fp16: only under the precision contract — the per-component
-            `_NBX_ACTIVATIONS_FP16_SAFE` flag (read at call time, so an engine compiled
+            `activations_fp16_safe` of the library's dtype policy (read at call time, so an engine compiled
             before the flag was applied still sees it) or `force_cast_back` (the op is in
             the record's narrow set). Every floating tensor of the result is cast, a tuple included (the single-tensor cast of
             2026-09-28 kept a half graph's norm tuples fp32 on this branch; aligned 2026-10-25).
@@ -746,8 +746,8 @@ class TritonDtypeEngine:
         widens = bool(getattr(func, "_nbx_widens_on_load", False))
 
         def cast_back(result):
-            from nbxtensor.ops import wrappers as _w
-            if amp_fp32_output_dtype(cname, gname, _w._NBX_ACTIVATIONS_FP16_SAFE,
+            from nbxtensor.dtype import policy as _policy
+            if amp_fp32_output_dtype(cname, gname, _policy.compute().activations_fp16_safe,
                                      force_cast_back, built) != cname:
                 return result          # fp16 without the contract, non-bf16 graph, or built-fp32 output: fp32
             # every floating tensor of the result, a `native_*_norm` tuple included — the compiled engine's

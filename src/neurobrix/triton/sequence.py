@@ -3093,7 +3093,7 @@ class TritonSequence(SequenceSteps):
 
         # Phase 1 — set per-component dtype context for self-managed wrappers
         # (conv2d_wrapper reads _NBX_COMPUTE_DTYPE for output dtype, the
-        # opt-in cast-back wrap variant reads _NBX_ACTIVATIONS_FP16_SAFE
+        # opt-in cast-back wrap variant reads the policy's activations_fp16_safe
         # for rms_norm/div). Restore prior values after to keep nested or
         # multi-component runs correct. Single-threaded NeuroBrix runtime,
         # safe to use module-level state.

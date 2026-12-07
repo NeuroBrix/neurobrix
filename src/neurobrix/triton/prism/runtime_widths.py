@@ -676,7 +676,7 @@ class _TritonRules(_Rules):
         # `_wrap_fp32_internal_compute_dtype_output`: fp32 compute; the output is the engine's
         # own rule, CALLED — `amp_fp32_output_dtype`: C = bf16 -> bf16 on a bf16 graph, fp32
         # on another; C = fp16 -> C only when the component is activations_fp16_safe
-        # (`_NBX_ACTIVATIONS_FP16_SAFE`, set from the contract, sequence.py:3025-3029) or the
+        # (the library policy's `activations_fp16_safe`, set from the contract, sequence.py:3025-3029) or the
         # op is in the record's narrow set, else fp32. Under fp16 the cast back is the
         # single-tensor one: a TUPLE result (`native_layer_norm`, `native_group_norm` — the
         # op's built outputs are several) keeps the fp32 its kernel wrote from the fp32
