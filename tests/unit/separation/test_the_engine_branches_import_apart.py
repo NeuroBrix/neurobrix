@@ -11,7 +11,11 @@ with a literal name are all seen; a grep would miss the last three):
 
 And a runtime smoke: with `sys.modules['nbxtensor'] = sys.modules['neurobrix.triton'] = None`,
 every module of `neurobrix.pytorch` imports; with `sys.modules['torch'] = None`,
-every module of `neurobrix.triton` imports. A smoke is skipped only when its own branch's library is not installed
+every module of `neurobrix.triton` imports; and with torch, nbxtensor and `neurobrix.triton` all set to None, every
+module of the common code imports (an import chain that reaches a library through `neurobrix.pytorch` or through a
+package `__init__` is invisible to a reading of the file's own lines: the lesson of release gate 5). `__main__`
+modules are not imported: importing one runs the command line, and what it imports is the `neurobrix.cli` the smoke
+imports anyway. A smoke is skipped only when its own branch's library is not installed
 (torch for the PyTorch smoke, nbxtensor for the Triton smoke), never for a module.
 
 There is no allowlist: a violation is fixed where it stands (moved into its branch, or its pure part extracted to the
@@ -131,24 +135,35 @@ def test_the_scanner_sees_every_kind_of_import(tmp_path, monkeypatch, source, ex
 # --- runtime smoke: each branch imports with the other branch's libraries absent -------------------------------------
 
 _SMOKE = r"""
-import importlib, json, pkgutil, sys, traceback
+import importlib, json, pathlib, pkgutil, sys
 for name in sys.argv[2].split(","):
     sys.modules[name] = None
-package = importlib.import_module(sys.argv[1])
+if sys.argv[1] == "common":   # every module of src/neurobrix outside the two branches, found on disk (no package walk
+    src = pathlib.Path(sys.argv[3])  # imports a branch's package to list it)
+    names = []
+    for f in sorted((src / "neurobrix").rglob("*.py")):
+        rel = f.relative_to(src / "neurobrix")
+        if rel.parts[0] in ("pytorch", "triton") or f.stem == "__main__":
+            continue
+        parts = ["neurobrix", *rel.with_suffix("").parts]
+        names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+else:
+    package = importlib.import_module(sys.argv[1])
+    names = [info.name for info in pkgutil.walk_packages(package.__path__, sys.argv[1] + ".")]
 failed, seen = {}, 0
-for info in pkgutil.walk_packages(package.__path__, sys.argv[1] + "."):
+for name in names:
     seen += 1
     try:
-        importlib.import_module(info.name)
+        importlib.import_module(name)
     except BaseException as exc:  # a module that cannot import is the finding, whatever it raised
-        failed[info.name] = f"{type(exc).__name__}: {exc}"[:300]
+        failed[name] = f"{type(exc).__name__}: {exc}"[:300]
 print(json.dumps({"seen": seen, "failed": failed}))
 """
 
 
 def _smoke(package: str, blocked):
     env = dict(os.environ, PYTHONNOUSERSITE="1", PYTHONPATH=str(SRC), CUDA_VISIBLE_DEVICES="")
-    out = subprocess.run([sys.executable, "-c", _SMOKE, package, ",".join(blocked)], env=env, capture_output=True,
+    out = subprocess.run([sys.executable, "-c", _SMOKE, package, ",".join(blocked), str(SRC)], env=env, capture_output=True,
                          text=True, timeout=600)
     assert out.returncode == 0, f"{package} does not import with {blocked} blocked:\n{out.stderr[-3000:]}"
     report = json.loads(out.stdout.strip().splitlines()[-1])
@@ -166,3 +181,8 @@ def test_every_module_of_the_pytorch_branch_imports_without_the_triton_libraries
 def test_every_module_of_the_triton_branch_imports_without_torch():
     failed = _smoke("neurobrix.triton", ("torch",))
     assert not failed, f"{len(failed)} module(s) of neurobrix.triton:\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())
+
+
+def test_every_module_of_the_common_code_imports_without_either_branchs_libraries():
+    failed = _smoke("common", ("torch", "nbxtensor", "neurobrix.triton"))
+    assert not failed, f"{len(failed)} common module(s):\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())
