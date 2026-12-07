@@ -42,6 +42,7 @@ import numpy as np
 from nbxtensor.ops import autotune_certified as C
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
+from nbxtensor.dtype import policy as _policy
 from nbxtensor.dtype import itemsize as _isz
 import logging
 _log = logging.getLogger(__name__)
@@ -1640,7 +1641,6 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                            f"certification is measured on the profile it names")
     root = Path(out) if out else C.directory()
     hw_id = _bind_hardware_profile()
-    from nbxtensor.dtype import policy as _policy
     log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} — the wrappers' dtype policy in force")
     from nbxtensor.ops import autotune_cache as atc
     tuners = {qual: t for qual, t in atc._autotuners()}
