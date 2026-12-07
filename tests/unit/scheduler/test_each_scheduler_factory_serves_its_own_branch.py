@@ -29,7 +29,6 @@ NOT_PORTED = {
     "LCMScheduler": "no Triton port of the LCM scheduler",
     "lcm": "no Triton port of the LCM scheduler",
     "latent_consistency": "no Triton port of the LCM scheduler",
-    "ddpm": "the core maps DDPM to DDIM and the Triton factory maps DDPMScheduler to DPM++: one mapping to settle",
 }
 
 
@@ -63,6 +62,18 @@ def test_every_core_name_is_built_by_the_triton_factory_or_refused_with_its_reas
     for name in sorted(set(NOT_PORTED) - set(triton_factory._ALIASES)):
         with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
             triton_factory.TritonSchedulerFactory.create({"_class_name": name})
+
+
+def test_no_factory_turns_ddpm_into_another_scheduler(branch):
+    """A DDPM scheduler is built by neither branch until one is written: no container declares that class (the
+    catalogue scan of 08/12), and a name-to-name mapping onto DDIM or DPM++ would be a hardcode."""
+    for name in ("DDPMScheduler", "ddpm"):
+        assert name not in SchedulerFactory._REGISTRY
+        assert name not in triton_factory._ALIASES
+        branch("triton")
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            triton_factory.TritonSchedulerFactory.create({"_class_name": name})
+        branch(None)
 
 
 def test_the_triton_executor_copy_builds_with_the_triton_factory_alone():

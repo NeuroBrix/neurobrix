@@ -24,7 +24,6 @@ _ALIASES = {
     "dpm++": TritonDPMSolverPPScheduler,
     "dpm++_2m": TritonDPMSolverPPScheduler,
     "dpm++_2m_karras": TritonDPMSolverPPScheduler,
-    "DDPMScheduler": TritonDPMSolverPPScheduler,  # VibeVoice 'ddpm' alias → DPM++ (working; see note)
     # Euler family — zero-torch ports of core diffusion/euler.py.
     "EulerDiscreteScheduler": TritonEulerDiscreteScheduler,
     "euler": TritonEulerDiscreteScheduler,

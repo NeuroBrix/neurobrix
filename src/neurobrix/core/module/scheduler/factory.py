@@ -47,12 +47,10 @@ class SchedulerFactory:
         "unipc_multistep": ("diffusion.unipc_multistep", "UniPCMultistepScheduler"),
 
         # =========================================================================
-        # DDIM family (also handles DDPM — DDIM generalizes DDPM with eta parameter)
+        # DDIM family
         # =========================================================================
         "DDIMScheduler": ("diffusion.ddim", "DDIMScheduler"),
         "ddim": ("diffusion.ddim", "DDIMScheduler"),
-        "DDPMScheduler": ("diffusion.ddim", "DDIMScheduler"),
-        "ddpm": ("diffusion.ddim", "DDIMScheduler"),
         # CogVideoX DDIM — same DDIM brick; the variant's deltas are two
         # config-driven init transforms (snr_shift_scale +
         # rescale_betas_zero_snr) read from the scheduler config, and its
