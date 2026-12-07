@@ -45,7 +45,7 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Any, Optional, Sequence, Union, TYPE_CHECKING
 
-from neurobrix.core.runtime.card_handoff import to_card
+def to_card(*args, **kwargs): return _branch_door.module("core.runtime.card_handoff", mode="compiled").to_card(*args, **kwargs)  # noqa: E704 SEP-b: the PyTorch branch's, read through the door at the call
 from neurobrix.core.dtype.config import get_torch_dtype
 from neurobrix.core.runtime.op_execution import OpExecution
 

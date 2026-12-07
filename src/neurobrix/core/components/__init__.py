@@ -21,7 +21,6 @@ from .config_loader import load_component_config
 # Import handlers to register them
 from .handlers import (
     DefaultComponentHandler,
-    VAEComponentHandler,
     TransformerComponentHandler,
     TextEncoderComponentHandler,
 )
@@ -42,3 +41,9 @@ __all__ = [
     "TransformerComponentHandler",
     "TextEncoderComponentHandler",
 ]
+
+
+# SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__, "pytorch", members={"VAEComponentHandler": "handlers.vae_handler"})

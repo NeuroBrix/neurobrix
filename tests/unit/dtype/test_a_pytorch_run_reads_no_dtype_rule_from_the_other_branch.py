@@ -30,7 +30,7 @@ PKG = SRC / "neurobrix"
 OTHER_BRANCH = ("nbxtensor", "neurobrix.triton", "neurobrix.kernels", "triton")
 RUNTIME_MODULES = (
     "pytorch/torch_dtypes.py", "core/aten_names.py", "core/dtype/__init__.py", "core/dtype/built_island.py",
-    "core/dtype/calibration.py", "core/dtype/config.py", "core/dtype/converter.py", "core/dtype/drift.py",
+    "core/dtype/calibration.py", "core/dtype/config.py", "pytorch/core/dtype/converter.py", "core/dtype/drift.py",
     "core/dtype/engine.py", "core/dtype/entry_width.py", "core/state/price.py",
 )
 #: of them, those the Triton branch imports too: no torch at their top (R33)

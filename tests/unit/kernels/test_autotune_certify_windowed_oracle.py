@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from neurobrix.kernels import autotune_certify as Z
+from neurobrix.triton.kernels import autotune_certify as Z
 from nbxtensor.ops.oracles import fp64 as F
 
 

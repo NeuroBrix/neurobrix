@@ -20,13 +20,13 @@ import torch
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .base import ComponentFlowHandler, register_flow
+from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 
 # The transducer joint's three linears as the vendor names them (NeMo `joint.enc`, `joint.pred`,
 # `joint.joint_net.2`), keyed by the container's parser — the engine never matches the raw spelling
 # (the neurotaxe's rule 8; the complete vocabulary of 2026-10-04 names `enc` `enc_proj`, `pred` `pred_proj`).
 
-from .table_gather import gather_rows
+from neurobrix.core.flow.table_gather import gather_rows
 from neurobrix.core.flow.shared_steps import RNNTSteps, joint_role   # the steps both branches share
 import logging
 _log = logging.getLogger(__name__)

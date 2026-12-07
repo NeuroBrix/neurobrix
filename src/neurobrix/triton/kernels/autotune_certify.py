@@ -1307,7 +1307,7 @@ def _num_stages_space(vendor: str, profile: str) -> Optional[Tuple[int, ...]]:
     vendor file, `loader.vendor_file`): `autotune` is the library's half — read from the engine's file alone it would
     vanish and every depth be tried (and a missing or unreadable file is a refusal, not a space of every depth)."""
     from neurobrix.core.config.loader import vendor_file
-    cfg = vendor_file(Path(__file__).resolve().parents[1] / "config" / "vendors" / vendor / f"{profile}.yml")
+    cfg = vendor_file(Path(__file__).resolve().parents[2] / "config" / "vendors" / vendor / f"{profile}.yml")
     space = (cfg.get("autotune") or {}).get("certify_num_stages")
     if space is None:
         return None

@@ -318,7 +318,7 @@ llm_seq.run()
 llm_outs = llm_seq.gather_outputs()
 assert tuple(llm_outs["sliced"].shape) == (3, 3), llm_outs["sliced"].shape
 
-from neurobrix.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
 
 kv = PagedKVCache(
     KVCacheConfig(

@@ -41,7 +41,7 @@ def group_norm_apply(x: Any, weight: Any, bias: Any, group: int, mean: Any, rstd
         raise RuntimeError("ZERO FALLBACK: tiled group norm: the Triton branch's strategies are neurobrix.triton.strategies")
     import torch
     n, c = int(x.shape[0]), int(x.shape[1])
-    from neurobrix.core.runtime.card_handoff import to_card
+    from neurobrix.pytorch.core.runtime.card_handoff import to_card
     m, r = to_card(mean, x.device), to_card(rstd, x.device)
     y = x.to(torch.float32).reshape(n, group, -1)
     y = (y - m[:, :, None]) * r[:, :, None]

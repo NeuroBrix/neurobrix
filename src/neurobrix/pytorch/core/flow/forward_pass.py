@@ -10,8 +10,8 @@ Handles non-iterative models like encoders, decoders, multimodal models.
 from neurobrix.core.memory.manager import release_flow_memory
 from typing import Any, Dict
 
-from .iterative_steps import IterativeSteps
-from .base import ComponentFlowHandler, register_flow
+from neurobrix.core.flow.iterative_steps import IterativeSteps
+from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 
 
 @register_flow("forward_pass")

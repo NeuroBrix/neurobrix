@@ -21,7 +21,7 @@ op_maps:
   - builder: "nbxtensor.ops.dispatch:_build_op_map"
     key: "neurobrix.kernels.classification:canonical_aten"
     guard: wrapper                              # the wrapper's guard is evaluated over each op's signatures
-  - table: "neurobrix.kernels.metadata_ops:METADATA_OPS_IMPL"
+  - table: "neurobrix.pytorch.kernels.metadata_ops:METADATA_OPS_IMPL"
     guard: none                                 # keyed by the full op type
 
 # The rack the gate runs on: the probe answers the vendor reader with this rack's brand and architecture,

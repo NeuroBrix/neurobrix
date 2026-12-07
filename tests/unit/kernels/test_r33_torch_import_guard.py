@@ -49,19 +49,6 @@ ALLOWED = {
         "not a hand-off at the boundary. Deferred imports, inside those "
         "functions only."
     ),
-    "metadata_ops.py": (
-        "the COMPILED-mode metadata op set (view/reshape/gather/slice). Called "
-        "only from core/runtime/graph_executor; the triton dispatcher has its "
-        "own pure-Python metadata section. Since 2026-09-03 the kernels "
-        "package no longer re-exports it eagerly, so importing a kernel no "
-        "longer pulls it. Removing it entirely means porting those ops, which "
-        "the triton path does not need."
-    ),
-    "ops/residual_chain_torch.py": (
-        "the compiled half of the band-streamed residual chain, split out of "
-        "residual_chain.py on 2026-09-03 precisely so the NBX half imports no "
-        "torch. Imported only on the compiled branch of tiling_engine."
-    ),
     "ops/fused_upsample_conv_torch.py": (
         "the compiled half of the fused upsample-conv and the tiled conv "
         "(_fused_upsample_conv2d_torch, _tiled_conv2d_spatial_torch, "

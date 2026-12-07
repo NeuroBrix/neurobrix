@@ -101,9 +101,9 @@ def test_the_run_command_prints_the_line_after_the_request():
 
 def test_every_decoding_flow_reaches_the_emit_site_on_both_engines():
     """R30: the first-token mark and the tally come from ONE site, reached from each engine."""
-    for rel in ("core/module/autoregressive/generator.py", "triton/generator.py",
+    for rel in ("pytorch/core/module/autoregressive/generator.py", "triton/generator.py",
                 "core/flow/encoder_decoder.py", "triton/flow/encoder_decoder.py",
-                "core/flow/vlm.py", "triton/flow/vlm.py"):
+                "pytorch/core/flow/vlm.py", "triton/flow/vlm.py"):
         text = (SRC / "neurobrix" / rel).read_text()
         assert "decode_progress.emit(" in text, rel
     for rel in ("core/flow/audio_llm.py", "triton/flow/audio_llm.py"):

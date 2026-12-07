@@ -390,7 +390,7 @@ def memory_class_coverage(container: str):
     if not log.exists():
         return None
     sys.path.insert(0, str(REPO / "src"))
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.ops import autotune_certified as C
     root = C.directory() / "nvidia" / "volta"
     files: dict = {}

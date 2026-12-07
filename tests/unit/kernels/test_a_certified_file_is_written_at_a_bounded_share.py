@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 
-from neurobrix.kernels import autotune_certify as CF
+from neurobrix.triton.kernels import autotune_certify as CF
 
 
 class _Clock:

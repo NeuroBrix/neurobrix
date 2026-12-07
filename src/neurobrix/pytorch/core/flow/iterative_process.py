@@ -17,10 +17,10 @@ from typing import Any, Dict, List, Optional, Callable
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.runtime.resolution import i2v_conditioning
-from neurobrix.core.runtime.resolution import vace_control_conditioning
-from neurobrix.core.runtime.resolution import flux_video_conditioning
+from neurobrix.pytorch.core.runtime.resolution import vace_control_conditioning
+from neurobrix.pytorch.core.runtime.resolution import flux_video_conditioning
 from neurobrix.core.runtime.resolution.flux_video_spec import declared_packing
-from .base import FlowHandler, FlowContext, register_flow
+from neurobrix.core.flow.base import FlowHandler, FlowContext, register_flow
 from neurobrix.core.runtime.progress import StepProgress
 from neurobrix.core.runtime.resolution.negative_pooled_condition import pooled_text_outputs
 from neurobrix.core.flow.iterative_steps import IterativeSteps, _dump_final_latent, required_num_steps   # the steps both branches share

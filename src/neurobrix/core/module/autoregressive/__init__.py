@@ -18,11 +18,6 @@ Samplers:
 - GreedySampler: Deterministic greedy decoding
 """
 
-from neurobrix.core.module.autoregressive.generator import (
-    AutoregressiveGenerator,
-    VQImageGenerator,
-    GenerationState,
-)
 from neurobrix.core.module.autoregressive.factory import AutoregressiveFactory
 from neurobrix.core.module.autoregressive.samplers import (
     SamplerBase,
@@ -56,3 +51,9 @@ __all__ = [
     "sample_top_k",
     "sample_top_p",
 ]
+
+
+# SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__, "pytorch", members={"AutoregressiveGenerator": "generator", "VQImageGenerator": "generator", "GenerationState": "generator"})

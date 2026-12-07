@@ -293,7 +293,7 @@ def test_the_replay_cache_key_of_a_widened_operand_is_overridden_by_its_certifie
 # --------------------------------------------------------------------------
 
 def test_an_unreachable_census_key_is_not_a_failure():
-    from neurobrix.kernels.autotune_certify import UnreachableCensusKey
+    from neurobrix.triton.kernels.autotune_certify import UnreachableCensusKey
     # It stays a RuntimeError, so any caller that already handled the old type
     # keeps working; what is new is that it can be told apart.
     assert issubclass(UnreachableCensusKey, RuntimeError)
@@ -301,7 +301,7 @@ def test_an_unreachable_census_key_is_not_a_failure():
 
 def test_the_two_are_counted_apart_and_only_one_is_fatal():
     """The classification, exercised on the loop's own two branches."""
-    from neurobrix.kernels.autotune_certify import UnreachableCensusKey
+    from neurobrix.triton.kernels.autotune_certify import UnreachableCensusKey
 
     summary = {"failed": 0, "unreachable": 0}
 

@@ -18,7 +18,7 @@ from typing import Any, Dict, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from neurobrix.core.flow.base import FlowContext
-    from neurobrix.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
 
 
 def paged_params(num_kv_heads, k_head_dim, v_head_dim, dtype, hardware, kv_plan):
@@ -70,7 +70,7 @@ class StateCacheFactory:
 
         ZERO FALLBACK: Missing critical data raises explicit error.
         """
-        from neurobrix.core.runtime.graph.kv_cache_wrapper import (
+        from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import (
             KVCacheConfig, KVCacheAttentionWrapper
         )
 

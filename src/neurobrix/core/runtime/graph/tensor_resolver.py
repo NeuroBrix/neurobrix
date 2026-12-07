@@ -19,7 +19,15 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
     import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-from neurobrix.core.runtime.card_handoff import to_card
+
+
+def to_card(*args, **kwargs):
+    """SEP-b: `neurobrix.pytorch.core.runtime.card_handoff.to_card`, read through the branch door at the call
+    (this common module imports no branch at its top)."""
+    from neurobrix import branch_door
+    return getattr(branch_door.module("core.runtime.card_handoff", mode="compiled"), "to_card")(*args, **kwargs)
+
+
 from typing import Dict, List, Any, Optional, TYPE_CHECKING
 
 from neurobrix.core.dtype.config import parse_dtype as _parse_dtype

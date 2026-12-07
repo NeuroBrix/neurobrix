@@ -38,7 +38,7 @@ from neurobrix.core.runtime.graph.recurrent_state import (
     RecurrentGraphSpec,
     discover_recurrent_ops,
 )
-from neurobrix.core.runtime.graph.recurrent_state_torch import TorchHybridRecurrentState
+from neurobrix.pytorch.core.runtime.graph.recurrent_state_torch import TorchHybridRecurrentState
 from neurobrix.triton.recurrent_state import TritonHybridRecurrentState
 
 _SRC_ROOT = Path(__file__).resolve().parents[3] / "src" / "neurobrix"

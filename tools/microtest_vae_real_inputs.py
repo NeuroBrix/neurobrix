@@ -31,7 +31,7 @@ def replay_op(uid: str, payload: dict, device: str = "cuda:2"):
     """Replay one op with captured inputs vs torch reference."""
     import torch
     import torch.nn.functional as F
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.tensor import NBXTensor
     from neurobrix.kernels.torch_interop import nbx_to_torch
     base = uid.split("::")[0].replace("aten.", "")

@@ -16,7 +16,7 @@ import nbxtensor
 from nbxtensor.ops import autotune_cache as ATC
 from nbxtensor.ops import autotune_certified as C
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 
 
 def _declared_unit_tile_sets():

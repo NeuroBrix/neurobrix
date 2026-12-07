@@ -27,7 +27,7 @@ from neurobrix.core.runtime.resolution.i2v_conditioning import (
     apply as _i2v_apply,
     condition_channel_dim as _i2v_channel_dim,
 )
-from neurobrix.core.runtime.resolution.vace_control_conditioning import (
+from neurobrix.pytorch.core.runtime.resolution.vace_control_conditioning import (
     CONTROL_VAR as _VACE_CONTROL_VAR,
 )
 import logging

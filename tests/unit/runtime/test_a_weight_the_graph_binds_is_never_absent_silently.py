@@ -206,7 +206,7 @@ def _torch():
 
 def _compiled_load(root, only=None, shard_map=None):
     torch = _torch()
-    from neurobrix.core.io.weight_loader import WeightLoader
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
     with WeightLoader(str(root)) as loader:
         if shard_map is not None:
             return loader.load_component_with_shard_map(COMP, shard_map, torch.float32, only=only)
@@ -270,7 +270,7 @@ def test_compiled_a_key_asked_for_that_the_index_lacks_is_refused(tmp_path):
 def test_compiled_a_key_the_load_did_not_deliver_is_refused(tmp_path, monkeypatch):
     # The post-load door: the pre-flight read the headers, the load reads the files again — a
     # file replaced in between delivers less than the index says (the Allegro race).
-    from neurobrix.core.io.weight_loader import WeightLoader
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
     root = _container(tmp_path)
     _compiled_complete(root)
     real = WeightLoader._load_weight_file

@@ -88,7 +88,7 @@ def to_torch_cuda(x, target_device="cuda:0"):
 def to_nbx(x):
     """Move torch.Tensor to NBXTensor via numpy."""
     import torch
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.tensor import NBXTensor
     arr = x.detach().cpu().numpy()
     return NBXTensor.from_numpy(arr)

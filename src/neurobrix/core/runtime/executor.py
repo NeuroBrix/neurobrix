@@ -38,8 +38,6 @@ from neurobrix.core.runtime.tensor_compat import is_tensor as _is_tensor, is_tor
 
 
 from neurobrix import branch_door as _branch_door      # Prism's names are asked at the call: the branch is chosen later
-from neurobrix.core.runtime.torch_allocator import (configure_torch_allocator, configure_memory_fraction,
-                                                    bound_to_imposed_rung)
 from neurobrix.core.runtime.phase_trace import load_span
 
 
@@ -328,7 +326,10 @@ class RuntimeExecutor:
         if self._is_setup:
             return
         if _branch_door.module("prism", "host_footprint").engine_of(self.mode) == "compiled":
-            # before any executor loads a weight (core/runtime/torch_allocator.py)
+            # before any executor loads a weight (pytorch/core/runtime/torch_allocator.py, read through the branch door)
+            configure_torch_allocator, configure_memory_fraction, bound_to_imposed_rung = _branch_door.names(
+                "core.runtime", "torch_allocator", "configure_torch_allocator", "configure_memory_fraction",
+                "bound_to_imposed_rung", mode="compiled")
             configure_torch_allocator(self.plan)
             bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
         self._setup_modules()
@@ -717,13 +718,13 @@ class RuntimeExecutor:
                 )
             # Native mode: use CFGEngine (torch-based) — imported here, on
             # the compiled branch only (R33).
-            from neurobrix.core.cfg.engine import CFGEngine
+            from neurobrix.pytorch.core.cfg.engine import CFGEngine
             cfg_engine = CFGEngine.from_topology(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 extract_primary_output_fn=self._output_extractor.extract_primary_output
             )
-            from neurobrix.core.flow.iterative_process import IterativeProcessHandler
+            from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
             return IterativeProcessHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
@@ -740,7 +741,7 @@ class RuntimeExecutor:
                     execute_component_fn=self._execute_component,
                     unload_weights_fn=self._unload_component_weights
                 )
-            from neurobrix.core.flow.static_graph import StaticGraphHandler
+            from neurobrix.pytorch.core.flow.static_graph import StaticGraphHandler
             return StaticGraphHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
@@ -756,7 +757,7 @@ class RuntimeExecutor:
                     ensure_weights_fn=self._ensure_weights_loaded,
                     unload_weights_fn=self._unload_component_weights
                 )
-            from neurobrix.core.flow.forward_pass import ForwardPassHandler
+            from neurobrix.pytorch.core.flow.forward_pass import ForwardPassHandler
             return ForwardPassHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
@@ -796,7 +797,7 @@ class RuntimeExecutor:
                     ensure_weights_fn=self._ensure_weights_loaded,
                     unload_weights_fn=self._unload_component_weights,
                 )
-            from neurobrix.core.flow.audio import AudioEngine
+            from neurobrix.pytorch.core.flow.audio import AudioEngine
             return AudioEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
@@ -814,7 +815,7 @@ class RuntimeExecutor:
                     ensure_weights_fn=self._ensure_weights_loaded,
                     unload_weights_fn=self._unload_component_weights,
                 )
-            from neurobrix.core.flow.rnnt import RNNTEngine
+            from neurobrix.pytorch.core.flow.rnnt import RNNTEngine
             return RNNTEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
@@ -868,7 +869,7 @@ class RuntimeExecutor:
                     ensure_weights_fn=self._ensure_weights_loaded,
                     unload_weights_fn=self._unload_component_weights,
                 )
-            from neurobrix.core.flow.vlm import VLMEngine
+            from neurobrix.pytorch.core.flow.vlm import VLMEngine
             return VLMEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
@@ -922,7 +923,7 @@ class RuntimeExecutor:
                     ensure_weights_fn=self._ensure_weights_loaded,
                     unload_weights_fn=self._unload_component_weights,
                 )
-            from neurobrix.core.flow.next_token_diffusion import NextTokenDiffusionEngine
+            from neurobrix.pytorch.core.flow.next_token_diffusion import NextTokenDiffusionEngine
             return NextTokenDiffusionEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,

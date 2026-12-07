@@ -11,7 +11,7 @@ from neurobrix.core.memory.manager import release_flow_memory
 import torch
 from typing import Any, Callable, Dict, Optional
 
-from .base import FlowHandler, FlowContext, register_flow
+from neurobrix.core.flow.base import FlowHandler, FlowContext, register_flow
 from neurobrix.core.flow.shared_steps import StaticGraphSteps   # the steps both branches share
 
 

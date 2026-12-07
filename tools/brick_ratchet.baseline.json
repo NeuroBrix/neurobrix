@@ -4,12 +4,8 @@
    "src/neurobrix/core/runtime/executor.py -> nbxtensor.memory.memory_pool",
    "src/neurobrix/core/runtime/graph_executor.py -> nbxtensor.memory.device_transfer",
    "src/neurobrix/core/state/kv_tier.py -> neurobrix.serving.session",
-   "src/neurobrix/kernels/metadata_ops.py -> torch",
-   "src/neurobrix/kernels/metadata_ops.py -> torch.nn.functional",
    "src/neurobrix/kernels/ops/fused_upsample_conv_torch.py -> torch",
    "src/neurobrix/kernels/ops/fused_upsample_conv_torch.py -> torch.nn.functional",
-   "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch",
-   "src/neurobrix/kernels/ops/residual_chain_torch.py -> torch.nn.functional",
    "src/neurobrix/kernels/torch_interop.py -> torch",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
@@ -32,8 +28,8 @@
     72,
     3
    ],
-   "src/neurobrix/cli/commands/autotune.py::cmd_autotune": [
-    133,
+   "src/neurobrix/triton/cli_commands/autotune.py::cmd_autotune": [
+    130,
     4
    ],
    "src/neurobrix/cli/commands/calibrate.py::cmd_calibrate": [
@@ -84,7 +80,7 @@
     63,
     5
    ],
-   "src/neurobrix/core/cfg/engine.py::CFGEngine._execute_batched_cfg": [
+   "src/neurobrix/pytorch/core/cfg/engine.py::CFGEngine._execute_batched_cfg": [
     122,
     2
    ],
@@ -96,15 +92,15 @@
     63,
     5
    ],
-   "src/neurobrix/core/flow/audio.py::AudioEngine._execute_forward_stage": [
+   "src/neurobrix/pytorch/core/flow/audio.py::AudioEngine._execute_forward_stage": [
     43,
     6
    ],
-   "src/neurobrix/core/flow/audio.py::AudioEngine._reshape_output_for_connections": [
+   "src/neurobrix/pytorch/core/flow/audio.py::AudioEngine._reshape_output_for_connections": [
     46,
     5
    ],
-   "src/neurobrix/core/flow/audio.py::AudioEngine._try_chunked_forward": [
+   "src/neurobrix/pytorch/core/flow/audio.py::AudioEngine._try_chunked_forward": [
     116,
     4
    ],
@@ -152,19 +148,19 @@
     96,
     3
    ],
-   "src/neurobrix/core/flow/iterative_process.py::IterativeProcessHandler._execute_main_loop": [
+   "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_main_loop": [
     273,
     7
    ],
-   "src/neurobrix/core/flow/iterative_process.py::IterativeProcessHandler._execute_negative_encoding": [
+   "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_negative_encoding": [
     63,
     2
    ],
-   "src/neurobrix/core/flow/iterative_process.py::IterativeProcessHandler._execute_pre_loop": [
+   "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_pre_loop": [
     50,
     6
    ],
-   "src/neurobrix/core/flow/iterative_process.py::IterativeProcessHandler._graph_scales_timestep_internally": [
+   "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._graph_scales_timestep_internally": [
     40,
     6
    ],
@@ -172,27 +168,27 @@
     21,
     5
    ],
-   "src/neurobrix/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine._generate_kv": [
+   "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine._generate_kv": [
     86,
     3
    ],
-   "src/neurobrix/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine._generate_reprefill": [
+   "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine._generate_reprefill": [
     98,
     4
    ],
-   "src/neurobrix/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine.execute": [
+   "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine.execute": [
     106,
     2
    ],
-   "src/neurobrix/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine.execute.tid": [
+   "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine.execute.tid": [
     17,
     5
    ],
-   "src/neurobrix/core/flow/rnnt.py::RNNTEngine._preprocess_audio": [
+   "src/neurobrix/pytorch/core/flow/rnnt.py::RNNTEngine._preprocess_audio": [
     95,
     3
    ],
-   "src/neurobrix/core/flow/rnnt.py::RNNTEngine._rnnt_greedy_decode": [
+   "src/neurobrix/pytorch/core/flow/rnnt.py::RNNTEngine._rnnt_greedy_decode": [
     85,
     4
    ],
@@ -208,23 +204,23 @@
     305,
     6
    ],
-   "src/neurobrix/core/flow/vlm.py::VLMEngine._build_masked_splice_ids": [
+   "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._build_masked_splice_ids": [
     88,
     2
    ],
-   "src/neurobrix/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
+   "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
     380,
     3
    ],
-   "src/neurobrix/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
+   "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
     303,
     3
    ],
-   "src/neurobrix/core/flow/vlm.py::VLMEngine.execute": [
+   "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine.execute": [
     390,
     4
    ],
-   "src/neurobrix/core/io/weight_loader.py::WeightLoader._load_component_fgp": [
+   "src/neurobrix/pytorch/core/io/weight_loader.py::WeightLoader._load_component_fgp": [
     92,
     4
    ],
@@ -244,15 +240,15 @@
     69,
     3
    ],
-   "src/neurobrix/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.multistep_uni_c_bh_update": [
+   "src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.multistep_uni_c_bh_update": [
     79,
     2
    ],
-   "src/neurobrix/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.multistep_uni_p_bh_update": [
+   "src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.multistep_uni_p_bh_update": [
     75,
     2
    ],
-   "src/neurobrix/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.set_timesteps": [
+   "src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.set_timesteps": [
     64,
     2
    ],
@@ -408,7 +404,7 @@
     65,
     5
    ],
-   "src/neurobrix/core/runtime/graph/kv_cache_wrapper.py::KVCacheAttentionWrapper.intercept_attention": [
+   "src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py::KVCacheAttentionWrapper.intercept_attention": [
     104,
     3
    ],
@@ -548,31 +544,31 @@
     85,
     5
    ],
-   "src/neurobrix/kernels/autotune_certify.py::_certify_loop": [
+   "src/neurobrix/triton/kernels/autotune_certify.py::_certify_loop": [
     99,
     5
    ],
-   "src/neurobrix/kernels/autotune_certify.py::certify": [
+   "src/neurobrix/triton/kernels/autotune_certify.py::certify": [
     63,
     1
    ],
-   "src/neurobrix/kernels/autotune_certify.py::certify_key": [
+   "src/neurobrix/triton/kernels/autotune_certify.py::certify_key": [
     160,
     4
    ],
-   "src/neurobrix/kernels/autotune_certify.py::certify_key.certifying_run": [
+   "src/neurobrix/triton/kernels/autotune_certify.py::certify_key.certifying_run": [
     88,
     2
    ],
-   "src/neurobrix/kernels/autotune_certify.py::price_key": [
+   "src/neurobrix/triton/kernels/autotune_certify.py::price_key": [
     100,
     3
    ],
-   "src/neurobrix/kernels/autotune_certify.py::rig_protocol_refusal": [
+   "src/neurobrix/triton/kernels/autotune_certify.py::rig_protocol_refusal": [
     75,
     2
    ],
-   "src/neurobrix/kernels/metadata_ops.py::_reshape": [
+   "src/neurobrix/pytorch/kernels/metadata_ops.py::_reshape": [
     160,
     4
    ],
@@ -580,7 +576,7 @@
     82,
     2
    ],
-   "src/neurobrix/kernels/ops/residual_chain_torch.py::band_streamed_chain_torch": [
+   "src/neurobrix/pytorch/kernels/ops/residual_chain_torch.py::band_streamed_chain_torch": [
     79,
     3
    ],
@@ -1227,7 +1223,7 @@
    "src/neurobrix/triton/sequence.py": 2451
   },
   "mute": [
-   "src/neurobrix/core/cfg/engine.py",
+   "src/neurobrix/pytorch/core/cfg/engine.py",
    "src/neurobrix/core/runtime/graph/sequential_dispatcher.py",
    "src/neurobrix/core/runtime/loader.py",
    "src/neurobrix/core/runtime/resolution/input_resolver.py",
@@ -1241,10 +1237,10 @@
    "src/neurobrix/cli/commands/upscale.py <- neurobrix.cli._fail",
    "src/neurobrix/core/flow/autoregressive.py <- neurobrix.core.flow.decoder_cache._session_dag",
    "src/neurobrix/core/flow/encoder_decoder.py <- neurobrix.core.flow.shared_steps._maybe_log_topk",
-   "src/neurobrix/core/flow/iterative_process.py <- neurobrix.core.flow.iterative_steps._dump_final_latent",
-   "src/neurobrix/core/flow/next_token_diffusion.py <- neurobrix.core.flow.shared_steps._require_default",
-   "src/neurobrix/core/flow/rnnt.py <- neurobrix.core.module.audio.mel_dsp._mel_filters",
-   "src/neurobrix/core/flow/vlm.py <- neurobrix.core.flow.image_gen._require",
+   "src/neurobrix/pytorch/core/flow/iterative_process.py <- neurobrix.core.flow.iterative_steps._dump_final_latent",
+   "src/neurobrix/pytorch/core/flow/next_token_diffusion.py <- neurobrix.core.flow.shared_steps._require_default",
+   "src/neurobrix/pytorch/core/flow/rnnt.py <- neurobrix.core.module.audio.mel_dsp._mel_filters",
+   "src/neurobrix/pytorch/core/flow/vlm.py <- neurobrix.core.flow.image_gen._require",
    "src/neurobrix/core/module/tokenizer/tekken_bpe.py <- neurobrix.core.module.tokenizer.tiktoken_bpe._byte_pair_merge",
    "src/neurobrix/core/module/tokenizer/tekken_bpe.py <- neurobrix.core.module.tokenizer.tiktoken_bpe._sanitize_surrogates",
    "src/neurobrix/core/runtime/executor.py <- neurobrix.core.module.temporal_stream_runner._empty_like_shape",
@@ -1255,8 +1251,8 @@
    "src/neurobrix/core/runtime/precision_contract.py <- nbxtensor.ops.autotune_cache._arch_fingerprint",
    "src/neurobrix/core/runtime/resolution/i2v_conditioning.py <- neurobrix.core.runtime.resolution.i2v_spec._vae_latent_stats",
    "src/neurobrix/core/runtime/resolution/i2v_conditioning.py <- neurobrix.core.runtime.resolution.i2v_spec._vae_temporal_ratio",
-   "src/neurobrix/core/runtime/resolution/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.i2v_conditioning._to_channels_first",
-   "src/neurobrix/core/runtime/resolution/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
+   "src/neurobrix/pytorch/core/runtime/resolution/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.i2v_conditioning._to_channels_first",
+   "src/neurobrix/pytorch/core/runtime/resolution/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/pytorch/prism/profiler.py <- neurobrix.pytorch.prism.runtime_widths._SDPA",
    "src/neurobrix/pytorch/prism/solver.py <- neurobrix.pytorch.prism.profiler._is_attention",
    "src/neurobrix/pytorch/strategies/expert_store.py <- neurobrix.pytorch.prism.expert_topology._block_of",

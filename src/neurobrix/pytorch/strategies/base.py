@@ -331,7 +331,7 @@ class ExecutionStrategy(ABC):
         if is_torch_tensor(tensor):
             if str(tensor.device) == target_device:
                 return tensor
-            from neurobrix.core.runtime.card_handoff import to_card      # card to card: never torch's own copy
+            from neurobrix.pytorch.core.runtime.card_handoff import to_card      # card to card: never torch's own copy
             return to_card(tensor, target_device, bool(async_transfer))
 
         # Unknown tensor type — return unchanged.

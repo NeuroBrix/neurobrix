@@ -67,7 +67,7 @@ def classify(lines, tree: Path, memory_class: int, vendor: str, profile: str) ->
     code = (
         "import json,sys\n"
         "from neurobrix.kernels import census_table as T; from nbxtensor.ops import autotune_certified as C\n"
-        "from neurobrix.kernels.autotune_certify import _read_file\n"
+        "from neurobrix.triton.kernels.autotune_certify import _read_file\n"
         "lines, cls, vendor, profile = json.loads(sys.stdin.read()), int(sys.argv[1]), sys.argv[2], sys.argv[3]\n"
         "out = {'absent': [], 'uncertified': [], 'served': 0}\n"
         "files = {}\n"

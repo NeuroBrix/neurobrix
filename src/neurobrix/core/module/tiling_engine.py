@@ -1590,7 +1590,7 @@ class OpLevelTilingEngine:
                 from nbxtensor import device as _nbx_device, memory as _nbx_memory   # the Triton run's peak reading
                 _band_streamed_chain = band_streamed_chain_nbx
             else:
-                from neurobrix.kernels.ops.residual_chain_torch import (
+                from neurobrix.pytorch.kernels.ops.residual_chain_torch import (
                     band_streamed_chain_torch,
                 )
                 _band_streamed_chain = band_streamed_chain_torch

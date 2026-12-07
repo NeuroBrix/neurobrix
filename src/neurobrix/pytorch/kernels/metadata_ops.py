@@ -1481,13 +1481,6 @@ def _lt(inputs: List[torch.Tensor], attrs: Dict[str, Any]) -> torch.Tensor:
     return torch.lt(aligned[0], aligned[1])
 
 
-def _ge(inputs: List[torch.Tensor], attrs: Dict[str, Any]) -> torch.Tensor:
-    """ATen ge - greater equal."""
-    target_device = inputs[0].device
-    aligned = _ensure_same_device([inputs[0], inputs[1]], target_device)
-    return torch.ge(aligned[0], aligned[1])
-
-
 def _mul(inputs: List[torch.Tensor], attrs: Dict[str, Any]) -> torch.Tensor:
     """ATen mul."""
     target_device = inputs[0].device

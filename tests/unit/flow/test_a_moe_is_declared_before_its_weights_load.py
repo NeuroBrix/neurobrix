@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-FLOWS = ["core/flow/vlm.py", "triton/flow/vlm.py", "core/flow/autoregressive.py", "triton/flow/autoregressive.py"]
+FLOWS = ["pytorch/core/flow/vlm.py", "triton/flow/vlm.py", "core/flow/autoregressive.py", "triton/flow/autoregressive.py"]
 
 
 def _sites(path):

@@ -105,7 +105,7 @@ def _is_non_filesystem_open(call: ast.Call, rel: Path, has_zipfile: bool) -> boo
         return True
     if has_zipfile and receiver in _ZIP_RECEIVERS:
         return True
-    if rel == Path("core/io/weight_loader.py") and receiver == "self" and not call.args and not call.keywords:
+    if rel == Path("pytorch/core/io/weight_loader.py") and receiver == "self" and not call.args and not call.keywords:
         return True
     if rel.parts[:1] == ("serving",) and receiver in ("self._door", "self._ops", "daemon._ops"):
         return True

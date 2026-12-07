@@ -14,7 +14,7 @@ import os
 import numpy as np
 import pytest
 
-from neurobrix.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
+from neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
 from neurobrix.core.module.scheduler.config import SchedulerConfigError
 
 WAN_CONFIG = {

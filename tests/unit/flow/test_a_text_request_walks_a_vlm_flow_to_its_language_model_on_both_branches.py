@@ -126,7 +126,7 @@ def test_the_triton_branch_walks_a_text_request_to_its_language_model(rank, tmp_
 def test_the_pytorch_branch_walks_a_text_request_to_its_language_model(rank, tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
     import neurobrix.core.flow.decoder_cache as decoder_cache
-    import neurobrix.core.flow.vlm as cvlm
+    import neurobrix.pytorch.core.flow.vlm as cvlm
     import neurobrix.core.module.autoregressive.samplers as samplers
     import neurobrix.core.module.sampling_contract as sampling_contract
 

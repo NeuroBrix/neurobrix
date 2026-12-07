@@ -208,18 +208,18 @@ FLOW_REGISTRY: Dict[str, type] = {}
 # by get_flow_handler; the Triton branch has its mirrors under
 # neurobrix.triton.flow and never loads these (R33).
 COMPILED_FLOW_MODULES: Dict[str, str] = {
-    "iterative_process": "neurobrix.core.flow.iterative_process",
-    "static_graph": "neurobrix.core.flow.static_graph",
-    "forward_pass": "neurobrix.core.flow.forward_pass",
+    "iterative_process": "neurobrix.pytorch.core.flow.iterative_process",
+    "static_graph": "neurobrix.pytorch.core.flow.static_graph",
+    "forward_pass": "neurobrix.pytorch.core.flow.forward_pass",
     "autoregressive_generation": "neurobrix.core.flow.autoregressive",
-    "audio": "neurobrix.core.flow.audio",
+    "audio": "neurobrix.pytorch.core.flow.audio",
     "encoder_decoder": "neurobrix.core.flow.encoder_decoder",
     "audio_llm": "neurobrix.core.flow.audio_llm",
-    "vlm": "neurobrix.core.flow.vlm",
+    "vlm": "neurobrix.pytorch.core.flow.vlm",
     "dual_ar": "neurobrix.core.flow.dual_ar",
     "tts_llm": "neurobrix.core.flow.tts_llm",
-    "next_token_diffusion": "neurobrix.core.flow.next_token_diffusion",
-    "rnnt": "neurobrix.core.flow.rnnt",
+    "next_token_diffusion": "neurobrix.pytorch.core.flow.next_token_diffusion",
+    "rnnt": "neurobrix.pytorch.core.flow.rnnt",
 }
 
 

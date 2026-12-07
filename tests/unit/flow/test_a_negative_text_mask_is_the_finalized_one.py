@@ -29,9 +29,9 @@ from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderC
 from neurobrix.core.runtime.resolution.negative_text_mask import finalized_mask, negative_mask_for
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-FLOWS = ("neurobrix.core.flow.iterative_process:IterativeProcessHandler",
+FLOWS = ("neurobrix.pytorch.core.flow.iterative_process:IterativeProcessHandler",
          "neurobrix.triton.flow.iterative_process:TritonIterativeProcessHandler")
-CFG_ENGINES = ("core/cfg/engine.py", "triton/cfg/engine.py")
+CFG_ENGINES = ("pytorch/core/cfg/engine.py", "triton/cfg/engine.py")
 
 
 # ---------------------------------------------------------------- the rule

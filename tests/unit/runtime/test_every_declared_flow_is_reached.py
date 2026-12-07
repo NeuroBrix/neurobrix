@@ -94,7 +94,7 @@ def test_every_declared_flow_type_is_dispatched_in_both_engines():
 
 
 def test_the_audio_flow_runs_every_execution_its_containers_declare():
-    from neurobrix.core.flow import audio as core_audio
+    from neurobrix.pytorch.core.flow import audio as core_audio
     from neurobrix.triton.flow import audio as triton_audio
     assert core_audio.STAGE_EXECUTIONS == triton_audio.STAGE_EXECUTIONS
     assert _executions("audio") <= set(core_audio.STAGE_EXECUTIONS)

@@ -115,7 +115,7 @@ EXCEPTIONS = (
     ("src/neurobrix/core/runtime/graph/promotion.py", "backward-traced", "(c) a walk back through the ops"),
     ("src/neurobrix/core/runtime/graph/promotion.py", "backward-tracing", "(c) a walk back through the ops"),
     ("src/neurobrix/core/runtime/graph/promotion.py", "Backward-trace", "(c) a walk back through the ops"),
-    ("src/neurobrix/core/runtime/graph/expert_store.py", "self.trace", "(c) the decode's routing record (ExpertTrace)"),
+    ("src/neurobrix/pytorch/core/runtime/graph/expert_store.py", "self.trace", "(c) the decode's routing record (ExpertTrace)"),
     ("src/neurobrix/triton/expert_store.py", "self.trace", "(c) the decode's routing record (ExpertTrace)"),
     ("src/neurobrix/triton/expert_store.py", "(`trace`)", "(c) the decode's routing record (ExpertTrace)"),
     ("src/neurobrix/pytorch/strategies/expert_store.py", "store.trace", "(c) the decode's routing record (ExpertTrace)"),

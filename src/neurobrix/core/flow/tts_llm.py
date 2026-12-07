@@ -233,7 +233,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # so CFG runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per
         # step, then engine.apply_guidance. Models with no guidance_scale -> CFG disabled
         # (cond-only path unchanged, R23-safe).
-        from neurobrix.core.cfg.engine import CFGEngine
+        from neurobrix.pytorch.core.cfg.engine import CFGEngine
         do_cfg = False
         guidance_scale = 1.0
         try:

@@ -278,7 +278,7 @@ def test_the_three_parameters_the_module_aware_reading_found_are_gone():
     # branches, they are no finding and no list row. runtime_dtypes(operand_reads) lives with its one caller's rules:
     # the census derives Triton keys, so the Triton twin holds it and the PyTorch twin, which nothing passes it to, not
     import ast
-    for rel, fn, param in (("src/neurobrix/kernels/autotune_certify.py", "synthesize", "values"),
+    for rel, fn, param in (("src/neurobrix/triton/kernels/autotune_certify.py", "synthesize", "values"),
                            ("src/neurobrix/kernels/census.py", "install", "hardware_profile"),
                            ("src/neurobrix/pytorch/prism/runtime_widths.py", "runtime_dtypes", "operand_reads")):
         tree = ast.parse((REPO / rel).read_text())

@@ -45,9 +45,9 @@ import torch
 from typing import Any, Dict, List, Optional
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
-from .base import ComponentFlowHandler, register_flow
+from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.flow.shared_steps import _require_default, encode_nopad   # both branches
-from .table_gather import gather_rows
+from neurobrix.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 
 # The rule and its history live in core.runtime_values.
@@ -494,7 +494,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         # Lazy import: the CFG engine module would create a circular import at
         # module load (cfg.engine <-> flow). Imported here (cached after first
         # call) so the unified guidance formula is the single authority.
-        from neurobrix.core.cfg.engine import CFGEngine
+        from neurobrix.pytorch.core.cfg.engine import CFGEngine
         scheduler = self._build_scheduler()
         scheduler.set_timesteps(ddpm_steps, device=device)
 

@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 
 from neurobrix.pytorch.seeded_draw import draw_from_probabilities   # PyTorch twin of the seeded draw frontier (R30/R34)
 
-from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
+from neurobrix.pytorch.core.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from .base import ComponentFlowHandler, register_flow
 
 # The rule and its history live in core.runtime_values.

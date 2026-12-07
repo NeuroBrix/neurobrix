@@ -19,8 +19,8 @@ if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
     import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 
-from ..base import ComponentHandler, ComponentConfig
-from ..registry import register_handler
+from neurobrix.core.components.base import ComponentHandler, ComponentConfig
+from neurobrix.core.components.registry import register_handler
 from neurobrix.core.module.output_processor import OutputProcessor, VAE_CLAMP_REGISTRY
 from neurobrix.core.runtime.tensor_compat import is_tensor as _is_tensor
 import logging

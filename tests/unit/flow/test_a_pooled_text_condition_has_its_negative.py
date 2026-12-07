@@ -30,7 +30,7 @@ from neurobrix.core.runtime.resolution.negative_pooled_condition import (
     negative_port, negative_swaps, pooled_text_outputs)
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-FLOWS = ("neurobrix.core.flow.iterative_process:IterativeProcessHandler",
+FLOWS = ("neurobrix.pytorch.core.flow.iterative_process:IterativeProcessHandler",
          "neurobrix.triton.flow.iterative_process:TritonIterativeProcessHandler")
 
 # The Open-Sora-v2 container's own wiring (topology.json, 2026-10-04).
@@ -161,7 +161,7 @@ def _gate_reads_the_rule(path: Path) -> bool:
                for n in ast.walk(ast.parse(path.read_text())))
 
 
-@pytest.mark.parametrize("rel", ("core/flow/iterative_process.py", "triton/flow/iterative_process.py"))
+@pytest.mark.parametrize("rel", ("pytorch/core/flow/iterative_process.py", "triton/flow/iterative_process.py"))
 def test_each_flows_pre_loop_gate_reads_the_rule(rel):
     assert _gate_reads_the_rule(SRC / rel), f"{rel}: the pre-loop gate no longer asks for pooled conditions"
 
@@ -194,7 +194,7 @@ def _engine(module, ctx, fed):
 
 
 def test_the_batched_pass_feeds_the_negative_pooled_vector_to_the_unconditional_row():
-    from neurobrix.core.cfg import engine as core_engine
+    from neurobrix.pytorch.core.cfg import engine as core_engine
     ctx, fed = _cfg_ctx(), []
     _engine(core_engine, ctx, fed)._execute_batched_cfg(
         "transformer", torch.zeros(1, 6, 64), torch.tensor(0.5), 7.0, torch.float32)
@@ -207,7 +207,7 @@ def test_the_batched_pass_feeds_the_negative_pooled_vector_to_the_unconditional_
 def test_the_plan_split_passes_feed_the_negative_then_the_prompt():
     """A component the plan prices at one branch's batch runs the batched inputs half by half; the
     unconditional half carries the negative pooled vector, the conditional half the prompt's."""
-    from neurobrix.core.cfg import engine as core_engine
+    from neurobrix.pytorch.core.cfg import engine as core_engine
     ctx, fed = _cfg_ctx(), []
     ctx.plan = SimpleNamespace(cfg_split_components=("transformer",))
     _engine(core_engine, ctx, fed)._execute_batched_cfg(

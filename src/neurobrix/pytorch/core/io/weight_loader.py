@@ -61,8 +61,8 @@ PINNED_IN_FLIGHT = _pinned_in_flight()
 
 # Centralized dtype conversion — single source of truth
 from neurobrix.core.device_utils import device_sync
-from neurobrix.core.runtime.torch_allocator import require_compiled_torch
-from neurobrix.core.dtype.converter import safe_dtype_convert
+from neurobrix.pytorch.core.runtime.torch_allocator import require_compiled_torch
+from neurobrix.pytorch.core.dtype.converter import safe_dtype_convert
 # The absent-weight rule and the safetensors header reader: the container layer's, torch-free —
 # one rule and one message for both engines and the validator (R30).
 from neurobrix.nbx.weight_presence import (

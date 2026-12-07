@@ -130,7 +130,7 @@ _CHILD = textwrap.dedent("""
     from neurobrix.core.module.cache.factory import paged_params
     tokens, async_release = paged_params(4, 64, 64, "float32", ("cpu", "arm64"), SimpleNamespace(memory_bytes=64 << 20))
     assert tokens > 0 and async_release is False
-    from neurobrix.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
     from neurobrix.core.runtime.graph.paged_kv_cache import PagedKVCache
     cfg = KVCacheConfig(num_layers=1, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=128, dtype="float32",
                         initial_cache_len=16, page_tokens=tokens, async_release=False)

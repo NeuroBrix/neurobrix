@@ -62,7 +62,7 @@ def preprocess_audio_input(
     if input_shape:
         _log.debug(f"   [Audio] Expected input shape: {input_shape}")
 
-    from neurobrix.core.module.audio.input_processor import AudioInputProcessor
+    from neurobrix.pytorch.core.module.audio.input_processor import AudioInputProcessor
     # Long-form (D-STT-LONGFORM-CHUNKING, 2026-09-02): audio longer than
     # the whisper-class window runs the vendor's timestamp-seek
     # algorithm (rules in core/module/audio/stt_longform.py, shared with

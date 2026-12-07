@@ -19,14 +19,14 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from neurobrix.core.module.autoregressive.generator import AutoregressiveGenerator
+    from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
 
 from .base import FlowHandler, FlowContext, register_flow
 from .table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.state.kv_session import session_turn   # a serving session's turn (pure Python)
 from neurobrix.core.flow.decoder_cache import _session_dag   # both branches read the session's DAG alike
-from neurobrix.core.runtime.card_handoff import to_card
+from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 from neurobrix.pytorch.torch_dtypes import itemsize as _itemsize   # this branch's width reader
 import logging
@@ -549,7 +549,7 @@ class TextStrategy(GenerationStrategy):
         self._session = session
 
     def create_generator(self, defaults: Dict, resolver: Any):
-        from neurobrix.core.module.autoregressive.generator import AutoregressiveGenerator
+        from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
         config = _build_generator_config(defaults, resolver, gen_type="autoregressive_text")
         return AutoregressiveGenerator(config)
 
@@ -608,7 +608,7 @@ class ImageStrategy(GenerationStrategy):
         self._defaults = defaults
 
     def create_generator(self, defaults: Dict, resolver: Any):
-        from neurobrix.core.module.autoregressive.generator import VQImageGenerator
+        from neurobrix.pytorch.core.module.autoregressive.generator import VQImageGenerator
         config = _build_generator_config(defaults, resolver, gen_type="autoregressive_image")
         return VQImageGenerator(config)
 
@@ -620,7 +620,7 @@ class ImageStrategy(GenerationStrategy):
             # CFG guidance via the unified CFGEngine (single formula authority).
             # Identical to the prior inline `uncond + scale*(cond - uncond)`.
             # Lazy import avoids the cfg.engine<->flow circular import at load.
-            from neurobrix.core.cfg.engine import CFGEngine
+            from neurobrix.pytorch.core.cfg.engine import CFGEngine
             return CFGEngine.apply_guidance(logits_cond, logits_uncond, self._cfg_weight)
         return self._run_head(last_hidden, step_idx)
 
@@ -1155,7 +1155,7 @@ class AutoregressiveHandler(FlowHandler):
         visual_stub_specs, phase_mark, phase_mem_note,
     ) -> GraphLMSession:
         """Attach optional hybrid recurrent state and construct GraphLMSession."""
-        from neurobrix.core.runtime.graph.recurrent_state_torch import attach_torch_recurrent_state
+        from neurobrix.pytorch.core.runtime.graph.recurrent_state_torch import attach_torch_recurrent_state
         recurrent_state = attach_torch_recurrent_state(executor, dag, kv_session, kv_wrapper)
         phase_mark("flow.session.kv_ready", None, phase_mem_note)
         return GraphLMSession(

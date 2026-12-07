@@ -22,8 +22,8 @@ Missing required key = explicit crash with a helpful message.
 import torch
 from typing import Dict, Any, Union, Optional, List
 
-from ..base import DiffusionSchedulerBase, PredictionType
-from ..config import SchedulerConfig, SchedulerConfigError
+from neurobrix.core.module.scheduler.base import DiffusionSchedulerBase, PredictionType
+from neurobrix.core.module.scheduler.config import SchedulerConfig, SchedulerConfigError
 
 
 from .multistep_state import MultistepStateMixin

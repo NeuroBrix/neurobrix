@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 
 from neurobrix import decode_progress, decode_stop
 
-from .samplers import SamplerBase, CombinedSampler
+from neurobrix.core.module.autoregressive.samplers import SamplerBase, CombinedSampler
 
 
 @dataclass

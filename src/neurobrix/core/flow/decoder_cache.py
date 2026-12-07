@@ -39,7 +39,8 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
                      f"positional arange, table slice or count the cache could offset — recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
-    from neurobrix.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig
+    from neurobrix import branch_door
+    KVCacheAttentionWrapper, KVCacheConfig = branch_door.names("core.runtime.graph.kv_cache_wrapper", "", "KVCacheAttentionWrapper", "KVCacheConfig", mode="compiled")
     wrapper = getattr(executor, "_decoder_kv_wrapper", None)
     if wrapper is None:
         dtype = getattr(executor, "dtype", None) or "float16"

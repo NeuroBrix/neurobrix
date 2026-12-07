@@ -7,8 +7,7 @@ growth reading, the commands' Triton drains), the PyTorch branch reads its devic
 arch string is an engine-neutral rule in core that matches the library's.
 
 The import proof runs in a child process with nbxtensor, `neurobrix.triton`, `neurobrix.kernels` and `triton` refused
-(the test process itself loads nbxtensor through tests/conftest.py). `import neurobrix` still installs the library
-host (`_nbxtensor_host.install`, a later change): the child stubs that one hook and nothing else.
+(the test process itself loads nbxtensor through tests/conftest.py).
 """
 from __future__ import annotations
 
@@ -31,9 +30,6 @@ _CHILD = textwrap.dedent("""
                 raise ImportError("refused R34: " + name)
 
     sys.meta_path.insert(0, Refuse())
-    host = types.ModuleType("neurobrix._nbxtensor_host")
-    host.install = lambda: None            # the library host install moves in a later change
-    sys.modules["neurobrix._nbxtensor_host"] = host
 
     # the ATen branch owns the device: a torch stand-in whose CUDA calls are recorded (no card here)
     calls = []

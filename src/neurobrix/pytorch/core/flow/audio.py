@@ -19,7 +19,7 @@ import torch
 from pathlib import Path
 from typing import Any, Dict, List
 
-from .base import ComponentFlowHandler, register_flow
+from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.core.flow.audio_utils import get_component_input_shape
@@ -144,7 +144,7 @@ class AudioEngine(AudioSteps, ComponentFlowHandler):
         if input_shape:
             _log.debug(f"   [Audio] Expected input shape: {input_shape}")
 
-        from neurobrix.core.module.audio.input_processor import AudioInputProcessor
+        from neurobrix.pytorch.core.module.audio.input_processor import AudioInputProcessor
         features = AudioInputProcessor.process(
             preprocessing_type=preprocessing,
             audio_path=str(audio_path),
@@ -412,7 +412,7 @@ class AudioEngine(AudioSteps, ComponentFlowHandler):
             # Crop the synthesised silent tail when the decoder ran on a
             # partially-filled fixed window (content_ratio < 1.0). Shared with
             # the triton output path so the crop is symmetric across modes.
-            from .audio_utils import crop_waveform_to_content_ratio
+            from neurobrix.core.flow.audio_utils import crop_waveform_to_content_ratio
             waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
             # Output saving is the CLI's responsibility — see comment
             # in the SNAC branch above. Flow handler stores the waveform

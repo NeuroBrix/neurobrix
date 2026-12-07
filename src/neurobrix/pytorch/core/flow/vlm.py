@@ -41,8 +41,8 @@ import torch
 from typing import Any, Dict, List, Optional, Tuple
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
-from .base import ComponentFlowHandler, register_flow, requests_speech
-from .table_gather import gather_rows
+from neurobrix.core.flow.base import ComponentFlowHandler, register_flow, requests_speech
+from neurobrix.core.flow.table_gather import gather_rows
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
@@ -316,7 +316,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _ptype = {"whisper_mel": "mel_spectrogram"}.get(
                 _ap.get("type", "whisper_mel"), _ap.get("type"))
             from pathlib import Path as _Path
-            from neurobrix.core.module.audio.input_processor import (
+            from neurobrix.pytorch.core.module.audio.input_processor import (
                 AudioInputProcessor,
             )
             feats = AudioInputProcessor.process(
@@ -510,7 +510,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 torch.zeros(0, _h_ds, dtype=context_embeds.dtype,
                             device=device)
                 for _ in ds_input_names]
-        from .decoder_cache import DecodeSteps, KeptRows, open_decoder_cache
+        from neurobrix.core.flow.decoder_cache import DecodeSteps, KeptRows, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         # The tap rows of every position the LM has run, kept as each forward happens (the speech leg reads
         # the whole context, and a cached step covers one position): the prefill's rows, then one row per
@@ -618,7 +618,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                     "ZERO FALLBACK: --mode audio on a build without "
                     "topology.flow.speech (P-OMNI-GEN speech leg).")
             _tap = _joined_tap(_tap_rows, torch.cat)
-            from .speech import SpeechLeg
+            from neurobrix.core.flow.speech import SpeechLeg
             SpeechLeg(self).run({
                 "input_ids": (list(prefix_ids)
                               + ([int(span_token_id)] * int(n_modal)
@@ -635,7 +635,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
 
         # ── Step 5: decode tokens to text ──
-        from .audio_utils import postprocess_text_output
+        from neurobrix.core.flow.audio_utils import postprocess_text_output
         postprocess_text_output(self.ctx)
         out_var = vlm.get("output", {}).get("variable", "global.generated_text")
         if out_var and resolved.get("global.transcription") is not None:
@@ -664,7 +664,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: no decode forward output to "
                 "condition the speech leg on.")
-        from .speech_cfm import SpeechCFMLeg
+        from neurobrix.core.flow.speech_cfm import SpeechCFMLeg
         SpeechCFMLeg(self).run({
             "full_ids": list(ids) + list(generated_ids),
             "lm_hidden": kept_rows.joined(torch.cat),
@@ -818,7 +818,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _ptype = {"whisper_mel": "mel_spectrogram"}.get(
                 apre.get("type", "whisper_mel"), apre.get("type"))
             from pathlib import Path as _Path
-            from neurobrix.core.module.audio.input_processor import (
+            from neurobrix.pytorch.core.module.audio.input_processor import (
                 AudioInputProcessor,
             )
             feats = AudioInputProcessor.process(
@@ -983,7 +983,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                    f"context={context_embeds.shape[1]}, logits={logits_source})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
-        from .decoder_cache import DecodeSteps, KeptRows, open_decoder_cache
+        from neurobrix.core.flow.decoder_cache import DecodeSteps, KeptRows, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         # The hidden rows of every position the LM has run, kept as each forward happens (the speech leg
         # reads the whole tts span, and a cached step covers one position): the prefill's rows, then one
@@ -1060,7 +1060,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
 
-        from .audio_utils import postprocess_text_output
+        from neurobrix.core.flow.audio_utils import postprocess_text_output
         postprocess_text_output(self.ctx)
         out_var = vlm.get("output", {}).get("variable",
                                             "global.generated_text")
@@ -1321,7 +1321,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _ptype = {"whisper_mel": "mel_spectrogram"}.get(
                 apre.get("type", "whisper_mel"), apre.get("type"))
             from pathlib import Path as _Path
-            from neurobrix.core.module.audio.input_processor import (
+            from neurobrix.pytorch.core.module.audio.input_processor import (
                 AudioInputProcessor,
             )
             feats = AudioInputProcessor.process(
@@ -1464,8 +1464,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: --mode image on a build without "
                     "topology.flow.image_gen (P-OMNI-GEN image leg).")
-            from .image_gen import ImageGenLeg
-            from .image_gen import _require as _ig_req
+            from neurobrix.core.flow.image_gen import ImageGenLeg
+            from neurobrix.core.flow.image_gen import _require as _ig_req
             _scales = [int(s) for s in
                        _ig_req(ig_c, "img_gen_scales", "condition layout")]
             _ptok = int(_ig_req(ig_c, "patch_token_id", "condition layout"))
@@ -1549,7 +1549,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                    f"context={context_embeds.shape[1]}, logits={logits_source})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
-        from .decoder_cache import DecodeSteps, open_decoder_cache
+        from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         for _step in range(max_tokens):
             S = int(context_embeds.shape[1])
@@ -1616,7 +1616,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
 
-        from .audio_utils import postprocess_text_output
+        from neurobrix.core.flow.audio_utils import postprocess_text_output
         postprocess_text_output(self.ctx)
         out_var = vlm.get("output", {}).get("variable",
                                             "global.generated_text")
@@ -1861,7 +1861,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
     # ─── helpers (mirrors of audio_llm) ──────────────────────────────────
 
     def _get_compute_dtype(self) -> torch.dtype:
-        from .audio_utils import get_compute_dtype
+        from neurobrix.core.flow.audio_utils import get_compute_dtype
         return get_compute_dtype(self.ctx)
 
     @staticmethod

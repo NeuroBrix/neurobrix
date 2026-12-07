@@ -206,7 +206,7 @@ def _entry_point(wrappers, op: str):
 
 
 def run_entry(payload, meta):
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.ops import wrappers
 

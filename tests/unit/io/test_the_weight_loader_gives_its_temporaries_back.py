@@ -30,7 +30,7 @@ def libc(monkeypatch, tmp_path):
 
 
 def test_the_loader_sets_the_configured_threshold_before_reading(libc, tmp_path):
-    from neurobrix.core.io.weight_loader import WeightLoader
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
     (tmp_path / "m").mkdir()
     try:
         WeightLoader(str(tmp_path / "m"))  # an empty directory: the loader refuses it after the threshold

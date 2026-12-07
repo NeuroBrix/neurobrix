@@ -17,11 +17,15 @@ How a name resolves (for a reader that follows imports, not strings): `names("pr
 submodule is imported as `neurobrix.<side>.prism.<member>`. Only the chosen side is ever imported, never both.
   * `module(brick, sub="")` — `neurobrix.<side>.<brick>[.<sub>]`, imported.
   * `names(brick, sub, *names)` — the named members of that module (a member that is a submodule is imported).
+  * `forward(module_name, fixed_side=None, members=None, fallback=None)` — the PEP 562 `__getattr__` of a common path whose
+    names live in a branch (`members`: the re-exports of a common package whose submodule moved to one branch).
 Nothing here holds tensor or memory logic; nothing here imports either side at its top.
 """
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import sys
 from typing import Any, Optional, Tuple
 
 #: the modes that run the Triton branch, and those that run the PyTorch branch; any other mode is refused by name
@@ -58,7 +62,7 @@ def choose(mode: str) -> str:
     first, _CHOSEN[0] = _CHOSEN[0] is None, side
     if first and side == "triton":
         try:
-            import neurobrix._nbxtensor_host as _nbxtensor_host
+            import neurobrix.triton._nbxtensor_host as _nbxtensor_host
             _nbxtensor_host.install()
         except BaseException:
             _CHOSEN[0] = None          # a refused choice chooses nothing
@@ -112,3 +116,42 @@ def names(brick: str, sub: str, *members: str, mode: Optional[str] = None) -> Tu
         else:
             out.append(importlib.import_module(f"{mod.__name__}.{name}"))
     return tuple(out)
+
+
+def forward(module_name: str, fixed_side: Optional[str] = None, members: Optional[dict] = None, fallback=None):
+    """The PEP 562 module `__getattr__` of the common module `module_name` (`neurobrix.<rest>`) whose names now live
+    in a branch: a name the common module lacks is read from `neurobrix.<side>.<rest>`, imported at that first read
+    through `module()` (never at import time, so the common module imports with every library blocked). <side> is
+    `fixed_side` ("pytorch" or "triton") for a file that moved to one branch, else `side()`, the branch this process
+    runs. A package keeps its own common submodules: `from <package> import <submodule>` imports the common
+    submodule, never the branch. Dunder names other than `__all__` are not forwarded (introspection stays local).
+    `members` ({name: submodule}) is the re-export form of a common package whose submodule moved to a branch: only
+    those names are forwarded, each read from `neurobrix.<side>.<rest>.<submodule>`; any other name goes to
+    `fallback` (the package's own `__getattr__`, when it has one), else is refused."""
+    if not module_name.startswith("neurobrix."):
+        raise ValueError(f"branch door: forward() serves neurobrix modules, not {module_name!r}")
+    if fixed_side is not None and fixed_side not in _SIDE_ENGINE:
+        raise ValueError(f"branch door: unknown side {fixed_side!r}: one of {sorted(_SIDE_ENGINE)}")
+    rest = module_name[len("neurobrix."):]
+    mode = _SIDE_ENGINE[fixed_side] if fixed_side is not None else None
+
+    def __getattr__(name: str) -> Any:
+        if members is not None:
+            if name in members:
+                return getattr(module(rest, members[name], mode=mode), name)
+            if fallback is not None:
+                return fallback(name)
+            raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
+        if name.startswith("__") and name.endswith("__") and name != "__all__":
+            raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
+        here = sys.modules.get(module_name)
+        if getattr(here, "__path__", None) is not None and importlib.util.find_spec(f"{module_name}.{name}") is not None:
+            return importlib.import_module(f"{module_name}.{name}")
+        target = module(rest, mode=mode)
+        try:
+            return getattr(target, name)
+        except AttributeError:
+            raise AttributeError(f"module {module_name!r} (forwarded to {target.__name__!r}) has no attribute "
+                                 f"{name!r}") from None
+
+    return __getattr__

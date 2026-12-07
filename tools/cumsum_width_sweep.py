@@ -60,7 +60,7 @@ def main() -> int:
     spec = importlib.util.spec_from_file_location("bank", "tools/metal_bank_replay.py")
     bank = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bank)
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.ops.reduction_wrappers import cumsum_wrapper
 

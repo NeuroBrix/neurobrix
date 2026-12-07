@@ -43,7 +43,7 @@ except Exception:
 
 _GUARDS_NAMES = """
 try:
-    from neurobrix.kernels.helpers import the_function_under_test
+    from neurobrix.triton.kernels.helpers import the_function_under_test
     HAS = True
 except Exception:
     HAS = False
@@ -51,7 +51,7 @@ except Exception:
 
 _GUARDS_A_SPECIFIC_ERROR = """
 try:
-    from neurobrix.kernels.helpers import a
+    from neurobrix.triton.kernels.helpers import a
 except ImportError:
     a = None
 """
@@ -69,7 +69,7 @@ def test_guarding_a_module_import_is_not_flagged():
 
 def test_guarding_a_name_import_is_flagged():
     swallowed = _swallowed_names(_first_try(_GUARDS_NAMES))
-    assert swallowed == ["neurobrix.kernels.helpers.the_function_under_test"], (
+    assert swallowed == ["neurobrix.triton.kernels.helpers.the_function_under_test"], (
         "the name under test must be reported: its absence reading as a skip "
         "is the whole defect")
 
@@ -203,7 +203,7 @@ def test_x():
         try:
             got = run_the_thing()
         except ValueError:
-            from neurobrix.kernels.helpers import the_function_under_test
+            from neurobrix.triton.kernels.helpers import the_function_under_test
             got = the_function_under_test()
     except Exception:
         pytest.skip("no machine")
@@ -247,4 +247,4 @@ def test_an_import_in_a_nested_handler_inside_the_body_is_still_found(tmp_path):
     d.mkdir()
     (d / "test_nested_handler.py").write_text(_IMPORTS_IN_A_NESTED_HANDLER)
     found = S.risky_guards(d)
-    assert [s for _p, _l, s in found] == [["neurobrix.kernels.helpers.the_function_under_test"]], found
+    assert [s for _p, _l, s in found] == [["neurobrix.triton.kernels.helpers.the_function_under_test"]], found

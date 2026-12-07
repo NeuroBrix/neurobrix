@@ -20,7 +20,8 @@ import pytest
 
 
 SRC = pathlib.Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-DECODE_FLOWS = [f"{b}/flow/{f}.py" for b in ("core", "triton") for f in ("autoregressive", "vlm", "audio_llm")]
+DECODE_FLOWS = ["core/flow/autoregressive.py", "pytorch/core/flow/vlm.py", "core/flow/audio_llm.py",
+                "triton/flow/autoregressive.py", "triton/flow/vlm.py", "triton/flow/audio_llm.py"]
 OWN_SAMPLERS = {"sample_token", "_sample_token_nbx"}
 SAMPLING_KEYS = ("temperature", "top_k", "top_p", "repetition_penalty")
 

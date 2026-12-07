@@ -87,29 +87,10 @@ def excluded_vendors(layer: str, named_prefixes: set[str]) -> list[str]:
 
 # A guard that is CORRECT as written.
 ALLOWED: dict[str, tuple[str, str]] = {
-    'neurobrix/core/io/weight_loader.py::is_cuda = device.startswith("cuda") or device.startswith("hip")':
-        ("prism",
-         "gates pinned-memory DMA. The next branch reads `elif device != 'cpu'` "
-         "with the comment 'MPS/XPU: direct .to() transfer (no pinned DMA - "
-         "unified memory)', so every backend is handled and the vendor names "
-         "only pick the transfer mechanism CUDA and HIP need. Covers both "
-         "loaders (identical line)."),
-    'neurobrix/core/io/weight_loader.py::if any(d.startswith("cuda") or d.startswith("hip") for d in devices_used):':
-        ("prism",
-         "batch sync after non-blocking DMA. Only the CUDA/HIP path issues "
-         "non-blocking transfers; the MPS path uses a blocking .to(), so there "
-         "is nothing outstanding to synchronise."),
     'neurobrix/pytorch/prism/solver.py::total_gpu_mb = sum(d.capacity_mb for d in devices if d.device_string.startswith("cuda"))':
         ("prism",
          "unreachable: it is the `else` of a chain over _EAGER_VALUES and "
          "_LAZY_VALUES, whose union is every AllocationStrategy value. Latent."),
-    'neurobrix/core/io/weight_loader.py::if device.startswith("cuda") or device.startswith("hip"):':
-        ("prism",
-         "batch sync after the shard loads. Only the CUDA/HIP path issues "
-         "non-blocking transfers -- _load_with_pinned_dma sends every other "
-         "backend through a blocking `.to(device)` -- so there is nothing "
-         "outstanding to synchronise. Same reason as the :700 sync; it was "
-         "filed as open by mistake and re-adjudicated."),
     'neurobrix/pytorch/strategies/zero3.py::if not self.exec_device.startswith("cuda") and not unified_store:':
         ("prism",
          "not a vendor branch in vendorless code: it guards the ELSE of "

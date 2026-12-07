@@ -33,7 +33,7 @@ pytestmark = pytest.mark.skipif(not _unit_declared(), reason="the hardware profi
 
 @pytest.fixture(autouse=True, scope="module")
 def _profile():
-    from neurobrix.kernels import autotune_certify as Z
+    from neurobrix.triton.kernels import autotune_certify as Z
     Z._bind_hardware_profile()          # the wrappers' dtype policy of this card (an fp32 store without native bf16)
 
 

@@ -20,9 +20,9 @@ import pytest
 import torch
 
 from neurobrix.core.module.scheduler.diffusion.ddim import DDIMScheduler
-from neurobrix.core.module.scheduler.diffusion.dpm_solver_pp import DPMSolverPPScheduler
+from neurobrix.pytorch.core.module.scheduler.diffusion.dpm_solver_pp import DPMSolverPPScheduler
 from neurobrix.core.module.scheduler.diffusion.euler import EulerDiscreteScheduler
-from neurobrix.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
+from neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
 from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 
 STEPS = 8

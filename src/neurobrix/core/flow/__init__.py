@@ -56,6 +56,11 @@ def __getattr__(name):
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     import importlib
+    import importlib.util
+    if importlib.util.find_spec(f"{__name__}.{module}") is None:
+        # the handler's module moved to the PyTorch branch: asked of the branch door (SEP-b)
+        from neurobrix import branch_door
+        return getattr(branch_door.module(f"core.flow.{module}", mode="compiled"), name)
     return getattr(importlib.import_module(f"{__name__}.{module}"), name)
 
 
