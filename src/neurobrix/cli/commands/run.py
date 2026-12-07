@@ -245,7 +245,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     daemon's `chat` plays — on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
     from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
-    from neurobrix.core.runtime.output_dispatch import _extract_text
+    from neurobrix.core.runtime.output_dispatch import extract_text
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
     from neurobrix.core.runtime import run_timings
     from neurobrix.core.runtime.prompt_length import declared_context_keeps
@@ -271,7 +271,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
                                     "global.max_tokens": bound}, kv_session=kv_session)
         drain()
         run_timings.end_request()
-        text = _extract_text(outputs, executor)
+        text = extract_text(outputs, executor)
         if text is None:
             raise RuntimeError(f"ZERO FALLBACK: the turn produced no text output ({list(outputs.keys())})")
         return {"text": text}
@@ -876,7 +876,7 @@ def run_command(args):
 
 
 def _pipeline_failed(exc, args, drain) -> None:
-    """The run's failure during its execution, said once (`cli._fail`, exit 1), the device drained first. A re-plan
+    """The run's failure during its execution, said once (`cli.fail`, exit 1), the device drained first. A re-plan
     after a device out-of-memory that found no plan of the Triton engine on the card while the PyTorch engine has the
     CPU plan (`CpuPlanUnderPyTorch`): on the default engine, the CPU plan is offered first, as for a refusal before the
     run (`offer_the_cpu_plan`: its consent asked, given it the command starts again under that engine; does not
@@ -885,8 +885,8 @@ def _pipeline_failed(exc, args, drain) -> None:
         from neurobrix.cli.slow_consent import offer_the_cpu_plan
         offer_the_cpu_plan(exc, forced=False, accept_slow=bool(getattr(args, "accept_slow", False)),
                            model=getattr(args, "model", None))
-    from neurobrix.cli import _fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
-    _fail(exc, what="the pipeline failed: ", drain=drain)
+    from neurobrix.cli import fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
+    fail(exc, what="the pipeline failed: ", drain=drain)
 
 
 def _execute(executor, inputs, args):
@@ -1290,12 +1290,12 @@ def cmd_run(args):
 
     # Text-output families: print to stdout; only write file if --output given.
     if fmt == "txt":
-        from neurobrix.core.runtime.output_dispatch import _extract_text, _extract_token_count
-        text = _extract_text(outputs, executor)
+        from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
+        text = extract_text(outputs, executor)
         if text is None:
             log.error(f"Error: the run produced no text output (outputs: {list(outputs.keys())})")
             sys.exit(1)
-        tokens = _extract_token_count(outputs)
+        tokens = extract_token_count(outputs)
         if tokens:
             log.debug(f"[Output] Generated {tokens} tokens")
         if args.output:

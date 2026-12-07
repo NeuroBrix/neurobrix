@@ -133,7 +133,8 @@ def test_the_flow_records_the_negative_pooled_vector_and_restores_the_prompts(mo
             assert encoder_name == "text_encoder_2"
             return neg_ids, neg_mask
 
-    monkeypatch.setattr("neurobrix.core.module.text.processor.TextProcessor", _TextProcessor)
+    side = module_name.split(".")[1]                  # the branch of the flow this parameter runs
+    monkeypatch.setattr(f"neurobrix.{side}.core.module.text.processor.TextProcessor", _TextProcessor)
     if hasattr(flow, "_to_nbx"):
         monkeypatch.setattr(flow, "_to_nbx", lambda t, *a, **k: t)
     resolver = _Resolver({"global.input_ids_2": "POS_IDS", "global.attention_mask_2": "POS_MASK",

@@ -59,7 +59,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: dual_ar flow requires at least one stage.")
 
         # -- Step 1: Tokenize text input --
-        from neurobrix.core.flow.audio_utils import preprocess_text_input
+        from neurobrix.triton.core.flow.audio_utils import preprocess_text_input
         preprocess_text_input(self.ctx)
 
         # -- Step 2: DualAR generation --
@@ -265,7 +265,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         self._decode_codes(codes_np, comp_name, stages, max_tokens)
 
         # -- Step 5: Output waveform --
-        from neurobrix.core.flow.audio_utils import postprocess_audio_output
+        from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
         postprocess_audio_output(self.ctx)
 
         return self._resolved_with_the_prefilled_ids(prompt_ids)

@@ -30,7 +30,7 @@ SDPA = "aten._scaled_dot_product_efficient_attention"   # the op id prefix of th
 
 # ── the source door: every decode loop asks the opener and walks the protocol ─────────────────────────
 def _loops():
-    from neurobrix.core.flow import audio_llm as CA, dual_ar as CDA, tts_llm as CT; from neurobrix.pytorch.core.flow import vlm as CV
+    from neurobrix.pytorch.core.flow import audio_llm as CA, dual_ar as CDA, tts_llm as CT; from neurobrix.pytorch.core.flow import vlm as CV
     from neurobrix.triton.flow import audio_llm as TA, dual_ar as TDA, tts_llm as TT, vlm as TV
     for mod, methods in ((CV, ("execute", "_execute_staged_splice", "_execute_mrope_masked_splice")),
                          (TV, ("execute", "_execute_staged_splice", "_execute_mrope_masked_splice"))):
@@ -194,7 +194,7 @@ def test_the_count_interceptor_adds_the_cache_length_at_decode_only():
 
 # ── the measuring tool of the identity proof: every judged flow writes the per-step top-k record ─────────────
 def test_every_staged_decode_loop_writes_the_topk_record():
-    from neurobrix.core.flow import audio_llm as CA, dual_ar as CDA, tts_llm as CT
+    from neurobrix.pytorch.core.flow import audio_llm as CA, dual_ar as CDA, tts_llm as CT
     from neurobrix.triton.flow import audio_llm as TA, dual_ar as TDA, tts_llm as TT
     for mod in (CA, TA, CT, TT, CDA, TDA):
         assert "log_topk(" in inspect.getsource(mod), f"{mod.__name__} writes no NBX_DECODE_TOPK record"
@@ -204,7 +204,7 @@ def test_the_topk_record_is_one_format_for_both_engines(tmp_path, monkeypatch):
     import json
     import numpy as np
     import torch
-    from neurobrix.core.flow.decode_topk import log_topk as torch_log
+    from neurobrix.pytorch.core.flow.decode_topk import log_topk as torch_log
     from neurobrix.triton.flow.decode_topk import log_topk as np_log
     path = tmp_path / "topk.jsonl"
     monkeypatch.setenv("NBX_DECODE_TOPK", str(path))

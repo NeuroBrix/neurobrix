@@ -19,7 +19,7 @@ from nbxtensor.tensor import NBXTensor
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.memory_pool import release_flow_memory
-from neurobrix.core.flow.shared_steps import AudioSteps   # the steps both branches share
+from neurobrix.triton.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import neurobrix.kernels.torch_interop as _torch_interop
 import logging
@@ -184,7 +184,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
             attention_mask_np = np.ones_like(input_ids_np)
             attention_mask = NBXTensor.from_numpy(attention_mask_np)
         else:
-            from neurobrix.core.module.text.processor import TextProcessor
+            from neurobrix.triton.core.module.text.processor import TextProcessor
             tp = TextProcessor(
                 tokenizer=tokenizer,
                 defaults=self.ctx.pkg.defaults,
@@ -397,7 +397,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
     def _postprocess_audio_output(self, output_config: Dict) -> None:
         """Process TTS output: decode audio tokens or store raw waveform."""
         # Delegate to shared audio_utils (these work with both torch and NBXTensor)
-        from neurobrix.core.flow.audio_utils import postprocess_audio_output
+        from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
         postprocess_audio_output(self.ctx)
 
 

@@ -22,11 +22,8 @@ from neurobrix.core.runtime.replan import Restaged
 from neurobrix.core.dtype.config import get_torch_dtype
 from neurobrix.core.runtime.resolution.negative_text_mask import negative_mask_for as _negative_mask_for
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
-from neurobrix.core.runtime.resolution.i2v_conditioning import (
-    CONDITION_VAR as _I2V_CONDITION_VAR,
-    apply as _i2v_apply,
-    condition_channel_dim as _i2v_channel_dim,
-)
+from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR as _I2V_CONDITION_VAR, condition_channel_dim as _i2v_channel_dim
+from neurobrix.pytorch.core.runtime.resolution.i2v_conditioning import apply as _i2v_apply
 from neurobrix.pytorch.core.runtime.resolution.vace_control_conditioning import (
     CONTROL_VAR as _VACE_CONTROL_VAR,
 )

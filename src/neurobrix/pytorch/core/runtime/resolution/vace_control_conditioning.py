@@ -35,7 +35,7 @@ from typing import Any, Optional
 import torch
 
 from neurobrix.core.runtime.resolution.vace_spec import SPEC_KEYS, _vae_latent_stats, conditioning_spec  # noqa: F401
-from neurobrix.core.runtime.resolution.i2v_conditioning import _to_channels_first
+from neurobrix.pytorch.core.runtime.resolution.i2v_conditioning import to_channels_first
 import logging
 
 CONTROL_VAR = "global.control_hidden_states"
@@ -65,7 +65,7 @@ def build_control(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
         raise RuntimeError(f"ZERO FALLBACK: VACE control needs {MASK_VAR}, the pixel mask the CLI builds")
 
     mean, std, latent_channels = _vae_latent_stats(ctx)
-    latent = _to_channels_first(latent, latent_channels)  # [2, C, T, H, W]
+    latent = to_channels_first(latent, latent_channels)  # [2, C, T, H, W]
     if latent.shape[0] != 2:
         raise RuntimeError(
             f"ZERO FALLBACK: the VACE control encoder must see the (inactive, reactive) pair on its "

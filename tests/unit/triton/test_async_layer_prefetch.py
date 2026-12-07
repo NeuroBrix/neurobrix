@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Tuple
 
 import pytest
 
+from tests.unit.separation import sepc_copy_marks
 from nbxtensor.memory import NBXEvent, NBXStream
 from neurobrix.core.state.residency_tier import ResidencyPlan
 from neurobrix.triton.strategies.async_prefetch import (
@@ -376,12 +377,18 @@ def test_resolve_prefetch_depth_and_zero3_ratchet_integration(monkeypatch):
 # 6. AST zero-Torch invariant across src/neurobrix/triton/**/*.py
 # ---------------------------------------------------------------------------
 
-def test_zero_torch_imports_across_triton_tree():
+_TRITON_FILES = sorted(p.relative_to(Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "triton").as_posix()
+                       for p in (Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "triton").rglob("*.py")
+                       if "__pycache__" not in p.parts)
+
+
+@pytest.mark.parametrize("rel", sepc_copy_marks.params("torch_import_under_triton", _TRITON_FILES))
+def test_zero_torch_imports_across_triton_tree(rel):
     triton_root = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "triton"
     assert triton_root.is_dir()
     offenders: List[str] = []
     for py_file in sorted(triton_root.rglob("*.py")):
-        if "__pycache__" in py_file.parts:
+        if "__pycache__" in py_file.parts or py_file.relative_to(triton_root).as_posix() != rel:
             continue
         tree = ast.parse(py_file.read_text(), filename=str(py_file))
         for node in ast.walk(tree):

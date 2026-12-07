@@ -148,6 +148,9 @@ tests/*
 # tests/ stay ignored via the `tests/*` rule above.
 !tests/unit/
 !tests/unit/**
+# The release gate (tests/release_gate): run by the release workflow, never by the unit suite.
+!tests/release_gate/
+!tests/release_gate/**
 # the device hooks tests/conftest.py registers (the library's own file, carried by the engine's suite)
 !tests/_no_device.py
 !tests/integration/

@@ -875,30 +875,30 @@ def main():
     except PathNotConfigured as e:
         _fail_path(e)
     except FileNotFoundError as e:
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except ValueError as e:
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except (PyTorchBranchNotInstalledError, TritonBranchNotInstalledError) as e:
         # An engine asked for where its branch (torch, triton) is not installed: the named message, never a traceback dump
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except ModuleNotFoundError as e:
         if (e.name or "").split(".")[0] != "torch":
-            _fail(e, unexpected=True)
+            fail(e, unexpected=True)
         # a PyTorch-engine path that imports torch before any mode check: the same message, never a traceback dump
         from neurobrix.core.runtime.engines import torch_missing_message
-        _fail(torch_missing_message(f'neurobrix {args.command}'), trace=False)
+        fail(torch_missing_message(f'neurobrix {args.command}'), trace=False)
     except Exception as e:
-        _fail(e, unexpected=True)
+        fail(e, unexpected=True)
 
 
 def _fail_path(e) -> None:
     """A configured location that does not exist (`core.paths.PathNotConfigured`): one line and its remedy."""
     from neurobrix.core.paths import InvalidPath
     msg = str(e) if isinstance(e, InvalidPath) else f"{e} Create or mount that directory, or change the setting that names it."
-    _fail(msg, trace=False, exc=e)
+    fail(msg, trace=False, exc=e)
 
 
-def _fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = "", drain=None) -> None:
+def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = "", drain=None) -> None:
     """An error said once on stderr, `Error: <cause>` (its remedy in the cause's text, or a missing compiler named:
     nbxtensor's install_help); the traceback under -vv. Exit 1. `drain`: the engine's device drained first, so a device
     error reported late (Metal) is said here, once, not raised by torch's allocator at exit (SIGABRT)."""

@@ -16,6 +16,9 @@ What this file does if the tool is wrong:
    resolved, is red — this is the ratchet a lot meets before it lands; and a package's measured 95th percentile above
    its limit, or a limit raised above its ceiling (`CEILING`), is red — a new function over the limit or a rising
    percentile; a falling one forces no chase, and the functions already over the limit are held by their entries.
+4. a package's `sep_c_copy` section (the branch copies' findings the separation leaves for its cleanup): an entry there
+   not accepted like a baseline entry, a section `--update` drops or lets grow, or an entry it keeps after it no
+   longer offends — red.
 
 No card. Run: python -m pytest tests/unit/brick_ratchet
 """
@@ -334,3 +337,47 @@ def test_pytorch_branch_refuses_new_triton_kernels_or_nbxtensor_imports(tmp_path
         _write(tmp_path, {"src/neurobrix/pytorch/mod.py": f'"""PyTorch helper."""\n{bad_import}'})
         out = B.check(B.offenders(B.measure(tmp_path, cfg), cfg), baseline)
         assert any(expected in r for r in out), (bad_import, out)
+
+
+_LONG = '"""Does a."""\n_HIDDEN = 1\n\n\ndef fresh(x):\n' + "".join(f"    x += {i}\n" for i in range(6)) + "    return x\n"
+_AGAINST = CLEAN["pkg/core/b.py"] + "\nfrom pkg.door import open_\n"
+
+
+def _copy_section(tmp_path):
+    """The clean package's baseline with a long function and an import against the direction recorded in its
+    `sep_c_copy` section, and the measure of the tree that holds both."""
+    _write(tmp_path, CLEAN)
+    baseline = B.offenders(B.measure(tmp_path, CONFIG), CONFIG)
+    _write(tmp_path, {"pkg/core/a.py": _LONG, "pkg/core/b.py": _AGAINST})
+    found = B.offenders(B.measure(tmp_path, CONFIG), CONFIG)
+    baseline["pkg"][B.SEP_C_COPY] = {"functions": {"pkg/core/a.py::fresh": found["pkg"]["functions"]["pkg/core/a.py::fresh"]},
+                                     "direction": ["pkg/core/b.py -> pkg.door"]}
+    return baseline, found
+
+
+def test_a_sep_c_copy_entry_is_accepted_like_a_baseline_entry(tmp_path):
+    baseline, found = _copy_section(tmp_path)
+    assert B.check(found, baseline) == []
+    del baseline["pkg"][B.SEP_C_COPY]["direction"]
+    assert B.check(found, baseline) == ["pkg direction: pkg/core/b.py -> pkg.door — an import against the declared direction"]
+
+
+def test_update_keeps_the_sep_c_copy_section_apart(tmp_path):
+    baseline, found = _copy_section(tmp_path)
+    new = B.updated(found, baseline)
+    assert new["pkg"][B.SEP_C_COPY] == baseline["pkg"][B.SEP_C_COPY]
+    assert "pkg/core/a.py::fresh" not in new["pkg"]["functions"] and new["pkg"]["direction"] == []
+    assert B.check(found, new) == []
+
+
+def test_update_only_shrinks_the_sep_c_copy_section(tmp_path):
+    baseline, found = _copy_section(tmp_path)
+    _write(tmp_path, {"pkg/core/a.py": CLEAN["pkg/core/a.py"]})          # the long copy function is gone
+    found = B.offenders(B.measure(tmp_path, CONFIG), CONFIG)
+    assert any(r.startswith("resolved, run --update") and "pkg/core/a.py::fresh" in r for r in B.check(found, baseline))
+    new = B.updated(found, baseline)
+    assert new["pkg"][B.SEP_C_COPY] == {"functions": {}, "direction": ["pkg/core/b.py -> pkg.door"]}
+    _write(tmp_path, {"pkg/core/a.py": _LONG.replace("fresh", "later")})   # a new offender never enters the section
+    found = B.offenders(B.measure(tmp_path, CONFIG), CONFIG)
+    assert B.updated(found, new)["pkg"][B.SEP_C_COPY] == new["pkg"][B.SEP_C_COPY]
+    assert any("pkg/core/a.py::later is new and over the limit" in r for r in B.check(found, new))

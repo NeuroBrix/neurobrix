@@ -72,7 +72,7 @@ for mod_name in (
 from neurobrix.core.optim.passes import normalize
 from neurobrix.core.runtime import expert_files
 from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
-from neurobrix.core.runtime.graph.paged_kv_cache import PagedKVCache
+from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
 from neurobrix.core.runtime.graph.promotion import _spatial_promotion_pass, promote_seq_len_scalars
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 from neurobrix.core.runtime.shape_resolver import SymbolicShapeResolver

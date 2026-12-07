@@ -104,9 +104,9 @@ CACHE_OR_NOT = pytest.mark.parametrize("cached", [True, False], ids=["on_the_cac
 def test_the_pytorch_branch_hands_the_speech_leg_the_rows_of_every_position(cached, tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
     import neurobrix.core.flow.decoder_cache as decoder_cache
-    import neurobrix.core.flow.speech_cfm as speech_cfm
+    import neurobrix.pytorch.core.flow.speech_cfm as speech_cfm
     import neurobrix.pytorch.core.flow.vlm as cvlm
-    import neurobrix.core.module.autoregressive.samplers as samplers
+    import neurobrix.pytorch.core.module.autoregressive.samplers as samplers
     import neurobrix.core.module.sampling_contract as sampling_contract
 
     received = []

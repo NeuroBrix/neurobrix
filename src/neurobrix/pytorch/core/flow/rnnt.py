@@ -26,7 +26,7 @@ from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 # `joint.joint_net.2`), keyed by the container's parser — the engine never matches the raw spelling
 # (the neurotaxe's rule 8; the complete vocabulary of 2026-10-04 names `enc` `enc_proj`, `pred` `pred_proj`).
 
-from neurobrix.core.flow.table_gather import gather_rows
+from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.flow.shared_steps import RNNTSteps, joint_role   # the steps both branches share
 import logging
 _log = logging.getLogger(__name__)
@@ -137,7 +137,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         # the single source the numpy mirror reads too
         # (mel_dsp.nemo_mel_params); the .nbx defaults keep precedence
         # for the values the build carries.
-        from neurobrix.core.flow.audio_utils import find_model_config_path
+        from neurobrix.pytorch.core.flow.audio_utils import find_model_config_path
         from neurobrix.core.module.audio.mel_dsp import nemo_mel_params
         _p = nemo_mel_params(find_model_config_path(self.ctx))
         defaults = self.ctx.pkg.defaults

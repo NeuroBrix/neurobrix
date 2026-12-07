@@ -6,7 +6,6 @@ import types
 import pytest
 import torch
 
-from neurobrix.core.flow import encoder_decoder as ED
 from tests.unit.flow.test_decoder_kv_plan import _dag
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
@@ -26,6 +25,8 @@ class _Executor:
 
 
 def _handler(executor, with_plan=True, max_cache_len=448):
+    from neurobrix import branch_door
+    ED = branch_door.module("core.flow.encoder_decoder")    # the copy of the side the `branch_side` fixture chose
     h = ED.EncoderDecoderHandler.__new__(ED.EncoderDecoderHandler) \
         if hasattr(ED, "EncoderDecoderHandler") else None
     if h is None:

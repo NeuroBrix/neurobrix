@@ -306,7 +306,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             )
 
         # Tokenize negative prompt via TextProcessor
-        from neurobrix.core.module.text.processor import TextProcessor
+        from neurobrix.pytorch.core.module.text.processor import TextProcessor
         tp = TextProcessor(
             tokenizer=tokenizer,
             defaults=self.ctx.pkg.defaults,
@@ -1037,7 +1037,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
         # ZERO FALLBACK: Validate latent shape before VAE
         if state_key:
-            from neurobrix.core.validators import TensorValidator
+            from neurobrix.pytorch.core.validators.tensor_validator import TensorValidator
             current_state = self.ctx.variable_resolver.get(state_key)
             if current_state is not None and isinstance(current_state, torch.Tensor):
                 # Image: 4D [B, C, H, W], Video: 5D [B, C, T, H, W]

@@ -16,9 +16,9 @@ from typing import Dict, Any, Union, Optional, List
 
 from neurobrix.core.module.scheduler.base import DiffusionSchedulerBase, PredictionType
 from neurobrix.core.module.scheduler.config import SchedulerConfig, SchedulerConfigError
-from neurobrix.core.module.scheduler.utils.noise_schedules import get_beta_schedule, betas_to_alphas, alphas_to_sigmas
-from neurobrix.core.module.scheduler.utils.timestep_utils import get_timesteps
-from neurobrix.core.module.scheduler.utils.helpers import init_step_index, threshold_sample
+from neurobrix.pytorch.core.module.scheduler.utils.noise_schedules import get_beta_schedule, betas_to_alphas, alphas_to_sigmas
+from neurobrix.pytorch.core.module.scheduler.utils.timestep_utils import get_timesteps
+from neurobrix.pytorch.core.module.scheduler.utils.helpers import init_step_index, threshold_sample
 
 
 from .multistep_state import MultistepStateMixin

@@ -30,12 +30,12 @@ LIBRARY_TILING = ("nbxtensor.ops.tiling_sizes", "nbxtensor.ops.tiling_policy", "
 #: the PyTorch path's files that size tiles, attention chunks or KV pages
 PYTORCH_PATH = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/prism/solver.py",
                 "pytorch/prism/profiler.py", "pytorch/prism/attention_scratch.py", "core/module/tiling_engine.py",
-                "core/runtime/graph/device_attention.py", "core/module/cache/factory.py",
-                "core/runtime/graph/paged_kv_cache.py")
+                "core/runtime/graph/device_attention.py", "pytorch/core/module/cache/factory.py",
+                "pytorch/core/runtime/graph/paged_kv_cache.py")
 
 #: those that only a PyTorch run reaches: they import their own side directly, never the other one nor the door
 COMPILED_ONLY = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "core/runtime/graph/device_attention.py",
-                 "core/module/cache/factory.py", "core/runtime/graph/paged_kv_cache.py")
+                 "pytorch/core/module/cache/factory.py", "pytorch/core/runtime/graph/paged_kv_cache.py")
 
 
 def _imports(path: Path):
@@ -131,7 +131,7 @@ _CHILD = textwrap.dedent("""
     tokens, async_release = paged_params(4, 64, 64, "float32", ("cpu", "arm64"), SimpleNamespace(memory_bytes=64 << 20))
     assert tokens > 0 and async_release is False
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
-    from neurobrix.core.runtime.graph.paged_kv_cache import PagedKVCache
+    from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
     cfg = KVCacheConfig(num_layers=1, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=128, dtype="float32",
                         initial_cache_len=16, page_tokens=tokens, async_release=False)
     cache = PagedKVCache(cfg, tokens, False)

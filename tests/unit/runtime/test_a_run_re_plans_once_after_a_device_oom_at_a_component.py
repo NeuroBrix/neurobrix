@@ -16,8 +16,6 @@ import weakref
 
 import pytest
 
-from neurobrix.core.runtime.executor import RuntimeExecutor
-
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 
@@ -43,6 +41,9 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
     `persistent`: a serving daemon's warm decision for a plan (the executor starts warm), None: a run's; `consented`,
     `consent`: the user's consent to a slow plan and its gate (`Replan`); `asked`: a list each solve's kwargs go to;
     `topology`: the container's (its flow's phases), none by default."""
+    from neurobrix import branch_door
+    E = branch_door.module("core.runtime.executor")    # the copy of the side the `branch_side` fixture chose
+    RuntimeExecutor = E.RuntimeExecutor
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     if sink is not None:
         sink.append(ex)                     # the executor of a run that ends in a refusal
@@ -101,7 +102,6 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
                            record_growth=lambda: log.append("record") or 10033.0, solve=solve,
                            **({"persistent": persistent} if persistent is not None else {}),
                            consented=consented, consent=consent)
-    import neurobrix.core.runtime.executor as E
     kept, E._release_device_memory = E._release_device_memory, lambda mode, device, **k: release(device)
     try:
         for comp in ("text_encoder", "transformer", "vae"):

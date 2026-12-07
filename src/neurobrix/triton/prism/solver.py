@@ -9124,8 +9124,8 @@ class PrismSolver:
                 # ids Apple silicon saw for one model at two rungs. Re-partitioning at execution is
                 # design-rejected (the Plan dataclass), so the graph is normalized HERE instead
                 # and both sides then speak about the same ops.
-                from neurobrix.core.optim.passes.normalize import (graph_fingerprint,
-                                                                   normalize_for_branch)
+                from neurobrix.core.optim.passes.normalize import graph_fingerprint
+                from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch
                 # The family lives in the MANIFEST, not the topology — checked, because reading
                 # the wrong file returned "" and silently skipped the MoE fusion, which is the
                 # single largest rewrite (11 722 ops -> 2 678 on DeepSeek) and therefore the one

@@ -62,23 +62,24 @@ def _executions(flow_type):
     return out
 
 
-def _dispatch_src():
+def _dispatch_src(branch):
     """The dispatcher's own source (`_create_flow_handler`), not the whole module: a `flow_type ==` test elsewhere in
     the executor (the generation-type mapping) is no dispatch branch."""
-    src = (ROOT / "core" / "runtime" / "executor.py").read_text()
+    src = (ROOT / branch / "core" / "runtime" / "executor.py").read_text()   # the executor's code, one copy per branch
     return src[src.index("def _create_flow_handler"):]
 
 
-def _modules(flow_type):
+def _modules(flow_type, branch):
     from neurobrix.core.flow.base import COMPILED_FLOW_MODULES
     core = COMPILED_FLOW_MODULES[flow_type]
     branch = re.search(rf'flow_type == "{re.escape(flow_type)}":(.*?)(?:\n        elif |\n        else:)',
-                       _dispatch_src(), re.S)
+                       _dispatch_src(branch), re.S)
     assert branch, f"no dispatch branch for flow '{flow_type}'"
     triton = re.search(r"from (neurobrix\.triton\.flow\.\w+) import", branch.group(1))
     assert triton, f"the dispatch branch of '{flow_type}' imports no Triton flow module"
     path = lambda dotted: ROOT.parent / (dotted.replace(".", "/") + ".py")  # noqa: E731
-    return path(core), path(triton.group(1))
+    copy = ROOT / "pytorch" / path(core).relative_to(ROOT)          # a split compiled flow: its code is its pytorch copy
+    return (copy if copy.exists() else path(core)), path(triton.group(1))
 
 
 def test_the_catalogue_is_the_49_and_the_families_declare_flows():
@@ -87,8 +88,8 @@ def test_the_catalogue_is_the_49_and_the_families_declare_flows():
 
 
 def test_every_declared_flow_type_is_dispatched_in_both_engines():
-    for t in sorted(_declared_flow_types()):
-        core, triton = _modules(t)
+    for branch, t in [(b, t) for b in ("pytorch", "triton") for t in sorted(_declared_flow_types())]:
+        core, triton = _modules(t, branch)
         assert core.exists() and triton.exists(), t
         assert f'@register_flow("{t}")' in core.read_text(), f"{core} does not register '{t}'"
 
@@ -101,8 +102,8 @@ def test_the_audio_flow_runs_every_execution_its_containers_declare():
 
 
 def test_a_flow_that_reads_executions_names_every_declared_one_and_the_others_are_pinned():
-    for t in sorted(_declared_flow_types() - {"audio"}):
-        core, triton = _modules(t)
+    for branch, t in [(b, t) for b in ("pytorch", "triton") for t in sorted(_declared_flow_types() - {"audio"})]:
+        core, triton = _modules(t, branch)
         srcs = core.read_text(), triton.read_text()
         declared = _executions(t)
         if all('"execution"' not in s for s in srcs):

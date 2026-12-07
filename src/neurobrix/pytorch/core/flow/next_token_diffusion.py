@@ -47,7 +47,7 @@ from typing import Any, Dict, List, Optional
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.flow.shared_steps import _require_default, encode_nopad   # both branches
-from neurobrix.core.flow.table_gather import gather_rows
+from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 
 # The rule and its history live in core.runtime_values.
@@ -399,7 +399,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         (kv_cache_wrapper.KVBranch). Both contexts ingest the same feedback
         embedding each step, as the re-prefill path grew both sequences."""
         import os as _os_vv
-        from neurobrix.core.flow.autoregressive import AutoregressiveHandler
+        from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
         _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
         _vv_dump_k = int(_os_vv.environ.get("NBX_VV_DUMP_K", "4"))
         _vv_latents: list = []

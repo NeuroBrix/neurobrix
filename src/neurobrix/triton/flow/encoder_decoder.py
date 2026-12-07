@@ -12,7 +12,7 @@ import time
 from neurobrix.triton.flow.decoder_call import decoder_call   # the decoder call, once per branch
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
-from neurobrix.core.flow.shared_steps import _maybe_log_topk   # both branches
+from neurobrix.core.flow.shared_steps import maybe_log_topk   # both branches
 from neurobrix.core.flow.shared_steps import (
     inject_tied_embed_weight, prepare_logits_head, require_logits_head,
     run_head_executor, unload_encoder_decoder_components,
@@ -320,7 +320,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         _all_ids.extend(generated_ids)
         tokenizer = self.ctx.modules.get("tokenizer")
         if tokenizer is not None:
-            from neurobrix.core.module.audio.output_processor import AudioOutputProcessor
+            from neurobrix.triton.core.module.audio.output_processor import AudioOutputProcessor
             _all_texts.append(
                 AudioOutputProcessor.decode_tokens(generated_ids, tokenizer))
         else:
@@ -446,14 +446,14 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
         last_logits_np = last_logits_np[0]  # First batch
 
     apply_repetition_penalty(last_logits_np, generated_ids, repetition_penalty)
-    _maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "raw")
+    maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "raw")
     if defaults is not None and (timestamps or defaults.get("suppress_tokens")
                                  or defaults.get("begin_suppress_tokens")):
         from neurobrix.core.module.audio.stt_longform import apply_whisper_logit_rules
         last_logits_np = np.array(last_logits_np, dtype=np.float32, copy=True)
         apply_whisper_logit_rules(last_logits_np, generated_ids or [], defaults, ts_ids,
                                   begin, timestamps=timestamps)
-        _maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "rules")
+        maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "rules")
 
     return draw_from_probabilities(last_logits_np, temperature)        # greedy at 0, else numpy's global stream
 

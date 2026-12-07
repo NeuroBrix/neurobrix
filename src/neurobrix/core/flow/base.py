@@ -202,7 +202,27 @@ class FlowLeg:
 
 
 # Flow type registry for factory pattern
-FLOW_REGISTRY: Dict[str, type] = {}
+class _FlowRegistry(dict):
+    """The flow registry. SEP-b scaffold: a compiled flow whose module is split between the engine's branches registers
+    when its branch copy is imported; a lookup that misses such a flow asks the branch door for the copy of the branch
+    this process runs (at lookup time, never at import), whose `register_flow` then fills the entry."""
+
+    def __missing__(self, flow_type: str) -> type:
+        import importlib
+        name = COMPILED_FLOW_MODULES.get(flow_type)
+        if name is None:
+            raise KeyError(flow_type)
+        door = getattr(importlib.import_module(name), "__getattr__", None)
+        if getattr(door, "__module__", None) != "neurobrix.branch_door":
+            raise KeyError(flow_type)
+        from neurobrix import branch_door
+        branch_door.module(name[len("neurobrix."):])
+        if not dict.__contains__(self, flow_type):
+            raise KeyError(flow_type)
+        return dict.__getitem__(self, flow_type)
+
+
+FLOW_REGISTRY: Dict[str, type] = _FlowRegistry()
 
 # flow type -> the module of its compiled (ATen) handler. Imported on demand
 # by get_flow_handler; the Triton branch has its mirrors under
@@ -515,6 +535,11 @@ def get_flow_handler(flow_type: str, ctx: FlowContext) -> FlowHandler:
         # compiled branch's request, never at package import (R33).
         import importlib
         importlib.import_module(COMPILED_FLOW_MODULES[flow_type])
+    if flow_type not in FLOW_REGISTRY:
+        try:
+            FLOW_REGISTRY[flow_type]        # SEP-b: a split flow module registers through the branch door
+        except KeyError:
+            pass
     if flow_type not in FLOW_REGISTRY:
         available = sorted(set(FLOW_REGISTRY) | set(COMPILED_FLOW_MODULES))
         raise RuntimeError(

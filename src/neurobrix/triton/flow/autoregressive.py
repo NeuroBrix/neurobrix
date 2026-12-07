@@ -25,7 +25,7 @@ from neurobrix.core.runtime_values import max_tokens_of
 # both engines' sessions (core/runtime/lm_facts.py)
 from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for the census)
     image_guidance_weight as image_cfg_weight, lm_config_of as session_lm_config, session_lm_name)
-from neurobrix.core.flow.decoder_cache import _session_dag   # both branches read the session's DAG alike
+from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
@@ -611,7 +611,7 @@ class TritonAutoregressiveHandler:
         # 44.7 s serve TTFT at 8.3k context (2026-09-03 reconciliation).
         cache_path = Path(self.ctx.pkg.cache_path)
         graph_path = cache_path / "components" / lm_name / "graph.json"
-        dag = _session_dag(executor, graph_path, lm_name)
+        dag = session_dag(executor, graph_path, lm_name)
 
         graph_inputs = []
         for tid in dag.get("input_tensor_ids", []):
@@ -939,7 +939,7 @@ class TritonTextStrategy:
         audio_output_type = ctx.pkg.defaults.get("audio_output_type")
         if audio_output_type == "snac_tokens":
             ctx.variable_resolver.resolved["global.generated_token_ids"] = generated_tokens
-            from neurobrix.core.flow.audio_utils import postprocess_audio_output
+            from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
             postprocess_audio_output(ctx)
 
 

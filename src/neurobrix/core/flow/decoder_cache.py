@@ -83,7 +83,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     return wrapper
 
 
-def _session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
+def session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
     """The DAG a session reads its input contract from: the executor's
     parsed DAG when the executor exists (warm serve, every request after
     the first), the graph.json file only when the executor has yet to be

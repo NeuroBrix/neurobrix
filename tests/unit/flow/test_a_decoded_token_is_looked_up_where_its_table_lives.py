@@ -14,7 +14,7 @@ import pytest
 import torch
 
 from neurobrix.core.flow.audio_llm import project_on_table
-from neurobrix.core.flow.table_gather import gather_rows
+from neurobrix.pytorch.core.flow.table_gather import gather_rows
 
 
 def embed_ids(ids, table, like, dtype):

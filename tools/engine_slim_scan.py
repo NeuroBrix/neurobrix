@@ -92,7 +92,8 @@ date the code states and the list keeps, never a git history the tool would have
 CALL SITES, MODULE-AWARE. The parameter rule of `wrapper` reads the call sites of a MODULE-LEVEL function `f` of
 module M as module plus name (`_calls_module`): a bare `f(...)` counts; an attribute call counts only when its receiver
 resolves to M through the calling file's imports (`m.f(...)`, `pkg.m.f(...)`), or is the calling module itself
-(`sys.modules[__name__].f(...)`, or a name assigned it). `self.f(...)` or `obj.f(...)` of another class never keeps a
+(`sys.modules[__name__].f(...)`, or a name assigned it); a name the calling module imports back from M
+(`from M import f`) and reads off itself is M's `f`. `self.f(...)` or `obj.f(...)` of another class never keeps a
 parameter of M's `f` alive: a coincidence of names hid `mark(sync)` behind tools/container_judge.py's own `self.mark`.
 A method's (or a nested function's) call sites are still read by name: its receiver is an object, not a module.
 A function HANDED ON AS A VALUE (an argument of a call, read as its call sites are: module-aware for a module-level
@@ -1176,6 +1177,8 @@ def _calls_module(c: ast.Call, mod: str, bound: Dict[str, str]) -> bool:
     if not isinstance(c.func, ast.Attribute):
         return False
     recv = ast.unparse(c.func.value)
+    if recv in bound and bound[recv] == bound[_SELF_MODULE] and bound.get(c.func.attr) == f"{mod}.{c.func.attr}":
+        return True      # read off the calling module itself, which imports the name back from `mod`: `mod`'s own
     if recv in bound:
         return bound[recv] == mod
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", recv):

@@ -42,7 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow, requests_speech
-from neurobrix.core.flow.table_gather import gather_rows
+from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
@@ -398,7 +398,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > family file — core/module/sampling_contract.resolve_sampling).
-        from neurobrix.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
+        from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
         eos_token_id = defaults.get("eos_token_id")
@@ -618,7 +618,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                     "ZERO FALLBACK: --mode audio on a build without "
                     "topology.flow.speech (P-OMNI-GEN speech leg).")
             _tap = _joined_tap(_tap_rows, torch.cat)
-            from neurobrix.core.flow.speech import SpeechLeg
+            from neurobrix.pytorch.core.flow.speech import SpeechLeg
             SpeechLeg(self).run({
                 "input_ids": (list(prefix_ids)
                               + ([int(span_token_id)] * int(n_modal)
@@ -635,7 +635,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
 
         # ── Step 5: decode tokens to text ──
-        from neurobrix.core.flow.audio_utils import postprocess_text_output
+        from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
         postprocess_text_output(self.ctx)
         out_var = vlm.get("output", {}).get("variable", "global.generated_text")
         if out_var and resolved.get("global.transcription") is not None:
@@ -664,7 +664,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: no decode forward output to "
                 "condition the speech leg on.")
-        from neurobrix.core.flow.speech_cfm import SpeechCFMLeg
+        from neurobrix.pytorch.core.flow.speech_cfm import SpeechCFMLeg
         SpeechCFMLeg(self).run({
             "full_ids": list(ids) + list(generated_ids),
             "lm_hidden": kept_rows.joined(torch.cat),
@@ -916,7 +916,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > family file — core/module/sampling_contract.resolve_sampling).
-        from neurobrix.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
+        from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
         eos_token_id = defaults.get("eos_token_id")
@@ -1060,7 +1060,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
 
-        from neurobrix.core.flow.audio_utils import postprocess_text_output
+        from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
         postprocess_text_output(self.ctx)
         out_var = vlm.get("output", {}).get("variable",
                                             "global.generated_text")
@@ -1399,7 +1399,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > family file — core/module/sampling_contract.resolve_sampling).
-        from neurobrix.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
+        from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
         eos_token_id = defaults.get("eos_token_id")
@@ -1464,8 +1464,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: --mode image on a build without "
                     "topology.flow.image_gen (P-OMNI-GEN image leg).")
-            from neurobrix.core.flow.image_gen import ImageGenLeg
-            from neurobrix.core.flow.image_gen import _require as _ig_req
+            from neurobrix.pytorch.core.flow.image_gen import ImageGenLeg
+            from neurobrix.core.flow.image_gen import require as _ig_req
             _scales = [int(s) for s in
                        _ig_req(ig_c, "img_gen_scales", "condition layout")]
             _ptok = int(_ig_req(ig_c, "patch_token_id", "condition layout"))
@@ -1616,7 +1616,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
 
-        from neurobrix.core.flow.audio_utils import postprocess_text_output
+        from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
         postprocess_text_output(self.ctx)
         out_var = vlm.get("output", {}).get("variable",
                                             "global.generated_text")
@@ -1861,7 +1861,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
     # ─── helpers (mirrors of audio_llm) ──────────────────────────────────
 
     def _get_compute_dtype(self) -> torch.dtype:
-        from neurobrix.core.flow.audio_utils import get_compute_dtype
+        from neurobrix.pytorch.core.flow.audio_utils import get_compute_dtype
         return get_compute_dtype(self.ctx)
 
     @staticmethod

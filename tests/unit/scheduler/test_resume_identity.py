@@ -19,9 +19,9 @@ import numpy as np
 import pytest
 import torch
 
-from neurobrix.core.module.scheduler.diffusion.ddim import DDIMScheduler
+from neurobrix.pytorch.core.module.scheduler.diffusion.ddim import DDIMScheduler
 from neurobrix.pytorch.core.module.scheduler.diffusion.dpm_solver_pp import DPMSolverPPScheduler
-from neurobrix.core.module.scheduler.diffusion.euler import EulerDiscreteScheduler
+from neurobrix.pytorch.core.module.scheduler.diffusion.euler import EulerDiscreteScheduler
 from neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
 from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 
@@ -148,7 +148,7 @@ def test_ancestral_sampling_refuses_to_resume():
     """Ancestral sampling draws fresh noise every step. Resuming without the
     generator state would re-draw different noise and produce a different
     image while reporting success — so it declines."""
-    from neurobrix.core.module.scheduler.diffusion.euler import (
+    from neurobrix.pytorch.core.module.scheduler.diffusion.euler import (
         EulerAncestralDiscreteScheduler,
     )
 

@@ -21,8 +21,8 @@ from typing import Any, Dict, List
 
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.memory.manager import release_flow_memory
-from neurobrix.core.flow.shared_steps import AudioSteps   # the steps both branches share
-from neurobrix.core.flow.audio_utils import get_component_input_shape
+from neurobrix.pytorch.core.flow.shared_steps import AudioSteps   # the steps both branches share
+from neurobrix.pytorch.core.flow.audio_utils import get_component_input_shape
 import logging
 _log = logging.getLogger(__name__)
 
@@ -208,7 +208,7 @@ class AudioEngine(AudioSteps, ComponentFlowHandler):
         # instead of a standard tokenizer. Vocab stored in defaults.json.
         phoneme_vocab = self.ctx.pkg.defaults.get("phoneme_vocab")
         if tokenizer is None and phoneme_vocab:
-            from neurobrix.core.audio_frontend import preprocess_phonemizer_input
+            from neurobrix.pytorch.core.audio_frontend import preprocess_phonemizer_input
             preprocess_phonemizer_input(self, prompt, phoneme_vocab)
             return
 
@@ -255,7 +255,7 @@ class AudioEngine(AudioSteps, ComponentFlowHandler):
             attention_mask = torch.ones_like(input_ids)
         else:
             # Diffusion-style: TextProcessor handles padding/truncation
-            from neurobrix.core.module.text.processor import TextProcessor
+            from neurobrix.pytorch.core.module.text.processor import TextProcessor
             tp = TextProcessor(
                 tokenizer=tokenizer,
                 defaults=self.ctx.pkg.defaults,
@@ -377,7 +377,7 @@ class AudioEngine(AudioSteps, ComponentFlowHandler):
             audio_count = sum(1 for t in generated_ids if t >= audio_token_start)
             _log.debug(f"   [TTS] Tokens: {len(generated_ids)}, audio: {audio_count}")
 
-            from neurobrix.core.module.audio.output_processor import AudioOutputProcessor
+            from neurobrix.pytorch.core.module.audio.output_processor import AudioOutputProcessor
             waveform = AudioOutputProcessor.decode_snac_tokens(
                 generated_ids, vocab_size=vocab_size, device=device,
             )

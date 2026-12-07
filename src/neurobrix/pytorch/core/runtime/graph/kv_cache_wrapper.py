@@ -182,7 +182,7 @@ class KVCacheAttentionWrapper:
         if not self.config.page_tokens:
             raise RuntimeError("ZERO FALLBACK: the KV cache config carries no page size — the factory derives it "
                                "(core/state/price.paged_cache_params) from the executing card's vendor file")
-        from neurobrix.core.runtime.graph.paged_kv_cache import PagedKVCache
+        from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
         return PagedKVCache(self.config, self.config.page_tokens, self.config.async_release)
 
     def new_branch(self) -> "KVBranch":

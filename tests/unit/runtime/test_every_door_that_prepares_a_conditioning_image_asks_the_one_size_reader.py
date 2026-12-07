@@ -48,9 +48,10 @@ def test_the_daemon_and_the_plan_go_through_the_same_door():
 
 
 def test_the_executor_no_longer_reads_the_run_size_off_the_image():
-    ex = _read("core/runtime/executor.py")
-    assert "_conditioning_image_size" not in ex
-    assert "resolve_size(" in ex.split("def _conditioning_run_size(", 1)[1].split("\n    def ", 1)[0]
+    for branch in ("pytorch", "triton"):                      # the executor's code, one copy per branch
+        ex = _read(f"{branch}/core/runtime/executor.py")
+        assert "_conditioning_image_size" not in ex
+        assert "resolve_size(" in ex.split("def _conditioning_run_size(", 1)[1].split("\n    def ", 1)[0]
 
 
 def test_the_dsp_has_no_default_resample_and_one_rounding_formula_exists():

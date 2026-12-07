@@ -93,7 +93,8 @@ def _run_negative_encoding(monkeypatch, module_name, tokenizer_cfg, encoded_len,
         def tokenize_negative(self, device, encoder_name="text_encoder", negative_prompt=""):
             return ids, mask
 
-    monkeypatch.setattr("neurobrix.core.module.text.processor.TextProcessor", _TextProcessor)
+    side = module_name.split(".")[1]                  # the branch of the flow this parameter runs
+    monkeypatch.setattr(f"neurobrix.{side}.core.module.text.processor.TextProcessor", _TextProcessor)
     if hasattr(flow, "_torch_interop"):                # the Triton flow converts at its boundary; the stand-ins pass through
         monkeypatch.setattr(flow._torch_interop, "torch_to_nbx", lambda t, *a, **k: t)
 

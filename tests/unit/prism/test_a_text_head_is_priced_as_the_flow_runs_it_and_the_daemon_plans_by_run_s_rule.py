@@ -37,7 +37,7 @@ def test_only_the_text_generation_head_runs_without_amp(tmp_path):
 
 def test_the_flow_still_turns_the_text_head_s_amp_off_where_the_price_says_so():
     """The price reads a line of the flow: if the flow stops turning AMP off, this fails before a plan is wrong."""
-    src = (ROOT / "src/neurobrix/core/flow/autoregressive.py").read_text()
+    src = (ROOT / "src/neurobrix/pytorch/core/flow/autoregressive.py").read_text()
     at = src.index('if gen_type == "autoregressive_text":')
     nxt = src.index("return TextStrategy(lm_head_executor, session)", at)
     assert "lm_head_executor._dtype_engine.amp_enabled = False" in src[at:nxt]

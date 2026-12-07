@@ -9,13 +9,7 @@ import subprocess
 import sys
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from neurobrix.core.runtime.setup_resolver import (
-    SetupPlan,
-    detect_hardware_fast,
-    is_windows_vcredist_error,
-    load_runtime_matrix,
-    resolve_runtime_plan,
-)
+from neurobrix.core.runtime.setup_resolver import SetupPlan, detect_hardware_fast, is_windows_vcredist_error, load_runtime_matrix
 from neurobrix.core.runtime.win_vc_runtime import (
     WinVCRuntimeError,
     find_torch_lib_dir,
@@ -187,6 +181,7 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
 
 
 def cmd_setup(args) -> int:
+    from neurobrix.core.runtime.setup_resolver import resolve_runtime_plan
     probe = detect_hardware_fast(force=bool(getattr(args, "force_detect", False)))
     matrix = load_runtime_matrix()
     requested = getattr(args, "branch", None)

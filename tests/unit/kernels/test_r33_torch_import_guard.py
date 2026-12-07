@@ -24,11 +24,14 @@ and no kernel we write can remove it. The runtime half of the audit
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import ast
 from pathlib import Path
 
 import pytest
+
+from tests.unit.separation import sepc_copy_marks
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 KERNELS = SRC / "kernels"          # the dispatch layer: dispatch, wrappers, adapter, classification, ops/
@@ -48,13 +51,6 @@ ALLOWED = {
         "when it entered nbxtensor (M1). R33 forbids conversion mid-compute, "
         "not a hand-off at the boundary. Deferred imports, inside those "
         "functions only."
-    ),
-    "ops/fused_upsample_conv_torch.py": (
-        "the compiled half of the fused upsample-conv and the tiled conv "
-        "(_fused_upsample_conv2d_torch, _tiled_conv2d_spatial_torch, "
-        "_rms_norm_direct, tiled_rms_norm_spatial) and the dispatchers that "
-        "pick a branch by tensor type, split out of fused_upsample_conv.py "
-        "when its NBX half entered nbxtensor (M1). Deferred imports."
     ),
 }
 
@@ -104,12 +100,23 @@ METAL_FILES = ("metal_backend.py", "triton_ext_driver.py", "launcher_contract.py
 METAL_ALLOCATOR_FILES = ("metal_device.py",)
 
 
-def test_no_torch_import_anywhere_under_triton():
+@functools.cache
+def _importers_cached(root: Path) -> dict[str, list[int]]:
+    return _torch_importers(root)
+
+
+def _triton_files() -> list[str]:
+    return sorted(str(p.relative_to(TRITON)) for p in TRITON.rglob("*.py") if "triton_kernels_ref" not in str(p))
+
+
+@pytest.mark.parametrize("rel", sepc_copy_marks.params("torch_import_under_triton", _triton_files()))
+def test_no_torch_import_anywhere_under_triton(rel):
     """The owner's universal R33 (2026-09-05): zero torch under src/neurobrix/triton,
-    the Metal backend included, conditional and dead-branch imports counted."""
-    found = _torch_importers(TRITON)
+    the Metal backend included, conditional and dead-branch imports counted; one
+    case per file, the branch copies SEP-c cleans marked from the generated list."""
+    found = {f: n for f, n in _importers_cached(TRITON).items() if f == rel}
     unlisted = {f: n for f, n in found.items() if f not in TRITON_ALLOWED}
-    unlisted.update({f"nbxtensor/{f}": n for f, n in _torch_importers(LIB).items()})
+    unlisted.update({f"nbxtensor/{f}": n for f, n in _importers_cached(LIB).items()})
     assert not unlisted, (
         "torch imported under src/neurobrix/triton:\n"
         + "\n".join(f"  {f} (lines {n})" for f, n in unlisted.items())

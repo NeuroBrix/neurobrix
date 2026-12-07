@@ -53,7 +53,7 @@ def condition_channel_dim(ctx: Any, loop_comp: str) -> int:
     return int(spec.get("channel_dim", 1)) if spec else 1
 
 
-def _vae_temporal_ratio(ctx: Any) -> Optional[int]:
+def vae_temporal_ratio(ctx: Any) -> Optional[int]:
     """Read the VAE temporal compression ratio (pixel frames per latent frame).
 
     From the vae profile config: `temporal_compression_ratio` (diffusers-style
@@ -72,7 +72,7 @@ def _vae_temporal_ratio(ctx: Any) -> Optional[int]:
     return int(ratio) if ratio else None
 
 
-def _vae_latent_stats(ctx: Any) -> tuple:
+def vae_latent_stats(ctx: Any) -> tuple:
     """Read (latents_mean, latents_std, latent_channels) from the vae profile.
 
     Data-driven, never hardcoded — the same values the vendor pipeline applies
