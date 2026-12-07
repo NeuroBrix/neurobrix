@@ -2,9 +2,9 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: ef8261ffdfaf1eccf52c52b709f9a7319f152118
-# engine_lines: 116731
-# findings: 141
+# nbxtensor: 5a6a37c1e342ccc7ec0c9a5434e794b770d4ddf6
+# engine_lines: 124103
+# findings: 133
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -15,6 +15,7 @@ dead	src/neurobrix/pytorch/core/state/mps_fence.py	MpsStateFence	a test seam: re
 dead	src/neurobrix/pytorch/neurotax/__init__.py	NeuroTaxParser.normalize_parent_module	used by the build toolchain, which reads the engine's package from its own repository (outside this scan's roots)
 duplicate	src/neurobrix/core/module/autoregressive/samplers.py	validate	each config type's own entry point (SamplerConfig / SchedulerConfig): the same fill-in of its DEFAULTS today, two unrelated configs — a shared base for three lines would tie them
 duplicate	src/neurobrix/core/module/scheduler/config.py	validate	the scheduler config's entry point; same reason as SamplerConfig.validate
+duplicate	src/neurobrix/core/module/tiling_engine.py	_compute_axis_positions	a common file the PyTorch branch runs too, which never calls nbxtensor: it is split per branch on card 1947 (ORCH 07/12 22:58), the Triton copy calling nbxtensor.ops.tiles.tile_starts, the PyTorch copy keeping its own
 duplicate	src/neurobrix/core/optim/passes/algebraic.py	_scalar	nbxtensor's twin is a function local to its residual-chain reader: the library exposes nothing to import, and the library never imports the engine
 duplicate	src/neurobrix/pytorch/core/flow/forward_pass.py	execute	each branch frees its own memory: the compiled one calls core/memory/manager.release_flow_memory, the Triton one nbxtensor.memory.memory_pool.release_flow_memory (two functions) — the text is the same, the call is not
 duplicate	src/neurobrix/pytorch/core/flow/iterative_process.py	_unload_component	each branch frees its own memory: the compiled one calls core/memory/manager.release_flow_memory, the Triton one nbxtensor.memory.memory_pool.release_flow_memory (two functions) — the text is the same, the call is not
@@ -35,17 +36,8 @@ duplicate	src/neurobrix/triton/flow/vlm.py	_tok_str	a function nested in the VLM
 duplicate	src/neurobrix/triton/i2v_conditioning.py	_to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
 duplicate	src/neurobrix/triton/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
 duplicate	src/neurobrix/triton/samplers.py	__init__	the Triton branch's twin of core/module/autoregressive/samplers.py, which imports torch at module level (R33)
-duplicate	src/neurobrix/triton/scheduler/ddim.py	_init_step_index	the per-class hook the census shadows (triton/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
-duplicate	src/neurobrix/triton/scheduler/unipc_multistep.py	_init_step_index	the per-class hook the census shadows (triton/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
-fact	src/neurobrix/core/dtype/config.py	parse_dtype	the PyTorch branch's reader: it hands a torch.dtype (the library hands NBXDtype, never torch) and applies the engine's half remap under the compute dtype Prism chose — the remap is the engine's decision
-fact	src/neurobrix/core/memory/manager.py	release_flow_memory	the compiled engine's own release: torch's device sync and cache flush (device_utils) on the flow's device; nbxtensor's syncs and empties the DeviceAllocator pool (no torch, R33) — the same discipline, two allocators
-fact	src/neurobrix/core/runtime/precision_contract.py	kind	a different function under the same name: the precision class of an op (precision / casting / passthrough), not a dtype's kind
-fact	src/neurobrix/pytorch/prism/plan_advice.py	what_would_have_fit	a name collision: the plan's advice over its component verdicts, where the library's answers an allocator refusal — two facts, one name
-fact	src/neurobrix/pytorch/prism/structure.py	memory_gb	a name collision: a profile device's raw memory in GB, where the library's is the rounded memory class a certified entry is keyed by
-fact	src/neurobrix/pytorch/strategies/base.py	transfer_tensor	the strategy's method takes a DEVICE STRING (cpu, cuda:N, mps:N) and passes a non-tensor value through; the library's function takes a device index and an NBXTensor only — a different contract, not a copy (2026-11-02)
-fact	src/neurobrix/triton/dtype.py	storage_dtype	already reads nbxtensor's itemsize.storage_dtype at this branch's fp64 fact and returns the NBXDtype member: the engine's dtype-engine method over the library's table
-fact	src/neurobrix/triton/prism/runtime_widths.py	_aligned	a name collision: whether an op's operands are dtype-aligned as its wrapper launches them, where the library's rounds a byte count to an alignment
-fact	src/neurobrix/triton/sequence.py	_parse_dtype	parses through the library's parse_dtype, then remaps bf16<->fp16 to the plan's compute dtype (Prism's decision, the engine's) (2026-11-02)
+duplicate	src/neurobrix/triton/scheduler/ddim.py	_init_step_index	the per-class hook the census shadows (kernels/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
+duplicate	src/neurobrix/triton/scheduler/unipc_multistep.py	_init_step_index	the per-class hook the census shadows (kernels/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
 wrapper	src/neurobrix/cli/commands/registry.py	_strip_build_stamp	a named rule (the build stamp a comparison ignores), pinned by its test
 wrapper	src/neurobrix/cli/commands/registry.py	download_resumable(chunk_size)	a test seam: the download tests pass small chunks to exercise resumption without megabytes
 wrapper	src/neurobrix/cli/commands/run.py	_rt	the one door for every runtime dimension (request -> container defaults -> family config -> refusal), 8 callers
@@ -67,7 +59,6 @@ wrapper	src/neurobrix/core/module/tokenizer/tiktoken_bpe.py	token_bytes	polymorp
 wrapper	src/neurobrix/core/module/tokenizer/tiktoken_bpe.py	token_to_id	the tokenizer protocol's token lookup, called by name on whichever tokenizer the container names
 wrapper	src/neurobrix/core/paths.py	InvalidPath	a named refusal: the CLI tells it from a missing configured location by its type (cli/__init__.py) and prints its own remedy
 wrapper	src/neurobrix/core/paths.py	installation_refusals(search_root)	the tests point it at a fake installation tree (tests/unit/triton/test_a_backend_built_on_ephemeral_storage_is_refused); the engine looks the package up on sys.path
-wrapper	src/neurobrix/pytorch/core/runtime/graph/device_attention.py	_plain	the plain-SDPA entry of the attention dispatch table, called positionally like its other entries
 wrapper	src/neurobrix/core/runtime/graph/execution_context.py	get_tensor	the execution context's protocol, called by name on either branch's context
 wrapper	src/neurobrix/core/runtime/graph/moe_fusion.py	detect_and_fuse_moe(refusals)	the tests read the refusals it collects (tests/unit/runtime/test_a_stacked_expert_block_routed_softmax_first_is_fused)
 wrapper	src/neurobrix/core/runtime/graph_executor.py	GraphStructureError	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `Exception` would name nothing
@@ -113,6 +104,7 @@ wrapper	src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py	from_conf
 wrapper	src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
 wrapper	src/neurobrix/pytorch/core/module/scheduler/flow/flow_euler.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
 wrapper	src/neurobrix/pytorch/core/module/text/processor.py	tokenize_for_diffusion(encoder_name)	the encoder component the prompt is tokenized for; removing the parameter would only move the 'text_encoder' name into the body as a literal
+wrapper	src/neurobrix/pytorch/core/runtime/graph/device_attention.py	_plain	
 wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	get_cache_len	the KV cache wrapper's protocol shared with the Triton cache, called by name on either
 wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	intercept_attention(enable_gqa)	the graph's own SDPA kwarg, handed in by the op dispatch from the graph op's kwargs (chatterbox t3) — the scan sees no Python caller
 wrapper	src/neurobrix/pytorch/neurotax/tie.py	TieDeclarationError	a named refusal: the tie reader's one type for a malformed or misplaced tie declaration (its message names the container, the place, the key and the remedy), caught by name by the tie reader's tests and by the tie bind, where a bare `ValueError` would name nothing; its Triton twin is this row (2026-11-24)

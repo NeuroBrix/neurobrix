@@ -9,7 +9,7 @@ shape.
 
 The cause, found 2026-09-10, in three places:
 
-  * `kernels/wrappers.py:8383` — the tile is chosen on `_NBX_HAS_NATIVE_BF16`,
+  * `kernels/wrappers.py:8383` — the tile is chosen on `Compute.native_bf16`,
     a flag that separates Volta from Ampere and says nothing else. sm_86 has
     native bf16, so it takes the branch written for sm_80 and gets BLOCK_M=128.
     The comment there reads "Ampere+ keeps 128" — but sm_80 declares 163 KB of

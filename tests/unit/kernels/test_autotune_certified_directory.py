@@ -62,10 +62,13 @@ def _one_16g_card(monkeypatch):
     fixture entries were proven on. A heterogeneous rig would serve nothing to
     a launch that does not name its card — that case has its own file
     (`test_an_entry_serves_only_the_memory_class_it_covered.py`)."""
+    import dataclasses
     from nbxtensor.ops import wrappers as W
+    from nbxtensor.dtype import policy as P
     from nbxtensor import tensor as T
     import nbxtensor.backend.capabilities as _nbx_capabilities
-    before = (W._NBX_HW_PROFILE, W._NBX_HAS_NATIVE_BF16, _nbx_capabilities._BACKEND_HAS_FP64)
+    previous = P.compute()
+    before_fp64 = _nbx_capabilities._BACKEND_HAS_FP64
     dev = type("Dev", (), {"index": 0, "name": "Tesla V100-SXM2-16GB", "memory_mb": 16384,
                            "brand": "nvidia", "architecture": "volta"})()
     prof = type("Prof", (), {"devices": [dev], "has_native_bf16": False, "id": "auto-v100-16gb-16g"})()
@@ -75,7 +78,8 @@ def _one_16g_card(monkeypatch):
     from nbxtensor.backend import device_facts as DF
     monkeypatch.setattr(DF, "_DECLARED_MEMORY", {0: 16384 << 20})
     yield
-    W._NBX_HW_PROFILE, W._NBX_HAS_NATIVE_BF16, _nbx_capabilities._BACKEND_HAS_FP64 = before
+    P.set_compute(**{f.name: getattr(previous, f.name) for f in dataclasses.fields(previous)})
+    _nbx_capabilities._BACKEND_HAS_FP64 = before_fp64
 
 
 def _write(root: Path, entries, vendor="nvidia", profile="volta", dtype="fp32", kernel=KERNEL, fmt=C.FORMAT):
@@ -262,8 +266,8 @@ def test_the_replay_cache_key_of_a_widened_operand_is_overridden_by_its_certifie
     """At load the local replay cache seeds the memory-dtype key of a matmul whose activation
     is widened on load; with no call at hand the flags are read from the profile's rule (no
     native bf16 → the narrow activation computes in fp32) and the certified twin overrides it."""
-    from nbxtensor.ops import wrappers as W
-    monkeypatch.setattr(W, "_NBX_HAS_NATIVE_BF16", False)
+    from tests.unit._compute_kept import set_for_test
+    set_for_test(monkeypatch, native_bf16=False)
     _write(root, {C.key_repr(KEY): _entry()})
     t = _Tuner(); t.arg_names = t.arg_names + ["PROMOTE_A"]
     memory_key = (1500, 1280, 1280, True, True, "fp16", "fp16", "fp32")
@@ -271,7 +275,7 @@ def test_the_replay_cache_key_of_a_widened_operand_is_overridden_by_its_certifie
     t.cache[memory_key] = triton.Config({"BLOCK_M": 32, "BLOCK_N": 32, "BLOCK_K": 32, "GROUP_M": 8}, num_warps=2, num_stages=2)
     assert C.override_seeded([(KERNEL, t)]) == 1
     assert t.cache[memory_key].kwargs["BLOCK_N"] == 128
-    monkeypatch.setattr(W, "_NBX_HAS_NATIVE_BF16", True)       # fp16 × fp16 computes in fp16: another computation
+    set_for_test(monkeypatch, native_bf16=True)       # fp16 × fp16 computes in fp16: another computation
     t2 = _Tuner(); t2.arg_names = t.arg_names
     t2.cache[memory_key] = triton.Config({"BLOCK_M": 32, "BLOCK_N": 32, "BLOCK_K": 32, "GROUP_M": 8}, num_warps=2, num_stages=2)
     assert C.override_seeded([(KERNEL, t2)]) == 0
