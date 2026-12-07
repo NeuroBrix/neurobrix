@@ -21,7 +21,7 @@ PROBE = """
 import inspect
 from nbxtensor.tensor import NBXTensor
 real = list(inspect.signature(NBXTensor.from_numpy).parameters)
-from neurobrix.kernels import census
+from neurobrix.triton import census
 census.install(hardware="default-ff6008b7")
 shadow = list(inspect.signature(NBXTensor.from_numpy).parameters)
 print(real, shadow)

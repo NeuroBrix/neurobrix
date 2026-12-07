@@ -36,6 +36,7 @@ from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's fou
 from neurobrix.core.flow.shared_steps import _is_tensor, float32_host   # dual_ar and tts_llm, the same
 import logging
 from nbxtensor import device as _nbx_device
+from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
 
 
@@ -357,9 +358,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
             # A census shadow walks the context by bucket classes, not by tokens: the
             # positions up to the current bucket's top produce the keys this step produced,
-            # so they are appended at once (kernels/census.py::pace; 0 outside the shadow).
-            from neurobrix.kernels import census as _census
-            _skip = min(_census.pace(int(context_np.shape[1])), max(0, _nsteps - len(generated_ids)))
+            # so they are appended at once (triton/census.py::pace; 0 outside the shadow).
+            _skip = min(_triton_census.pace(int(context_np.shape[1])), max(0, _nsteps - len(generated_ids)))
             if _skip:
                 token_embed = np.repeat(token_embed, 1 + _skip, axis=1)
                 generated_ids.extend([next_token] * _skip)
@@ -434,8 +434,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                     # The vocoder's extent is the number of speech tokens that survived the
                     # value filter — a value the shadow does not have. The census meets every
                     # key class of that extent up to the request's token bound instead.
-                    output = _census.walk_extent(1, max_tokens, lambda n: _run_vocoder(_census.extent_ids(speech_ids, n)),
-                                                 name=f"{voc_name} speech tokens")
+                    output = _triton_census.walk_extent(1, max_tokens, lambda n: _run_vocoder(_census.extent_ids(speech_ids, n)),
+                                                        name=f"{voc_name} speech tokens")
                 else:
                     output = _run_vocoder(speech_ids)
 

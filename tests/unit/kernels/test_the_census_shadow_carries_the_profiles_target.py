@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 PROBE = textwrap.dedent("""
     import json, sys
-    from neurobrix.kernels import census
+    from neurobrix.triton import census
     census.install(hardware="v100-16g")      # a committed V100 profile (Tesla V100-SXM2-16GB, 7.0), as the run names it
     from nbxtensor.ops import _configs
     from nbxtensor.ops.autotune_bucket import bucket_of

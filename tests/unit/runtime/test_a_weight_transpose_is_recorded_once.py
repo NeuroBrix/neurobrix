@@ -56,7 +56,7 @@ def test_the_recorded_shape_is_swapped_once(which):
 
 
 def test_the_shadow_shapes_a_stamped_weight_as_its_file():
-    from neurobrix.kernels import census
+    from neurobrix.triton import census
     tensors, _, _ = _dag()
     tensors["param::w"].update({"shape": [4096, 10240], "pretransposed": True})   # after a compile
     captured = {}

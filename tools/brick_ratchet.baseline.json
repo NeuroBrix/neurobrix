@@ -724,7 +724,7 @@
     4
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler.execute": [
-    108,
+    107,
     4
    ],
    "src/neurobrix/triton/flow/dual_ar.py::TritonDualAREngine._try_chunked_forward": [
@@ -732,7 +732,7 @@
     4
    ],
    "src/neurobrix/triton/flow/dual_ar.py::TritonDualAREngine.execute": [
-    163,
+    162,
     4
    ],
    "src/neurobrix/triton/flow/encoder_decoder.py::TritonEncoderDecoderEngine._decode_one_window": [
@@ -796,7 +796,7 @@
     2
    ],
    "src/neurobrix/triton/flow/tts_llm.py::TritonTTSLLMEngine.execute": [
-    276,
+    275,
     5
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._build_masked_splice_ids": [

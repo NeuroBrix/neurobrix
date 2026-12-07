@@ -92,15 +92,15 @@ def triton_backend_refusal() -> Optional[str]:
     else the refusal with its install line: on a CPU-only machine without triton-cpu the library's own
     (`ensure_triton_cpu_or_raise`: the Triton engine needs a GPU or triton-cpu, --compiled runs on the CPU). Every
     command that runs a Triton mode asks this (`run` through `choose_engine`, `serve`). Fetches nothing."""
+    # A census shadow (NBX_CENSUS=1, kernels/census.py) launches nothing: it runs with NO visible device on purpose
+    # (the door that proves it cannot touch a card), so the presence gates, which answer for a process that WILL
+    # launch, do not apply to it. Asked as requested: this runs before the choice that installs the shadow.
+    from neurobrix.kernels import census as _census
+    if _census.requested():
+        return None
     TritonCPUNotInstalledError, ensure_triton_cpu_or_raise = _branch_door.library("nbxtensor.backend.cpu_backend", "TritonCPUNotInstalledError", "ensure_triton_cpu_or_raise")
     TritonMetalNotInstalledError, ensure_triton_metal_or_raise = _branch_door.library("nbxtensor.backend.metal_backend", "TritonMetalNotInstalledError", "ensure_triton_metal_or_raise")
     from neurobrix.core.paths import BackendOnClearedStorage, refuse_a_backend_on_cleared_storage
-    # A census shadow (NBX_CENSUS=1, kernels/census.py) launches nothing: it runs with NO visible device on purpose
-    # (the door that proves it cannot touch a card), so the presence gates, which answer for a process that WILL
-    # launch, do not apply to it.
-    from neurobrix.kernels import census as _census
-    if _census.active():
-        return None
     try:
         ensure_triton_metal_or_raise()          # Apple GPUs: the out-of-tree Metal backend
         refuse_a_backend_on_cleared_storage()   # the workshop's rule on the selected Metal backend

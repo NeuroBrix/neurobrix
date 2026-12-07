@@ -22,7 +22,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 
 SCRIPT = r'''
-from neurobrix.kernels import census
+from neurobrix.triton import census
 census.install()
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.ops import wrappers as W
