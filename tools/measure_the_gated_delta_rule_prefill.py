@@ -11,7 +11,7 @@ g float32, no starting state: a first prefill, as the layer calls it):
 - the peak card memory of each side, by its own allocator, over one call: the peak above the bytes live before it
   (its outputs and its workspace) and the absolute peak.
 - the max deviation of each side's output and final state against the float64 reference of L1
-  (`nbxtensor.ops.oracles.fp64.delta_rule_oracle`, windowed over heads and batch rows above its cap, never over
+  (`delta_rule_oracle` of `nbxtensor.tuning.oracles()`, windowed over heads and batch rows above its cap, never over
   positions), from the very numbers both sides read (the inputs rounded to the dtype on the host).
 
 The vendor function is named by `--vendor module:function`. A function behind a dispatch decorator (one that may
@@ -143,11 +143,11 @@ class Scan:
     """The library's scan: operands formed on the device, one call = one launch."""
 
     def __init__(self, device, eps, scale):
+        from nbxtensor import DType
         from nbxtensor import device as D
         from nbxtensor import memory as M
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
         from nbxtensor.ops import gated_delta_rule as G
-        self.D, self.M, self.G, self.NBXDtype = D, M, G, NBXDtype
+        self.D, self.M, self.G, self.DType = D, M, G, DType
         self.idx, self.eps, self.scale = device_index(device), eps, scale
         self.ops = self.out = None
         if self.idx is not None:
@@ -155,16 +155,16 @@ class Scan:
 
     def prepare(self, arrays, dtype):
         """The operands at `dtype`; on the host (a dry run) the library's own shape and dtype checks only."""
-        dt = getattr(self.NBXDtype, dtype)
-        F32 = self.NBXDtype.float32
+        dt = getattr(self.DType, dtype)
+        F32 = self.DType.float32
         q, k, v, g, beta = arrays
         if self.idx is None:
             self.G.gated_delta_rule_shapes(q, k, v, g, beta, None)
             self.G.gated_delta_rule_dtypes(dt, dt, dt, F32, dt, None, F32)
             self.ops = None
             return
-        from nbxtensor.tensor import NBXTensor
-        self.ops = tuple(NBXTensor.from_numpy_as(a, F32 if a is g else dt, device=self.idx) for a in arrays)
+        from nbxtensor import Tensor
+        self.ops = tuple(Tensor.from_numpy_as(a, F32 if a is g else dt, device=self.idx) for a in arrays)
 
     @property
     def why_not(self):
@@ -173,7 +173,7 @@ class Scan:
 
     def call(self):
         self.out = self.G.gated_delta_rule_wrapper(*self.ops, None, qk_l2norm=True, eps=self.eps, scale=self.scale,
-                                                   compute_dtype=self.NBXDtype.float32)
+                                                   compute_dtype=self.DType.float32)
 
     def sync(self):
         if self.idx is not None:
@@ -192,7 +192,8 @@ class Scan:
         return top - base, top
 
     def deviations(self, ref_o, ref_s):
-        from nbxtensor.ops.oracles import fp64 as O
+        from nbxtensor import tuning
+        O = tuning.oracles()
         o, s = self.out
         return O.deviation_against(o, ref_o), O.deviation_against(s, ref_s)
 
@@ -256,7 +257,8 @@ class Vendor:
         return top - base, top
 
     def deviations(self, ref_o, ref_s):
-        from nbxtensor.ops.oracles import fp64 as O
+        from nbxtensor import tuning
+        O = tuning.oracles()
         o, s = (x.float().cpu().numpy() for x in self.out)
         return O.oracle_deviation(o, ref_o), O.oracle_deviation(s, ref_s)
 
@@ -288,7 +290,8 @@ def device_lines(device, vendor):
 # --- the measurement -----------------------------------------------------------------------------------------------
 
 def measure_point(scan, vendor, args, L, B, dtype):
-    from nbxtensor.ops.oracles import fp64 as O
+    from nbxtensor import tuning
+    O = tuning.oracles()
     arrays = rounded(*draw(B, L, args.key_heads, args.value_heads, args.key_dim, args.value_dim,
                            args.seed + 1000 * B + L), dtype)
     scan.prepare(arrays, dtype)

@@ -38,13 +38,13 @@ EXIT_EXCEPTION = 3         # some row is EXCEPTION (1 is a wrong invocation)
 
 def bind_profile(yml):
     """Put the profile file in force for the library (its ladders and its matrix unit) and return the unit."""
+    from nbxtensor import tuning
     from nbxtensor.ops import _configs
-    from nbxtensor.ops import matrix_units as _matrix_units
     path = Path(yml)
     _configs._ACTIVE_PROFILE.clear()
     _configs._ACTIVE_PROFILE.update(yaml.safe_load(path.read_text()))
     _configs._ACTIVE_PROFILE.update({"_vendor": path.parent.name, "_profile": path.stem, "_exact": True})
-    return _matrix_units.matrix_unit()
+    return tuning.matrix_unit()
 
 
 def bucket_widths(key):
@@ -62,9 +62,9 @@ def bucket_widths(key):
 
 
 def _dtype(tag_text):
+    from nbxtensor import DType
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    return next(d for d in (NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32) if LK.tag(d) == tag_text)
+    return next(d for d in (DType.float16, DType.bfloat16, DType.float32) if LK.key_dtype_name(d) == tag_text)
 
 
 def walk(key, unit):
