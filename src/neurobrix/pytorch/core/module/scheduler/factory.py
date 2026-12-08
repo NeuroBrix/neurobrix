@@ -9,7 +9,7 @@ IMPORTANT: This factory is for DIFFUSION schedulers only.
 Autoregressive generation uses pytorch.core.module.autoregressive.factory.
 """
 
-from typing import Dict, Any, Type, Union, Optional
+from typing import Dict, Any, Type, Union
 from neurobrix.core.module.scheduler.base import Scheduler, DiffusionSchedulerBase, FlowSchedulerBase
 from neurobrix.core.module.scheduler.config import SchedulerConfigError
 
