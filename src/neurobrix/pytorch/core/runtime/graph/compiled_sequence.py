@@ -4273,11 +4273,6 @@ class CompiledSequence(SequenceSteps):
             self._arena.clear_all() if weights else (self._arena.clear_intermediates(), self._arena.clear_inputs())
 
     @property
-    def num_ops(self) -> int:
-        """Number of compiled ops."""
-        return len(self._ops)
-
-    @property
     def arena(self) -> TensorArena:
         """Direct access to arena for advanced use cases."""
         assert self._arena is not None, "compile() must be called before accessing arena"
