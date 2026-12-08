@@ -17,7 +17,7 @@ import json
 
 import pytest
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 from nbxtensor.ops import autotune_certified as ACD
 
 

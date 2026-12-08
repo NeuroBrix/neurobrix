@@ -34,6 +34,8 @@ def test_a_pre_release_python_is_a_python_scope_refusal_covering_the_same_minor(
 @pytest.mark.parametrize("covering, covered", [(["3.12", "3.13"], ("3.12", "3.13")), (["3.11", "3.12"], ("3.11",))])
 def test_on_the_pytorch_branch_a_pre_release_is_replaced_by_a_minor_torch_covers_here(monkeypatch, covering, covered):
     # the running minor when a validated torch build covers it on this machine, else the minors that are covered
+    from neurobrix.pytorch.core.runtime import setup_resolver as sr      # the copy of the branch this test names
+    from neurobrix.pytorch.core.runtime.setup_resolver import resolve_runtime_plan
     monkeypatch.setattr(sr, "_covering_pythons", lambda probe, primary, backend, mat: list(covering))
     plan = resolve_runtime_plan(RC, requested_branch="pytorch")
     assert plan.refusal_scope == "python" and plan.covered_python == covered
@@ -41,6 +43,8 @@ def test_on_the_pytorch_branch_a_pre_release_is_replaced_by_a_minor_torch_covers
 
 
 def test_on_the_pytorch_branch_with_no_covered_minor_the_planner_says_why_by_machine(monkeypatch):
+    from neurobrix.pytorch.core.runtime import setup_resolver as sr      # the copy of the branch this test names
+    from neurobrix.pytorch.core.runtime.setup_resolver import resolve_runtime_plan
     monkeypatch.setattr(sr, "_covering_pythons", lambda probe, primary, backend, mat: [])
     plan = resolve_runtime_plan(RC, requested_branch="pytorch")
     assert "pre-release" not in (plan.refusal_reason or "")        # no provisioning of a Python nothing covers

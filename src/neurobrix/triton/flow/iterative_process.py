@@ -364,7 +364,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             )
 
         # Tokenize negative prompt via TextProcessor
-        from neurobrix.core.module.text.processor import TextProcessor
+        from neurobrix.triton.core.module.text.processor import TextProcessor
         tp = TextProcessor(
             tokenizer=tokenizer,
             defaults=self.ctx.pkg.defaults,

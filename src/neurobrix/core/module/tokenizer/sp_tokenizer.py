@@ -152,11 +152,6 @@ class SPTokenizer:
         # Convert to tensors (add batch dimension)
         ids = np.asarray([result["input_ids"]], dtype=np.int64)
         mask = np.asarray([result["attention_mask"]], dtype=np.int64)
-        if kwargs.get("return_tensors") == "pt":
-            # The caller asked for the ATen branch's container (its text
-            # preprocessor); the Triton branch never asks (R33).
-            import torch
-            return {"input_ids": torch.from_numpy(ids), "attention_mask": torch.from_numpy(mask)}
         return {"input_ids": ids, "attention_mask": mask}
 
     def encode(
@@ -505,11 +500,6 @@ class BPETokenizer:
         # Convert to tensors (add batch dimension)
         ids = np.asarray([result["input_ids"]], dtype=np.int64)
         mask = np.asarray([result["attention_mask"]], dtype=np.int64)
-        if kwargs.get("return_tensors") == "pt":
-            # The caller asked for the ATen branch's container (its text
-            # preprocessor); the Triton branch never asks (R33).
-            import torch
-            return {"input_ids": torch.from_numpy(ids), "attention_mask": torch.from_numpy(mask)}
         return {"input_ids": ids, "attention_mask": mask}
 
     def _tokenize_word(self, word: str) -> List[str]:
@@ -985,11 +975,6 @@ class HFTokenizer:
         # Convert to tensors (add batch dimension)
         ids = np.asarray([result["input_ids"]], dtype=np.int64)
         mask = np.asarray([result["attention_mask"]], dtype=np.int64)
-        if kwargs.get("return_tensors") == "pt":
-            # The caller asked for the ATen branch's container (its text
-            # preprocessor); the Triton branch never asks (R33).
-            import torch
-            return {"input_ids": torch.from_numpy(ids), "attention_mask": torch.from_numpy(mask)}
         return {"input_ids": ids, "attention_mask": mask}
 
     def encode_chat_for_diffusion(
@@ -1205,8 +1190,7 @@ class TiktokenTokenizer:
             elif "pad" in name.lower():
                 self._pad_id = tid
 
-    def encode(self, text: str, add_special_tokens: bool = True,
-               return_tensors: Optional[str] = None, **kwargs) -> Any:
+    def encode(self, text: str, add_special_tokens: bool = True, **kwargs) -> Any:
         if self._use_tiktoken and self._enc is not None:
             ids = self._enc.encode(text, allowed_special="all")
         else:
@@ -1216,9 +1200,6 @@ class TiktokenTokenizer:
         if add_special_tokens and self._bos_id is not None:
             ids = [self._bos_id] + ids
 
-        if return_tensors == "pt":
-            import torch
-            return torch.tensor([ids], dtype=torch.long)
         return ids
 
     def token_bytes(self, i: int) -> Optional[bytes]:
@@ -1281,12 +1262,8 @@ class TekkenTokenizer:
         self._eos_id = self._special_tokens.get("</s>", 2)
         self._pad_id = self._special_tokens.get("<pad>", 0)
 
-    def encode(self, text: str, add_special_tokens: bool = True,
-               return_tensors: Optional[str] = None, **kwargs) -> Any:
+    def encode(self, text: str, add_special_tokens: bool = True, **kwargs) -> Any:
         ids = self._inner.encode(text, bos=add_special_tokens, eos=False)
-        if return_tensors == "pt":
-            import torch
-            return torch.tensor([ids], dtype=torch.long)
         return ids
 
     def token_bytes(self, i: int) -> Optional[bytes]:

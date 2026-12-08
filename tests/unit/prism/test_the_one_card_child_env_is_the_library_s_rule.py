@@ -25,15 +25,12 @@ SRC = Path(__file__).resolve().parents[3] / "src"
 CUDA = "CUDA_VISIBLE_DEVICES"
 
 _CHILD = r"""
-import json, subprocess, sys, types
+import json, subprocess, sys
 class Refuse:
     def find_spec(self, name, path=None, target=None):
         if name == "nbxtensor" or name.startswith("nbxtensor.") or name.startswith("neurobrix.triton"):
             raise ImportError("refused R34: " + name)
 sys.meta_path.insert(0, Refuse())
-host = types.ModuleType("neurobrix._nbxtensor_host")
-host.install = lambda: None            # `import neurobrix` installs the library host: a separate row
-sys.modules["neurobrix._nbxtensor_host"] = host
 import torch
 torch.version.cuda, torch.version.hip = "12.6", None
 from neurobrix.pytorch.prism import facts_probe as P

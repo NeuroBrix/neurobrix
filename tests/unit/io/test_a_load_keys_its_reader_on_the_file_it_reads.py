@@ -16,7 +16,7 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
-from neurobrix.core.io import weight_loader as WL
+from neurobrix.pytorch.core.io import weight_loader as WL
 
 
 class _Seen(Exception):

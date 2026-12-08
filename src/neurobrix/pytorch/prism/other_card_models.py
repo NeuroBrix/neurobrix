@@ -91,7 +91,8 @@ def shipped_or_sibling_base(device: dict, path, engine: str) -> Optional[int]:
     with its source line), else a sibling profile's measure on this machine (`other_card_models.base_from_siblings`).
     None: no figure anywhere — the one case the caller measures it once, says it, keeps it. A compiled base is the
     footprint of one torch release: the shipped figure is read when its `runtime_base_library` names this process's
-    (`kept_launch_facts.library_key`, "torch <release>"); a figure of an nbxtensor release is the Triton engine's."""
+    (`kept_launch_facts.library_key`, "torch <release>"); a figure of another library's release is the Triton
+    engine's."""
     from neurobrix.pytorch.prism.loader import vendor_block
     from neurobrix.pytorch.prism.kept_launch_facts import library_key
     block = vendor_block(device, "measured") or {}

@@ -90,7 +90,7 @@ def patch_dtype_engine():
 
     This MUST be called before any DtypeEngine is instantiated.
     """
-    from neurobrix.core.dtype.engine import DtypeEngine, _safe_downcast, _DTYPE_MAX
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine, _safe_downcast, _DTYPE_MAX
 
     original_make_fp32 = DtypeEngine._make_fp32_wrapper
     original_make_lower = DtypeEngine._make_lower_precision_wrapper
@@ -148,7 +148,7 @@ def patch_dtype_engine():
 
 def patch_compiled_sequence_counter():
     """Patch CompiledSequence.run to count total ops per execution."""
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 
     original_run_inner = CompiledSequence._run_inner
 

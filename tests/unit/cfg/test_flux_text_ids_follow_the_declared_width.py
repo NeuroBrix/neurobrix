@@ -47,7 +47,7 @@ def _engine(engine):
     if engine == "triton":
         from neurobrix.triton.cfg.engine import _synthesize_position_ids
     else:
-        from neurobrix.core.cfg.engine import _synthesize_position_ids
+        from neurobrix.pytorch.core.cfg.engine import _synthesize_position_ids
     return _synthesize_position_ids
 
 

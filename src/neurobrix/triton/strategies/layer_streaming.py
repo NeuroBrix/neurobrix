@@ -186,7 +186,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
         again before the component first runs, after its flow has declared what it declares: a
         flow that fuses what the plan did not is refused rather than run on unfused pieces.
         """
-        from neurobrix.core.optim.passes.normalize import graph_fingerprint, normalize_for_branch
+        from neurobrix.core.optim.passes.normalize import graph_fingerprint
+        from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch
         dag = getattr(base, "_dag", None)
         if not isinstance(dag, dict):
             raise RuntimeError(

@@ -41,6 +41,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
     per_card_kv_accounting, plan_bounded_cards, serialize_plan_kv_dict,
 )
 from neurobrix.pytorch.prism import owed_facts as OF
+from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.pytorch.prism import load_ceiling
 from neurobrix.pytorch.prism import slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
@@ -67,7 +68,7 @@ class PlanNotComputable(RuntimeError):
 
 from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor
 from neurobrix.pytorch import dtype_rules as _dtypes
-from neurobrix.core.config import get_prism_defaults
+from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
@@ -288,7 +289,7 @@ class ComponentMemory:
     arena_bytes: Optional[int] = None
     dense_arena_bytes: Optional[int] = None
     #: what the Triton allocator holds at its peak while the component runs whole: the walk's allocations, its frees
-    #: through the hot loop's deferred queue, replayed through the allocator's pool (`nbxtensor.memory.pool.simulate`);
+    #: through the hot loop's deferred queue, replayed through the allocator's pool;
     #: None under the compiled engine and with no graph. Stated beside the run's measured figure (M3 exit).
     held_peak_bytes: Optional[int] = None
     #: what the Triton pool alone holds over the walked live set, as a ratio (the walk replayed with every dead tensor
@@ -1503,8 +1504,8 @@ class PrismSolver:
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
             component_dtypes=getattr(self, "_component_dtypes", None), target_dtype=getattr(self, "_target_dtype_str", None),
-            exclude=exclude, holding=holding, single_component_only=single_component_only,
-            layer_stream_host_held=layer_stream_host_held, stream_partitions=getattr(self, "_layer_stream_partitions", None))
+            exclude=exclude, holding=holding, single_component_only=single_component_only, layer_stream_host_held=layer_stream_host_held,
+            stream_partitions=getattr(self, "_layer_stream_partitions", None), stream_graphs=getattr(self, "_layer_stream_cut_graphs", None))
 
     def _place_discrete_experts(self, container, plan, name: str, alloc, devices, mult: float, profile) -> None:
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
@@ -1576,7 +1577,7 @@ class PrismSolver:
         """(x_shape, w_shape, attrs, x_width, out_width) -> the bytes a 3-D convolution holds beside its input and
         output while it runs, by the engine this plan is for: the compiled engine's cuDNN workspace as the vendor file
         states it (pytorch/prism/op_workspace.py, read at the first conv3d priced); the Triton engines' declared cost
-        (`nbxtensor.ops.conv_wrappers.conv3d_cost`, the wrapper's own path: the temporal pad, each tap and its conv2d on
+        (the wrapper's own path: the temporal pad, each tap and its conv2d on
         each card's matrix unit, the bias), its peak less the result the walk already counts, at the dearest card the
         plan may run on. `dtype`: the component's run dtype, the name a 2-byte width stands for. None with no device.
         It replaced `tiling_sizes.conv3d_one_shot_peak`, a formula of the wrapper written beside it that had drifted
@@ -5200,8 +5201,7 @@ class PrismSolver:
                 raise ProfileFactMissing(
                     f"ZERO FALLBACK: the hardware profile declares no runtime_context_mb (nor runtime_total_mb) for "
                     f"{dev.get_device_string()} — the runtime's own context on that card, which a plan for it must leave "
-                    f"free. A profile generated on the machine carries both (delete it and run without --hardware to "
-                    f"regenerate it), or add the two measured figures to the profile's device entry")
+                    f"free: {CONTEXT_REMEDY}")
             if ctx is not None and r.measured and r.own_context_mb < float(ctx):
                 missing = float(ctx) - r.own_context_mb
                 r = dataclasses.replace(r, own_context_mb=float(ctx), free_mb=max(0.0, r.free_mb - missing))
@@ -5212,9 +5212,9 @@ class PrismSolver:
                 over = r.capacity_mb - float(total)
                 r = dataclasses.replace(r, capacity_mb=float(total), free_mb=max(0.0, r.free_mb - over))
             return r
-        except NoTorchDevice:             # a plan for a target profile on a host where torch has no device: its card, unmeasured
-            return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(capacity),
-                                 measured=False, source="no GPU runtime on this host: the profile's capacity, unmeasured")
+        except NoTorchDevice:              # a target profile planned on a host with no GPU runtime: its card as declared
+            return DeviceReading(kind="device", **engine_facts.declared_card_reading(
+                dev, capacity, "no GPU runtime on this host", ProfileFactMissing, CONTEXT_REMEDY))
 
     @staticmethod
     def _less_the_system_share(profile, installed: float) -> float:
@@ -7584,7 +7584,7 @@ class PrismSolver:
         "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
         "_tiling_declined_by_rung", "_arena_declined", "_tiling_rung_figure", "_input_config",
         "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
-        "_layer_stream_partitions", "_layer_stream_graphs", "_layer_stream_moe",
+        "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
         "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes",
         "_layer_stream_constant_bytes", "_lifecycle_transient", "_request_sizing",
         "_unified_rung_cap_mb", "_layer_stream_orders", "_layer_stream_cost",
@@ -8934,8 +8934,8 @@ class PrismSolver:
                 # ids Apple silicon saw for one model at two rungs. Re-partitioning at execution is
                 # design-rejected (the Plan dataclass), so the graph is normalized HERE instead
                 # and both sides then speak about the same ops.
-                from neurobrix.core.optim.passes.normalize import (graph_fingerprint,
-                                                                   normalize_for_branch)
+                from neurobrix.core.optim.passes.normalize import graph_fingerprint
+                from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
                 # The family lives in the MANIFEST, not the topology — checked, because reading
                 # the wrong file returned "" and silently skipped the MoE fusion, which is the
                 # single largest rewrite (11 722 ops -> 2 678 on DeepSeek) and therefore the one
@@ -9104,7 +9104,9 @@ class PrismSolver:
 
         # What each streamed component actually holds, recorded so the
         # accounting sees the same number the executor will.
-        self._layer_stream_partitions = partitions
+        # with the graphs the pieces were cut on (the branch's normalized graph: its fused ops are the ones they name),
+        # which the host ledger prices their decoded constants on
+        self._layer_stream_partitions, self._layer_stream_cut_graphs = partitions, {n: _normalized[n] for n in partitions}
         self._layer_stream_graphs = fingerprints
         self._layer_stream_orders = orders
         self._layer_stream_moe = {k: v for k, v in moe_declared.items() if k in partitions}
@@ -9355,7 +9357,7 @@ class PrismSolver:
 
     def _parse_blocks(self, container: "NBXContainer", comp_name: str) -> Dict:
         """Parse weight keys to identify transformer block structure, each weight's dtype read by this branch's own
-        torch-backed reader (`torch_dtypes`, R34: the PyTorch branch never reaches nbxtensor)."""
+        torch-backed reader (`torch_dtypes`, R34)."""
         from neurobrix.pytorch.prism import block_parser
         return (block_parser.parse_blocks_from_index if getattr(container, "has_preloaded_plan_metadata", False)
                 else block_parser.parse_blocks)(container, comp_name, _dtypes())
@@ -9405,7 +9407,7 @@ class PrismSolver:
                 self._bf16_fp16_safe_cache = result
                 return result
 
-        # Container-level float16 range check lives in nbx/ (no torch, no nbxtensor); Prism decides placement.
+        # Container-level float16 range check lives in nbx/ (no torch, no device library); Prism decides placement.
         from neurobrix.nbx.safetensors_scan import fp16_range_scan
 
         shards = [shard for comp_dir in sorted(components_dir.iterdir())

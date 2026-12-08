@@ -44,7 +44,7 @@ def test_the_triton_loader_applies_it_before_its_first_buffer(numpy_asks, tmp_pa
 
 
 def test_the_compiled_loader_applies_it_before_its_first_buffer(numpy_asks, tmp_path):
-    from neurobrix.core.io.weight_loader import WeightLoader
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
     with pytest.raises(FileNotFoundError):
         WeightLoader(tmp_path / "absent.nbx")
     assert _asks_now() is False

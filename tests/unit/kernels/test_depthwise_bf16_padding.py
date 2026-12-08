@@ -45,7 +45,7 @@ def _reference(x, wt, stride, pad):
 
 
 def _deviation(c, h, kh, sh, ph, dt):
-    from neurobrix.kernels import autotune_certify as AC
+    from neurobrix.triton.kernels import autotune_certify as AC
     from nbxtensor.ops.oracles import fp64 as F
     from nbxtensor.ops import autotune_harness as H
     oh = (h + 2 * ph - kh) // sh + 1

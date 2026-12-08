@@ -68,7 +68,7 @@ print("PYTORCH_HELPERS_OK")
 
 def test_compiled_sequence_and_expert_files_compiled_path_avoid_moved_library_modules():
     for rel in (
-        "src/neurobrix/core/runtime/graph/compiled_sequence.py",
+        "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py",
         "src/neurobrix/pytorch/device.py",
         "src/neurobrix/pytorch/mapped_pages.py",
     ):
@@ -99,7 +99,7 @@ sys.meta_path.insert(0, blocker)
 import torch
 blocker.block_triton = True
 
-from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence, _set_torch_device
+from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence, _set_torch_device
 from neurobrix.core.runtime import expert_files
 
 assert CompiledSequence is not None
@@ -154,7 +154,7 @@ branch_door._CHOSEN[0] = None
 assert branch_door.choose("triton") == "triton"
 assert "nbxtensor" in sys.modules
 
-import neurobrix._nbxtensor_host as host
+import neurobrix.triton._nbxtensor_host as host
 assert host._INSTALLED is True
 calls = []
 import nbxtensor.host

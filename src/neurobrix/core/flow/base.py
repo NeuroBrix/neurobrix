@@ -13,9 +13,9 @@ This module provides:
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
+from neurobrix import branch_door
 
 if TYPE_CHECKING:
-    import torch
     from neurobrix.core.runtime.loader import RuntimePackage
     from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
     from neurobrix.core.runtime.graph_executor import GraphExecutor
@@ -81,7 +81,7 @@ class FlowContext:
     # The request's decode constraint (core/state/constraint.Constraint), or None: both generators mask each step by it
     constraint: Any = None
 
-    def compute_dtype(self) -> 'torch.dtype':
+    def compute_dtype(self) -> 'Any':
         """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a torch.dtype — the
         compiled side's reading of `resolve_compute_dtype` (the one resolution, below)."""
         from neurobrix.core.dtype.config import get_torch_dtype
@@ -155,7 +155,7 @@ class ComponentFlowHandler(FlowHandler):
     def __init__(
         self,
         ctx: FlowContext,
-        execute_component_fn: Callable[[str, str, Optional["torch.Tensor"]], Any],
+        execute_component_fn: Callable[[str, str, Optional["Any"]], Any],
         resolve_inputs_fn: Callable[[str], Dict[str, Any]],
         ensure_weights_fn: Callable[[str], None],
         unload_weights_fn: Callable[[str], None],
@@ -166,10 +166,10 @@ class ComponentFlowHandler(FlowHandler):
         self._ensure_weights_loaded = ensure_weights_fn
         self._unload_component_weights = unload_weights_fn
 
-    def _get_component_output(self, comp_name: str) -> Optional["torch.Tensor"]:
+    def _get_component_output(self, comp_name: str) -> Optional["Any"]:
         """A component's primary output tensor — the compiled handlers' lookup (torch is imported here, not at load). The
         Triton handlers that read outputs (audio_llm, vlm, rnnt) define their own, on NBXTensor."""
-        import torch
+        torch = branch_door.library("torch")
         resolved = self.ctx.variable_resolver.resolved
         for key in [f"{comp_name}.output_0", f"{comp_name}.last_hidden_state", f"{comp_name}.output"]:
             if key in resolved and isinstance(resolved[key], torch.Tensor):
@@ -202,24 +202,44 @@ class FlowLeg:
 
 
 # Flow type registry for factory pattern
-FLOW_REGISTRY: Dict[str, type] = {}
+class _FlowRegistry(dict):
+    """The flow registry. SEP-b scaffold: a compiled flow whose module is split between the engine's branches registers
+    when its branch copy is imported; a lookup that misses such a flow asks the branch door for the copy of the branch
+    this process runs (at lookup time, never at import), whose `register_flow` then fills the entry."""
+
+    def __missing__(self, flow_type: str) -> type:
+        import importlib
+        name = COMPILED_FLOW_MODULES.get(flow_type)
+        if name is None:
+            raise KeyError(flow_type)
+        door = getattr(importlib.import_module(name), "__getattr__", None)
+        if getattr(door, "__module__", None) != "neurobrix.branch_door":
+            raise KeyError(flow_type)
+        from neurobrix import branch_door
+        branch_door.library(f"neurobrix.{branch_door.side()}.{name[len('neurobrix.'):]}")
+        if not dict.__contains__(self, flow_type):
+            raise KeyError(flow_type)
+        return dict.__getitem__(self, flow_type)
+
+
+FLOW_REGISTRY: Dict[str, type] = _FlowRegistry()
 
 # flow type -> the module of its compiled (ATen) handler. Imported on demand
 # by get_flow_handler; the Triton branch has its mirrors under
 # neurobrix.triton.flow and never loads these (R33).
 COMPILED_FLOW_MODULES: Dict[str, str] = {
-    "iterative_process": "neurobrix.core.flow.iterative_process",
-    "static_graph": "neurobrix.core.flow.static_graph",
-    "forward_pass": "neurobrix.core.flow.forward_pass",
+    "iterative_process": "neurobrix.pytorch.core.flow.iterative_process",
+    "static_graph": "neurobrix.pytorch.core.flow.static_graph",
+    "forward_pass": "neurobrix.pytorch.core.flow.forward_pass",
     "autoregressive_generation": "neurobrix.core.flow.autoregressive",
-    "audio": "neurobrix.core.flow.audio",
+    "audio": "neurobrix.pytorch.core.flow.audio",
     "encoder_decoder": "neurobrix.core.flow.encoder_decoder",
     "audio_llm": "neurobrix.core.flow.audio_llm",
-    "vlm": "neurobrix.core.flow.vlm",
+    "vlm": "neurobrix.pytorch.core.flow.vlm",
     "dual_ar": "neurobrix.core.flow.dual_ar",
     "tts_llm": "neurobrix.core.flow.tts_llm",
-    "next_token_diffusion": "neurobrix.core.flow.next_token_diffusion",
-    "rnnt": "neurobrix.core.flow.rnnt",
+    "next_token_diffusion": "neurobrix.pytorch.core.flow.next_token_diffusion",
+    "rnnt": "neurobrix.pytorch.core.flow.rnnt",
 }
 
 
@@ -515,6 +535,11 @@ def get_flow_handler(flow_type: str, ctx: FlowContext) -> FlowHandler:
         # compiled branch's request, never at package import (R33).
         import importlib
         importlib.import_module(COMPILED_FLOW_MODULES[flow_type])
+    if flow_type not in FLOW_REGISTRY:
+        try:
+            FLOW_REGISTRY[flow_type]        # SEP-b: a split flow module registers through the branch door
+        except KeyError:
+            pass
     if flow_type not in FLOW_REGISTRY:
         available = sorted(set(FLOW_REGISTRY) | set(COMPILED_FLOW_MODULES))
         raise RuntimeError(

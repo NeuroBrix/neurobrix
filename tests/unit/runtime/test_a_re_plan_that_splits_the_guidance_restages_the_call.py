@@ -82,7 +82,7 @@ class _Ctx:
 def test_the_guidance_engine_runs_the_split_branch_by_branch_after_the_re_plan():
     """The PyTorch guidance engine over the executor above: the batched call hands back after the re-plan that splits
     the transformer, and the engine runs it once per branch, under the adopted plan."""
-    from neurobrix.core.cfg import engine as cfg
+    from neurobrix.pytorch.core.cfg import engine as cfg
     ex, calls = _executor({"transformer"})
     eng = cfg.CFGEngine.__new__(cfg.CFGEngine)
     torch = pytest.importorskip("torch")
@@ -94,7 +94,7 @@ def test_the_guidance_engine_runs_the_split_branch_by_branch_after_the_re_plan()
     assert out.tolist() == [[0.0, 0.0], [1.0, 1.0]], "the halves joined where the single pass puts them"
 
 
-@pytest.mark.parametrize("module", ["neurobrix.core.cfg.engine", "neurobrix.triton.cfg.engine"])
+@pytest.mark.parametrize("module", ["neurobrix.pytorch.core.cfg.engine", "neurobrix.triton.cfg.engine"])
 def test_both_guidance_engines_stage_the_split_again(module):
     import importlib
     mod = importlib.import_module(module)

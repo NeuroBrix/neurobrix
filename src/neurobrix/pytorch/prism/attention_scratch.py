@@ -98,7 +98,7 @@ def scratch_bytes(memory: Dict[str, Any], budget: Optional[int], batch: int, hea
 
 def keys_met(tk: int, keys_upto: Optional[int]) -> range:
     """The key lengths an attention meets: its own `tk` alone, or — a serving session's prefill chunk, which attends over
-    the cache's keys gathered as whole pages (`nbxtensor.memory.paged_kv.chunk_attention`) — every length from its own
+    the cache's keys gathered as whole pages — every length from its own
     rows up to the cache's reach `keys_upto` as the session grows. Prism prices the dearest of them: priced at its own
     rows, Qwen3-Coder-30B-A3B's 1 024-row chunk wrote 256 MB of scores over 2 048 cached keys on a V100-32GB where the
     plan held room for those of 1 024."""

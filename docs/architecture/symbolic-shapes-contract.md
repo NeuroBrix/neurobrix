@@ -59,7 +59,7 @@ A symbol the runtime cannot bind is refused by name; the engine never falls back
 ## Where the contract is enforced
 
 - `core/runtime/graph/tensor_resolver.py` and `core/runtime/shape_resolver.py`: symbol binding.
-- `core/runtime/graph/compiled_sequence.py`: refuses a symbol left unbound.
+- `pytorch/core/runtime/graph/compiled_sequence.py`: refuses a symbol left unbound.
 - `core/runtime/graph_executor.py::_compute_computable_buffers()`: recomputes buffers such as
   `sincos_2d_pos_embed` from the bound symbols.
 - `core/module/tiling_engine.py::from_component_config()`: refuses to build a TilingEngine when a spatial

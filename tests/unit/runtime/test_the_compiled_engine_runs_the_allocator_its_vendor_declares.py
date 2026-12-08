@@ -29,9 +29,9 @@ try:
 except ModuleNotFoundError:            # python 3.10
     import tomli as tomllib
 
-from neurobrix.core.runtime import torch_allocator as TA
+from neurobrix.pytorch.core.runtime import torch_allocator as TA
 from neurobrix.core.runtime.executor import RuntimeExecutor
-from neurobrix.core.io.weight_loader import WeightLoader
+from neurobrix.pytorch.core.io.weight_loader import WeightLoader
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
@@ -64,7 +64,9 @@ def setter(monkeypatch):
 
 
 def _setup(monkeypatch, mode, plan):
-    ex = RuntimeExecutor.__new__(RuntimeExecutor)
+    from neurobrix import branch_door
+    executor = branch_door.module("core.runtime", "executor", mode=mode).RuntimeExecutor   # the mode's branch's own
+    ex = executor.__new__(executor)
     ex.mode, ex.plan, ex._is_setup = mode, plan, False
     for name in ("_setup_modules", "_setup_executors", "_init_strategy"):
         monkeypatch.setattr(ex, name, lambda: None)
@@ -189,7 +191,7 @@ def _loader(monkeypatch, tmp_path, loaded, ext):
         monkeypatch.setattr(ld, name, lambda f, d, t, is_cuda: loaded.append((f, d)) or {"w": d})
     import torch
     monkeypatch.setattr(torch.cuda, "synchronize", lambda d=None: None)
-    monkeypatch.setattr("neurobrix.core.io.weight_loader.device_sync", lambda d: None)
+    monkeypatch.setattr("neurobrix.pytorch.core.io.weight_loader.device_sync", lambda d: None)
     return ld
 
 
@@ -252,7 +254,7 @@ def test_a_torch_with_both_apis_applies_the_declared_setting(monkeypatch, setter
 def test_the_triton_engine_never_touches_torchs_allocator(monkeypatch, setter):
     def refuse(plan):
         raise AssertionError("the Triton engine reached torch's allocator")
-    import neurobrix.core.runtime.executor as E
+    import neurobrix.pytorch.core.runtime.torch_allocator as E
     monkeypatch.setattr(E, "configure_torch_allocator", refuse)
     for mode in ("triton", "triton_sequential"):
         _setup(monkeypatch, mode, _plan(V100))

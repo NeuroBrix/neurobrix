@@ -91,11 +91,11 @@ assert terminal.resolve(2) == (10, True)
 assert "nbxtensor" not in sys.modules
 assert "torch" not in sys.modules
 try:
-    cli._fail(RuntimeError("boom"), trace=False)
+    cli.fail(RuntimeError("boom"), trace=False)
 except SystemExit as exc:
     assert exc.code == 1
 else:
-    raise AssertionError("cli._fail did not raise SystemExit")
+    raise AssertionError("cli.fail did not raise SystemExit")
 assert "nbxtensor" not in sys.modules
 print("CLI_OK")
 """

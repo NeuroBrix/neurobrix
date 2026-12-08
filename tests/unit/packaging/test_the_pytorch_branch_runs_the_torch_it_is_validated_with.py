@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.separation import sepc_copy_marks
+
 try:
     import tomllib
 except ModuleNotFoundError:            # python 3.10
@@ -44,14 +46,18 @@ def test_the_validated_release_passes_with_or_without_a_local_label(version, mon
     _tv().require_validated_torch()
 
 
-def test_the_check_sits_at_the_branch_choice_and_the_triton_side_never_names_it():
+@pytest.mark.parametrize("rel", sepc_copy_marks.params(
+    "pytorch_torch_version_under_triton",
+    sorted(p.relative_to(ROOT / "src/neurobrix/triton").as_posix() for p in (ROOT / "src/neurobrix/triton").rglob("*.py"))))
+def test_the_check_sits_at_the_branch_choice_and_the_triton_side_never_names_it(rel):
     """qa 1301-1: at the executor it came AFTER the Prism solve; a first launch's reload probe loaded weights under an
     unvalidated torch before the refusal. The choice is the first thing every entry does (run, engine_choice, serve)."""
     door = (ROOT / "src/neurobrix/branch_door.py").read_text()
     assert 'module("torch_version").require_validated_torch()' in door
     assert "require_validated_torch" not in (ROOT / "src/neurobrix/core/runtime/executor.py").read_text()
     triton = ROOT / "src/neurobrix/triton"
-    assert not [p for p in triton.rglob("*.py") if "torch_version" in p.read_text() or "VALIDATED_TORCH" in p.read_text()]
+    assert not [p for p in triton.rglob("*.py") if p.relative_to(triton).as_posix() == rel
+                and ("torch_version" in p.read_text() or "VALIDATED_TORCH" in p.read_text())]
 
 
 def test_every_entry_chooses_the_branch_before_it_reads_any_prism():

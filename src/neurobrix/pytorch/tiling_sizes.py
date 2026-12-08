@@ -2,12 +2,11 @@
 
 One module for the PyTorch branch's planner and its runtime alike — `pytorch/prism` prices with it, the compiled
 TilingEngine (core/module/tiling_engine.py, through the branch door), the compiled attention's chunks
-(pytorch/prism/attention_scratch.chunk_plan, run by core/runtime/graph/device_attention.py) and the compiled paged KV
-cache's page size (core/module/cache/factory.py) cut with it: the plan and the run read one rule.
+(pytorch/prism/attention_scratch.chunk_plan, run by pytorch/core/runtime/graph/device_attention.py) and the compiled
+paged KV cache's page size (core/module/cache/factory.py) cut with it: the plan and the run read one rule.
 
-The PyTorch branch never reaches the library (red line R34), so it keeps its own sizes: its values are read from
-`pytorch/tiling.yml` beside this module (a missing key is refused by name), equal to the library's own table, and its
-rules are the library's `nbxtensor.ops.tiling_sizes` ones. The Triton branch reads the library's.
+The PyTorch branch keeps its own sizes (red line R34): its values are read from `pytorch/tiling.yml` beside this
+module (a missing key is refused by name), and its rules are the Triton branch's;
 `tests/unit/tiling/test_the_pytorch_tiling_sizes_equal_the_librarys.py` holds every value and every result equal.
 Pure arithmetic: no torch, no device.
 """

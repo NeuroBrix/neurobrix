@@ -1,6 +1,6 @@
 """Triton Sequential Dispatcher — zero torch, op-by-op execution.
 
-Ported from core/runtime/graph/sequential_dispatcher.py.
+Ported from pytorch/core/runtime/graph/sequential_dispatcher.py.
 Resolves graph.json args dynamically and dispatches to Triton kernels.
 No pre-compilation (no arena, no closures). Useful for debugging
 individual ops and validating graph correctness.
@@ -247,7 +247,8 @@ class TritonSequentialDispatcher:
 
         # Lookup kernel and wrap with AMP rules (alias-canonical: the AMP
         # sets key on canonical names — aten::multiply must behave as mul).
-        from neurobrix.kernels.classification import canonical_aten, kernel_for
+        from neurobrix.kernels.classification import canonical_aten
+        from neurobrix.triton.kernels.classification import kernel_for
         base = canonical_aten(base)
         func = kernel_dispatch(base)
         if func is None:

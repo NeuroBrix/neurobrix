@@ -51,9 +51,14 @@ def test_the_reserve_is_rows_by_keys_at_the_engines_mask_item_size():
 @pytest.mark.parametrize("mode,itemsize", [("compiled", 2), ("triton", 4)])
 def test_the_decoder_is_priced_the_mask_more_when_the_keys_are_stated(monkeypatch, mode, itemsize):
     solver, c, cfg = _served(monkeypatch, mode)
+    if mode == "triton":
+        from neurobrix.triton.prism import loader as triton_loader
+        prof = profile(V100_16GB, loader=triton_loader)
+    else:
+        prof = profile(V100_16GB)
     at = dataclasses.replace(cfg, seq_len=512)
-    without = solver.solve_smart(c, profile(V100_16GB), at, serve_mode=True, mode=mode)
-    with_keys = solver.solve_smart(c, profile(V100_16GB),
+    without = solver.solve_smart(c, prof, at, serve_mode=True, mode=mode)
+    with_keys = solver.solve_smart(c, prof,
                                    dataclasses.replace(at, prefill_keys=2048, prefill_key_dtype="float16"), serve_mode=True,
                                    mode=mode)
     more = with_keys.component_memory["model"].activation_bytes - without.component_memory["model"].activation_bytes

@@ -26,7 +26,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from neurobrix.core.dtype.engine import CPU_NO_HALF_OPS
+from neurobrix.pytorch.core.dtype.engine import CPU_NO_HALF_OPS
 
 
 def _probe(op_name: str, device: str, dtype: torch.dtype):
@@ -72,7 +72,7 @@ def test_the_engine_agrees_with_this_torch(op_name):
     applied, and the entry simply stops costing anything). Either way the entry
     is safe to keep, so the set does not have to shrink to stay honest — it has
     to be measured, which is what this asserts."""
-    from neurobrix.core.dtype.engine import (
+    from neurobrix.pytorch.core.dtype.engine import (
         cpu_lacks_half_kernel, _CPU_HALF_MEASURED,
     )
     _CPU_HALF_MEASURED.pop(op_name, None)   # force a fresh, uncached measurement
@@ -107,7 +107,7 @@ def test_the_same_op_is_fine_in_fp16_on_cuda(op_name):
 
 
 def test_the_wrapper_leaves_cuda_tensors_alone():
-    from neurobrix.core.dtype.engine import cpu_fp32_wrapper
+    from neurobrix.pytorch.core.dtype.engine import cpu_fp32_wrapper
 
     seen = {}
 
@@ -126,7 +126,7 @@ def test_the_wrapper_leaves_cuda_tensors_alone():
 def test_the_result_comes_back_in_the_graphs_dtype():
     """The op must be invisible downstream: fp16 in, fp16 out, whatever
     happened inside."""
-    from neurobrix.core.dtype.engine import cpu_fp32_wrapper
+    from neurobrix.pytorch.core.dtype.engine import cpu_fp32_wrapper
 
     wrapped = cpu_fp32_wrapper(lambda x: x * 2)
     out = wrapped(torch.ones(2, 2, dtype=torch.float16))
@@ -141,7 +141,7 @@ def test_the_sequential_oracle_honours_the_set(op_name):
     engine had already learned to upcast (Kokoro-82M's decoder under
     `lazy_sequential` on a 16 GB card, the drift table of 2026-09-06). The
     hardware contract is one rule with one owner; both engines apply it."""
-    from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+    from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
 
     d = NativeATenDispatcher(device="cpu")
     if op_name == "_weight_norm_interface":
@@ -163,7 +163,7 @@ def test_a_host_placement_decides_the_compute_dtype_and_the_weight_dtype_alike()
     while the loader still narrowed the same component's weights to the
     plan's fp16, and the ATen oracle met fp32 activations with fp16 weights
     at its first matmul (Kokoro-82M's decoder under lazy_sequential)."""
-    from neurobrix.core.dtype.engine import compute_dtype_for_placement
+    from neurobrix.pytorch.core.dtype.engine import compute_dtype_for_placement
 
     assert compute_dtype_for_placement("cpu", torch.float16) is torch.float32
     assert compute_dtype_for_placement("cuda:0", torch.float16) is torch.float16

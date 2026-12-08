@@ -40,7 +40,7 @@ def give_back(exc: Optional[BaseException]) -> None:
         return
     if "nbxtensor" not in sys.modules:          # never loaded: no device held through it
         return
-    from nbxtensor import device
+    device = branch_door.library("nbxtensor", "device")
     for index in range(_device_count(device)):
         answer = device.release_device_context(index)
         if answer.status == "refused":

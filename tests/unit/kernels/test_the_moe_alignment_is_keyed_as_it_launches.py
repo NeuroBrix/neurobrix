@@ -56,7 +56,7 @@ def test_every_stage_is_its_key(monkeypatch, tokens, top_k, experts):
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops import launch_keys as LK
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     from nbxtensor.ops.moe_wrappers import moe_align_block_size
     from nbxtensor.ops.moe_wrappers import MOE_BLOCK_M as _BLOCK_SIZE_M
     _bind_hardware_profile()
@@ -76,7 +76,7 @@ def test_a_cards_share_is_keyed_by_the_layers_pairs(monkeypatch):
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops import launch_keys as LK
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     from nbxtensor.ops.moe_wrappers import moe_align_block_size
     from nbxtensor.ops.moe_wrappers import MOE_BLOCK_M as _BLOCK_SIZE_M
     _bind_hardware_profile()
@@ -94,8 +94,8 @@ def test_the_certifier_certifies_every_stage(stage, tokens, top_k, experts, monk
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor.ops import moe_align as MA
-    from neurobrix.kernels import autotune_certify as AC
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile, certify_key
+    from neurobrix.triton.kernels import autotune_certify as AC
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile, certify_key
     _bind_hardware_profile()
     # the keying is under test, not the clock: the stability witness is a stand-in (a constant never drifts),
     # as the other certification tests hold the regime still

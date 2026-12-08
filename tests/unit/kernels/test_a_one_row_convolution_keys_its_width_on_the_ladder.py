@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 PROBE = textwrap.dedent("""
     import json, os
-    from neurobrix.kernels import census
+    from neurobrix.triton import census
     census.install(hardware="v100-16g")      # a committed V100 profile (Tesla V100-SXM2-16GB, 7.0), as the run names it
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.ops import wrappers as W
@@ -51,7 +51,8 @@ PROBE = textwrap.dedent("""
 def test_one_row_keys_bucket_their_width_and_two_d_keys_stay_exact(tmp_path):
     rec = tmp_path / "keys"
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "NBX_CENSUS": "1", "NBX_CENSUS_DEVICES": "1",
-           "NBX_KEY_RECORD": str(rec), "PYTHONPATH": str(REPO / "src")}
+           "NBX_KEY_RECORD": str(rec),
+           "PYTHONPATH": os.pathsep.join([str(REPO / "src")] + [p for p in [os.environ.get("PYTHONPATH")] if p])}
     out = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True, timeout=600)
     assert out.returncode == 0, out.stderr[-3000:]
     lines = rec.read_text().splitlines()

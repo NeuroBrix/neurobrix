@@ -25,12 +25,13 @@ from neurobrix.core.runtime_values import max_tokens_of
 # both engines' sessions (core/runtime/lm_facts.py)
 from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for the census)
     image_guidance_weight as image_cfg_weight, lm_config_of as session_lm_config, session_lm_name)
-from neurobrix.core.flow.decoder_cache import _session_dag   # both branches read the session's DAG alike
+from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
+from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
 
 
@@ -298,13 +299,12 @@ class TritonAutoregressiveHandler:
                 # emit site every decoding flow shares (decode_progress.emit).
                 next_token, is_done = generator.step(logits, step_idx)
                 # A census shadow walks the decode by bucket classes of the cache length, not by
-                # tokens (kernels/census.py::pace, 0 on a live run): the positions up to the
+                # tokens (triton/census.py::pace, 0 on a live run): the positions up to the
                 # current bucket's top would produce this step's keys, so the cache's counters
                 # move past them at once and the sampled token stands for them.
-                from neurobrix.kernels import census as _census
                 _kvw = getattr(session, "kv_wrapper", None)
                 if _kvw is not None and not is_done:
-                    _skip = _census.pace(int(_kvw.get_cache_len()) + 1)
+                    _skip = _triton_census.pace(int(_kvw.get_cache_len()) + 1)
                     _gen_n = len(getattr(getattr(generator, "_state", None), "generated_tokens", None) or [])
                     _skip = min(_skip, max(0, int(getattr(generator, "max_tokens", _gen_n + _skip)) - _gen_n))
                     if _skip:
@@ -408,8 +408,8 @@ class TritonAutoregressiveHandler:
             # value filter a shadow cannot pass (its draws fall below audio_token_start, no
             # frame survives, and the codec never ran: orpheus's 22 misses, 2026-09-28). The
             # census meets every key class of that extent up to the request's token bound.
-            _census.walk_extent(1, max_tokens, lambda n: _decode([start] * n),
-                                name="codec.decoder audio tokens")
+            _triton_census.walk_extent(1, max_tokens, lambda n: _decode([start] * n),
+                                       name="codec.decoder audio tokens")
         elif not _decode(generated_tokens):
             return
         wav = rv.get("codec.decoder.output_0")
@@ -611,7 +611,7 @@ class TritonAutoregressiveHandler:
         # 44.7 s serve TTFT at 8.3k context (2026-09-03 reconciliation).
         cache_path = Path(self.ctx.pkg.cache_path)
         graph_path = cache_path / "components" / lm_name / "graph.json"
-        dag = _session_dag(executor, graph_path, lm_name)
+        dag = session_dag(executor, graph_path, lm_name)
 
         graph_inputs = []
         for tid in dag.get("input_tensor_ids", []):
@@ -939,7 +939,7 @@ class TritonTextStrategy:
         audio_output_type = ctx.pkg.defaults.get("audio_output_type")
         if audio_output_type == "snac_tokens":
             ctx.variable_resolver.resolved["global.generated_token_ids"] = generated_tokens
-            from neurobrix.core.flow.audio_utils import postprocess_audio_output
+            from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
             postprocess_audio_output(ctx)
 
 

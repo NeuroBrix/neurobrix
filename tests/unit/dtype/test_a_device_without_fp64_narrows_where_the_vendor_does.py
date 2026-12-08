@@ -23,7 +23,7 @@ import pytest
 import torch
 import yaml
 
-from neurobrix.core.dtype.engine import DtypeEngine
+from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files state the CPU path's keys only

@@ -6,20 +6,18 @@ another tensor library goes through DLPack. Moved here from kernels/nbx_tensor.p
 """
 from __future__ import annotations
 
-import nbxtensor.backend.runtime as _nbx_runtime
-from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.interop import copy_to_address, host_bytes
+from neurobrix import branch_door
+from typing import Any
 
 
 # ============================================================================
 # TORCH DTYPE BOUNDARY — converts NBXDtype ↔ torch.dtype at system edges
 # ============================================================================
 
-def nbx_dtype_to_torch(d: NBXDtype):
+def nbx_dtype_to_torch(d: Any):
     """Convert NBXDtype to torch.dtype. Used at NBXTensor↔torch boundaries."""
-    import torch
+    NBXDtype = branch_door.library("nbxtensor.dtype.nbx_dtype", "NBXDtype")
+    torch = branch_door.library("torch")
     _MAP = {
         NBXDtype.float16: torch.float16, NBXDtype.bfloat16: torch.bfloat16,
         NBXDtype.float32: torch.float32, NBXDtype.float64: torch.float64,
@@ -61,6 +59,7 @@ def torch_device_str(device_idx: int) -> str:
     every oracle test in tests/unit/kernels (161 of them, 13 files) failed
     here without ever comparing a number.
     """
+    _nbx_runtime = branch_door.library("nbxtensor.backend.runtime")
     backend = _nbx_runtime.gpu_backend()
     name = _TORCH_DEVICE_BY_BACKEND.get(backend)
     if name is None:
@@ -76,20 +75,23 @@ def torch_to_nbx(tensor, device=None):
     bfloat16 and the producer's lifetime handled there). The engine's part is torch's names: an MPS tensor's buffer
     is torch's on Metal, never this runtime's, so it travels as a host copy; a tensor needing grad is detached. An
     NBXTensor, None or a non-tensor value passes through unchanged."""
+    NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
     if tensor is None or isinstance(tensor, NBXTensor) or not hasattr(tensor, "__dlpack__"):
         return tensor
-    from nbxtensor.interop import from_dlpack
+    from_dlpack = branch_door.library("nbxtensor.interop", "from_dlpack")
     if getattr(getattr(tensor, "device", None), "type", "cpu") == "mps":
         tensor = tensor.cpu()
     return from_dlpack(tensor.detach() if hasattr(tensor, "detach") else tensor, device=device)
 
 
-def nbx_to_torch(tensor: 'NBXTensor'):
+def nbx_to_torch(tensor: 'Any'):
     """Convert NBXTensor to torch.Tensor via D2D copy.
 
     Used at the boundary between triton execution and torch-based pipeline.
     """
-    import torch
+    _nbx_runtime = branch_door.library("nbxtensor.backend.runtime")
+    copy_to_address, host_bytes = branch_door.library("nbxtensor.interop", "copy_to_address", "host_bytes")
+    torch = branch_door.library("torch")
     backend = _nbx_runtime.gpu_backend()
     device = torch_device_str(tensor._device_idx)
     shares_heap = _TORCH_SHARES_DEVICE_HEAP.get(backend)

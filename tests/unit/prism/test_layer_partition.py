@@ -218,7 +218,7 @@ def test_the_rung_scores_below_every_whole_component_strategy():
     import re
     from pathlib import Path
 
-    src = Path("src/neurobrix/pytorch/prism/solver.py").read_text()
+    src = (Path(__file__).resolve().parents[3] / "src/neurobrix/pytorch/prism/solver.py").read_text()
     scores = dict(re.findall(r'"([a-z0-9_]+)":\s*(\d+)(?:\.\d+)?,', src))
     assert "layer_streaming" in scores, "the rung must carry a score"
     layer = int(scores["layer_streaming"])

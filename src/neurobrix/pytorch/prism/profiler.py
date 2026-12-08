@@ -516,7 +516,7 @@ class ActivationProfile:
     #: estimate prices the run's output boundary from the largest of them.
     output_elements: int = 0
     #: What the device allocator holds at its peak for this walk (`estimate_peak_memory(pool=)`: the walk's
-    #: allocations replayed through its pool, `nbxtensor.memory.pool.simulate`) — the live set and the free blocks
+    #: allocations replayed through its pool's rules) — the live set and the free blocks
     #: its segments keep pinned; None when no pool was given (the compiled engine)
     held_peak_bytes: Optional[int] = None
     #: the same walk with every dead tensor freed at once: what the pool alone holds over the live set (the deferred
@@ -587,7 +587,7 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
 
     NOT applied to the compiled engine, by measurement owed and not by symmetry: there the view is
     free too, but on fp16 hardware a contraction outside an fp16-safe contract runs under
-    `DtypeEngine._make_fp32_wrapper` (core/dtype/engine.py), which copies EVERY float operand to
+    `DtypeEngine._make_fp32_wrapper` (pytorch/core/dtype/engine.py), which copies EVERY float operand to
     fp32 — the weight included, twice its fp16 bytes, per call. The transpose's bytes were the only
     price near that copy, so the compiled estimate keeps them until the copy is measured and priced
     as what it is.
@@ -988,8 +988,8 @@ class ActivationProfiler:
         """
         Simulate execution to find peak activation memory.
 
-        `pool`: the device allocator's rules the plan's engine runs under — the pool's (the keywords of
-        `nbxtensor.memory.pool.simulate`) and the hot loop's deferred queue (`drain_cliff` bytes, `drain_count`
+        `pool`: the device allocator's rules the plan's engine runs under — the pool's (its
+        simulation's keywords) and the hot loop's deferred queue (`drain_cliff` bytes, `drain_count`
         tensors: a dead graph tensor is freed only when the queue reaches either, after the op that killed it) — or
         None where it has none (the compiled engine): the walk's allocations and frees are replayed through them, and
         `held_peak_bytes` is what the allocator holds at its peak — the live set, the queued dead, and the free blocks

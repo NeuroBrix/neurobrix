@@ -38,8 +38,8 @@ from neurobrix.core.module.audio.mel_dsp import (  # noqa: F401
     _raw_waveform,
     extract_features_np,
 )
-from neurobrix.core.flow.audio_utils import (   # torch-free: the compiled flow's own readers, the same
-    get_component_input_shape, postprocess_text_output as postprocess_text_output_np, requested_voice, shipped_voices)
+from neurobrix.triton.core.flow.audio_utils import get_component_input_shape, postprocess_text_output as postprocess_text_output_np
+from neurobrix.core.flow.audio_utils import requested_voice, shipped_voices
 import logging
 from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)

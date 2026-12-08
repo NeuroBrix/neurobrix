@@ -52,7 +52,7 @@ _SLACK = 4 * float(np.finfo(np.float32).eps)
 
 @pytest.fixture(autouse=True, scope="module")
 def _profile():
-    from neurobrix.kernels import autotune_certify as Z
+    from neurobrix.triton.kernels import autotune_certify as Z
     Z._bind_hardware_profile()
 
 

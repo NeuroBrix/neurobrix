@@ -8,7 +8,7 @@ import json
 
 from nbxtensor.ops import autotune_certified as C
 
-from neurobrix.cli.commands import autotune as A
+from neurobrix.triton.cli_commands import autotune as A
 
 QUAL = "nbxtensor.ops.matmul.matmul_kernel"
 

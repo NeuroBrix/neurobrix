@@ -295,7 +295,7 @@ def test_write_video_h264_uses_resolved_system_ffmpeg_without_imageio_ffmpeg(tmp
     monkeypatch.setattr(subprocess, "Popen", _popen)
 
     frames = np.zeros((2, 16, 16, 3), dtype=np.uint8)
-    output_dispatch._write_video_h264(str(out), frames, 16)
+    output_dispatch.write_video_h264(str(out), frames, 16)
     assert seen_cmd and seen_cmd[0][0] == "/usr/bin/ffmpeg"
 
 

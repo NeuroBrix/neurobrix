@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from neurobrix.core.runtime import executor as ex
-
 
 def _executor(monkeypatch, mode):
+    from neurobrix import branch_door
+    ex = branch_door.module("core.runtime", "executor", mode=mode)    # the copy of the side this parameter's mode runs
     calls = []
     run = object.__new__(ex.RuntimeExecutor)
     run.mode = mode
@@ -21,7 +21,7 @@ def _executor(monkeypatch, mode):
                             register_op_uid_interceptors=lambda i: None)
     decl = {"dags": {"first": {"tensors": {"x": {"input_name": "z"}}}, "next": {}}, "input": "x", "states": []}
     monkeypatch.setattr(ex, "ensure_extracted", lambda p: p)
-    monkeypatch.setattr(ex, "_release_device_memory", lambda mode, device: calls.append(("device", mode, device)))
+    monkeypatch.setattr(ex, "_release_device_memory", lambda *a: calls.append(("device", *a)))   # the branch's call
     from neurobrix import branch_door
     branch_door.choose(mode)                            # the process runs this mode's branch: its Prism plans
     ts = branch_door.module("prism", "temporal_stream")
@@ -46,4 +46,6 @@ def test_each_chunk_drops_its_run_then_returns_its_memory_to_the_device(monkeypa
     component = SimpleNamespace(device="mps:0")
     out = run._run_temporal_stream("vae", component, {"z": "latents"}, {"schedule": [1, 1, 1]})
     assert out == "out"
-    assert calls == ["drop run", ("device", mode, "mps:0")] * 3, calls
+    # the Triton branch's release is told the mode (its range's chunks), the PyTorch branch's has one engine
+    released = ("device", mode, "mps:0") if mode == "triton" else ("device", "mps:0")
+    assert calls == ["drop run", released] * 3, calls

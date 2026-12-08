@@ -61,6 +61,7 @@ def test_the_explanation_runs_in_the_census_shadow_at_the_profile_not_the_room(t
         seen["cmd"], seen["env"] = cmd, kw["env"]
         return type("R", (), {"returncode": 0, "stdout": "x\n" + json.dumps(_plan()), "stderr": ""})()
     monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
     plan, why = PL._explain(["run", "--model", "M", "--hardware", "p1", "--explain-plan", "--json"], tmp_path / "src", "py", 10)
     assert plan["strategy"] == "lazy_sequential" and why == ""
     env = seen["env"]

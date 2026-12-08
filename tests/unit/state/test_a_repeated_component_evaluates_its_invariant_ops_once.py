@@ -136,7 +136,7 @@ def _c(np, kind):
 def test_the_compiled_sequence_reuses_only_bit_identical_invariant_inputs():
     torch = pytest.importorskip("torch")
     import numpy as np
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     seq = CompiledSequence(_dag(), torch.device("cpu"), torch.float32)
     seq.compile()
     assert seq._invariant is not None and seq._invariant.op_indices == (0,)
@@ -184,7 +184,7 @@ def test_the_triton_sequence_reuses_only_bit_identical_invariant_inputs(needs_de
 
 def test_the_diagnostic_gate_plans_nothing(monkeypatch):
     torch = pytest.importorskip("torch")
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     monkeypatch.setenv("NBX_DISABLE_STATE_INVARIANT", "1")
     seq = CompiledSequence(_dag(), torch.device("cpu"), torch.float32)
     seq.compile()
@@ -198,7 +198,7 @@ def test_the_same_bound_objects_are_reused_without_a_comparison():
     What this test would do if the code were wrong: a fast path that compared anyway — red at fast_reuses; a fast path
     keyed on equal bits instead of the object — red at the new-object row (fast_reuses would grow there)."""
     torch = pytest.importorskip("torch")
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     seq = CompiledSequence(_dag(), torch.device("cpu"), torch.float32)
     seq.compile()
     w = torch.randn(3, 3)

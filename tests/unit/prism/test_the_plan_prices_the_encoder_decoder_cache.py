@@ -65,7 +65,8 @@ def test_a_plan_without_the_cache_or_of_another_geometry_is_refused():
 def test_both_engines_build_the_cache_from_the_plan():
     """One opener per engine (core/flow/decoder_cache.py, triton/flow/decoder_cache.py) sizes the cache from
     the plan, and the encoder-decoder flows ask it (step 3, 2026-10-18: every decoding flow does)."""
-    from neurobrix.core.flow import decoder_cache as CD, encoder_decoder as CE
+    from neurobrix.core.flow import decoder_cache as CD
+    from neurobrix.pytorch.core.flow import encoder_decoder as CE
     from neurobrix.triton.flow import decoder_cache as TD, encoder_decoder as TE
     for mod in (CD, TD):
         src = textwrap.dedent(inspect.getsource(mod.open_decoder_cache))

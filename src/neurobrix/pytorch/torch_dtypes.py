@@ -1,5 +1,5 @@
 """The PyTorch branch's dtype rules: the ONE module its planner and its compiled / sequential runtime read a dtype's
-name, width, promotion, operand rules and op classes from, each computed with torch (R34: no nbxtensor).
+name, width, promotion, operand rules and op classes from, each computed with torch (R34).
 
 - names and widths: `canonical_name`, `from_safetensors`, `itemsize`, `known_dtypes`, `itemsize_table`,
   `storage_dtype` (what a store without 64-bit floats holds). The PyTorch Prism hands this module to

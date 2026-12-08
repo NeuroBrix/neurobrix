@@ -1582,7 +1582,7 @@ is the request large enough to tile. The Mac's census in bucketed form should ru
 flag once the Apple profile declares its ladder.
 
 **Where the shadow's value-reading fixes live** (the Mac aligns on them, never rewrites):
-`src/neurobrix/kernels/census.py::install` — an integer read answers 1 and a host read ones; a
+`src/neurobrix/triton/census.py::install` — an integer read answers 1 and a host read ones; a
 value born on the host (`NBXTensor.from_numpy`) is kept and read back as written; the lazy
 strategy's execution device resolves to the shadow's card; `device_utils` rebound to no-ops in
 every loaded module; the dual-AR sampler draws token 0; a key with a negative extent is refused.

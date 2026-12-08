@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.ops import autotune_certified as C
-from neurobrix.kernels import autotune_certify as Z
+from neurobrix.triton.kernels import autotune_certify as Z
 from nbxtensor.ops.oracles import fp64 as F
 import nbxtensor.memory.allocator as _nbx_allocator  # the module the moved names live in (M2 cut of tensor.py)
 

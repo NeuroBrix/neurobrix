@@ -113,7 +113,7 @@ def _binned(req):
 
 @pytest.mark.parametrize("req", REQUESTS)
 def test_the_aten_restore_is_the_vendors_bit_for_bit(req):
-    from neurobrix.core.flow.iterative_process import IterativeProcessHandler
+    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
     br = _binned(req)
     g = torch.Generator().manual_seed(req[0] * 7919 + req[1])
     image = torch.randn(2, 3, *br.binned, generator=g)
@@ -128,7 +128,7 @@ def test_the_aten_restore_is_the_vendors_bit_for_bit(req):
 
 
 def test_a_request_already_at_its_bin_is_left_as_decoded():
-    from neurobrix.core.flow.iterative_process import IterativeProcessHandler
+    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
     br = _binned((1024, 1024))
     image = torch.randn(1, 3, 1024, 1024)
     resolved = {"vae.output_0": image}
@@ -137,7 +137,7 @@ def test_a_request_already_at_its_bin_is_left_as_decoded():
 
 
 def test_a_decoder_with_no_output_at_the_bin_is_refused():
-    from neurobrix.core.flow.iterative_process import IterativeProcessHandler
+    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
     br = _binned((512, 512))
     resolved = {"vae.output_0": torch.randn(1, 3, 512, 512)}
     with pytest.raises(RuntimeError, match="no output at"):
@@ -189,7 +189,7 @@ def test_the_fold_names_the_planes_of_an_image_and_of_a_video():
 def test_the_aten_restore_of_a_video_is_the_vendors_frame_for_frame(req):
     """A 5-D decoder output [N, C, T, H, W] at the bin: the vendor's VideoProcessor restore, bit for bit.
     On the 4-D-only form this is refused as 'no 4-D output'."""
-    from neurobrix.core.flow.iterative_process import IterativeProcessHandler
+    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
     br = _binned_video(req)
     g = torch.Generator().manual_seed(req[0] * 131 + req[1])
     video = torch.randn(1, 3, 5, *br.binned, generator=g)
@@ -204,7 +204,7 @@ def test_the_aten_restore_of_a_video_is_the_vendors_frame_for_frame(req):
 
 def test_the_aten_restore_of_a_video_in_another_axis_order_restores_every_frame():
     """[N, T, C, H, W]: the fold does not care which leading axis is which."""
-    from neurobrix.core.flow.iterative_process import IterativeProcessHandler
+    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
     br = _binned_video((256, 640))
     video = torch.randn(1, 5, 3, *br.binned, generator=torch.Generator().manual_seed(7))
     resolved = {"vae.output_0": video}

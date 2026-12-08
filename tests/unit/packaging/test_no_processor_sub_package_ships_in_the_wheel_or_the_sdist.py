@@ -127,7 +127,7 @@ def test_this_trees_wheel_and_sdist_ship_nothing_the_rule_refuses():
 
 
 def test_the_rule_refuses_a_sub_package_and_data_anywhere_and_lets_the_generic_files_pass():
-    generic = [f"{PLACE}/store.py", f"{PLACE}/README.md", "neurobrix/kernels/metadata_ops.py",
+    generic = [f"{PLACE}/store.py", f"{PLACE}/README.md", "neurobrix/pytorch/kernels/metadata_ops.py",
                "neurobrix-0.6.16/src/neurobrix/processors/__init__.py", "neurobrix-0.6.16.dist-info/METADATA"]
     bad = [f"{PLACE}/x/reader/words.py", "neurobrix-0.6.16/src/neurobrix/processors/x/README.md",
            "neurobrix/config/data/en_rules", "neurobrix/tools/equality/corpus.txt", "neurobrix/tools/EQUALITY.md",

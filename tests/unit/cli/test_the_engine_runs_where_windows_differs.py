@@ -49,7 +49,7 @@ def test_a_text_output_is_written_in_utf8(tmp_path):
 
 
 def test_vendor_tokenizer_files_are_read_in_utf8():
-    for rel in ("core/module/tokenizer/sp_tokenizer.py", "core/module/tokenizer/factory.py", "core/flow/rnnt.py"):
+    for rel in ("core/module/tokenizer/sp_tokenizer.py", "core/module/tokenizer/factory.py", "pytorch/core/flow/rnnt.py"):
         tree = ast.parse((REPO / "src" / "neurobrix" / rel).read_text())
         for n in ast.walk(tree):
             if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "open":

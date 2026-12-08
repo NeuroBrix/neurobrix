@@ -92,8 +92,8 @@ def test_the_paged_decode_reduce_is_its_key(monkeypatch, Tk, q_name):
 def test_the_certifier_certifies_the_reduce_key(splits, dv, out, monkeypatch):
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor.ops.flash_decode import flash_decode_reduce_kernel as K
-    from neurobrix.kernels import autotune_certify as AC
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile, certify_key
+    from neurobrix.triton.kernels import autotune_certify as AC
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile, certify_key
     _bind_hardware_profile()
     # the keying is under test, not the clock: the stability witness is a stand-in (a constant never drifts),
     # as the other certification tests hold the regime still

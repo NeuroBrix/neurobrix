@@ -30,7 +30,7 @@ _LAZY = {
     "ExecutorFactory": ".factory",
     "GraphExecutor": ".graph_executor",
     "WeightLoader": "neurobrix.core.io",
-    "execute_metadata_op": "neurobrix.kernels.metadata_ops",
+    "execute_metadata_op": "neurobrix.pytorch.kernels.metadata_ops",
     "SymbolicShapeResolver": ".shape_resolver",
     "ShapeResolutionError": ".shape_resolver",
 }

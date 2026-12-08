@@ -152,7 +152,7 @@ class _Resolver:
 
 
 def _cfg_run(split: bool):
-    from neurobrix.core.cfg.engine import CFGEngine
+    from neurobrix.pytorch.core.cfg.engine import CFGEngine
     g = torch.Generator().manual_seed(0)
     state = torch.randn(1, 4, 6, generator=g)
     pos, neg = torch.randn(1, 5, 6, generator=g), torch.randn(1, 5, 6, generator=g)

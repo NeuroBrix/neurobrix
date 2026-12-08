@@ -19,10 +19,6 @@ Usage:
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 import logging
 import re
 from typing import Dict, List, Any, Optional, Union, Tuple
@@ -137,7 +133,7 @@ class SymbolicShapeResolver:
 
     def bind_from_inputs(
         self,
-        inputs: Dict[str, torch.Tensor],
+        inputs: Dict[str, Any],
         tensor_specs: Dict[str, Dict[str, Any]]
     ) -> None:
         """

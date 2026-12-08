@@ -42,18 +42,27 @@ def test_it_is_simply_wrong():
 '''
 
 
+def _child_env(visible: str | None = None, *, keep_visible: bool = False) -> dict[str, str]:
+    """Return a subprocess environment with src on PYTHONPATH while preserving any runner site."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        p for p in (str(ROOT / "src"), env.get("PYTHONPATH")) if p
+    )
+    if not keep_visible:
+        if visible is None:
+            env.pop("CUDA_VISIBLE_DEVICES", None)
+        else:
+            env["CUDA_VISIBLE_DEVICES"] = visible
+    return env
+
+
 def _run(tmp_path: Path, visible: str | None):
     (tmp_path / "_no_device.py").write_text(NO_DEVICE.read_text())
     (tmp_path / "conftest.py").write_text(
         "from _no_device import pytest_configure, pytest_make_collect_report, pytest_runtest_call, "
         "pytest_runtest_setup\n")
     (tmp_path / "test_two.py").write_text(_TWO_TESTS)
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(ROOT / "src")
-    if visible is None:
-        env.pop("CUDA_VISIBLE_DEVICES", None)
-    else:
-        env["CUDA_VISIBLE_DEVICES"] = visible
+    env = _child_env(visible)
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
                           capture_output=True, text=True, env=env, timeout=300, cwd=str(tmp_path))
 
@@ -195,8 +204,7 @@ def test_a_session_on_a_host_with_no_gpu_runtime_collects_and_runs(tmp_path):
     (tmp_path / "_no_device.py").write_text(NO_DEVICE.read_text())
     (tmp_path / "conftest.py").write_text(_NO_RUNTIME_CONFTEST)
     (tmp_path / "test_two.py").write_text(_TWO_TESTS)
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(ROOT / "src")
+    env = _child_env(keep_visible=True)
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs", str(tmp_path)],
                        capture_output=True, text=True, env=env, timeout=300, cwd=str(tmp_path))
     tail = (r.stdout + r.stderr)[-1500:]

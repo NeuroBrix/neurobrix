@@ -407,7 +407,7 @@ def stored_dtype_in_compute(nbx_dtype, compute_dtype):
     round); fp32 on disk under a half compute is downcast at load (mirrors the ATen branch's
     WeightLoader(torch_dtype=fp16); T5 text encoders ship fp32 and run fp16); anything else
     keeps its stored dtype. The loader applies it to every weight of a shard, param or buffer
-    alike; the certification census (kernels/census.py) applies the same rule to shape its
+    alike; the certification census (triton/census.py) applies the same rule to shape its
     shadow weights, so the keys it records are the keys the loaded weights form — a second
     copy of this rule drifted once (2026-09-21: the shadow kept fp32 weights fp32 and recorded
     addmm keys the live launcher never forms).

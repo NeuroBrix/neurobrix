@@ -18,10 +18,10 @@ import types
 
 import pytest
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 from nbxtensor.ops import autotune_harness as H
 
-RMS = "neurobrix.kernels.ops.rms_norm.rms_norm_forward_kernel"
+RMS = "neurobrix.triton.kernels.ops.rms_norm.rms_norm_forward_kernel"
 KEY = (16252928, 128, True, False, "fp32", "fp32", "fp32")
 CARD = 16 * 2**30
 

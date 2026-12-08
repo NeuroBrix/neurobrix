@@ -18,7 +18,7 @@ import numpy as np
 from nbxtensor.dtype import convert as CV
 import pytest
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
 import nbxtensor.memory.allocator as _nbx_allocator  # the module the moved names live in (M2 cut of tensor.py)
@@ -84,7 +84,7 @@ def test_arguments_only_draws_nothing_and_builds_no_oracle(fp16_out, without_mat
     # them; the certifier's own always draws, its one caller (`certify_key`) needs the values and the oracle.
     qual = "nbxtensor.ops.matmul.matmul_kernel"
     for kernel, key in ((qual, (1 << 16, 4096, 4096, True, False, "fp16", "fp16", "fp16")),
-                        ("neurobrix.kernels.ops.conv.conv2d_forward_kernel",
+                        ("neurobrix.triton.kernels.ops.conv.conv2d_forward_kernel",
                          (1, 128, 2048, 1024, 128, 2048, 1024, 3, 3, 1, 1, 1, 1, 1, 1, 1, "fp16", "fp16"))):
         tracemalloc.start()
         made = H.synthesize(kernel, _Tuner(), key, _NoDraw(), values=False)

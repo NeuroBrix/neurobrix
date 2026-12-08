@@ -11,7 +11,6 @@ Scheduler Types:
 - flow/: Flow matching schedulers
 """
 
-from neurobrix.core.module.scheduler.factory import SchedulerFactory
 from neurobrix.core.module.scheduler.base import Scheduler, DiffusionSchedulerBase, FlowSchedulerBase
 from neurobrix.core.module.scheduler.config import SchedulerConfig
 
@@ -23,3 +22,7 @@ __all__ = [
     "SchedulerConfig",
     # Backward compatibility
 ]
+
+# the factory lives in the PyTorch branch: read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+__getattr__ = forward(__name__, "pytorch", members={"SchedulerFactory": "factory"})

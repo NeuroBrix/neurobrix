@@ -283,7 +283,7 @@ def test_a_parked_state_comes_back_at_its_first_reader():
     deferred binding at all) or at another op than their first reader."""
     container, decl = _case("Wan2.1-T2V-1.3B", "vae")
     from neurobrix.core.module.temporal_stream_runner import handed_inputs, state_interceptors
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     clip_dag = json.loads((container / "components" / "vae" / "graph.json").read_text())
     whole = _executor(container, "vae", clip_dag, "compiled", "cpu")
     whole.load_weights(str(container), "vae")

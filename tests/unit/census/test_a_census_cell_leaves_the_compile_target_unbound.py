@@ -7,7 +7,7 @@ host) and fails. The two cells are ordered: pytest runs a file's cells in defini
 from __future__ import annotations
 
 from nbxtensor.backend import launcher
-from neurobrix.kernels import census as _census
+from neurobrix.triton import census as _census
 
 _BEFORE = []
 
