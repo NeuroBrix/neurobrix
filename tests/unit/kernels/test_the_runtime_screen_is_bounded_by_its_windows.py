@@ -107,8 +107,8 @@ def test_a_declaration_that_contradicts_the_arrays_is_a_refusal_with_its_reason(
     with pytest.raises(ValueError, match="formula"):
         C.conv2d_rows(named, lambda *a: np.zeros((1, 4, 1, 6)), np.zeros(3 * 4 * 9), (0, 1))
     with pytest.raises(ValueError, match="row cost"):
-        C.oracle_row_bytes("conv2d_forward_kernel", {"batch_dim": 1})
-    assert C.oracle_row_bytes("matmul_kernel", {}) is None
+        C.oracle_row_bytes("conv2d.forward", {"batch_dim": 1})
+    assert C.oracle_row_bytes("matmul", {}) is None
 
 
 def test_the_depthwise_rows_equal_the_whole_reference():
@@ -147,7 +147,7 @@ def test_the_full_screen_is_measured_by_its_float64_footprint_not_the_device_byt
     assert S.fp64_footprint([(0, 4096, "fp16"), (1, 4096, "bf16"), (2, 4096, "fp32")]) == 4096 * 4 + 4096 * 4 + 4096 * 2
     with pytest.raises(ValueError, match="not an NBXDtype"):
         S.fp64_footprint([(0, 8, "nonsense")])
-    assert "conv2d_forward_kernel" in S.ROW_WINDOWABLE and "depthwise_conv2d_kernel" in S.ROW_WINDOWABLE
+    assert "conv2d.forward" in S.ROW_WINDOWABLE and "depthwise_conv2d" in S.ROW_WINDOWABLE
 
 
 # ───────────────────────────── the Mac's key, on a card ─────────────────────────────
@@ -184,7 +184,7 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     # once any run on the machine swept it — the key was then served with no screen (red after
     # test_attention_gqa_grouped.py, on 9d060716 too, 2026-10-07).
     for qual, at in atc._autotuners():
-        if qual.rsplit(".", 1)[-1] == "conv2d_forward_kernel":
+        if qual == "conv2d.forward":
             monkeypatch.setattr(at, "cache", {})
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.tensor import NBXTensor
@@ -208,7 +208,7 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     tracemalloc.stop()
     assert tuple(y.shape) == (N_, COUT, H_, W_)
 
-    unscreened_conv = [u for u in L.unscreened() if u.kernel == "conv2d_forward_kernel"]
+    unscreened_conv = [u for u in L.unscreened() if u.kernel == "conv2d.forward"]
     assert not unscreened_conv, f"the key was seated without a screen: {unscreened_conv[0].reason}"
     records = [r for r in L.SCREEN_WINDOWS.values() if f"of {N_ * COUT * H_}" in r["windows"]]
     assert records, f"no window record for the key's {N_ * COUT * H_} flat rows: {L.SCREEN_WINDOWS}"

@@ -13,7 +13,7 @@ pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 @pytest.mark.parametrize("qual,key", [
-    ("nbxtensor.ops.fused_moe.fused_moe_kernel",
+    ("fused_moe",
      (512, 256, 64, 8, False, True, "fp16", "int64", "fp16", "fp16", "int64", "int64", "int64")),
 ])
 def test_a_moe_key_is_synthesised_through_the_runtimes_table_builder(qual, key, monkeypatch):

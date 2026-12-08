@@ -49,7 +49,7 @@ def test_writes_are_bounded_by_their_own_cost(tmp_path):
 
 def test_nothing_proven_is_left_out_of_the_file(tmp_path):
     w = CF._BoundedWriter("nvidia", "volta", share=1e-9)          # never due after the first write
-    p = tmp_path / "matmul_kernel.fp32.json"
+    p = tmp_path / "matmul.fp32.json"
     cache: dict = {}
     for i in range(6):
         w.add(p, "q.matmul_kernel", "fp32", cache, f"k{i}", _cert(16384, i))

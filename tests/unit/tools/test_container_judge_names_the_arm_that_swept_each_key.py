@@ -13,10 +13,10 @@ import json
 
 from tests.unit.tools.container_judge_rig import J, Rig  # noqa: E402
 
-OLD_KEY = "matmul_kernel::(128, 64, 32, 'fp16')"
-NEW_KEY = "softmax_forward_kernel::(4096, 'fp32')"
-OLD_SWEEP = {"nbxtensor.ops.matmul.matmul_kernel::(128, 64, 32, 'fp16')": {"kwargs": {}}}
-NEW_SWEEP = {"nbxtensor.ops.softmax.softmax_forward_kernel::(4096, 'fp32')": {"kwargs": {}}}
+OLD_KEY = "matmul::(128, 64, 32, 'fp16')"
+NEW_KEY = "softmax.forward::(4096, 'fp32')"
+OLD_SWEEP = {"matmul::(128, 64, 32, 'fp16')": {"kwargs": {}}}
+NEW_SWEEP = {"softmax.forward::(4096, 'fp32')": {"kwargs": {}}}
 
 
 def _arms(rig):

@@ -68,7 +68,7 @@ def test_a_permuted_input_is_answered_in_its_physical_bytes():
     b = _View(b_arr, b_arr)
     c_arr = np.zeros((64, 32), dtype=np.float32)
     c = _View(c_arr, c_arr)
-    out = SO.provider(_Tuner("matmul_kernel", {"a_ptr": a, "b_ptr": b, "c_ptr": c}), ("k",), _buffers(a, b, c))
+    out = SO.provider(_Tuner("matmul", {"a_ptr": a, "b_ptr": b, "c_ptr": c}), ("k",), _buffers(a, b, c))
     assert out is not None
     assert out[0] == a._base.tobytes(), "the input was answered in logical order, not in the span the screen holds"
     want = (a.numpy().astype(np.float64) @ b_arr.astype(np.float64)).astype(np.float32)
@@ -81,7 +81,7 @@ def test_a_permuted_output_gets_the_reference_in_its_physical_bytes():
     b_arr = np.ascontiguousarray(np.random.default_rng(3).standard_normal((48, 32)), dtype=np.float32)
     b = _View(b_arr, b_arr)
     c = _transposed(64, 32, 4)
-    out = SO.provider(_Tuner("matmul_kernel", {"a_ptr": a, "b_ptr": b, "c_ptr": c}), ("k",), _buffers(a, b, c))
+    out = SO.provider(_Tuner("matmul", {"a_ptr": a, "b_ptr": b, "c_ptr": c}), ("k",), _buffers(a, b, c))
     assert out is not None
     want = (a_arr.astype(np.float64) @ b_arr.astype(np.float64)).astype(np.float32)
     got = np.frombuffer(out[2], dtype=np.float32).reshape(32, 64)      # the physical layout: c.T row-major

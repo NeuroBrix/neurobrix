@@ -14,7 +14,7 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 with the_workshop_configuration():
     import precision_zoo_campaign as C  # noqa: E402
 
-K = "nbxtensor.ops.matmul.matmul_kernel::"
+K = "matmul::"
 CFG_A = {"kwargs": {"BLOCK_M": 64, "BLOCK_N": 64, "BLOCK_K": 32}, "num_warps": 4, "num_stages": 3}
 CFG_B = {"kwargs": {"BLOCK_M": 32, "BLOCK_N": 64, "BLOCK_K": 64}, "num_warps": 4, "num_stages": 3}
 CFG_X = {"kwargs": {"BLOCK_M": 128, "BLOCK_N": 128, "BLOCK_K": 64}, "num_warps": 8, "num_stages": 2}
@@ -22,7 +22,7 @@ CFG_X = {"kwargs": {"BLOCK_M": 128, "BLOCK_N": 128, "BLOCK_K": 64}, "num_warps":
 
 def _directory(src: Path, entries: dict):
     d = src / "neurobrix" / "config" / "autotune" / "nvidia" / "volta"; d.mkdir(parents=True)
-    (d / "matmul_kernel.fp32.json").write_text(json.dumps({"entries": entries}))
+    (d / "matmul.fp32.json").write_text(json.dumps({"entries": entries}))
 
 
 def _replays(out: Path, a: dict, b: dict):

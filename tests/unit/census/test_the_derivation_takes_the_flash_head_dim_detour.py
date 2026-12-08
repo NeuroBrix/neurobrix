@@ -78,7 +78,7 @@ def test_no_scores_budget_routes_the_padded_call_to_math(unmeasured_arch, tl_dot
     launches, unhandled = _sdpa_launches(512, 0)
     # the math route's two products, and its softmax over the scores' rows (an autotuned kernel since the
     # softmax certification, keyed by its padded row)
-    keys = [k for q, k in launches if q.endswith("baddbmm_kernel")]
+    keys = [k for q, k in launches if q.endswith("baddbmm")]
     soft = [k for q, k in launches if "softmax" in q]
     assert len(keys) == 2 and len(soft) == 1 and len(launches) == 3, launches
     assert soft[0][:2] == (3072, LK.softmax_feat_bucket(3072)), soft
@@ -98,5 +98,5 @@ def test_a_dim_the_detour_leaves_alone_stays_flash_without_a_budget_over_its_bou
     # head dim 64 (power of two, under 128): no detour; no budget -> flash: the matrix-unit flash's one key
     # (certified since workstream 1), no product of the math route
     launches, _ = _sdpa_launches(64, 0)
-    assert len(launches) == 1 and launches[0][0].endswith("flash_attention_m8n8k4_kernel"), launches
+    assert len(launches) == 1 and launches[0][0].endswith("attention.flash_m8n8k4"), launches
     assert launches[0][1][2] == 64, launches

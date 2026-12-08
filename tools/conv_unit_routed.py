@@ -25,10 +25,13 @@ import sys
 from pathlib import Path
 
 import yaml
+from nbxtensor import kernel_names
 
 COLS = ["file", "memory_class", "outcome", "reason_class", "unit_routed", "verdict", "M", "N", "kh", "kw", "x", "w",
         "formed_at", "key"]
-KERNEL = "/conv2d_forward_kernel."
+#: the conv kernel's records are filed under the name it declares (read from the library, never written here)
+KERNEL = "/" + next(n for n, where in kernel_names.declared().items()
+            if where == "nbxtensor.ops.conv2d.conv2d_forward_kernel") + "."
 _BAND = 1 << 62            # no band streaming: a one-row conv cannot be cut in rows, a 2-D band keys its own rows
 EXIT_EXCEPTION = 3         # some row is EXCEPTION (1 is a wrong invocation)
 
