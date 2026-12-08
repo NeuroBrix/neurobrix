@@ -11,7 +11,8 @@ same GENERATED profile. A fact each engine measures on its own runtime is kept u
 Each Prism reads its own engine's figure (`of_engine`, in its loader) and writes its own (`put`, `complete_runtime_card_
 facts`): one engine's launch never reads, replaces or drops the other's. A committed profile and a vendor file state
 them in the same form. A figure of a generated profile that names no engine (one figure, written by whichever engine
-launched first, before the keys) is no engine's: dropped (`drop_unkeyed`), and each engine's launch measures its own.
+launched first, before the keys) is no engine's: dropped (`drop_unkeyed`) at each Prism's read of the profile and at
+each launch, which measures its own engine's and writes it.
 
 The reload rates (`host_measured.weight_reload_gbps.<engine>`) are keyed per engine too, and each engine's carry what
 measured them (`weight_reload_under.<engine>`: the driver and that engine's runtime release, its Prism's `card_key`): a
@@ -70,8 +71,9 @@ def of_engine(block: Optional[Mapping], keys: Iterable[str], engine: str, where:
 
 def drop_unkeyed(data: dict) -> List[str]:
     """Drops from a generated profile's content `data` each keyed fact kept with no engine (written before the keys,
-    by the engine that launched first): no engine's, measured again by each engine's launch. Returns what was dropped,
-    worded for the launch's account."""
+    by the engine that launched first): no engine's, measured again by each engine's launch. Each Prism's loader drops
+    them from what it reads of a generated profile (`load_profile`), and its launch from what it writes. Returns what
+    was dropped, worded for the launch's account."""
     dropped = []
     for i, d in enumerate(data.get("devices") or []):
         for block, keys in ((d, CARD_KEYED), (d.get("measured"), DEVICE_KEYED)):

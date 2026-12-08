@@ -41,6 +41,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
     per_card_kv_accounting, plan_bounded_cards, serialize_plan_kv_dict,
 )
 from neurobrix.pytorch.prism import owed_facts as OF
+from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.pytorch.prism import load_ceiling
 from neurobrix.pytorch.prism import slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
@@ -5200,8 +5201,7 @@ class PrismSolver:
                 raise ProfileFactMissing(
                     f"ZERO FALLBACK: the hardware profile declares no runtime_context_mb (nor runtime_total_mb) for "
                     f"{dev.get_device_string()} — the runtime's own context on that card, which a plan for it must leave "
-                    f"free. A profile generated on the machine carries both (delete it and run without --hardware to "
-                    f"regenerate it), or add the two measured figures to the profile's device entry")
+                    f"free: {CONTEXT_REMEDY}")
             if ctx is not None and r.measured and r.own_context_mb < float(ctx):
                 missing = float(ctx) - r.own_context_mb
                 r = dataclasses.replace(r, own_context_mb=float(ctx), free_mb=max(0.0, r.free_mb - missing))
