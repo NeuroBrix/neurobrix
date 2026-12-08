@@ -10,7 +10,7 @@ one (seen red with the setdefault form restored in `_file_entries`).
 """
 from __future__ import annotations
 
-from neurobrix.kernels import autotune_certify as CF
+from neurobrix.triton.kernels import autotune_certify as CF
 
 
 def test_a_thousand_keys_read_the_file_once(tmp_path, monkeypatch):

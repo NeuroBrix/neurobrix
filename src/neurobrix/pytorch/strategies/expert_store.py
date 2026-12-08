@@ -170,7 +170,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
         raise RuntimeError(f"ZERO FALLBACK: {component_name}: the Triton branch's strategies are "
                            f"neurobrix.triton.strategies (this is the PyTorch engine's expert store)")
     import torch
-    from neurobrix.core.runtime.graph.expert_store import TorchExpertStore
+    from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
     unified = holds_expert_files(z3.context.allocations, component_name)
     rel = (executor._release_expert_pages if unified
            else (getattr(executor, "release_mapped_expert_pages", None)
@@ -255,7 +255,7 @@ def _hold_experts_on_cards(z3: Any, component_name: str, executor: Any, seq: Any
     held: Dict[str, Any] = {}
     holders = []
     for card, lay in sorted(per_card.items()):
-        from neurobrix.core.runtime.graph.expert_store import TorchHeldExperts
+        from neurobrix.pytorch.core.runtime.graph.expert_store import TorchHeldExperts
         holder = TorchHeldExperts(card, lay)
         holders.append(holder)
         for key in lay:
@@ -282,7 +282,7 @@ def release_expert_store(state: Dict[str, Any]) -> None:
 
 
 def expert_dtype_reader():
-    """Return the PyTorch branch's `DtypeReader` for `expert_files` (zero nbxtensor)."""
+    """Return the PyTorch branch's `DtypeReader` for `expert_files`."""
     from neurobrix.core.dtype.config import compiled_weight_dtype
     from neurobrix.core.runtime.expert_files import DtypeReader
     from neurobrix.pytorch.torch_dtypes import itemsize, parse_dtype
@@ -290,7 +290,7 @@ def expert_dtype_reader():
 
 
 def expert_file_view_builder(compute_dtype):
-    """Return `(view_builder, note_pages)` for PyTorch mapped expert file views (zero nbxtensor)."""
+    """Return `(view_builder, note_pages)` for PyTorch mapped expert file views."""
     import mmap
     from neurobrix.pytorch.mapped_pages import ShardMaps, can_drop_pages
 

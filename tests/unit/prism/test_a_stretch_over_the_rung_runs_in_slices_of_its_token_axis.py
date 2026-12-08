@@ -34,11 +34,11 @@ import pytest
 import torch
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-from neurobrix.core.optim.passes.normalize import graph_fingerprint, normalize_for_branch
+from neurobrix import branch_door
+from neurobrix.core.optim.passes.normalize import graph_fingerprint
 from neurobrix.pytorch.prism.chunked_region import TokenAxis, plan_region
 from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
 from neurobrix.core.runtime.graph_executor import GraphExecutor
-from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 
 B, T_BUILD, D = 2, 6, 4
 COMPONENT = "transformer"
@@ -131,9 +131,12 @@ class _CpuExecutor(GraphExecutor):
         return 0
 
 
-class _Strategy(LayerStreamingStrategy):
-    def _nbx_path(self, component_name):
-        return "<no container: weights come from the test>"
+def _strategy(mode):
+    """The layer streaming of the branch `mode` runs, its weights the test's."""
+    class _Strategy(branch_door.module("strategies", "layer_streaming", mode=mode).LayerStreamingStrategy):
+        def _nbx_path(self, component_name):
+            return "<no container: weights come from the test>"
+    return _Strategy
 
 
 def _executor(mode):
@@ -154,7 +157,8 @@ def _region():
 
 def _streamed(mode, chunk):
     base = _executor(mode)
-    cut = normalize_for_branch(base._dag, base.mode, base.family, declared_moe=None)
+    normalize = branch_door.module("core.optim.passes", "normalize", mode=mode)     # the mode's branch's planner's
+    cut = normalize.normalize_for_branch(base._dag, base.mode, base.family, declared_moe=None)
     order = cut["execution_order"]
     ctx = SimpleNamespace(
         component_executors={COMPONENT: base},
@@ -163,7 +167,7 @@ def _streamed(mode, chunk):
         layer_moe={},
         layer_chunks={COMPONENT: [chunk]},
     )
-    return _Strategy(ctx, "layer_streaming")
+    return _strategy(mode)(ctx, "layer_streaming")
 
 
 def _chunk(slice_):
@@ -286,7 +290,7 @@ def test_a_contraction_s_slices_are_summed_in_the_engine_s_accumulator(mode, mon
       2026-10-21: no pin (`_pins_of` returns nothing) -> bf16 partials summed -> the partial-dtype
         assertion red in both engines; before the pin existed the value assertion was red in
         sequential (max 0.0957 > 0.05)."""
-    from neurobrix.core.dtype import engine as DE
+    from neurobrix.pytorch.core.dtype import engine as DE
     from neurobrix.pytorch.strategies import chunked_piece as CP
     # placed as on a card: the host's fp32 rule would leave no half partial to sum
     monkeypatch.setattr(DE, "compute_dtype_for_placement", lambda device, dtype: dtype)
@@ -369,7 +373,7 @@ def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype
 
     Injection (seen red, then restored green, 2026-10-21): `accumulation_dtype` on `NBXDtype(dtype)`
     as on main -> "triton.language.float32 is not a valid NBXDtype" at the first partial, both modes."""
-    from neurobrix.pytorch.strategies import chunked_piece as CP
+    CP = branch_door.module("strategies", "chunked_piece", mode=mode)      # the Triton branch's own stitch
     from nbxtensor.dtype.nbx_dtype import parse_dtype
     name = lambda d: parse_dtype(d).name
     seen = {"acc": [], "store": []}
@@ -409,7 +413,7 @@ def test_a_pinned_op_computes_and_keeps_fp32_from_the_next_run(mode, monkeypatch
 
     Injection (seen red, then restored green, 2026-10-21): `precision_contract` returns the resolved
     contract without the plan's pins -> the output stays half in the four modes."""
-    from neurobrix.core.dtype import engine as DE
+    from neurobrix.pytorch.core.dtype import engine as DE
     if mode.startswith("triton"):
         if not _cuda():
             pytest.skip("the Triton modes live on a card")

@@ -41,7 +41,7 @@ def _cards():
 
 
 def test_a_tensor_already_there_is_returned_as_it_is_and_the_host_cases_are_torchs():
-    from neurobrix.core.runtime.card_handoff import to_card
+    from neurobrix.pytorch.core.runtime.card_handoff import to_card
     a = torch.arange(12, dtype=torch.float16).reshape(3, 4)
     assert to_card(a, "cpu") is a
     assert to_card(a, torch.device("cpu")) is a
@@ -49,7 +49,7 @@ def test_a_tensor_already_there_is_returned_as_it_is_and_the_host_cases_are_torc
 
 @pytest.mark.skipif(_cards() < 1, reason="needs a card")
 def test_host_to_card_and_back_keep_values_dtype_and_shape():
-    from neurobrix.core.runtime.card_handoff import to_card
+    from neurobrix.pytorch.core.runtime.card_handoff import to_card
     a = torch.arange(24, dtype=torch.int64).reshape(2, 3, 4)
     d = to_card(a, "cuda:0")
     assert d.device.type == "cuda" and d.dtype == a.dtype and d.shape == a.shape and to_card(d, "cuda:0") is d
@@ -59,7 +59,7 @@ def test_host_to_card_and_back_keep_values_dtype_and_shape():
 _TWO = '''
 import os, subprocess, sys, torch
 sys.path[:0] = [{src!r}]
-from neurobrix.core.runtime.card_handoff import to_card
+from neurobrix.pytorch.core.runtime.card_handoff import to_card
 def cards():
     rows = subprocess.run(["nvidia-smi", "--query-compute-apps=gpu_bus_id,pid", "--format=csv,noheader"],
                           capture_output=True, text=True).stdout.splitlines()

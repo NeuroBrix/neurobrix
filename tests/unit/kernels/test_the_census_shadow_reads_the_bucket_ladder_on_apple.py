@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.kernels import census
+from neurobrix.triton import census
 from nbxtensor.ops import _configs
 from nbxtensor.ops.autotune_bucket import bucket_of, ladder_for
 

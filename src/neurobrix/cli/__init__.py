@@ -15,6 +15,7 @@ from pathlib import Path
 
 from neurobrix import __version__
 from neurobrix.cli.engine_choice import add_engine_flags
+from neurobrix import branch_door
 
 # The top-level help's closing lines.
 EPILOG = """
@@ -824,9 +825,10 @@ def main():
     if os.environ.get("NBX_CENSUS") == "1":
         # The certification census (kernels/census.py): this process becomes a shadow —
         # no device memory, no launch, no value, no weight file — and records every key
-        # the dispatch would hand the launcher. Installed before any engine import.
+        # the dispatch would hand the launcher. Only requested here: the Triton branch's
+        # start-up installs it when the branch is chosen, before any of its own services.
         from neurobrix.kernels import census as _census
-        _census.install(hardware=getattr(args, "hardware", None))
+        _census.request(hardware=getattr(args, "hardware", None))
     # the update notice from the cache and the local metadata only; the index is asked by a detached child
     importlib.import_module("neurobrix.cli.update_check").warn(args)
 
@@ -875,30 +877,30 @@ def main():
     except PathNotConfigured as e:
         _fail_path(e)
     except FileNotFoundError as e:
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except ValueError as e:
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except (PyTorchBranchNotInstalledError, TritonBranchNotInstalledError) as e:
         # An engine asked for where its branch (torch, triton) is not installed: the named message, never a traceback dump
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except ModuleNotFoundError as e:
         if (e.name or "").split(".")[0] != "torch":
-            _fail(e, unexpected=True)
+            fail(e, unexpected=True)
         # a PyTorch-engine path that imports torch before any mode check: the same message, never a traceback dump
         from neurobrix.core.runtime.engines import torch_missing_message
-        _fail(torch_missing_message(f'neurobrix {args.command}'), trace=False)
+        fail(torch_missing_message(f'neurobrix {args.command}'), trace=False)
     except Exception as e:
-        _fail(e, unexpected=True)
+        fail(e, unexpected=True)
 
 
 def _fail_path(e) -> None:
     """A configured location that does not exist (`core.paths.PathNotConfigured`): one line and its remedy."""
     from neurobrix.core.paths import InvalidPath
     msg = str(e) if isinstance(e, InvalidPath) else f"{e} Create or mount that directory, or change the setting that names it."
-    _fail(msg, trace=False, exc=e)
+    fail(msg, trace=False, exc=e)
 
 
-def _fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = "", drain=None) -> None:
+def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = "", drain=None) -> None:
     """An error said once on stderr, `Error: <cause>` (its remedy in the cause's text, or a missing compiler named:
     nbxtensor's install_help); the traceback under -vv. Exit 1. `drain`: the engine's device drained first, so a device
     error reported late (Metal) is said here, once, not raised by torch's allocator at exit (SIGABRT)."""
@@ -914,7 +916,7 @@ def _fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str =
     log = logging.getLogger("neurobrix.cli")
     named = None
     if not isinstance(e, str) and "nbxtensor" in sys.modules:
-        from nbxtensor.backend.install_help import compiler_missing
+        compiler_missing = branch_door.library("nbxtensor.backend.install_help", "compiler_missing")
         named = compiler_missing(e)
     log.error(f"Error: {named or what + (type(e).__name__ + ': ' if unexpected and not isinstance(e, str) else '') + str(e)}")
     if terminal.tracebacks() and (exc or not isinstance(e, str)):

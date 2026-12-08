@@ -149,10 +149,17 @@ class TritonAttentionInterceptor:
             # Store in cache for decode: into the paged cache's pages, granted for the request
             self.cache.prefill(layer_idx, k_for_cache, v_for_cache)
 
-            # Run SDPA with full Q/K/V (graph-expanded, not cache)
-            if hasattr(q, '_dtype') and hasattr(k, '_dtype') and q._dtype != k._dtype:
-                k = k.to(q._dtype)
-                v = v.to(q._dtype)
+            # Run SDPA with full Q/K/V (graph-expanded, not cache), aligned to cache dtype
+            # (mirrors pytorch/core/runtime/graph/kv_cache_wrapper.py:375-379 and the
+            # docstring above: Flash Attention works in fp16/bf16, not fp32; prefill
+            # uses is_causal=True with attn_mask=None so no mask cast is needed).
+            target_dtype = self.cache.dtype
+            if q._dtype != target_dtype:
+                q = q.to(target_dtype)
+            if k._dtype != target_dtype:
+                k = k.to(target_dtype)
+            if v._dtype != target_dtype:
+                v = v.to(target_dtype)
             return scaled_dot_product_attention_wrapper(
                 q, k, v, attn_mask=None, dropout_p=dropout_p,
                 is_causal=True, scale=scale, k_pre_transposed=False)
@@ -363,7 +370,7 @@ class TritonAttentionInterceptor:
         return self.cache.replay_key(int(os.environ.get("NBX_KV_BUCKET", "256")))
 
     def skip_positions(self, n: int) -> None:
-        """A census shadow skips `n` positions of the decode at once (kernels/census.py::pace):
+        """A census shadow skips `n` positions of the decode at once (triton/census.py::pace):
         every layer's counter moves as if `n` tokens had been written. Never on a live run —
         the caller asks the shadow first; here the counters simply move."""
         self.cache.skip_positions(n)

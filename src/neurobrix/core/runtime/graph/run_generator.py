@@ -25,16 +25,16 @@ global stream, as before.
 """
 from typing import Any, Callable, Optional, Sequence
 
-import torch
+from neurobrix import branch_door
 
-_PROVIDER: Optional[Callable[[], Optional[torch.Generator]]] = None
+_PROVIDER: Optional[Callable[[], Optional[Any]]] = None
 
 UNIFORM_OPS = ("rand", "rand_like")
 NORMAL_OPS = ("randn", "randn_like")
 DRAW_OPS = UNIFORM_OPS + NORMAL_OPS
 
 
-def arm(provider: Optional[Callable[[], Optional[torch.Generator]]]) -> None:
+def arm(provider: Optional[Callable[[], Optional[Any]]]) -> None:
     """Arm the run's generator provider (None disarms). The provider is
     called at each draw, so a lazily created generator is created once, by
     whichever draw comes first, and shared by all."""
@@ -42,20 +42,21 @@ def arm(provider: Optional[Callable[[], Optional[torch.Generator]]]) -> None:
     _PROVIDER = provider
 
 
-def generator() -> Optional[torch.Generator]:
+def generator() -> Optional[Any]:
     return _PROVIDER() if _PROVIDER is not None else None
 
 
-def draw(op_name: str, shape: Sequence[int], dtype: torch.dtype,
-         device: Any) -> Optional[torch.Tensor]:
+def draw(op_name: str, shape: Sequence[int], dtype: Any,
+         device: Any) -> Optional[Any]:
     """The op's draw from the run's generator, or None when the run has none.
 
     `op_name` is one of DRAW_OPS; anything else is refused by name."""
+    torch = branch_door.library("torch")
     if op_name not in DRAW_OPS:
         raise ValueError(f"run_generator.draw: {op_name!r} is not one of {DRAW_OPS}")
     # A seeded run: the vendor's CPU stream, continued (nbxtensor/random/rng_stream) — the same values the Triton branch
     # draws for the same op, in the same order.
-    from nbxtensor.random import rng_stream
+    rng_stream = branch_door.library("nbxtensor.random", "rng_stream")
     if rng_stream.active():
         arr = (rng_stream.next_uniform(shape) if op_name in UNIFORM_OPS else rng_stream.next_normal(shape))
         return torch.from_numpy(arr).to(device=device, dtype=dtype)

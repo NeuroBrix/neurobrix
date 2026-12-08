@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from neurobrix.core.flow.autoregressive import _session_dag as compiled_session_dag
-from neurobrix.triton.flow.autoregressive import _session_dag as triton_session_dag
+from neurobrix.core.flow.decoder_cache import session_dag as compiled_session_dag
+from neurobrix.triton.flow.autoregressive import session_dag as triton_session_dag
 
 
 class _Exec:

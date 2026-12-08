@@ -19,6 +19,10 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
+from tests.unit.separation import sepc_copy_marks
+
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "src"
 TOOL = REPO / "tools" / "r33_import_without_torch.py"
@@ -43,9 +47,12 @@ def _run(names, extra_path=None):
     return subprocess.run([sys.executable, str(TOOL), *names], capture_output=True, text=True, env=env)
 
 
-def test_every_triton_module_imports_without_torch():
+@pytest.mark.parametrize("module", sepc_copy_marks.params("torch_at_import_under_triton",
+                                                           _modules(SRC / "neurobrix" / "triton", "neurobrix")))
+def test_every_triton_module_imports_without_torch(module):
     names = _modules(SRC / "neurobrix" / "triton", "neurobrix")
     assert "neurobrix.triton.weight_loader" in names and len(names) > 20, names
+    names = [module]                 # one case per module: the branch copies SEP-c cleans are marked
     proc = _run(names)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr[-3000:]}"
     assert f"{len(names)}/{len(names)} imported without torch" in proc.stdout, proc.stdout

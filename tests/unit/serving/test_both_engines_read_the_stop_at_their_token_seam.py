@@ -48,7 +48,7 @@ def _drive(gen, logits, stop_after: int):
 
 def test_the_compiled_generator_stops_at_the_next_token():
     torch = pytest.importorskip("torch")
-    from neurobrix.core.module.autoregressive.generator import AutoregressiveGenerator
+    from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
     gen = AutoregressiveGenerator(dict(_CFG))
     logits = torch.zeros(1, _CFG["vocab_size"])
     steps, honoured = _drive(gen, logits, stop_after=3)
@@ -58,7 +58,7 @@ def test_the_compiled_generator_stops_at_the_next_token():
 
 def test_the_compiled_generator_without_a_bound_flag_runs_its_length():
     torch = pytest.importorskip("torch")
-    from neurobrix.core.module.autoregressive.generator import AutoregressiveGenerator
+    from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
     gen = AutoregressiveGenerator(dict(_CFG))
     for step_idx in gen:
         _, done = gen.step(torch.zeros(1, _CFG["vocab_size"]), step_idx)

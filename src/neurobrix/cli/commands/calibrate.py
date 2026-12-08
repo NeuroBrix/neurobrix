@@ -20,6 +20,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any, Dict
+from neurobrix import branch_door
 
 # The request fields that describe the stimulus in the record.
 _STIMULUS_FIELDS = ("prompt", "audio", "input_image", "input_video", "reference_audio",
@@ -181,8 +182,8 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
     from neurobrix.core.runtime.precision_contract import FLAG_ENV
     from neurobrix.cli.commands.run import cmd_run
     try:
-        from nbxtensor.ops.autotune_cache import _arch_fingerprint
-        arch = _arch_fingerprint()
+        arch_fingerprint = branch_door.library("nbxtensor.ops.autotune_cache", "arch_fingerprint")
+        arch = arch_fingerprint()
     except Exception:
         arch = None
     if not arch:

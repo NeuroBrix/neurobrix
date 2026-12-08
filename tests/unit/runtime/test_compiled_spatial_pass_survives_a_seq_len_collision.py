@@ -13,7 +13,7 @@ symbols, and a slice of a non-spatial tensor whose end is the height symbol.
 """
 from __future__ import annotations
 
-from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 
 
 def _graph():

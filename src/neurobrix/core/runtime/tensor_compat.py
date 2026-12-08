@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import sys
 from typing import Any, Optional
+from neurobrix import branch_door
 
 
 def aten() -> Optional[Any]:
@@ -37,7 +38,7 @@ def is_torch_tensor(x: Any) -> bool:
 def is_nbx_tensor(x: Any) -> bool:
     """True for an NBXTensor (the kernel layer is imported lazily)."""
     try:
-        from nbxtensor.tensor import NBXTensor
+        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
     except ImportError:
         return False
     return isinstance(x, NBXTensor)

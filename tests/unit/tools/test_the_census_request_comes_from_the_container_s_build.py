@@ -47,12 +47,14 @@ STALE = ["--height", "768", "--width", "1024"]        # the old container's deri
 
 def _container(root: Path) -> Path:
     """An image container built at 960x1088: the smallest set the runtime loader accepts."""
+    from neurobrix.nbx.spec import REQUIRED_NBX_CONTAINER_VERSION
     from neurobrix.pytorch.neurotax import NEUROTAX_VERSION
     d = root / MODEL
     (d / "runtime").mkdir(parents=True)
     (d / "components" / "transformer").mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({
         "model_name": MODEL, "family": "image", "vae_scale_factor": 32, "trace_resolution": 1024,
+        "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
         "neurotax_version": NEUROTAX_VERSION}))
     from neurobrix.nbx.fixed_point import FIXED_POINT_FLAG
     (d / "topology.json").write_text(json.dumps({

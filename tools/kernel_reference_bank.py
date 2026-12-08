@@ -224,7 +224,6 @@ GENERATORS = {
 # ---------------------------------------------------------------------------
 
 def to_nbx(x):
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
     from nbxtensor.tensor import NBXTensor
     if isinstance(x, np.ndarray):
         return NBXTensor.from_numpy(np.ascontiguousarray(x))

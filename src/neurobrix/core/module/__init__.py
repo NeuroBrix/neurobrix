@@ -25,8 +25,8 @@ __all__ = [
 ]
 
 _LAZY = {
-    "SchedulerFactory": "neurobrix.core.module.scheduler.factory",
-    "AutoregressiveFactory": "neurobrix.core.module.autoregressive.factory",
+    "SchedulerFactory": "neurobrix.core.module.scheduler",
+    "AutoregressiveFactory": "neurobrix.core.module.autoregressive",
 }
 
 

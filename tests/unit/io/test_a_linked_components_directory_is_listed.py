@@ -1,6 +1,6 @@
 """A container whose components/ is a symlink into a shared store lists its weight files (compiled load: 'No weight
 files found' when Path.rglob skipped the link)."""
-from neurobrix.core.io.weight_loader import listed_files
+from neurobrix.pytorch.core.io.weight_loader import listed_files
 
 
 def test_a_linked_components_directory_is_listed(tmp_path):

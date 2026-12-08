@@ -1,5 +1,9 @@
 # core/module/text/__init__.py
 """TextProcessor brick — unified tokenization for all flow types."""
-from neurobrix.core.module.text.processor import TextProcessor
 
 __all__ = ["TextProcessor"]
+
+# SEP-b scaffold: names of submodules split between the branches, read through the branch door on first use (the process's branch)
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__, members={"TextProcessor": "processor"})

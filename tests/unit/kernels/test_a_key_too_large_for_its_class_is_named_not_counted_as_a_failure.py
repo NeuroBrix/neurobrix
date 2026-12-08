@@ -16,7 +16,7 @@ succeeded on an emptier card and is therefore a real failure.
 """
 from __future__ import annotations
 
-from neurobrix.kernels.autotune_certify import after_key_failure, oversize_for_class
+from neurobrix.triton.kernels.autotune_certify import after_key_failure, oversize_for_class
 
 REAL = ("GPU malloc failed (error 2) for 28789986816 bytes [device cuda:0 live_tracked=0MB "
         "pool_cached=0MB (0 blocks) driver_free=15842MB / driver_total=16151MB]")

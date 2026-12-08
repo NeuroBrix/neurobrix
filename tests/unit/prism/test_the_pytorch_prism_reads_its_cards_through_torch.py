@@ -57,8 +57,10 @@ def test_a_host_where_torch_has_no_device_plans_the_profiles_card_unmeasured(mon
     prof = load_profile("c4140-4xv100-16GB-nvlink")
     dev = prof.devices[1]
     r = solver_mod.PrismSolver()._device_reading(dev, float(dev.memory_mb), None, prof)
-    assert r.capacity_mb == float(dev.memory_mb) and not r.measured
-    assert r.source == "no GPU runtime on this host: the profile's capacity, unmeasured"
+    # the profile declares the card's runtime total and context: the card as a run reads it (an offline plan's reading,
+    # test_an_offline_plan_reads_the_cards_declared_runtime_facts.py)
+    assert (r.capacity_mb, r.own_context_mb) == (float(dev.runtime_total_mb), float(dev.runtime_context_mb))
+    assert r.source == "no GPU runtime on this host: the profile's declared runtime total and runtime context"
 
 
 def test_the_runtime_card_facts_are_torch_s_total_and_nvml_s_per_process_context(monkeypatch):

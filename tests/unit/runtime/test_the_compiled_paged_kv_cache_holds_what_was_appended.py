@@ -15,8 +15,8 @@ from __future__ import annotations
 import pytest
 import torch
 
-from neurobrix.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
-from neurobrix.core.runtime.graph.paged_kv_cache import PagedKVCache
+from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
 
 
 def _cfg(max_len=512, initial=0):

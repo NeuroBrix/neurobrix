@@ -246,7 +246,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     daemon's `chat` plays — on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
     from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
-    from neurobrix.core.runtime.output_dispatch import _extract_text
+    from neurobrix.core.runtime.output_dispatch import extract_text
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
     from neurobrix.core.runtime import run_timings
     from neurobrix.core.runtime.prompt_length import declared_context_keeps
@@ -272,7 +272,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
                                     "global.max_tokens": bound}, kv_session=kv_session)
         drain()
         run_timings.end_request()
-        text = _extract_text(outputs, executor)
+        text = extract_text(outputs, executor)
         if text is None:
             raise RuntimeError(f"ZERO FALLBACK: the turn produced no text output ({list(outputs.keys())})")
         return {"text": text}
@@ -620,7 +620,7 @@ def growth_baseline(execution_mode, hw_profile):
     if _census_g.active() or not getattr(hw_profile, "devices", None) or any(
             getattr(d, "has_unified_memory", False) for d in hw_profile.devices):
         return None
-    from nbxtensor import device as _nbx_device
+    _nbx_device = _branch_door.library("nbxtensor", "device")
     from neurobrix.core.runtime import runtime_growth as _rg
     # the PROFILE's cards (rule 1): reading every visible card made the run open a context on each of them
     _gdevs = [int(d.index) for d in hw_profile.devices if int(d.index) < _nbx_device.count()]
@@ -631,11 +631,11 @@ def run_device_peak(execution_mode, sampled_peak):
     """The run's device peak in bytes, each engine through its own allocator: the PyTorch branch through torch (CUDA's
     reserved peak over every card, else the MPS sampler), the Triton branch through its allocator; None unread."""
     if execution_mode in ("compiled", "sequential"):
-        import torch
+        torch = _branch_door.library("torch")
         from neurobrix.core.runtime.graph_executor import process_peak_reserved
         return (max(process_peak_reserved(d) for d in range(torch.cuda.device_count()))
                 if torch.cuda.is_available() else (sampled_peak.stop() if sampled_peak is not None else None))
-    from nbxtensor import memory as _nbx_memory
+    _nbx_memory = _branch_door.library("nbxtensor", "memory")
     return _nbx_memory.peak_device_bytes()
 
 
@@ -666,7 +666,7 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
     from neurobrix.core.runtime.replan import Replan, UNTYPED_OOM_KEY, in_chain
     if execution_mode in ("compiled", "sequential"):
-        import torch
+        torch = _branch_door.library("torch")
         from neurobrix.core.config.loader import get_vendor_config
         marks = {m for d in (getattr(hw_profile, "devices", None) or []) if not str(d.get_device_string()).startswith("cpu")
                  for m in [(get_vendor_config(getattr(d.brand, "value", d.brand), d.architecture).get("memory") or {})
@@ -674,7 +674,7 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         is_oom = lambda x: isinstance(x, torch.OutOfMemoryError) or any(m in str(x) for m in marks)
         record = lambda: _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
     else:
-        from nbxtensor.memory.allocator import DeviceOOMError
+        DeviceOOMError = _branch_door.library("nbxtensor.memory.allocator", "DeviceOOMError")
         is_oom = lambda x: isinstance(x, DeviceOOMError)
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
 
@@ -853,13 +853,17 @@ def run_command(args):
     backend) is said by name, recorded, and the request started again once on the CPU (pytorch/prism/intel_refusal.py);
     anything else is the run's own."""
     from neurobrix.cli.engine_choice import asked_mode
-    if (mode := asked_mode(args)) is not None:
+    if (mode := asked_mode(args)) is None:
+        # several engine flags: no branch is chosen, none is read; cmd_run's choice refuses them (and an error before
+        # that choice is refused the same way, by explicit_engine_mode in the handler below)
+        autodetect = intel_refusal = None
+    else:
         from neurobrix.core.runtime import engines
         engines.require_engine(mode)           # a PyTorch mode without torch: refused by name before any Prism is read
         _branch_door.choose(mode)              # the hardware is read below, by this branch's Prism
-    autodetect, intel_refusal = _branch_door.names("prism", "", "autodetect", "intel_refusal")
-    intel_refusal.announce()
-    autodetect.ACTIVE_HARDWARE_ID = None       # this run's: set once its profile is chosen (cmd_run)
+        autodetect, intel_refusal = _branch_door.names("prism", "", "autodetect", "intel_refusal")
+        intel_refusal.announce()
+        autodetect.ACTIVE_HARDWARE_ID = None   # this run's: set once its profile is chosen (cmd_run)
     try:
         return cmd_run(args)
     except Exception as exc:
@@ -877,7 +881,7 @@ def run_command(args):
 
 
 def _pipeline_failed(exc, args, drain) -> None:
-    """The run's failure during its execution, said once (`cli._fail`, exit 1), the device drained first. A re-plan
+    """The run's failure during its execution, said once (`cli.fail`, exit 1), the device drained first. A re-plan
     after a device out-of-memory that found no plan of the Triton engine on the card while the PyTorch engine has the
     CPU plan (`CpuPlanUnderPyTorch`): on the default engine, the CPU plan is offered first, as for a refusal before the
     run (`offer_the_cpu_plan`: its consent asked, given it the command starts again under that engine; does not
@@ -886,8 +890,8 @@ def _pipeline_failed(exc, args, drain) -> None:
         from neurobrix.cli.slow_consent import offer_the_cpu_plan
         offer_the_cpu_plan(exc, forced=False, accept_slow=bool(getattr(args, "accept_slow", False)),
                            model=getattr(args, "model", None))
-    from neurobrix.cli import _fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
-    _fail(exc, what="the pipeline failed: ", drain=drain)
+    from neurobrix.cli import fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
+    fail(exc, what="the pipeline failed: ", drain=drain)
 
 
 def _execute(executor, inputs, args):
@@ -895,15 +899,12 @@ def _execute(executor, inputs, args):
     (nbxtensor.profile.kernel_times), its table printed (and written as JSON to the path given)."""
     if getattr(args, "profile_kernels", None) is None:
         return executor.execute(inputs)
-    from nbxtensor import profile
+    profile = _branch_door.library("nbxtensor", "profile")
     return profile.ranked_call(lambda: executor.execute(inputs), args.profile_kernels or None)
 
 
 def cmd_run(args):
     """Generate output using NeuroBrix Runtime."""
-    from neurobrix.core.runtime.loader import NBXRuntimeLoader
-    from neurobrix.core.runtime.executor import RuntimeExecutor
-
     # A confirmation run serves the certified directory only (the owner's method, 2026-09-28):
     # said to the engine before any kernel is defined, and never answered by a daemon, whose
     # process keeps its own autotune state.
@@ -951,8 +952,12 @@ def cmd_run(args):
     execution_mode = choose_engine(args, log)
     if execution_mode is None:
         return 1
+    # the runtime this run builds, imported only now: the executor resolves to the chosen branch's (nothing
+    # branch-bound is imported before the choice)
+    from neurobrix.core.runtime.loader import NBXRuntimeLoader
+    from neurobrix.core.runtime.executor import RuntimeExecutor
     if execution_mode in ("triton", "triton_sequential"):
-        from nbxtensor.backend.launcher import prewarm_compiler
+        prewarm_compiler = _branch_door.library("nbxtensor.backend.launcher", "prewarm_compiler")
         prewarm_compiler()          # Triton's 1.3 s cache key, computed while the model loads
 
     # 1-2. Load NBX Container, validate mode/gates, and solve hardware allocation (shared with `neurobrix plan`)
@@ -1161,7 +1166,7 @@ def cmd_run(args):
         if execution_mode in ("compiled", "sequential"):
             # The ATen branch's RNG. The Triton flows seed their own
             # streams from global.seed (R33: a --triton run never loads torch).
-            import torch
+            torch = _branch_door.library("torch")
             torch.manual_seed(args.seed)
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(args.seed)
@@ -1238,7 +1243,7 @@ def cmd_run(args):
             from neurobrix.core.device_utils import sync_plan
             sync_plan(execution_plan)                 # the plan's devices, never the runtime's current one
         else:
-            from neurobrix.triton.device_ops import drain_current
+            drain_current = _branch_door.library("neurobrix.triton.device_ops", "drain_current")
             drain_current()
 
     if turns is not None:
@@ -1291,12 +1296,12 @@ def cmd_run(args):
 
     # Text-output families: print to stdout; only write file if --output given.
     if fmt == "txt":
-        from neurobrix.core.runtime.output_dispatch import _extract_text, _extract_token_count
-        text = _extract_text(outputs, executor)
+        from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
+        text = extract_text(outputs, executor)
         if text is None:
             log.error(f"Error: the run produced no text output (outputs: {list(outputs.keys())})")
             sys.exit(1)
-        tokens = _extract_token_count(outputs)
+        tokens = extract_token_count(outputs)
         if tokens:
             log.debug(f"[Output] Generated {tokens} tokens")
         if args.output:

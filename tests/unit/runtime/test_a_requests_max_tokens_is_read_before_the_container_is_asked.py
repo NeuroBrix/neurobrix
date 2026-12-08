@@ -20,9 +20,9 @@ SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 # The flows that bound a generation with the request's max_tokens over the container's, one file per branch.
 SITES = [
-    "core/flow/dual_ar.py",
-    "core/flow/next_token_diffusion.py",
-    "core/flow/tts_llm.py",
+    "pytorch/core/flow/dual_ar.py",
+    "pytorch/core/flow/next_token_diffusion.py",
+    "pytorch/core/flow/tts_llm.py",
     "core/runtime/prompt_length.py",
     "triton/flow/dual_ar.py",
     "triton/flow/next_token_diffusion.py",

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.kernels import autotune_certify as A
+from neurobrix.triton.kernels import autotune_certify as A
 from neurobrix.kernels import census_table as T
 
 K1 = "(19, 2048, 2048, True, True, 'fp16', 'fp16', 'fp16')"

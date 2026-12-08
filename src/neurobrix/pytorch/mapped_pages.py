@@ -1,7 +1,7 @@
-"""Mapped expert shard pages for the PyTorch branch (stdlib `mmap` only, zero `nbxtensor`).
+"""Mapped expert shard pages for the PyTorch branch (stdlib `mmap` only).
 
-Twin of `nbxtensor.io.mapped_shards` (`can_drop_pages`, `drop_pages`, `ShardMaps`) for compiled expert-store
-views (`core/runtime/expert_files.py`).
+`can_drop_pages`, `drop_pages` and `ShardMaps` for the compiled expert-store views
+(`core/runtime/expert_files.py`).
 """
 from __future__ import annotations
 

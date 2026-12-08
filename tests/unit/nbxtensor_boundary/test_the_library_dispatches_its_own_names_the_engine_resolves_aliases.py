@@ -1,6 +1,7 @@
 """A built graph's ATen aliases are the engine's knowledge, not the library's (Hocine Benkelaya 2026-10-29 16:28: nbxtensor holds
 nothing of NeuroBrix; `canonical_aten` returns to the engine). The library's `dispatch` maps its own op names as given
-and asks the application for nothing; the engine resolves an alias first (`neurobrix.kernels.classification.kernel_for`).
+and asks the application for nothing; the engine's Triton branch resolves an alias first
+(`neurobrix.triton.kernels.classification.kernel_for`).
 
 What this test would do if the code were wrong: a library `dispatch` that still needs the host's `canonical_aten` raises
 "not provided" in a process where NeuroBrix provided nothing (red); a library that resolves `multiply` itself carries
@@ -34,7 +35,7 @@ def test_the_library_dispatches_its_own_names_with_nothing_provided():
 
 def test_the_engine_resolves_an_alias_before_it_asks():
     from nbxtensor.ops.dispatch import dispatch
-    from neurobrix.kernels.classification import kernel_for
+    from neurobrix.triton.kernels.classification import kernel_for
     assert kernel_for("aten::multiply") is dispatch("mul") is not None
     assert kernel_for("aten::greater_equal") is dispatch("ge") is not None
     assert kernel_for("aten::mul") is dispatch("mul")

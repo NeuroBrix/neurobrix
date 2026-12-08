@@ -70,11 +70,19 @@ def _install_fake_windll(monkeypatch, *, working_set_bytes: int = 123_456_789):
             return 0
         return 1
 
+    def _get_exit_code_process(fn, handle, status_ptr):
+        if fn.argtypes != [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)] or handle != _OPEN_HANDLE_64:
+            last_error["code"] = 6
+            return 0
+        status_ptr._obj.value = 259  # STILL_ACTIVE
+        return 1
+
     kernel32 = types.SimpleNamespace(
         GetCurrentProcess=_FakeWinFunc(_get_current_process),
         GetLastError=_FakeWinFunc(_get_last_error),
         OpenProcess=_FakeWinFunc(_open_process),
         CloseHandle=_FakeWinFunc(_close_handle),
+        GetExitCodeProcess=_FakeWinFunc(_get_exit_code_process),
     )
     psapi = types.SimpleNamespace(
         GetProcessMemoryInfo=_FakeWinFunc(_get_process_memory_info),

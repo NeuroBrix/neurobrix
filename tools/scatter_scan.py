@@ -57,10 +57,10 @@ ROOTS = ("triton", "kernels", "pytorch/prism", "pytorch/strategies", "pytorch/ne
          "core/runtime", "core/state")
 SKIP_PARTS = ("triton_kernels_ref", "__pycache__")
 PYTORCH_BRANCH_PREFIXES = ("core/runtime/graph/",)
-PYTORCH_BRANCH_FILES = {"kernels/metadata_ops.py", "core/runtime/torch_allocator.py",
+PYTORCH_BRANCH_FILES = {"pytorch/kernels/metadata_ops.py", "pytorch/core/runtime/torch_allocator.py",
                         "core/runtime/graph_executor.py",
                         # the compiled halves split out of the kernel files: they stay with the engine (M1)
-                        "kernels/ops/residual_chain_torch.py", "kernels/ops/fused_upsample_conv_torch.py",
+                        "pytorch/kernels/ops/residual_chain_torch.py", "kernels/ops/fused_upsample_conv_torch.py",
                         "kernels/torch_interop.py",
                         # the PyTorch engine's one registered host block (torch's pinned memory): no Triton twin
                         "pytorch/strategies/pinned_block.py"}

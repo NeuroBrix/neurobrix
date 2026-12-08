@@ -9,7 +9,7 @@ import types
 
 import pytest
 
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door
 
 
 @pytest.mark.parametrize("mode,where", [("compiled", "neurobrix.core.memory.manager"),
@@ -22,6 +22,7 @@ def test_a_component_release_runs_its_engines_flow_release_once(mode, where, mon
         monkeypatch.setattr(m, "release_flow_memory", lambda d, _m=mod: released.append((_m, d)))
     unloads = []
     ex = types.SimpleNamespace(_weights_loaded=True, device="mps:0", unload_weights=lambda: unloads.append(1))
+    RuntimeExecutor = branch_door.module("core.runtime", "executor", mode=mode).RuntimeExecutor   # the mode's branch's
     rt = RuntimeExecutor.__new__(RuntimeExecutor)
     rt.executors, rt.strategy, rt.mode = {"transformer": ex}, None, mode
     rt._unload_component_weights("transformer")

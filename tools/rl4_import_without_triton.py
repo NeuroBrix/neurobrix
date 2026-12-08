@@ -19,14 +19,31 @@ import traceback
 from pathlib import Path
 
 class _Blocker(importlib.abc.MetaPathFinder):
-    def __init__(self):
+    def __init__(self, src_dir: Path):
         self.blocked: list[str] = []
+        self.src_dir = str(src_dir.resolve())
+
+    def _third_party_probe(self) -> bool:
+        """Whether this lookup is `importlib.util.find_spec` asked by code outside the engine's tree: a question
+        whether the module exists, which imports nothing (torch's own start-up asks it of `triton`)."""
+        frame = sys._getframe(2)
+        while frame is not None:
+            code = frame.f_code
+            if code.co_name == "find_spec" and code.co_filename.replace("\\", "/").endswith(
+                    ("importlib/util.py", "<frozen importlib.util>")):
+                caller = frame.f_back
+                return caller is not None and not str(Path(caller.f_code.co_filename).resolve()).startswith(self.src_dir)
+            frame = frame.f_back
+        return False
 
     def find_spec(self, fullname, path=None, target=None):
         head = fullname.split(".", 1)[0]
         if head in ("nbxtensor", "triton") or fullname == "neurobrix.triton" or fullname.startswith("neurobrix.triton.") or fullname == "neurobrix.kernels" or fullname.startswith("neurobrix.kernels."):
-            self.blocked.append(fullname)
-            raise ImportError(f"RL4: {fullname!r} is blocked on the PyTorch/common import path")
+            if not self._third_party_probe():
+                self.blocked.append(fullname)
+            # absent, as a module that is not installed is (ModuleNotFoundError, which a probe reads as "not
+            # installed"); an import of it still fails here, and an engine file's probe is recorded as a reach
+            raise ModuleNotFoundError(f"RL4: {fullname!r} is blocked on the PyTorch/common import path", name=fullname)
         return None
 
 
@@ -72,7 +89,7 @@ def discover_modules(src_root: Path) -> list[str]:
 
 
 def _run_child_walk(src_dir: Path, names: list[str], extra_paths: list[str]) -> int:
-    blocker = _Blocker()
+    blocker = _Blocker(src_dir)
     sys.meta_path.insert(0, blocker)
     for ep in extra_paths:
         if ep not in sys.path:

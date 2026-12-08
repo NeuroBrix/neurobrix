@@ -51,16 +51,18 @@ def test_executor_hybrid_detection_sees_every_gpu():
     and those transfers were skipped.
     """
     import inspect
-    from neurobrix.core.runtime import executor as ex
+    from neurobrix.pytorch.core.runtime import executor as pytorch_executor
+    from neurobrix.triton.core.runtime import executor as triton_executor
 
-    src = inspect.getsource(ex)
-    idx = src.index("seen_gpu = False")
-    window = src[idx:idx + 700]
-    code = "\n".join(l for l in window.splitlines()
-                     if not l.lstrip().startswith("#"))
-    assert "names_accelerator(dev)" in code, (
-        "hybrid detection no longer uses the vendorless predicate"
-    )
-    assert "('cuda', 'hip', 'xpu')" not in code, (
-        "hybrid detection lists prefixes by hand again — it will miss a brand"
-    )
+    for ex in (pytorch_executor, triton_executor):     # the executor's code lives in its two branch copies
+        src = inspect.getsource(ex)
+        idx = src.index("seen_gpu = False")
+        window = src[idx:idx + 700]
+        code = "\n".join(l for l in window.splitlines()
+                         if not l.lstrip().startswith("#"))
+        assert "names_accelerator(dev)" in code, (
+            "hybrid detection no longer uses the vendorless predicate"
+        )
+        assert "('cuda', 'hip', 'xpu')" not in code, (
+            "hybrid detection lists prefixes by hand again — it will miss a brand"
+        )

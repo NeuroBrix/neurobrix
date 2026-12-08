@@ -91,7 +91,7 @@ def test_bindings_and_pinned_tables_together_stay_inside_the_grant(tmp_path):
     from nbxtensor.tensor import NBXTensor
     from neurobrix.triton.expert_store import NBXExpertStore
     from neurobrix.triton.moe import execute_moe_fused
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     import nbxtensor.memory.pointer_tables as pt
     _bind_hardware_profile()
     rng = np.random.default_rng(7)

@@ -1,4 +1,4 @@
-"""PyTorch-branch device selection helpers (zero `nbxtensor`)."""
+"""PyTorch-branch device selection helpers."""
 from __future__ import annotations
 
 import os
@@ -14,7 +14,7 @@ _TORCH_HAS_DEVICE_SELECTION = {"cuda": True, "hip": True, "metal": False, "cpu":
 
 
 def _torch_backend() -> str:
-    """Detect the active PyTorch backend without importing `nbxtensor`."""
+    """Detect the active PyTorch backend."""
     env_backend = os.environ.get("NBX_GPU_BACKEND")
     if env_backend:
         return env_backend.strip().lower()

@@ -4,7 +4,7 @@ while the loop-state gate had passed)."""
 import pytest
 import torch
 
-from neurobrix.core.flow.iterative_process import _gate_component_outputs_finite
+from neurobrix.pytorch.core.flow.iterative_process import _gate_component_outputs_finite
 
 
 def test_finite_output_passes():

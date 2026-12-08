@@ -41,6 +41,6 @@ def test_branches_swap_the_interceptor_state_and_keep_each_others():
 
 
 def test_compiled_wrapper_has_the_same_surface():
-    from neurobrix.core.runtime.graph import kv_cache_wrapper as K
+    from neurobrix.pytorch.core.runtime.graph import kv_cache_wrapper as K
     assert hasattr(K.KVCacheAttentionWrapper, "branch_state") and hasattr(K.KVCacheAttentionWrapper, "use_branch")
     assert hasattr(K.KVCacheAttentionWrapper, "new_branch") and K.KVBranch.__slots__[:4] == KVBranch.__slots__

@@ -146,7 +146,6 @@ def ladder_profile(v, _dim="M"):
     that will run, so a candidate is only adopted once it has been evaluated under this name
     too. Two spellings of one ladder is how a tool comes to measure something the engine does
     not do."""
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
     from nbxtensor.ops.autotune_bucket import bucket_of
     return int(bucket_of(_dim, int(v)))
 
@@ -286,7 +285,7 @@ def measure(a):
     # promotion, the store dtype): without it the tool sweeps a kernel variant no model
     # meets — the first run keyed (M, N, K, False, False, fp16, fp16, fp16) where
     # TinyLlama's live keys read (M, N, K, True, True, fp16, fp16, fp32).
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     print(f"[bucket_loss] hardware profile bound: {_bind_hardware_profile()}", flush=True)
     fixed = dict(kv.split("=") for kv in a.fixed.split(",")) if a.fixed else {}
     fixed = {k: int(v) for k, v in fixed.items()}
@@ -354,7 +353,7 @@ def evaluate(a):
     # vendor profile is bound — an evaluation run behind a door would then report every
     # ladder as costless and mean nothing. Bind first and say which profile the numbers
     # belong to (`feedback_a_shadow_behind_a_door_must_be_told_who_it_is`).
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     print(f"[bucket_loss] evaluating under hardware profile: {_bind_hardware_profile()}")
     doc = json.loads(Path(a.evaluate).read_text())
     rows = {r["size"]: r for r in doc["rows"] if r.get("timings_ms")}

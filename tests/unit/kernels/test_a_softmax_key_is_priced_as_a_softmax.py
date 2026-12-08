@@ -1,7 +1,7 @@
 """The certifier's memory price of a softmax key (`price_key`, read before every key on unified memory) is the softmax
 oracle's own — the fp64 arrays it holds per row window, every window's result kept — not the conv geometry the
 function fell through to: every Apple softmax certification failed on 'geometry' before its first launch (2026-10-21)."""
-from neurobrix.kernels import autotune_certify as C
+from neurobrix.triton.kernels import autotune_certify as C
 from nbxtensor.ops.oracles import fp64 as F
 
 Q = "nbxtensor.ops.softmax.softmax_forward_kernel"

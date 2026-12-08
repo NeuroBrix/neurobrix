@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from neurobrix.triton.sequence import TritonSequence
-from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 
 
 class _Stub:

@@ -1,9 +1,8 @@
-"""The cards as torch sees them, for the PyTorch branch (red line R34: a PyTorch run never reaches nbxtensor).
+"""The cards as torch sees them, for the PyTorch branch (red line R34).
 
 Two facts the PyTorch Prism reads of a card, through torch's own runtime: its driver-free and total memory
 (`card_memory`: the reading `pytorch/prism/memory_budget` takes when no driver tool answers) and this process's own
 context on it (`runtime_context`: the `runtime_context_mb` a generated profile carries, `pytorch/prism/autodetect`).
-The Triton twin reads the same two facts through its library (`nbxtensor.memory`, `nbxtensor.backend.process_memory`).
 
 The accelerator is torch's (`torch.accelerator`: CUDA and ROCm through `torch.cuda`, Intel through `torch.xpu`). A host
 where torch has none — a CPU build of torch, no device, no driver torch can use — raises `NoTorchDevice`: a plan for a

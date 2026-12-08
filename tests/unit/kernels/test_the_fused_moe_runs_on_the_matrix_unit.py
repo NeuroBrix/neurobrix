@@ -17,7 +17,7 @@ def _card_with_unit():
         from nbxtensor.memory.allocator import DeviceAllocator
         if DeviceAllocator.device_count() < 1:
             return False
-        from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+        from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
         _bind_hardware_profile()
         from nbxtensor.ops.matrix_units import matrix_unit
         return bool((matrix_unit() or {}).get("mm"))

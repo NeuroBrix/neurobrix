@@ -25,7 +25,7 @@ import pytest
 import torch
 
 from neurobrix.core.runtime.expert_residency import ExpertResidency
-from neurobrix.core.runtime.graph.expert_store import TorchExpertStore
+from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
 
 SHAPE = (4, 3)
 

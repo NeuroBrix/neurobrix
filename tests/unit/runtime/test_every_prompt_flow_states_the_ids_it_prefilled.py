@@ -24,11 +24,11 @@ _CONTRACT = {name: {"type": "tensor", "resolver": {"method": "module_output", "m
              for name, key in (("global.input_ids", "input_ids"), ("global.attention_mask", "attention_mask"))}
 
 _HANDLERS = {
-    ("vlm", "compiled"): ("neurobrix.core.flow.vlm", "VLMEngine"),
+    ("vlm", "compiled"): ("neurobrix.pytorch.core.flow.vlm", "VLMEngine"),
     ("vlm", "triton"): ("neurobrix.triton.flow.vlm", "TritonVLMEngine"),
     ("dual_ar", "compiled"): ("neurobrix.core.flow.dual_ar", "DualAREngine"),
     ("dual_ar", "triton"): ("neurobrix.triton.flow.dual_ar", "TritonDualAREngine"),
-    ("next_token_diffusion", "compiled"): ("neurobrix.core.flow.next_token_diffusion", "NextTokenDiffusionEngine"),
+    ("next_token_diffusion", "compiled"): ("neurobrix.pytorch.core.flow.next_token_diffusion", "NextTokenDiffusionEngine"),
     ("next_token_diffusion", "triton"): ("neurobrix.triton.flow.next_token_diffusion",
                                          "TritonNextTokenDiffusionEngine"),
 }

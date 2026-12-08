@@ -2,7 +2,8 @@ name: Publish to PyPI
 
 # Only a published GitHub release of a release tag publishes (no manual run). The files uploaded are the release's own
 # files, the ones the release gate trialled: they are checked against the manifest committed at the tag
-# (release/<tag>.sha256) and nothing is uploaded on any difference. Nothing is built here.
+# (release/<tag>.sha256) and nothing is uploaded on any difference. Nothing is built here. Nothing is published while
+# the separation's step b scaffolding stands (tests/release_gate: copy findings, copy marks, door stubs).
 # Every action is pinned by its full commit sha (the version in the comment).
 
 on:
@@ -39,6 +40,10 @@ jobs:
         run: python3 tools/release_files_check.py --manifest "release/$TAG.sha256" --dist dist
       - name: Red Line 16 wheel hygiene gate
         run: python3 tools/check_wheel_hygiene.py dist/*.whl dist/*.tar.gz
+      - name: The branches are separated (no step b scaffolding left)
+        run: |
+          python3 -m pip install --disable-pip-version-check --quiet pytest
+          python3 -m pytest -q -p no:cacheprovider --noconftest tests/release_gate
       - name: Publish to PyPI
         if: ${{ !github.event.release.prerelease }}
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

@@ -17,7 +17,7 @@ import pytest
 import torch
 import yaml
 
-from neurobrix.core.runtime import torch_allocator as TA
+from neurobrix.pytorch.core.runtime import torch_allocator as TA
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)

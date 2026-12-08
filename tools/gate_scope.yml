@@ -21,7 +21,7 @@ op_maps:
   - builder: "nbxtensor.ops.dispatch:_build_op_map"
     key: "neurobrix.kernels.classification:canonical_aten"
     guard: wrapper                              # the wrapper's guard is evaluated over each op's signatures
-  - table: "neurobrix.kernels.metadata_ops:METADATA_OPS_IMPL"
+  - table: "neurobrix.pytorch.kernels.metadata_ops:METADATA_OPS_IMPL"
     guard: none                                 # keyed by the full op type
 
 # The rack the gate runs on: the probe answers the vendor reader with this rack's brand and architecture,
@@ -38,7 +38,7 @@ rack:
   # never cached, and every call that reads the vendor profile re-probes it — measured 2026-10-12: 37.6 ms per
   # `matrix_unit()` call, so the 400 000 points of one unit took hours (two mq24→mq25 runs, 4 h 40 without
   # output), and every point was answered under NO profile (`{}`), not the gate's.
-  target_binder: "neurobrix.kernels.census:_bind_target"
+  target_binder: "neurobrix.triton.census:_bind_target"
   # read after the setup: a vendor profile that resolved EMPTY is refused by name, never probed point by point
   vendor_profile: "nbxtensor.ops._configs:active_vendor_profile"
   setup: "nbxtensor.ops.wrappers:set_hardware_profile"

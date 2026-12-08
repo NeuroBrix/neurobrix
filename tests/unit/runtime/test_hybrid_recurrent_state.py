@@ -29,16 +29,18 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from tests.unit.separation import sepc_copy_marks
+
 from nbxtensor.memory.kv_session import KVSession, forgetting_on_failure
 from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
-from neurobrix.core.runtime.graph.gated_delta_rule_torch import execute_gated_delta_rule_torch
+from neurobrix.pytorch.core.runtime.graph.gated_delta_rule_torch import execute_gated_delta_rule_torch
 from neurobrix.core.runtime.graph.recurrent_state import (
     CausalConvSpec,
     GdrOpSpec,
     RecurrentGraphSpec,
     discover_recurrent_ops,
 )
-from neurobrix.core.runtime.graph.recurrent_state_torch import TorchHybridRecurrentState
+from neurobrix.pytorch.core.runtime.graph.recurrent_state_torch import TorchHybridRecurrentState
 from neurobrix.triton.recurrent_state import TritonHybridRecurrentState
 
 _SRC_ROOT = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
@@ -523,7 +525,10 @@ def test_discover_recurrent_ops_both_conv_modes():
 # 4. Strict AST checks: pure stdlib in recurrent_state.py, zero torch in triton/
 # ---------------------------------------------------------------------------
 
-def test_ast_pure_stdlib_discovery_and_zero_torch_in_triton():
+@pytest.mark.parametrize("rel", sepc_copy_marks.params(
+    "torch_import_under_triton", sorted(p.relative_to(_SRC_ROOT / "triton").as_posix()
+                                        for p in (_SRC_ROOT / "triton").rglob("*.py"))))
+def test_ast_pure_stdlib_discovery_and_zero_torch_in_triton(rel):
     # Pure stdlib in recurrent_state.py: the standard library, and the graph readers of the gated delta rule's fusion
     # pass (one definition of each), a module held to pure stdlib itself (test_gated_delta_rule_fusion.py)
     disc_path = _SRC_ROOT / "core/runtime/graph/recurrent_state.py"
@@ -541,6 +546,8 @@ def test_ast_pure_stdlib_discovery_and_zero_torch_in_triton():
     # Zero torch across ALL triton/ files
     triton_root = _SRC_ROOT / "triton"
     for py_file in sorted(triton_root.rglob("*.py")):
+        if py_file.relative_to(triton_root).as_posix() != rel:
+            continue
         t = ast.parse(py_file.read_text())
         for node in ast.walk(t):
             if isinstance(node, ast.Import):

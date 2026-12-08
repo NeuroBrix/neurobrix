@@ -84,7 +84,7 @@ def test_the_compiled_store_serves_a_prefetched_expert_with_the_hosts_bytes(monk
     if not torch.cuda.is_available():
         pytest.skip("no card")
     monkeypatch.setenv("NBX_EXPERT_PREFETCH", "1")
-    from neurobrix.core.runtime.graph.expert_store import TorchExpertStore
+    from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
     gen = torch.Generator().manual_seed(7)
     host = {L: {e: tuple(torch.randn(s, generator=gen).half().pin_memory() for s in ((F, H), (F, H), (H, F)))
                 for e in range(E)} for L in ("L0", "L1")}

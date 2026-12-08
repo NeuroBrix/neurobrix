@@ -116,7 +116,7 @@ class _HostTensor:
 
 def test_the_compiled_flip_targets_the_execution_device():
     import torch
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 
     seq = object.__new__(CompiledSequence)
     weight_only = _Op([0])
@@ -146,7 +146,7 @@ def test_a_weight_on_another_card_is_not_flipped():
     """Only a HOST weight goes to the transfer path; a weight on another card
     computes where it lives (FGP placement), as in the Triton mirror."""
     import torch
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 
     seq = object.__new__(CompiledSequence)
     other_card = _Op([0])

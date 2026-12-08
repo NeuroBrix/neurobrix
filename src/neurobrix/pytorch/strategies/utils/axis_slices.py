@@ -2,7 +2,7 @@
 
 Implements the seven tensor slice helpers for the PyTorch branch (`neurobrix.pytorch.strategies.chunked_piece`)
 using native PyTorch operations (`narrow`, `unflatten`, `contiguous`, `view`, `reshape`, `torch.empty`, `copy_`,
-`.to`), without importing `nbxtensor`.
+`.to`).
 """
 from __future__ import annotations
 

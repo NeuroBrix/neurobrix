@@ -39,12 +39,19 @@ import json
 
 import pytest
 
-from neurobrix.core.optim.passes.normalize import boundaries_present, normalize_for_branch
+from neurobrix import branch_door
+from neurobrix.core.optim.passes.normalize import boundaries_present
 from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
 from tests.conftest import installed_container
 
 MOE_MODEL = "DeepSeek-Coder-V2-Lite-Instruct"
 SEGMENT_BUDGET = 10112 * 1024 * 1024      # the real segment budget the rung produced
+
+
+def normalize_for_branch(graph, mode, *args, **kwargs):
+    """The normalizer of the branch `mode` runs (each branch's planner normalizes for its own modes)."""
+    return branch_door.module("core.optim.passes", "normalize", mode=mode).normalize_for_branch(graph, mode, *args,
+                                                                                                **kwargs)
 
 
 def _graph(model: str, component: str = "model"):

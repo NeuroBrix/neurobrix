@@ -8,7 +8,7 @@ reached a 21.9 GB footprint on a 24 GB machine. Since 2026-11-12 the hook calls
 """
 from nbxtensor.memory import memory_pool
 from nbxtensor.memory.allocator import DeviceAllocator
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 
 
 def test_release_between_keys_empties_the_allocator_s_pool(monkeypatch):
