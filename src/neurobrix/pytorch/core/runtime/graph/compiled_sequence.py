@@ -327,7 +327,8 @@ def _placement_of(op, args, ops=()) -> str:
 
 
 
-from neurobrix.core.runtime.graph.moe_choice_routing import choice_route_torch, resolve_choice_routing_slot, route_choice_on_device  # noqa: E402,F401
+from neurobrix.pytorch.core.runtime.graph.moe_choice_routing import choice_route_torch, route_choice_on_device  # noqa: E402,F401
+from neurobrix.core.runtime.graph.moe_choice_routing import resolve_choice_routing_slot  # noqa: E402
 
 
 class CompiledSequence(SequenceSteps):
