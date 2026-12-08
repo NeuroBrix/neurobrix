@@ -103,13 +103,21 @@ def _unipc_flow_containers_read():
     return seen
 
 
-def test_every_unipc_flow_container_declares_a_readable_version(monkeypatch):
+@pytest.fixture
+def an_engine_home(monkeypatch, tmp_path_factory):
+    """The engine's home an existing directory of this test: `cache_dir()` resolves the home before the cache, so a
+    machine whose `NEUROBRIX_HOME` names an absent mount would refuse before the walk reads its catalogue."""
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path_factory.mktemp("home")))
+
+
+def test_every_unipc_flow_container_declares_a_readable_version(monkeypatch, an_engine_home):
     monkeypatch.setenv("NEUROBRIX_CACHE", str(CATALOGUE))
     assert _unipc_flow_containers_read() == ["Wan2.1-T2V-1.3B"]
 
 
 @pytest.mark.parametrize("declared", [None, "nightly"])
-def test_a_unipc_flow_container_with_an_unreadable_declaration_stops_the_walk(monkeypatch, tmp_path, declared):
+def test_a_unipc_flow_container_with_an_unreadable_declaration_stops_the_walk(monkeypatch, tmp_path, an_engine_home,
+                                                                              declared):
     scheduler = tmp_path / "a-flow-container" / "modules" / "scheduler"
     scheduler.mkdir(parents=True)
     cfg = dict(WAN_CONFIG) if declared is None else dict(WAN_CONFIG, _diffusers_version=declared)
