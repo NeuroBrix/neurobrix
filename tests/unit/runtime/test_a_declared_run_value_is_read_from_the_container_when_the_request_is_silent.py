@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.core.module.text.processor import TextProcessor
+from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 
 TEMPLATED = [101, 102, 103]   # what the chat template renders

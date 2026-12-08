@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from neurobrix.core.module.text.processor import TextProcessor
+from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
 from neurobrix.core.runtime.executor import RuntimeExecutor
 
 BUILD_EXTENT, N = 23, 67
