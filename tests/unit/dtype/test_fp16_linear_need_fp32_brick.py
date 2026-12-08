@@ -54,6 +54,11 @@ def test_pytorch_dtype_engine_reads_brick_and_holds_fp32_on_linear_and_matmul():
     assert fn_mm_fp32(x, w.t()).dtype == torch.float32
     assert fn_randn(lin_out).dtype == torch.float32
 
+    x_fp16 = x.half()
+    w_fp16 = w.half()
+    assert fn_lin_fp32(x_fp16, w_fp16).dtype == torch.float32
+    assert fn_mm_fp32(x_fp16, w_fp16.t()).dtype == torch.float32
+
     eng_safe_true = DtypeEngine(torch.float16, graph_dtype=torch.float32, activations_fp16_safe=True)
     fn_lin_fp16 = eng_safe_true.compile_op("aten::linear", torch.nn.functional.linear, {})
     fn_mm_fp16 = eng_safe_true.compile_op("aten::matmul", torch.matmul, {})
