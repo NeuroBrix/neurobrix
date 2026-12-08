@@ -2680,14 +2680,16 @@ class GraphExecutor:
             _isz = _branch_door.library("nbxtensor.dtype", "itemsize")
             tensor = NBXTensor.from_numpy(decoded[0], dtype=decoded[1],
                                           device=parse_device_idx(self.device))
-            cur = _isz.canonical_name(decoded[1])
-            want = compiled_constant_dtype(
-                cur,
-                parse_dtype(self.dtype).name,
-                graph_dtype_name((self._dag or {}).get("torch_dtype")),
-            )
-            if want != cur and hasattr(tensor, "to"):
-                tensor = tensor.to(parse_dtype(want))
+            dt_src = decoded[1] if decoded[1] is not None else getattr(getattr(decoded[0], "dtype", None), "name", None)
+            if dt_src is not None and hasattr(tensor, "to"):
+                cur = _isz.canonical_name(dt_src)
+                want = compiled_constant_dtype(
+                    cur,
+                    parse_dtype(self.dtype).name,
+                    graph_dtype_name((self._dag or {}).get("torch_dtype")),
+                )
+                if want != cur:
+                    tensor = tensor.to(parse_dtype(want))
             self._weights[weight_name] = tensor
 
     def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
