@@ -60,13 +60,12 @@ def declared_profile(monkeypatch):
     memory), restored after the test. A test that runs a Triton sequence needs it: the hot loop sizes its dead-tensor
     queue from the declared profile's vendor file and refuses by name to run without one. Deliberately not autouse —
     a test that runs with no profile must say why."""
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.backend import capabilities as K
     from nbxtensor.backend import device_facts as F
     from neurobrix.pytorch.prism.autodetect import load_default_profile
     from neurobrix.triton.dtype import declare_hardware_profile
-    monkeypatch.setattr(W, "_NBX_HW_PROFILE", W._NBX_HW_PROFILE)
-    monkeypatch.setattr(W, "_NBX_HAS_NATIVE_BF16", W._NBX_HAS_NATIVE_BF16)
+    from tests.unit._compute_kept import keep_compute
+    keep_compute(monkeypatch)
     monkeypatch.setattr(K, "_BACKEND_HAS_FP64", K._BACKEND_HAS_FP64)
     monkeypatch.setattr(F, "_DECLARED_MEMORY", dict(F._DECLARED_MEMORY))
     profile = load_default_profile()

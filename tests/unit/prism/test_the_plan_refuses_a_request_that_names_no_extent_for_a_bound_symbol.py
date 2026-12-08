@@ -21,7 +21,7 @@ DAG = {
 
 def test_a_request_without_height_refuses_by_name():
     p = ActivationProfiler(DAG)
-    with pytest.raises(MissingRuntimeValue, match="s2"):
+    with pytest.raises(MissingRuntimeValue, match="--height"):
         p.build_symbol_map(InputConfig(batch_size=1, height=None, width=None, vae_scale=8,
                                        num_frames=81, temporal_compression=4), placement_floor=True)
 

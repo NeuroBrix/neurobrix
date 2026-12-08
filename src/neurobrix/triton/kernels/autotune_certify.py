@@ -42,6 +42,7 @@ import numpy as np
 from nbxtensor.ops import autotune_certified as C
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
+from nbxtensor.dtype import policy as _policy
 from nbxtensor.dtype import itemsize as _isz
 import logging
 _log = logging.getLogger(__name__)
@@ -1210,7 +1211,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         #
         # What is measured and not written does not exist.
         # The other context a wrapper reads: the component's fp16 precision contract
-        # (`wrappers._NBX_ACTIVATIONS_FP16_SAFE`, the calibration's verdict) — under it an fp16 GEMM
+        # (`nbxtensor.dtype.policy.compute().activations_fp16_safe`, the calibration's verdict) — under it an fp16 GEMM
         # stores fp16 on hardware without native bf16 (`launch_keys.matmul_out_dtype(contract_half)`),
         # and the census keys such a component's GEMMs so. The key does not name the flag: it is
         # tried off first (the plain context), then on — the context that forms THIS key is the one
@@ -1282,11 +1283,6 @@ def _bind_hardware_profile() -> str:
     from neurobrix.triton.dtype import declare_hardware_profile
     declare_hardware_profile(load_profile(hw_id))
     return str(hw_id)
-
-
-def _has_native_bf16() -> bool:
-    from nbxtensor.ops import wrappers as W
-    return bool(W.has_native_bf16())
 
 
 def _engine_version() -> str:
@@ -1645,7 +1641,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                            f"certification is measured on the profile it names")
     root = Path(out) if out else C.directory()
     hw_id = _bind_hardware_profile()
-    log(f"[certify] hardware profile {hw_id}: has_native_bf16={_has_native_bf16()} — the wrappers' dtype policy in force")
+    log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} — the wrappers' dtype policy in force")
     from nbxtensor.ops import autotune_cache as atc
     tuners = {qual: t for qual, t in atc._autotuners()}
     # The card this run certifies on, read once: every proof names the class
