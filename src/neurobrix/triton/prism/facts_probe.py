@@ -195,7 +195,7 @@ def ruled_chunk(device: int, memory_mb) -> Optional[int]:
     if not memory_mb:
         return None
     from nbxtensor.memory import chunk_rule
-    return chunk_rule.vmm_chunk_bytes(int(device), int(memory_mb) * chunk_rule.MiB)
+    return chunk_rule.vmm_chunk_bytes(int(device), int(memory_mb) << 20)   # MB -> bytes: the unit, not a library fact
 
 
 def sweep_chunk(device: int, reps: int, ks: Sequence[int],

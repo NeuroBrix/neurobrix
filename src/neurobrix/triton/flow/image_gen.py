@@ -25,6 +25,7 @@ Every quantity comes from topology.flow.image_gen / pkg.defaults — no
 model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
+import nbxtensor
 import functools
 import time
 from typing import Any, Dict
@@ -124,7 +125,7 @@ class ImageGenLeg(FlowLeg):
         # ── 1. connector → prompt embeds ─────────────────────────────
         prompt_embeds = self._run(c_conn, hidden_states=gen_hidden)
         neg_embeds = prompt_embeds * 0.0                     # vendor contract
-        cond = Tensor.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
+        cond = nbxtensor.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
 
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
         from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
@@ -166,7 +167,7 @@ class ImageGenLeg(FlowLeg):
                     _log.debug(f"   [image_gen] step {i + 1}/{steps}")
                 continue
             lat_h = latents.to(dtype)
-            lat_in = Tensor.cat([lat_h, lat_h], dim=0)
+            lat_in = nbxtensor.cat([lat_h, lat_h], dim=0)
             t_in = Tensor.from_numpy(
                 np.full((2,), t_f * ts_scale, dtype=np.float32),
                 device=self._dev).to(dtype)

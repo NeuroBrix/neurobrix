@@ -195,7 +195,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 "ZERO FALLBACK: next_token_diffusion produced no audio "
                 f"(emitted {len(emitted_tokens)} tokens, {n_diffusion} diffusion).")
 
-        waveform = audio_chunks[0] if len(audio_chunks) == 1 else Tensor.cat(audio_chunks, -1)  # [1,1,T]
+        waveform = audio_chunks[0] if len(audio_chunks) == 1 else nbxtensor.cat(audio_chunks, -1)  # [1,1,T]
         sr = float(defaults.get("sample_rate", 24000))
         _log.debug(f"   [Output] waveform {list(waveform.shape)} ({waveform.shape[-1] / sr:.2f}s)")
         self.ctx.variable_resolver.resolved["global.output_audio"] = waveform
@@ -463,7 +463,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         sched.set_timesteps(ddpm_steps)
 
         if isinstance(pos_cond_np, Tensor):                               # the KV path: conditions on the device
-            cond_nbx = Tensor.cat([pos_cond_np.to(DType.float32).contiguous(),
+            cond_nbx = nbxtensor.cat([pos_cond_np.to(DType.float32).contiguous(),
                                       neg_cond_np.to(DType.float32).contiguous()], 0)  # [2,H]
         else:
             cond_nbx = Tensor.from_numpy(np.concatenate([pos_cond_np, neg_cond_np], axis=0).astype(np.float32))  # [2,H]
@@ -471,14 +471,14 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
         for i, t in enumerate(sched.timesteps):
             half = speech[:1]                                                # [1,vae]
-            combined = Tensor.cat([half, half], 0)                        # [2,vae]
+            combined = nbxtensor.cat([half, half], 0)                        # [2,vae]
             t_val = float(sched._ts_np[i])
             t_batch = Tensor.from_numpy(np.array([t_val, t_val], dtype=np.float32))  # [2]
             eps = self._head_forward(combined, t_batch, cond_nbx)            # [2,vae]
             cond_eps = eps[:1]
             uncond_eps = eps[1:2]
             half_eps = TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale)
-            eps_full = Tensor.cat([half_eps, half_eps], 0)                # [2,vae]
+            eps_full = nbxtensor.cat([half_eps, half_eps], 0)                # [2,vae]
             out = sched.step(eps_full, t, speech)
             speech = out["prev_sample"] if isinstance(out, dict) else out
         return speech[:1]                                                    # [1,vae]
