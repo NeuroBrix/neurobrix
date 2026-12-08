@@ -19,7 +19,9 @@ def bind_vendor_file(monkeypatch, arch: str, machine=None) -> dict:
     from nbxtensor.backend import capabilities as K
     from nbxtensor.ops import _configs as CF
     from nbxtensor.ops import wrappers as W
-    for mod, name in ((W, "_NBX_HW_PROFILE"), (W, "_NBX_HAS_NATIVE_BF16"), (K, "_BACKEND_HAS_FP64")):
+    from tests.unit._compute_kept import keep_compute
+    keep_compute(monkeypatch)
+    for mod, name in ((K, "_BACKEND_HAS_FP64"),):
         monkeypatch.setattr(mod, name, getattr(mod, name))
     monkeypatch.setattr(CF, "_IN_FORCE", dict(CF._IN_FORCE))
     monkeypatch.setattr(CF, "_UNDOCUMENTED", dict(CF._UNDOCUMENTED))

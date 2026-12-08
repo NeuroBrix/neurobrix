@@ -13,7 +13,12 @@ function, no adaptation layer. This scan lists, in `src/neurobrix` (both branche
               a module-level alias of an imported name, a name the engine imports from nbxtensor for other modules to
               import from it (a re-export), and a parameter no call site ever passes (it is always its default);
   fact        engine code computing a fact nbxtensor exposes: a definition carrying the name of a public nbxtensor fact
-              function (or one of its synonyms, `SYNONYMS`), and a literal table of dtype sizes. A name the library
+              function (or one of its synonyms, `SYNONYMS`) AND computing it, and a literal table of dtype sizes.
+              Ruling 07/12: same name and same body, or a declared equivalence; an equal name alone is a collision.
+              The same body is the engine definition's normalised body (`fact_body_key`: `body_key`'s canonical form
+              with no MIN_DUPLICATE_NODES floor, a one-line fact recomputed identically still counts) equal to the
+              library function's; a recomputation written differently counts when the pair is declared in
+              `DECLARED_FACT_EQUIVALENTS` (`_recomputes_the_fact`); every exception below still applies. A name the library
               itself gives to public functions of more than one of its modules (`read`: backend/device_facts.py,
               backend/device_files.py, ops/certified_index.py) names no one fact, only a verb: it is matched from
               an engine module of the same role only, one whose stem is the stem of the fact's module (an engine
@@ -182,6 +187,11 @@ _MEMORY_FACTS = (
     "memory/trace_replay.py",
     "memory/vmm.py")
 FACT_MODULES = ("dtype", "shape") + _MEMORY_FACTS + ("backend/device_facts.py", "ops/_cost.py")
+#: DECLARED FACT EQUIVALENTS (ruling 07/12): {(engine path relative to the repository, engine qualname or name): the
+#: library "module.function" it computes}. An entry is a recomputation of a library fact WRITTEN DIFFERENTLY (its
+#: normalised body is not the library's) that must still count as a `fact` finding; a body equal to the library's
+#: needs no entry. Each entry is added with the reason it computes that fact, never to silence a finding.
+DECLARED_FACT_EQUIVALENTS: Dict[Tuple[str, str], str] = {}
 #: other names under which the engine has written a library fact (read in the engine before this scan, 2026-10-29)
 SYNONYMS = {
     "element_size": "itemsize", "bytes_per_element": "itemsize", "dtype_bytes": "itemsize", "dtype_nbytes": "itemsize",
@@ -623,16 +633,32 @@ def _params(fn) -> List[str]:
            ([a.vararg.arg] if a.vararg else []) + ([a.kwarg.arg] if a.kwarg else [])
 
 
-def body_key(fn) -> Optional[str]:
-    """The normalised body of `fn`, or None when it is shorter than MIN_DUPLICATE_NODES."""
+def _canonical_body(fn) -> Optional[ast.Module]:
+    """`fn`'s body, docstring dropped, parameters and locals renamed in order of appearance; None when empty."""
     body = _docstring_dropped(fn.body)
     if not body:
         return None
     mod = ast.Module(body=[ast.parse(ast.unparse(s)).body[0] for s in body], type_ignores=[])
-    mod = _Canon(_params(fn)).visit(mod)
-    if sum(1 for _ in ast.walk(mod)) < MIN_DUPLICATE_NODES:
-        return None
+    return _Canon(_params(fn)).visit(mod)
+
+
+def _digest(mod: ast.Module) -> str:
     return hashlib.sha256(ast.dump(mod, include_attributes=False).encode()).hexdigest()[:16]
+
+
+def body_key(fn) -> Optional[str]:
+    """The normalised body of `fn`, or None when it is shorter than MIN_DUPLICATE_NODES."""
+    mod = _canonical_body(fn)
+    if mod is None or sum(1 for _ in ast.walk(mod)) < MIN_DUPLICATE_NODES:
+        return None
+    return _digest(mod)
+
+
+def fact_body_key(fn) -> Optional[str]:
+    """The normalised body of `fn` as `body_key` writes it, with NO size floor: a one-line fact recomputed
+    identically is a recomputation (the fact rule, ruling 07/12); None for an empty body."""
+    mod = _canonical_body(fn)
+    return None if mod is None else _digest(mod)
 
 
 def _door_binding(st: ast.stmt) -> bool:
@@ -817,7 +843,18 @@ def _names_the_fact(lib_name: str, engine_file: Path, homes: Dict[str, Set[str]]
 
 def _library_facts(repo: Path = REPO, library: Path = LIBRARY) -> Dict[str, str]:
     """{public fact function name: its library module} from FACT_MODULES and every `*_cost` declaration."""
-    out = {}
+    return {name: module for name, (module, _) in _library_fact_bodies(repo, library).items()}
+
+
+def _library_fact_bodies(repo: Path = REPO, library: Path = LIBRARY) -> Dict[str, Tuple[str, Set[str]]]:
+    """{public fact function name: (its library module, the `fact_body_key`s of its definitions)}, read as
+    `_library_facts` reads them (the module is the last one read, its bodies every one read)."""
+    out: Dict[str, Tuple[str, Set[str]]] = {}
+
+    def keep(n, p):
+        key = fact_body_key(n)
+        out[n.name] = (_module_name(p, repo, library),
+                       (out[n.name][1] if n.name in out else set()) | ({key} if key else set()))
     for spec in FACT_MODULES:
         target = library / spec
         if not target.exists():
@@ -829,13 +866,20 @@ def _library_facts(repo: Path = REPO, library: Path = LIBRARY) -> Dict[str, str]
                 continue
             for n in tree.body:
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_"):
-                    out[n.name] = _module_name(p, repo, library)
+                    keep(n, p)
     for p in (_py_files(library / "ops") if (library / "ops").is_dir() else []):
         tree = _parse(p)
         for n in (tree.body if tree else []):
             if isinstance(n, ast.FunctionDef) and n.name.endswith("_cost") and not n.name.startswith("_"):
-                out[n.name] = _module_name(p, repo, library)
+                keep(n, p)
     return out
+
+
+def _recomputes_the_fact(node, rel: str, qualname: str, lib: str, module: str, bodies: Set[str]) -> bool:
+    """Whether the engine definition `node` (at `rel`, qualified `qualname`) computes the library fact `module.lib`:
+    its `fact_body_key` is one of the fact's `bodies`, or the pair is in DECLARED_FACT_EQUIVALENTS (ruling 07/12)."""
+    declared = {DECLARED_FACT_EQUIVALENTS.get((rel, qualname)), DECLARED_FACT_EQUIVALENTS.get((rel, node.name))}
+    return f"{module}.{lib}" in declared or fact_body_key(node) in bodies
 
 
 def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, today: Optional[datetime.date] = None,
@@ -1037,7 +1081,8 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                                          "a library name imported through an engine module (a re-export)"))
 
     # 4. fact
-    facts, homes = _library_facts(repo, library), _library_homes(library)
+    fact_bodies, homes = _library_fact_bodies(repo, library), _library_homes(library)
+    facts = {name: module for name, (module, _) in fact_bodies.items()}
     for p, t in eng_trees.items():
         if _torch_branch_reader(p, t, ENGINE):
             continue
@@ -1046,8 +1091,10 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 bare = node.name.lstrip("_")
                 lib = bare if bare in facts else SYNONYMS.get(bare)
+                rel, qn = _rel(p, repo, library), qual.get(id(node), "")
                 if lib and lib in facts and _names_the_fact(lib, p, homes) and pass_through(
-                        node, local.get((_rel(p, repo, library), qual.get(id(node), "")), ())) is None:
+                        node, local.get((rel, qn), ())) is None \
+                        and _recomputes_the_fact(node, rel, qn, lib, facts[lib], fact_bodies[lib][1]):
                     engine_dir = repo / "src" / "neurobrix"
                     if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
                         drift = _drift_pairs(repo) if drift is None else drift

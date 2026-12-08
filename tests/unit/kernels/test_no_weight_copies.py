@@ -14,7 +14,6 @@ import pytest
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.ops import index_wrappers as _nbx_index_wrappers  # the family the moved names live in (M2 split)
@@ -40,7 +39,8 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="a CUDA device is needed"
 def volta_profile(monkeypatch):
     """The engine sets this from the hardware profile at start (V100: no native bf16, so an
     fp32 activation × fp16 weight promotes the B tile in-kernel); the unit test states it."""
-    monkeypatch.setattr(W, "_NBX_HAS_NATIVE_BF16", False)
+    from tests.unit._compute_kept import set_for_test
+    set_for_test(monkeypatch, native_bf16=False)
 
 
 def _d2h(t):
@@ -170,7 +170,7 @@ def test_rms_norm_keeps_the_pre_cast_input_the_certified_rows_ran_with():
 
 def test_the_fp32_internal_wrap_asks_a_widening_wrapper_for_its_output_dtype(monkeypatch):
     from neurobrix.triton import dtype as D
-    from nbxtensor.ops import wrappers as _w
+    from tests.unit._compute_kept import set_for_test
     calls = []
 
     def widening(x, out_dtype=None):
@@ -180,11 +180,11 @@ def test_the_fp32_internal_wrap_asks_a_widening_wrapper_for_its_output_dtype(mon
     eng.compute_dtype = NBXDtype.float16
     eng.graph_dtype = "float16"      # set by __init__ (bb89cde9); the fp16 rule never reads it
     x16 = NBXTensor.from_numpy(np.ones((2, 8), dtype=np.float16))
-    monkeypatch.setattr(_w, "_NBX_ACTIVATIONS_FP16_SAFE", False)
+    set_for_test(monkeypatch, activations_fp16_safe=False)
     with _Count() as c:
         eng._wrap_fp32_internal_compute_dtype_output(widening)(x16)
     assert c.copies == 0 and calls[-1][0] is x16 and calls[-1][1] == NBXDtype.float32, "conservative: fp32 asked, no input copy"
-    monkeypatch.setattr(_w, "_NBX_ACTIVATIONS_FP16_SAFE", True)
+    set_for_test(monkeypatch, activations_fp16_safe=True)
     x32 = NBXTensor.from_numpy(np.ones((2, 8), dtype=np.float32))
     with _Count() as c:
         out = eng._wrap_fp32_internal_compute_dtype_output(widening)(x32)

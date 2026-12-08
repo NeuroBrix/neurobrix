@@ -28,7 +28,7 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) != 2 or argv[0] != "draft":
         print(__doc__); return 2
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
+    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
     draft = Path(argv[1])
     engine = C.directory()

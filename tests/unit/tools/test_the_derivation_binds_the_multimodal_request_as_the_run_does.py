@@ -54,8 +54,9 @@ def census_hardware(monkeypatch):
     from nbxtensor.backend import launcher as _launcher
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import _configs
-    for mod, name in ((W, "_NBX_HW_PROFILE"), (W, "_NBX_HAS_NATIVE_BF16"), (_nbx_capabilities, "_BACKEND_HAS_FP64"),
-                      (_launcher, "_TARGET")):
+    from tests.unit._compute_kept import keep_compute
+    keep_compute(monkeypatch)
+    for mod, name in ((_nbx_capabilities, "_BACKEND_HAS_FP64"), (_launcher, "_TARGET")):
         monkeypatch.setattr(mod, name, getattr(mod, name))
     monkeypatch.setattr(_configs, "_ACTIVE_PROFILE", dict(_configs._ACTIVE_PROFILE))
     prof = load_profile(HARDWARE)
