@@ -26,7 +26,7 @@ def test_every_backend_has_a_torch_name_and_a_heap_answer():
 
 
 def test_the_internal_token_is_not_what_torch_is_told():
-    """`NBXTensor._device` is the string "cuda" on every backend by design.
+    """`Tensor._device` is the string "cuda" on every backend by design.
     The bridge must not pass that token through."""
     assert _ti._TORCH_DEVICE_BY_BACKEND["metal"] == "mps"
     # torch's ROCm build answers to "cuda"; only Apple differs
@@ -50,7 +50,7 @@ def test_an_unknown_backend_refuses_by_name(monkeypatch):
 def test_the_bridge_carries_the_values_on_this_machine():
     """The real call, on whatever backend this machine has."""
     a = np.arange(1, 9, dtype=np.float32).reshape(2, 4)
-    t = nt.NBXTensor.from_numpy(np.ascontiguousarray(a))
+    t = nt.Tensor.from_numpy(np.ascontiguousarray(a))
     out = _ti.nbx_to_torch(t)
     assert out.flatten().tolist() == a.ravel().tolist()
     assert str(out.device).startswith(
@@ -58,7 +58,7 @@ def test_the_bridge_carries_the_values_on_this_machine():
 
 
 def test_an_empty_tensor_still_crosses():
-    t = nt.NBXTensor.from_numpy(np.zeros((0, 4), dtype=np.float32))
+    t = nt.Tensor.from_numpy(np.zeros((0, 4), dtype=np.float32))
     out = _ti.nbx_to_torch(t)
     assert tuple(out.shape) == (0, 4)
 
@@ -71,18 +71,18 @@ def test_every_dtype_crosses_including_the_one_numpy_cannot_name():
     absent from that table. Either way a bf16 tensor would not arrive, and
     bf16 is what most of the hub runs in.
     """
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
 
     a = np.arange(1, 9, dtype=np.float32).reshape(2, 4)
-    src = nt.NBXTensor.from_numpy(np.ascontiguousarray(a))
+    src = nt.Tensor.from_numpy(np.ascontiguousarray(a))
     expected = a.ravel().tolist()
 
-    for nbx_dt in (NBXDtype.float32, NBXDtype.float16, NBXDtype.bfloat16):
+    for nbx_dt in (DType.float32, DType.float16, DType.bfloat16):
         out = _ti.nbx_to_torch(src.to(nbx_dt))
         assert out.float().flatten().tolist() == expected, f"{nbx_dt} lost its values"
         assert out.dtype == _ti.nbx_dtype_to_torch(nbx_dt)
 
 
 def test_bool_survives_the_crossing():
-    b = nt.NBXTensor.from_numpy(np.array([[True, False], [False, True]]))
+    b = nt.Tensor.from_numpy(np.array([[True, False], [False, True]]))
     assert _ti.nbx_to_torch(b).flatten().tolist() == [True, False, False, True]

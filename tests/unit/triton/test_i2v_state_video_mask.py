@@ -1,7 +1,7 @@
 """Unit test: triton state_video_mask i2v conditioning mirror (R30).
 
 Semantic-parity gate for the Allegro-TI2V `layout: state_video_mask` style:
-the triton NBXTensor brick (`neurobrix.triton.i2v_conditioning`) must produce
+the triton Tensor brick (`neurobrix.triton.i2v_conditioning`) must produce
 the SAME condition tensor as the compiled brick
 (`neurobrix.core.runtime.resolution.i2v_conditioning`) —
 [B, C + ratio, T, lh, lw], channels [latent(C) then folded mask(ratio)], mask
@@ -11,8 +11,8 @@ indices (default [0]) which are 0.
 Structure:
   - CPU tests (always run): spec normalization parity, host folded-mask
     bit-parity vs the compiled torch build, fold-constraint raise parity.
-  - GPU test (skips gracefully when CUDA is unavailable — NBXTensor is
-    CUDA-backed): full triton build_condition on NBXTensor, downloaded and
+  - GPU test (skips gracefully when CUDA is unavailable — Tensor is
+    CUDA-backed): full triton build_condition on Tensor, downloaded and
     diffed bit-exactly against the compiled CPU reference.
 
 Runnable two ways:
@@ -168,16 +168,16 @@ def _cuda_available() -> bool:
 def test_triton_build_condition_bit_parity(tmp_path):
     if not _cuda_available():
         import pytest
-        pytest.skip("NBXTensor is CUDA-backed and no GPU is available; "
+        pytest.skip("Tensor is CUDA-backed and no GPU is available; "
                     "structural parity is covered by the CPU tests above "
                     "(spec + host mask + latent pass-through, bit-exact)")
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     ref = _compiled_reference(tmp_path, _spec(), _NUM_FRAMES)
 
     ctx = _make_ctx(tmp_path)
     ctx.variable_resolver.resolved["vae_encoder.output_0"] = (
-        NBXTensor.from_numpy(_latent_np()))
+        Tensor.from_numpy(_latent_np()))
     cond = triton_i2v.build_condition(ctx, _spec(), _NUM_FRAMES)
     assert cond is not None
     got = cond.numpy()
@@ -190,12 +190,12 @@ def test_triton_build_condition_bit_parity(tmp_path):
 def test_triton_latent_t_mismatch_raises(tmp_path):
     if not _cuda_available():
         import pytest
-        pytest.skip("NBXTensor is CUDA-backed and no GPU is available")
-    from nbxtensor.tensor import NBXTensor
+        pytest.skip("Tensor is CUDA-backed and no GPU is available")
+    from nbxtensor import Tensor
 
     ctx = _make_ctx(tmp_path)
     ctx.variable_resolver.resolved["vae_encoder.output_0"] = (
-        NBXTensor.from_numpy(_latent_np()))  # latent_T=22
+        Tensor.from_numpy(_latent_np()))  # latent_T=22
     # num_frames=44 -> folded latent_T=11 != encoded 22: compiled raises via
     # torch.cat dim validation; the mirror enforces the contract explicitly.
     try:

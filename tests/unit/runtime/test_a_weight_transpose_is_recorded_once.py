@@ -72,11 +72,11 @@ def test_the_shadow_shapes_a_stamped_weight_as_its_file():
         device = "mps:0"
 
     import nbxtensor.tensor as nt
-    real = nt.NBXTensor
-    nt.NBXTensor = _FakeNBX
+    real = nt.Tensor
+    nt.Tensor = _FakeNBX
     try:
         census._shadow_params_for(_Exec(), "/nowhere", "c")
     finally:
-        nt.NBXTensor = real
+        nt.Tensor = real
     assert captured["shape"] == (10240, 4096), (
         f"the shadow shaped the weight {captured['shape']}: the bind's .t() will transpose it twice")

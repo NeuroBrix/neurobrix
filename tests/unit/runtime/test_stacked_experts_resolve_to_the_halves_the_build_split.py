@@ -12,7 +12,7 @@ What this test would do if the code were wrong: swapping the halves, reading the
 slab along the wrong axis, or dropping the transpose changes the data_ptr / shape /
 strides the grouped GEMM is handed — each is checked exactly, for both geometries
 and both gate offsets. A spec without its geometry is refused by name (the reader
-never assumes one). Views are NBXTensor select/narrow/t on a shadow allocation (no
+never assumes one). Views are Tensor select/narrow/t on a shadow allocation (no
 card, no kernel: the census's own door)."""
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import pytest
 
 SCRIPT = r'''
 from neurobrix.triton import census; census.install()
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
 E, F, H = 3, 4, 5
 elem = 2
@@ -36,8 +36,8 @@ def attrs(in_axis, g_off, out_in_axis):
             "expert_gate_weight_ids": [], "expert_up_weight_ids": [], "expert_down_weight_ids": []}
 
 # granite: W_in [E, 2F, H] rows, W_out [E, H, F]
-w_in = NBXTensor.empty((E, 2 * F, H), "float16", 0)
-w_out = NBXTensor.empty((E, H, F), "float16", 0)
+w_in = Tensor.empty((E, 2 * F, H), "float16", 0)
+w_out = Tensor.empty((E, H, F), "float16", 0)
 for g_off in (0, F):
     gate, up, down = expert_weight_lists(attrs(1, g_off, 1), {"in": w_in, "out": w_out}.get)
     assert len(gate) == len(up) == len(down) == E
@@ -52,8 +52,8 @@ for g_off in (0, F):
 print("GRANITE OK")
 
 # Qwen3-VL (transformers 4.57): W_in [E, H, 2F] columns, W_out [E, F, H]
-w_in = NBXTensor.empty((E, H, 2 * F), "float16", 0)
-w_out = NBXTensor.empty((E, F, H), "float16", 0)
+w_in = Tensor.empty((E, H, 2 * F), "float16", 0)
+w_out = Tensor.empty((E, F, H), "float16", 0)
 for g_off in (0, F):
     gate, up, down = expert_weight_lists(attrs(0, g_off, 0), {"in": w_in, "out": w_out}.get)
     for e in range(E):

@@ -4,7 +4,7 @@ real-esrgan-x8 compiled died at `aten.leaky_relu::0`: `'Tensor' object has
 no attribute '_device_idx'`. The interceptor's size test came FIRST, so a
 torch tensor below the 1 GB threshold fell to `return _fn(x, ...)` and handed
 the NBX/triton wrapper (`wrappers.leaky_relu`) a torch tensor, whose
-`NBXTensor.empty_like` reads `_device_idx`. The op-level tiling engine runs
+`Tensor.empty_like` reads `_device_idx`. The op-level tiling engine runs
 in compiled and sequential modes, where tensors are torch — so a small
 activation on the tiled path crashed.
 
@@ -67,18 +67,18 @@ def test_a_noncontiguous_big_torch_tensor_falls_out_of_place():
 
 def test_the_nbx_path_is_unchanged_below_and_above():
     """The NBX branch (the shared tiling the Triton engine uses): below → out-of-place, above+contiguous → out=x. The
-    interceptor checks isinstance(x, NBXTensor): the real type, with a tiny tensor."""
-    from nbxtensor.tensor import NBXTensor
+    interceptor checks isinstance(x, Tensor): the real type, with a tiny tensor."""
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     if DeviceAllocator.device_count() <= 0:
         pytest.skip("the NBX branch needs a device the wrapper can launch on")
     import numpy as np
     from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine as SharedEngine
-    x = NBXTensor.from_numpy(np.random.randn(8, 16).astype(np.float32))
+    x = Tensor.from_numpy(np.random.randn(8, 16).astype(np.float32))
     fn_small = _interceptor(min_bytes=GB, engine=SharedEngine)
     out = fn_small(x, 0.01)                       # below threshold: out-of-place
     assert out.data_ptr() != x.data_ptr()
     fn_big = _interceptor(min_bytes=1, engine=SharedEngine)
-    x2 = NBXTensor.from_numpy(np.random.randn(8, 16).astype(np.float32))
+    x2 = Tensor.from_numpy(np.random.randn(8, 16).astype(np.float32))
     out2 = fn_big(x2, 0.01)                       # above + contiguous: in place
     assert out2.data_ptr() == x2.data_ptr()

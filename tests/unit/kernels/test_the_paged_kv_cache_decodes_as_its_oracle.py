@@ -17,8 +17,8 @@ import ctypes
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
+from nbxtensor import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.paged_kv import PagedKVCache
 
@@ -38,14 +38,14 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 
 def _d2h(t):
     n = t.numel()
-    sz = 2 if t._dtype == NBXDtype.float16 else 4
+    sz = 2 if t._dtype == DType.float16 else 4
     buf = (ctypes.c_char * (n * sz))()
     DeviceAllocator.memcpy(ctypes.addressof(buf), t.data_ptr(), n * sz, kind=2)
     return np.frombuffer(bytes(buf), dtype=np.float16 if sz == 2 else np.float32).copy()
 
 
 def _t(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x))
+    return Tensor.from_numpy(np.ascontiguousarray(x))
 
 
 def _oracle(q, k, v, scale):
@@ -87,7 +87,7 @@ def _request(cache, rng, b, h, h_kv, d, prompt, steps, layers):
 ])
 def test_a_request_decodes_as_the_oracle_over_its_own_positions(b, h, h_kv, d, prompt, steps, budget):
     cache = PagedKVCache(num_layers=2, num_kv_heads=h_kv, k_head_dim=d, v_head_dim=d, max_cache_len=4096,
-                               dtype=NBXDtype.float16, page_tokens=64, async_release=False, decode_budget=budget)
+                               dtype=DType.float16, page_tokens=64, async_release=False, decode_budget=budget)
     worst = _request(cache, np.random.default_rng(0), b, h, h_kv, d, prompt, steps, 2)
     assert worst < BOUND, f"relative error {worst:.2e} against float64"
     assert cache.get_cache_len() == prompt + steps
@@ -95,7 +95,7 @@ def test_a_request_decodes_as_the_oracle_over_its_own_positions(b, h, h_kv, d, p
 
 def test_the_cache_holds_its_granted_pages_only_and_clear_returns_them():
     cache = PagedKVCache(num_layers=2, num_kv_heads=8, k_head_dim=128, v_head_dim=128, max_cache_len=8192,
-                               dtype=NBXDtype.float16, page_tokens=64, async_release=False, decode_budget=16)
+                               dtype=DType.float16, page_tokens=64, async_release=False, decode_budget=16)
     rng = np.random.default_rng(1)
     _request(cache, rng, 1, 32, 8, 128, 200, 3, 2)
     per_layer_page = 8 * 64 * (128 + 128) * 2
@@ -114,7 +114,7 @@ def test_a_request_of_another_batch_repages_the_cleared_cache():
     if not _has_gpu():
         pytest.skip("no device")
     cache = PagedKVCache(num_layers=2, num_kv_heads=2, k_head_dim=64, v_head_dim=64, max_cache_len=4096,
-                               dtype=NBXDtype.float16, page_tokens=64, async_release=False, decode_budget=0)
+                               dtype=DType.float16, page_tokens=64, async_release=False, decode_budget=0)
     rng = np.random.default_rng(3)
     assert _request(cache, rng, 1, 16, 2, 64, 70, 3, 2) < BOUND
     gen = cache.generation
@@ -142,7 +142,7 @@ def test_a_decoder_spread_over_two_cards_decodes_each_layer_on_its_own(prompt, s
     its first decode (2026-10-27). Red with one device: the fault, or the refusal of a K arriving elsewhere."""
     b, h, h_kv, d, layers = 1, 16, 2, 64, 2
     cache = PagedKVCache(num_layers=layers, num_kv_heads=h_kv, k_head_dim=d, v_head_dim=d, max_cache_len=4096,
-                               dtype=NBXDtype.float16, page_tokens=64, async_release=False, decode_budget=budget)
+                               dtype=DType.float16, page_tokens=64, async_release=False, decode_budget=budget)
     rng = np.random.default_rng(5)
     scale = 1.0 / np.sqrt(d)
 

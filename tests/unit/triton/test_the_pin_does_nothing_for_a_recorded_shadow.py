@@ -60,9 +60,9 @@ def test_a_recorded_shadow_is_pinned_as_nothing():
     _metal_or_skip()
     p = _run("""
         import neurobrix
-        from nbxtensor.dtype.nbx_dtype import NBXDtype; from nbxtensor.tensor import NBXTensor
+        from nbxtensor import DType; from nbxtensor import Tensor
         from nbxtensor.backend import triton_ext_driver as drv
-        t = NBXTensor.empty((4, 64, 32), dtype=NBXDtype.bfloat16)
+        t = Tensor.empty((4, 64, 32), dtype=DType.bfloat16)
         v = t.select(0, 1)
         with drv.pinned_addresses(v):
             a = drv.pinned_gpu_address(v.data_ptr())

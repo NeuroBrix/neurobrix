@@ -215,9 +215,9 @@ def test_an_error_that_is_no_device_oom_or_an_unarmed_run_fails_as_before():
 
 def test_each_engine_knows_its_device_oom_from_its_own_facts():
     """compiled: torch's typed OutOfMemoryError, or the message the vendor file declares (Apple: MPS raises it untyped);
-    triton: the allocator's DeviceOOMError — anywhere in the chain the sequences raise."""
+    triton: the allocator's OutOfDeviceMemory — anywhere in the chain the sequences raise."""
     import torch
-    from nbxtensor.memory.allocator import DeviceOOMError
+    from nbxtensor.errors import OutOfDeviceMemory
     from neurobrix.cli.commands.run import arm_replan
 
     def armed(mode, brand, arch, dev):
@@ -242,7 +242,7 @@ def test_each_engine_knows_its_device_oom_from_its_own_facts():
     assert cuda(wrapped(torch.OutOfMemoryError("CUDA out of memory.")))
     assert not cuda(wrapped(RuntimeError("MPS backend out of memory")))      # a message another vendor declares
     tri = armed("triton", "nvidia", "volta", "cuda:0")
-    assert tri(wrapped(DeviceOOMError("GPU malloc failed (error 2) for 8589934592 bytes")))
+    assert tri(wrapped(OutOfDeviceMemory("GPU malloc failed (error 2) for 8589934592 bytes")))
     assert not tri(wrapped(torch.OutOfMemoryError("CUDA out of memory.")))
 
 
@@ -306,9 +306,9 @@ def test_the_triton_recovery_imports_no_torch():
     code = ("import sys, types; sys.modules['torch'] = None\n"
             "from neurobrix.cli.commands.run import arm_replan\n"
             "from neurobrix.core.runtime.executor import RuntimeExecutor\n"
-            "from nbxtensor.memory.allocator import DeviceOOMError\n"
+            "from nbxtensor.errors import OutOfDeviceMemory\n"
             "ex = types.SimpleNamespace()\n"
             "arm_replan(ex, 'triton', None, types.SimpleNamespace(devices=[]), None, None, None, None)\n"
-            "assert ex.replan.is_device_oom(DeviceOOMError('GPU malloc failed'))\n")
+            "assert ex.replan.is_device_oom(OutOfDeviceMemory('GPU malloc failed'))\n")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-2000:]

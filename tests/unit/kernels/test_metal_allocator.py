@@ -27,7 +27,7 @@ from nbxtensor.backend import metal_device
 from nbxtensor import tensor as nbx_tensor
 import nbxtensor.backend.runtime as _nbx_runtime
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _on_metal() -> bool:
@@ -176,12 +176,12 @@ def test_an_allocation_past_the_device_budget_refuses():
     device's own ceiling (`MetalMemory.budget`) instead of letting a fill loop
     take the user's RAM — the device keeps no account of its own."""
     from nbxtensor.memory.metal import MetalMemory
-    from nbxtensor.tensor import DeviceOOMError
+    from nbxtensor.errors import OutOfDeviceMemory
     runtime = metal_device.runtime()
     assert not hasattr(runtime, "_live_bytes"), "a second account of the device's bytes"
     rc, cap = MetalMemory(runtime).budget()
     assert rc == 0 and cap == runtime.budget_bytes() > 0
-    with pytest.raises(DeviceOOMError):
+    with pytest.raises(OutOfDeviceMemory):
         DeviceAllocator.alloc_device(cap + (1 << 20))
 
 
@@ -276,7 +276,7 @@ def test_numpy_round_trip_is_bit_exact(dtype, shape):
     else:
         source = (rng.randn(*shape) * 100).astype(dtype)
 
-    tensor = NBXTensor.from_numpy(source)
+    tensor = Tensor.from_numpy(source)
     got = tensor.numpy()
     assert got.dtype == source.dtype
     assert got.shape == source.shape

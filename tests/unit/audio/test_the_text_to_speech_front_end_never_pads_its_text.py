@@ -45,12 +45,12 @@ def _never_padded(n, ids, lengths, mask, resolved):
 def test_the_triton_front_end_hands_the_text_at_its_own_length(monkeypatch, n):
     from neurobrix.triton import audio_frontend as fe
 
-    class Host:                        # stands for NBXTensor.from_numpy: the test needs no device
+    class Host:                        # stands for Tensor.from_numpy: the test needs no device
         @staticmethod
         def from_numpy(a):
             return np.asarray(a)
 
-    monkeypatch.setattr(fe, "NBXTensor", Host)
+    monkeypatch.setattr(fe, "Tensor", Host)
     monkeypatch.setattr(fe, "_set_device_for", lambda ctx: None)
     monkeypatch.setattr(fe, "_load_voicepack_np", lambda engine, count: None)
     _a_text_of(monkeypatch, n)

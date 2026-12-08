@@ -82,17 +82,17 @@ E, TOP_K, H, F = 8, 2, 64, 32
 
 def _card():
     pytest.importorskip("triton")
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     try:
-        NBXTensor.from_numpy(np.zeros(1, np.float16))
+        Tensor.from_numpy(np.zeros(1, np.float16))
     except Exception as exc:                                # no card: the op-level probe is skipped
         pytest.skip(f"no card: {exc}")
 
 
 def _host(arr):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
-    t = NBXTensor.empty_cpu(arr.shape, NBXDtype.float16)
+    from nbxtensor import DType
+    from nbxtensor import Tensor
+    t = Tensor.empty_cpu(arr.shape, DType.float16)
     ctypes.memmove(t.data_ptr(), np.ascontiguousarray(arr).ctypes.data, arr.nbytes)
     return t
 
@@ -109,12 +109,12 @@ def _problem(tokens, seed):
 
 
 def _run(h, logits, g, u, d, store=None, key=""):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.triton.moe import execute_moe_fused
     from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     _bind_hardware_profile()      # the card's profile, as a run binds it: the kernels' bounds are its facts
-    mk = _host if store is not None else NBXTensor.from_numpy
-    out = execute_moe_fused(NBXTensor.from_numpy(logits), NBXTensor.from_numpy(h),
+    mk = _host if store is not None else Tensor.from_numpy
+    out = execute_moe_fused(Tensor.from_numpy(logits), Tensor.from_numpy(h),
                             [mk(x) for x in g], [mk(x) for x in u], [mk(x) for x in d],
                             top_k=TOP_K, num_experts=E, norm_topk_prob=False, cache_key=key,
                             expert_store=store, expert_layer="L" if store is not None else None)

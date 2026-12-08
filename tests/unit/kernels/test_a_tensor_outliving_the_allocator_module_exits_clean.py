@@ -9,15 +9,15 @@ import sys
 import pytest
 
 import nbxtensor.memory.allocator as allocator_module
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def test_a_tensor_freed_after_the_allocator_module_is_cleared_raises_nothing(monkeypatch):
     if DeviceAllocator.device_count() == 0:
         pytest.skip("no device")
-    t = NBXTensor.zeros((1024,), NBXDtype.float32, "cuda:0")
+    t = Tensor.zeros((1024,), DType.float32, "cuda:0")
     seen = []
     monkeypatch.setattr(sys, "unraisablehook", lambda u: seen.append(u))
     monkeypatch.setattr(allocator_module, "DeviceAllocator", None)     # as interpreter teardown leaves the module

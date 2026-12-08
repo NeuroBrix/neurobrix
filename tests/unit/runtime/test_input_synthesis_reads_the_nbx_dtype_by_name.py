@@ -1,9 +1,9 @@
-"""Triton-path input synthesis reads an NBXTensor's dtype by NAME, not value.
+"""Triton-path input synthesis reads a Tensor's dtype by NAME, not value.
 
 `InputSynthesizer.synthesize_missing_inputs` derives the dtype of a
 synthesized input from an existing input tensor. On the Triton path the
-existing input is an NBXTensor, and the dtype was read as
-`str(val.nbx_dtype).split(".")[-1]`. `NBXDtype` is an IntEnum, so `str()`
+existing input is a Tensor, and the dtype was read as
+`str(val.nbx_dtype).split(".")[-1]`. `DType` is an IntEnum, so `str()`
 yields the enum's VALUE ("0"/"1"/"2"), not "float16"/"bfloat16"/"float32".
 `_np_dtype("0")` then raises `data type '' not understood` (numpy reads the
 leading digit as a byte count with no type letter).
@@ -15,7 +15,7 @@ PixArt-XL and CogVideoX-2b both died in `_full2` on the `from_dimensions`
 resolution input.
 
 The fix reads `val.nbx_dtype.name`. Model-free: the synthesizer is driven
-directly with an NBXTensor input and a `from_dimensions` rule.
+directly with a Tensor input and a `from_dimensions` rule.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from neurobrix.core.runtime.resolution.input_synthesizer import InputSynthesizer
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 class _Resolver:
@@ -52,8 +52,8 @@ def _synth():
 ])
 def test_a_synthesized_input_takes_the_named_dtype_of_an_nbx_input(np_dtype, want):
     synth = _synth()
-    # one existing NBXTensor input → the dtype is read off its nbx_dtype
-    existing = NBXTensor.from_numpy(np.zeros((1, 8), dtype=np_dtype))
+    # one existing Tensor input → the dtype is read off its nbx_dtype
+    existing = Tensor.from_numpy(np.zeros((1, 8), dtype=np_dtype))
     inputs = {"hidden_states": existing}
 
     out = synth.synthesize_missing_inputs("transformer", inputs)

@@ -30,12 +30,12 @@ except ModuleNotFoundError:  # script-mode under a pytest-less GPU venv
     pytest = _NoPytest()  # type: ignore
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _gpu_available() -> bool:
     try:
-        t = NBXTensor.empty((8,), "float32")
+        t = Tensor.empty((8,), "float32")
         del t
         return True
     except Exception:
@@ -77,7 +77,7 @@ def test_oom_still_raises_when_nothing_reclaimable():
     free = DeviceAllocator.device_free_bytes()
     assert free > 0
     try:
-        NBXTensor.empty(((free + 4 * CHUNK) // 4,), "float32")
+        Tensor.empty(((free + 4 * CHUNK) // 4,), "float32")
         raise AssertionError("expected RuntimeError OOM")
     except RuntimeError as e:
         assert "GPU malloc failed" in str(e)

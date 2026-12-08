@@ -1,6 +1,6 @@
 """The census shadow's `from_numpy` stand-in takes every parameter the real one takes.
 
-`NBXTensor.from_numpy` grew a `device` argument (89a2cbb5c, 2026-11-12); the shadow kept the old signature and every
+`Tensor.from_numpy` grew a `device` argument (89a2cbb5c, 2026-11-12); the shadow kept the old signature and every
 walked census died at its first host array (TinyLlama on the Mac: "_from_numpy_shadow() got an unexpected keyword
 argument 'device'"). The shadow wraps the real function, so the two signatures are compared — the next parameter the
 real one grows turns this red before a census does. Run in a subprocess: `census.install` patches the process for good.
@@ -19,11 +19,11 @@ import pytest
 
 PROBE = """
 import inspect
-from nbxtensor.tensor import NBXTensor
-real = list(inspect.signature(NBXTensor.from_numpy).parameters)
+from nbxtensor import Tensor
+real = list(inspect.signature(Tensor.from_numpy).parameters)
 from neurobrix.triton import census
 census.install(hardware="default-ff6008b7")
-shadow = list(inspect.signature(NBXTensor.from_numpy).parameters)
+shadow = list(inspect.signature(Tensor.from_numpy).parameters)
 print(real, shadow)
 assert shadow == real, (shadow, real)
 """

@@ -20,7 +20,8 @@ import pytest
 
 import nbxtensor.tensor as nt
 import nbxtensor.backend.runtime as _nbx_runtime
-from nbxtensor.memory.allocator import DeviceAllocator, DeviceOOMError
+from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.errors import OutOfDeviceMemory
 
 _OOM = 2   # cudaErrorMemoryAllocation
 
@@ -64,7 +65,7 @@ def test_a_refused_malloc_raises_and_never_drains_the_deferred_queue(monkeypatch
         return 2 << 30          # what the old rescue would have reported freed
 
     monkeypatch.setattr(DeviceAllocator, "_oom_reclaim_hooks", [queue_holding_2_gb])
-    with pytest.raises(DeviceOOMError) as info:
+    with pytest.raises(OutOfDeviceMemory) as info:
         DeviceAllocator.alloc_device(512 << 20, dev_idx=0)
     assert drained == [], "the allocator drained the deferred queue to rescue a refused malloc"
     assert rt.mallocs == 1, "the allocator retried a refused malloc"
@@ -76,7 +77,7 @@ def test_the_hot_loops_oom_line_states_the_ask_the_queue_and_its_price():
     from neurobrix.triton.sequence import _deferred_drain_context
 
     mb = 1024 * 1024
-    oom = DeviceOOMError("GPU malloc failed (error 2) for 536870912 bytes", requested=512 * mb)
+    oom = OutOfDeviceMemory("GPU malloc failed (error 2) for 536870912 bytes", requested=512 * mb)
     inside = _deferred_drain_context(oom, 1605 * mb, 2_000_000_000)
     assert "asked 512 MB" in inside
     assert "holding 1,605 MB" in inside and "1,907 MB priced for it (the profile's drain cliff)" in inside

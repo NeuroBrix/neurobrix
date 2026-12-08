@@ -27,11 +27,11 @@ def test_the_census_derives_a_chain_conv_at_every_band_height():
     import collections
     import derived_census as D
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     shapes = {"x": [1, 512, 1408, 1216], "w": [512, 512, 3, 3]}
     op = {"op_type": "aten::convolution", "input_tensor_ids": ["x", "w"], "output_tensor_ids": ["y"],
           "attributes": {"stride": [1, 1], "padding": [1, 1], "dilation": [1, 1], "groups": 1}}
-    dt = lambda t: NBXDtype.float32
+    dt = lambda t: DType.float32
     contract = type("C", (), {"fp32_op_uids": frozenset(), "narrow_op_uids": frozenset(), "safe": False})()
     kw = dict(kind="aten::convolution", uid="conv::49", o=op, ins=["x", "w"], shape=lambda t: shapes[t], dt=dt, LK=LK,
               contract=contract, cdtype="float32", has_native_bf16=False, sdpa_budget_bytes=0, sdpa_min_rows=1,

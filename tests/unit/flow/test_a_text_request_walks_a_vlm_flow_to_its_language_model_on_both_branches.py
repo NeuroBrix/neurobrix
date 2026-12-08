@@ -109,7 +109,7 @@ def test_the_triton_branch_walks_a_text_request_to_its_language_model(rank, tmp_
     monkeypatch.setattr(tvlm, "CombinedSampler", lambda cfg: None)
     monkeypatch.setattr(tvlm, "_effective_sampling", lambda ctx, defaults: ({}, set()))
     monkeypatch.setattr(tvlm, "enforce_sampling_support", lambda *a, **k: None)
-    monkeypatch.setattr(tvlm, "NBXTensor", types.SimpleNamespace(from_numpy=lambda a: a))
+    monkeypatch.setattr(tvlm, "Tensor", types.SimpleNamespace(from_numpy=lambda a: a))
     monkeypatch.setattr(decoder_cache, "DecodeSteps", _Steps)
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: None)
 

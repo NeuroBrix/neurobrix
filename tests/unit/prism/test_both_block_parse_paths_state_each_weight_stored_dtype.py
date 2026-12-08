@@ -139,8 +139,8 @@ def test_both_readers_give_every_shared_dtype_the_same_name_and_width():
         assert TORCH_DTYPES.from_safetensors(code) == NBX_DTYPES.from_safetensors(code), code
         assert TORCH_DTYPES.itemsize(TORCH_DTYPES.from_safetensors(code)) == NBX_DTYPES.itemsize(
             NBX_DTYPES.from_safetensors(code)), code
-    from nbxtensor.dtype.nbx_dtype import NBXDtype      # `held_dtype` hands the held widths an enum member
-    for member in NBXDtype:
+    from nbxtensor import DType      # `held_dtype` hands the held widths an enum member
+    for member in DType:
         assert TORCH_DTYPES.itemsize(member) == NBX_DTYPES.itemsize(member), member
         assert TORCH_DTYPES.canonical_name(member) == NBX_DTYPES.canonical_name(member), member
 

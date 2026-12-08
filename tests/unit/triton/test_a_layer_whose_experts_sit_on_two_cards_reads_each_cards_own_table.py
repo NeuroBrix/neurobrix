@@ -27,7 +27,7 @@ import pytest
 
 pytest.importorskip("triton")
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 
 E, K_, H, F, T = 4, 2, 64, 32, 6
 
@@ -64,12 +64,12 @@ def test_each_card_reads_its_own_table(routed, needs_device, declared_profile):
     up = (rng.standard_normal((E, F, H)) * 0.1).astype(np.float16)
     down = (rng.standard_normal((E, H, F)) * 0.1).astype(np.float16)
 
-    hs, gs = NBXTensor.from_numpy(h), NBXTensor.from_numpy(probs)      # the first allocation: no card -> skipped
+    hs, gs = Tensor.from_numpy(h), Tensor.from_numpy(probs)      # the first allocation: no card -> skipped
     here = hs._device_idx
     other = next(d for d in range(DeviceAllocator.device_count()) if d != here)
 
     def on_cards(w):
-        return [NBXTensor.from_numpy(w[e]) if e % 2 == 0 or routed == "one_card" else transfer_tensor(NBXTensor.from_numpy(w[e]), other)
+        return [Tensor.from_numpy(w[e]) if e % 2 == 0 or routed == "one_card" else transfer_tensor(Tensor.from_numpy(w[e]), other)
                 for e in range(E)]
     lists = [on_cards(w) for w in (gate, up, down)]
     DeviceAllocator.set_device(here)

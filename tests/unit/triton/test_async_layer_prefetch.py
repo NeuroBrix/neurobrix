@@ -1,7 +1,7 @@
 """Cardless unit tests for AsyncLayerPrefetcher and Zero3 async double/N-buffering.
 
 100% CPU-only (no GPU required): tests `AsyncLayerPrefetcher` with both mock
-tensors and real `nbxtensor.memory.NBXStream` / `NBXEvent` (backed by fake
+tensors and real `nbxtensor.memory.Stream` / `Event` (backed by fake
 stream/event ops), integration with Prism's `ResidencyPlan.prefetch_depth` and
 `Zero3Strategy`, and enforces the zero-Torch AST invariant across
 `src/neurobrix/triton/**/*.py`.
@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Tuple
 import pytest
 
 from tests.unit.separation import sepc_copy_marks
-from nbxtensor.memory import NBXEvent, NBXStream
+from nbxtensor import Event, Stream
 from neurobrix.core.state.residency_tier import ResidencyPlan
 from neurobrix.triton.strategies.async_prefetch import (
     AsyncLayerPrefetcher,
@@ -31,7 +31,7 @@ from neurobrix.triton.strategies.zero3 import Zero3Strategy
 # ---------------------------------------------------------------------------
 
 class FakeStreamOps:
-    """Cardless backend ops for real `NBXStream` and `NBXEvent` objects."""
+    """Cardless backend ops for real `Stream` and `Event` objects."""
 
     def __init__(self) -> None:
         self._next_stream = 100
@@ -100,7 +100,7 @@ class FakeHostTensor:
         self.log = log if log is not None else []
 
     @property
-    def is_pinned(self) -> bool:      # the library's NBXTensor.is_pinned: a property
+    def is_pinned(self) -> bool:      # the library's Tensor.is_pinned: a property
         return self._pinned
 
     def to_cuda(self, device_idx: int = 0) -> "FakeHostTensor":
@@ -144,7 +144,7 @@ def test_prefetch_depth_zero_is_synchronous_with_zero_stream_overhead():
 
 
 # ---------------------------------------------------------------------------
-# 2. prefetch_depth == 1 (double-buffering over real NBXStream / NBXEvent)
+# 2. prefetch_depth == 1 (double-buffering over real Stream / Event)
 # ---------------------------------------------------------------------------
 
 def test_prefetch_depth_one_double_buffering_with_nbx_stream_and_event():
@@ -154,7 +154,7 @@ def test_prefetch_depth_one_double_buffering_with_nbx_stream_and_event():
     prefetcher = AsyncLayerPrefetcher(
         prefetch_depth=1,
         device="cuda:1",
-        stream_factory=lambda idx: NBXStream(idx, _ops=ops),
+        stream_factory=lambda idx: Stream(idx, _ops=ops),
         backend_name="cuda",
     )
 
@@ -169,7 +169,7 @@ def test_prefetch_depth_one_double_buffering_with_nbx_stream_and_event():
     assert ("record_event", 500, 100) in ops.log
 
     # Compute stream waits on the readiness event without blocking host
-    compute_stream = NBXStream(1, _ops=ops)
+    compute_stream = Stream(1, _ops=ops)
     awaited = prefetcher.await_layer(1, compute_stream=compute_stream)
     assert awaited is moved
     assert ("stream_wait_event", compute_stream.handle, 500) in ops.log
@@ -202,7 +202,7 @@ def test_prefetch_depth_two_window_and_cleanup():
     with AsyncLayerPrefetcher(
         prefetch_depth=2,
         device="cuda:0",
-        stream_factory=lambda idx: NBXStream(idx, _ops=ops),
+        stream_factory=lambda idx: Stream(idx, _ops=ops),
         backend_name="cuda",
     ) as prefetcher:
         assert prefetcher.next_keys([0, 1, 2, 3, 4], 0) == [1, 2]
@@ -261,7 +261,7 @@ def test_edge_cases_none_nonpinned_device_and_metal():
     p = AsyncLayerPrefetcher(
         prefetch_depth=1,
         device="cuda:0",
-        stream_factory=lambda idx: NBXStream(idx, _ops=ops),
+        stream_factory=lambda idx: Stream(idx, _ops=ops),
         backend_name="cuda",
     )
     unpinned = FakeHostTensor("unpinned.w", is_cpu=True, pinned=False, log=transfer_log)
@@ -341,11 +341,11 @@ def test_resolve_prefetch_depth_and_zero3_ratchet_integration(monkeypatch):
         )
         strat = Zero3Strategy(ctx)
 
-        # Inject fake NBXStream factory so AsyncLayerPrefetcher stays 100% cardless
+        # Inject fake Stream factory so AsyncLayerPrefetcher stays 100% cardless
         orig_init = AsyncLayerPrefetcher.__init__
 
         def _cardless_init(self_p, prefetch_depth=0, device="cuda:0", **kw):
-            kw.setdefault("stream_factory", lambda idx: NBXStream(idx, _ops=ops))
+            kw.setdefault("stream_factory", lambda idx: Stream(idx, _ops=ops))
             kw.setdefault("backend_name", "cuda")
             orig_init(self_p, prefetch_depth=prefetch_depth, device=device, **kw)
 

@@ -152,7 +152,7 @@ def test_every_row_reaches_the_dated_registry(tmp_path):
 
 
 class _Host:
-    """A contender's output as the nbxtensor side holds it (numpy behind the NBXTensor surface _to_numpy reads)."""
+    """A contender's output as the nbxtensor side holds it (numpy behind the Tensor surface _to_numpy reads)."""
 
     def __init__(self, a):
         self.a, self.dtype = a, "float32"

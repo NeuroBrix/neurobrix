@@ -23,7 +23,7 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix.core.runtime.expert_files import held_dtype
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from tests.unit.prism.test_a_unified_device_holds_a_routed_component_as_an_expert_store import (
     _Container, _device, _indexed, _model_mem, _solver,
 )
@@ -85,8 +85,8 @@ def test_the_plan_reads_the_rule_the_load_reads():
     from neurobrix.triton.weight_loader import stored_dtype_in_compute
     pt_reader = pt_expert_dtype_reader()
     tr_reader = tr_expert_dtype_reader()
-    floats = [NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32, NBXDtype.float64]
-    for st in floats + [NBXDtype.int8]:
+    floats = [DType.float16, DType.bfloat16, DType.float32, DType.float64]
+    for st in floats + [DType.int8]:
         for c in floats:
             assert held_dtype(st, c, tr_reader) == stored_dtype_in_compute(st, c)
             expected_pt = pt_reader.parse(c.name) if st in floats else pt_reader.parse(st.name)

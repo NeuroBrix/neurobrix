@@ -28,8 +28,8 @@ triton = pytest.importorskip("triton")
 import triton.language as tl  # noqa: E402
 
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 from nbxtensor.backend.launcher import launch  # noqa: E402
 
 ARENA_MB = 512
@@ -68,7 +68,7 @@ def _read_through(tab_ptr, out_ptr, BLOCK: tl.constexpr):
 
 def _arena(chunk):
     n = (ARENA_MB << 20) // 4
-    t = NBXTensor.empty((n,), device="cuda", dtype=NBXDtype.float32)
+    t = Tensor.empty((n,), device="cuda", dtype=DType.float32)
     v = np.ctypeslib.as_array((ctypes.c_float * n).from_address(t.data_ptr()))
     for i in range(0, n, chunk.size):                  # incompressible: zeros would hide in the compressor
         v[i:i + chunk.size] = chunk[:min(chunk.size, n - i)]
@@ -78,9 +78,9 @@ def _arena(chunk):
 
 def _read_one_view_through_its_address(drv, t, expect):
     view = t.narrow(0, 1024, 4096)
-    out = NBXTensor.from_numpy(np.zeros(256, dtype=np.float32))
+    out = Tensor.from_numpy(np.zeros(256, dtype=np.float32))
     with drv.pinned_addresses(view):
-        tab = NBXTensor.from_numpy(np.array([drv.pinned_gpu_address(view.data_ptr())], dtype=np.int64))
+        tab = Tensor.from_numpy(np.array([drv.pinned_gpu_address(view.data_ptr())], dtype=np.int64))
         launch(_read_through, (1,), tab, out, BLOCK=256)
         DeviceAllocator.sync_device()
     assert abs(float(out.numpy()[0]) - (expect + 1.0)) < 1e-6, "the kernel did not read the view through its address"
@@ -97,7 +97,7 @@ def test_the_arena_leaves_the_footprint_after_a_kernel_read_through_its_address(
     drv = _metal_or_skip()
     chunk = np.random.default_rng(0).standard_normal(1 << 22, dtype=np.float32)
 
-    warm = NBXTensor.from_numpy(chunk.copy())           # compile the kernel and pay a first launch's own residue
+    warm = Tensor.from_numpy(chunk.copy())           # compile the kernel and pay a first launch's own residue
     _read_one_view_through_its_address(drv, warm, float(chunk[1024]))
     del warm
     _settle()
@@ -127,7 +127,7 @@ def test_a_pinned_scope_alone_never_keeps_its_arena():
     chunk = np.random.default_rng(1).standard_normal((arena_mb << 20) // 4, dtype=np.float32)
     after = []
     for _ in range(rounds):
-        t = NBXTensor.from_numpy(chunk)                # a fresh allocation, incompressible
+        t = Tensor.from_numpy(chunk)                # a fresh allocation, incompressible
         view = t.narrow(0, 1024, 4096)
         with drv.pinned_addresses(view):
             drv.pinned_gpu_address(view.data_ptr())

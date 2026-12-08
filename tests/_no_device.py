@@ -2,7 +2,7 @@
 
 THE ONE PLACE the suites learn it: the library's test conftest and the engine's `tests/conftest.py` both register the
 hooks below. A card test does not ask "is a card visible" its own way: on a host whose GPU runtime library is installed
-without its driver, the runtime refuses to count its devices (CUDA error 35) and the library raises `DeviceQueryError`
+without its driver, the runtime refuses to count its devices (CUDA error 35) and the library raises `DeviceQueryFailed`
 by name. A test that asked only "how many cards" failed there instead of skipping: 169 cells of the CPU suite
 (2026-11-13), red for the absence of a card and not for a result.
 
@@ -15,7 +15,7 @@ The question is the library's own device door, `nbxtensor.device.count()`, execu
   device visible to this process. With no GPU runtime at all (a CPU install without the runtime wheel) the backend
   table cannot be read either (`NoGpuRuntime`): the skip says so ("needs a GPU device: no GPU runtime on this host")
   and the runtime's own phrase ("No GPU runtime found") is the mark. Nothing here raises in `pytest_configure`.
-- it raises `DeviceQueryError`: the runtime is there and refuses. Then the driver libraries the backend table names
+- it raises `DeviceQueryFailed`: the runtime is there and refuses. Then the driver libraries the backend table names
   (`backend_table()["driver_libs"]`) are loaded: if NONE loads, there is no driver on this host, and the skip names
   the backend and the runtime's code ("needs a CUDA device: none answered (driver error 35)"). If one loads, a driver
   is installed and refuses: a broken driver, never a skip: nothing is armed. A table that names no driver library
@@ -50,11 +50,11 @@ _VENDOR_MARKS = ("cudaErrorNoDevice", "driver_total=0MB", "No GPU runtime found"
 @functools.lru_cache(maxsize=1)
 def _state() -> tuple:
     """(reason, marks): the skip reason and the texts that name the refusal, or (None, ()) when nothing is armed."""
-    from nbxtensor import device
+    from nbxtensor import device, errors
     from nbxtensor.backend import runtime
     try:
         n = device.count()
-    except device.DeviceQueryError as exc:
+    except errors.DeviceQueryFailed as exc:
         libs = runtime.backend_table().get("driver_libs") or []
         if not libs or any(_loads(lib) for lib in libs):
             return None, ()                 # a driver answers ctypes and refuses the runtime: broken, a failure

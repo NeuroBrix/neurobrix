@@ -26,8 +26,8 @@ import pytest
 pytest.importorskip("triton")
 
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 E, K_, H, F, T = 8, 2, 64, 32, 5
 
@@ -44,7 +44,7 @@ def _metal_or_skip():
 
 
 def _host(arr):
-    t = NBXTensor.empty_cpu(arr.shape, NBXDtype.float16)
+    t = Tensor.empty_cpu(arr.shape, DType.float16)
     ctypes.memmove(t.data_ptr(), np.ascontiguousarray(arr).ctypes.data, arr.nbytes)
     return t
 
@@ -62,12 +62,12 @@ def unload(monkeypatch):
 
 
 def _live_tensors_in(spans):
-    """How many live NBXTensors point inside these (base, nbytes) allocations. The allocator's own tables cannot
+    """How many live Tensors point inside these (base, nbytes) allocations. The allocator's own tables cannot
     answer "was it freed": it reissues a freed address to the next allocation of that size."""
     import gc
     n = 0
     for o in gc.get_objects():
-        if isinstance(o, NBXTensor):
+        if isinstance(o, Tensor):
             try:
                 p = o.data_ptr()
             except Exception:                          # noqa: BLE001
@@ -88,8 +88,8 @@ def _fused_call(where, seed):
     probs = (probs / probs.sum(-1, keepdims=True)).astype(np.float32)
     w_in = (rng.standard_normal((E, H, 2 * F)) * 0.1).astype(np.float16)
     w_out = (rng.standard_normal((E, F, H)) * 0.1).astype(np.float16)
-    hs, gs = NBXTensor.from_numpy(h), NBXTensor.from_numpy(probs)
-    make = NBXTensor.from_numpy if where == "resident" else _host
+    hs, gs = Tensor.from_numpy(h), Tensor.from_numpy(probs)
+    make = Tensor.from_numpy if where == "resident" else _host
     weights = {"in": make(w_in), "out": make(w_out)}
     attrs = {"num_experts": E,
              "stacked_experts": {"input_linear_tid": "in", "output_linear_tid": "out",

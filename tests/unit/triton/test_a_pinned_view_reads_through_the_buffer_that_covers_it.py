@@ -24,9 +24,9 @@ triton = pytest.importorskip("triton")
 import triton.language as tl  # noqa: E402
 
 from nbxtensor.backend.launcher import launch  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
+from nbxtensor import DType  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA  # noqa: E402
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 
 N, INSIDE = 256, 2048          # the view: N float32, INSIDE bytes into its block
 
@@ -60,7 +60,7 @@ def _a_pinned_first_block_and_a_far_block_of_its_segment(drv):
     opens a segment and carves both."""
     kept, firsts, scopes = [], {}, []
     for i in range(4096):
-        t = NBXTensor.empty((INSIDE + 4 * N,), dtype=NBXDtype.uint8, device="cuda:0")
+        t = Tensor.empty((INSIDE + 4 * N,), dtype=DType.uint8, device="cuda:0")
         kept.append(t)
         base, size = DA.containing(t.data_ptr())
         if base == t.data_ptr() and DA._cuda_ptr_size[base] < size:
@@ -81,15 +81,15 @@ def test_a_view_in_another_block_is_read_right_while_its_segments_first_block_is
     try:
         want = np.arange(N, dtype=np.float32) + 5000
         ctypes.memmove(block.data_ptr() + INSIDE, want.ctypes.data, 4 * N)
-        view = NBXTensor.from_raw(block.data_ptr() + INSIDE, (N,), NBXDtype.float32, "cuda", owns_data=False,
+        view = Tensor.from_raw(block.data_ptr() + INSIDE, (N,), DType.float32, "cuda", owns_data=False,
                                   device_idx=0, base=block)
         assert DA.containing(view.data_ptr())[0] == first.data_ptr() != block.data_ptr()
         with drv.pinned_addresses(view):
             gpu = drv.pinned_gpu_address(view.data_ptr())
             from nbxtensor.backend.metal_device import runtime
             buffer, offset = runtime().buffer_for_pointer(view.data_ptr())
-            tab = NBXTensor.from_numpy(np.array([gpu], dtype=np.int64))
-            out = NBXTensor.from_numpy(np.zeros(N, dtype=np.float32))
+            tab = Tensor.from_numpy(np.array([gpu], dtype=np.int64))
+            out = Tensor.from_numpy(np.zeros(N, dtype=np.float32))
             launch(_read_through, (1,), tab, out, N, BLOCK=N)
             got = np.asarray(out.numpy()).copy()
     finally:
@@ -109,7 +109,7 @@ def test_an_address_beyond_its_allocation_is_refused_by_name():
     address past a buffer's end."""
     drv = _metal_or_skip()
     from nbxtensor.backend.metal_device import runtime
-    t = NBXTensor.from_numpy(np.zeros(1024, np.float32))
+    t = Tensor.from_numpy(np.zeros(1024, np.float32))
     buffer, offset = runtime().buffer_for_pointer(t.data_ptr())
     past = t.data_ptr() - offset + int(buffer.length())               # the first byte after the allocation's buffer
     if runtime().buffer_for_pointer(past)[0] is not None:

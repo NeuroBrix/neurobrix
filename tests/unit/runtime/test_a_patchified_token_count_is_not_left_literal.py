@@ -106,7 +106,7 @@ def _resolved_target(dag, uid, resolver):
 
 
 def _applied(target, in_shape):
-    """The shape a view actually produces, -1 inferred exactly as NBXTensor.view does."""
+    """The shape a view actually produces, -1 inferred exactly as Tensor.view does."""
     numel = math.prod(in_shape)
     known, neg = 1, None
     for i, d in enumerate(target):

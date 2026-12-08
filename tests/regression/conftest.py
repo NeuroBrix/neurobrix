@@ -174,7 +174,7 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
     # granite-speech reach the new handler but hit pre-existing
     # triton kernel-op gaps (NOT the flow port) — xfail kept,
     # residual blockers named for follow-up.
-    ("canary-qwen-2.5b",       "triton", "P-TRITON-NBXTENSOR-REPEAT-MISSING — flow ported; encoder aten::repeat → NBXTensor has no .repeat (dispatch.py:161 _meta_repeat)"),
+    ("canary-qwen-2.5b",       "triton", "P-TRITON-NBXTENSOR-REPEAT-MISSING — flow ported; encoder aten::repeat → Tensor has no .repeat (dispatch.py:161 _meta_repeat)"),
     ("granite-speech-3.3-8b",  "triton", "P-TRITON-SAFE-SOFTMAX-MISSING — flow ported; encoder triton compile aborts on missing op aten::_safe_softmax (sequence.py:1526) + prior CFormer projector note"),
 
     # ------------------------------------------------------------------
@@ -185,8 +185,8 @@ KNOWN_FAILURES: List[Tuple[str, str | None, str]] = [
 
     # ------------------------------------------------------------------
     # Kokoro — triton only. _execute_native_text_encoder still passes
-    # NBXTensor to torch.nn.functional.embedding — the stage handler
-    # needs an NBXTensor→torch boundary conversion for the Triton path.
+    # Tensor to torch.nn.functional.embedding — the stage handler
+    # needs a Tensor→torch boundary conversion for the Triton path.
     # (::native was un-xfailed: the aten::cudnn_batch_norm undefined-
     # tensor regression introduced by ea90d66 was fixed indirectly in
     # the zero3 refactor era — see
