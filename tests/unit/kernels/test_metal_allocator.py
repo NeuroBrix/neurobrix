@@ -101,12 +101,17 @@ def test_no_metal_means_a_raise_not_a_cpu_backend(monkeypatch):
     def _no_runtime(name):
         raise OSError(f"{name}: unavailable for this test")
 
+    from nbxtensor.backend import level_zero
     monkeypatch.setattr(metal_device, "metal_device_available", lambda: False)
+    monkeypatch.setattr(level_zero, "level_zero_device_available", lambda: False)   # nor an Intel device
     monkeypatch.setattr(ctypes.cdll, "LoadLibrary", _no_runtime)   # CUDA and ROCm absent too
+    # and no NVIDIA card counted by NVML: on a host that has one, an unloadable runtime is the other refusal
+    # (a card with no runtime to drive it), not this one
+    monkeypatch.setattr(_nbx_runtime, "_nvml_gpu_count", lambda: 0)
     monkeypatch.delenv("NBX_GPU_BACKEND", raising=False)
     _nbx_runtime.gpu_backend.cache_clear()
     try:
-        with pytest.raises(RuntimeError, match="No GPU runtime found"):
+        with pytest.raises(_nbx_runtime.NoGpuRuntime, match="No GPU runtime found"):
             _nbx_runtime.gpu_backend()
     finally:
         _nbx_runtime.gpu_backend.cache_clear()

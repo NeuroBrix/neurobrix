@@ -86,6 +86,9 @@ def test_the_seam_delegates_a_foreign_kernel_to_tritons_own_path(monkeypatch):
     monkeypatch.setitem(sys.modules, "triton.runtime.jit", fake_module)
     monkeypatch.setattr(L, "_installed", False, raising=False)
     monkeypatch.setattr(L, "launch", lambda *a, **k: calls.__setitem__("ours", calls["ours"] + 1), raising=False)
+    # the C compiler check of the foreign path asks the compile target, which opens the driver: not under test here
+    # (the library tests it), and with no card visible the driver refuses before the wiring runs
+    monkeypatch.setattr(L._c_compiler, "ensure", lambda *a, **k: None)
     # the autotuner wrap is not under test here
     monkeypatch.setitem(sys.modules, "triton.runtime.autotuner",
                         type(sys)("triton.runtime.autotuner"))
