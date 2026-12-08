@@ -35,9 +35,9 @@ def apple(monkeypatch):
 def test_every_bf16_decode_addmv_resolves_a_certified_fp32_store_key(apple):
     from nbxtensor.dtype.nbx_dtype import NBXDtype as D
     from nbxtensor.ops import launch_keys as LK
-    certified = _keys("addmv_kernel.fp32.json")
+    certified = _keys("addmv.fp32.json")
     rows = [k for k in certified if k[2:5] == ("bf16", "bf16", "bf16")]
-    assert rows, "no bf16 decode row in addmv_kernel.fp32.json: the check would be vacuous"
+    assert rows, "no bf16 decode row in addmv.fp32.json: the check would be vacuous"
     for n, m, *_ in rows:
         (_, key), = LK.addmv_launches(n, m, D.bfloat16, D.bfloat16, D.bfloat16, True)
         assert key in certified and key[-1] == "fp32", key
@@ -46,14 +46,14 @@ def test_every_bf16_decode_addmv_resolves_a_certified_fp32_store_key(apple):
 def test_every_bf16_decode_gemv_resolves_a_certified_fp32_store_key(apple):
     from nbxtensor.dtype.nbx_dtype import NBXDtype as D
     from nbxtensor.ops import launch_keys as LK
-    certified = _keys("gemv_vec_kernel.fp32.json")
+    certified = _keys("gemv_vec.fp32.json")
     rows = [k for k in certified if k[2] == "bf16"]
-    assert rows, "no bf16 decode row in gemv_vec_kernel.fp32.json: the check would be vacuous"
+    assert rows, "no bf16 decode row in gemv_vec.fp32.json: the check would be vacuous"
     for n, k, mat, vec, _out in rows:
         (_, key), = LK.mv_launches(n, k, D.bfloat16, getattr(D, {"bf16": "bfloat16", "fp32": "float32"}[vec]), True)
         assert key in certified and key[-1] == "fp32", key
 
 
 def test_the_bf16_store_files_are_not_shipped():
-    assert not (ROOT / "addmv_kernel.bf16.json").exists()
-    assert not (ROOT / "gemv_vec_kernel.bf16.json").exists()
+    assert not (ROOT / "addmv.bf16.json").exists()
+    assert not (ROOT / "gemv_vec.bf16.json").exists()

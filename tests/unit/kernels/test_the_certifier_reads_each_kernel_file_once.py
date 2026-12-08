@@ -18,7 +18,7 @@ def test_a_thousand_keys_read_the_file_once(tmp_path, monkeypatch):
     monkeypatch.setattr(CF, "_read_file", lambda p: reads.append(p) or {"k": {}})
     cache: dict = {}
     for _ in range(1000):
-        entries = CF._file_entries(cache, "fp32", tmp_path / "matmul_kernel.fp32.json")
+        entries = CF._file_entries(cache, "fp32", tmp_path / "matmul.fp32.json")
     assert len(reads) == 1, f"{len(reads)} reads for 1000 keys"
     assert entries is cache["fp32"]
 

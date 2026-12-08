@@ -70,7 +70,7 @@ LAZY_CHILD = textwrap.dedent("""
     import certified_census as CC
     import neurobrix  # fresh process: lazily-imported ops (e.g. gemv_vec, addmv_op) are NOT loaded yet
     from nbxtensor.ops import autotune_certified as C
-    p = Path("src/neurobrix/config/autotune/apple/apple_m4_pro/addmv_kernel.fp32.json")
+    p = Path("src/neurobrix/config/autotune/apple/apple_m4_pro/addmv.fp32.json")
     doc = json.loads(p.read_text())
     ktext, entry = next(iter((doc.get("entries") or {}).items()))
     cls = C.proof_memory_gb(entry.get("proof"))

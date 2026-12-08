@@ -45,7 +45,7 @@ def fp16_out(monkeypatch):
 
 
 def test_a_key_larger_than_the_card_is_refused_before_any_draw(fp16_out, without_matrix_unit):
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     key = (1 << 20, 4096, 4096, True, False, "fp16", "fp16", "fp16")     # 8 GiB + 32 MiB + 8 GiB
     with pytest.raises(H.KeyTooLargeForClass) as e:
         AC.synthesize(qual, _Tuner(), key, _NoDraw(), card_bytes=16 * 2**30)
@@ -54,7 +54,7 @@ def test_a_key_larger_than_the_card_is_refused_before_any_draw(fp16_out, without
 
 
 def test_a_key_that_fits_is_drawn(fp16_out):
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     made = AC.synthesize(qual, _Tuner(), (64, 32, 16, True, False, "fp16", "fp16", "fp16"),
                          np.random.default_rng(0), card_bytes=16 * 2**30)
     assert made is not None
@@ -82,7 +82,7 @@ def test_the_host_peak_is_a_small_multiple_of_the_operand(dt, ceiling):
 def test_arguments_only_draws_nothing_and_builds_no_oracle(fp16_out, without_matrix_unit):
     # A compile-only caller needs the key's arguments, never values: the library's synthesis (`H.synthesize`) gives
     # them; the certifier's own always draws, its one caller (`certify_key`) needs the values and the oracle.
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     for kernel, key in ((qual, (1 << 16, 4096, 4096, True, False, "fp16", "fp16", "fp16")),
                         ("neurobrix.triton.kernels.ops.conv.conv2d_forward_kernel",
                          (1, 128, 2048, 1024, 128, 2048, 1024, 3, 3, 1, 1, 1, 1, 1, 1, 1, "fp16", "fp16"))):
@@ -102,7 +102,7 @@ def test_on_unified_memory_the_host_copies_count(fp16_out, without_matrix_unit):
     oracle share one pool there. The bound on a unified device is the key's phase price (host
     draws + device copies + oracle), never the device bytes alone — and, since 2026-10-05, never
     the 10-bytes-an-element constant that refused keys the plans form."""
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     key = (1 << 18, 4096, 4096, True, False, "fp16", "fp16", "fp16")      # 1.07G + 16.8M + 1.07G elements
     device = 2 * ((1 << 18) * 4096 * 2 + 4096 * 4096)                     # A, B, the output at fp16
     peak = AC.price_key(qual, _Tuner(), key)["peak"]
@@ -114,7 +114,7 @@ def test_on_unified_memory_the_host_copies_count(fp16_out, without_matrix_unit):
 
 def test_a_discrete_card_keeps_its_device_bound(fp16_out, monkeypatch, without_matrix_unit):
     """Same key and budget on a discrete card: the device bytes fit, no refusal from the bound."""
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     key = (1 << 18, 4096, 4096, True, False, "fp16", "fp16", "fp16")
     elems = (1 << 18) * 4096 * 2 + 4096 * 4096
     seen = {}

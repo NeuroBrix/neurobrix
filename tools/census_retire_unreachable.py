@@ -76,7 +76,7 @@ def failed_from_logs(paths, census: dict) -> dict:
     import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.ops import autotune_certified as C
     from nbxtensor.ops import autotune_cache as atc
-    tuners = {q.split(".")[-1]: t for q, t in atc._autotuners()}
+    tuners = dict(atc._autotuners())
     out = {}
     wanted = []
     for p in paths:
@@ -90,15 +90,14 @@ def failed_from_logs(paths, census: dict) -> dict:
         if "::" not in ident:
             continue
         qual, ktext = ident.split("::", 1)
-        short = qual.split(".")[-1]
-        tuner = tuners.get(short)
+        tuner = tuners.get(qual)
         key = C.parse_key(ktext)
         if tuner is None or key is None:
             continue
         desc = C.describe_key(tuner, key)
         for k, d, why in wanted:
-            if k == short and d == desc:
-                out[(short, ktext)] = why
+            if k == qual and d == desc:
+                out[(qual, ktext)] = why
     return out
 
 
@@ -112,7 +111,7 @@ def retire(census: dict, named: dict) -> tuple[dict, dict]:
             kept[ident] = cfg
             continue
         qual, ktext = ident.split("::", 1)
-        if (qual.split(".")[-1], ktext) in named:
+        if (qual, ktext) in named:
             retired[ident] = cfg
         else:
             kept[ident] = cfg
@@ -125,7 +124,7 @@ def table_keys(table: Path) -> set:
     for line in Path(table).read_text().splitlines():
         if line.strip():
             r = json.loads(line)
-            out.add((r["kernel"].split(".")[-1], r["key"]))
+            out.add((r["kernel"], r["key"]))
     return out
 
 
@@ -250,7 +249,7 @@ def main() -> int:
     kept, retired = retire(census, named)
     per_kernel: dict = {}
     for ident in retired:
-        per_kernel[ident.split("::")[0].split(".")[-1]] = per_kernel.get(ident.split("::")[0].split(".")[-1], 0) + 1
+        per_kernel[ident.split("::")[0]] = per_kernel.get(ident.split("::")[0], 0) + 1
     print(f"census {len(census)} keys; the logs name {len(named)}; {len(retired)} present and retired "
           f"{per_kernel}; {len(named) - len(retired)} named but not in the census")
     if not retired:

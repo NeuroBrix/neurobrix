@@ -37,7 +37,7 @@ def _entry(key):
 
 def _dir(tmp_path, entries):
     d = tmp_path / "volta"; d.mkdir()
-    (d / "conv2d_forward_kernel.fp16.json").write_text(json.dumps(
+    (d / "conv2d.forward.fp16.json").write_text(json.dumps(
         {"format": 1, "kernel": MG.KERNEL, "entries": {C.key_repr(k): v for k, v in entries.items()}}))
     return d
 
@@ -45,7 +45,7 @@ def _dir(tmp_path, entries):
 def test_an_fp16_input_is_re_keyed_with_its_proof_and_nothing_else(tmp_path):
     d = _dir(tmp_path, {FP16_KEY: _entry(FP16_KEY), FP32_KEY: _entry(FP32_KEY)})
     assert MG.migrate_directory(d, dry=False) == 1
-    got = json.loads((d / "conv2d_forward_kernel.fp16.json").read_text())["entries"]
+    got = json.loads((d / "conv2d.forward.fp16.json").read_text())["entries"]
     right = FP16_KEY[:16] + (True,) + FP16_KEY[17:]
     assert set(got) == {C.key_repr(right), C.key_repr(FP32_KEY)}
     e = got[C.key_repr(right)]

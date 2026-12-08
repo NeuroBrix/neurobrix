@@ -21,9 +21,9 @@ import pytest
 
 from nbxtensor.ops.autotune_certified import EXTENT_POSITIONS, degenerate_extent
 
-CONV = "nbxtensor.ops.conv2d.conv2d_forward_kernel"
-DW = "nbxtensor.ops.depthwise_conv2d.depthwise_conv2d_kernel"
-MM = "nbxtensor.ops.matmul.matmul_kernel"
+CONV = "conv2d.forward"
+DW = "depthwise_conv2d"
+MM = "matmul"
 
 GOOD_CONV = (1, 64, 1, 4021, 64, 1, 4021, 1, 3, 1, 1, 0, 1, 1, 1, 1, False, "fp16", "fp16", "fp16")
 GOOD_DW = (64, 1, 4021, 1, 4021, 1, 3, 1, 1, 0, 1, True, "fp16", "fp16", "fp16")
@@ -40,7 +40,7 @@ def test_the_padding_positions_may_be_zero():
     assert degenerate_extent(CONV, no_padding) is None, no_padding
 
 
-@pytest.mark.parametrize("pos", EXTENT_POSITIONS["conv2d_forward_kernel"])
+@pytest.mark.parametrize("pos", EXTENT_POSITIONS["conv2d.forward"])
 def test_every_guarded_convolution_position_refuses_a_zero(pos):
     bad = GOOD_CONV[:pos] + (0,) + GOOD_CONV[pos + 1:]
     assert degenerate_extent(CONV, bad) == f"position {pos} = 0", bad

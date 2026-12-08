@@ -102,14 +102,8 @@ def sha_streamed(path: Path, chunk: int = 1 << 24) -> tuple:
     return h.hexdigest(), n
 
 
-def replay_key_name(ident) -> str:
-    """A replay cache identity `<module>.<kernel>::<key>` named `<kernel>::<key>` (the name the gate prints)."""
-    qual, sep, key = str(ident).partition("::")
-    return f"{qual.rsplit('.', 1)[-1]}::{key}" if sep else str(ident)
-
-
 def replay_keys(replay: Path) -> set:
-    """Every key name (`replay_key_name`) the replay cache holds now: read before and after an arm's run, the
+    """Every key name (`<kernel>::<key>`, the kernel by its declared name) the replay cache holds now: read before and after an arm's run, the
     difference is exactly what that run swept into the shared cache."""
     names = set()
     for f in sorted(Path(replay).glob("autotune_configs_*.json")) if Path(replay).is_dir() else ():
@@ -117,7 +111,7 @@ def replay_keys(replay: Path) -> set:
             stored = json.loads(f.read_text())
         except (OSError, ValueError):
             continue
-        names.update(replay_key_name(i) for i in (stored if isinstance(stored, dict) else ()))
+        names.update(str(i) for i in (stored if isinstance(stored, dict) else ()))
     return names
 
 
@@ -134,7 +128,7 @@ def autotune_account(directory: Path, replay: Path) -> dict:
             entries = json.loads(f.read_text()).get("entries") or {}
         except (OSError, ValueError, AttributeError):
             continue
-        kernel = f.name.split(".", 1)[0]
+        kernel = f.name[:-len(".json")].rsplit(".", 1)[0]     # `<declared name>.<dtype>.json`: the name has dots
         held.update((kernel, k) for k in entries)
     replayed, missing = 0, []
     for f in sorted(Path(replay).glob("autotune_configs_*.json")) if Path(replay).is_dir() else ():
@@ -144,11 +138,10 @@ def autotune_account(directory: Path, replay: Path) -> dict:
             continue
         for ident in stored if isinstance(stored, dict) else ():
             qual, sep, key = str(ident).partition("::")
-            kernel = qual.rsplit(".", 1)[-1]
-            if sep and (kernel, key) in held:
+            if sep and (qual, key) in held:
                 replayed += 1
             else:
-                missing.append(replay_key_name(ident))
+                missing.append(str(ident))
     missing = sorted(set(missing))
     return {"replayed": replayed, "missing": missing, "missing_count": len(missing)}
 

@@ -50,7 +50,7 @@ def _certify_once(root, monkeypatch, stored_proof_backend):
     """One `certify(reprove_generator=True)` over a one-key census whose directory already holds the
     key under `stored_proof_backend`; returns (summary, entry after, benches counted)."""
     from nbxtensor.ops.matmul import matmul_kernel
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     tuner, key = _matmul_key()
     vendor, profile = C.active_profile()
     dtype = C.output_dtype(tuner, key)
@@ -101,7 +101,7 @@ def test_a_stored_configuration_that_fails_the_oracle_is_swept_and_the_reason_co
     would produce — here the stored kwargs are replaced by ones the kernel's own configs do not carry, so
     the single-candidate re-prove cannot pass)."""
     from nbxtensor.ops.matmul import matmul_kernel
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     tuner, key = _matmul_key()
     vendor, profile = C.active_profile()
     dtype = C.output_dtype(tuner, key)
@@ -139,7 +139,7 @@ def test_a_drift_on_the_single_re_prove_timing_is_a_refusal_for_the_retry_never_
     retry — and a drift is not an oracle failure, so it must not open a sweep. Injection: the witness
     reads two values 30 % apart around the single timing."""
     from nbxtensor.ops.matmul import matmul_kernel
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     tuner, key = _matmul_key()
     vendor, profile = C.active_profile()
     dtype = C.output_dtype(tuner, key)

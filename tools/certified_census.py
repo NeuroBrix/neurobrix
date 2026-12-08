@@ -490,17 +490,10 @@ def directory_idents(vendor_profile: str, idents, memory_class: int) -> set:
     proven on a 32 GB card served to a 16 GB census. Nothing is swallowed here."""
     import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.ops import autotune_certified as C
-    import importlib
+    from nbxtensor import kernel_names
     from nbxtensor.ops.autotune_cache import _autotuners
     vendor, _, profile = vendor_profile.partition("/")
-    for mod_name in sorted({ident.partition("::")[0].rsplit(".", 1)[0]
-                            for ident in idents if "." in ident.partition("::")[0]}):
-        if not mod_name or mod_name.startswith("."):
-            continue
-        try:
-            importlib.import_module(mod_name)
-        except (ImportError, ValueError, TypeError):
-            pass
+    kernel_names.declared()             # imports every kernel module of the library: every tuner is in the process
     tuners = {qual: at for qual, at in _autotuners()}
     out = set()
     for ident in idents:

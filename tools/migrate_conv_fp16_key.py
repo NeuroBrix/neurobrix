@@ -29,7 +29,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-KERNEL = "nbxtensor.ops.conv2d.conv2d_forward_kernel"
+import neurobrix  # noqa: E402,F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
+from nbxtensor import kernel_names  # noqa: E402
+
+#: the conv kernel's rows and files carry the name it declares (read from the library, never written here)
+KERNEL = next(n for n, where in kernel_names.declared().items()
+            if where == "nbxtensor.ops.conv2d.conv2d_forward_kernel")
 FLAG, INPUT_TAG = 16, 17          # positions in the key: 'fp16', then the input's dtype tag
 
 
@@ -48,10 +53,9 @@ def _rekey_proof(entry: dict, new_key: tuple) -> None:
 
 
 def migrate_directory(directory: Path, dry: bool) -> int:
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.ops import autotune_certified as C
     n = 0
-    for path in sorted(directory.glob("conv2d_forward_kernel.*.json")):
+    for path in sorted(directory.glob(f"{KERNEL}.*.json")):
         with open(path.with_suffix(".json.lock"), "a+") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
             try:

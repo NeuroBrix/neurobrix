@@ -173,7 +173,7 @@ def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
     if not LK.matrix_unit_takes(D.float16, D.float16, 128):
         pytest.skip("this card's profile declares no matrix unit")
     (_q, key), = LK.mm_launches(128, 256, 256, D.float16, D.float16, native_bf16=False)
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     cert = A.certify_key(qual, matmul_kernel, key, 2e-2, np.random.default_rng(0))
     measured = cert["proof"]["unit_measured"]
     assert measured["tiles"] and measured["fma_best_ms"] == cert["proof"]["best_ms"]
@@ -192,7 +192,7 @@ def test_the_certificate_is_read_once_per_key_and_class(monkeypatch):
     from nbxtensor.ops import autotune_cache as atc
     reads = []
     tuner = object()
-    monkeypatch.setattr(C, "_UNIT_QUALS", {id(tuner): "nbxtensor.ops.matmul.matmul_kernel"})
+    monkeypatch.setattr(C, "_UNIT_QUALS", {id(tuner): "matmul"})
     monkeypatch.setattr(atc, "key_of", lambda t, a, k: (128, 256, 256))
     monkeypatch.setattr(C, "executing_memory_gb", lambda args=None, device_idx=None: 16)
     monkeypatch.setattr(C, "lookup", lambda q, t, k, memory_gb=None: (reads.append(k), {"unit": None})[1])

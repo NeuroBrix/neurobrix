@@ -26,6 +26,6 @@ def test_the_amp_softmax_is_keyed_in_fp32_on_a_bf16_device(tmp_path):
         pytest.skip("needs the shared container and the Mac's hardware profile")
     req = CC.census_requests(MODEL, CC._family(MODEL), [], None)[0]
     derived, _plan, _P, unhandled = D.derive_keys(MODEL, HW, "triton", None, req)
-    soft = [(u, k) for u, q, k in derived if q.endswith("softmax_forward_kernel") and str(u).startswith("aten._softmax")]
+    soft = [(u, k) for u, q, k in derived if q.endswith("softmax.forward") and str(u).startswith("aten._softmax")]
     assert soft, "the perception's softmaxes formed no key"
     assert all(str(k).endswith("'fp32', 'fp32')") for _, k in soft), sorted({str(k) for _, k in soft})

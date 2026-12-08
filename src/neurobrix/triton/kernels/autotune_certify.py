@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from nbxtensor import kernel_names
 from nbxtensor.ops import autotune_certified as C
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
@@ -232,22 +233,22 @@ def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, c
             fcntl.flock(lk, fcntl.LOCK_UN)
 
 
-#: the kernels whose key carries a padded row length (`launch_keys.softmax_feat_bucket`), drawn at the class's top where
-#: the card holds it and else at the shortest row that forms the key (`H.Room.row_shape`)
-_PADDED_ROW = ("softmax_forward_kernel", "softmax_forward_looped_kernel", "mean_forward_kernel", "sum_forward_kernel",
-               "amax_forward_kernel", "group_norm_forward_kernel")
-
-
-def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes, short: str) -> tuple:
+def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes) -> tuple:
     """On a unified-memory device, the key a padded-row kernel is DRAWN at: the class's top where its phase price fits
     the card, else the shortest row that forms the key — `Room.row_shape`'s rule, which a unified device skipped: its
     bound is the phase price, so it was called with no card and drew every softmax at its top; Apple silicon's census on
     00e31765 refused HAT-L's 1 572 864 - 2 621 440 rows of 1 024 at 21-27 GB of a 19 GB card while the shortest row of
-    the class (513) holds them (2026-10-24 07:18). The key filed is the census's; only the drawn row length moves."""
-    if card_bytes is None or short not in _PADDED_ROW + ("ew_launch_kernel",):
+    the class (513) holds them (2026-10-24 07:18). The key filed is the census's; only the drawn row length moves.
+    Which kernels these are is the library's declaration: `padded_row` (the key carries a padded row length,
+    `launch_keys.softmax_feat_bucket`) and `element_count_key` (its first field is an element count on the `elements`
+    ladder), read through `nbxtensor.kernel_names.traits`."""
+    if card_bytes is None:
+        return key
+    traits = kernel_names.traits(qual)
+    if not (traits.padded_row or traits.element_count_key):
         return key
     pr = price_key(qual, tuner, key)
-    if short == "ew_launch_kernel":
+    if traits.element_count_key:
         # `Room.ew_count`'s rule on the phase price: the class's top where it fits, else its floor. The open class's key is
         # its label (68 719 476 736 elements on the four-row ladder), no count a run reaches: priced there, every Apple
         # profile refused it at 2 TB and canary / granite-speech missed it under certified-only (2026-10-24 13:43)
@@ -284,7 +285,7 @@ def _refuse_unified(qual: str, tuner, key: tuple, card_bytes) -> None:
     mib = lambda b: f"{b / 2**20:.0f} MiB"                                 # noqa: E731
     raise H.KeyTooLargeForClass(
         int(pr["peak"]), int(card_bytes),
-        f"{C.kernel_short(qual)} on unified memory, priced at its peak phase: draws "
+        f"{qual} on unified memory, priced at its peak phase: draws "
         f"{mib(pr['draws'])} + device {mib(pr['device'])} + max(oracle {mib(pr['oracle'])}, "
         f"deviation {mib(pr['deviation'])}) = {mib(pr['peak'])}")
 
@@ -301,7 +302,7 @@ def unit_owed(qual: str, key: tuple, stored: Optional[Dict[str, Any]]) -> bool:
     candidate is measured, the certificate stays). Read at the operands `synthesize` draws (`H.gemm_rows`)."""
     if not stored or not stored.get("config") or "unit_measured" in (stored.get("proof") or {}):
         return False
-    if C.kernel_short(qual) not in ("matmul_kernel", "addmm_kernel"):
+    if not kernel_names.traits(qual).matrix_unit_candidate:
         return False
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor.dtype.nbx_dtype import NBXDtype
@@ -327,7 +328,7 @@ def _refuse_unpriced(qual: str, tuner, key: tuple, budget_bytes: int, floor_byte
         mib = lambda b: f"{b / 2**20:.0f} MiB"                             # noqa: E731
         raise H.KeyTooLargeForClass(
             asked, int(budget_bytes),
-            f"{C.kernel_short(qual)} priced at its peak phase: draws {mib(pr['draws'])} + device "
+            f"{qual} priced at its peak phase: draws {mib(pr['draws'])} + device "
             f"{mib(pr['device'])} + max(oracle {mib(pr['oracle'])}, deviation {mib(pr['deviation'])}) "
             f"over a {mib(floor_bytes)} floor = {mib(asked)}, against a {mib(budget_bytes)} working-set "
             f"budget (the figure the run's guard kills at)")
@@ -495,12 +496,12 @@ def synthesize(qual: str, tuner, key: tuple, rng, card_bytes: Optional[int] = No
       (`_refuse_unified`);
     - else `card_bytes`: each operand and the output against the card's share Prism plans against (`_room`)."""
     if budget_bytes is not None:
-        drawn = _unified_padded_row(qual, tuner, key, card_bytes, C.kernel_short(qual)) if unified else key
+        drawn = _unified_padded_row(qual, tuner, key, card_bytes) if unified else key
         _refuse_unpriced(qual, tuner, drawn, budget_bytes, floor_bytes)
     out_dt = C.output_dtype(tuner, key) if card_bytes is not None else None   # sized only to refuse
     filed = key
     if unified:
-        key = _unified_padded_row(qual, tuner, key, card_bytes, C.kernel_short(qual))
+        key = _unified_padded_row(qual, tuner, key, card_bytes)
         _refuse_unified(qual, tuner, key, card_bytes)
         card_bytes = None                       # the phase price is the bound on a unified device
     return H.synthesize(qual, tuner, key, rng, room=_room(card_bytes), filed_key=filed, out_dt=out_dt)
@@ -1498,7 +1499,7 @@ def _after_failed_key(exc, summary, log, note, path, ktext, t0, qual, dtype, tun
     no traceback): its memory given back first (`_release_after_failure`), then said, noted, its size refusal recorded
     when it is one; True when the run must stop (`after_key_failure`)."""
     _release_after_failure(exc)
-    log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: FAILED — {exc}")
+    log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: FAILED — {exc}")
     note(path, ktext, "failed", t0, f"{type(exc).__name__}: {exc}")
     big = oversize_for_class(exc)
     if big is not None:
@@ -1600,11 +1601,9 @@ def census_tuners(shapes) -> Dict[str, Any]:
     wrappers import lazily (inside the call that launches it) is not in the process until a launch, and
     `autotune_cache._autotuners` only sees what is loaded — every key of `gemv_vec_kernel` read "not an autotuner"
     and was skipped (2026-10-22)."""
-    import importlib
     from nbxtensor.ops import autotune_cache as atc
-    for qual in shapes:
-        importlib.import_module(qual.rsplit(".", 1)[0])
-    return {qual: t for qual, t in atc._autotuners()}
+    kernel_names.declared()             # imports every kernel module of the library: every tuner is in the process
+    return {qual: t for qual, t in atc._autotuners() if qual in shapes}
 
 
 def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[str] = None, bench=None,
@@ -1679,7 +1678,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     tuners = census_tuners(shapes)
     if kernels:
         want = set(kernels)
-        shapes = {q: ks for q, ks in shapes.items() if q in want or C.kernel_short(q) in want}
+        shapes = {q: ks for q, ks in shapes.items() if q in want}
     rng = np.random.default_rng(20260907)   # one draw for every certification: a key's witness is reproducible
     summary: Dict[str, Any] = {"vendor": vendor, "profile": profile, "directory": str(root), "kernels": {},
                                "certified": 0, "skipped": 0, "failed": 0, "unreachable": 0,
@@ -1870,7 +1869,7 @@ def _reprove_or_sweep(qual, tuner, key, tol, rng, stored, stored_label, common, 
     except (UnreachableCensusKey, H.KeyTooLargeForClass, WitnessDrift):
         raise
     except Exception as exc:          # the stored configuration fails the oracle under the running generator
-        log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: the stored "
+        log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: the stored "
             f"configuration does not re-prove under the running generator ({exc}); swept")
     entry = certify_key(qual, tuner, key, tol, rng, **common)
     summary["swept"] = summary.get("swept", 0) + 1
@@ -1886,7 +1885,7 @@ def _count_certified(summary, qual, entry, tuner, key, dtype, tol, t0, log) -> N
     k = summary["kernels"].setdefault(qual, {"certified": 0, "excluded_configs": 0})
     k["certified"] += 1; k["excluded_configs"] += len(entry["excluded"])
     p = entry["proof"]
-    log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: {entry['config']['kwargs']} "
+    log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: {entry['config']['kwargs']} "
         f"warps={entry['config']['num_warps']} stages={entry['config']['num_stages']} — deviation {p['deviation']:.2e} "
         f"(tol {tol:g}), {p['best_ms']:.4f} ms, {p['accepted']}/{p['candidates']} accepted, "
         f"{len(entry['excluded'])} excluded, {time.time() - t0:.1f} s "
@@ -2006,7 +2005,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 # Known debt, not a break: no run will ever present this key
                 # again. Counted apart so the exit code can still mean something.
                 summary["unreachable"] += 1
-                log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: UNREACHABLE — {exc}")
+                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: UNREACHABLE — {exc}")
                 note(path, ktext, "failed", t0, f"unreachable: {exc}")
                 continue
             except Exception as exc:
@@ -2021,7 +2020,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 C.file_certification(entries, ktext, mark_key_source(entry, summary.get("key_source")))   # by its class
             except ValueError as exc:
                 summary["failed"] += 1
-                log(f"[certify] {C.kernel_short(qual)} {dtype} {C.describe_key(tuner, key)}: REFUSED — {exc}")
+                log(f"[certify] {qual} {dtype} {C.describe_key(tuner, key)}: REFUSED — {exc}")
                 note(path, ktext, "failed", t0, f"refused at filing: {exc}")
                 continue
             writer.add(path, qual, dtype, entries, ktext, entry)

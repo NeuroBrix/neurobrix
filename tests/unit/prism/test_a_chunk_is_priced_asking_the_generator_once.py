@@ -18,6 +18,6 @@ def test_the_generator_is_asked_once_for_every_key_priced(monkeypatch):
     monkeypatch.setattr(AC, "_load_class", lambda *a, **k: {f"k{i}": {"proof": {"best_ms": 0.5}} for i in range(5)})
     monkeypatch.setattr(AC, "entry_for_generator", lambda cert, gen: cert)
     served = P.certified_times("nvidia", "volta", 16)
-    times = [served("nbxtensor.ops.matmul.matmul_kernel", "fp16", f"k{i}") for i in range(5)]
+    times = [served("matmul", "fp16", f"k{i}") for i in range(5)]
     assert times == [0.5] * 5
     assert len(asks) == 1, f"the generator was asked {len(asks)} times for 5 keys"
