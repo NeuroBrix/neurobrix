@@ -359,9 +359,10 @@
  },
  "rule_common_hidden_routes": {
   "reason": "SEP-2 common hidden-route cleanup",
-  "why": "common code still reaching torch or nbxtensor via branch_door.library, aten()/is_*_tensor helpers, sys.modules, or embedded imports; SEP-2 removes them",
+  "why": "common code still reaching torch, triton, or nbxtensor via branch_door.library, aten()/is_*_tensor helpers, sys.modules, import_module/find_spec, or embedded imports; SEP-2 removes them",
   "items": [
    "cli/__init__.py",
+   "cli/commands/autotune.py",
    "cli/commands/calibrate.py",
    "cli/commands/doctor.py",
    "cli/commands/run.py",
@@ -385,6 +386,7 @@
    "core/module/tokenizer/sp_tokenizer.py",
    "core/paths.py",
    "core/runtime/engines.py",
+   "core/runtime/graph/__init__.py",
    "core/runtime/graph/attention_mask.py",
    "core/runtime/graph/gated_delta_rule_torch.py",
    "core/runtime/graph/moe_choice_routing.py",
