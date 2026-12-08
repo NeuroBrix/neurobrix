@@ -63,18 +63,14 @@ def save_audio(
 
 def final_as_array(final, batch_axis: Optional[int]):
     """The engine's final tensor as a float32 array with the batch axis
-    selected (None: the whole batch kept) — the output boundary's container:
-    a torch tensor (ATen branch) through .cpu(), an NBXTensor (Triton branch)
-    through its own numpy(), an array as is. Never imports torch on the Triton
-    branch (R33)."""
+    selected (None: the whole batch kept) — the output boundary's container on
+    the Triton branch: a library tensor through its own numpy(), an array as is.
+    A torch tensor never reaches it (the PyTorch branch's copy reads those) and
+    is refused by name."""
     import numpy as np
     from neurobrix.core.runtime.tensor_compat import is_nbx_tensor, is_torch_tensor
     if is_torch_tensor(final):
-        import torch
-        t = (final if batch_axis is None else torch.select(final, batch_axis, 0)).detach().cpu()
-        if t.dtype == torch.bfloat16:
-            t = t.float()
-        return np.ascontiguousarray(t.numpy(), dtype=np.float32)
+        raise TypeError("ZERO FALLBACK: a torch tensor reached the Triton branch's output boundary")
     if is_nbx_tensor(final):
         from nbxtensor import DType
         arr = final.to(DType.float32).numpy() if final.dtype != DType.float32 else final.numpy()
