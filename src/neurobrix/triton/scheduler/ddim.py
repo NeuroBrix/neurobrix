@@ -144,8 +144,8 @@ class TritonDDIMScheduler:
         dir_coeff = max(1.0 - a_prev - sigma ** 2, 0.0) ** 0.5
         prev = pred_x0 * sqrt_a_prev + pred_eps * dir_coeff
         if self.eta > 0 and sigma > 0:
-            from nbxtensor.ops.random_wrappers import randn_like_wrapper
-            prev = prev + randn_like_wrapper(sample) * sigma
+            import nbxtensor
+            prev = prev + nbxtensor.randn_like(sample) * sigma
 
         self._step_index += 1
         return ({"prev_sample": prev, "pred_original_sample": pred_x0}

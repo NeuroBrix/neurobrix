@@ -291,9 +291,9 @@ def deferred_drain_policy() -> tuple:
     (`triton.sequence._resolve_drain_policy`); the queue is the engine's, so the reading is too (nbxtensor holds no
     drain policy). No profile declared, or a device with no vendor file: refused by name — the library's reader this
     replaces returned a 2 GB cliff in silence on either (and on any exception)."""
-    from nbxtensor.ops.wrappers import get_hardware_profile
+    from nbxtensor.dtype import compute as _compute_policy
     from neurobrix.core.config.loader import get_vendor_config
-    prof = get_hardware_profile()
+    prof = _compute_policy().hardware_profile
     devices = getattr(prof, "devices", None) if prof is not None else None
     if not devices:
         raise RuntimeError("ZERO FALLBACK: the Triton hot loop sizes its dead-tensor queue from the hardware profile's "

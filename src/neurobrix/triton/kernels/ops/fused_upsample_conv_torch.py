@@ -6,7 +6,8 @@ interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::
 Split from kernels/ops/fused_upsample_conv.py when that file entered nbxtensor (M1, 2026-10-29), unchanged.
 """
 from typing import Any, Optional
-from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy, pair, tiled_conv2d, tiled_upsample_conv2d
+from nbxtensor.nn.functional import tiled_conv2d, tiled_upsample_conv2d
+from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy, pair
 
 
 
@@ -36,9 +37,9 @@ def fused_upsample_conv2d(
     # `import torch` that used to sit here was already unused.
     use_nbx = False
     try:
-        from nbxtensor.tensor import NBXTensor
+        from nbxtensor import Tensor
         ref = proxy_or_tensor.pre_input if isinstance(proxy_or_tensor, FusionUpsampleProxy) else proxy_or_tensor
-        use_nbx = isinstance(ref, NBXTensor)
+        use_nbx = isinstance(ref, Tensor)
     except ImportError:
         pass
 
@@ -258,8 +259,8 @@ def tiled_conv2d_spatial(
     # Detect backend
     use_nbx = False
     try:
-        from nbxtensor.tensor import NBXTensor
-        use_nbx = isinstance(input_tensor, NBXTensor)
+        from nbxtensor import Tensor
+        use_nbx = isinstance(input_tensor, Tensor)
     except ImportError:
         pass
 
@@ -402,8 +403,8 @@ def tiled_rms_norm_spatial(
     # imported torch on the triton path just to discover it was not needed
     # (R33 inventory, 2026-09-03). Asking whether it is an NBXTensor answers
     # the same question and imports nothing.
-    from nbxtensor.tensor import NBXTensor as _NBXTensor
-    if isinstance(input_tensor, _NBXTensor):
+    from nbxtensor import Tensor as _Tensor
+    if isinstance(input_tensor, _Tensor):
         # NBXTensor path — defer to the standard wrapper, no tiling
         # (single rms_norm rarely overflows alone in triton mode where
         # kernels stream). Function is named `rms_norm` (no `_wrapper`

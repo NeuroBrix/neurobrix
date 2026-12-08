@@ -55,13 +55,12 @@ class TritonSequentialDispatcher:
     # suite, each green alone; the leak was a test that merely constructed one).
     def __enter__(self):
         from nbxtensor.ops import wrappers as _w
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
         if self._saved_context is not None:
             raise RuntimeError("TritonSequentialDispatcher: a run is already open on this dispatcher")
         self._saved_context = (_w.get_compute_dtype(), _w.get_activations_fp16_safe())
         _w.set_compute_dtype(self.compute_dtype)
         _w.set_activations_fp16_safe(self.activations_fp16_safe)
-        _nbx_elementwise_wrappers.begin_run()                      # the per-run caches empty (the step's rotary tables widened once)
+        nt.tuning.reset_run_caches()                      # the per-run caches empty (the step's rotary tables widened once)
         return self
 
     def __exit__(self, exc_type, exc, tb):
