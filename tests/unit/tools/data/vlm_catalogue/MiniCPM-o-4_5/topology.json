@@ -1,0 +1,9 @@
+{
+  "flow": {
+    "vlm": {
+      "vision_component": "vpm",
+      "vision_projection_component": "resampler",
+      "lm_component": "llm.model"
+    }
+  }
+}
