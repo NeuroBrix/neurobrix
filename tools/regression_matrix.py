@@ -359,22 +359,61 @@ def _mem_available() -> int:
     return int(st.available_mb) << 20
 
 
-def _rss_tree(pid: int) -> int:
-    """Resident bytes of a runner and every process under it (its cell) — psutil, which every host
-    answers (it read /proc/<pid>/status and /proc/<pid>/task/<pid>/children, Linux only)."""
-    import psutil
+def _ps_table() -> list[tuple[int, int, int]]:
+    """Return [(pid, ppid, rss_bytes), ...] via POSIX `ps` when psutil is absent (Linux + macOS)."""
+    import subprocess
     try:
-        root = psutil.Process(pid)
-        procs = [root] + root.children(recursive=True)
-    except psutil.Error:
-        return 0
-    total = 0
-    for p in procs:
+        out = subprocess.check_output(["ps", "-eo", "pid=,ppid=,rss="], text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows: list[tuple[int, int, int]] = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            try:
+                rows.append((int(parts[0]), int(parts[1]), int(parts[2]) * 1024))
+            except ValueError:
+                continue
+    return rows
+
+
+def _rss_tree(pid: int) -> int:
+    """Resident bytes of a runner and every process under it (its cell) — psutil when installed,
+    falling back to POSIX `ps` (Linux + macOS) when absent."""
+    try:
+        import psutil
         try:
-            total += p.memory_info().rss
+            root = psutil.Process(pid)
+            procs = [root] + root.children(recursive=True)
         except psutil.Error:
-            continue                                    # ended between the listing and the read
-    return total
+            return 0
+        total = 0
+        for p in procs:
+            try:
+                total += p.memory_info().rss
+            except psutil.Error:
+                continue                                    # ended between the listing and the read
+        return total
+    except ModuleNotFoundError:
+        rows = _ps_table()
+        if not rows:
+            return 0
+        by_ppid: dict[int, list[int]] = {}
+        rss_by_pid: dict[int, int] = {}
+        for p, pp, r in rows:
+            rss_by_pid[p] = r
+            by_ppid.setdefault(pp, []).append(p)
+        seen: set[int] = set()
+        stack = [pid]
+        total = 0
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            total += rss_by_pid.get(cur, 0)
+            stack.extend(by_ppid.get(cur, ()))
+        return total
 
 
 def _pid_alive(pid: int) -> bool:
@@ -393,12 +432,20 @@ def _pid_alive(pid: int) -> bool:
 
 def _children_rss() -> int:
     """Resident bytes of every process this runner started (its cell's process tree), the runner excluded."""
-    import psutil
     try:
-        kids = [c.pid for c in psutil.Process(os.getpid()).children()]
-    except psutil.Error:
-        return 0
-    return sum(_rss_tree(k) for k in kids)
+        import psutil
+        try:
+            kids = [c.pid for c in psutil.Process(os.getpid()).children()]
+        except psutil.Error:
+            return 0
+        return sum(_rss_tree(k) for k in kids)
+    except ModuleNotFoundError:
+        rows = _ps_table()
+        if not rows:
+            return 0
+        me = os.getpid()
+        kids = [p for p, pp, _ in rows if pp == me]
+        return sum(_rss_tree(k) for k in kids)
 
 
 class PeakRSS:
