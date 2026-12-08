@@ -64,9 +64,7 @@
  "pytorch_torch_version_under_triton": {
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
-  "items": [
-   "core/runtime/setup_resolver.py"
-  ]
+  "items": []
  },
  "rule_pytorch": {
   "reason": "SEP-c pytorch cleanup",
@@ -120,7 +118,6 @@
    "triton/core/runtime/executor.py",
    "triton/core/runtime/output_dispatch.py",
    "triton/core/runtime/resolution/i2v_conditioning.py",
-   "triton/core/runtime/setup_resolver.py",
    "triton/core/validators/tensor_validator.py",
    "triton/kernels/ops/fused_upsample_conv_torch.py"
   ]
