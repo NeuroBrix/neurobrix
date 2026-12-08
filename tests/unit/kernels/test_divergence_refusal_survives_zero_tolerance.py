@@ -7,6 +7,7 @@ ZeroDivisionError inside the error path and replace the diagnosis with a traceba
 failure that message exists to prevent. Found by the rack on review, latent (no profile
 declares 0 today), fixed before it could be anything else.
 """
+from pathlib import Path
 import re
 
 
@@ -30,6 +31,7 @@ def test_a_normal_tolerance_still_names_the_multiple():
 
 def test_the_source_guards_the_division():
     """The shipped code, not just this file's copy of its arithmetic."""
-    src = open("src/neurobrix/triton/kernels/autotune_certify.py", encoding="utf-8").read()
+    root = Path(__file__).resolve().parents[3]
+    src = (root / "src/neurobrix/triton/kernels/autotune_certify.py").read_text(encoding="utf-8")
     assert re.search(r"if tolerance else", src), \
         "the refusal divides by `tolerance` with no guard for zero"
