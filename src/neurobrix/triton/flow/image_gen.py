@@ -85,7 +85,7 @@ class ImageGenLeg(FlowLeg):
         t0 = time.perf_counter()
         gen_hidden: Tensor = state["gen_hidden"]          # [1, s², H]
         dtype = state["dtype"]
-        self._dev = int(gen_hidden._device_idx)
+        self._dev = int(gen_hidden.device.index)
 
         comps = _require(ig, "components", "functional component slots")
         c_conn = _require(comps, "connector", "image_gen components")

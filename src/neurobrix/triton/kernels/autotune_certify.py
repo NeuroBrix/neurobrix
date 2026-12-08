@@ -305,9 +305,9 @@ def unit_owed(qual: str, key: tuple, stored: Optional[Dict[str, Any]]) -> bool:
         return False
     if not kernel_names.traits(qual).matrix_unit_candidate:
         return False
+    from nbxtensor import DType
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    nbx = {"fp16": NBXDtype.float16, "bf16": NBXDtype.bfloat16, "fp32": NBXDtype.float32}
+    nbx = {"fp16": DType.float16, "bf16": DType.bfloat16, "fp32": DType.float32}
     dts = C.key_dtypes(key)
     if len(dts) < 2 or dts[0] not in nbx or dts[1] not in nbx:
         return False
@@ -688,7 +688,7 @@ def _current_backend() -> Optional[str]:
     and `target = "metal-apple-m4-pro"`.
     """
     try:
-        from nbxtensor.backend.runtime import gpu_backend
+        from nbxtensor.device import gpu_backend
         return gpu_backend()
     except Exception:
         return None
@@ -1189,17 +1189,20 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
     # dtype the engine hands them — reproduce that context, or the wrapper computes
     # another key than the census's (the first dry run: every matmul key mismatched
     # because a bare process reads `has_native_bf16` as True).
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    _prev_dt = W.get_compute_dtype()
+    from nbxtensor import DType
+    from nbxtensor.dtype import (
+        get_activations_fp16_safe, get_compute_dtype,
+        set_activations_fp16_safe, set_compute_dtype,
+    )
+    _prev_dt = get_compute_dtype()
     _out_dt = C.output_dtype(tuner, key)
-    _nbx = {"fp16": NBXDtype.float16, "bf16": NBXDtype.bfloat16, "fp32": NBXDtype.float32}.get(_out_dt)
+    _nbx = {"fp16": DType.float16, "bf16": DType.bfloat16, "fp32": DType.float32}.get(_out_dt)
     tuner.run = certifying_run
     fell_back = []
     C.certifying(True)          # a GEMM the matrix unit could take runs its FMA kernel here: its sweep is the point
     try:
         if _nbx is not None:
-            W.set_compute_dtype(_nbx)
+            set_compute_dtype(_nbx)
         # Did the kernel actually BUILD on the device, or did the backend fail
         # to compile it and fall back to the CPU?
         #
@@ -1218,9 +1221,9 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         # tried off first (the plain context), then on — the context that forms THIS key is the one
         # certified, and the proof says which (2026-10-26: 178 fp16-store keys read unreachable with
         # the flag never set, the census right and the certifier blind to the contract).
-        _prev_safe = W.get_activations_fp16_safe()
+        _prev_safe = get_activations_fp16_safe()
         for _contract in (False, True):
-            W.set_activations_fp16_safe(_contract)
+            set_activations_fp16_safe(_contract)
             try:
                 with warnings.catch_warnings(record=True) as _caught:
                     warnings.simplefilter("always")
@@ -1235,9 +1238,9 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
                     raise
     finally:
         C.certifying(False)
-        W.set_compute_dtype(_prev_dt)
+        set_compute_dtype(_prev_dt)
         try:
-            W.set_activations_fp16_safe(_prev_safe)
+            set_activations_fp16_safe(_prev_safe)
         except NameError:
             pass
         tuner.run = saved_run
@@ -1279,7 +1282,6 @@ def _bind_hardware_profile() -> str:
     # branch door (which hands the PyTorch twin to a process whose default mode is not Triton: no GPU in sight, Windows)
     from neurobrix.triton.prism import load_profile
     from neurobrix.triton.prism.autodetect import get_or_create_default_profile
-    from nbxtensor.ops import wrappers as W
     hw_id = get_or_create_default_profile()
     from neurobrix.triton.dtype import declare_hardware_profile
     declare_hardware_profile(load_profile(hw_id))

@@ -392,7 +392,7 @@ def signature(seq) -> Optional[tuple]:
         if t is None:
             parts.append((s, None))
         else:
-            parts.append((s, tuple(t.shape), int(t.nbx_dtype)))
+            parts.append((s, tuple(t.shape), int(t.dtype)))
     # Every symbol's bound value: a launch bakes the extents its symbols resolved to, so two runs whose bindings differ
     # are two plans. The Triton resolver's are `bindings` (`triton/symbols.SymbolResolver`); this line read a
     # `resolved` it never had, so no symbol ever entered the signature — deepseek-moe-16b-chat's rotary table,
@@ -443,7 +443,7 @@ def _seed_autotune_once() -> None:
         return
     _AT_SEEDED = True
     try:
-        from nbxtensor.ops.autotune_cache import seed as _at_seed
+        from nbxtensor.tuning import seed_autotune as _at_seed
         n = _at_seed()
         if n:
             _log.debug(f"[Replay] autotune artifact seeded: {n} configs")
@@ -515,7 +515,7 @@ def _mem_diag(tag: str) -> None:
     at replay state transitions (retention forensics)."""
     if os.environ.get("NBX_REPLAY_MEM_DIAG") != "1":
         return
-    total = _nbx_memory.memory_allocated()
+    total = _nbx_memory.bytes_in_use()
     _log.debug(f"[Replay][MEM] {tag}: live_tracked={total/1e6:.0f}MB")
 
 
@@ -829,7 +829,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     # the arch-keyed artifact (seeded back on the next process's
     # install; immune to triton's source-hash invalidation).
     try:
-        from nbxtensor.ops.autotune_cache import capture as _at_capture
+        from nbxtensor.tuning import capture_autotune as _at_capture
         _at_capture()
     except (OSError, ValueError):
         pass  # artifact I/O is an optimization, never a failure source

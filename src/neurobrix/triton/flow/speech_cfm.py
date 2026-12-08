@@ -102,7 +102,7 @@ class SpeechCFMLeg(FlowLeg):
         full_ids: List[int] = state["full_ids"]
         lm_hidden: Tensor = state["lm_hidden"]      # [1, S, H_llm]
         dtype = lm_hidden.dtype
-        self._dev = int(lm_hidden._device_idx)
+        self._dev = int(lm_hidden.device.index)
 
         comps = _require(sp, "components", "functional component slots")
         c_bb = _require(comps, "backbone", "speech components")

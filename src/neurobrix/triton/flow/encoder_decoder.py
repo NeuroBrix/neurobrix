@@ -392,9 +392,9 @@ def _compute_logits(
             ensure_weights_fn(resolved_head)
         executor = ctx.executors[resolved_head]
         head_dev_str = getattr(executor, "device", None)
-        if head_dev_str and hasattr(last_hidden, "_device_idx"):
+        if head_dev_str and hasattr(last_hidden, "device") and hasattr(last_hidden.device, "index"):
             head_dev = parse_device_idx(head_dev_str)
-            if last_hidden._device_idx != head_dev:
+            if last_hidden.device.kind == "cpu" or last_hidden.device.index != head_dev:
                 last_hidden = transfer_tensor(last_hidden, head_dev)
         if hasattr(last_hidden, "is_contiguous") and not last_hidden.is_contiguous():
             last_hidden = last_hidden.contiguous()

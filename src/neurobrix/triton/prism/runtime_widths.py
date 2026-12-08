@@ -277,7 +277,7 @@ def _name(dtype) -> str:
 
 
 def _nbx(name: str):
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
+    from nbxtensor.dtype import parse_dtype
     return parse_dtype(name)
 
 
@@ -292,7 +292,7 @@ def _nbx_name(nbx) -> str:
 def _wider(a: str, b: str) -> str:
     """The wider of two dtypes as the Triton engine's binary ops take it: nbxtensor's one rule
     (`dtype.promotion.binary_result`, which the wrappers' `_wider_dtype` reads)."""
-    from nbxtensor.dtype.promotion import binary_result
+    from nbxtensor.dtype import binary_result
     return binary_result(a, b)
 
 
@@ -592,8 +592,8 @@ class _Rules:
             return "float32"
         a_eff = "bfloat16" if "bfloat16" in (a, b) else a      # :2217-2224 widest of the halves
         # the store is the launcher's own rule (`launch_keys.matmul_out_dtype`), called — never a second copy
+        from nbxtensor import DType as _D
         from nbxtensor.ops import launch_keys as _lk
-        from nbxtensor.dtype.nbx_dtype import NBXDtype as _D
         return _lk.matmul_out_dtype(_D[a_eff], int(m) if m is not None else 1, bool(force), bool(self.native_bf16),
                                     contract_half=bool(self.contract.safe)).name
 
@@ -778,10 +778,10 @@ class _TritonRules(_Rules):
 
     def _aligned(self, name, fl, ins) -> List[Tuple[str, str]]:
         """A self-managed wrapper's operands at launch, by the function it calls; a copy for each one moved."""
+        from nbxtensor import DType
         from nbxtensor.ops import launch_keys as _lk
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
         d = dict(fl)
-        at = lambda t: NBXDtype[d[t]] if t in d else None
+        at = lambda t: DType[d[t]] if t in d else None
         if name in ("conv2d", "_convolution") and len(ins) >= 2 and at(ins[0]) and at(ins[1]):
             launched = _lk.conv_dtypes(at(ins[0]), at(ins[1]))
             pairs = zip(ins[:2], launched)
@@ -912,9 +912,9 @@ class _TritonRules(_Rules):
             # wrapper calls (`launch_keys.sdpa_operand_dtypes`: q, k, v that disagree all take the
             # narrowest), so Wan's cross-attention (fp16 q/k, fp32 v) writes fp16.
             if len(fl) >= 3 and len({d for _t, d, _z in fl[:3]}) > 1:
+                from nbxtensor import DType
                 from nbxtensor.ops import launch_keys as _lk
-                from nbxtensor.dtype.nbx_dtype import NBXDtype
-                return _lk.sdpa_operand_dtypes(*(NBXDtype[d] for _t, d, _z in fl[:3]),
+                return _lk.sdpa_operand_dtypes(*(DType[d] for _t, d, _z in fl[:3]),
                                                alignment=self.attention_alignment(uid, fl))[0].name
             return self.first(fl) or self.default(op, fl)
         if name == "rms_norm":                                  # C fp32: unwrapped wrapper
@@ -1071,9 +1071,9 @@ class _AtenRules(_Rules):
             # align_attention_operands`, the same decision as the Triton wrapper's) and hands them
             # to F.sdpa: the output is the ALIGNED q's.
             if len(fl) >= 3 and len({d for _t, d, _z in fl[:3]}) > 1:
+                from nbxtensor import DType
                 from nbxtensor.ops import launch_keys as _lk
-                from nbxtensor.dtype.nbx_dtype import NBXDtype
-                return _lk.sdpa_operand_dtypes(*(NBXDtype[d] for _t, d, _z in fl[:3]),
+                return _lk.sdpa_operand_dtypes(*(DType[d] for _t, d, _z in fl[:3]),
                                                alignment=self.attention_alignment(uid, fl))[0].name
             return self.first(fl) or self.default(op, fl)
         # Everything else is unwrapped: torch's promotion (the widest operand; cat promotes).

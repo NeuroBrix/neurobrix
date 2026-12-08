@@ -148,8 +148,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
                     f"ZERO FALLBACK: expert {e} of {key!r} has {len(trip)} of its 3 weights in the "
                     f"executor's weights — the store copies host experts")
             t3 = (trip[g[e]], trip[u[e]], trip[d[e]])
-            geo = tuple((tuple(t.shape), str(getattr(t, 'dtype', None) if not hasattr(t, '_dtype')
-                                             else t._dtype)) for t in t3)
+            geo = tuple((tuple(t.shape), str(getattr(t, 'dtype', None))) for t in t3)
             if geometry is None:
                 geometry, like = geo, t3
             elif geo != geometry:

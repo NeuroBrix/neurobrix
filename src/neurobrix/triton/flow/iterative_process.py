@@ -985,9 +985,9 @@ class TritonIterativeProcessHandler(IterativeSteps):
         for comp_name in list(loop_components) + pre_loop:
             import os as _os_dbg
             if _os_dbg.environ.get("NBX_LIVE_DUMP_ON_OOM") == "1":
-                pre_live = _nbx_memory.memory_allocated()
+                pre_live = _nbx_memory.bytes_in_use()
                 self._unload_component(comp_name, force=True)
-                post_live = _nbx_memory.memory_allocated()
+                post_live = _nbx_memory.bytes_in_use()
                 _log.debug(f"[UNLOAD] {comp_name}: live {pre_live/1024/1024:.0f}MB → {post_live/1024/1024:.0f}MB "
                            f"(freed {(pre_live-post_live)/1024/1024:.0f}MB)")
             else:

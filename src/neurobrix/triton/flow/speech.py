@@ -92,7 +92,7 @@ class SpeechLeg(FlowLeg):
         dtype = state["hidden_tap"].dtype
         # Leg device = the tap's device; every cross-call operand is
         # normalized onto it (multi-GPU placement discipline).
-        self._dev = int(state["hidden_tap"]._device_idx)
+        self._dev = int(state["hidden_tap"].device.index)
 
         comps = _require(sp, "components", "functional component slots")
         c_backbone = _require(comps, "backbone", "speech components")
