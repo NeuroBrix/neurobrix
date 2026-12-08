@@ -45,7 +45,8 @@ class _CensusObserver:
 
     @staticmethod
     def shadow_run(*args, **kwargs):
-        return importlib.import_module("nbxtensor.memory.shadow").shadow_launch(*args, **kwargs)
+        from nbxtensor.memory import shadow_launch
+        return shadow_launch(*args, **kwargs)
 
 
 _INSTALLED = False
@@ -71,13 +72,13 @@ def install() -> None:
         return
     from nbxtensor.host import provide
     provide("vendors_dir", _config_dir("vendors"))
-    from nbxtensor.ops.autotune_settings import set_store, set_miss_explainer
-    set_store(_config_dir("autotune"))          # the engine's committed certified directory, resolved when asked
+    from nbxtensor.tuning import autotune_settings, launch_observer
+    _ats = autotune_settings()
+    _ats.set_store(_config_dir("autotune"))          # the engine's committed certified directory, resolved when asked
     # the certification census: the library's launch observer (a dry run that records every key) and the account of a
     # confirmation run's miss (the census row that should hold it) — both the library's optional hooks, read at call time
-    from nbxtensor.ops.launch_observer import set_launch_observer
-    set_launch_observer(_CensusObserver())
-    set_miss_explainer(_call("neurobrix.kernels.census_table", "census_row"))
+    launch_observer().set_launch_observer(_CensusObserver())
+    _ats.set_miss_explainer(_call("neurobrix.kernels.census_table", "census_row"))
     # A rung imposed on this process holds the Triton allocator to that card, through the library's public limit;
     # without one the library's default (the physical card) is already in force, and the allocator is not imported.
     # (the variable is the branch Prism memory_budget.door_mb's; read here on Triton entry so a process without a rung

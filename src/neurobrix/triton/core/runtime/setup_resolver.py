@@ -18,7 +18,9 @@ def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary:
     (`nbxtensor.backend.install_metal.published_tags`: its table AND each wheel's download address, asked live),
     never written here. A publication the library cannot read is a machine-scope refusal: no Python can be judged,
     so none is provisioned."""
-    from nbxtensor.backend.install_metal import MetalReleaseUnreadable, published_tags
+    from nbxtensor.device import install_metal as _install_metal
+    _im = _install_metal()
+    MetalReleaseUnreadable, published_tags = _im.MetalReleaseUnreadable, _im.published_tags
     major, _, minor = probe.python_version.partition(".")
     tag = f"cp{major}{minor}"
     common = dict(default_branch=default_branch, target_branch="triton", action="refused", hardware_summary=hw_summary,

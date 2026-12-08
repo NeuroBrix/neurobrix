@@ -6,8 +6,8 @@ interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::
 Split from kernels/ops/fused_upsample_conv.py when that file entered nbxtensor (M1, 2026-10-29), unchanged.
 """
 from typing import Any, Optional
-from nbxtensor.nn.functional import tiled_conv2d, tiled_upsample_conv2d
-from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy, pair
+from nbxtensor.nn.functional import pair, tiled_conv2d, tiled_upsample_conv2d
+from nbxtensor.tuning import FusionUpsampleProxy
 
 
 

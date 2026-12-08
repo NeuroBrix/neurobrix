@@ -41,8 +41,8 @@ import numpy as np
 
 from nbxtensor import kernel_names, tuning as _tuning
 C = _tuning.certified()
-from nbxtensor.ops import autotune_harness as H
-from nbxtensor.ops.oracles import fp64 as F
+H = _tuning.autotune_harness()
+F = _tuning.oracles()
 from nbxtensor.dtype import policy as _policy
 from nbxtensor.dtype import itemsize as _isz
 import logging
@@ -255,7 +255,7 @@ def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes) -> tuple:
         # profile refused it at 2 TB and canary / granite-speech missed it under certified-only (2026-10-24 13:43)
         if pr is None or pr["peak"] <= card_bytes:
             return key
-        from nbxtensor.ops.autotune_bucket import class_floor
+        class_floor = _tuning.autotune_bucket().class_floor
         return (class_floor("elements", int(key[0])),) + tuple(key[1:])
 
     if pr is None or pr["peak"] <= card_bytes:
@@ -516,11 +516,10 @@ def _machine() -> Dict[str, Any]:
     # target and the clocks are what a certificate proves on
     info: Dict[str, Any] = {"platform": platform.platform(), "python": platform.python_version()}
     try:
-        from nbxtensor.ops import wrappers as W
-        hw = W.get_hardware_profile()
+        hw = _policy.compute().hardware_profile
         if hw is not None:
             info["hardware_profile"] = str(getattr(hw, "id", hw))
-            info["has_native_bf16"] = bool(W.has_native_bf16())
+            info["has_native_bf16"] = bool(_policy.has_native_bf16())
     except Exception:
         pass
     try:
@@ -556,8 +555,7 @@ def _read_certifying_device() -> Optional[Dict[str, Any]]:
     except Exception:
         return None
     try:
-        from nbxtensor.ops import wrappers as W
-        prof = W.get_hardware_profile()
+        prof = _policy.compute().hardware_profile
         devices = getattr(prof, "devices", None) if prof is not None else None
     except Exception:
         devices = None

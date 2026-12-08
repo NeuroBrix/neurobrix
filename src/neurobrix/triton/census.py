@@ -26,10 +26,9 @@ _OBSERVERS: List[Set[str]] = []         # key lines formed during a `walk_extent
 
 
 def key_line(tuned, key: tuple) -> Optional[str]:
-    from nbxtensor.ops import autotune_cache as _atc
     from nbxtensor import tuning as _tuning
     key_repr = _tuning.certified().key_repr
-    qual = _atc._qual_of(tuned) or getattr(getattr(tuned, "base_fn", None), "__name__", None)
+    qual = _tuning.kernel_qual(tuned) or getattr(getattr(tuned, "base_fn", None), "__name__", None)
     if not qual:
         return None
     return f"{qual}::{key_repr(tuple(key))}"
@@ -92,7 +91,8 @@ def pace(length: int) -> int:
     if not _census.active() or length < 1:
         return 0
     try:
-        from nbxtensor.ops.autotune_bucket import bucket_of
+        from nbxtensor.tuning import autotune_bucket
+        bucket_of = autotune_bucket().bucket_of
         nxt = int(length) + 1
         top = max(int(bucket_of(dim, nxt)) for dim in ("M", "N", "K"))
         return max(0, top - nxt)
@@ -330,7 +330,8 @@ def _bind_target(hardware: Optional[str], profile: Optional[dict]) -> None:
         # 163 840) — the exact defect this function was written to close, still open for
         # every non-CUDA brand. The profile is resolved WITHOUT a target
         # (`vendor_profile_for_arch`), which is why that door exists.
-        from nbxtensor.backend.device_names import arch_string
+        from nbxtensor.device import device_names
+        arch_string = device_names().arch_string
         # the capability when it NAMES the compile target (Intel: "lnl", its device file's), else the model's arch string
         model = cc.lower() if cc and not cc.replace(".", "").isdigit() else arch_string(dev.get("model"))
         if not model:

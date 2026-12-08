@@ -57,7 +57,8 @@ def _versions() -> Optional[Dict[str, str]]:
     """The Level Zero driver's version and nbxtensor's — what a refusal is recorded under; None when the machine has
     no Level Zero loader any more (no record can hold there: detection refuses the chip for the missing loader)."""
     import nbxtensor
-    from nbxtensor.backend import level_zero
+    from nbxtensor.device import level_zero as _level_zero
+    level_zero = _level_zero()
     if level_zero.load_library() is None:
         return None
     return {"driver": level_zero.runtime().driver_version(), "nbxtensor": str(nbxtensor.__version__)}
@@ -80,7 +81,8 @@ def _read() -> Dict[str, Dict[str, str]]:
 def intel_error(exc: Optional[BaseException]):
     """The IntelDeviceError `exc` is or was raised from, or None (the module is looked up only when it was loaded: a
     process that never touched Level Zero cannot hold one)."""
-    mod = sys.modules.get("nbxtensor.backend.level_zero")
+    dev_mod = sys.modules.get("nbxtensor.device")
+    mod = dev_mod.level_zero() if dev_mod is not None else None
     seen = set()
     while mod is not None and exc is not None and id(exc) not in seen:
         if isinstance(exc, mod.IntelDeviceError):

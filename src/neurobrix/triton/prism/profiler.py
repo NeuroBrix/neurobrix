@@ -1532,7 +1532,7 @@ class ActivationProfiler:
         held_peak_bytes = held_live_bytes = None
         if events is not None:
             events.extend(("free", tid, 0) for tid in queued)         # the run's end drains what is left
-            from nbxtensor.memory.pool import simulate
+            from nbxtensor.memory import pool_simulate as simulate
             held_peak_bytes = simulate(events, **pool).peak_bytes
             held_live_bytes = simulate(events_now, **pool).peak_bytes
         return ActivationProfile(

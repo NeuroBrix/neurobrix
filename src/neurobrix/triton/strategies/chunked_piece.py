@@ -25,7 +25,14 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
-from nbxtensor.ops.axis_slices import accumulate, own, put_slice, store, take_slice, take_slice_cyclic, whole_shape
+from nbxtensor.tuning import axis_slices as _axis_slices
+accumulate = _axis_slices.accumulate
+own = _axis_slices.own
+put_slice = _axis_slices.put_slice
+store = _axis_slices.store
+take_slice = _axis_slices.take_slice
+take_slice_cyclic = _axis_slices.take_slice_cyclic
+whole_shape = _axis_slices.whole_shape
 from neurobrix.triton.prism import chunked_region as _chunked_region, layer_partition as _layer_partition
 from neurobrix.triton.prism.chunked_region import TokenAxis
 

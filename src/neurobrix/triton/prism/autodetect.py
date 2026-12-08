@@ -1261,7 +1261,7 @@ def _parse_xpu() -> List[Dict[str, Any]]:
     if not intel:
         return []
     from nbxtensor import device as _nbx_device
-    from nbxtensor.backend import level_zero
+    level_zero = _nbx_device.level_zero()
     device_files = _nbx_device.device_files()
     facts = level_zero.gpu_facts()
     taken: set = set()
@@ -1324,7 +1324,8 @@ def _listed_gpus() -> List[Dict[str, Any]]:
         return _listed_gpus_windows()
     if platform.system() != "Linux":
         return []
-    from nbxtensor.backend.install_help import pci_display_devices
+    from nbxtensor.device import install_help
+    pci_display_devices = install_help().pci_display_devices
     names = _lspci_names()
     return [{"vendor_id": v, "device_id": d, "bus": bus, "name": names.get(bus)}
             for v, d, bus in pci_display_devices()]
@@ -2378,7 +2379,8 @@ def runtime_card_facts(index: int) -> dict:
     used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) — or {} when the
     runtime cannot answer (the census shadow then refuses the card by name). Never torch, never the engine's own query
     of the driver's tool."""
-    from nbxtensor.backend.process_memory import measure_runtime_context
+    from nbxtensor.device import process_memory
+    measure_runtime_context = process_memory().measure_runtime_context
     try:
         measured = measure_runtime_context(index)
         if measured is None:

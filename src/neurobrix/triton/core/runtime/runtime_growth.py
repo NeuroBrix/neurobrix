@@ -27,7 +27,7 @@ def untracked_mb(devices) -> Optional[Dict[int, float]]:
     None when the backend gives no per-process accounting — the growth is then not measured (said by `record`), never
     read from the card's free/total, which counts every other process."""
     from nbxtensor import device as _nbx_device, memory as _nbx_memory
-    from nbxtensor.backend.process_memory import process_device_bytes
+    process_device_bytes = _nbx_device.process_memory().process_device_bytes
     out = {}
     for d in devices:
         _nbx_device.mem_info(d)        # the context exists before it is read (the before-reading held it in v2 as well)

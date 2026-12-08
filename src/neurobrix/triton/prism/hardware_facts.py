@@ -251,7 +251,8 @@ def complete(profile: Dict[str, Any]) -> bool:
     writes it atomically)."""
     intel = [d for d in profile.get("devices") or [] if d.get("brand") == "intel" and "max_allocation_mb" not in d]
     if intel:
-        from nbxtensor.backend import level_zero
+        from nbxtensor.device import level_zero as _level_zero
+        level_zero = _level_zero()
         ze = level_zero.gpu_facts() or []
         for d in (d for d in intel if isinstance(d.get("index"), int) and d["index"] < len(ze)):
             if str(d.get("pci_id")).endswith(f":{ze[d['index']]['pci_device_id']:04x}"):

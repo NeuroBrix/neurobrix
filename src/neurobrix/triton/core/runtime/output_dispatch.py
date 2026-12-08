@@ -316,8 +316,7 @@ def extract_embeddings(outputs: Dict[str, Any], executor) -> Dict[str, Any]:
     """{embeddings: [[float] per input], dimension, tokens}: the flow's hidden states pooled as the container declares
     (nbxtensor ops/embedding_pool, host math, both engines hand their tensor to the host the same way)."""
     import numpy as np
-    from nbxtensor.nn.functional import pool_hidden
-    from nbxtensor.ops.embedding_pool import l2_normalize
+    from nbxtensor.nn.functional import l2_normalize, pool_hidden
     decl = embedding_declaration(executor)
     if decl["output"] not in outputs:
         raise RuntimeError(f"ZERO FALLBACK: the flow left no {decl['output']!r} (the container's embedding output); "

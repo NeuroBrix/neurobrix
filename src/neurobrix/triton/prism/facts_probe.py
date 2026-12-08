@@ -63,7 +63,8 @@ def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
     if engine != "triton":
         raise ValueError(f"gemv_gbps: engine {engine!r} is the PyTorch branch's, measured by its own Prism "
                          f"(neurobrix.pytorch.prism.facts_probe); the Triton Prism measures the Triton engine")
-    from nbxtensor.backend.device_measure import gemv_gbps as _library_gemv
+    from nbxtensor.device import device_measure
+    _library_gemv = device_measure().gemv_gbps
     return _library_gemv(dtype, k, n, reps)
 
 
@@ -218,7 +219,8 @@ def card_facts_in_a_child(index: int) -> dict:
     import json
     import subprocess
     import sys
-    from nbxtensor.backend.install_help import one_device_env
+    from nbxtensor.device import install_help
+    one_device_env = install_help().one_device_env
     code = ("import json; from neurobrix.triton.prism import autodetect as A; "
             "print('CARD_FACTS ' + json.dumps(A.runtime_card_facts(0)))")
     env = dict(one_device_env(int(index)), PYTHONPATH=os.pathsep.join(p for p in sys.path if p))

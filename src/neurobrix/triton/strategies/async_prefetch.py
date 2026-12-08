@@ -48,8 +48,8 @@ def _normalize_device(device: Union[str, int]) -> Tuple[str, int]:
 def _detect_backend_name() -> str:
     """Query nbxtensor's active GPU backend name safely (empty string if unavailable)."""
     try:
-        from nbxtensor.backend import runtime as nbx_rt
-        return str(nbx_rt.gpu_backend() or "").strip().lower()
+        from nbxtensor.device import runtime as _nbx_runtime
+        return str(_nbx_runtime().gpu_backend() or "").strip().lower()
     except Exception:
         return ""
 

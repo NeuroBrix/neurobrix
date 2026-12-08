@@ -18,7 +18,10 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Dict, Any, Optional, List, TYPE_CHECKING
 
-from nbxtensor.backend.device_names import to_named_device, synchronize_named
+from nbxtensor.device import device_names as _device_names
+_dn = _device_names()
+to_named_device = _dn.to_named_device
+synchronize_named = _dn.synchronize_named
 from nbxtensor import memory as _nbx_memory
 from neurobrix.core.device_utils import device_sync
 

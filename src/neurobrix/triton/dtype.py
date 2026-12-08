@@ -228,9 +228,9 @@ def declare_hardware_profile(profile) -> None:
     NeuroBrix profile is the engine's to read (rule 1: the profile is the machine's identity card)."""
     if profile is None:
         return
-    from nbxtensor.ops.wrappers import set_hardware_profile
     from nbxtensor.device import device_facts, set_fp64_support
-    set_hardware_profile(profile)
+    from nbxtensor.dtype import set_compute
+    set_compute(hardware_profile=profile, native_bf16=bool(getattr(profile, "has_native_bf16", True)))
     set_fp64_support(profile_triton_has_fp64(profile))
     # the library's CPU pool (host work: conversions, pre-processing, the parallel loop) is sized by the profile's
     # compute threads — the performance cores of a hybrid CPU, else the physical ones (Hocine Benkelaya 2026-10-29 18:11, rule 1)

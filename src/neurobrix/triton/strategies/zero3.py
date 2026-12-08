@@ -385,8 +385,8 @@ class Zero3Strategy(TritonStrategy):
             state['gpu_cache'][bidx] = prefetcher.prefetch(bidx, host, device=f"cuda:{dev_idx}")
             return
         # Legacy fallback when state was built without an AsyncLayerPrefetcher.
-        from nbxtensor.memory.block_upload import upload_block
-        state['gpu_cache'][bidx], ev = upload_block(host, dev_idx, state['transfer_stream'])
+        from nbxtensor.memory import block_upload
+        state['gpu_cache'][bidx], ev = block_upload.upload_block(host, dev_idx, state['transfer_stream'])
         if ev is not None:
             state['block_events'][bidx] = ev
 
@@ -419,8 +419,8 @@ class Zero3Strategy(TritonStrategy):
         if ev is None:
             return
         _refuse_the_other_branch(is_triton, "wait")
-        from nbxtensor.memory.block_upload import wait_for_upload
-        wait_for_upload(ev)
+        from nbxtensor.memory import block_upload
+        block_upload.wait_for_upload(ev)
 
     def _evict_block(
         self, state: Dict[str, Any], bidx: int, is_triton: bool
@@ -467,8 +467,8 @@ class Zero3Strategy(TritonStrategy):
 
         # Step 4: sync so the next malloc sees the freed region
         _refuse_the_other_branch(is_triton, "evict")
-        from nbxtensor.memory.block_upload import wait_device
-        wait_device()
+        from nbxtensor.memory import block_upload
+        block_upload.wait_device()
 
     def _reset_ratchet(self, component_name: str) -> None:
         """Drop every GPU-cached STREAMED block — the resident ones
@@ -501,8 +501,8 @@ class Zero3Strategy(TritonStrategy):
         if prefetcher is not None:
             prefetcher.clear(keep=resident)
         else:
-            from nbxtensor.memory.block_upload import drop_upload_events
-            drop_upload_events(state['block_events'].values())
+            from nbxtensor.memory import block_upload
+            block_upload.drop_upload_events(state['block_events'].values())
         state['block_events'].clear()
         state['current_block'] = -1
         state['fresh_pass'] = True
@@ -628,8 +628,8 @@ class Zero3Strategy(TritonStrategy):
     @staticmethod
     def _open_expert_copy_stream(component_name: str, dev_idx: int) -> int:
         try:
-            from nbxtensor.memory.block_upload import open_copy_stream
-            return open_copy_stream(dev_idx)
+            from nbxtensor.memory import block_upload
+            return block_upload.open_copy_stream(dev_idx)
         except Exception as exc:
             logger.warning(
                 f"[Zero3] {component_name}: transfer_stream create "
@@ -860,8 +860,8 @@ class Zero3Strategy(TritonStrategy):
             if prefetcher is not None:
                 prefetcher.close()
             else:
-                from nbxtensor.memory.block_upload import close_copy_stream
-                close_copy_stream(state.get('transfer_stream') or 0, state['block_events'].values())
+                from nbxtensor.memory import block_upload
+                block_upload.close_copy_stream(state.get('transfer_stream') or 0, state['block_events'].values())
 
     # ------------------------------------------------------------------
     # Strategy entry points

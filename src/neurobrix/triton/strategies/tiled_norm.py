@@ -18,7 +18,7 @@ def norm_statistics(x: Any, group: int, eps: float) -> Tuple[Any, Any]:
     """(mean, rstd), each [N, G] fp32, of `x` [N, C, ...] over each group's channels and every other position — what
     `aten::native_group_norm` computes — taken by the library's first pass."""
     if not _is_nbx(x):
-        raise RuntimeError(f"ZERO FALLBACK: the Triton tiled group norm takes an NBXTensor, got {type(x).__name__}")
+        raise RuntimeError(f"ZERO FALLBACK: the Triton tiled group norm takes a Tensor, got {type(x).__name__}")
     from nbxtensor.nn.functional import group_norm_statistics
     return group_norm_statistics(x, int(group), float(eps))
 
@@ -28,6 +28,6 @@ def group_norm_apply(x: Any, weight: Any, bias: Any, group: int, mean: Any, rstd
     normalised slice in the slice's dtype, as the Triton engine's group norm writes it (the DtypeEngine's wrap around
     the interceptor gives it the op's operands, `ChunkedPiece._norm_interceptor`), mean and rstd [N, G]."""
     if not _is_nbx(x):
-        raise RuntimeError(f"ZERO FALLBACK: the Triton tiled group norm takes an NBXTensor, got {type(x).__name__}")
+        raise RuntimeError(f"ZERO FALLBACK: the Triton tiled group norm takes a Tensor, got {type(x).__name__}")
     from nbxtensor.nn.functional import group_norm_apply as _apply
     return _apply(x, weight, bias, int(group), mean, rstd)

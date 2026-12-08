@@ -11,7 +11,8 @@ import logging
 from typing import Dict, Optional, Any, Set
 
 from .base import StrategyContext
-from nbxtensor.backend.device_names import ACCELERATOR_PREFIXES
+from nbxtensor.device import device_names as _device_names
+ACCELERATOR_PREFIXES = _device_names().ACCELERATOR_PREFIXES
 
 from .base import TritonStrategy
 from .shared_steps import LazySequentialSteps   # the Triton twin of the PyTorch steps

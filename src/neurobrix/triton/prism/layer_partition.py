@@ -111,7 +111,7 @@ def piece_constant_bytes(graph: Dict[str, Any], part: Partition, price: Callable
     the component's compute dtype) the loader's own rule (`constant_load_dtype`, `GraphExecutor._decode_constant_triton`:
     a bfloat16 constant at the compute half, else at float32), then the store's narrowing; None (the compiled engine):
     the stored dtype, narrowed by the store."""
-    from nbxtensor.dtype.operands import constant_load_dtype
+    from nbxtensor.dtype import constant_load_dtype
     from neurobrix.core.runtime.host_held import decoded_constants_of
 
     def kept(t: Dict[str, Any]) -> Dict[str, Any]:
@@ -941,7 +941,7 @@ class LayerPartitioner:
         names (`nbxtensor/dtype/operands.contraction_accumulator_bytes`, the width form of
         `contraction_accumulator_dtype`), plus the partial cast to it when the op stores
         narrower. The store once summed (`chunked_region.store`) is no wider than one of them."""
-        from nbxtensor.dtype.operands import contraction_accumulator_bytes
+        from nbxtensor.dtype import contraction_accumulator_bytes
         store = self._bytes_at(tid, symbol_map)
         numel = 1
         for d in self._resolver._resolve_shape(self.tensors.get(tid) or {}, symbol_map):

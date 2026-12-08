@@ -13,7 +13,7 @@ from typing import Optional, Any, Dict, List
 import nbxtensor as nt
 from nbxtensor import DType
 from nbxtensor.dtype import parse_dtype, has_native_bf16 as _has_bf16
-from nbxtensor.ops.dispatch import dispatch as kernel_dispatch
+from nbxtensor.tuning import resolve_op as kernel_dispatch
 from nbxtensor.nn import functional as _nbx_nn_functional
 from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
 
