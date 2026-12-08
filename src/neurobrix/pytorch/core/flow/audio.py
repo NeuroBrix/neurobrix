@@ -19,7 +19,8 @@ import torch
 from pathlib import Path
 from typing import Any, Dict, List
 
-from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
+from neurobrix.core.flow.base import register_flow
+from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.pytorch.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.pytorch.core.flow.audio_utils import get_component_input_shape
@@ -33,7 +34,7 @@ _log = logging.getLogger(__name__)
 STAGE_EXECUTIONS = ("forward",)
 
 @register_flow("audio")
-class AudioEngine(AudioSteps, ComponentFlowHandler):
+class AudioEngine(AudioSteps, TorchComponentFlowHandler):
     """
     Audio flow coordinator for Kokoro-82M and VibeVoice-1.5B.
 

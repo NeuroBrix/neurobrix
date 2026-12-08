@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.tensor_compat import is_nbx_tensor, is_tensor, is_torch_tensor
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 import logging
 from neurobrix import branch_door
 _log = logging.getLogger(__name__)
@@ -102,10 +102,11 @@ class InputSynthesizer:
         if not synthesis_rules:
             return inputs
 
-        # The executing engine decides the container: the ATen branch
-        # builds torch tensors exactly as before, the Triton branch builds
+        # The executing engine decides the container: the PyTorch branch
+        # builds torch tensors in its own module, the Triton branch builds
         # numpy arrays that become NBXTensors (R33: no torch on that path).
-        triton = getattr(self._variable_resolver, "mode", "compiled") in ("triton", "triton_sequential")
+        mode = getattr(self._variable_resolver, "mode", "compiled")
+        triton = mode in ("triton", "triton_sequential")
 
         def _tensor_like(v):
             return is_tensor(v)
@@ -170,17 +171,14 @@ class InputSynthesizer:
                 device_index = 0
             device = f"{device_prefix}:{device_index}"
 
-        if dtype is None:
-            # Get dtype from topology extracted_values or defaults
-            dominant_dtype = self._topology.get("extracted_values", {}).get("_global", {}).get("dominant_dtype", "float16")
-            if triton:
-                dtype = dominant_dtype
-            else:
-                torch = branch_door.library("torch")
-                dtype = getattr(torch, dominant_dtype, torch.float16)
+        # No tensor given: the topology's dominant dtype, by name (the PyTorch branch reads it as a torch dtype)
+        dominant_dtype = self._topology.get("extracted_values", {}).get("_global", {}).get("dominant_dtype", "float16")
 
-        # The two constructions of the rule table below.
+        # The two constructions of the rule table below: the Triton branch's here, the PyTorch branch's in its own
+        # module (`neurobrix.pytorch.core.runtime.resolution.input_synthesizer`).
         if triton:
+            if dtype is None:
+                dtype = dominant_dtype
             import numpy as np
             Tensor = branch_door.library("nbxtensor", "Tensor")
             _nbx_dtype = branch_door.library("nbxtensor.dtype", "parse_dtype")
@@ -212,22 +210,8 @@ class InputSynthesizer:
                 ids[..., 2] = ids[..., 2] + np.arange(latent_w, dtype=np.float32)[None, :]
                 return _place(ids.reshape(-1, 3), rule_dtype or "float32")
         else:
-            torch = branch_door.library("torch")
-
-            def _full2(row, n):
-                return torch.tensor([row], device=device, dtype=dtype).repeat(n, 1)
-
-            def _filled(shape, value):
-                return (torch.zeros if value == 0 else torch.ones)(shape, device=device, dtype=dtype)
-
-            def _latent_ids(latent_h, latent_w, rule_dtype):
-                ids = torch.zeros(latent_h, latent_w, 3)
-                ids[..., 1] = ids[..., 1] + torch.arange(latent_h)[:, None]
-                ids[..., 2] = ids[..., 2] + torch.arange(latent_w)[None, :]
-                tensor = ids.reshape(-1, 3).to(device=device)
-                if rule_dtype:
-                    tensor = tensor.to(getattr(torch, rule_dtype, torch.float32))
-                return tensor
+            _full2, _filled, _latent_ids = branch_door.module(
+                "core", "runtime.resolution.input_synthesizer", mode=mode).synthesis_constructors(device, dtype, dominant_dtype)
 
         def _set_nested(d: Dict, key_path: str, value: Any) -> None:
             """Set value in nested dict using dot notation path."""

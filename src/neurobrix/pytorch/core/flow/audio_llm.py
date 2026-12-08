@@ -14,7 +14,8 @@ import torch
 from typing import Any, Dict, List, Optional
 from neurobrix.pytorch.flow.decoder_call import decoder_call   # the decoder call, once per branch
 from neurobrix import decode_progress, decode_stop
-from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
+from neurobrix.core.flow.base import register_flow
+from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
@@ -38,7 +39,7 @@ def project_on_table(hidden: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
 
 
 @register_flow("audio_llm")
-class AudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
+class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
     """
     Audio-conditioned LLM: encode audio → project → LLM autoregressive decode.
 

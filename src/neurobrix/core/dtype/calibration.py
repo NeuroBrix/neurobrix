@@ -145,6 +145,13 @@ def graph_signature(dag: Dict[str, Any]) -> str:
 # The observer
 # ---------------------------------------------------------------------------
 
+def _holds_torch_tensor(result: Any) -> bool:
+    """Whether an op result is, or nests in its tuples and lists, a torch tensor (read without importing torch)."""
+    if is_torch_tensor(result):
+        return True
+    return isinstance(result, (tuple, list)) and any(_holds_torch_tensor(r) for r in result)
+
+
 class RangeCensus:
     """Per-op largest finite |out| accumulated on device while a sequence runs,
     and whether the op ever produced a non-finite value.
@@ -173,45 +180,6 @@ class RangeCensus:
         self.cache_path = cache_path
         self.signature = graph_signature(dag)
 
-    @staticmethod
-    def _magnitude(result: Any):
-        """(largest finite |x|, any non-finite) as device scalars, or None.
-
-        The inf-norm reads the tensor once with no copy; only when it comes
-        back non-finite (an inf or NaN somewhere) is the finite maximum
-        recomputed through a masked copy — a 4K render's 8 GiB activations
-        cannot afford a copy per op (Sana 4K OOM under the census, 2026-09-05)."""
-        if is_torch_tensor(result):
-            torch = branch_door.library("torch")
-            if result.numel() == 0 or not (result.is_floating_point() or result.is_complex()):
-                return None
-            x = result.detach()
-            m = torch.linalg.vector_norm(x, ord=math.inf).float()
-            nonfinite = ~torch.isfinite(m)
-            finite_max = torch.where(nonfinite, RangeCensus._finite_max_masked(x), m)
-            return finite_max, nonfinite
-        if isinstance(result, (tuple, list)):
-            parts = [m for m in (RangeCensus._magnitude(r) for r in result) if m is not None]
-            if not parts:
-                return None
-            mx, nf = parts[0]
-            torch = branch_door.library("torch")
-            for m, f in parts[1:]:
-                mx = torch.maximum(mx, m.to(mx.device))
-                nf = nf | f.to(nf.device)
-            return mx, nf
-        return None
-
-    @staticmethod
-    def _finite_max_masked(x: Any) -> Any:
-        """max|x| over the finite elements — the copy path, taken lazily."""
-        torch = branch_door.library("torch")
-        a = x.abs()
-        if a.dtype != torch.float32:
-            a = a.float()
-        a.masked_fill_(~torch.isfinite(a), 0.0)
-        return a.amax()
-
     def observe_host(self, op_uid: str, magnitude: float, nonfinite: bool) -> None:
         """An output measured on the host by the branch that ran it (the Triton branch's census,
         `triton/range_census.observe`): its largest finite |x| and whether it held a non-finite value."""
@@ -220,7 +188,13 @@ class RangeCensus:
         self._nonfinite_host[op_uid] = self._nonfinite_host.get(op_uid, False) or nonfinite
 
     def observe(self, op_uid: str, result: Any) -> None:
-        m = self._magnitude(result)
+        """An output of the PyTorch branch, measured on its device by that branch
+        (`neurobrix.pytorch.core.dtype.calibration`): a result that holds no torch
+        tensor is not recorded here (the Triton branch reports through `observe_host`)."""
+        if not _holds_torch_tensor(result):
+            return
+        measure = branch_door.module("core", "dtype.calibration", mode="compiled")
+        m = measure.magnitude(result)
         if m is None:
             return
         mx, nf = m
@@ -229,10 +203,7 @@ class RangeCensus:
             self._acc[op_uid] = mx.clone()
             self._nonfinite[op_uid] = nf.clone()
         else:
-            torch = branch_door.library("torch")
-            torch.maximum(acc, mx.to(acc.device), out=acc)
-            flag = self._nonfinite[op_uid]
-            torch.logical_or(flag, nf.to(flag.device), out=flag)
+            measure.accumulate(acc, self._nonfinite[op_uid], mx, nf)
 
     def pass_done(self) -> None:
         self.passes += 1

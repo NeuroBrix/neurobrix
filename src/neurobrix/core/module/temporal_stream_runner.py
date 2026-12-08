@@ -9,7 +9,7 @@ left and writes each chunk's output into the clip's output at its place on the t
 
 Mode-polymorphic: a chunk is a slice of the input (torch or NBXTensor), an output buffer is allocated in the input's
 own tensor kind on the chunk output's device, a state is copied out of the run that produced it (an engine's arena may
-reuse that memory at the next run). R33: no torch at import; the compiled branch imports it where it allocates.
+reuse that memory at the next run). No torch here (R33): a torch tensor is allocated by the PyTorch branch's own module.
 
 ZERO FALLBACK: a chunk whose output does not have the frames its graph's dims give, a state the run did not return, a
 schedule that does not cover the input — each raises by name.
@@ -38,12 +38,17 @@ def _out_frames(dag: Dict[str, Any], out_tid: str, axis: int, symbol: str, frame
     return int(_symexpr.evaluate(node, sym, _symexpr.SHAPE))
 
 
+def _torch_side():
+    """The PyTorch branch's allocations (`neurobrix.pytorch.core.module.temporal_stream_runner`): a tensor that is no
+    NBXTensor is a torch tensor, which only the PyTorch branch holds."""
+    return branch_door.module("core", "module.temporal_stream_runner", mode="compiled")
+
+
 def empty_like_shape(ref: Any, shape: List[int]) -> Any:
     if is_nbx(ref):
         empty = branch_door.library("nbxtensor", "empty")
         return empty(shape, dtype=ref.dtype, device=ref.device)
-    torch = branch_door.library("torch")
-    return torch.empty(*shape, dtype=ref.dtype, device=ref.device)
+    return _torch_side().empty_like_shape(ref, shape)
 
 
 def _copy(t: Any) -> Any:
@@ -94,9 +99,7 @@ class ParkedTensor:
             self._host = t.to_host(pinned=t.device.kind == "cuda")
             self._device = t.device if t.device.kind != "cpu" else None
         else:
-            torch = branch_door.library("torch")
-            self._host = torch.empty(tuple(t.shape), dtype=t.dtype, pin_memory=t.is_cuda)
-            self._host.copy_(t)
+            self._host = _torch_side().host_copy(t)
             self._device = t.device
         self.shape = tuple(t.shape)
         self.dtype = t.dtype

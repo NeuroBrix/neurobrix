@@ -41,7 +41,8 @@ import torch
 from typing import Any, Dict, List, Optional, Tuple
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
-from neurobrix.core.flow.base import ComponentFlowHandler, register_flow, requests_speech
+from neurobrix.core.flow.base import register_flow, requests_speech
+from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
@@ -94,7 +95,7 @@ def _keep_forward_rows(rows, resolved, output, was_whole) -> None:
 
 
 @register_flow("vlm")
-class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
+class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
     """Vision-conditioned LLM: encode image → merge embeds → decode text.
 
     topology.flow.vlm:
@@ -1552,7 +1553,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         for _step in range(max_tokens):
-            S = int(context_embeds.shape[1])
             n_gen = len(generated_ids)
             if n_gen:
                 gen_pos = torch.arange(next_pos, next_pos + n_gen,

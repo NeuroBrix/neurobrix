@@ -15,7 +15,8 @@ import torch
 from neurobrix.core.device_utils import device_multinomial
 from neurobrix.core.memory.manager import release_flow_memory
 from typing import Any, Dict, List, Optional
-from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
+from neurobrix.core.flow.base import register_flow
+from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.flow.shared_steps import maybe_log_topk   # both branches
 from neurobrix.core.flow.shared_steps import (
@@ -26,7 +27,7 @@ from neurobrix.core.flow.encoder_decoder import log  # this file's pure names: o
 
 
 @register_flow("encoder_decoder")
-class EncoderDecoderEngine(ComponentFlowHandler):
+class EncoderDecoderEngine(TorchComponentFlowHandler):
     """
     Encoder-decoder cross-attention flow.
 

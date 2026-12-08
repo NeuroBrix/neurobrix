@@ -12,9 +12,9 @@ ZERO HARDCODE: All values from config, none hardcoded.
 """
 from __future__ import annotations
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 
-from ..base import ComponentHandler, ComponentConfig
+from ..base import ComponentHandler
 from ..registry import register_handler
 from neurobrix import branch_door
 
@@ -24,12 +24,12 @@ def _cat(tensors, dim):
 
     NBXTensor exposes a class-level cat() classmethod (see
     nbxtensor's tensor.py); torch.Tensor does not, so we
-    dispatch on the runtime type of the first tensor.
+    dispatch on the runtime type of the first tensor: a torch
+    tensor is the PyTorch branch's, joined by that branch.
     """
     if hasattr(type(tensors[0]), 'cat'):
         return type(tensors[0]).cat(tensors, dim=dim)
-    torch = branch_door.library("torch")
-    return torch.cat(tensors, dim=dim)
+    return branch_door.module("core", "components.handlers.text_encoder_handler", mode="compiled").cat(tensors, dim)
 
 
 def finalized_text_length(tokenizer_config: Optional[Dict[str, Any]], encoded: int) -> int:
