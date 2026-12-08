@@ -277,8 +277,3 @@ class DDIMScheduler(DiffusionSchedulerBase):
 
     def restore_state(self, state) -> None:
         self._step_index = state.get("_step_index")
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "DDIMScheduler":
-        """Create scheduler from NBX config."""
-        return cls(config)

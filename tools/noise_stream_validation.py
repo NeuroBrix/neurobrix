@@ -82,7 +82,7 @@ def draw(n: int, run_seed: int, count: int, device: str) -> list:
     Consumption order is the contract: draw i is the (i+1)-th stochastic draw a
     run makes, exactly as a flow handler would consume it.
     """
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
+    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.random import rng_stream
     from nbxtensor.ops.random_wrappers import randn_wrapper
 

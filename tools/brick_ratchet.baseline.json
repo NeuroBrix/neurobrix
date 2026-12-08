@@ -204,11 +204,11 @@
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_all_ops": [
-    79,
+    68,
     5
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_compiled_graph": [
-    83,
+    74,
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native": [
@@ -236,11 +236,11 @@
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton": [
-    87,
+    83,
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton_sequential_ops": [
-    307,
+    304,
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._store_op_outputs": [
@@ -1121,13 +1121,13 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 3169,
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2484,
+   "src/neurobrix/core/runtime/graph_executor.py": 3125,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1774,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1807,
-   "src/neurobrix/triton/prism/solver.py": 6093,
-   "src/neurobrix/triton/sequence.py": 2451
+   "src/neurobrix/triton/prism/solver.py": 6091,
+   "src/neurobrix/triton/sequence.py": 2448
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",
@@ -1180,15 +1180,12 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 503,
+  "reach": 501,
   "sep_c_copy": {
    "direction": [
     "src/neurobrix/pytorch/core/module/audio/output_processor.py -> nbxtensor.dtype.nbx_dtype",
-    "src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py -> nbxtensor.random",
-    "src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py -> nbxtensor.random",
     "src/neurobrix/pytorch/core/module/text/processor.py -> nbxtensor.tensor",
     "src/neurobrix/pytorch/core/module/vendor_tiling.py -> nbxtensor.tensor",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> nbxtensor.random",
     "src/neurobrix/pytorch/core/runtime/output_dispatch.py -> nbxtensor.dtype.nbx_dtype",
     "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py -> nbxtensor.tensor",
     "src/neurobrix/pytorch/core/runtime/runtime_growth.py -> nbxtensor",
@@ -1210,7 +1207,6 @@
     "src/neurobrix/triton/core/flow/decode_topk.py -> torch",
     "src/neurobrix/triton/core/flow/dual_ar.py -> torch",
     "src/neurobrix/triton/core/flow/encoder_decoder.py -> torch",
-    "src/neurobrix/triton/core/flow/image_gen.py -> torch",
     "src/neurobrix/triton/core/flow/speech.py -> torch",
     "src/neurobrix/triton/core/flow/speech_cfm.py -> torch",
     "src/neurobrix/triton/core/flow/table_gather.py -> torch",
@@ -1304,11 +1300,11 @@
      5
     ],
     "src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py::DDIMScheduler.step": [
-     86,
+     84,
      2
     ],
     "src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py::EulerAncestralDiscreteScheduler.step": [
-     69,
+     68,
      3
     ],
     "src/neurobrix/pytorch/core/module/vendor_tiling.py::mask_sum": [
@@ -1367,10 +1363,6 @@
      102,
      3
     ],
-    "src/neurobrix/triton/core/flow/image_gen.py::ImageGenLeg.run": [
-     96,
-     3
-    ],
     "src/neurobrix/triton/core/flow/speech.py::SpeechLeg.run": [
      259,
      3
@@ -1427,7 +1419,6 @@
    "src/neurobrix/triton/core/flow/decode_topk.py": "src/neurobrix/pytorch/core/flow/decode_topk.py",
    "src/neurobrix/triton/core/flow/dual_ar.py": "src/neurobrix/pytorch/core/flow/dual_ar.py",
    "src/neurobrix/triton/core/flow/encoder_decoder.py": "src/neurobrix/pytorch/core/flow/encoder_decoder.py",
-   "src/neurobrix/triton/core/flow/image_gen.py": "src/neurobrix/pytorch/core/flow/image_gen.py",
    "src/neurobrix/triton/core/flow/shared_steps.py": "src/neurobrix/pytorch/core/flow/shared_steps.py",
    "src/neurobrix/triton/core/flow/speech.py": "src/neurobrix/pytorch/core/flow/speech.py",
    "src/neurobrix/triton/core/flow/speech_cfm.py": "src/neurobrix/pytorch/core/flow/speech_cfm.py",

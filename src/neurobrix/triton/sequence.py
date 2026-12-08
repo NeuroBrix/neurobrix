@@ -3092,8 +3092,8 @@ class TritonSequence(SequenceSteps):
         _nbx_device.select_for_launch(self.device_idx)
 
         # Phase 1 — set per-component dtype context for self-managed wrappers
-        # (conv2d_wrapper reads _NBX_COMPUTE_DTYPE for output dtype, the
-        # opt-in cast-back wrap variant reads _NBX_ACTIVATIONS_FP16_SAFE
+        # (conv2d_wrapper reads the library's Compute.dtype for its output dtype, the
+        # opt-in cast-back wrap variant reads the policy's activations_fp16_safe
         # for rms_norm/div). Restore prior values after to keep nested or
         # multi-component runs correct. Single-threaded NeuroBrix runtime,
         # safe to use module-level state.
@@ -3984,10 +3984,6 @@ class TritonSequence(SequenceSteps):
             if slot is not None and self._arena[slot] is not None:
                 outputs[tid] = self._arena[slot]
         return outputs
-
-    @property
-    def num_ops(self) -> int:
-        return len(self._ops)
 
     slot_store = property(lambda self: self._arena, doc="the library's slot store the executor ends and releases")
 

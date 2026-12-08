@@ -276,7 +276,7 @@ def test_unipc_standard_matches_diffusers(shape):
 # ---------------------------------------------------------------------------
 
 def test_factory_registration():
-    from neurobrix.core.module.scheduler.factory import SchedulerFactory
+    from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
 
     for key in ("UniPCMultistepScheduler", "unipc", "unipc_multistep"):
         cfg = _nbx_config_from(FLOW_DIFFUSERS_KWARGS)

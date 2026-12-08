@@ -35,7 +35,8 @@ def _bind_executing_profile(monkeypatch):
     from neurobrix.pytorch.prism import load_profile
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile
     from nbxtensor.ops import wrappers as W
-    monkeypatch.setattr(W, "_NBX_HW_PROFILE", W._NBX_HW_PROFILE)   # restored after the test
+    from tests.unit._compute_kept import keep_compute
+    keep_compute(monkeypatch)   # restored after the test
     W.set_hardware_profile(load_profile(get_or_create_default_profile()))
 
 

@@ -11,7 +11,8 @@ same GENERATED profile. A fact each engine measures on its own runtime is kept u
 Each Prism reads its own engine's figure (`of_engine`, in its loader) and writes its own (`put`, `complete_runtime_card_
 facts`): one engine's launch never reads, replaces or drops the other's. A committed profile and a vendor file state
 them in the same form. A figure of a generated profile that names no engine (one figure, written by whichever engine
-launched first, before the keys) is no engine's: dropped (`drop_unkeyed`), and each engine's launch measures its own.
+launched first, before the keys) is no engine's: dropped (`drop_unkeyed`) at each Prism's read of the profile and at
+each launch, which measures its own engine's and writes it.
 
 The reload rates (`host_measured.weight_reload_gbps.<engine>`) are keyed per engine too, and each engine's carry what
 measured them (`weight_reload_under.<engine>`: the driver and that engine's runtime release, its Prism's `card_key`): a
@@ -70,8 +71,9 @@ def of_engine(block: Optional[Mapping], keys: Iterable[str], engine: str, where:
 
 def drop_unkeyed(data: dict) -> List[str]:
     """Drops from a generated profile's content `data` each keyed fact kept with no engine (written before the keys,
-    by the engine that launched first): no engine's, measured again by each engine's launch. Returns what was dropped,
-    worded for the launch's account."""
+    by the engine that launched first): no engine's, measured again by each engine's launch. Each Prism's loader drops
+    them from what it reads of a generated profile (`load_profile`), and its launch from what it writes. Returns what
+    was dropped, worded for the launch's account."""
     dropped = []
     for i, d in enumerate(data.get("devices") or []):
         for block, keys in ((d, CARD_KEYED), (d.get("measured"), DEVICE_KEYED)):
@@ -88,19 +90,20 @@ def drop_unkeyed(data: dict) -> List[str]:
 
 
 def complete_runtime_card_facts(devices, measure: Optional[Callable[[int], dict]], engine: str) -> dict:
-    """The runtime's total and `engine`'s own context on each card of a GENERATED profile that states no context of
-    that engine: measured now by `measure(index)` (its Prism's `card_facts_in_a_child`, autodetect's own reading in its
-    own process, or that reading in this process; {} when the runtime cannot answer) and set on the device entry, the
-    context under `engine` (`runtime_context_mb.<engine>`), beside the other engine's. A profile generated before, or
-    at a moment the runtime could not answer, stayed without them for ever and every plan on it was refused by name,
-    telling the user to delete the file (the two-card `default-*` profile of the rack, 2026-11-11). Identical cards
-    (one `model`) are measured once: the first card of a model answers for the others (the launch-time cure,
-    2026-11-19). None for `measure`: no reader at this point (each Prism's `card_facts_readers`). Returns
-    {"runtime_card_facts": [device indices completed]} or {}."""
+    """The runtime's total and `engine`'s own context on each card of a GENERATED profile that lacks either (no context
+    of that engine, or no total): measured now by `measure(index)` (its Prism's `card_facts_in_a_child`, autodetect's
+    own reading in its own process, or that reading in this process; {} when the runtime cannot answer) and set on the
+    device entry, the context under `engine` (`runtime_context_mb.<engine>`), beside the other engine's. A profile
+    generated before, or at a moment the runtime could not answer, stayed without them for ever and every plan on it
+    was refused by name, telling the user to delete the file (the two-card `default-*` profile of the rack,
+    2026-11-11). Identical cards (one `model`) are measured once: the first card of a model answers for the others
+    (the launch-time cure, 2026-11-19). None for `measure`: no reader at this point (each Prism's
+    `card_facts_readers`). Returns {"runtime_card_facts": [device indices completed]} or {}."""
     done, of_model = [], {}
     for device in devices if measure is not None else ():
-        if device.get("unified_memory") or has(device, "runtime_context_mb", engine):
-            continue
+        if device.get("unified_memory") or (device.get("runtime_total_mb") is not None
+                                            and has(device, "runtime_context_mb", engine)):
+            continue                                  # a card stating both facts; one missing either is measured
         model = device.get("model")
         facts = of_model.get(model) if model is not None else None
         if facts is None:
@@ -112,6 +115,35 @@ def complete_runtime_card_facts(devices, measure: Optional[Callable[[int], dict]
             put(device, "runtime_context_mb", engine, facts["runtime_context_mb"])
             done.append(int(device.get("index", 0)))
     return {"runtime_card_facts": done} if done else {}
+
+
+def declared_card_reading(device: Any, capacity: float, where: str, refused: type, remedy: str) -> dict:
+    """The reading of a card that cannot be read, as its profile declares a run reads it: the fields of each Prism's
+    `memory_budget.DeviceReading` for a discrete card, with `where` saying why the card itself was not read (a host
+    with no GPU runtime: a plan for a target profile, the machine elsewhere; the census shadow, which plans the machine
+    and not the room).
+
+    The profile's `runtime_total_mb` is the card's capacity and its runtime context (`runtime_context_mb`, this
+    engine's, as its loader read it) the runtime's own share of it, each when the profile states it: a stated fact is
+    the source, and the card's `memory_mb` overstates what a run gets (16384 against 16151 usable less 306 of context
+    on a V100-16GB). Planned by those facts, as the card a run on it reads. A profile that states neither keeps the
+    card's `memory_mb`, unmeasured, its free figure the solver's `capacity` for it, said in the reading's source. A
+    profile that states one and not the other is refused by name (`refused`, the Prism's `ProfileFactMissing`, with
+    `remedy`, its loader's `CONTEXT_REMEDY`), as a card that is read refuses a missing context: read alone, the total
+    would leave this engine's context unreserved, and the context alone would sit on the larger `memory_mb` (a
+    generated profile whose context named no engine is read so until its next launch measures this engine's)."""
+    total = getattr(device, "runtime_total_mb", None)
+    context = getattr(device, "runtime_context_mb", None)
+    if total is None and context is None:
+        return dict(capacity_mb=float(device.memory_mb), free_mb=float(capacity), measured=False,
+                    source=f"{where}: the profile's capacity, unmeasured")
+    if total is None or context is None:
+        stated, lacking = (("runtime_total_mb", "runtime_context_mb") if context is None
+                           else ("runtime_context_mb", "runtime_total_mb"))
+        raise refused(f"ZERO FALLBACK: the hardware profile declares {stated} but no {lacking} for "
+                      f"{device.get_device_string()} ({where}): the card a run reads is planned by both: {remedy}")
+    return dict(capacity_mb=float(total), free_mb=float(total) - float(context), own_context_mb=float(context),
+                measured=True, source=f"{where}: the profile's declared runtime total and runtime context")
 
 
 def _take_keyed(mine: dict, theirs: Mapping, keys: Iterable[str]) -> List[str]:

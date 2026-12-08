@@ -17,12 +17,9 @@ with the directory it looked in, and there is no Hub branch to fall through to.
 """
 from __future__ import annotations
 
-import sys as _sys_atelier
-from pathlib import Path as _Path_atelier
-_sys_atelier.path.insert(0, str(_Path_atelier(__file__).resolve().parents[1] / "tools"))
-import atelier as _atelier  # the workshop's roots (docs/internal/_atelier.md v2 §4)
 import os
 from pathlib import Path
+from typing import Mapping
 
 import yaml
 
@@ -33,9 +30,10 @@ class SnapshotNotPresent(Exception):
     """A vendor snapshot is not in the snapshots root, and we do not fetch it here."""
 
 
-def snapshots_root() -> Path:
-    """The configured snapshots root. `NEUROBRIX_HF_SNAPSHOTS` overrides explicitly."""
-    env = os.environ.get("NEUROBRIX_HF_SNAPSHOTS")
+def snapshots_root(environ: Mapping[str, str] | None = None) -> Path:
+    """The configured snapshots root. `NEUROBRIX_HF_SNAPSHOTS` overrides explicitly, read from `environ` (this
+    process's environment by default; a harness passes the environment it gives a child)."""
+    env = (os.environ if environ is None else environ).get("NEUROBRIX_HF_SNAPSHOTS")
     if env:
         return Path(env)
     cfg = yaml.safe_load(SYSTEM_YML.read_text()) or {}
@@ -44,7 +42,27 @@ def snapshots_root() -> Path:
         raise SnapshotNotPresent(
             f"no snapshots root is configured: looked at $NEUROBRIX_HF_SNAPSHOTS and "
             f"{SYSTEM_YML} under `paths.snapshots`. There is deliberately no default.")
-    return Path(root)
+    return Path(root).expanduser()      # `~/...`: the shipped value names no machine's home
+
+
+#: Python source a faster-whisper driver runs first, in the vendor's interpreter (it imports nothing of this
+#: repository). `local_whisper(ref, root)` is the directory of the faster-whisper model `ref` (a size or a hub id) in
+#: the snapshots root `root`, resolved by faster-whisper's own `download_model` with local files only, and handed to
+#: `WhisperModel` as a directory. A snapshot without `tokenizer.json` is refused by name: for one, faster-whisper
+#: fetches a tokenizer from the hub into its cache (`tokenizers.Tokenizer.from_pretrained`, which has no local-only
+#: switch; faster_whisper 1.2.1 `WhisperModel.__init__`).
+FASTER_WHISPER_LOCAL = r'''
+import os as _os
+from faster_whisper.utils import download_model as _download_model
+
+
+def local_whisper(ref, root):
+    path = _download_model(ref, local_files_only=True, cache_dir=root)
+    if not _os.path.isfile(_os.path.join(path, "tokenizer.json")):
+        raise SystemExit(f"the snapshot {path} of {ref} has no tokenizer.json: faster-whisper would fetch one from "
+                         f"the hub into its cache. Download the complete snapshot into {root} once.")
+    return path
+'''
 
 
 def vendor_snapshot(*names: str) -> Path:

@@ -12,7 +12,7 @@ In both branches no file reads a library through `branch_door.library` (the comm
 import scanner does not see), and no PyTorch file reads the library's noise pin `nbxtensor.random.rng_pin`.
 
 And a runtime smoke: with `sys.modules['nbxtensor'] = sys.modules['neurobrix.triton'] = None`,
-every module of `neurobrix.pytorch` imports; with `sys.modules['torch'] = None`,
+every module of `neurobrix.pytorch` imports; with `sys.modules['torch'] = sys.modules['neurobrix.pytorch'] = None`,
 every module of `neurobrix.triton` imports; and with torch, nbxtensor and `neurobrix.triton` all set to None, every
 module of the common code imports (an import chain that reaches a library through `neurobrix.pytorch` or through a
 package `__init__` is invisible to a reading of the file's own lines: the lesson of release gate 5). `__main__`
@@ -453,15 +453,21 @@ def test_every_module_of_the_pytorch_branch_imports_without_the_triton_libraries
     assert not failed, f"{len(failed)} module(s) of neurobrix.pytorch:\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())
 
 
+#: What the Triton smoke blocks: torch, and the PyTorch branch itself, as the PyTorch smoke blocks the Triton branch. A
+#: Triton module that imported `neurobrix.pytorch` without torch (a constant read from `pytorch/torch_version.py`) passed
+#: a smoke that blocked torch alone, while it loaded the other branch on every Triton run that reached it.
+TRITON_SMOKE_BLOCKS = ("torch", "neurobrix.pytorch")
+
+
 @pytest.mark.skipif(find_spec("nbxtensor") is None, reason="nbxtensor is not installed: the Triton branch cannot be imported")
 @pytest.mark.parametrize("module", sepc_copy_marks.params("import_smoke_triton", _walked("neurobrix.triton")))
 def test_every_module_of_the_triton_branch_imports_without_torch(module):
-    failed = _one(_smoke("neurobrix.triton", ("torch",)), module)
+    failed = _one(_smoke("neurobrix.triton", TRITON_SMOKE_BLOCKS), module)
     assert not failed, f"{len(failed)} module(s) of neurobrix.triton:\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())
 
 
 @pytest.mark.parametrize("package, blocked", [("neurobrix.pytorch", ("nbxtensor", "neurobrix.triton")),
-                                              ("neurobrix.triton", ("torch",))])
+                                              ("neurobrix.triton", TRITON_SMOKE_BLOCKS)])
 def test_each_branch_smoke_walks_the_modules_its_cases_name(package, blocked):
     """The per-module cases above are named from disk at collection; the smoke walks the imported package. A module
     the walk finds that no case names would fail unseen: the two lists are one."""

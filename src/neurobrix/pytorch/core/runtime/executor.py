@@ -18,9 +18,9 @@ from typing import Any, Callable, Dict, List, Optional
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
-from neurobrix.core.config import get_family_defaults, get_family_config, get_device_prefix
+from neurobrix.core.config import get_family_defaults, get_family_config
 from neurobrix.nbx.cache import ensure_extracted
-from neurobrix.core.flow import FlowContext, get_flow_handler
+from neurobrix.core.flow import FlowContext
 from neurobrix.core.flow.base import requests_speech
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.core.runtime.resolution.input_synthesizer import InputSynthesizer
@@ -306,24 +306,17 @@ class RuntimeExecutor:
         self._is_setup = True
 
     def _arm_random_streams(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
-        """Arm the run's random streams, once per request, in EVERY mode.
+        """Arm the run's random streams, once per request.
 
-        The shared run stream (`nbxtensor/random/rng_stream`, torch-free) carries the request's seed
-        (`global.seed`, else the container's default) for both engines: THE ONE DRAW (owner
-        2026-10-13) — every seeded `init: randn` variable is the vendor's CPU draw from it,
-        the same bytes in the compiled and the Triton branch — and, in the Triton branch,
-        every draw the graph makes (a sampler's multinomial, a scheduler's noise, a vocoder's
-        random phase: `aten.rand` inside Kokoro's decoder was the one that escaped when only
-        two flows armed it). Armed for the Triton branch only, the compiled branch's seeded
-        run found the stream inactive and drew its initial noise unseeded (Wan2.1-I2V native,
-        2026-10-13 12:09: the Triton arm on the vendor's draw bit for bit, the native arm on
-        an uncorrelated one). The ATen branch's graph-level random ops keep drawing from the
-        run's sampling generator (graph/run_generator), the stream the scheduler noise comes
-        from, never from a second stream on the same seed. A seedless request keeps the
-        unseeded draw in each engine, as before."""
-        from nbxtensor.random import rng_stream
-        rng_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
-        from neurobrix.core.runtime.graph import run_generator
+        The branch's run stream (`neurobrix.pytorch.run_stream`, torch's CPU generator) carries the request's seed
+        (`global.seed`, else the merged defaults'): THE ONE DRAW (owner 2026-10-13) — every seeded `init: randn`
+        variable is the vendor's CPU draw from it, and the graph's random ops and the scheduler noise continue the same
+        stream, as the vendor's single generator does (a compiled run once drew its initial noise unseeded because the
+        stream was armed for the Triton branch only: Wan2.1-I2V, 2026-10-13). The graph's random ops of a run with no
+        stream draw from the run's sampling generator (`graph/run_generator`); a seedless request draws unseeded."""
+        from neurobrix.pytorch import run_stream
+        run_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
+        from neurobrix.pytorch.core.runtime.graph import run_generator
         run_generator.arm(self.variable_resolver.sampling_generator)
 
     @staticmethod
@@ -424,7 +417,7 @@ class RuntimeExecutor:
                 _rel = getattr(_ex, "release_invariant_state", None)
                 if _rel is not None:
                     _rel()
-            from neurobrix.core.runtime.graph import run_generator
+            from neurobrix.pytorch.core.runtime.graph import run_generator
             run_generator.arm(None)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -433,8 +426,8 @@ class RuntimeExecutor:
         family = self.pkg.manifest.get("family")
         if family is None:
             raise RuntimeError(
-                f"ZERO FALLBACK: 'family' missing in manifest.\n"
-                f"Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
+                "ZERO FALLBACK: 'family' missing in manifest.\n"
+                "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
             )
         family_defaults = get_family_defaults(family)
 
@@ -803,7 +796,7 @@ class RuntimeExecutor:
                                               _flag, default=None)
                     if _val is not None:
                         config = dict(config, **{_flag: _val})
-                from neurobrix.core.module.scheduler.factory import SchedulerFactory
+                from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
                 self.modules[mod_name] = SchedulerFactory.create(config)
             elif mod_type == "tokenizer":
                 self._setup_tokenizer(mod_name, mod_data)
@@ -1240,7 +1233,6 @@ class RuntimeExecutor:
         def leading(t):
             return int(t.shape[0]) if hasattr(t, "shape") and len(t.shape) > 0 else None
         joined: Dict[str, Any] = {}
-        single_out = None
         passes = fed // per_pass
         for k in range(passes):
             lo, hi = k * per_pass, (k + 1) * per_pass

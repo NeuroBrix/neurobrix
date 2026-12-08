@@ -60,7 +60,7 @@ def __getattr__(name):
     if importlib.util.find_spec(f"{__name__}.{module}") is None:
         # the handler's module moved to the PyTorch branch: asked of the branch door (SEP-b)
         from neurobrix import branch_door
-        return getattr(branch_door.library(f'neurobrix.pytorch.core.flow.{module}'), name)
+        return getattr(branch_door.module("core.flow", module, mode="compiled"), name)
     return getattr(importlib.import_module(f"{__name__}.{module}"), name)
 
 

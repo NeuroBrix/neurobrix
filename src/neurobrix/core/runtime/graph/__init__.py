@@ -24,7 +24,7 @@ _COMPILED = ("CompiledSequence", "CompiledOp", "TensorSlot", "ScalarArg", "ListA
 
 def __getattr__(name):
     if name in _COMPILED:
-        compiled_sequence = branch_door.library("neurobrix.pytorch.core.runtime.graph", "compiled_sequence")
+        compiled_sequence = branch_door.module("core.runtime.graph", "compiled_sequence", mode="compiled")
         return getattr(compiled_sequence, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

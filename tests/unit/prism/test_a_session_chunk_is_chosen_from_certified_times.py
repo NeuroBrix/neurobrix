@@ -74,7 +74,6 @@ def test_a_tie_takes_the_smaller_chunk():
 def _plan(monkeypatch, tmp_path, mode, served, container=None):
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
-    from neurobrix.pytorch.prism import PrismSolver, prefill_chunk as PC
     from neurobrix.kernels import census_table as T
     from neurobrix.nbx import NBXContainer
     pin_no_calibration(monkeypatch)
@@ -84,12 +83,18 @@ def _plan(monkeypatch, tmp_path, mode, served, container=None):
     path = T.table_path("nvidia", "volta", 16)
     path.parent.mkdir(parents=True)
     T.chunks_path(path).write_text(json.dumps(rec) + "\n")
-    monkeypatch.setattr(PC, "certified_times", lambda vendor, arch, cls: served)
+    if mode == "triton":
+        from neurobrix.triton.prism import PrismSolver, loader as triton_loader, prefill_chunk as PC
+        monkeypatch.setattr(PC, "certified_times", lambda vendor, arch, cls: served)
+        prof = profile(V100_16GB, loader=triton_loader)
+    else:
+        from neurobrix.pytorch.prism import PrismSolver
+        prof = profile(V100_16GB)
     c = NBXContainer.load(str(root))
     man = c.get_manifest() or {}
     flag = "--triton" if mode == "triton" else "--compiled"
     args = create_parser().parse_args(["run", "--model", MODEL, "--prompt", "hi", "--max-tokens", "32", flag])
-    return PrismSolver().solve(c, profile(V100_16GB), request_input_config(args, man, man.get("family"), c.cache_path),
+    return PrismSolver().solve(c, prof, request_input_config(args, man, man.get("family"), c.cache_path),
                                mode=mode).kv_cache_plan
 
 

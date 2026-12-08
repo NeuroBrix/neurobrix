@@ -73,7 +73,7 @@ def failed_from_logs(paths, census: dict) -> dict:
     """{(kernel_short, census_key_text): failure} for FAILED keys, recovered by
     describing every census key of that kernel and matching the certifier's text."""
     sys.path.insert(0, str(REPO / "src"))
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
+    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
     from nbxtensor.ops import autotune_cache as atc
     tuners = dict(atc._autotuners())

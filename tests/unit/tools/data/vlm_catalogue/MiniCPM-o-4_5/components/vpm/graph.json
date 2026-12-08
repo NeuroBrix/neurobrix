@@ -1,0 +1,7 @@
+{
+  "tensors": {
+    "input::all_pixel_values": {},
+    "input::patch_attention_mask": {},
+    "input::tgt_sizes": {}
+  }
+}

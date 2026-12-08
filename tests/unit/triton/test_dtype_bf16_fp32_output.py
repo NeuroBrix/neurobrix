@@ -210,8 +210,9 @@ REAL_G_PRODUCER_DAG = {
 
 def _run_triton_g_chain(compute: NBXDtype, safe: bool = False) -> dict[str, NBXDtype]:
     from nbxtensor.ops import wrappers as _w
+    from nbxtensor.dtype import policy as P
 
-    prev = _w._NBX_ACTIVATIONS_FP16_SAFE
+    prev = P.compute().activations_fp16_safe
     _w.set_activations_fp16_safe(safe)
     try:
         eng = T.TritonDtypeEngine(
