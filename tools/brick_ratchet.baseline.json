@@ -1190,7 +1190,6 @@
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.utils",
     "src/neurobrix/triton/core/flow/audio_utils.py -> torch",
     "src/neurobrix/triton/core/module/audio/output_processor.py -> torch",
-    "src/neurobrix/triton/core/module/autoregressive/samplers.py -> torch",
     "src/neurobrix/triton/core/module/text/processor.py -> torch",
     "src/neurobrix/triton/core/module/vendor_tiling.py -> torch",
     "src/neurobrix/triton/core/runtime/executor.py -> torch",
@@ -1295,14 +1294,6 @@
      100,
      3
     ],
-    "src/neurobrix/triton/core/module/autoregressive/samplers.py::CombinedSampler.process_logits": [
-     34,
-     5
-    ],
-    "src/neurobrix/triton/core/module/autoregressive/samplers.py::RepetitionPenaltySampler.process_logits": [
-     17,
-     5
-    ],
     "src/neurobrix/triton/core/module/vendor_tiling.py::mask_sum": [
      38,
      6
@@ -1329,8 +1320,6 @@
    "src/neurobrix/triton/core/module/__init__.py": "src/neurobrix/pytorch/core/module/__init__.py",
    "src/neurobrix/triton/core/module/audio/__init__.py": "src/neurobrix/pytorch/core/module/audio/__init__.py",
    "src/neurobrix/triton/core/module/audio/output_processor.py": "src/neurobrix/pytorch/core/module/audio/output_processor.py",
-   "src/neurobrix/triton/core/module/autoregressive/__init__.py": "src/neurobrix/pytorch/core/module/autoregressive/__init__.py",
-   "src/neurobrix/triton/core/module/autoregressive/samplers.py": "src/neurobrix/pytorch/core/module/autoregressive/samplers.py",
    "src/neurobrix/triton/core/module/text/__init__.py": "src/neurobrix/pytorch/core/module/text/__init__.py",
    "src/neurobrix/triton/core/module/text/processor.py": "src/neurobrix/pytorch/core/module/text/processor.py",
    "src/neurobrix/triton/core/module/vendor_tiling.py": "src/neurobrix/pytorch/core/module/vendor_tiling.py",

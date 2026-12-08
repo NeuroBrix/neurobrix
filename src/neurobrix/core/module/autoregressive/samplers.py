@@ -40,8 +40,9 @@ class SamplerConfig:
         return clean_config
 
 
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.module.autoregressive.samplers, neurobrix.triton.core.module.autoregressive.samplers),
+# SEP-b scaffold: the names of this file bound to a library live in its PyTorch branch copy
+# (neurobrix.pytorch.core.module.autoregressive.samplers; the Triton branch's own is neurobrix.triton.samplers),
 # read through the branch door on first use
 from neurobrix.branch_door import forward  # noqa: E402
 
-__getattr__ = forward(__name__)
+__getattr__ = forward(__name__, fixed_side="pytorch")

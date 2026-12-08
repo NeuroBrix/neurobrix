@@ -14,6 +14,9 @@ copies was a PyTorch-mode fallback it can never take, since it refuses every PyT
 The KV-cache factory builds the PyTorch branch's cache wrapper; only the PyTorch flows open a cache through it (the
 Triton branch opens its own in `neurobrix.triton.flow.decoder_cache`).
 
+The token samplers are the same case: the Triton branch draws with its own `neurobrix.triton.samplers`, so the
+common sampler names (and the autoregressive package that re-exports them) serve the PyTorch branch alone.
+
 What this test does if the code is wrong: a torch copy back under `triton/core/`, a forwarder that follows the
 running branch again, or a PyTorch fallback back in the Triton executor, is named, red."""
 import ast
@@ -26,10 +29,10 @@ SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 PYTORCH_ONLY = ["core/audio_frontend.py", "core/flow/speech.py", "core/flow/speech_cfm.py",
                 "core/runtime/resolution/i2v_conditioning.py", "core/flow/audio_llm.py", "core/flow/autoregressive.py",
                 "core/flow/dual_ar.py", "core/flow/encoder_decoder.py", "core/flow/tts_llm.py",
-                "core/module/cache/factory.py"]
+                "core/module/cache/factory.py", "core/module/autoregressive/samplers.py"]
 NO_TRITON_COPY = PYTORCH_ONLY + ["core/validators/tensor_validator.py", "core/validators/__init__.py",
                                  "core/flow/decode_topk.py", "core/flow/table_gather.py",
-                                 "core/module/cache/__init__.py"]
+                                 "core/module/cache/__init__.py", "core/module/autoregressive/__init__.py"]
 
 
 @pytest.mark.parametrize("rel", NO_TRITON_COPY)
@@ -56,3 +59,9 @@ def test_the_triton_executor_builds_triton_handlers_alone():
     assert not {m for m in imported if m == "torch" or m.startswith(("torch.", "neurobrix.pytorch"))}
     assert not {m for m in imported if m.startswith("neurobrix.triton.core.flow.")}
     assert 'mode in ("triton", "triton_sequential")' not in text and 'mode not in ("triton", "triton_sequential")' not in text
+
+
+def test_the_autoregressive_package_reexports_the_samplers_of_the_pytorch_branch():
+    tree = ast.parse((SRC / "core" / "module" / "autoregressive" / "__init__.py").read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "forward"]
+    assert calls and all(len(c.args) >= 2 and getattr(c.args[1], "value", None) == "pytorch" for c in calls)
