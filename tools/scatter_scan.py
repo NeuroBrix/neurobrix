@@ -61,7 +61,6 @@ PYTORCH_BRANCH_FILES = {"pytorch/kernels/metadata_ops.py", "pytorch/core/runtime
                         "core/runtime/graph_executor.py",
                         # the compiled halves split out of the kernel files: they stay with the engine (M1)
                         "pytorch/kernels/ops/residual_chain_torch.py", "kernels/ops/fused_upsample_conv_torch.py",
-                        "kernels/torch_interop.py",
                         # the PyTorch engine's one registered host block (torch's pinned memory): no Triton twin
                         "pytorch/strategies/pinned_block.py"}
 

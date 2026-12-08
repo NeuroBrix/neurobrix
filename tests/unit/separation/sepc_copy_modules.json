@@ -192,9 +192,7 @@
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::_rng = branch_door.library('nbxtensor', 'random')",
    "src/neurobrix/core/runtime/tensor_compat.py::is_nbx_tensor::NBXTensor = branch_door.library('nbxtensor.tensor', 'NBXTensor')",
    "src/neurobrix/core/workspace.py::weight_reader::Reader = _branch_door.library('nbxtensor.io.reader', 'Reader')",
-   "src/neurobrix/kernels/torch_interop.py::nbx_dtype_to_torch::torch = branch_door.library('torch')",
    "src/neurobrix/kernels/torch_interop.py::torch_to_nbx::from_dlpack = branch_door.library('nbxtensor.interop', 'from_dlpack')",
-   "src/neurobrix/kernels/torch_interop.py::nbx_to_torch::torch = branch_door.library('torch')",
    "src/neurobrix/serving/engine.py::InferenceEngine.load::declare_hardware_profile = _branch_door.library('neurobrix.triton.dtype', 'declare_hardware_profile')"
   ]
  },

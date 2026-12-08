@@ -16,7 +16,7 @@ import pytest
 from nbxtensor import tensor as nt
 import nbxtensor.backend.runtime as _nbx_runtime
 
-import neurobrix.kernels.torch_interop as _ti
+import tools.nbx_torch_bridge as _ti
 
 
 def test_every_backend_has_a_torch_name_and_a_heap_answer():

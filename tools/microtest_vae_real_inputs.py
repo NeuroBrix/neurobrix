@@ -33,7 +33,7 @@ def replay_op(uid: str, payload: dict, device: str = "cuda:2"):
     import torch.nn.functional as F
     import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.tensor import NBXTensor
-    from neurobrix.kernels.torch_interop import nbx_to_torch
+    from nbx_torch_bridge import nbx_to_torch
     base = uid.split("::")[0].replace("aten.", "")
 
     # Reconstruct args. Each arg in payload["args"] is either a torch

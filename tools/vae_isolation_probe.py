@@ -222,7 +222,7 @@ def _vae_only_decode(model_name: str, dump_path: Path, output_png: Path,
         capture_dir = OUT_DIR / "vae_op_input_dumps"
         capture_dir.mkdir(exist_ok=True)
         from nbxtensor.tensor import NBXTensor as _NBXT
-        from neurobrix.kernels.torch_interop import nbx_to_torch
+        from nbx_torch_bridge import nbx_to_torch
         if not hasattr(vae_exec, "_op_uid_interceptors"):
             vae_exec._op_uid_interceptors = {}
         # Save the original interceptor (if any) so we forward.
@@ -333,7 +333,7 @@ def _vae_only_decode(model_name: str, dump_path: Path, output_png: Path,
     # output_tensor may be torch.Tensor (sequential) or NBXTensor (triton).
     # nbx_to_torch handles the NBXTensor->torch.Tensor conversion via D2D.
     from nbxtensor.tensor import NBXTensor
-    from neurobrix.kernels.torch_interop import nbx_to_torch
+    from nbx_torch_bridge import nbx_to_torch
     if isinstance(output_tensor, NBXTensor):
         print(f"[VAE_ISO] converting NBXTensor->torch via nbx_to_torch...",
               flush=True)

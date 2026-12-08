@@ -50,7 +50,7 @@ from nbxtensor.ops import wrappers as w
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.dtype.nbx_dtype import NBXDtype
-from neurobrix.kernels.torch_interop import nbx_to_torch
+from tools.nbx_torch_bridge import nbx_to_torch
 class _MockProfile:
     def __init__(self, has_native_bf16: bool):
         from neurobrix.pytorch.prism.autodetect import load_default_profile

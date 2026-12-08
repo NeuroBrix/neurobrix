@@ -15,7 +15,7 @@ if not torch.cuda.is_available():
 
 from nbxtensor.tensor import NBXTensor  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA
-from neurobrix.kernels.torch_interop import nbx_to_torch  # noqa: E402
+from tools.nbx_torch_bridge import nbx_to_torch  # noqa: E402
 from nbxtensor.ops.shape_wrappers import roll_wrapper  # noqa: E402
 
 
