@@ -27,6 +27,7 @@ import ctypes
 import json
 import logging
 import struct
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -338,30 +339,43 @@ def test_triton_a_refused_pin_holds_pageable_same_bytes_said_once(triton, answer
 
 def test_triton_gathering_a_piece_never_holds_it_twice(monkeypatch):
     """The piece's weights are gathered into its one buffer weight by weight, each weight's own buffer dropped once
-    written: the host's resident peak rises by about one weight, never by the whole piece (a `b"".join` of the parts
-    held a second full copy). Read from the kernel's resident high-water mark, reset first (Linux)."""
-    from neurobrix.triton import weight_loader as W
-    status, clear = Path("/proc/self/status"), Path("/proc/self/clear_refs")
-    if not status.exists() or not clear.exists():
-        pytest.skip("the resident high-water mark is read from Linux's /proc")
+    written: the piece's own bytes (the block written so far plus the weights' buffers still alive) peak at about the
+    piece plus one weight, never twice the piece (a `b"".join` of the parts held a second full copy).
 
-    def kb(name):
-        return next(int(line.split()[1]) for line in status.read_text().splitlines() if line.startswith(name + ":"))
-    n, count = 48 << 20, 6                            # each weight past glibc's largest mmap threshold: freed at once
-    held = {f"w{i}": (np.full(n, i + 1, dtype=np.uint8), (n,), NBXDtype.float16) for i in range(count)}
+    Measured on the piece itself, not on the process's resident pages (which another load on the machine moves by
+    paging the inputs out and back): each weight hands its bytes through the buffer protocol, so every read of a weight
+    is seen, and a finalizer marks the moment its buffer is dropped."""
+    from neurobrix.triton import weight_loader as W
+    n, count = 1 << 20, 6
+    alive, reads, peak = set(range(count)), [0] * count, [0]
+
+    class Weight:                                     # a weight's own buffer, seen when read and when dropped
+        def __init__(self, i):
+            self.i, self.data = i, np.full(n, i + 1, dtype=np.uint8)
+
+        def __buffer__(self, flags):
+            reads[self.i] += 1
+            if reads[self.i] == 2:                    # its second read is its copy into the block (the first sizes it)
+                written = sum(1 for r in reads if r >= 2) - 1
+                peak[0] = max(peak[0], (written + 1 + len(alive)) * n)   # block so far + this copy + buffers alive
+            return memoryview(self.data)
+
+    held = {}
+    for i in range(count):
+        w = Weight(i)
+        weakref.finalize(w, alive.discard, i)
+        held[f"w{i}"] = (w, (n,), NBXDtype.float16)
+    del w
     answers = []
     monkeypatch.setattr(W, "pin_host_buffer",
                         lambda buf: answers.append(memoryview(buf).nbytes) or HostPin(PINNED, "cuda", 0, 0))
-    try:
-        clear.write_text("5")
-    except OSError:
-        pytest.skip("this kernel does not reset the resident high-water mark")
-    before = kb("VmRSS")
     W.page_lock_held(held)
-    rise = kb("VmHWM") - before
     assert answers and answers[0] >= n * count
     assert all(bytes(held[f"w{i}"][0][:4]) == bytes([i + 1]) * 4 for i in range(count))
-    assert rise < 3 * n // 1024, f"gathering {count} x {n >> 20} MB rose the resident peak by {rise >> 10} MB"
+    assert reads == [2] * count, reads
+    assert alive == set(), f"weights still alive after the gather: {sorted(alive)}"
+    assert peak[0] <= (count + 1) * n, (f"gathering {count} x {n >> 20} MB held {peak[0] >> 20} MB of the piece at "
+                                       f"once; the piece is {count * n >> 20} MB, plus one weight at most")
 
 
 def test_triton_loader_holds_no_byte_form_of_its_own():
