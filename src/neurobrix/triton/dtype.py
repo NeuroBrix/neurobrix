@@ -6,7 +6,7 @@ Wraps op functions with input casting for numerical stability.
 Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
   - FP32 ops: upcast inputs to fp32 (pow, rsqrt, softmax, layernorm, ...)
   - FP16 ops: cast inputs to compute_dtype (mm, conv, bmm, ...)
-  - FP16_NEED_FP32: on fp16 hardware, mm/bmm/div/addmm need fp32
+  - FP16_NEED_FP32: on fp16 hardware, ops from core/dtype/op_classes need fp32
   - Promote ops: promote to widest input dtype
 """
 
@@ -95,15 +95,14 @@ AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "linear", "prelu", "div",
 })
 
-# Must stay identical to pytorch/core/dtype/engine.py _FP16_NEED_FP32.
-# mm / bmm / addmm handle their own fp32 output internally (see wrappers.py):
-# the kernel accumulates in fp32 and is instructed to store into an fp32 output
-# buffer when inputs are half-precision. This keeps inputs in fp16 (zero copy,
-# pre-transpose intact, M<=4 mv routing stays valid) while avoiding the
-# fp32-accumulator→fp16-store overflow that broke Qwen3-30B on V100. So these
-# ops no longer need the wrapper's blanket input-upcast path.
-# Keeping div for epsilon underflow (1e-15 → 0 in fp16).
-_FP16_NEED_FP32: FrozenSet[str] = frozenset({"div"})
+from neurobrix.core.dtype.op_classes import fp16_need_fp32_always_ops as _fp16_need_fp32_always_ops
+
+# Must stay aligned with pytorch/core/dtype/engine.py via core/dtype/op_classes.
+# mm / bmm / addmm / linear / matmul handle their own fp32 output internally
+# (see nbxtensor/ops/linalg_wrappers.py): the kernel accumulates in fp32 and
+# stores into an fp32 output buffer when inputs are half-precision and
+# _NBX_ACTIVATIONS_FP16_SAFE is False. Keeping div for epsilon underflow.
+_FP16_NEED_FP32: FrozenSet[str] = _fp16_need_fp32_always_ops()
 
 AMP_PROMOTE_OPS: FrozenSet[str] = frozenset({
     "addcdiv", "addcmul", "atan2", "bilinear", "cross",
@@ -249,6 +248,7 @@ def profile_triton_stores_fp64(profile) -> bool:
 
 
 from neurobrix.core.dtype.config import (  # noqa: E402,F401 — engine-neutral helpers, one definition
+    compiled_constant_dtype,
     graph_dtype_name,
     profile_attention_operand_alignment as _profile_attention_operand_alignment,
 )
@@ -485,6 +485,26 @@ class TritonDtypeEngine:
         # which only `canonical_name` maps to the table's `bool` (mq24 Allegro triton, 2026-10-11).
         from nbxtensor.dtype.nbx_dtype import parse_dtype
         return parse_dtype(_itemsize.storage_dtype(dtype, self.stores_fp64))
+
+    def convert_constant(self, tensor):
+        """Mirror of `DtypeEngine.convert_constant` via `core/dtype/config.compiled_constant_dtype`:
+        narrow fp64/complex128 if the branch holds no fp64, then convert a graph-dtype floating
+        constant to `compute_dtype` while preserving constants in any other dtype."""
+        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        cur = tensor.nbx_dtype
+        stored = self.storage_dtype(cur)
+        if stored != cur:
+            tensor = tensor.to(stored)
+            cur = stored
+        if self.compute_dtype is None:
+            return tensor
+        want = compiled_constant_dtype(
+            _itemsize.canonical_name(cur),
+            _itemsize.canonical_name(self.compute_dtype),
+            self.graph_dtype,
+        )
+        target = parse_dtype(want)
+        return tensor if target == cur else tensor.to(target)
 
     def accumulation_dtype(self, dtype: NBXDtype) -> NBXDtype:
         """The dtype the partials of a contraction split over its reduced axis are summed in
