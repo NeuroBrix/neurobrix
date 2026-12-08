@@ -272,7 +272,8 @@ def resolve_state_variable_alias(ctx: Any, state_key: str) -> Any:
 
 
 def is_nbx_tensor(t: Any) -> bool:
-    return hasattr(t, "nbx_dtype") and not is_torch_tensor(t)
+    from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx_tensor
+    return _is_nbx_tensor(t)
 
 
 def _mask_to_bool_numpy(mask_row: Any) -> Any:
@@ -435,14 +436,17 @@ def extract_caption_embeddings(
 
 
 def nbx_device_arg(tensor: Any) -> Any:
-    """Return a device specifier accepted by NBXTensor.from_numpy (int index or 'cuda:N')."""
-    dev_idx = getattr(tensor, "_device_idx", None)
+    """Return a device specifier accepted by Tensor.from_numpy (int index or 'cuda:N')."""
+    dev = getattr(tensor, "device", None)
+    if dev is None:
+        return None
+    dev_idx = getattr(dev, "index", None)
     if isinstance(dev_idx, int) and not isinstance(dev_idx, bool) and dev_idx >= 0:
         return dev_idx
-    dev = getattr(tensor, "_device", None)
-    if dev == "cuda":
+    kind = getattr(dev, "kind", None)
+    if kind == "cuda":
         return None
-    return dev
+    return kind
 
 
 def prepare_state_slot(state_item: Any, frame_axis: Optional[int]) -> Any:

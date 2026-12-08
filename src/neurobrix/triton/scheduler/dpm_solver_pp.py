@@ -183,7 +183,7 @@ class TritonDPMSolverPPScheduler:
 
         if self.lower_order_nums < self.solver_order:
             self.lower_order_nums += 1
-        prev = prev.to(model_output.nbx_dtype)
+        prev = prev.to(model_output.dtype)
         self._step_index += 1
         return {"prev_sample": prev} if return_dict else prev
 

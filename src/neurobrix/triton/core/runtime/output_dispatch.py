@@ -68,14 +68,14 @@ def final_as_array(final, batch_axis: Optional[int]):
     through its own numpy(), an array as is. Never imports torch on the Triton
     branch (R33)."""
     import numpy as np
-    from neurobrix.core.runtime.tensor_compat import is_torch_tensor
+    from neurobrix.core.runtime.tensor_compat import is_nbx_tensor, is_torch_tensor
     if is_torch_tensor(final):
         import torch
         t = (final if batch_axis is None else torch.select(final, batch_axis, 0)).detach().cpu()
         if t.dtype == torch.bfloat16:
             t = t.float()
         return np.ascontiguousarray(t.numpy(), dtype=np.float32)
-    if hasattr(final, "nbx_dtype"):
+    if is_nbx_tensor(final):
         from nbxtensor import DType
         arr = final.to(DType.float32).numpy() if final.dtype != DType.float32 else final.numpy()
     else:

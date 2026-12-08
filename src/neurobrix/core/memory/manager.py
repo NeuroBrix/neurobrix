@@ -42,7 +42,7 @@ class MemoryManager:
         The PyTorch engine's weights are torch's: synchronised, dropped and its cache emptied per device here.
         """
         import sys
-        if "nbxtensor.tensor" in sys.modules:       # the library's weights exist only once it is loaded
+        if "nbxtensor" in sys.modules:       # the library's weights exist only once it is loaded
             release_weights = branch_door.library("nbxtensor.memory", "release_weights")
             if release_weights(weights_dict):
                 return

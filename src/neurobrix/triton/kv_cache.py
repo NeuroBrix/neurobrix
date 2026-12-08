@@ -154,11 +154,11 @@ class TritonAttentionInterceptor:
             # docstring above: Flash Attention works in fp16/bf16, not fp32; prefill
             # uses is_causal=True with attn_mask=None so no mask cast is needed).
             target_dtype = self.cache.dtype
-            if q.nbx_dtype != target_dtype:
+            if q.dtype != target_dtype:
                 q = q.to(target_dtype)
-            if k.nbx_dtype != target_dtype:
+            if k.dtype != target_dtype:
                 k = k.to(target_dtype)
-            if v.nbx_dtype != target_dtype:
+            if v.dtype != target_dtype:
                 v = v.to(target_dtype)
             return scaled_dot_product_attention(
                 q, k, v, attn_mask=None, dropout_p=dropout_p,

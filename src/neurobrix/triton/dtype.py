@@ -168,8 +168,6 @@ def _get_nbx_dtype(a) -> DType:
     """Get DType from tensor."""
     if hasattr(a, 'dtype'):
         return a.dtype
-    if hasattr(a, 'nbx_dtype'):
-        return a.nbx_dtype
     return DType.float32
 
 

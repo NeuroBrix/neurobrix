@@ -887,7 +887,8 @@ class TritonTextStrategy:
         """Run lm_head over ALL positions ([B, T, H] -> [B, T, V]) —
         the teacher-forced scoring entry (quant-ppl-scoring). Same
         device dance as get_logits, no last-position select."""
-        hidden_dev = getattr(hidden, '_device_idx', 0)
+        hdev = getattr(hidden, "device", None)
+        hidden_dev = hdev.index if hdev is not None and hdev.index is not None else 0
         head_dev = self._head_device_idx
         if hidden_dev != head_dev:      # the library's card-to-card copy (a strided view materialised, source synced)
             hidden = transfer_tensor(hidden, head_dev)
@@ -901,7 +902,8 @@ class TritonTextStrategy:
         last_hidden = hidden.select(1, hidden.shape[1] - 1).unsqueeze(1)
 
         # Transfer hidden to lm_head's device if different (pipeline parallel)
-        hidden_dev = getattr(last_hidden, '_device_idx', 0)
+        ldev = getattr(last_hidden, "device", None)
+        hidden_dev = ldev.index if ldev is not None and ldev.index is not None else 0
         head_dev = self._head_device_idx
         if hidden_dev != head_dev:      # a [B>1] select() is a strided view: the library's copy materialises it
             last_hidden = transfer_tensor(last_hidden, head_dev)
