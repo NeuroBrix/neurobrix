@@ -15,16 +15,16 @@ from typing import Any
 # ============================================================================
 
 def nbx_dtype_to_torch(d: Any):
-    """Convert NBXDtype to torch.dtype. Used at NBXTensor↔torch boundaries."""
-    NBXDtype = branch_door.library("nbxtensor.dtype.nbx_dtype", "NBXDtype")
+    """Convert nbxtensor DType to torch.dtype. Used at Tensor↔torch boundaries."""
+    DType = branch_door.library("nbxtensor", "DType")
     torch = branch_door.library("torch")
     _MAP = {
-        NBXDtype.float16: torch.float16, NBXDtype.bfloat16: torch.bfloat16,
-        NBXDtype.float32: torch.float32, NBXDtype.float64: torch.float64,
-        NBXDtype.int8: torch.int8, NBXDtype.int16: torch.int16,
-        NBXDtype.int32: torch.int32, NBXDtype.int64: torch.int64,
-        NBXDtype.uint8: torch.uint8, NBXDtype.bool_: torch.bool,
-        NBXDtype.complex64: torch.complex64, NBXDtype.complex128: torch.complex128,
+        DType.float16: torch.float16, DType.bfloat16: torch.bfloat16,
+        DType.float32: torch.float32, DType.float64: torch.float64,
+        DType.int8: torch.int8, DType.int16: torch.int16,
+        DType.int32: torch.int32, DType.int64: torch.int64,
+        DType.uint8: torch.uint8, DType.bool_: torch.bool,
+        DType.complex64: torch.complex64, DType.complex128: torch.complex128,
     }
     return _MAP[d]
 
@@ -75,8 +75,8 @@ def torch_to_nbx(tensor, device=None):
     bfloat16 and the producer's lifetime handled there). The engine's part is torch's names: an MPS tensor's buffer
     is torch's on Metal, never this runtime's, so it travels as a host copy; a tensor needing grad is detached. An
     NBXTensor, None or a non-tensor value passes through unchanged."""
-    NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
-    if tensor is None or isinstance(tensor, NBXTensor) or not hasattr(tensor, "__dlpack__"):
+    Tensor = branch_door.library("nbxtensor", "Tensor")
+    if tensor is None or isinstance(tensor, Tensor) or not hasattr(tensor, "__dlpack__"):
         return tensor
     from_dlpack = branch_door.library("nbxtensor.interop", "from_dlpack")
     if getattr(getattr(tensor, "device", None), "type", "cpu") == "mps":
@@ -93,7 +93,7 @@ def nbx_to_torch(tensor: 'Any'):
     copy_to_address, host_bytes = branch_door.library("nbxtensor.interop", "copy_to_address", "host_bytes")
     torch = branch_door.library("torch")
     backend = _nbx_runtime.gpu_backend()
-    device = torch_device_str(tensor._device_idx)
+    device = torch_device_str(tensor.device.index)
     shares_heap = _TORCH_SHARES_DEVICE_HEAP.get(backend)
     if shares_heap is None:
         raise RuntimeError(
@@ -103,7 +103,7 @@ def nbx_to_torch(tensor: 'Any'):
             f"allocator's pointer on a guess is how this crashed.")
 
     if shares_heap:
-        t = torch.empty(tensor.shape, dtype=nbx_dtype_to_torch(tensor._dtype),
+        t = torch.empty(tensor.shape, dtype=nbx_dtype_to_torch(tensor.dtype),
                         device=device)
         copy_to_address(tensor, t.data_ptr())   # C order into torch's buffer: the library's copy
         return t
@@ -116,8 +116,8 @@ def nbx_to_torch(tensor: 'Any'):
     # tensor would arrive as something torch cannot take — on the dtype most
     # of the hub runs in. `torch.frombuffer` knows bfloat16, so the bytes
     # are typed once, correctly, by the same table that named the device.
-    torch_dtype = nbx_dtype_to_torch(tensor._dtype)
-    if tensor._nbytes == 0:
+    torch_dtype = nbx_dtype_to_torch(tensor.dtype)
+    if tensor.nbytes == 0:
         return torch.empty(tuple(tensor.shape), dtype=torch_dtype,
                            device=device)
     flat = torch.frombuffer(host_bytes(tensor), dtype=torch_dtype)
