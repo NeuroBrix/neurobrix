@@ -5212,9 +5212,9 @@ class PrismSolver:
                 over = r.capacity_mb - float(total)
                 r = dataclasses.replace(r, capacity_mb=float(total), free_mb=max(0.0, r.free_mb - over))
             return r
-        except NoTorchDevice:              # a plan for a target profile on a host with no GPU runtime: the card as its profile
-            # declares a run reads it (its runtime total and context), else its capacity, unmeasured
-            return DeviceReading(kind="device", **engine_facts.declared_card_reading(dev, capacity, "no GPU runtime on this host"))
+        except NoTorchDevice:              # a target profile planned on a host with no GPU runtime: its card as declared
+            return DeviceReading(kind="device", **engine_facts.declared_card_reading(
+                dev, capacity, "no GPU runtime on this host", ProfileFactMissing, CONTEXT_REMEDY))
 
     @staticmethod
     def _less_the_system_share(profile, installed: float) -> float:
