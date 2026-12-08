@@ -926,7 +926,7 @@ class AutoregressiveHandler(FlowHandler):
         if hasattr(self.ctx.plan, 'get_allocation'):
             comp_alloc = self.ctx.plan.get_allocation(lm_name)
             if comp_alloc and hasattr(comp_alloc, 'dtype'):
-                from neurobrix.core.dtype.config import get_torch_dtype
+                from neurobrix.pytorch.core.dtype.config import get_torch_dtype
                 dtype = get_torch_dtype(comp_alloc.dtype)
 
         # Get/create GraphExecutor

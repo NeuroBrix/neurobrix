@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple, TYPE_CHECKING,
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component   # shared CFG rules
 from neurobrix.core.runtime.replan import Restaged
-from neurobrix.core.dtype.config import get_torch_dtype
+from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.core.runtime.resolution.negative_text_mask import negative_mask_for as _negative_mask_for
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
 from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR as _I2V_CONDITION_VAR, condition_channel_dim as _i2v_channel_dim

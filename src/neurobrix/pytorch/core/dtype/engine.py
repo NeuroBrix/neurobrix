@@ -26,7 +26,8 @@ from neurobrix.core.dtype.op_classes import (
 )
 from typing import Callable, Optional, Dict, Any, FrozenSet
 
-from neurobrix.core.dtype.config import device_supports_fp64, parse_dtype, strip_aten_prefix
+from neurobrix.core.dtype.config import device_supports_fp64, strip_aten_prefix
+from neurobrix.pytorch.core.dtype.config import parse_dtype
 from neurobrix.pytorch import torch_dtypes as _dtypes   # the PyTorch branch's dtype rules (R34)
 from neurobrix.pytorch.torch_dtypes import amp_fp32_output_dtype, built_output_dtype_name, built_output_is_complex
 import logging

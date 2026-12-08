@@ -28,13 +28,17 @@ def to_card(*args, **kwargs):
 
 from typing import Dict, List, Any, Optional
 
-from neurobrix.core.dtype.config import parse_dtype as _parse_dtype
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix import branch_door as _branch_door
 from neurobrix.core.dtype.entry_width import enters_at_built_width
 
 if TYPE_CHECKING:
     from .execution_context import ExecutionContext
+
+
+def _parse_dtype(dtype_str, compute_dtype=None):
+    """The PyTorch branch's one parse of a graph dtype (`pytorch/core/dtype/config.parse_dtype`), read at the call."""
+    return _branch_door.names("core", "dtype.config", "parse_dtype", mode="compiled")[0](dtype_str, compute_dtype)
 
 
 class TensorResolver:

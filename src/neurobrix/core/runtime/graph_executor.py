@@ -45,7 +45,6 @@ from typing import Callable, Dict, List, Any, Optional, Sequence, Union
 
 def to_card(*args, **kwargs):  # SEP-b: the PyTorch branch's, read through the door at the call
     return _branch_door.library("neurobrix.pytorch.core.runtime.card_handoff").to_card(*args, **kwargs)
-from neurobrix.core.dtype.config import get_torch_dtype
 from neurobrix.core.runtime.op_execution import OpExecution
 
 if TYPE_CHECKING:
@@ -1133,7 +1132,7 @@ class GraphExecutor:
 
         if self.mode not in ("triton", "triton_sequential"):
             DtypeEngine = _branch_door.library("neurobrix.pytorch.core.dtype.engine", "DtypeEngine")
-            from neurobrix.core.dtype.config import parse_dtype as _cfg_parse_dtype
+            _cfg_parse_dtype = _branch_door.names("core", "dtype.config", "parse_dtype", mode="compiled")[0]
             self._graph_dtype = _cfg_parse_dtype(graph_dtype_str) if graph_dtype_str else None
             amp_enabled = self._should_enable_amp()
             compute_dtype = self._placement_torch_dtype()
@@ -1420,7 +1419,7 @@ class GraphExecutor:
         constant conversions, and the compiled sequence alike, so a
         host-placed component never meets operands of two dtypes."""
         compute_dtype_for_placement = _branch_door.library("neurobrix.pytorch.core.dtype.engine", "compute_dtype_for_placement")
-        return compute_dtype_for_placement(getattr(self, "device", ""), get_torch_dtype(self.dtype))
+        return compute_dtype_for_placement(getattr(self, "device", ""), _branch_door.names("core", "dtype.config", "get_torch_dtype", mode="compiled")[0](self.dtype))
 
     def _should_enable_amp(self) -> bool:
         """Determine whether AMP should be enabled for this component.

@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import torch
-from neurobrix.core.dtype.config import get_torch_dtype
+from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.pytorch.kv_pages import PagePool, PageTable
 
 
