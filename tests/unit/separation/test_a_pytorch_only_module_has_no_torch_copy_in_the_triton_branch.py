@@ -11,6 +11,9 @@ The five language-model flows (autoregressive, encoder-decoder, audio LLM, dual 
 PyTorch branch's flow registry alone loads their common modules, and the Triton executor's only route to their torch
 copies was a PyTorch-mode fallback it can never take, since it refuses every PyTorch mode when it is built.
 
+The KV-cache factory builds the PyTorch branch's cache wrapper; only the PyTorch flows open a cache through it (the
+Triton branch opens its own in `neurobrix.triton.flow.decoder_cache`).
+
 What this test does if the code is wrong: a torch copy back under `triton/core/`, a forwarder that follows the
 running branch again, or a PyTorch fallback back in the Triton executor, is named, red."""
 import ast
@@ -22,9 +25,11 @@ SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 PYTORCH_ONLY = ["core/audio_frontend.py", "core/flow/speech.py", "core/flow/speech_cfm.py",
                 "core/runtime/resolution/i2v_conditioning.py", "core/flow/audio_llm.py", "core/flow/autoregressive.py",
-                "core/flow/dual_ar.py", "core/flow/encoder_decoder.py", "core/flow/tts_llm.py"]
+                "core/flow/dual_ar.py", "core/flow/encoder_decoder.py", "core/flow/tts_llm.py",
+                "core/module/cache/factory.py"]
 NO_TRITON_COPY = PYTORCH_ONLY + ["core/validators/tensor_validator.py", "core/validators/__init__.py",
-                                 "core/flow/decode_topk.py", "core/flow/table_gather.py"]
+                                 "core/flow/decode_topk.py", "core/flow/table_gather.py",
+                                 "core/module/cache/__init__.py"]
 
 
 @pytest.mark.parametrize("rel", NO_TRITON_COPY)
