@@ -1,7 +1,7 @@
 """The conv2d key's `fp16` flag names an fp16 input, and the certified entries made under the wrong
 flag are re-keyed in place (the owner's decision, 2026-09-29 02:49).
 
-The wrapper compared a Triton element type to an NBXDtype member: the flag was False for every
+The wrapper compared a Triton element type to a DType member: the flag was False for every
 launch. The kernel's only use of it casts the loaded blocks to fp16 — a no-op on an fp16 input
 (TTIR/TTGIR/LLIR/PTX identical on sm_70) — so an entry proven under the wrong key proves the right
 one and is migrated, not re-proven.
@@ -9,7 +9,7 @@ one and is migrated, not re-proven.
 What each test would do if the code were wrong: a migration that touched a non-fp16 input's key, or
 left the proof's shape on the old key, or re-keyed twice, fails the first test; a migration that
 overwrote an existing right-keyed entry fails the second (it must refuse); the source test fails on
-the old comparison (seen red on 3bc85a81's `x.dtype == NBXDtype.float16`).
+the old comparison (seen red on 3bc85a81's `x.dtype == DType.float16`).
 """
 from __future__ import annotations
 
@@ -65,5 +65,5 @@ def test_the_wrapper_flags_an_fp16_input_by_its_nbx_dtype():
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
     src = inspect.getsource(_nbx_conv_wrappers.conv2d_wrapper)
-    assert "fp16 = x.dtype == NBXDtype.float16" not in src
-    assert "== NBXDtype.float16" in src and "nbx_dtype" in src
+    assert "fp16 = x.dtype == DType.float16" not in src
+    assert "== DType.float16" in src and "nbx_dtype" in src

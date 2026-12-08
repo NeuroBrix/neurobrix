@@ -36,7 +36,7 @@ from tests.unit.separation import sepc_copy_marks
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 KERNELS = SRC / "kernels"          # the dispatch layer: dispatch, wrappers, adapter, classification, ops/
 TRITON = SRC / "triton"            # the whole triton branch
-#: the tensor library the Triton branch is built on (nbxtensor, M1 2026-10-29): the dispatch layer, the wrappers, NBXTensor,
+#: the tensor library the Triton branch is built on (nbxtensor, M1 2026-10-29): the dispatch layer, the wrappers, Tensor,
 #: the launcher and the Metal backend live there now — scanned with NO exception (R-NBXT 6)
 LIB = Path(importlib.util.find_spec("nbxtensor").origin).parent
 
@@ -111,7 +111,7 @@ def test_no_torch_import_anywhere_under_triton(rel):
     assert not unlisted, (
         "torch imported under src/neurobrix/triton:\n"
         + "\n".join(f"  {f} (lines {n})" for f, n in unlisted.items())
-        + "\n\nA missing capability is added to NBXTensor and the allocator in the seam, "
+        + "\n\nA missing capability is added to Tensor and the allocator in the seam, "
           "never substituted with torch — on every backend."
     )
 
@@ -187,7 +187,7 @@ def test_no_unlisted_torch_import_under_kernels():
     assert not unlisted, (
         "torch imported under kernels/ outside the R33 exception list:\n"
         + "\n".join(f"  {f} (lines {n})" for f, n in unlisted.items())
-        + "\n\nA missing capability is added to NBXTensor and the house kernel "
+        + "\n\nA missing capability is added to Tensor and the house kernel "
           "family — never imported back from torch. If this import is genuinely "
           "compiled-only, split it into a companion module the way "
           "ops/residual_chain_torch.py was, and add it to ALLOWED with its "

@@ -48,13 +48,13 @@ def test_a_long_row_reduction_reserves_no_local_memory():
         from neurobrix.triton.dtype import declare_hardware_profile
         declare_hardware_profile(load_default_profile())   # as a run declares it: the row tile's register bound is the profile's
         import nbxtensor.ops.reduction_wrappers as _nbx_reduction_wrappers
-        from nbxtensor.dtype.nbx_dtype import NBXDtype; from nbxtensor.tensor import NBXTensor; from nbxtensor.memory.allocator import DeviceAllocator; from nbxtensor.backend.runtime import gpu_runtime
+        from nbxtensor import DType; from nbxtensor import Tensor; from nbxtensor.memory.allocator import DeviceAllocator; from nbxtensor.backend.runtime import gpu_runtime
         from nbxtensor.ops import wrappers as W
         rt = gpu_runtime()
         def used():
             f, t = ctypes.c_size_t(), ctypes.c_size_t(); rt.cudaMemGetInfo(ctypes.byref(f), ctypes.byref(t))
             return (t.value - f.value) >> 20
-        x = NBXTensor.empty((2, 36, 12, 60, 104), NBXDtype.float32, "cuda:0"); DeviceAllocator.sync_device()
+        x = Tensor.empty((2, 36, 12, 60, 104), DType.float32, "cuda:0"); DeviceAllocator.sync_device()
         u0 = used(); _nbx_reduction_wrappers.sum_wrapper(x, dim=[0, 1, 3, 4]); DeviceAllocator.sync_device()
         print(used() - u0)
     """)
@@ -72,11 +72,11 @@ def test_a_long_row_reduction_reserves_no_local_memory():
 def test_sum_mean_amax_agree_with_float64_at_every_row_length(feat, declared_profile):
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     rng = np.random.default_rng(feat)
     a = rng.standard_normal((3, feat)).astype(np.float32)
     a[1, -1] = 50.0                                         # the row's maximum in its LAST element
-    x = NBXTensor.from_numpy(a)
+    x = Tensor.from_numpy(a)
     ref = a.astype(np.float64)
     tol = 1e-5 * np.sqrt(feat) + 1e-5
     np.testing.assert_allclose(_nbx_reduction_wrappers.sum_wrapper(x, dim=1).numpy(), ref.sum(1), rtol=1e-5, atol=tol * 10)

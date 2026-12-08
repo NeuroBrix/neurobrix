@@ -10,8 +10,8 @@ narrowed for Metal. Before the fix the 128-expert cases fail on Metal; a chunk w
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 
 def _host_align(ids, bs, E):
@@ -33,7 +33,7 @@ def _host_align(ids, bs, E):
 def test_the_device_align_sorts_as_the_host_sort(E, top_k, tokens, bs):
     from nbxtensor.ops.moe_wrappers import moe_align_block_size
     ids = np.random.default_rng(E + tokens).integers(0, E, size=tokens * top_k).astype(np.int64)
-    s, x, t = moe_align_block_size(NBXTensor.from_numpy(ids), bs, E, 0)
+    s, x, t = moe_align_block_size(Tensor.from_numpy(ids), bs, E, 0)
     want_s, want_x, want_t = _host_align(ids, bs, E)
     got_t = int(t.numpy()[0])
     assert got_t == want_t

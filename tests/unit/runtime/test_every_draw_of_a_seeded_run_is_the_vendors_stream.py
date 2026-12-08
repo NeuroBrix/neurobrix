@@ -110,11 +110,11 @@ def test_a_seedless_run_still_draws():
 
 @card
 def test_the_triton_randn_like_takes_the_compiled_branchs_values():
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops.random_wrappers import randn_like_wrapper
     from neurobrix.pytorch.core.runtime.graph import run_generator
     rng_stream.set_run_seed(11)
-    t = randn_like_wrapper(NBXTensor.from_numpy(np.zeros((2, 16), np.float32))).numpy()
+    t = randn_like_wrapper(Tensor.from_numpy(np.zeros((2, 16), np.float32))).numpy()
     run_stream.set_run_seed(11)
     run_generator.arm(lambda: None)
     try:
@@ -126,7 +126,7 @@ def test_the_triton_randn_like_takes_the_compiled_branchs_values():
 
 @card
 def test_the_two_engines_ancestral_steps_agree():
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.triton.scheduler.euler import TritonEulerAncestralDiscreteScheduler
     rs = np.random.RandomState(1)
     sample, eps = rs.randn(*SHAPE).astype(np.float32), rs.randn(*SHAPE).astype(np.float32)
@@ -134,7 +134,7 @@ def test_the_two_engines_ancestral_steps_agree():
     ts = TritonEulerAncestralDiscreteScheduler(dict(CFG))
     ts.set_timesteps(10)
     rng_stream.set_run_seed(5)
-    out = ts.step(NBXTensor.from_numpy(eps), ts.timesteps[0] if hasattr(ts, "timesteps") else s.timesteps[0],
-                  NBXTensor.from_numpy(sample))
+    out = ts.step(Tensor.from_numpy(eps), ts.timesteps[0] if hasattr(ts, "timesteps") else s.timesteps[0],
+                  Tensor.from_numpy(sample))
     got = (out["prev_sample"] if isinstance(out, dict) else out).numpy()
     assert np.allclose(got, want, atol=1e-4), float(np.abs(got - want).max())

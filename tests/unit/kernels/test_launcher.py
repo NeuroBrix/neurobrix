@@ -37,8 +37,8 @@ pytestmark = pytest.mark.skipif(not _cuda(), reason="CUDA device required")
 
 
 def _nbx(arr):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    from nbxtensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 def _host(t, np_dtype):
@@ -87,12 +87,12 @@ def test_the_launch_path_imports_no_torch():
 import sys
 import numpy as np
 import neurobrix  # the application: nbxtensor's host services
-from nbxtensor.tensor import NBXTensor; from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor import Tensor; from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.launcher import launch
 from nbxtensor.ops.fft_op import scale_kernel
 DeviceAllocator.set_device(0)
 n = 2048
-r = NBXTensor.from_numpy(np.arange(n, dtype=np.float32)); i = NBXTensor.from_numpy(np.ones(n, dtype=np.float32))
+r = Tensor.from_numpy(np.arange(n, dtype=np.float32)); i = Tensor.from_numpy(np.ones(n, dtype=np.float32))
 launch(scale_kernel, (2,), r, i, n, 2.0, BLOCK_SIZE=1024)
 buf = np.empty(n * 4, dtype=np.uint8); DeviceAllocator.memcpy(buf.ctypes.data, r.data_ptr(), n * 4, 2)
 assert buf.view(np.float32)[5] == 10.0, buf.view(np.float32)[:8]
@@ -156,12 +156,12 @@ def test_an_autotuned_kernel_launches_and_benchmarks_without_torch(a_free_rig):
 import sys
 import numpy as np
 import neurobrix  # the application: nbxtensor's host services
-from nbxtensor.tensor import NBXTensor; from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor import Tensor; from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops.dispatch import dispatch
 DeviceAllocator.set_device(0)
 rng = np.random.default_rng(3)
-a = NBXTensor.from_numpy(rng.standard_normal((67, 33)).astype(np.float16))
-b = NBXTensor.from_numpy(rng.standard_normal((33, 65)).astype(np.float16))
+a = Tensor.from_numpy(rng.standard_normal((67, 33)).astype(np.float16))
+b = Tensor.from_numpy(rng.standard_normal((33, 65)).astype(np.float16))
 out = dispatch("aten::mm")(a, b)
 buf = np.empty(out._nbytes, dtype=np.uint8); DeviceAllocator.memcpy(buf.ctypes.data, out.data_ptr(), out._nbytes, 2)
 assert np.isfinite(buf.view(np.float16).astype(np.float32)).all()

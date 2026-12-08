@@ -53,16 +53,16 @@ def _owns_its_cache(tmp_path, monkeypatch):
 
 
 def _tensors():
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from nbxtensor.dtype.convert import f32_to_bf16_bits
 
     rng = np.random.default_rng(20260912)
-    a = NBXTensor.from_numpy(rng.standard_normal((M, K), dtype=np.float32))
-    b = NBXTensor.from_numpy(rng.standard_normal((K, N), dtype=np.float32))
+    a = Tensor.from_numpy(rng.standard_normal((M, K), dtype=np.float32))
+    b = Tensor.from_numpy(rng.standard_normal((K, N), dtype=np.float32))
     bias_f32 = rng.standard_normal(N, dtype=np.float32)
-    bias = NBXTensor.from_numpy(f32_to_bf16_bits(bias_f32),
-                                dtype=NBXDtype.bfloat16)
+    bias = Tensor.from_numpy(f32_to_bf16_bits(bias_f32),
+                                dtype=DType.bfloat16)
     return a, b, bias
 
 
@@ -108,10 +108,10 @@ def _key_seen(bias, a, b):
 
 
 def test_the_bias_reaches_the_kernel_as_bf16():
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
 
     a, b, bias = _tensors()
-    assert bias.nbx_dtype == NBXDtype.bfloat16, "the fixture itself must be bf16"
+    assert bias.nbx_dtype == DType.bfloat16, "the fixture itself must be bf16"
     key = _key_seen(bias, a, b)
     if isinstance(key, str):                           # a named refusal, not a key
         assert "Refusing" in key or "not supported" in key, key

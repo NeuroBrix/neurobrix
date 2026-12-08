@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.ops import screen_oracle as SO
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 
 
@@ -34,7 +34,7 @@ def operands():
     rng = np.random.default_rng(7)
     a_np = rng.standard_normal((1 << 20, 256), dtype=np.float32)
     b_np = rng.standard_normal((256, 64), dtype=np.float32)
-    a, b = NBXTensor.from_numpy(a_np), NBXTensor.from_numpy(b_np)
+    a, b = Tensor.from_numpy(a_np), Tensor.from_numpy(b_np)
     yield a, b, a_np, b_np
     del a, b
 

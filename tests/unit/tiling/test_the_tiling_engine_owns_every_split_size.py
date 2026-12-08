@@ -328,7 +328,7 @@ def test_a_refused_attention_chunk_is_an_error_naming_its_key_never_a_smaller_re
     second launch at fewer rows (the 2026-09-02 halving retry is gone)."""
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.memory.allocator import DeviceOOMError
+    from nbxtensor.errors import OutOfDeviceMemory
 
     class _T:
         def __init__(self, shape):
@@ -344,13 +344,13 @@ def test_a_refused_attention_chunk_is_an_error_naming_its_key_never_a_smaller_re
 
     def _refused(q_c, k, v, attn_mask=None, is_causal=False, scale=None, return_lse=False):   # nbxtensor 0.1.11 call shape
         launches.append(1)
-        raise DeviceOOMError("GPU malloc failed (injected)", requested=4 * GiB, device_idx=0)
+        raise OutOfDeviceMemory("GPU malloc failed (injected)", requested=4 * GiB, device_idx=0)
 
-    monkeypatch.setattr(W, "NBXTensor", SimpleNamespace(empty=lambda *a, **k: _T((2, 8, 4096, 64))))
+    monkeypatch.setattr(W, "Tensor", SimpleNamespace(empty=lambda *a, **k: _T((2, 8, 4096, 64))))
     monkeypatch.setattr(_nbx_attention_wrappers, "_math_attention", _refused)
     monkeypatch.setattr(_nbx_attention_wrappers, "_sdpa_math_min_chunk_rows", lambda: 128)   # a halving retry would fire
     q, kv = _T((2, 8, 4096, 64)), _T((2, 8, 4096, 64))
-    with pytest.raises(DeviceOOMError) as e:
+    with pytest.raises(OutOfDeviceMemory) as e:
         _nbx_attention_wrappers._math_attention_chunked(q, kv, kv, None, False, 0.125, 1024)
     msg = str(e.value)
     assert "chunked SDPA: q [2, 8, 4096, 64]" in msg and "1024 rows a chunk" in msg, msg

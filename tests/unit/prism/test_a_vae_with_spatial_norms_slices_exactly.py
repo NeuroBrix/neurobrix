@@ -63,13 +63,13 @@ def test_the_triton_engine_slices_its_group_norm_as_its_whole_norm(shape, group,
     whole input's statistics are the engine's own whole group norm (`native_group_norm_wrapper`), to its fp32 noise.
     Red if the statistics are a slice's, a slice is written at another place, or the affine reads another channel."""
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops.norm_wrappers import native_group_norm_wrapper
     rng = np.random.default_rng(0)
     xs = (rng.standard_normal(shape) * 3 + 1).astype(dtype)
     w = rng.standard_normal(shape[1]).astype(dtype)
     b = rng.standard_normal(shape[1]).astype(dtype)
-    up = lambda a: NBXTensor.from_numpy(np.ascontiguousarray(a)).to_cuda(0)
+    up = lambda a: Tensor.from_numpy(np.ascontiguousarray(a)).to_cuda(0)
     n, c = shape[0], shape[1]
     hw = int(np.prod(shape[2:]))
     ref = native_group_norm_wrapper(up(xs), up(w), up(b), n, c, hw, group, 1e-6)[0].numpy().astype(np.float64)

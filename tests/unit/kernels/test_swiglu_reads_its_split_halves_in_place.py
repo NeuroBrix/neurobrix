@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 
@@ -28,7 +28,7 @@ def test_the_halves_of_a_split_are_read_in_place_and_give_silu_gate_times_up(mon
     from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
     rng = np.random.default_rng(0)
     host = rng.standard_normal((2, 7, 64)).astype(np.float32)
-    fused = NBXTensor.from_numpy(host).to_cuda(0)
+    fused = Tensor.from_numpy(host).to_cuda(0)
     gate, up = fused[:, :, :32], fused[:, :, 32:]
     sizes = []
     orig = DeviceAllocator.alloc_device

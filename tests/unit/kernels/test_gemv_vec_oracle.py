@@ -38,8 +38,8 @@ except ModuleNotFoundError:  # script-mode under the pytest-less GPU venv
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
+from nbxtensor import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
@@ -48,7 +48,7 @@ from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family 
 # a correct kernel sits at ~1e-4 relative; 2e-3 is the family bound.
 BOUND = 2e-03
 
-_NP = {NBXDtype.float16: (np.float16, 2), NBXDtype.float32: (np.float32, 4)}
+_NP = {DType.float16: (np.float16, 2), DType.float32: (np.float32, 4)}
 
 
 def _has_gpu() -> bool:
@@ -69,9 +69,9 @@ def _d2h(t):
 
 def _mk(N, K, seed=0):
     rng = np.random.default_rng(seed)
-    mat = NBXTensor.from_numpy(
+    mat = Tensor.from_numpy(
         (rng.standard_normal((N, K)) * 0.05).astype(np.float16))
-    vec = NBXTensor.from_numpy(
+    vec = Tensor.from_numpy(
         (rng.standard_normal(K) * 0.05).astype(np.float32))
     return mat, vec
 
@@ -131,9 +131,9 @@ def test_gemv_vec_masked_tail_inert() -> None:
     a2 = base.copy()
     a2[:, K:] = 999.0  # garbage beyond K
     vn = (rng.standard_normal(K) * 0.05).astype(np.float32)
-    m1 = NBXTensor.from_numpy(np.ascontiguousarray(a1[:, :K]))
-    m2 = NBXTensor.from_numpy(np.ascontiguousarray(a2[:, :K]))
-    v = NBXTensor.from_numpy(vn)
+    m1 = Tensor.from_numpy(np.ascontiguousarray(a1[:, :K]))
+    m2 = Tensor.from_numpy(np.ascontiguousarray(a2[:, :K]))
+    v = Tensor.from_numpy(vn)
     o1 = _d2h(_run_vec(m1, v)).tobytes()
     o2 = _d2h(_run_vec(m2, v)).tobytes()
     assert o1 == o2, "tail bytes leaked into the reduction"
@@ -171,8 +171,8 @@ def test_gemv_vec_fp16_weight_fp32_activation() -> None:
     if not _has_gpu():
         pytest.skip("no GPU")
     mat, vec = _mk(2048, 4096, seed=7)
-    assert mat.nbx_dtype == NBXDtype.float16
-    assert vec.nbx_dtype == NBXDtype.float32
+    assert mat.nbx_dtype == DType.float16
+    assert vec.nbx_dtype == DType.float32
     out = _run_vec(mat, vec)
     got = _d2h(out).astype(np.float64)
     ref = _d2h(mat).astype(np.float64).reshape(2048, 4096) @ \

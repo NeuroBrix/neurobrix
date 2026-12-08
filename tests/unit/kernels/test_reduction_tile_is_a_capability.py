@@ -90,13 +90,13 @@ def test_l2_norm_with_the_clamped_tile_matches_aten():
     torch = pytest.importorskip("torch")
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(20260913)
     x = (rng.standard_normal((4, 8192)) * 0.1).astype(np.float32)
 
     got = np.asarray(
-        _nbx_norm_wrappers.vector_norm_wrapper(NBXTensor.from_numpy(x), ord=2.0, dim=1)
+        _nbx_norm_wrappers.vector_norm_wrapper(Tensor.from_numpy(x), ord=2.0, dim=1)
         .to_cpu().numpy(), dtype=np.float64).ravel()
     want = torch.linalg.vector_norm(
         torch.from_numpy(x), ord=2, dim=1).to(torch.float64).numpy().ravel()
@@ -118,14 +118,14 @@ def test_weight_norm_with_the_clamped_tile_matches_aten():
     torch = pytest.importorskip("torch")
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(20260913)
     v = (rng.standard_normal((32, 16384)) * 0.1).astype(np.float32)   # dim=0, N=16384
     g = (rng.standard_normal((32, 1)) * 0.1 + 1.0).astype(np.float32)
 
     out, _ = _nbx_norm_wrappers.weight_norm_interface_wrapper(
-        NBXTensor.from_numpy(v), NBXTensor.from_numpy(g), dim=0)
+        Tensor.from_numpy(v), Tensor.from_numpy(g), dim=0)
     got = np.asarray(out.to_cpu().numpy(), dtype=np.float64)
 
     tv, tg = torch.from_numpy(v), torch.from_numpy(g)

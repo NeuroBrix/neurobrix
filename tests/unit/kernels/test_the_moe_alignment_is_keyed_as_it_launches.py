@@ -47,20 +47,20 @@ def _record(monkeypatch):
 
 
 def _ids(n, experts):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.random.default_rng(n).integers(0, experts, size=n).astype(np.int64))
+    from nbxtensor import Tensor
+    return Tensor.from_numpy(np.random.default_rng(n).integers(0, experts, size=n).astype(np.int64))
 
 
 @pytest.mark.parametrize("tokens,top_k,experts", [(1, 8, 128), (20, 6, 64), (300, 8, 16), (37, 2, 8)])
 def test_every_stage_is_its_key(monkeypatch, tokens, top_k, experts):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops import launch_keys as LK
     from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     from nbxtensor.ops.moe_wrappers import moe_align_block_size
     from nbxtensor.ops.moe_wrappers import MOE_BLOCK_M as _BLOCK_SIZE_M
     _bind_hardware_profile()
-    want = LK.moe_align_launches(tokens, top_k, experts, NBXDtype.float16)
+    want = LK.moe_align_launches(tokens, top_k, experts, DType.float16)
     blocks = sorted({k[0] for q, k in want if q in (LK.MOE_ALIGN[1], LK.MOE_ALIGN[2])})
     from nbxtensor.ops.matrix_units import matrix_unit
     # the unit tile's rows join the FMA block only where the device declares a unit (the V100; not Apple's GPUs: the
@@ -73,7 +73,7 @@ def test_every_stage_is_its_key(monkeypatch, tokens, top_k, experts):
 
 
 def test_a_cards_share_is_keyed_by_the_layers_pairs(monkeypatch):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops import launch_keys as LK
     from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
@@ -81,7 +81,7 @@ def test_a_cards_share_is_keyed_by_the_layers_pairs(monkeypatch):
     from nbxtensor.ops.moe_wrappers import MOE_BLOCK_M as _BLOCK_SIZE_M
     _bind_hardware_profile()
     tokens, top_k, experts = 300, 8, 64
-    want = LK.moe_align_launches(tokens, top_k, experts, NBXDtype.float16)
+    want = LK.moe_align_launches(tokens, top_k, experts, DType.float16)
     seen = _record(monkeypatch)
     moe_align_block_size(_ids(777, experts), _BLOCK_SIZE_M, experts, DeviceAllocator.get_device(),
                          pairs=tokens * top_k)
@@ -91,7 +91,7 @@ def test_a_cards_share_is_keyed_by_the_layers_pairs(monkeypatch):
 @pytest.mark.parametrize("stage", [0, 1, 2, 3])
 @pytest.mark.parametrize("tokens,top_k,experts", [(20, 6, 64), (300, 8, 128)])
 def test_the_certifier_certifies_every_stage(stage, tokens, top_k, experts, monkeypatch):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor.ops import moe_align as MA
     from neurobrix.triton.kernels import autotune_certify as AC
@@ -101,7 +101,7 @@ def test_the_certifier_certifies_every_stage(stage, tokens, top_k, experts, monk
     # as the other certification tests hold the regime still
     monkeypatch.setattr(AC, "_witness_time_ms", lambda proto: 1.0)
     qual = LK.MOE_ALIGN[stage]
-    key = next(k for q, k in LK.moe_align_launches(tokens, top_k, experts, NBXDtype.float16) if q == qual)
+    key = next(k for q, k in LK.moe_align_launches(tokens, top_k, experts, DType.float16) if q == qual)
     entry = certify_key(qual, getattr(MA, qual.rsplit(".", 1)[1]), key, 1e-6, np.random.default_rng(2),
                         bench=lambda fn: (fn(), 1.0)[1])
     assert entry["excluded"] == [] and entry["proof"]["accepted"] >= 1, entry

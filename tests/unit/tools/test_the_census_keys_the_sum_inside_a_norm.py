@@ -20,7 +20,7 @@ sys.path.insert(0, str(REPO / "tools"))
 import derived_census as D  # noqa: E402
 from neurobrix.triton import census as _census  # noqa: E402
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
+from nbxtensor import DType  # noqa: E402
 
 S = lambda v: {"type": "scalar", "value": v}       # noqa: E731
 T = lambda t: {"type": "tensor", "tensor_id": t}   # noqa: E731
@@ -42,7 +42,7 @@ def test_a_norm_is_the_sum_of_its_input_over_its_dims():
     o = {"op_type": "aten::norm", "input_tensor_ids": ["v"],
          "attributes": {"args": [T("v"), S(2), S([1, 2]), S(True)]}}
     out = D._op_launches("aten::norm", "aten.norm::0", o, ["v"], lambda t: [1536, 512, 16],
-                         lambda t: NBXDtype.float16, LK, None, "float16", False, 0, 128, 0, 1 << 30,
+                         lambda t: DType.float16, LK, None, "float16", False, 0, 128, 0, 1 << 30,
                          collections.Counter())
     assert out, "aten::norm launched nothing"
-    assert [k for _q, k in out] == [k for _q, k in LK.row_reduce_launches("sum", 1536, 512 * 16, NBXDtype.float16)]
+    assert [k for _q, k in out] == [k for _q, k in LK.row_reduce_launches("sum", 1536, 512 * 16, DType.float16)]

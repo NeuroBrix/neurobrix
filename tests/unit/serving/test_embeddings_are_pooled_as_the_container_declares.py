@@ -139,15 +139,15 @@ def test_a_hidden_state_left_on_the_accelerator_by_the_compiled_engine_is_read_b
 @pytest.mark.parametrize("dtype", sorted(ROUNDING))
 @pytest.mark.parametrize("kind", ["mean", "cls", "last"])
 def test_a_hidden_state_left_on_the_accelerator_by_the_triton_engine_is_read_back(dtype, kind):
-    """The Triton engine leaves an NBXTensor on the device (CUDA, Metal) in the model's dtype: read back within that
+    """The Triton engine leaves a Tensor on the device (CUDA, Metal) in the model's dtype: read back within that
     dtype's own rounding of the values, then pooled (red: a device tensor read as an array, a half dtype misread)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     if DeviceAllocator.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
         pytest.skip("no accelerator on this machine")
-    x = NBXTensor.from_numpy(DEVICE_HIDDEN).to(device="cuda:0").to(dtype=getattr(NBXDtype, dtype))
+    x = Tensor.from_numpy(DEVICE_HIDDEN).to(device="cuda:0").to(dtype=getattr(DType, dtype))
     host = D_TRITON.final_as_array(x, None)
     assert np.all(np.abs(host - DEVICE_HIDDEN) <= ROUNDING[dtype] * np.abs(DEVICE_HIDDEN))
-    mask = NBXTensor.from_numpy(DEVICE_MASK.astype(np.float32)).to(device="cuda:0")
+    mask = Tensor.from_numpy(DEVICE_MASK.astype(np.float32)).to(device="cuda:0")
     assert np.allclose(_pooled(x, mask, kind, D_TRITON), l2_normalize(pool_hidden(host, DEVICE_MASK, kind)), rtol=0, atol=1e-6)

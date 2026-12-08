@@ -61,7 +61,7 @@ import itertools
 
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from neurobrix.triton import dtype as T
 
 _HALF = ("bfloat16", "float16")
@@ -97,7 +97,7 @@ def test_the_triton_rule_under_fp16_is_the_contract_s_on_a_half_graph_and_the_re
 
 
 def test_the_triton_rule_refuses_a_compute_dtype_that_is_not_half():
-    for c in ("float32", "float64", "NBXDtype.bfloat16", "1"):
+    for c in ("float32", "float64", "DType.bfloat16", "1"):
         with pytest.raises(ValueError, match="not a half"):
             T.amp_fp32_output_dtype(c, "bfloat16", False, False)
 
@@ -105,7 +105,7 @@ def test_the_triton_rule_refuses_a_compute_dtype_that_is_not_half():
 def test_the_graph_dtype_is_read_by_name_from_the_container():
     assert T.graph_dtype_name("torch.bfloat16") == "bfloat16"
     assert T.graph_dtype_name("float32") == "float32"
-    assert T.graph_dtype_name(NBXDtype.bfloat16) == "bfloat16"
+    assert T.graph_dtype_name(DType.bfloat16) == "bfloat16"
     assert T.graph_dtype_name("") is None and T.graph_dtype_name(None) is None
 
 
@@ -131,9 +131,9 @@ def test_the_two_engines_twins_are_one_rule():
 # ---------------------------------------------------------------------------
 
 class _Fake:
-    """The surface of an NBXTensor the AMP wrappers read — no device."""
+    """The surface of a Tensor the AMP wrappers read — no device."""
 
-    def __init__(self, dt: NBXDtype):
+    def __init__(self, dt: DType):
         self.nbx_dtype = dt
 
     def is_floating_point(self):
@@ -156,7 +156,7 @@ def _norm(*args, **kwargs):
 
 def _native_norm(*args, **kwargs):
     """`native_layer_norm`: (out, mean, rstd), the statistics fp32 (wrappers.py)."""
-    return (_Fake(args[0].nbx_dtype), _Fake(NBXDtype.float32), _Fake(NBXDtype.float32))
+    return (_Fake(args[0].nbx_dtype), _Fake(DType.float32), _Fake(DType.float32))
 
 
 def _widening(*args, out_dtype=None, **kwargs):
@@ -188,20 +188,20 @@ def _out(c, op, func, x_dtype=None, graph="same", **contract):
 def test_the_triton_wrapper_casts_back_under_bf16(flag):
     flag(False)
     for op in ("rms_norm", "layer_norm", "group_norm", "_softmax", "sum", "rsqrt"):
-        assert _out(NBXDtype.bfloat16, op, _norm).nbx_dtype == NBXDtype.bfloat16, op
+        assert _out(DType.bfloat16, op, _norm).nbx_dtype == DType.bfloat16, op
     # an fp32 input (a vendor fp32 island upstream) is still returned at C
-    assert _out(NBXDtype.bfloat16, "rms_norm", _norm, NBXDtype.float32).nbx_dtype == NBXDtype.bfloat16
+    assert _out(DType.bfloat16, "rms_norm", _norm, DType.float32).nbx_dtype == DType.bfloat16
     # the kernel that widens its loads stores fp32, and the rule casts it back
-    assert _out(NBXDtype.bfloat16, "layer_norm", _widening).nbx_dtype == NBXDtype.bfloat16
+    assert _out(DType.bfloat16, "layer_norm", _widening).nbx_dtype == DType.bfloat16
     # the flag says nothing under bf16
     flag(True)
-    assert _out(NBXDtype.bfloat16, "rms_norm", _norm).nbx_dtype == NBXDtype.bfloat16
+    assert _out(DType.bfloat16, "rms_norm", _norm).nbx_dtype == DType.bfloat16
 
 
 def test_the_triton_wrapper_casts_a_native_norm_tuple_under_bf16(flag):
     flag(False)
-    out = _out(NBXDtype.bfloat16, "native_layer_norm", _native_norm)
-    assert isinstance(out, tuple) and [o.nbx_dtype for o in out] == [NBXDtype.bfloat16] * 3
+    out = _out(DType.bfloat16, "native_layer_norm", _native_norm)
+    assert isinstance(out, tuple) and [o.nbx_dtype for o in out] == [DType.bfloat16] * 3
 
 
 def test_the_triton_wrapper_keeps_fp32_for_an_fp32_graph_under_bf16(flag):
@@ -210,15 +210,15 @@ def test_the_triton_wrapper_keeps_fp32_for_an_fp32_graph_under_bf16(flag):
     for safe in (False, True):
         flag(safe)
         for op in ("rms_norm", "layer_norm", "_softmax"):
-            assert _out(NBXDtype.bfloat16, op, _norm, graph="float32").nbx_dtype == NBXDtype.float32
-        assert _out(NBXDtype.bfloat16, "layer_norm", _widening,
-                    graph="torch.float32").nbx_dtype == NBXDtype.float32
-        out = _out(NBXDtype.bfloat16, "native_layer_norm", _native_norm, graph="float32")
-        assert [o.nbx_dtype for o in out] == [NBXDtype.float32] * 3
+            assert _out(DType.bfloat16, op, _norm, graph="float32").nbx_dtype == DType.float32
+        assert _out(DType.bfloat16, "layer_norm", _widening,
+                    graph="torch.float32").nbx_dtype == DType.float32
+        out = _out(DType.bfloat16, "native_layer_norm", _native_norm, graph="float32")
+        assert [o.nbx_dtype for o in out] == [DType.float32] * 3
 
 
 def test_the_triton_wrapper_refuses_an_unstated_graph_under_bf16_at_wrap_time():
-    eng = T.TritonDtypeEngine(NBXDtype.bfloat16, stores_fp64=False)
+    eng = T.TritonDtypeEngine(DType.bfloat16, stores_fp64=False)
     with pytest.raises(ValueError, match="graph dtype"):
         eng.wrap_op("rms_norm", _norm, op_uid="op::0")
     # an op the rule does not concern still wraps (the Triton engine is built before any op)
@@ -227,24 +227,24 @@ def test_the_triton_wrapper_refuses_an_unstated_graph_under_bf16_at_wrap_time():
 
 def test_the_fp16_contract_is_unchanged_in_the_triton_wrapper(flag):
     flag(False)                                  # no contract: fp32 kept
-    assert _out(NBXDtype.float16, "rms_norm", _norm).nbx_dtype == NBXDtype.float32
-    assert _out(NBXDtype.float16, "layer_norm", _widening).nbx_dtype == NBXDtype.float32
-    assert _out(NBXDtype.float16, "div", _norm).nbx_dtype == NBXDtype.float32
+    assert _out(DType.float16, "rms_norm", _norm).nbx_dtype == DType.float32
+    assert _out(DType.float16, "layer_norm", _widening).nbx_dtype == DType.float32
+    assert _out(DType.float16, "div", _norm).nbx_dtype == DType.float32
     flag(True)                                   # the contract's safe flag: fp16
-    assert _out(NBXDtype.float16, "rms_norm", _norm).nbx_dtype == NBXDtype.float16
-    assert _out(NBXDtype.float16, "layer_norm", _widening).nbx_dtype == NBXDtype.float16
-    assert _out(NBXDtype.float16, "div", _norm).nbx_dtype == NBXDtype.float16
+    assert _out(DType.float16, "rms_norm", _norm).nbx_dtype == DType.float16
+    assert _out(DType.float16, "layer_norm", _widening).nbx_dtype == DType.float16
+    assert _out(DType.float16, "div", _norm).nbx_dtype == DType.float16
     # ... every float of a tuple result too (a half-IO norm under the contract, as on the compiled engine;
     # the single-tensor cast of 2026-09-28 kept the tuple fp32 — aligned 2026-10-25, the owner 20:36)
-    out = _out(NBXDtype.float16, "native_layer_norm", _native_norm)
-    assert [o.nbx_dtype for o in out] == [NBXDtype.float16] * 3
+    out = _out(DType.float16, "native_layer_norm", _native_norm)
+    assert [o.nbx_dtype for o in out] == [DType.float16] * 3
     flag(False)                                  # and without the contract the tuple keeps its kernel's fp32
-    out = _out(NBXDtype.float16, "native_layer_norm", _native_norm)
-    assert [o.nbx_dtype for o in out] == [NBXDtype.float32] * 3
+    out = _out(DType.float16, "native_layer_norm", _native_norm)
+    assert [o.nbx_dtype for o in out] == [DType.float32] * 3
     flag(True)
     flag(False)                                  # the narrow set alone: fp16
-    assert _out(NBXDtype.float16, "rms_norm", _norm,
-                safe=False, narrow_op_uids={"op::0"}).nbx_dtype == NBXDtype.float16
+    assert _out(DType.float16, "rms_norm", _norm,
+                safe=False, narrow_op_uids={"op::0"}).nbx_dtype == DType.float16
 
 
 def test_div_under_bf16_is_a_plain_amp_fp16_op(flag):
@@ -257,16 +257,16 @@ def test_div_under_bf16_is_a_plain_amp_fp16_op(flag):
         seen.append(a.nbx_dtype)
         return _Fake(a.nbx_dtype)
 
-    assert _out(NBXDtype.bfloat16, "div", div, NBXDtype.float32).nbx_dtype == NBXDtype.bfloat16
-    assert seen == [NBXDtype.bfloat16]
+    assert _out(DType.bfloat16, "div", div, DType.float32).nbx_dtype == DType.bfloat16
+    assert seen == [DType.bfloat16]
 
 
 def test_an_island_stays_fp32_under_bf16_on_the_triton_engine(flag):
     """Islands are decided before the rule (`_wrap_fp32`): unchanged. (Under bf16 the
     contract resolves to no island; an engine handed one still honours it.)"""
     flag(False)
-    out = _out(NBXDtype.bfloat16, "rms_norm", _norm, safe=False, fp32_op_uids={"op::0"})
-    assert out.nbx_dtype == NBXDtype.float32
+    out = _out(DType.bfloat16, "rms_norm", _norm, safe=False, fp32_op_uids={"op::0"})
+    assert out.nbx_dtype == DType.float32
 
 
 # ---------------------------------------------------------------------------
@@ -365,8 +365,8 @@ def test_every_engine_reads_the_graph_dtype_from_the_container_s_torch_dtype():
     from neurobrix.triton.sequential import TritonSequentialDispatcher
     for g in ("float32", "bfloat16"):
         dag = {"torch_dtype": g, "ops": {}, "tensors": {}, "execution_order": []}
-        assert TritonSequence(dag, 0, NBXDtype.bfloat16, stores_fp64=False)._dtype_engine.graph_dtype == g
-        assert TritonSequentialDispatcher(0, NBXDtype.bfloat16,
+        assert TritonSequence(dag, 0, DType.bfloat16, stores_fp64=False)._dtype_engine.graph_dtype == g
+        assert TritonSequentialDispatcher(0, DType.bfloat16,
                                           graph_dtype=g, stores_fp64=False)._dtype_engine.graph_dtype == g
         cs = CompiledSequence(dag, torch.device("cpu"), torch.bfloat16)
         assert cs.op_resolver.dtype_engine.graph_dtype == getattr(torch, g)

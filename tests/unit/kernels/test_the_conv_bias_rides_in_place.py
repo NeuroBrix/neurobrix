@@ -19,8 +19,8 @@ import pytest
 triton = pytest.importorskip("triton")
 
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 from nbxtensor.ops import wrappers as w  # noqa: E402
 from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
@@ -32,11 +32,11 @@ def _gpu_or_skip():
 
 
 def _conv_args(rng, N=1, C=8, H=48, W=48, OC=8, K=3):
-    x = NBXTensor.from_numpy(
+    x = Tensor.from_numpy(
         rng.standard_normal((N, C, H, W)).astype(np.float32))
-    wt = NBXTensor.from_numpy(
+    wt = Tensor.from_numpy(
         (rng.standard_normal((OC, C, K, K)) * 0.1).astype(np.float32))
-    b = NBXTensor.from_numpy(rng.standard_normal(OC).astype(np.float32))
+    b = Tensor.from_numpy(rng.standard_normal(OC).astype(np.float32))
     return x, wt, b
 
 
@@ -87,16 +87,16 @@ def test_the_bias_is_cast_down_never_the_map_up():
     the full map to fp32 (the standard add's wider-dtype rule would)."""
     _gpu_or_skip()
     rng = np.random.default_rng(23)
-    x = NBXTensor.from_numpy(
+    x = Tensor.from_numpy(
         (((rng.standard_normal((1, 8, 32, 32)).astype(np.float32)
            .view(np.uint32) + 0x7FFF) >> 16).astype(np.uint16)),
-        dtype=NBXDtype.bfloat16)
-    wt = NBXTensor.from_numpy(
+        dtype=DType.bfloat16)
+    wt = Tensor.from_numpy(
         (((rng.standard_normal((8, 8, 3, 3)).astype(np.float32) * 0.1)
           .view(np.uint32) + 0x7FFF) >> 16).astype(np.uint16),
-        dtype=NBXDtype.bfloat16)
-    b = NBXTensor.from_numpy(rng.standard_normal(8).astype(np.float32))
+        dtype=DType.bfloat16)
+    b = Tensor.from_numpy(rng.standard_normal(8).astype(np.float32))
     out = _nbx_conv_wrappers.conv2d_wrapper(x, wt, b, stride=(1, 1), padding=(1, 1), dilation=(1, 1), groups=1)
-    assert out._dtype == NBXDtype.bfloat16, (
+    assert out._dtype == DType.bfloat16, (
         f"the biased conv's output widened to {out._dtype} — the epilogue "
         f"upcast the map instead of casting the bias")

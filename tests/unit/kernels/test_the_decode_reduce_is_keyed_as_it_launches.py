@@ -26,8 +26,8 @@ pytestmark = pytest.mark.skipif(not _card(), reason="needs a device")
 
 
 def _dtypes():
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    return NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32
+    from nbxtensor import DType
+    return DType.float16, DType.bfloat16, DType.float32
 
 
 class _Launched(Exception):
@@ -47,8 +47,8 @@ def _capture(monkeypatch):
 
 
 def _t(shape, dt):
-    from nbxtensor.tensor import NBXTensor
-    x = NBXTensor.from_numpy((np.random.default_rng(0).standard_normal(shape) * 0.1).astype(np.float32)).to("cuda")
+    from nbxtensor import Tensor
+    x = Tensor.from_numpy((np.random.default_rng(0).standard_normal(shape) * 0.1).astype(np.float32)).to("cuda")
     return x if dt == _dtypes()[2] else x.to(dt)
 
 
@@ -71,7 +71,7 @@ def test_the_vector_decode_reduce_is_its_key(monkeypatch, Tk, q_name, kv_name, r
 @pytest.mark.parametrize("Tk", [1, 256, 257, 5000])
 @pytest.mark.parametrize("q_name", ["f16", "f32"])
 def test_the_paged_decode_reduce_is_its_key(monkeypatch, Tk, q_name):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops import attention_wrappers as AW
     from nbxtensor.ops import launch_keys as LK
     f16, _bf16, f32 = _dtypes()
@@ -80,8 +80,8 @@ def test_the_paged_decode_reduce_is_its_key(monkeypatch, Tk, q_name):
     pages = -(-Tk // pt)
     seen = _capture(monkeypatch)
     q, kp, vp = _t((1, H, 1, D), q_dt), _t((pages, Hk, pt, D), f16), _t((pages, Hk, pt, D), f16)
-    bt = NBXTensor.from_numpy(np.arange(pages, dtype=np.int32).reshape(1, pages)).to("cuda")
-    lens = NBXTensor.from_numpy(np.array([Tk], dtype=np.int32)).to("cuda")
+    bt = Tensor.from_numpy(np.arange(pages, dtype=np.int32).reshape(1, pages)).to("cuda")
+    lens = Tensor.from_numpy(np.array([Tk], dtype=np.int32)).to("cuda")
     with pytest.raises(_Launched):
         AW.paged_decode_attention(q, kp, vp, bt, lens, 0.125, Tk, q_round=f16)
     want = LK.paged_decode_launches(H, Hk, Tk, D, D, q_dt, f16, pt)

@@ -60,10 +60,10 @@ from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family 
 from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
-_NP = {NBXDtype.float32: (np.float32, 4), NBXDtype.float16: (np.float16, 2)}
+_NP = {DType.float32: (np.float32, 4), DType.float16: (np.float16, 2)}
 
 # --- declared bounds, derived in the module docstring -------------------
 #
@@ -99,7 +99,7 @@ def _rel(got, ref):
 
 
 def _t(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x))
+    return Tensor.from_numpy(np.ascontiguousarray(x))
 
 
 # ======================================================================

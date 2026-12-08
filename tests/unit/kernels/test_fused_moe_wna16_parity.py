@@ -62,8 +62,8 @@ def _quantize(w_t: np.ndarray):
 
 
 def _nbx(arr):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    from nbxtensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 def _dl(t, np_dtype):
@@ -80,8 +80,8 @@ def _ptr_table(tensors):
 def _run_case(M, K, N, E, top_k, mul_routed, seed):
     import triton
     import triton.language as tl
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops.dequant_gemv import dequant_int4_kernel
     from nbxtensor.ops.fused_moe import (fused_moe_wna16_kernel,
@@ -101,7 +101,7 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
         scs.append(sc_t)
         mns.append(mn_t)
         # oracle dense fp32 from the FAMILY's own dequant kernel
-        dense = NBXTensor.empty((K, N), dtype=NBXDtype.float32,
+        dense = Tensor.empty((K, N), dtype=DType.float32,
                                 device="cuda")
         dequant_int4_kernel[(triton.cdiv(K, 128), triton.cdiv(N, 64))](
             qw_t, sc_t, mn_t, dense, K, N,
@@ -115,13 +115,13 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
     topk_w = _nbx(rng.random(M * top_k).astype(np.float32))
     sorted_ids, expert_ids, num_post = moe_align_block_size(
         _nbx(topk_ids), BLOCK_M, E, a._device_idx)
-    EM = int(_dl(num_post, np.int32).reshape(-1)[0]) if num_post.nbx_dtype == NBXDtype.int32 \
+    EM = int(_dl(num_post, np.int32).reshape(-1)[0]) if num_post.nbx_dtype == DType.int32 \
         else int(_dl(num_post, np.int64).reshape(-1)[0])
     n_valid = M * top_k
     grid = (triton.cdiv(EM, BLOCK_M) * triton.cdiv(N, BLOCK_N),)
 
     def out_buf():
-        o = NBXTensor.empty((n_valid, N), dtype=NBXDtype.float16,
+        o = Tensor.empty((n_valid, N), dtype=DType.float16,
                             device="cuda")
         return o
 

@@ -6,7 +6,7 @@ prefix-slice views `buffer[:, :, :padded, :]` — non-contiguous in the
 T dim — and the SDPA wrapper's unconditional `.contiguous()` copied the
 ENTIRE padded K and V per layer, per decode step (24 MB/token at bucket
 256, scaling with context). The fix consumes the views directly on the
-math path: `NBXTensor.merge_dims(0, 1)` keeps the (B, H) merge a pure
+math path: `Tensor.merge_dims(0, 1)` keeps the (B, H) merge a pure
 view (legal because the non-contiguity lives in the T dim), and both
 bmms walk B's strides (`allow_strided_b=True`).
 
@@ -65,7 +65,7 @@ def _gpu_available() -> bool:
 
 
 def _download(t) -> bytes:
-    """Device bytes of a CONTIGUOUS NBXTensor."""
+    """Device bytes of a CONTIGUOUS Tensor."""
     import ctypes
     from nbxtensor.memory.allocator import DeviceAllocator
     buf = (ctypes.c_char * t._nbytes)()
@@ -77,13 +77,13 @@ def _download(t) -> bytes:
 def test_merge_dims_semantics() -> None:
     if not _gpu_available():
         pytest.skip("no GPU")
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(7)
 
     # 1a. Contiguous: merge is a view, values equal reshape.
     a_np = rng.standard_normal((2, 3, 4, 5)).astype(np.float16)
-    a = NBXTensor.from_numpy(a_np).to("cuda:0")
+    a = Tensor.from_numpy(a_np).to("cuda:0")
     m = a.merge_dims(0, 1)
     assert tuple(m.shape) == (6, 4, 5)
     assert m.data_ptr() == a.data_ptr(), "contiguous merge must be a view"
@@ -92,7 +92,7 @@ def test_merge_dims_semantics() -> None:
     # 1b. Bucketed-cache pattern: non-contiguity in T, (B, H) merge
     #     still a VIEW with the buffer's row pitch.
     buf_np = rng.standard_normal((1, 8, 512, 128)).astype(np.float16)
-    buf = NBXTensor.from_numpy(buf_np).to("cuda:0")
+    buf = Tensor.from_numpy(buf_np).to("cuda:0")
     view = buf[:, :, :256, :]
     assert not view.is_contiguous()
     mv = view.merge_dims(0, 1)
@@ -124,7 +124,7 @@ def test_sdpa_bucketed_view_bit_equal_with_activation_proof() -> None:
         pytest.skip("no GPU")
     import os
     from nbxtensor import tensor as NT
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops.attention_wrappers import scaled_dot_product_attention_wrapper
 
     # Pin the MATH route — the route decode takes on Volta via the
@@ -143,10 +143,10 @@ def test_sdpa_bucketed_view_bit_equal_with_activation_proof() -> None:
     mask_np = np.zeros((1, 1, 1, PAD), dtype=np.float16)
     mask_np[..., 200:] = -np.inf  # pad region masked, like the bucket mask
 
-    q = NBXTensor.from_numpy(q_np).to("cuda:0")
-    kb = NBXTensor.from_numpy(buf_k).to("cuda:0")
-    vb = NBXTensor.from_numpy(buf_v).to("cuda:0")
-    mask = NBXTensor.from_numpy(mask_np).to("cuda:0")
+    q = Tensor.from_numpy(q_np).to("cuda:0")
+    kb = Tensor.from_numpy(buf_k).to("cuda:0")
+    vb = Tensor.from_numpy(buf_v).to("cuda:0")
+    mask = Tensor.from_numpy(mask_np).to("cuda:0")
 
     k_view = kb[:, :, :PAD, :]
     v_view = vb[:, :, :PAD, :]

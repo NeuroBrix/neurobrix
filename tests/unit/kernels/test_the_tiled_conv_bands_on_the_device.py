@@ -13,13 +13,13 @@ torch = pytest.importorskip("torch")
 if not torch.cuda.is_available():
     pytest.skip("needs a CUDA device", allow_module_level=True)
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 from tools.nbx_torch_bridge import nbx_to_torch  # noqa: E402
 from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy, tiled_upsample_conv2d, tiled_conv2d  # noqa: E402
 
 
 def _nbx(a):
-    return NBXTensor.from_numpy(np.ascontiguousarray(a.astype(np.float32)))
+    return Tensor.from_numpy(np.ascontiguousarray(a.astype(np.float32)))
 
 
 @pytest.mark.parametrize("sh,kh,tf", [(1, 3, 3), (2, 3, 3), (2, 5, 4), (1, 1, 2)])

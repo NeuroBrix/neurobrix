@@ -20,7 +20,7 @@ import pytest
 
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 ROWS, COLS = 1_100_000, 2048            # 2 252 800 000 elements; the int32 boundary falls inside row 1 048 576
 BOUNDARY = 2 ** 31
@@ -84,7 +84,7 @@ def _require_room():
 def test_fill_strided_copy_and_add_reach_past_the_boundary():
     _require_room()
     probes = [0, BOUNDARY - 1, BOUNDARY, BOUNDARY + 1, ROWS * COLS - 1]
-    x = NBXTensor.ones((ROWS, COLS), dtype="float16")           # the fill kernel writes 2.25e9 elements
+    x = Tensor.ones((ROWS, COLS), dtype="float16")           # the fill kernel writes 2.25e9 elements
     for p in probes:
         assert _at(x, p) == 1.0, f"fill did not reach element {p}"
     y = x.t().contiguous()                 # (COLS, ROWS) materialised by the strided copy

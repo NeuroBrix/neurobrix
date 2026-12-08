@@ -55,7 +55,7 @@ torch = pytest.importorskip("torch")
 def test_a_wrapper_launch_asks_the_shared_copy_for_its_class(monkeypatch, n):
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops import elementwise_launch as E
     from nbxtensor.ops.autotune_cache import key_of
 
@@ -68,7 +68,7 @@ def test_a_wrapper_launch_asks_the_shared_copy_for_its_class(monkeypatch, n):
         raise _Launched
     monkeypatch.setattr(E.ew_launch_kernel, "run", run)
     monkeypatch.setattr(E, "_MEMO", {})
-    x = NBXTensor.from_numpy(np.ones(n, dtype=np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.ones(n, dtype=np.float32)).to("cuda")
     with pytest.raises(_Launched):
         _nbx_elementwise_wrappers.silu(x)
     assert seen == [(E.ew_bucket(n), "fp32", "fp32")]

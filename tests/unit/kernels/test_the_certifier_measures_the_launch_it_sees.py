@@ -34,16 +34,16 @@ from nbxtensor.ops.oracles import fp64 as F
 def test_the_launch_oracle_is_computed_from_the_launch_operands_not_the_whole(monkeypatch):
     """A band of 8 rows out of a 64-row product: the oracle covers the 8 rows the launch carries."""
     import types
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops.matmul import matmul_kernel
     rng = np.random.default_rng(0)
     a = rng.standard_normal((64, 16)).astype(np.float32)
     b = rng.standard_normal((16, 32)).astype(np.float32)
     band = a[8:16]
-    out = NBXTensor.from_numpy(np.zeros((8, 32), np.float32))
+    out = Tensor.from_numpy(np.zeros((8, 32), np.float32))
     tuner = types.SimpleNamespace(base_fn=matmul_kernel.fn if hasattr(matmul_kernel, "fn") else matmul_kernel,
-                                  nargs={"a_ptr": NBXTensor.from_numpy(np.ascontiguousarray(band)),
-                                         "b_ptr": NBXTensor.from_numpy(b), "c_ptr": out, "M": 8, "N": 32, "K": 16})
+                                  nargs={"a_ptr": Tensor.from_numpy(np.ascontiguousarray(band)),
+                                         "b_ptr": Tensor.from_numpy(b), "c_ptr": out, "M": 8, "N": 32, "K": 16})
     oracle = H.launch_oracle("matmul", tuner, {}, out)
     assert hasattr(oracle, "blocks") and [w for w, _ in oracle.blocks] == [(0, 8)], oracle.describe
     np.testing.assert_allclose(oracle.blocks[0][1], band.astype(np.float64) @ b.astype(np.float64), rtol=0, atol=1e-12)
@@ -54,7 +54,7 @@ def test_the_launch_oracle_is_computed_from_the_launch_operands_not_the_whole(mo
     # families the screen does not row-window, or whose output is not a matrix, keep the
     # synthesized oracle — read from the screen's table and the output's rank, not a name list
     assert H.launch_oracle("baddbmm", tuner, {}, out) is None
-    out4 = NBXTensor.from_numpy(np.zeros((1, 2, 4, 4), np.float32))
+    out4 = Tensor.from_numpy(np.zeros((1, 2, 4, 4), np.float32))
     assert H.launch_oracle("matmul", tuner, {}, out4) is None
 
 
@@ -88,9 +88,9 @@ def test_a_key_the_wrapper_streams_in_bands_is_certified_on_its_launches(monkeyp
     saved = tuner.run
     tuner.run = lambda *a, **k: captured.setdefault("key", tuple(atc.key_of(tuner, a, k)))
     try:
-        from nbxtensor.tensor import NBXTensor
-        _nbx_linalg_wrappers.mm(NBXTensor.from_numpy(np.ones((256, 16), np.float32)).to("cuda"),
-             NBXTensor.from_numpy(np.ones((16, 32), np.float32)).to("cuda").to("float16"))
+        from nbxtensor import Tensor
+        _nbx_linalg_wrappers.mm(Tensor.from_numpy(np.ones((256, 16), np.float32)).to("cuda"),
+             Tensor.from_numpy(np.ones((16, 32), np.float32)).to("cuda").to("float16"))
     finally:
         tuner.run = saved
     key = captured["key"]
@@ -120,9 +120,9 @@ def test_a_later_band_that_writes_nothing_is_REFUSED_not_counted(monkeypatch, tm
     saved = tuner.run
     tuner.run = lambda *a, **k: captured.setdefault("key", tuple(atc.key_of(tuner, a, k)))
     try:
-        from nbxtensor.tensor import NBXTensor
-        _nbx_linalg_wrappers.mm(NBXTensor.from_numpy(np.ones((256, 16), np.float32)).to("cuda"),
-             NBXTensor.from_numpy(np.ones((16, 32), np.float32)).to("cuda").to("float16"))
+        from nbxtensor import Tensor
+        _nbx_linalg_wrappers.mm(Tensor.from_numpy(np.ones((256, 16), np.float32)).to("cuda"),
+             Tensor.from_numpy(np.ones((16, 32), np.float32)).to("cuda").to("float16"))
     finally:
         tuner.run = saved
     key = captured["key"]
@@ -156,15 +156,15 @@ def test_a_batched_key_with_a_bias_is_certified_by_its_synthesized_oracle(monkey
     tuner = dict(atc._autotuners())[qual]
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     captured = {}
     saved = tuner.run
     tuner.run = lambda *a, **k: captured.setdefault("key", tuple(atc.key_of(tuner, a, k)))
     try:
         B, M, N, K = 2, 64, 32, 16
-        _nbx_linalg_wrappers.baddbmm_wrapper(NBXTensor.from_numpy(np.ones((B, M, N), np.float32)).to("cuda"),
-                          NBXTensor.from_numpy(np.ones((B, M, K), np.float32)).to("cuda"),
-                          NBXTensor.from_numpy(np.ones((B, K, N), np.float32)).to("cuda"))
+        _nbx_linalg_wrappers.baddbmm_wrapper(Tensor.from_numpy(np.ones((B, M, N), np.float32)).to("cuda"),
+                          Tensor.from_numpy(np.ones((B, M, K), np.float32)).to("cuda"),
+                          Tensor.from_numpy(np.ones((B, K, N), np.float32)).to("cuda"))
     finally:
         tuner.run = saved
     key = captured["key"]

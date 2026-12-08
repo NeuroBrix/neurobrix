@@ -20,8 +20,8 @@ import pytest
 
 pytest.importorskip("triton")
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType  # noqa: E402
+from nbxtensor import Tensor
 
 
 def _gpu_or_skip():
@@ -33,7 +33,7 @@ def _gpu_or_skip():
 
 
 def _t(shape):
-    return NBXTensor.from_numpy(np.zeros(shape, dtype=np.float32))
+    return Tensor.from_numpy(np.zeros(shape, dtype=np.float32))
 
 
 def test_a_temporal_conv_with_no_frame_to_produce_stops_by_name():
@@ -72,7 +72,7 @@ def test_a_cat_of_empty_tensors_does_not_collapse_to_rank_one():
     from nbxtensor.memory.allocator import ImpossibleExtentError
     from neurobrix.triton.sequential import TritonSequentialDispatcher
     d = TritonSequentialDispatcher.__new__(TritonSequentialDispatcher)
-    a = NBXTensor.empty((1, 8, 0, 4, 4), dtype=NBXDtype.float32)
+    a = Tensor.empty((1, 8, 0, 4, 4), dtype=DType.float32)
     with pytest.raises(ImpossibleExtentError) as e:
         d._cat_inputs_or_refuse([[a, a], 2])
     assert "(1, 8, 0, 4, 4)" in str(e.value), str(e.value)
@@ -83,7 +83,7 @@ def test_a_cat_with_one_empty_operand_keeps_the_other():
     _gpu_or_skip()
     from neurobrix.triton.sequential import TritonSequentialDispatcher
     d = TritonSequentialDispatcher.__new__(TritonSequentialDispatcher)
-    empty = NBXTensor.empty((1, 8, 0, 4), dtype=NBXDtype.float32)
+    empty = Tensor.empty((1, 8, 0, 4), dtype=DType.float32)
     full = _t((1, 8, 3, 4))
     kind, value = d._cat_inputs_or_refuse([[empty, full], 2])
     assert kind == "single" and tuple(value.shape) == (1, 8, 3, 4)

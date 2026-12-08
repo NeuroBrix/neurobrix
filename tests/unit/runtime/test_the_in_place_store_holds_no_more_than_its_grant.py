@@ -42,8 +42,8 @@ def _metal():
 def _host_experts(tmp_path, layer, rng):
     """E (gate, up, down) fp16 [F, H] host views of ONE file mapping, packed back to back (no page alignment: a
     projection shares pages with its neighbours, as in a safetensors shard)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import DType
+    from nbxtensor import Tensor
     mats = [(rng.standard_normal((F, H)) * 0.1).astype(np.float16) for _ in range(3 * E)]
     path = tmp_path / f"shard{layer}.bin"
     path.write_bytes(b"".join(m.tobytes() for m in mats) + b"\0" * 64)
@@ -51,7 +51,7 @@ def _host_experts(tmp_path, layer, rng):
         m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY)
     base = ctypes.addressof(ctypes.c_char.from_buffer(m))
     nb = F * H * 2
-    views = [NBXTensor.from_raw(base + i * nb, (F, H), NBXDtype.float16, "cpu", owns_data=False, base=m)
+    views = [Tensor.from_raw(base + i * nb, (F, H), DType.float16, "cpu", owns_data=False, base=m)
              for i in range(3 * E)]
     return m, views[0::3], views[1::3], views[2::3]
 
@@ -88,7 +88,7 @@ def _union_bytes(ranges):
 
 @pytest.mark.skipif(not _metal(), reason="the in-place store binds file mappings on unified memory only")
 def test_bindings_and_pinned_tables_together_stay_inside_the_grant(tmp_path):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.triton.expert_store import NBXExpertStore
     from neurobrix.triton.moe import execute_moe_fused
     from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
@@ -109,7 +109,7 @@ def test_bindings_and_pinned_tables_together_stay_inside_the_grant(tmp_path):
             _m, g, u, d = layers[li]
             h = (rng.standard_normal((1, H)) * 0.5).astype(np.float16)
             logits = rng.standard_normal((1, E)).astype(np.float32)
-            execute_moe_fused(NBXTensor.from_numpy(logits), NBXTensor.from_numpy(h), g, u, d, top_k=TOP_K,
+            execute_moe_fused(Tensor.from_numpy(logits), Tensor.from_numpy(h), g, u, d, top_k=TOP_K,
                               num_experts=E, norm_topk_prob=False, cache_key=f"L{li}",
                               expert_store=store, expert_layer=f"L{li}")
             bound, pinned = _held(spans)

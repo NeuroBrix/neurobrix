@@ -147,11 +147,11 @@ def test_the_interceptor_decides_size_at_call_time(monkeypatch):
     """Small tensors take the ordinary path; large ones write in place.
 
     This is the half the DAG cannot answer, so it is the half worth pinning.
-    Driven with a real NBXTensor when a card is present -- the threshold is
+    Driven with a real Tensor when a card is present -- the threshold is
     lowered through the branch's `tiling_sizes.inplace_min_bytes` rather than allocating a gigabyte.
     """
     pytest.importorskip("nbxtensor.tensor")
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     if DeviceAllocator.device_count() == 0:
         pytest.skip("needs a CUDA device")
@@ -160,11 +160,11 @@ def test_the_interceptor_decides_size_at_call_time(monkeypatch):
     x = np.linspace(-2, 2, 4096).astype(np.float32)
 
     from neurobrix import branch_door
-    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])         # an NBXTensor runs on the Triton branch
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])         # a Tensor runs on the Triton branch
     _tsz = branch_door.module("tiling_sizes")                       # the sizes the TilingEngine reads on it
     monkeypatch.setattr(_tsz, "inplace_min_bytes", lambda: 10 ** 12)     # nothing qualifies
     fn, _ = _interceptor_for(_dag())
-    t = NBXTensor.from_numpy(x.copy())
+    t = Tensor.from_numpy(x.copy())
     out = fn(t)
     DeviceAllocator.sync_device()
     assert out.data_ptr() != t.data_ptr(), (
@@ -172,7 +172,7 @@ def test_the_interceptor_decides_size_at_call_time(monkeypatch):
 
     monkeypatch.setattr(_tsz, "inplace_min_bytes", lambda: 0)            # everything qualifies
     fn, _ = _interceptor_for(_dag())
-    t2 = NBXTensor.from_numpy(x.copy())
+    t2 = Tensor.from_numpy(x.copy())
     out2 = fn(t2)
     DeviceAllocator.sync_device()
     assert out2.data_ptr() == t2.data_ptr(), (

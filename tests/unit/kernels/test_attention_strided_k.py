@@ -49,10 +49,10 @@ from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
-_NP = {NBXDtype.float32: (np.float32, 4), NBXDtype.float16: (np.float16, 2)}
+_NP = {DType.float32: (np.float32, 4), DType.float16: (np.float16, 2)}
 
 
 def _has_gpu() -> bool:
@@ -96,7 +96,7 @@ def _new_strided_kt(q, k, v, attn_mask=None, is_causal=False):
 
 
 def _rand(shape, seed, dt=np.float16):
-    return NBXTensor.from_numpy(
+    return Tensor.from_numpy(
         np.random.default_rng(seed).standard_normal(shape).astype(dt))
 
 
@@ -144,11 +144,11 @@ def test_full_attention_paths(case) -> None:
     if case == "mask":
         m = np.zeros((T_q, T_k), dtype=np.float32)
         m[:, T_k // 2:] = -np.inf
-        mask = NBXTensor.from_numpy(m)
+        mask = Tensor.from_numpy(m)
     elif case == "fully_masked":
         m = np.zeros((T_q, T_k), dtype=np.float32)
         m[0, :] = -np.inf          # one row with every key masked
-        mask = NBXTensor.from_numpy(m)
+        mask = Tensor.from_numpy(m)
 
     out = _nbx_attention_wrappers._math_attention(q, k, v, attn_mask=mask, is_causal=causal)
     got = _d2h(out)

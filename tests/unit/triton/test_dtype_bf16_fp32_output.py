@@ -27,7 +27,7 @@ from __future__ import annotations
 import importlib.util
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from nbxtensor.dtype.promotion import promoted as _promoted
 from neurobrix.triton import dtype as T
 from neurobrix.triton.prism.runtime_widths import (
@@ -38,15 +38,15 @@ from neurobrix.triton.prism.runtime_widths import (
 
 
 class _Fake:
-    """Minimal duck-typed NBXTensor surface read by TritonDtypeEngine wrappers (CPU, no device)."""
+    """Minimal duck-typed Tensor surface read by TritonDtypeEngine wrappers (CPU, no device)."""
 
-    def __init__(self, dt: NBXDtype):
+    def __init__(self, dt: DType):
         self.nbx_dtype = dt
 
     def is_floating_point(self) -> bool:
         return True
 
-    def to(self, dt: NBXDtype) -> "_Fake":
+    def to(self, dt: DType) -> "_Fake":
         return _Fake(dt)
 
     def contiguous(self) -> "_Fake":
@@ -62,11 +62,11 @@ def _unary_same(x: _Fake, **kwargs) -> _Fake:
 
 def _binary_promote(a: _Fake, b: _Fake, **kwargs) -> _Fake:
     dt = _promoted([a.nbx_dtype.name, b.nbx_dtype.name])
-    return _Fake(NBXDtype[dt] if dt is not None else a.nbx_dtype)
+    return _Fake(DType[dt] if dt is not None else a.nbx_dtype)
 
 
 def _to_copy_fp32(x: _Fake, **kwargs) -> _Fake:
-    return _Fake(NBXDtype.float32)
+    return _Fake(DType.float32)
 
 
 # Exact real op records from container 92b6d6207b4d9a63 (Qwen3.8-27B language model)
@@ -208,7 +208,7 @@ REAL_G_PRODUCER_DAG = {
 }
 
 
-def _run_triton_g_chain(compute: NBXDtype, safe: bool = False) -> dict[str, NBXDtype]:
+def _run_triton_g_chain(compute: DType, safe: bool = False) -> dict[str, DType]:
     from nbxtensor.ops import wrappers as _w
     from nbxtensor.dtype import policy as P
 
@@ -217,7 +217,7 @@ def _run_triton_g_chain(compute: NBXDtype, safe: bool = False) -> dict[str, NBXD
     try:
         eng = T.TritonDtypeEngine(
             compute,
-            has_native_bf16=(compute == NBXDtype.bfloat16),
+            has_native_bf16=(compute == DType.bfloat16),
             graph_dtype="bfloat16",
             stores_fp64=False,
         )
@@ -309,19 +309,19 @@ def _run_referee_g_chain(compute_name: str, mode: str, safe: bool = False) -> di
 
 def test_triton_dtype_engine_preserves_built_fp32_g_chain_under_bf16():
     """On bf16-native hardware (Apple, Ampere+), `exp`, `softplus`, and `g` stay float32."""
-    out = _run_triton_g_chain(NBXDtype.bfloat16)
-    assert out["aten.exp::0::out_0"] == NBXDtype.float32
-    assert out["aten.softplus::0::out_0"] == NBXDtype.float32
-    assert out["aten.mul::4::out_0"] == NBXDtype.float32
+    out = _run_triton_g_chain(DType.bfloat16)
+    assert out["aten.exp::0::out_0"] == DType.float32
+    assert out["aten.softplus::0::out_0"] == DType.float32
+    assert out["aten.mul::4::out_0"] == DType.float32
 
 
 @pytest.mark.parametrize("safe", [False, True])
 def test_triton_dtype_engine_preserves_built_fp32_g_chain_under_fp16_parity(safe):
     """Volta parity: under fp16 compute (safe or not), `g` stays float32."""
-    out = _run_triton_g_chain(NBXDtype.float16, safe=safe)
-    assert out["aten.exp::0::out_0"] == NBXDtype.float32
-    assert out["aten.softplus::0::out_0"] == NBXDtype.float32
-    assert out["aten.mul::4::out_0"] == NBXDtype.float32
+    out = _run_triton_g_chain(DType.float16, safe=safe)
+    assert out["aten.exp::0::out_0"] == DType.float32
+    assert out["aten.softplus::0::out_0"] == DType.float32
+    assert out["aten.mul::4::out_0"] == DType.float32
 
 
 @pytest.mark.parametrize("mode", ["compiled", "sequential"])
@@ -340,32 +340,32 @@ def test_pytorch_referee_dtype_engine_preserves_built_fp32_g_chain(mode, compute
 
 def test_triton_dtype_engine_still_casts_back_bf16_built_amp_fp32_ops():
     """AMP_FP32 ops whose built output is bfloat16 (or unrecorded) cast fp32 output back to bfloat16."""
-    eng = T.TritonDtypeEngine(NBXDtype.bfloat16, has_native_bf16=True, graph_dtype="bfloat16", stores_fp64=False)
+    eng = T.TritonDtypeEngine(DType.bfloat16, has_native_bf16=True, graph_dtype="bfloat16", stores_fp64=False)
     for op in ("rms_norm", "layer_norm", "rsqrt", "softmax", "exp", "softplus"):
-        seen: list[NBXDtype] = []
+        seen: list[DType] = []
 
         def _record_and_return_fp32(x: _Fake, **kwargs) -> _Fake:
             seen.append(x.nbx_dtype)
-            return _Fake(NBXDtype.float32)
+            return _Fake(DType.float32)
 
         rec_bf16 = {"input_dtypes": ["bfloat16"], "output_dtypes": ["bfloat16"]}
         fn_bf16 = eng.wrap_op(op, _record_and_return_fp32, op_uid=f"aten.{op}::0", op_record=rec_bf16)
-        assert fn_bf16(_Fake(NBXDtype.float32)).nbx_dtype == NBXDtype.bfloat16, op
-        assert fn_bf16(_Fake(NBXDtype.bfloat16)).nbx_dtype == NBXDtype.bfloat16, op
+        assert fn_bf16(_Fake(DType.float32)).nbx_dtype == DType.bfloat16, op
+        assert fn_bf16(_Fake(DType.bfloat16)).nbx_dtype == DType.bfloat16, op
 
         fn_none = eng.wrap_op(op, _record_and_return_fp32, op_uid=f"aten.{op}::1", op_record=None)
-        assert fn_none(_Fake(NBXDtype.float32)).nbx_dtype == NBXDtype.bfloat16, op
-        assert fn_none(_Fake(NBXDtype.bfloat16)).nbx_dtype == NBXDtype.bfloat16, op
+        assert fn_none(_Fake(DType.float32)).nbx_dtype == DType.bfloat16, op
+        assert fn_none(_Fake(DType.bfloat16)).nbx_dtype == DType.bfloat16, op
 
-        assert seen == [NBXDtype.float32] * 4, op
+        assert seen == [DType.float32] * 4, op
 
 
 def test_triton_dtype_engine_narrow_op_uid_still_narrows_built_fp32_under_bf16():
     """An explicit narrow_op_uids override still narrows to bfloat16."""
-    eng = T.TritonDtypeEngine(NBXDtype.bfloat16, has_native_bf16=True, graph_dtype="bfloat16", stores_fp64=False)
+    eng = T.TritonDtypeEngine(DType.bfloat16, has_native_bf16=True, graph_dtype="bfloat16", stores_fp64=False)
     eng.set_precision_contract(False, (), ("aten.exp::0",))
     fn = eng.wrap_op("exp", _unary_same, op_uid="aten.exp::0", op_record=REAL_G_PRODUCER_OPS["aten.exp::0"])
-    assert fn(_Fake(NBXDtype.float32)).nbx_dtype == NBXDtype.bfloat16
+    assert fn(_Fake(DType.float32)).nbx_dtype == DType.bfloat16
 
 
 @pytest.mark.parametrize("engine", ["triton", "triton_sequential"])

@@ -18,12 +18,12 @@ import ctypes
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
+from nbxtensor import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import attention_wrappers as AW
 
-_NP = {NBXDtype.float16: (np.float16, 2), NBXDtype.float32: (np.float32, 4)}
+_NP = {DType.float16: (np.float16, 2), DType.float32: (np.float32, 4)}
 
 
 def _has_gpu() -> bool:
@@ -73,8 +73,8 @@ def _expected(pool, table, positions, groups):
 def test_the_gather_is_the_pools_pages_in_the_tables_order(groups):
     pool, table = _case()
     positions = 3 * 64
-    got = _d2h(AW.paged_kv_gather(NBXTensor.from_numpy(pool), NBXTensor.from_numpy(table), positions,
-                                  pool.shape[1] * groups, NBXDtype.float16))
+    got = _d2h(AW.paged_kv_gather(Tensor.from_numpy(pool), Tensor.from_numpy(table), positions,
+                                  pool.shape[1] * groups, DType.float16))
     want = _expected(pool, table, positions, groups)
     assert got.shape == want.shape
     assert not np.isnan(got).any(), "a page the table does not name was read"
@@ -83,17 +83,17 @@ def test_the_gather_is_the_pools_pages_in_the_tables_order(groups):
 
 def test_a_widening_to_fp32_is_exact():
     pool, table = _case(seed=1)
-    got = _d2h(AW.paged_kv_gather(NBXTensor.from_numpy(pool), NBXTensor.from_numpy(table), 128, 4,
-                                  NBXDtype.float32))
+    got = _d2h(AW.paged_kv_gather(Tensor.from_numpy(pool), Tensor.from_numpy(table), 128, 4,
+                                  DType.float32))
     assert got.tobytes() == _expected(pool, table, 128, 1).astype(np.float32).tobytes()
 
 
 def test_what_the_gather_cannot_copy_is_refused_by_name():
     pool, table = _case(seed=2)
-    p, t = NBXTensor.from_numpy(pool), NBXTensor.from_numpy(table)
+    p, t = Tensor.from_numpy(pool), Tensor.from_numpy(table)
     with pytest.raises(ValueError, match="whole number"):
-        AW.paged_kv_gather(p, t, 100, 4, NBXDtype.float16)
+        AW.paged_kv_gather(p, t, 100, 4, DType.float16)
     with pytest.raises(ValueError, match="does not name"):
-        AW.paged_kv_gather(p, t, 64 * 6, 4, NBXDtype.float16)
+        AW.paged_kv_gather(p, t, 64 * 6, 4, DType.float16)
     with pytest.raises(ValueError, match="multiple"):
-        AW.paged_kv_gather(p, t, 64, 6, NBXDtype.float16)
+        AW.paged_kv_gather(p, t, 64, 6, DType.float16)

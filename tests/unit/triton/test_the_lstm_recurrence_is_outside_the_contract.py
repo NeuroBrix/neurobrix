@@ -5,8 +5,8 @@ store fp16 and the outputs differ from the flag-off run — RED; and a flag left
 import os
 import numpy as np
 import pytest
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
+from nbxtensor import DType
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 
@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("CUDA_VISIBLE_DEVICES"), reas
 
 
 def _t(a):
-    return NBXTensor.from_numpy(np.ascontiguousarray(a.astype(np.float32))).to("cuda").to(NBXDtype.float16)
+    return Tensor.from_numpy(np.ascontiguousarray(a.astype(np.float32))).to("cuda").to(DType.float16)
 
 
 def test_the_flag_does_not_reach_the_recurrence():
@@ -27,6 +27,6 @@ def test_the_flag_does_not_reach_the_recurrence():
         W.set_activations_fp16_safe(flag)
         o, _h, _c = _nbx_elementwise_wrappers._lstm_run_direction(x, wi, wh, None, None, h, c, H, False)
         assert W.get_activations_fp16_safe() is flag
-        outs.append(o.to(NBXDtype.float32).numpy() if hasattr(o, "numpy") else o)
+        outs.append(o.to(DType.float32).numpy() if hasattr(o, "numpy") else o)
     W.set_activations_fp16_safe(False)
     assert np.array_equal(np.asarray(outs[0]), np.asarray(outs[1]))

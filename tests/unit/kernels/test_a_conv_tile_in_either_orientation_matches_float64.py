@@ -8,7 +8,7 @@ import pytest
 import triton
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.ops.oracles.conv2d_fp64 import conv2d_reference
 from nbxtensor.ops.conv2d import conv2d_forward_kernel
 
@@ -38,8 +38,8 @@ def test_the_tile_orientation_computes_the_definition(spatial_fast, N, C, H, Wd,
     w = rng.standard_normal((O, C // groups, k, k)).astype(np.float32)
     ref = conv2d_reference(x, w, stride=(stride, stride), padding=(pad, pad), dilation=(dil, dil), groups=groups)
     OH, OW = ref.shape[2], ref.shape[3]
-    xt, wt = NBXTensor.from_numpy(x), NBXTensor.from_numpy(w)
-    y = NBXTensor.empty((N, O, OH, OW), dtype=xt._dtype, device="cuda")
+    xt, wt = Tensor.from_numpy(x), Tensor.from_numpy(w)
+    y = Tensor.empty((N, O, OH, OW), dtype=xt._dtype, device="cuda")
     bhw, outf, inf = 32, 32, 16
     grid = (triton.cdiv(N * OH * OW, bhw), triton.cdiv(O // groups, outf), groups)
     conv2d_forward_kernel.fn[grid](

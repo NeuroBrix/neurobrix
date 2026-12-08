@@ -11,12 +11,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.ops import index_wrappers as IW
 
 
 def _t(a):
-    return NBXTensor.from_numpy(np.ascontiguousarray(a))
+    return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
 def test_the_scatter_writes_one_row_per_true_element():

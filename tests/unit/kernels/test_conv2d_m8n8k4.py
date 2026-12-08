@@ -17,7 +17,7 @@ import pytest
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _unit_declared() -> bool:
@@ -46,7 +46,7 @@ def taken(monkeypatch):
 
 
 def _nb(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
 
 
 def _ref(x, w, b, s, p, d, g):
@@ -130,8 +130,8 @@ def test_without_the_split_an_fp32_operand_keeps_the_exact_path(taken, monkeypat
 
 def test_the_census_derives_no_key_where_the_unit_runs():
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    h, f = NBXDtype.float16, NBXDtype.float32
+    from nbxtensor import DType
+    h, f = DType.float16, DType.float32
     args = (1, 64, 32, 32, 128, 3, 3, 1, 1, 1, 1, 1, 1, 1)
     assert LK.conv2d_launches(*args, h, h, None, 1 << 32) == []
     mu = {k: v for k, v in W._matrix_unit().items() if k != "fp32_split"}

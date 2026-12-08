@@ -24,8 +24,8 @@ pytestmark = pytest.mark.skipif(DeviceAllocator.device_count() == 0, reason="nee
 
 
 def _nbx(a):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32))
+    from nbxtensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32))
 
 
 def _np(t):

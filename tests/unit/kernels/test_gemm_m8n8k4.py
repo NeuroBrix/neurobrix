@@ -17,7 +17,7 @@ import pytest
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _unit_declared() -> bool:
@@ -46,7 +46,7 @@ def taken(monkeypatch):
 
 
 def _nb(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
 
 
 def _rel(got, ref):
@@ -161,8 +161,8 @@ def test_the_census_derives_the_key_whose_certificate_chooses_the_unit():
     GEMM on the unit has none (its dtypes differ from one route to the other); a GEMM below the unit's smallest tile
     keeps its key. Injection: the unit predicate put back in mm_launches -> the first asserts RED."""
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    h, f = NBXDtype.float16, NBXDtype.float32
+    from nbxtensor import DType
+    h, f = DType.float16, DType.float32
     assert [k for k, _ in LK.mm_launches(512, 512, 512, h, h, False)] == [LK.MATMUL]
     assert [k for k, _ in LK.addmm_launches(512, 512, 512, h, h, h, False)] == [LK.ADDMM]
     assert LK.addmm_launches(512, 512, 512, h, h, h, False, bias_row=False) != []    # a full bias keeps the kernel

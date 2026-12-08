@@ -36,10 +36,10 @@ import torch
 
 from nbxtensor.ops import wrappers as w
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from tools.nbx_torch_bridge import nbx_to_torch
 def _nbx(arr):
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 _S = 13  # small odd size; outer product 13x13 != 13 catches any flat path
@@ -101,14 +101,14 @@ def test_new_ones_fills_ones():
     masked ALL keys -> every T5 self-attention row uniform -> cond-branch
     embeds washed toward the pad mean (triton cond corr 0.9288 vs the
     sequential oracle, uncond clean)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     base = _nbx(np.zeros((1, 1, _S, 1), dtype=np.int64))
-    scalar = base.new_ones([], dtype=NBXDtype.bool_)   # the exact graph call
+    scalar = base.new_ones([], dtype=DType.bool_)   # the exact graph call
     assert tuple(scalar.shape) == ()
     assert bool(nbx_to_torch(scalar).item()) is True
     full = base.new_ones([3, 2])
     assert nbx_to_torch(full).cpu().tolist() == [[1, 1], [1, 1], [1, 1]]
-    fp = base.new_ones([4], dtype=NBXDtype.float16)
+    fp = base.new_ones([4], dtype=DType.float16)
     assert nbx_to_torch(fp).cpu().tolist() == [1.0, 1.0, 1.0, 1.0]
 
 

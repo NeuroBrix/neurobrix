@@ -18,11 +18,11 @@ from nbxtensor.ops import launch_keys as LK  # noqa: E402
 from nbxtensor.ops import wrappers as W  # noqa: E402
 from nbxtensor.dtype import policy as P  # noqa: E402
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.tensor import NBXTensor  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor  # noqa: E402
+from nbxtensor import DType
 from nbxtensor.ops.autotune_cache import key_of  # noqa: E402
 
-F32, F16, BF16 = NBXDtype.float32, NBXDtype.float16, NBXDtype.bfloat16
+F32, F16, BF16 = DType.float32, DType.float16, DType.bfloat16
 
 
 class _Launched(Exception):
@@ -40,7 +40,7 @@ def _capture(monkeypatch, tuner):
 
 
 def _t(shape, dt):
-    x = NBXTensor.from_numpy(np.random.default_rng(0).standard_normal(shape).astype(np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.random.default_rng(0).standard_normal(shape).astype(np.float32)).to("cuda")
     return x if dt == F32 else x.to(dt)
 
 

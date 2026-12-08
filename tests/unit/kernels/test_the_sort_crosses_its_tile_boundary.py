@@ -36,11 +36,11 @@ import pytest
 
 def _sorted_desc(host):
     from nbxtensor.backend import launcher as L
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops.elementwise_wrappers import sort_wrapper
 
     L.install()
-    got = sort_wrapper(NBXTensor.from_numpy(host.copy()), descending=True)
+    got = sort_wrapper(Tensor.from_numpy(host.copy()), descending=True)
     out = got[0] if isinstance(got, (tuple, list)) else got
     return out.to_cpu().numpy()
 

@@ -50,7 +50,7 @@ pytestmark = pytest.mark.skipif(not _device_ready(), reason="a GPU device is req
 
 
 def test_repeated_identical_calls_return_identical_bytes():
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops import wrappers as w
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
 
@@ -63,7 +63,7 @@ def test_repeated_identical_calls_return_identical_bytes():
     q = (rng.standard_normal((1, H, S, D)) * 0.3).astype(np.float32)
     k = (rng.standard_normal((1, H, S, D)) * 0.3).astype(np.float32)
     v = (rng.standard_normal((1, H, S, D)) * 0.3).astype(np.float32)
-    tq, tk, tv = (NBXTensor.from_numpy(a) for a in (q, k, v))
+    tq, tk, tv = (Tensor.from_numpy(a) for a in (q, k, v))
 
     seen = {}
     for i in range(REPS):

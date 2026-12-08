@@ -111,10 +111,10 @@ def _attn(q, k, v):
 @volta
 @pytest.mark.parametrize("D", [64, 96, 128])
 def test_the_chunked_kernel_agrees_with_float64(D, without_matrix_unit):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     rng = np.random.default_rng(D)
     a = [(rng.standard_normal((1, 2, 333, D)) * 0.5).astype(np.float16) for _ in range(3)]
-    o = _attn(*[NBXTensor.from_numpy(x) for x in a]).numpy().astype(np.float64)
+    o = _attn(*[Tensor.from_numpy(x) for x in a]).numpy().astype(np.float64)
     q, k, v = [x.astype(np.float64) for x in a]
     s = q @ k.transpose(0, 1, 3, 2) / np.sqrt(D)
     s -= s.max(-1, keepdims=True); p = np.exp(s); p /= p.sum(-1, keepdims=True)
@@ -127,10 +127,10 @@ def test_the_chunked_launch_is_several_times_the_held_one_on_this_card(monkeypat
     launch meta withheld (the held form). Measured 14x at T 4096, D 96 (2026-10-03)."""
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     rng = np.random.default_rng(0)
-    q, k, v = [NBXTensor.from_numpy((rng.standard_normal((1, 8, 2048, 96)) * 0.5).astype(np.float16)) for _ in range(3)]
+    q, k, v = [Tensor.from_numpy((rng.standard_normal((1, 8, 2048, 96)) * 0.5).astype(np.float16)) for _ in range(3)]
 
     def timed():
         _attn(q, k, v); DeviceAllocator.sync_device()

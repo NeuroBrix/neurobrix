@@ -56,13 +56,13 @@ from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.ops import index_wrappers as _nbx_index_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 CONV_FP16_REL_BOUND = 5e-02
 
-_NP = {NBXDtype.float32: (np.float32, 4), NBXDtype.float16: (np.float16, 2),
-       NBXDtype.int64: (np.int64, 8), NBXDtype.int32: (np.int32, 4)}
+_NP = {DType.float32: (np.float32, 4), DType.float16: (np.float16, 2),
+       DType.int64: (np.int64, 8), DType.int32: (np.int32, 4)}
 
 
 def _has_gpu() -> bool:
@@ -82,7 +82,7 @@ def _d2h(t):
 
 
 def _t(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x))
+    return Tensor.from_numpy(np.ascontiguousarray(x))
 
 
 def _conv2d_float64(x, w, stride=1, padding=0):

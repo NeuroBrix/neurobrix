@@ -1,4 +1,4 @@
-"""The engine's band-streamed conv dispatchers (kernels/ops/fused_upsample_conv_torch) hand an NBXTensor to the
+"""The engine's band-streamed conv dispatchers (kernels/ops/fused_upsample_conv_torch) hand a Tensor to the
 library's `tiled_conv2d` / `tiled_upsample_conv2d` (nbxtensor.ops.fused_upsample_conv): the same bytes. Torch-free; any
 GPU backend nbxtensor drives."""
 from __future__ import annotations
@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy, tiled_conv2d, tiled_upsample_conv2d
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _gpu_or_skip():
@@ -21,11 +21,11 @@ def _gpu_or_skip():
 
 
 def _nbx(a):
-    return NBXTensor.from_numpy(np.ascontiguousarray(a.astype(np.float32)))
+    return Tensor.from_numpy(np.ascontiguousarray(a.astype(np.float32)))
 
 
 def test_the_engines_dispatchers_hand_nbx_inputs_to_the_librarys_banded_convs():
-    """kernels/ops/fused_upsample_conv_torch's `tiled_conv2d_spatial` / `fused_upsample_conv2d` route an NBXTensor to
+    """kernels/ops/fused_upsample_conv_torch's `tiled_conv2d_spatial` / `fused_upsample_conv2d` route a Tensor to
     the library's `tiled_conv2d` / `tiled_upsample_conv2d`: the same bytes. Injection (seen red, 2026-10-30): the
     library's functions imported under the dispatchers' own names, which the dispatchers' definitions shadow — each
     called itself, RecursionError."""
