@@ -248,6 +248,7 @@ def profile_triton_stores_fp64(profile) -> bool:
 
 
 from neurobrix.core.dtype.config import (  # noqa: E402,F401 — engine-neutral helpers, one definition
+    compiled_constant_dtype,
     graph_dtype_name,
     profile_attention_operand_alignment as _profile_attention_operand_alignment,
 )
@@ -484,6 +485,26 @@ class TritonDtypeEngine:
         # which only `canonical_name` maps to the table's `bool` (mq24 Allegro triton, 2026-10-11).
         from nbxtensor.dtype.nbx_dtype import parse_dtype
         return parse_dtype(_itemsize.storage_dtype(dtype, self.stores_fp64))
+
+    def convert_constant(self, tensor):
+        """Mirror of `DtypeEngine.convert_constant` via `core/dtype/config.compiled_constant_dtype`:
+        narrow fp64/complex128 if the branch holds no fp64, then convert a graph-dtype floating
+        constant to `compute_dtype` while preserving constants in any other dtype."""
+        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        cur = tensor.nbx_dtype
+        stored = self.storage_dtype(cur)
+        if stored != cur:
+            tensor = tensor.to(stored)
+            cur = stored
+        if self.compute_dtype is None:
+            return tensor
+        want = compiled_constant_dtype(
+            _itemsize.canonical_name(cur),
+            _itemsize.canonical_name(self.compute_dtype),
+            self.graph_dtype,
+        )
+        target = parse_dtype(want)
+        return tensor if target == cur else tensor.to(target)
 
     def accumulation_dtype(self, dtype: NBXDtype) -> NBXDtype:
         """The dtype the partials of a contraction split over its reduced axis are summed in

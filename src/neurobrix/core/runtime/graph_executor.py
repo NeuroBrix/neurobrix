@@ -2675,8 +2675,11 @@ class GraphExecutor:
         parse_device_idx = _branch_door.library("nbxtensor.memory.device_transfer", "parse_device_idx")
         decoded = decoded_constant(self, weight_name, lambda: self._decode_constant_triton(b64_data, weight_name, tdata))
         if decoded is not None:     # (array, the dtype its bits are)
-            self._weights[weight_name] = NBXTensor.from_numpy(decoded[0], dtype=decoded[1],
-                                                              device=parse_device_idx(self.device))
+            tensor = NBXTensor.from_numpy(decoded[0], dtype=decoded[1],
+                                          device=parse_device_idx(self.device))
+            if self._dtype_engine is not None:
+                tensor = self._dtype_engine.convert_constant(tensor)
+            self._weights[weight_name] = tensor
 
     def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
         """The host form of a base64 constant: `(array, bits_are)` for `NBXTensor.from_numpy`, None when the archive
