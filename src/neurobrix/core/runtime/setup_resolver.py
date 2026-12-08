@@ -515,11 +515,14 @@ _TWIN_MODE = {"triton": "triton", "pytorch": "compiled"}
 
 def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] = None,
                          requested_branch: Optional[str] = None) -> SetupPlan:
-    """The setup plan, by the twin of the branch it installs: the twin of the branch this process runs answers, and a
-    twin whose answer is `OTHER_BRANCH` hands the plan to the other twin, asked for that branch by name."""
+    """The setup plan, by the twin of the branch it installs: the twin of the branch asked for by name answers, else
+    (`auto` or none) the twin of the branch this process runs; a twin whose answer is `OTHER_BRANCH` hands the plan to
+    the other twin, asked for that branch by name."""
     from neurobrix import branch_door
+    requested = (requested_branch or "auto").lower()
+    first = requested if requested in _TWIN_MODE else branch_door.side()
     plan = branch_door.module("core.runtime", "setup_resolver",
-                              mode=_TWIN_MODE[branch_door.side()]).resolve_runtime_plan(probe, matrix, requested_branch)
+                              mode=_TWIN_MODE[first]).resolve_runtime_plan(probe, matrix, requested_branch)
     if plan.action != OTHER_BRANCH:
         return plan
     return branch_door.module("core.runtime", "setup_resolver",
