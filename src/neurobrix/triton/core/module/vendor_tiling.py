@@ -17,22 +17,21 @@ line) — never from a model name:
   time then height then width — and summed into an output of zeros at `stride_out`. Where no tile reaches, the output
   is zero, as the vendor's.
 
-Mode-polymorphic (torch or NBXTensor, the run's own kind); R33: no torch at import. The weights are computed as the
+The Triton branch's copy: it tiles the library's tensors only (the PyTorch branch's copy tiles torch's). The weights are computed as the
 vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
 Python float (1 - y / blend).
 """
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Sequence
+import nbxtensor
 from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx  # noqa: E402 — the one NBXTensor test
 from neurobrix.core.module.vendor_tiling import at, ramp  # this file's pure names: one object, shared state
 
 
 def _zeros(ref: Any, shape: Sequence[int]) -> Any:
-    if _is_nbx(ref):
-        import nbxtensor
-        return nbxtensor.zeros(list(shape), dtype=ref.dtype, device=ref.device)
-    import torch
-    return torch.zeros(*shape, dtype=ref.dtype, device=ref.device)
+    if not _is_nbx(ref):
+        raise TypeError(f"ZERO FALLBACK: the Triton branch tiles the library's tensors, not {type(ref).__name__}")
+    return nbxtensor.zeros(list(shape), dtype=ref.dtype, device=ref.device)
 
 
 def _cat(parts: List[Any], axis: int) -> Any:
