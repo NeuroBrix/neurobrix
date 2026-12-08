@@ -23,12 +23,12 @@ def test_the_volta_file_bound_for_a_scope_is_not_in_force_after_it():
     """Bind Volta inside a monkeypatch scope, as a cell's fixture does, and find the process's state as it was."""
     from nbxtensor.backend import capabilities as K
     from nbxtensor.ops import _configs as CF
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor.dtype import policy as P
     CF.active_vendor_profile()                                   # this host's description resolved first
-    before = (dict(CF._ACTIVE_PROFILE), W._NBX_HW_PROFILE, W._NBX_HAS_NATIVE_BF16, K._BACKEND_HAS_FP64)
+    before = (dict(CF._ACTIVE_PROFILE), P.compute().hardware_profile, P.compute().native_bf16, K._BACKEND_HAS_FP64)
     with pytest.MonkeyPatch.context() as mp:
         bound = bind_vendor_file(mp, "7.0", profile(V100_16GB))
         assert bound.get("matrix_unit"), "the Volta file declares its matrix unit (the premise of this test)"
-    after = (dict(CF._ACTIVE_PROFILE), W._NBX_HW_PROFILE, W._NBX_HAS_NATIVE_BF16, K._BACKEND_HAS_FP64)
+    after = (dict(CF._ACTIVE_PROFILE), P.compute().hardware_profile, P.compute().native_bf16, K._BACKEND_HAS_FP64)
     assert after[0] == before[0], "the Volta description is still in force after the scope"
     assert after[1:] == before[1:], "the wrappers' hardware profile or the float64 flag was not restored"

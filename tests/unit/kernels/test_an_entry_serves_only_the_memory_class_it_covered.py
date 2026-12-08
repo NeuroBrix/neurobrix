@@ -187,11 +187,13 @@ def _tensor_on(idx):
 def two_class_rig(tmp_path, monkeypatch):
     """A profile with a 16 GB card at ordinal 0 and a 32 GB card at ordinal 1,
     and a directory whose only entry was proven on the 16 GB card."""
+    import dataclasses
     from nbxtensor.ops import wrappers as W
+    from nbxtensor.dtype import policy as P
     from nbxtensor import tensor as T
     import nbxtensor.backend.capabilities as _nbx_capabilities
     monkeypatch.setattr(_nbx_capabilities, "_BACKEND_HAS_FP64", _nbx_capabilities._BACKEND_HAS_FP64)   # restored after the cell
-    before = (W._NBX_HW_PROFILE, W._NBX_HAS_NATIVE_BF16)
+    previous = P.compute()
     d16 = type("Dev", (), {"index": 0, "name": "Tesla V100-SXM2-16GB", "memory_mb": 16384,
                            "brand": "nvidia", "architecture": "volta"})()
     d32 = type("Dev", (), {"index": 1, "name": "Tesla V100-SXM2-32GB", "memory_mb": 32768,
@@ -211,7 +213,7 @@ def two_class_rig(tmp_path, monkeypatch):
     C.reset()
     yield
     C.reset()
-    W._NBX_HW_PROFILE, W._NBX_HAS_NATIVE_BF16 = before
+    P.set_compute(**{f.name: getattr(previous, f.name) for f in dataclasses.fields(previous)})
 
 
 @pytest.mark.needs_gpu_runtime

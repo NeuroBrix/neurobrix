@@ -138,7 +138,7 @@ ATEN_AMP_CREATION_FILL_OPS: FrozenSet[str] = frozenset({"full", "new_full", "ful
 # ---------------------------------------------------------------------------
 
 # Every conv the Triton branch lands in `conv2d_wrapper` / `conv_transpose_wrapper` /
-# `_conv3d_via_conv2d`, whose output is `_NBX_COMPUTE_DTYPE` (wrappers.py:4187, :3844, :3905).
+# `_conv3d_via_conv2d`, whose output is the library's compute dtype (`nbxtensor.dtype.policy.Compute.dtype`).
 _CONV = frozenset({"_convolution", "convolution", "conv1d", "conv2d", "conv3d",
                    "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
                    "conv_depthwise2d"})
@@ -677,7 +677,7 @@ class _TritonRules(_Rules):
         # `_wrap_fp32_internal_compute_dtype_output`: fp32 compute; the output is the engine's
         # own rule, CALLED — `amp_fp32_output_dtype`: C = bf16 -> bf16 on a bf16 graph, fp32
         # on another; C = fp16 -> C only when the component is activations_fp16_safe
-        # (`_NBX_ACTIVATIONS_FP16_SAFE`, set from the contract, sequence.py:3025-3029) or the
+        # (the library policy's `activations_fp16_safe`, set from the contract, sequence.py:3025-3029) or the
         # op is in the record's narrow set, else fp32. Under fp16 the cast back is the
         # single-tensor one: a TUPLE result (`native_layer_norm`, `native_group_norm` — the
         # op's built outputs are several) keeps the fp32 its kernel wrote from the fp32
@@ -721,7 +721,7 @@ class _TritonRules(_Rules):
                                      or name.startswith("new_")):
             return self.remap_explicit(explicit)
         # dtype.py:533-535 — a contract island computes AND stores fp32 whatever its class
-        # (`_wrap_fp32` overrides `_NBX_COMPUTE_DTYPE` for a self-managed conv, :573-610).
+        # (`_wrap_fp32` overrides the library's `Compute.dtype` for a self-managed conv).
         # triton_sequential wraps `custom::rms_norm` with no op_uid (sequential.py:176-179):
         # islands and the narrow set never reach it there.
         seq_rms = self.tseq and op.get("op_type") == "custom::rms_norm"
@@ -837,7 +837,7 @@ class _TritonRules(_Rules):
         return self._unwrapped(uid, op, name, fl, ins)
 
     def _conv_out(self, uid, op, fl) -> str:
-        # conv2d_wrapper writes `_NBX_COMPUTE_DTYPE` (wrappers.py:4171-4187). A tiled conv
+        # conv2d_wrapper writes the library's `Compute.dtype`. A tiled conv
         # in triton_sequential runs unwrapped at its INPUT's dtype
         # (fused_upsample_conv.py:691-694, graph_executor.py:3217-3230); in triton the
         # wrap narrows the input to C first, so the tiled conv writes C as well.
