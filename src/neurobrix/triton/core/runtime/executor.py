@@ -47,7 +47,7 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
         from neurobrix.core.memory.manager import release_flow_memory
         release_flow_memory(device)
         return
-    from nbxtensor.memory.memory_pool import release_flow_memory     # the Triton branch's own (R33: no torch there)
+    from nbxtensor.memory import release_flow_memory     # the Triton branch's own (R33: no torch there)
     release_flow_memory(device)
     if component_released:
         import re
@@ -447,7 +447,8 @@ class RuntimeExecutor:
                 from neurobrix.core.runtime.graph import run_generator
                 run_generator.arm(None)
             if self.mode in ("triton", "triton_sequential"):
-                from nbxtensor.ops import autotune_certified as _cert
+                from nbxtensor import tuning as _tuning
+                _cert = _tuning.certified()
                 _served = _cert.served()
                 if _served.get("certified") or _served.get("swept") or _served.get("local"):
                     logger.debug(f"[autotune] certified directory: {_served['certified']} key(s) served without a sweep, "

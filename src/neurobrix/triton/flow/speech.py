@@ -33,8 +33,8 @@ import numpy as np
 
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.random.seeded_draw import SeededDrawStream
-from nbxtensor.memory.device_transfer import needs_move, transfer_tensor
+from nbxtensor.random import SeededDrawStream
+from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
@@ -92,7 +92,7 @@ class SpeechLeg(FlowLeg):
         dtype = state["hidden_tap"].dtype
         # Leg device = the tap's device; every cross-call operand is
         # normalized onto it (multi-GPU placement discipline).
-        self._dev = int(state["hidden_tap"]._device_idx)
+        self._dev = int(state["hidden_tap"].device.index)
 
         comps = _require(sp, "components", "functional component slots")
         c_backbone = _require(comps, "backbone", "speech components")
@@ -178,7 +178,7 @@ class SpeechLeg(FlowLeg):
         # rows are extracted — release it BEFORE loading the talker branch
         # so the two never coexist in VRAM (compiled-leg idiom).
         if not self.ctx.persistent_mode:
-            from nbxtensor.memory.memory_pool import release_flow_memory
+            from nbxtensor.memory import release_flow_memory
             self.engine._unload_component_weights(state["lm_name"])
             release_flow_memory(self.ctx.primary_device)
 

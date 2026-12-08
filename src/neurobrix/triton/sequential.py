@@ -14,7 +14,7 @@ import nbxtensor as nt
 from nbxtensor import DType
 from nbxtensor.dtype import parse_dtype, has_native_bf16 as _has_bf16
 from nbxtensor.ops.dispatch import dispatch as kernel_dispatch
-from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
+from nbxtensor.nn import functional as _nbx_nn_functional
 from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
 
 from .symbols import SymbolResolver
@@ -54,21 +54,24 @@ class TritonSequentialDispatcher:
     # fp32 convolution of the process under an fp16 compute dtype (2026-10-18: 27 conv kernels red in the unit
     # suite, each green alone; the leak was a test that merely constructed one).
     def __enter__(self):
-        from nbxtensor.ops import wrappers as _w
+        from nbxtensor.dtype import (
+            get_activations_fp16_safe, get_compute_dtype,
+            set_activations_fp16_safe, set_compute_dtype,
+        )
         if self._saved_context is not None:
             raise RuntimeError("TritonSequentialDispatcher: a run is already open on this dispatcher")
-        self._saved_context = (_w.get_compute_dtype(), _w.get_activations_fp16_safe())
-        _w.set_compute_dtype(self.compute_dtype)
-        _w.set_activations_fp16_safe(self.activations_fp16_safe)
+        self._saved_context = (get_compute_dtype(), get_activations_fp16_safe())
+        set_compute_dtype(self.compute_dtype)
+        set_activations_fp16_safe(self.activations_fp16_safe)
         nt.tuning.reset_run_caches()                      # the per-run caches empty (the step's rotary tables widened once)
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        from nbxtensor.ops import wrappers as _w
+        from nbxtensor.dtype import set_activations_fp16_safe, set_compute_dtype
         prev_dt, prev_safe = self._saved_context
         self._saved_context = None
-        _w.set_compute_dtype(prev_dt)
-        _w.set_activations_fp16_safe(prev_safe)
+        set_compute_dtype(prev_dt)
+        set_activations_fp16_safe(prev_safe)
         return False
 
     def bind_inputs(self, input_map, graph_tensors):
@@ -318,9 +321,9 @@ class TritonSequentialDispatcher:
             dropout_p = float(_pos_or_kw(3, "dropout_p", 0.0))
             is_causal = bool(_pos_or_kw(4, "is_causal", False))
             scale = kw.get("scale", None)
-            output = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(
+            output = _nbx_nn_functional.scaled_dot_product_attention(
                 q, k, v, dropout_p=dropout_p, is_causal=is_causal, scale=scale,
-                k_pre_transposed=k_pre_transposed)
+                k_pre_transposed=bool(k_pre_transposed))
             lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
                            dtype=DType.float32,
                            device=f"cuda:{self.device_idx}")
@@ -336,11 +339,11 @@ class TritonSequentialDispatcher:
             dropout_p = _pos_or_kw(5, "dropout_p", 0.0)
             is_causal = _pos_or_kw(6, "is_causal", False)
             scale = _pos_or_kw(7, "scale", None)
-            output = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(
+            output = _nbx_nn_functional.scaled_dot_product_attention(
                 q, k, v, attn_mask=attn_mask,
                 dropout_p=float(dropout_p) if not isinstance(dropout_p, float) else dropout_p,
                 is_causal=bool(is_causal) if not isinstance(is_causal, bool) else is_causal,
-                scale=scale, k_pre_transposed=k_pre_transposed)
+                scale=scale, k_pre_transposed=bool(k_pre_transposed))
             lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
                            dtype=DType.float32,
                            device=f"cuda:{self.device_idx}")
@@ -354,11 +357,11 @@ class TritonSequentialDispatcher:
         dropout_p = _pos_or_kw(4, "dropout_p", 0.0)
         is_causal = _pos_or_kw(5, "is_causal", False)
         scale = _pos_or_kw(6, "scale", None)
-        return _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(
+        return _nbx_nn_functional.scaled_dot_product_attention(
             q, k, v, attn_mask=attn_mask,
             dropout_p=float(dropout_p) if not isinstance(dropout_p, float) else dropout_p,
             is_causal=bool(is_causal) if not isinstance(is_causal, bool) else is_causal,
-            scale=scale, k_pre_transposed=k_pre_transposed)
+            scale=scale, k_pre_transposed=bool(k_pre_transposed))
 
     def _fix_index_dtypes(self, base: str, inputs: List[Any]) -> List[Any]:
         """Cast floating-point index args to int64."""
@@ -460,5 +463,5 @@ class SequentialWeightView:
     def materialize_slots_depending_on(self, weight_slot_ids) -> int:
         """Copy out every live store entry that views one of the weights about to be
         evicted (mirror of TritonSequence.materialize_slots_depending_on)."""
-        from nbxtensor.memory.memory_pool import break_aliases
+        from nbxtensor.memory import break_aliases
         return break_aliases(self.store, weight_slot_ids)

@@ -23,9 +23,8 @@ from typing import Any, Dict, List, Optional
 import os
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
-from nbxtensor.memory.device_transfer import parse_device_idx, transfer_tensor
-from nbxtensor.random.seeded_draw import apply_repetition_penalty, draw_from_probabilities
+from nbxtensor.memory import parse_device_idx, release_flow_memory, transfer_tensor
+from nbxtensor.random import apply_repetition_penalty, draw_from_probabilities
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 from nbxtensor import device as _nbx_device
@@ -392,9 +391,9 @@ def _compute_logits(
             ensure_weights_fn(resolved_head)
         executor = ctx.executors[resolved_head]
         head_dev_str = getattr(executor, "device", None)
-        if head_dev_str and hasattr(last_hidden, "_device_idx"):
+        if head_dev_str and hasattr(last_hidden, "device") and hasattr(last_hidden.device, "index"):
             head_dev = parse_device_idx(head_dev_str)
-            if last_hidden._device_idx != head_dev:
+            if last_hidden.device.kind == "cpu" or last_hidden.device.index != head_dev:
                 last_hidden = transfer_tensor(last_hidden, head_dev)
         if hasattr(last_hidden, "is_contiguous") and not last_hidden.is_contiguous():
             last_hidden = last_hidden.contiguous()

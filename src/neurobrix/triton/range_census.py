@@ -22,14 +22,14 @@ def observe(census, op_uid: str, result: Any) -> None:
         for r in result:
             observe(census, op_uid, r)
         return
-    if not (hasattr(result, "nbx_dtype") and hasattr(result, "data_ptr")):
+    if not isinstance(result, nt.Tensor):
         return
     x = result
     if x.numel() == 0 or 0 in list(x.shape):
         return
     if getattr(x, "is_complex", lambda: False)():
         x = x.view_as_real()
-    if x.nbx_dtype not in _FLOATING:
+    if x.dtype not in _FLOATING:
         return
     a = nt.abs(x)
     m = float(nt.amax(a).item())

@@ -249,7 +249,7 @@ def resolve(cache_path: Optional[str], component_name: str,
     # slower (the record only adds casts on this model) — the conservative
     # triple is the faster identical one (D-PRECISION-LEVER-NOOP-COST).
     try:
-        _arch = branch_door.library("nbxtensor.ops.autotune_cache", "arch_fingerprint")
+        _arch = branch_door.library("nbxtensor.tuning", "arch_fingerprint")
         arch = _arch()
     except Exception:
         arch = None

@@ -108,8 +108,9 @@ def flow_sigma_schedule(decl, num_steps: int):
     return np.array([1.0 - x for x in lin + quad], dtype=np.float64)
 
 
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.module.scheduler.flow.flow_euler, neurobrix.triton.core.module.scheduler.flow.flow_euler),
+# SEP-b scaffold: the names of this file bound to a library live in its PyTorch branch copy
+# (neurobrix.pytorch.core.module.scheduler.flow.flow_euler; the Triton branch runs neurobrix.triton.scheduler),
 # read through the branch door on first use
 from neurobrix.branch_door import forward  # noqa: E402
 
-__getattr__ = forward(__name__)
+__getattr__ = forward(__name__, "pytorch")

@@ -18,7 +18,6 @@ fails the first test, not the injection.
 """
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -103,23 +102,26 @@ def _table(tmp_path, monkeypatch, rows):
     return C
 
 
+@pytest.mark.usefixtures("branch_side")     # the Triton host's reading: read on the Triton side
 def test_a_key_absent_from_the_census_table_is_named_a_census_defect(tmp_path, monkeypatch):
-    C = _table(tmp_path, monkeypatch, [])
+    _table(tmp_path, monkeypatch, [])
     assert "CENSUS defect" in T.census_row(*_key(), 16)
 
 
+@pytest.mark.usefixtures("branch_side")     # the Triton host's reading: read on the Triton side
 def test_a_key_in_the_census_table_is_named_a_certification_gap(tmp_path, monkeypatch):
     from nbxtensor.ops.autotune_certified import key_repr
     qual, key = _key()
     row = {"model": "TinyLlama-1.1B-Chat-v1.0", "container": "3b8bbc487525959b", "mode": "triton", "rungs_mb": [16384],
            "ops": [None], "kernel": qual, "key": key_repr(key), "dtype": "fp16,fp16,fp16", "tool": "test"}
-    C = _table(tmp_path, monkeypatch, [row])
+    _table(tmp_path, monkeypatch, [row])
     said = T.census_row(qual, key, 16)
     assert "CERTIFICATION gap" in said and "TinyLlama-1.1B-Chat-v1.0" in said
     other = T.census_row(qual, key, 32)            # the 32 GB class reads ANOTHER table, absent here
     assert "32g.jsonl" in other and "CERTIFICATION gap" not in other, other
 
 
+@pytest.mark.usefixtures("branch_side")     # the Triton host's reading: read on the Triton side
 def test_a_card_of_unknown_memory_names_no_table(monkeypatch):
     from nbxtensor.ops import autotune_certified as C
     monkeypatch.setattr(C, "active_profile", lambda: ("nvidia", "volta"))

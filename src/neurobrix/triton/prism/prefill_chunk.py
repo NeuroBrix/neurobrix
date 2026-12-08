@@ -77,7 +77,8 @@ def choose(record: Optional[Dict], candidates: List[int], turn_rows: int, served
 
 def certified_times(vendor: str, profile: str, memory_gb: Optional[int]) -> Served:
     """The certified best time (ms) of a key on this memory class, or None when the directory does not serve it."""
-    from nbxtensor.ops import autotune_certified as AC
+    from nbxtensor import tuning as _tuning
+    AC = _tuning.certified()
     generator = AC.running_generator()      # asked once: a plan prices thousands of keys
 
     def served(kernel: str, dtype: str, key: str) -> Optional[float]:

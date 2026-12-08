@@ -32,7 +32,7 @@ from typing import Any, Dict
 import numpy as np
 
 from nbxtensor import Tensor
-from nbxtensor.random.seeded_draw import seeded_gaussian
+from nbxtensor.random import seeded_gaussian
 from neurobrix.triton.flow.speech import SpeechLeg   # the speech leg's plumbing, the same
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.shared_steps import require_contract
@@ -85,7 +85,7 @@ class ImageGenLeg(FlowLeg):
         t0 = time.perf_counter()
         gen_hidden: Tensor = state["gen_hidden"]          # [1, s², H]
         dtype = state["dtype"]
-        self._dev = int(gen_hidden._device_idx)
+        self._dev = int(gen_hidden.device.index)
 
         comps = _require(ig, "components", "functional component slots")
         c_conn = _require(comps, "connector", "image_gen components")

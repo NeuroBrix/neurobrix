@@ -352,9 +352,9 @@ def maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
 
 
 def _nbx_tensor_cls():
-    """Return NBXTensor class if already loaded in this process, without importing nbxtensor."""
-    mod = sys.modules.get("nbxtensor.tensor")
-    return getattr(mod, "NBXTensor", None) if mod is not None else None
+    """Return Tensor class if already loaded in this process, without importing nbxtensor."""
+    mod = sys.modules.get("nbxtensor")
+    return getattr(mod, "Tensor", None) if mod is not None else None
 
 
 # The Triton dual_ar and tts_llm handlers' tensor test (an NBXTensor, or anything shaped and typed).

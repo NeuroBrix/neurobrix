@@ -1,11 +1,20 @@
-"""Fused upsample_nearest2d + convolution and the spatially tiled convolution — the PyTorch branch's versions, and the
-dispatchers both engines call, which pick a branch by tensor type (NBXTensor -> nbxtensor.ops.fused_upsample_conv).
+"""Fused upsample_nearest2d + convolution, the spatially tiled convolution and the tiled RMS norm: the PyTorch branch's
+versions, on torch (the Triton branch has its own).
 
-Mode-agnostic: used by the op-level tiling engine (core/module/tiling_engine.py), which wires these as op_uid
-interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::M was tagged for fusion by Prism.
+Used by the op-level tiling engine (core/module/tiling_engine.py), which wires these as op_uid interceptors on
+aten.convolution::N when the preceding aten.upsample_nearest2d::M was tagged for fusion by Prism.
 """
 from typing import Any, Optional
-from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy, pair, tiled_conv2d, tiled_upsample_conv2d
+
+# the sentinel the tiling engine's upsample interceptor returns (one class for the interceptor and this reader)
+from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy
+
+
+def pair(v):
+    """(h, w) of a convolution argument given as one int or a pair."""
+    if isinstance(v, (list, tuple)):
+        return int(v[0]), int(v[1])
+    return int(v), int(v)
 
 
 
@@ -30,28 +39,10 @@ def fused_upsample_conv2d(
     materializing the full upsampled tensor. The conv output IS materialized
     in full because downstream consumers in the DAG read it as a whole.
     """
-    # Detect backend by tensor type. Testing for NBXTensor rather than for
-    # torch.Tensor is what keeps torch out of this dispatcher entirely — the
-    # `import torch` that used to sit here was already unused.
-    use_nbx = False
-    try:
-        from nbxtensor.tensor import NBXTensor
-        ref = proxy_or_tensor.pre_input if isinstance(proxy_or_tensor, FusionUpsampleProxy) else proxy_or_tensor
-        use_nbx = isinstance(ref, NBXTensor)
-    except ImportError:
-        pass
-
-    if use_nbx:
-        return tiled_upsample_conv2d(
-            proxy_or_tensor, weight, bias, stride, padding, dilation,
-            transposed, output_padding, groups, tile_factor,
-        )
     return _fused_upsample_conv2d_torch(
         proxy_or_tensor, weight, bias, stride, padding, dilation,
         transposed, output_padding, groups, tile_factor,
     )
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -247,26 +238,11 @@ def tiled_conv2d_spatial(
         input_band  = (band_h × stride + halo) × W × C × dtype_bytes / tile_factor
         cudnn_ws    ~ workspace_full / tile_factor   (linear in band_h)
         conv_band   = output_bytes / tile_factor
-
-    Mode-agnostic: torch.Tensor → F.conv2d, NBXTensor → conv2d_wrapper.
     """
     sh_st, sw_st = pair(stride)
     pad_h, pad_w = pair(padding)
     dh, dw = pair(dilation)
 
-    # Detect backend
-    use_nbx = False
-    try:
-        from nbxtensor.tensor import NBXTensor
-        use_nbx = isinstance(input_tensor, NBXTensor)
-    except ImportError:
-        pass
-
-    if use_nbx:
-        return tiled_conv2d(
-            input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w,
-            dh, dw, groups, tile_factor,
-        )
     return _tiled_conv2d_spatial_torch(
         input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w,
         dh, dw, groups, tile_factor,
@@ -379,7 +355,7 @@ def tiled_rms_norm_spatial(
     eps: float = 1e-6,
     tile_factor: int = 4,
     *args,
-    weight_dtype=None,   # the weight's declared dtype (Triton branch: `with_declared_weight_dtype`), to the library
+    weight_dtype=None,   # accepted for the interceptor's one signature; the torch norm keeps the weight's own dtype
     **kwargs,
 ):
     """Tile RMS norm along H bands.
@@ -394,23 +370,6 @@ def tiled_rms_norm_spatial(
     block consumes them.
     """
 
-    # Resolve the canonical signature. Accept legacy positional or keyword.
-    # Standard SDPA-style sig: (x, weight, eps).
-    # Test for OUR type, not torch's. This entry is registered as an
-    # interceptor in BOTH modes, so testing `isinstance(x, torch.Tensor)`
-    # imported torch on the triton path just to discover it was not needed
-    # (R33 inventory, 2026-09-03). Asking whether it is an NBXTensor answers
-    # the same question and imports nothing.
-    from nbxtensor.tensor import NBXTensor as _NBXTensor
-    if isinstance(input_tensor, _NBXTensor):
-        # NBXTensor path — defer to the standard wrapper, no tiling
-        # (single rms_norm rarely overflows alone in triton mode where
-        # kernels stream). Function is named `rms_norm` (no `_wrapper`
-        # suffix) in wrappers.py.
-        from nbxtensor.ops.norm_wrappers import rms_norm as nbx_rms_norm
-        return nbx_rms_norm(input_tensor, weight, eps, weight_dtype=weight_dtype)
-
-    # Torch branch only — never reached on the triton path.
     import torch
 
     x = input_tensor
@@ -462,8 +421,7 @@ def _rms_norm_direct(x, weight, eps):
 
 
 # Self-managed dtype (the DtypeEngine does not wrap these): fused_upsample_conv2d may receive a FusionUpsampleProxy as
-# arg[0], and the public dispatchers (mode-agnostic, the tiling engine's op_uid interceptors) delegate to the
-# _torch/_nbx helpers, so the dtype self-management is the chosen path's (the _nbx ones are marked in nbxtensor).
+# arg[0], and each manages its own dtype.
 fused_upsample_conv2d.self_manages_dtype = True
 tiled_conv2d_spatial.self_manages_dtype = True
 tiled_rms_norm_spatial.self_manages_dtype = True

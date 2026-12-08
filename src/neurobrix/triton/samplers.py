@@ -11,8 +11,7 @@ from typing import Any, Dict, Optional
 import numpy as np
 
 import nbxtensor as nt
-from nbxtensor import DType, Tensor
-from nbxtensor.ops.token_filters import outside_nucleus, penalize_repeats
+from nbxtensor import DType, Tensor, outside_nucleus, penalize_repeats
 
 
 # =============================================================================

@@ -222,7 +222,7 @@ class TritonLMSession:
             cache.truncate(start)
         if hasattr(self.executor, "enable_hidden_states_capture"):
             self.executor.enable_hidden_states_capture()
-        from nbxtensor.memory.kv_session import chunk_rows
+        from nbxtensor.memory import chunk_rows
         rows_planned = int(chunk) if chunk else total - start
         outputs, s, rows_run = None, start, 0
         # a card bounded to its pages (a served session's host spill past them, nbxtensor memory/paged_kv): every whole
