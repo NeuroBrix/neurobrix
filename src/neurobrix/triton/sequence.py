@@ -26,9 +26,9 @@ import numpy as np
 
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspection, memory as _nbx_memory
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
-from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, transfer_tensor   # both transfer walkers (args, kwargs)
-from nbxtensor.memory.oom_advice import annotate as _oom_annotate
-from nbxtensor.backend.runtime import invalidate_current_device_cache
+from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
+_oom_annotate = _oom_advice.annotate
+from nbxtensor.device import invalidate_device_cache
 from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_drain_policy
 from .symbols import SymbolResolver, impossible_extent_context
 from .dtype import TritonDtypeEngine
@@ -3080,7 +3080,7 @@ class TritonSequence(SequenceSteps):
         # Inside the run the cache then legitimately skips redundant
         # per-launch switches (all in-run device changes go through
         # DeviceAllocator and maintain the cache invariant).
-        invalidate_current_device_cache()
+        invalidate_device_cache()
         _nbx_device.select_for_launch(self.device_idx)
 
         # Phase 1 — set per-component dtype context for self-managed wrappers
@@ -3413,7 +3413,7 @@ class TritonSequence(SequenceSteps):
         liveness pass missed), then who holds the device's memory (nbxtensor's `held_memory_report`: blocks in use,
         the tensors on the large ones, ORPHAN for one no slot names, and what refers to them). Never raises."""
         try:
-            from nbxtensor.memory.oom_advice import held_memory_report
+            held_memory_report = _oom_advice.held_memory_report
             c = _nbx_memory.store_contents(arena, 100 * 2**20)
             region = " ".join(f"{k}={c[k][0]}/{c[k][1] / 2**20:.0f}MB" for k in ("weights", "inputs", "intermediates"))
             _log.debug(f"[LIVE_DUMP at {op.op_uid}] arena_size={len(arena)} {region} none_slots={c['empty']} "
@@ -3550,7 +3550,7 @@ class TritonSequence(SequenceSteps):
                     # pointers alike — print what each arg actually is so
                     # the failure adjudicates itself (P-WARM-TRITON-VIDEO
                     # class: warm lazy_sequential fed a stale placement).
-                    from nbxtensor.backend.runtime import device_label
+                    from nbxtensor.device import device_label
                     _arg_diag = "; ".join(
                         f"arg{i}={device_label(a)}"
                         f" ptr={getattr(a, '_data_ptr', 0):#x}"

@@ -39,8 +39,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from nbxtensor import kernel_names
-from nbxtensor.ops import autotune_certified as C
+from nbxtensor import kernel_names, tuning as _tuning
+C = _tuning.certified()
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
 from nbxtensor.dtype import policy as _policy
@@ -306,7 +306,7 @@ def unit_owed(qual: str, key: tuple, stored: Optional[Dict[str, Any]]) -> bool:
     if not kernel_names.traits(qual).matrix_unit_candidate:
         return False
     from nbxtensor import DType
-    from nbxtensor.ops import launch_keys as LK
+    LK = _tuning.launch_keys()
     nbx = {"fp16": DType.float16, "bf16": DType.bfloat16, "fp32": DType.float32}
     dts = C.key_dtypes(key)
     if len(dts) < 2 or dts[0] not in nbx or dts[1] not in nbx:

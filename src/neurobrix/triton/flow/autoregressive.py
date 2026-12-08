@@ -126,8 +126,10 @@ def paged_kv_cache(kv_params: Dict[str, Any], kv_plan):
     recorded against the old addresses (`triton/replay`)."""
     from neurobrix.core.state.price import paged_cache_params
     from nbxtensor.dtype import itemsize
-    from nbxtensor.backend.device_files import in_force
-    from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
+    from nbxtensor.device import device_files
+    from nbxtensor import tuning as _tuning
+    in_force = device_files().in_force
+    PAGED_DECODE_TILE_CANDIDATES = _tuning.tiling_sizes().PAGED_DECODE_TILE_CANDIDATES
     from nbxtensor.memory import PagedKVCache
     tokens, async_release = paged_cache_params(
         kv_params["num_kv_heads"], kv_params["k_head_dim"], kv_params["v_head_dim"], kv_params["dtype"].name,

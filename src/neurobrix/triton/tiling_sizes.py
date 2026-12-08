@@ -3,5 +3,11 @@ branch), named for the files both branches share (core/module/tiling_engine.py a
 `tiling_sizes`; the PyTorch branch's twin is `neurobrix/pytorch/tiling_sizes.py`)."""
 from __future__ import annotations
 
-from nbxtensor.ops.tiling_sizes import (chunk_frames, conv3d_need, inplace_min_bytes,  # noqa: F401 (the door's names)
-                                        residual_chain_min_base_bytes_fp32, spatial_overlap)
+from nbxtensor import tuning as _tuning
+
+_ts = _tuning.tiling_sizes()
+chunk_frames = _ts.chunk_frames
+conv3d_need = _ts.conv3d_need
+inplace_min_bytes = _ts.inplace_min_bytes
+residual_chain_min_base_bytes_fp32 = _ts.residual_chain_min_base_bytes_fp32
+spatial_overlap = _ts.spatial_overlap
