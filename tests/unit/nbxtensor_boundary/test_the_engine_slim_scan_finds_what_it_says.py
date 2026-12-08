@@ -53,7 +53,9 @@ def _repo(tmp_path: Path) -> Path:
     _write(r, "site/nbxtensor/__init__.py", "")
     _write(r, "site/nbxtensor/shape/__init__.py",
            "def numel(shape):\n    n = 1\n    for d in shape:\n        n *= d\n    return n\n")
-    _write(r, "site/nbxtensor/dtype/__init__.py", "def itemsize(name):\n    return _SIZES[name]\n")
+    # the engine's `_itemsize` body (ruling 07/12: a fact finding is the same name AND the same body)
+    _write(r, "site/nbxtensor/dtype/__init__.py",
+           "def itemsize(name):\n    return {'float16': 2, 'float32': 4, 'bfloat16': 2, 'int8': 1}[name]\n")
     _write(r, "site/nbxtensor/ops/__init__.py", "")
     _write(r, "site/nbxtensor/ops/kernels.py", "def library_twin(values, limit):\n" + _BODY)
     _write(r, "src/neurobrix/__init__.py", "")
@@ -75,7 +77,7 @@ def test_each_kind_is_found_and_nothing_in_use_is(tmp_path):
         ("wrapper", a, "Renamed"),                                     # renames its base
         ("wrapper", b, "from neurobrix.a import numel"),               # a library name through an engine module
         ("duplicate", b, "engine_twin"),                               # the library's body, renamed
-        ("fact", a, "_itemsize"),                                      # a library fact by its name
+        ("fact", a, "_itemsize"),                                      # a library fact by its name and body
     }
     missing = expected - got
     assert not missing, sorted(missing)

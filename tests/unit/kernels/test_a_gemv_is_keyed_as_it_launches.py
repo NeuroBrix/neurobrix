@@ -16,6 +16,7 @@ if not torch.cuda.is_available():
 
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
 from nbxtensor.ops import wrappers as W  # noqa: E402
+from nbxtensor.dtype import policy as P  # noqa: E402
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.tensor import NBXTensor  # noqa: E402
 from nbxtensor.dtype.nbx_dtype import NBXDtype
@@ -44,7 +45,7 @@ def _t(shape, dt):
 
 
 def _flags():
-    return W._NBX_HAS_NATIVE_BF16, W.NBX_FORCE_FP32_ACCUM
+    return P.compute().native_bf16, W.NBX_FORCE_FP32_ACCUM
 
 
 @pytest.mark.parametrize("M,K,N", [(1, 2048, 32000), (3, 4096, 512), (4, 130, 100), (1, 896, 151936)])
@@ -93,8 +94,9 @@ def test_under_the_fp16_contract_the_small_m_launch_and_its_key_store_fp16(monke
     branch, 2026-10-26). Seen red on e5aa3894: the census keyed fp32 stores while the runtime launched fp16 ones —
     17 gate cells refused their keys (KeyNotCertified)."""
     from nbxtensor.ops.gemv_vec import gemv_vec_kernel as K_
+    from tests.unit._compute_kept import set_for_test
     seen = _capture(monkeypatch, K_)
-    monkeypatch.setattr(W, "_NBX_ACTIVATIONS_FP16_SAFE", True)
+    set_for_test(monkeypatch, activations_fp16_safe=True)
     a, b = _t((M, K), F16), _t((K, N), F16)
     with pytest.raises(_Launched):
         _nbx_linalg_wrappers.mm(a, b)

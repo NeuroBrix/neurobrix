@@ -1180,15 +1180,12 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 502,
+  "reach": 501,
   "sep_c_copy": {
    "direction": [
     "src/neurobrix/pytorch/core/module/audio/output_processor.py -> nbxtensor.dtype.nbx_dtype",
-    "src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py -> nbxtensor.random",
-    "src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py -> nbxtensor.random",
     "src/neurobrix/pytorch/core/module/text/processor.py -> nbxtensor.tensor",
     "src/neurobrix/pytorch/core/module/vendor_tiling.py -> nbxtensor.tensor",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> nbxtensor.random",
     "src/neurobrix/pytorch/core/runtime/output_dispatch.py -> nbxtensor.dtype.nbx_dtype",
     "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py -> nbxtensor.tensor",
     "src/neurobrix/pytorch/core/runtime/runtime_growth.py -> nbxtensor",
@@ -1303,11 +1300,11 @@
      5
     ],
     "src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py::DDIMScheduler.step": [
-     86,
+     84,
      2
     ],
     "src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py::EulerAncestralDiscreteScheduler.step": [
-     69,
+     68,
      3
     ],
     "src/neurobrix/pytorch/core/module/vendor_tiling.py::mask_sum": [

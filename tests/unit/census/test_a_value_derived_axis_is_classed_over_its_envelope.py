@@ -128,8 +128,8 @@ def synthetic(monkeypatch):
     and every tensor at its built dtype (fp32 throughout) — what is under test is the axis."""
     _census._bind_target("c4140-4xv100-16GB-nvlink", None)     # a committed V100 profile: its ladders
     from neurobrix.triton.prism.loader import load_profile
-    from nbxtensor.ops import wrappers as W
-    monkeypatch.setattr(W, "_NBX_HW_PROFILE", load_profile("c4140-4xv100-16GB-nvlink"))  # as the census binds it
+    from tests.unit._compute_kept import set_for_test
+    set_for_test(monkeypatch, hardware_profile=load_profile("c4140-4xv100-16GB-nvlink"))  # as the census binds it
 
     def install(g):
         for cache in (D._RUNTIME_GRAPHS, D._VALUE_AXES, D._INERT_AXES):

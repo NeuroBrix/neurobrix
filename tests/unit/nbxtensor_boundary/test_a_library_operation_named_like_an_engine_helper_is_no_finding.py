@@ -31,8 +31,9 @@ def test_a_library_operation_named_like_an_engine_helper_is_no_fact_finding(tmp_
     lib, repo = tmp_path / "lib" / "nbxtensor", tmp_path / "repo"
     _write(lib, "__init__.py", "__version__ = '0'\n")
     _write(lib, "memory/__init__.py", "")
-    _write(lib, "memory/layout.py", "def aligned(n):\n    return n\n")
-    _write(lib, "memory/guarded.py", "def place(end, n):\n    return end - n\n")
+    # the engine's bodies (ruling 07/12: a fact finding is the same name AND the same body)
+    _write(lib, "memory/layout.py", "def aligned(values, limit):\n" + _BODY)
+    _write(lib, "memory/guarded.py", "def place(values, limit):\n" + _BODY)
     _write(repo, "src/neurobrix/a.py",
            "def place(values, limit):\n" + _BODY + "\ndef aligned(values, limit):\n" + _BODY + "\n"
            "def entry():\n    return place([1], 2), aligned([1], 2)\n")

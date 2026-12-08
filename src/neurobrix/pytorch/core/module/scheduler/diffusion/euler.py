@@ -426,7 +426,7 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
             # Draw on the generator's device then move — diffusers
             # randn_tensor semantics (a torch.Generator is device-bound; on a
             # multi-device plan the sample may live elsewhere).
-            from nbxtensor.random import rng_stream
+            from neurobrix.pytorch import run_stream
             from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal
             if pinned_seed() is not None:
                 # The diagnostic pin (NBX_FORCE_RAND_SEED; this branch's pytorch/rng_pin, the library's stream) is a
@@ -435,11 +435,9 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
                 # order and shape — a pinned cross-engine drift that parted at the second step's input (Allegro-TI2V on
                 # Metal, 2026-10-25) was this draw, not a kernel.
                 noise = torch.from_numpy(pinned_normal(tuple(sample.shape))).to(device=sample.device, dtype=_out_dtype)
-            elif rng_stream.active() and not _aseed:
-                # A seeded run: the step's noise is the run stream's next draw (nbxtensor/random/rng_stream), the same
-                # values the Triton scheduler adds — the vendor's one generator, continued.
-                noise = torch.from_numpy(rng_stream.next_normal(tuple(sample.shape))).to(
-                    device=sample.device, dtype=_out_dtype)
+            elif run_stream.active() and not _aseed:
+                # A seeded run: the step's noise is the run stream's next draw, the vendor's one generator continued.
+                noise = run_stream.next_normal(tuple(sample.shape)).to(device=sample.device, dtype=_out_dtype)
             else:
                 _rand_device = generator.device if generator is not None else sample.device
                 noise = torch.randn(

@@ -697,19 +697,14 @@ class ActivationProfiler:
         return dag_last_uses(self.dag)
 
     @staticmethod
-    def _raise_missing_axis(sid: str, name: str, built: Any) -> None:
-        if name == "time":
-            raise MissingRuntimeValue(
-                f"the plan's request names no frame count for symbol {sid} (time) of "
-                f"this graph: the build-time extent {built} is a witnessed stimulus, not the request")
-        if name == "height":
-            raise MissingRuntimeValue(
-                f"the plan's request names no height for symbol {sid} (height) of "
-                f"this graph: the build-time extent {built} is a witnessed stimulus, not the "
-                "request (Wan T2V planned 1.74 GiB for a 35 GiB decode this way)")
+    def _raise_missing_axis(name: str) -> None:
+        """A request that names no size the plan needs, for a model whose container states no default: refused naming
+        the user's flag. The size the model was built at is never planned instead: a decode planned at it under-prices."""
+        what, flag = {"time": ("frame count", "--num-frames"), "height": ("height", "--height")}.get(
+            name, ("width", "--width"))
         raise MissingRuntimeValue(
-            f"the plan's request names no width for symbol {sid} (width) of this "
-            f"graph: the build-time extent {built} is a witnessed stimulus, not the request")
+            f"this model states no default output {what} and the request names none: pass {flag} "
+            f"(the request's {name if name != 'time' else 'num_frames'} field when served)")
 
     def build_symbol_map(self, input_config: InputConfig,
                          placement_floor: bool = False, flow: bool = True) -> Dict[str, int]:
@@ -831,7 +826,7 @@ class ActivationProfiler:
                 if val is not None:
                     symbol_map[sid] = val
                 elif sid not in flow_ovr:
-                    self._raise_missing_axis(sid, name, built)
+                    self._raise_missing_axis(name)
             elif name in ("seq_len", "sequence_length"):
                 symbol_map[sid] = input_config.seq_len or (
                     built if isinstance(built, int) else 128)

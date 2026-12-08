@@ -86,7 +86,7 @@ neurobrix run [options]
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
-| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
@@ -351,7 +351,7 @@ neurobrix serve [options]
 | `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
 | `--keep-alive` `KEEP_ALIVE` | — | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
-| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--foreground` | off | Run in foreground (block terminal, for debugging) |
 | `--ready-fd` `READY_FD` | — | POSIX: an inherited pipe fd; the ready record (one JSON line) is written there once the daemon accepts, then the fd is closed |
 | `--http` | off | Also serve the OpenAI-compatible HTTP API (/v1/...) on this daemon (default address: serving.http_host:http_port in config/system.yml) |
@@ -391,7 +391,7 @@ neurobrix chat [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--max-tokens` `MAX_TOKENS` | — | Max tokens per response (default: from model config) |
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window when auto-starting or swapping the daemon (e.g. 4096) |
-| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--temperature` `TEMPERATURE` | — | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | — | Repetition penalty (1.0 = none) |
 | `-v`, `--verbose` | — | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -504,7 +504,7 @@ neurobrix plan [options] [target]
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
 | `--triton` | off | Triton-pure compiled mode: every op runs on NeuroBrix's own Triton kernels, with no cuDNN or cuBLAS, through a preallocated memory arena and fused kernels (TritonSequence). The default when no execution flag is passed. Needs the triton package. |
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
-| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--height` `HEIGHT` | — | Planned output height in pixels |
 | `--width` `WIDTH` | — | Planned output width in pixels |
 | `--steps` `STEPS` | — | Planned denoising/inference steps |
@@ -585,7 +585,7 @@ neurobrix calibrate [options]
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
-| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
@@ -720,7 +720,7 @@ neurobrix drift [options]
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | — | Maximum number of tokens to generate (LLM only) |
 | `--max-context` `MAX_CONTEXT` | — | Cap the serving KV cache context window in tokens (e.g. 4096) |
-| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload, full CPU, or estimated duration &gt;= 1 hour). |
+| `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row — never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | — | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | — | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |

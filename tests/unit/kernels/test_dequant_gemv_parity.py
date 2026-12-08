@@ -222,7 +222,8 @@ def test_occupancy_rule_resolves_vendor_config():
     profile whose arch is volta, _dequant_gemv_block_n narrows the
     router shape to 1 and leaves the huge-N grid pinned; with no
     profile, it degrades to the pinned width (prior behavior)."""
-    import nbxtensor.ops.wrappers as W
+    import dataclasses
+    from nbxtensor.dtype import policy as P
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 
     class _Dev:
@@ -232,20 +233,20 @@ def test_occupancy_rule_resolves_vendor_config():
     class _Prof:
         devices = [_Dev()]
 
-    saved_prof = W.get_hardware_profile()
+    previous = P.compute()
     saved_cache = _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS
     try:
-        W._NBX_HW_PROFILE = _Prof()
+        P.set_compute(hardware_profile=_Prof())
         _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS = None  # force re-resolution
         assert _nbx_linalg_wrappers._dequant_gemv_block_n(128) == 1, "router shape not narrowed"
         assert _nbx_linalg_wrappers._dequant_gemv_block_n(2048) == 8, "projection not narrowed"
         assert _nbx_linalg_wrappers._dequant_gemv_block_n(151936) == 64, "huge-N was touched"
-        W._NBX_HW_PROFILE = None
+        P.set_compute(hardware_profile=None)
         _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS = None
         assert _nbx_linalg_wrappers._dequant_gemv_block_n(128) == 64, \
             "no-profile fallback lost the pinned width"
     finally:
-        W._NBX_HW_PROFILE = saved_prof
+        P.set_compute(**{f.name: getattr(previous, f.name) for f in dataclasses.fields(previous)})
         _nbx_linalg_wrappers._DEQUANT_GEMV_MIN_PROGRAMS = saved_cache
 
 
