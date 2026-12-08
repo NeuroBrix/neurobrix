@@ -30,7 +30,7 @@ def test_every_printed_setup_command_goes_through_printable():
     """The lines a person pastes go through `printable`, never `shlex.join`; drift's RECORD of what ran stays
     shlex-quoted (it is replayed with shlex.split, tests/unit/tools/test_a_recorded_command_can_be_replayed.py)."""
     src = Path(command_line.__file__).resolve().parents[2]
-    for rel in ("cli/commands/setup.py", "core/runtime/python_provision.py", "pytorch/core/runtime/setup_resolver.py",
+    for rel in ("cli/commands/setup.py", "core/runtime/python_provision.py",
                 "triton/core/runtime/setup_resolver.py",
                 "cli/commands/drift.py"):
         text = (src / rel).read_text()

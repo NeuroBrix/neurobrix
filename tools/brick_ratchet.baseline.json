@@ -696,7 +696,7 @@
     3
    ],
    "src/neurobrix/triton/cfg/engine.py::TritonCFGEngine._execute_batched_cfg": [
-    139,
+    137,
     2
    ],
    "src/neurobrix/triton/cli_commands/autotune.py::cmd_autotune": [
@@ -1127,7 +1127,7 @@
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1807,
    "src/neurobrix/triton/prism/solver.py": 6091,
-   "src/neurobrix/triton/sequence.py": 2448
+   "src/neurobrix/triton/sequence.py": 2445
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",
@@ -1180,7 +1180,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 501,
+  "reach": 467,
   "sep_c_copy": {
    "direction": [
     "src/neurobrix/pytorch/core/module/audio/output_processor.py -> nbxtensor.dtype.nbx_dtype",
@@ -1190,7 +1190,6 @@
     "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py -> nbxtensor.tensor",
     "src/neurobrix/pytorch/core/runtime/runtime_growth.py -> nbxtensor",
     "src/neurobrix/pytorch/core/runtime/runtime_growth.py -> nbxtensor.backend.process_memory",
-    "src/neurobrix/pytorch/core/runtime/setup_resolver.py -> nbxtensor.backend.install_metal",
     "src/neurobrix/pytorch/kernels/census_table.py -> nbxtensor.ops.autotune_certified",
     "src/neurobrix/pytorch/kernels/census_table.py -> neurobrix.kernels.census_table",
     "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py -> nbxtensor.ops.fused_upsample_conv",

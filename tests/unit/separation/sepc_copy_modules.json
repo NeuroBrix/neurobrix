@@ -76,7 +76,6 @@
    "pytorch/core/runtime/output_dispatch.py",
    "pytorch/core/runtime/resolution/list_batched_denoiser.py",
    "pytorch/core/runtime/runtime_growth.py",
-   "pytorch/core/runtime/setup_resolver.py",
    "pytorch/kernels/census_table.py",
    "pytorch/kernels/ops/fused_upsample_conv_torch.py"
   ]
