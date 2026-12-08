@@ -21,7 +21,7 @@ import nbxtensor.backend.runtime as _rt
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.memory.pool import LARGE, SegmentPool
 
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix.triton.core.runtime.executor import RuntimeExecutor
 
 MB = 1 << 20
 
@@ -86,6 +86,8 @@ def card(monkeypatch):
     monkeypatch.setattr(DA, "_POOL", SegmentPool(on_block=DA._block_reported))
     monkeypatch.setattr(DA, "_pool_enabled", True, raising=False)
     monkeypatch.setattr(DA, "_pool_enabled_init", True, raising=False)
+    # no hardware profile stashed (a profile an earlier test left would price a parked cap from a card this fake lacks)
+    monkeypatch.setattr(DA, "_stashed_hardware_profile", staticmethod(lambda: None))
     assert DA._POOL.cls(64 * MB) == LARGE
     return 0
 
@@ -114,7 +116,7 @@ def test_a_released_zero3_component_leaves_the_card_as_it_found_it(card):
 
 def test_a_release_between_a_streams_chunks_keeps_the_range_mapped(card):
     """The same component's next chunk reuses the pages: the release between chunks gives back the pool only."""
-    from neurobrix.core.runtime.executor import _release_device_memory
+    from neurobrix.triton.core.runtime.executor import _release_device_memory
     before = DA.memory_allocated(0)
     DA.free_cuda(DA.malloc_cuda(64 * MB, 0))
     _release_device_memory("triton", "cuda:0")

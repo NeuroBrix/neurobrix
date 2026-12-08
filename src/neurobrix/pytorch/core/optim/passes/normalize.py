@@ -1,50 +1,17 @@
-"""The graph as the branch's sequence will actually run it — for anyone who must plan on it.
+"""The graph as the PyTorch engine will actually run it — for anyone who must plan on it (the PyTorch branch's
+Prism and its layer streaming).
 
-Prism partitions the RAW container graph. Each sequence then transforms that graph IN PLACE
-before the executor runs it. So a `layer_streaming` segment boundary names an op id that the
-fusions have already rewritten away, and the strategy refuses at execution:
+Prism partitions the container graph, and a `layer_streaming` segment boundary must name an op the executor
+still has: a boundary recomputed at execution on another graph is not the boundary the budget was accepted
+under (`solver.py`, the `Plan` dataclass). So the graph is normalized BEFORE the partition, and both sides speak
+about the same ops; the strategy cuts `normalize_for_branch(base graph)` and each piece compiles what it receives.
 
-    layer_streaming: the plan's segment boundaries are not in 'model's graph
-    (2 of 4 op ids absent, e.g. 'aten.silu::843')
-
-Measured 2026-09-22 on this rack, under Apple silicon's own unified profile (the census shadow
-reads the PROFILE, not the card, so another machine's plan is reproducible here):
-`_fuse_swiglu_ops` alone takes DeepSeek-Coder-V2-Lite from 11 722 ops to 10 745 in the
-execution order, folding 977 silu+mul pairs into `custom.swiglu_fused` — and both
-`aten.silu::843` and `aten.silu::890`, the two boundary ids Apple silicon measured at two different
-rungs, are among what it removes.
-
-Re-partitioning at execution is design-rejected (`solver.py`, the `Plan` dataclass): a
-boundary recomputed on a different graph is not the boundary the budget was accepted under.
-So the graph is normalized BEFORE the partition instead, and both sides then speak about the
-same ops.
-
-WHAT IS AND IS NOT APPLIED HERE
--------------------------------
-Only the rewrites that are **pure over the graph** — they take `(tensors, ops, order)` and
-touch nothing else. Verified by reading them: `_eliminate_dead_causal_mask_ops`,
-`_fuse_swiglu_ops` and `_fuse_rope_ops` carry no `self.*` reference at all.
-
-The others are deliberately NOT applied, and the reason is not tidiness:
-
-* `_eliminate_weight_transpose_ops` calls `_pretranspose_weights` — it MUTATES WEIGHTS. At
-  plan time there are no weights (a census shadow never loads any), so running it here would
-  either fail or, worse, quietly plan against a graph the executor cannot reproduce.
-* `_eliminate_detach_ops`, `_extract_const_fold_partition`, `_apply_cse_plan` and
-  `_lower_fusion_vertical` read `self.dag` or planner annotations that exist only once a
-  sequence is built.
-
-WHICH GRAPH THE STRATEGY CUTS (2026-09-24). The header above assumed the executor's graph is
-rewritten before `layer_streaming` reads it. A streamed component's base executor holds no
-weights and never compiles, so its graph is the one loaded — and Apple silicon's 26 "boundaries not in
-the graph" refusals were exactly the boundaries the partition had put ON a fused op
-(`custom.swiglu_fused::15` and `::31` of granite-speech at 4 096 MB: 2 of 16, both absent, the
-base graph holding no fused op at all). So the strategy now cuts `normalize_for_branch(base
-graph)` — this function, both sides — and each piece's own sequence compiles what it receives.
-
-ONLY `triton` REWRITES. The rewrites below are performed by `TritonSequence.compile`, which only
-mode `triton` builds. `triton_sequential` executes the graph as loaded, op by op — the kernel
-oracle — so its plan must cut that graph, not a fused one it never runs.
+On the PyTorch branch (compiled, sequential) the executor runs the loaded graph with the two fusions every mode
+applies at load (`GraphExecutor`): the MoE fusion and the Gated Delta Rule fusion. Both are pure over the graph
+and are applied here. The compiled engine's own transforms (weight pre-transposition, constant folding, CSE,
+vertical fusion) need weights or a built sequence, so none is applied: at plan time there are no weights, and
+running one would plan against a graph the executor cannot reproduce. A Triton mode is refused by name: its
+plan is normalized by the Triton branch's own normalizer.
 
 Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored here:
 `NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the
@@ -52,36 +19,13 @@ graph the strategy cuts differs from the one planned and `layer_streaming` refus
 fingerprint check — a refusal, not a wrong cut.
 
 That is a real limit and it is stated rather than hidden: a boundary removed by one of those
-would still go absent. The measured cases all fall to the swiglu fusion, and the gate asserts
-the INVARIANT — every boundary present in the graph that will run — so if one of the others
-ever takes a boundary, the gate says so instead of passing.
-
-The env gates of the three rewrites below are honoured exactly as the sequence honours them: a fusion the run will not
-perform must not be performed here either, or the two disagree in the other direction.
+would still go absent. The gate asserts the INVARIANT — every boundary present in the graph that
+will run — so if one of them ever takes a boundary, the gate says so instead of passing.
 """
 from __future__ import annotations
-import os
 from typing import Any, Dict, Optional
-from neurobrix.core.optim.passes.normalize import sequence_rewrites_graph, graph_copy  # this file's pure names: one object, shared state
-
-
-def _triton_pure_passes():
-    """The triton branch's graph-pure rewrites, in the order `sequence.py` applies them.
-
-    Imported lazily: `normalize.py` is shared across branches (`pytorch/prism` plans for PyTorch
-    modes, `triton/prism` plans for Triton modes), and a module-level import of `neurobrix.triton`
-    here would pull the Triton branch onto the compiled path's import graph for no reason.
-    """
-    from neurobrix.triton.sequence import TritonSequence as _TS
-    return [
-        # Phase -0.4 — the flash kernel handles causality itself, so the mask chain is dead.
-        ("dead_causal_mask", _TS._eliminate_dead_causal_mask_ops, None),
-        # Phase -0.3 — silu + mul -> custom::swiglu_fused. THIS is the one that takes the
-        # boundaries in every case measured so far.
-        ("swiglu", _TS._fuse_swiglu_ops, "NBX_DISABLE_SWIGLU_FUSION"),
-        # Phase -0.2 — the rotate_half chain -> custom::rope_fused.
-        ("rope", _TS._fuse_rope_ops, "NBX_DISABLE_ROPE_FUSION"),
-    ]
+from neurobrix import branch_door as _branch_door
+from neurobrix.core.optim.passes.normalize import graph_copy  # this file's pure names: one object, shared state
 
 
 def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
@@ -99,9 +43,13 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     such an LM, so a plan for it must cut the fused graph too — and the pieces must be cut from
     it, whatever order the flow declares in (the vlm flows declare AFTER the pieces exist).
 
-    Any mode but `triton` (compiled, sequential, triton_sequential) returns a copy with the MoE fusion applied and nothing else — the compiled branch's two
-    transforms both need weights or a built sequence, so there is nothing pure to apply.
+    The PyTorch modes (compiled, sequential) get a copy with the MoE and Gated Delta Rule fusions applied and nothing
+    else: the compiled engine's two transforms both need weights or a built sequence, so there is nothing pure to apply.
+    A Triton mode is refused by name: its plan is normalized by the Triton branch's own normalizer.
     """
+    if _branch_door.side_of(mode) != "pytorch":
+        raise RuntimeError(f"ZERO FALLBACK: the PyTorch branch normalizes a graph for --compiled and --sequential; mode "
+                           f"{mode!r} is normalized by the Triton branch's planner (chosen through neurobrix.branch_door)")
     out = graph_copy(graph)
 
     # FIRST, and in every mode: the MoE fusion. It is not a branch rewrite — the doctrine is
@@ -112,7 +60,6 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     # named this rewrite as the reason boundaries move since before this pass existed.
     if family:
         try:
-            from neurobrix import branch_door as _branch_door
             from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe
             tokens = _branch_door.names("neurotax", "", "moe_tokens")[0]()
             if declared_moe is None:
@@ -132,28 +79,4 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
     # and runtime execution see the exact same fused graph.
     from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
     detect_and_fuse_gated_delta_rule(out)
-
-    if not sequence_rewrites_graph(mode):
-        return out
-
-    tensors = out.get("tensors")
-    ops = out.get("ops")
-    order = out.get("execution_order")
-    if not isinstance(tensors, dict) or not isinstance(ops, dict) or not isinstance(order, list):
-        return out                      # not a shape we can normalize; the caller plans as before
-
-    for name, fn, gate in _triton_pure_passes():
-        if gate and os.environ.get(gate) == "1":
-            continue                    # the run will not do it, so neither does the plan
-        try:
-            fn(None, tensors, ops, order)      # unbound: these take no `self`
-        except Exception as exc:               # noqa: BLE001
-            raise RuntimeError(
-                f"normalize_for_branch({mode!r}): the {name!r} rewrite failed on this graph "
-                f"({type(exc).__name__}: {str(exc)[:160]}).\n"
-                f"  Planning on an un-normalized graph would hand the executor boundaries it "
-                f"cannot find, which is the defect this pass exists to remove — so this is a "
-                f"refusal rather than a silent fallback to the raw graph."
-            ) from exc
-    out["execution_order"] = order
     return out

@@ -15,9 +15,30 @@ denormalisation is handled by the shared family-aware
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 
+from neurobrix import branch_door as _branch_door
+
 log = logging.getLogger(__name__)
+
+
+def cmd_upscale(args):
+    """Image super-resolution via an upscaler container. The arguments are checked and the engine is chosen here, as
+    `run` chooses it (cli/engine_choice.py): no flag = the default engine; a Triton mode's backend checked; a PyTorch
+    mode without torch refused by name. Then the chosen branch's own upscale runs (`cmd_upscale(args, mode)` of
+    `neurobrix.<branch>.cli.commands.upscale`): nothing of either branch is read before the choice."""
+    if not args.model or not args.input or not args.output:
+        log.error("Error: --model, --input and --output are required.")
+        sys.exit(1)
+    input_path = Path(args.input)
+    if not input_path.exists():
+        log.error(f"Error: input image not found: {input_path}")
+        sys.exit(1)
+    from neurobrix.cli.engine_choice import choose_engine
+    if (execution_mode := choose_engine(mode_as_flag(args), log)) is None:
+        sys.exit(1)
+    return _branch_door.module("cli.commands", "upscale").cmd_upscale(args, execution_mode)
 
 
 def mode_as_flag(args):
@@ -46,10 +67,3 @@ def load_and_preprocess_image(image_path: str, cache_path: Path):
         load_upscale_image,
     )
     return load_upscale_image(image_path, cache_path)
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.cli.commands.upscale, neurobrix.triton.cli.commands.upscale),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

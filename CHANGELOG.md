@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-download placement planning (`neurobrix plan <target> --json` and `/v1/plan`)**: inspect memory requirements, card capacity, placement strategy, and slow-plan consent from a local `.nbx` container, a compact `plan-inputs` payload, or the registry before downloading or loading model weights.
 
 ### Changed
+- **`neurobrix upscale` runs the engine its flag asks for, whatever the machine's default engine**: `--triton` on a machine whose default is the PyTorch engine (no GPU in sight, Windows) ran part of the PyTorch engine's upscale, and `--compiled` or `--sequential` on a GPU machine part of the Triton engine's; the engine is now chosen first and only that engine's upscale runs. On the PyTorch engine, an embedding model's vectors are now pooled with PyTorch itself, without nbxtensor (the same vectors, within float32 rounding).
 - The engine's PyTorch branch describes itself in its own comments; nothing changes for a run.
 - The engine's PyTorch and Triton branches each keep their own files and their own copy of the shared code they use, leaving out what they never run; nothing changes for a run.
 - `neurobrix run` loads nothing of either engine before the engine is chosen, then only the chosen engine's code: several engine flags are refused with the same message as before without loading either engine, and a census run (`NBX_CENSUS=1`) is set up when the Triton engine starts, recording the same keys as before.

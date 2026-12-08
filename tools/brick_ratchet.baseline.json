@@ -1183,41 +1183,19 @@
   "reach": 503,
   "sep_c_copy": {
    "direction": [
-    "src/neurobrix/pytorch/cli/commands/upscale.py -> neurobrix.triton.device_ops",
     "src/neurobrix/pytorch/core/module/audio/output_processor.py -> nbxtensor.dtype.nbx_dtype",
     "src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py -> nbxtensor.random",
     "src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py -> nbxtensor.random",
     "src/neurobrix/pytorch/core/module/text/processor.py -> nbxtensor.tensor",
     "src/neurobrix/pytorch/core/module/vendor_tiling.py -> nbxtensor.tensor",
-    "src/neurobrix/pytorch/core/optim/passes/normalize.py -> neurobrix.triton.sequence",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> nbxtensor",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> nbxtensor.memory.memory_pool",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> nbxtensor.ops",
     "src/neurobrix/pytorch/core/runtime/executor.py -> nbxtensor.random",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.cfg.engine",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.audio",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.audio_llm",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.autoregressive",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.dual_ar",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.encoder_decoder",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.forward_pass",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.iterative_process",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.next_token_diffusion",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.rnnt",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.static_graph",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.tts_llm",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.flow.vlm",
-    "src/neurobrix/pytorch/core/runtime/executor.py -> neurobrix.triton.scheduler.factory",
     "src/neurobrix/pytorch/core/runtime/output_dispatch.py -> nbxtensor.dtype.nbx_dtype",
-    "src/neurobrix/pytorch/core/runtime/output_dispatch.py -> nbxtensor.ops.embedding_pool",
     "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py -> nbxtensor.tensor",
     "src/neurobrix/pytorch/core/runtime/runtime_growth.py -> nbxtensor",
     "src/neurobrix/pytorch/core/runtime/runtime_growth.py -> nbxtensor.backend.process_memory",
     "src/neurobrix/pytorch/core/runtime/setup_resolver.py -> nbxtensor.backend.install_metal",
     "src/neurobrix/pytorch/kernels/census_table.py -> nbxtensor.ops.autotune_certified",
     "src/neurobrix/pytorch/kernels/census_table.py -> neurobrix.kernels.census_table",
-    "src/neurobrix/pytorch/kernels/classification.py -> nbxtensor.ops.dispatch",
-    "src/neurobrix/pytorch/kernels/classification.py -> neurobrix.triton.complex_ops",
     "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py -> nbxtensor.ops.fused_upsample_conv",
     "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py -> nbxtensor.ops.norm_wrappers",
     "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py -> nbxtensor.tensor",
@@ -1225,7 +1203,6 @@
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.commands.upscale",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.engine_choice",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.utils",
-    "src/neurobrix/triton/cli/commands/upscale.py -> torch",
     "src/neurobrix/triton/core/audio_frontend.py -> torch",
     "src/neurobrix/triton/core/flow/audio_llm.py -> torch",
     "src/neurobrix/triton/core/flow/audio_utils.py -> torch",
@@ -1259,7 +1236,7 @@
    ],
    "functions": {
     "src/neurobrix/pytorch/cli/commands/upscale.py::cmd_upscale": [
-     85,
+     76,
      1
     ],
     "src/neurobrix/pytorch/core/flow/audio_llm.py::AudioLLMEngine._reshape_output_for_connections": [
@@ -1339,15 +1316,15 @@
      6
     ],
     "src/neurobrix/pytorch/core/runtime/executor.py::RuntimeExecutor._create_flow_handler": [
-     240,
-     2
+     125,
+     1
     ],
     "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py::_fused_upsample_conv2d_torch": [
      82,
      2
     ],
     "src/neurobrix/triton/cli/commands/upscale.py::cmd_upscale": [
-     85,
+     76,
      1
     ],
     "src/neurobrix/triton/core/flow/audio_llm.py::AudioLLMEngine._reshape_output_for_connections": [
@@ -1496,7 +1473,6 @@
    "src/neurobrix/triton/flow/decoder_call.py": "src/neurobrix/pytorch/flow/decoder_call.py",
    "src/neurobrix/triton/kernels/__init__.py": "src/neurobrix/pytorch/kernels/__init__.py",
    "src/neurobrix/triton/kernels/census_table.py": "src/neurobrix/pytorch/kernels/census_table.py",
-   "src/neurobrix/triton/kernels/classification.py": "src/neurobrix/pytorch/kernels/classification.py",
    "src/neurobrix/triton/kernels/ops/__init__.py": "src/neurobrix/pytorch/kernels/ops/__init__.py",
    "src/neurobrix/triton/kernels/ops/fused_upsample_conv_torch.py": "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py",
    "src/neurobrix/triton/neurotax/__init__.py": "src/neurobrix/pytorch/neurotax/__init__.py",
