@@ -3985,10 +3985,6 @@ class TritonSequence(SequenceSteps):
                 outputs[tid] = self._arena[slot]
         return outputs
 
-    @property
-    def num_ops(self) -> int:
-        return len(self._ops)
-
     slot_store = property(lambda self: self._arena, doc="the library's slot store the executor ends and releases")
 
 
