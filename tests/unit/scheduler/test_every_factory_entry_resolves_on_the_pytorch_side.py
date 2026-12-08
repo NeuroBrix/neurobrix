@@ -8,8 +8,8 @@ from the PyTorch branch.
 """
 import pytest
 
-from neurobrix.core.module.autoregressive.factory import AutoregressiveFactory
-from neurobrix.core.module.scheduler.factory import SchedulerFactory
+from neurobrix.pytorch.core.module.autoregressive.factory import AutoregressiveFactory
+from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
 
 pytest.importorskip("torch")
 

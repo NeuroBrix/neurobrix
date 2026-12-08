@@ -6,7 +6,7 @@ Complete registry of autoregressive generator implementations.
 Unknown generator type = crash, not silent fallback.
 
 IMPORTANT: This factory is for AUTOREGRESSIVE generation only.
-Diffusion schedulers use core.module.scheduler.factory.
+Diffusion schedulers use pytorch.core.module.scheduler.factory.
 """
 
 from typing import Dict, Any, Type
@@ -76,11 +76,11 @@ class AutoregressiveFactory:
             return cls._CLASS_CACHE[cache_key]
 
         # Import the module
-        from neurobrix import branch_door
+        import importlib
         full_module = f"neurobrix.pytorch.core.module.autoregressive.{module_path}"
 
         try:
-            module = branch_door.library(full_module)
+            module = importlib.import_module(full_module)
             generator_class = getattr(module, class_name)
             cls._CLASS_CACHE[cache_key] = generator_class
             return generator_class

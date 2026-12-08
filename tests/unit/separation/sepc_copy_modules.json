@@ -375,8 +375,6 @@
    "core/flow/base.py",
    "core/flow/shared_steps.py",
    "core/memory/manager.py",
-   "core/module/autoregressive/factory.py",
-   "core/module/scheduler/factory.py",
    "core/module/temporal_stream_runner.py",
    "core/module/tiling_engine.py",
    "core/module/tokenizer/sp_tokenizer.py",

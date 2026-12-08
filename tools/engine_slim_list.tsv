@@ -52,7 +52,7 @@ wrapper	src/neurobrix/cli/commands/run.py	_rt	the one door for every runtime dim
 wrapper	src/neurobrix/cli/json_out.py	close	the writer's close of the JSON-lines protocol its callers hold
 wrapper	src/neurobrix/core/components/handlers/transformer_handler.py	get_latent_scale	the override of the handler interface (core/components/base.py) the executor calls
 wrapper	src/neurobrix/core/config/system.py	get_prism_defaults	a defensive copy of the defaults (3 callers): a caller editing it never edits the table
-wrapper	src/neurobrix/core/module/autoregressive/factory.py	AutoregressiveConfigError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
+wrapper	src/neurobrix/pytorch/core/module/autoregressive/factory.py	AutoregressiveConfigError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/core/module/scheduler/config.py	SchedulerConfigError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/core/module/tiling_engine.py	make_unified_node_interceptor(_executor_ref)	a closure capture: the default binds the graph executor at definition, never a parameter a caller passes
 wrapper	src/neurobrix/core/module/tiling_engine.py	make_unified_node_interceptor(_pending)	a closure capture: the default binds the pending chain at definition, never a parameter a caller passes
