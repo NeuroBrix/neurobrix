@@ -63,6 +63,12 @@ DECLARED = {
     "k_trace": _A + ": a census row key", "trace_value_is_clear": _A + ": a stimulus row key",
     "traced_island_uids": "(a) the past name the census fingerprints record for that function",
     "trace_replay": _B, "load_trace": _B, "TRACES_DIR": _B,
+    "_TRACEBACKS": _C, "show_tracebacks": _C,
+    "test_configure_set_level_and_tracebacks_match_library": _C,
+    "test_main_says_a_named_refusal_without_a_traceback_under_vv": _C,
+    "test_the_triton_first_launch_probe_measures_on_the_trace": _B,
+    "PYTHONTRACEMALLOC": _C, "is_tracing": _C, "traced_cur": _C, "traced_peak": _C,
+    "traced_at": _A,
     "test_the_library_carries_a_trace_that_names_its_card": _B, "test_the_carried_trace_replays_on_a_card": _B,
     "test_several_traces_are_named_never_picked": _B, "test_a_trace_without_its_card_is_refused": _B,
     "ExpertTrace": "(c) the decode's routing record",
@@ -175,6 +181,14 @@ EXCEPTIONS = (
     ("benchmarks/profile_hf_baseline.py", "CUDA trace", "(c) a CUDA profiler trace"),
     ("benchmarks/profile_hf_baseline.py", "benchmarks/traces", "(c) the profiler traces' directory"),
     ("benchmarks/profile_hf_baseline.py", "Trace saved", "(c) a CUDA profiler trace"),
+    ("src/neurobrix/cli/__init__.py", "e, trace, unexpected", "(c) the traceback switch of _fail"),
+    ("src/neurobrix/core/runtime/routing_reuse.py", "every trace", "(c) the decode calls' routing records"),
+    ("src/neurobrix/core/runtime/routing_reuse.py", "for trace in", "(c) the decode calls' routing records"),
+    ("src/neurobrix/core/runtime/routing_reuse.py", "trace.write", "(c) the decode calls' routing records"),
+    ("tests/unit/cli/test_cli_terminal_matches_library.py", "trace=False", "(c) the traceback switch of _fail"),
+    ("tests/unit/nbx/test_plan_inputs.py", "traced", "(c) stdlib tracemalloc measurement"),
+    ("tests/unit/runtime/test_a_discrete_expert_store_reads_past_its_host_budget_from_the_files.py", "trace=None",
+     "(c) the routing record"),
 )
 
 
