@@ -77,7 +77,7 @@ def _require_room():
     # releasing the cache before a multi-gigabyte allocation is right anyway.
     try:
         from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.empty_cache_pool()
+        DeviceAllocator.release_cached()
     except Exception:
         pass
     free = _device_free_bytes()

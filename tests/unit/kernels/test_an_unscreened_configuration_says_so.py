@@ -180,7 +180,7 @@ def test_the_screen_deduplicates_by_the_shape_key_not_the_constexpr_key():
     assert "if _rk in seen:" in src and "seen.add(_rk)" in src
     assert "if key in seen:" not in src
     wrapper = inspect.getsource(launcher.screen_configs)
-    assert "empty_cache_pool" in wrapper, (
+    assert "release_cached" in wrapper, (
         "the wrapper must still release the sweep's pool; a sweep that keeps its "
         "blocks leaves the next key poorer, and the memory door reads what is "
         "available at that moment")

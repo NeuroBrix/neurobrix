@@ -25,8 +25,8 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 
 def _counting(monkeypatch):
     sizes = []
-    orig = DeviceAllocator.malloc_cuda
-    monkeypatch.setattr(DeviceAllocator, "malloc_cuda",
+    orig = DeviceAllocator.alloc_device
+    monkeypatch.setattr(DeviceAllocator, "alloc_device",
                         staticmethod(lambda n, *a, **k: (sizes.append(n), orig(n, *a, **k))[1]))
     return sizes
 

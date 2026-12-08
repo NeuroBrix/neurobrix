@@ -58,25 +58,25 @@ def test_a_freed_large_block_serves_a_smaller_request_and_coalesces_back(rt):
     """A 4 MB block freed serves a 2 MB request (its remainder, 2 MB, is at most the request: the half rule splits),
     the remainder serves the next 2 MB request (large class: a 1 MB request would go to a small segment of its own,
     2026-11-01), and the two frees coalesce the segment back whole."""
-    a = DA.malloc_cuda(4 * MB)
-    DA.free_cuda(a)
-    b = DA.malloc_cuda(2 * MB)
+    a = DA.alloc_device(4 * MB)
+    DA.free_device(a)
+    b = DA.alloc_device(2 * MB)
     assert rt.mallocs == 1 and b == a, "the freed 4 MB block did not serve the 2 MB request"
-    c = DA.malloc_cuda(2 * MB)
+    c = DA.alloc_device(2 * MB)
     assert rt.mallocs == 1 and c == a + 2 * MB, "the split-off remainder did not serve the next request"
-    DA.free_cuda(b)
-    DA.free_cuda(c)
+    DA.free_device(b)
+    DA.free_device(c)
     assert DA._POOL.blocks[a][0] == 4 * MB and DA._POOL.blocks[a][1] is None and DA._POOL.blocks[a][2] is None, "not coalesced"
     assert DA._POOL.cached[0] == 4 * MB
 
 
 def test_a_wholly_free_segment_over_the_cap_returns_to_the_driver(rt, monkeypatch):
     monkeypatch.setattr(DA, "_pool_cap_bytes", {0: 2 * MB})
-    a = DA.malloc_cuda(3 * MB)
-    b = DA.malloc_cuda(MB)
-    DA.free_cuda(b)                           # 1 MB parked, under the cap
+    a = DA.alloc_device(3 * MB)
+    b = DA.alloc_device(MB)
+    DA.free_device(b)                           # 1 MB parked, under the cap
     assert len(rt.live) == 2
-    DA.free_cuda(a)                           # 4 MB parked, over the cap: whole segments go, largest first
+    DA.free_device(a)                           # 4 MB parked, over the cap: whole segments go, largest first
     assert DA._POOL.cached[0] <= 2 * MB and len(rt.live) == 1
 
 
@@ -86,17 +86,17 @@ def test_live_blocks_never_overlap_under_random_traffic(rt):
     for _ in range(3000):
         if live and rng.random() < 0.45:
             p = rng.choice(list(live))
-            DA.free_cuda(p)
+            DA.free_device(p)
             del live[p]
         else:
             n = rng.choice([512, 4096, MB, 3 * MB, 5 * MB + 7, 17 * MB])
-            p = DA.malloc_cuda(n)
+            p = DA.alloc_device(n)
             assert p not in live
             live[p] = n
         spans = sorted((p, p + n) for p, n in live.items())
         assert all(spans[i][1] <= spans[i + 1][0] for i in range(len(spans) - 1)), "two live blocks overlap"
     for p in list(live):
-        DA.free_cuda(p)
+        DA.free_device(p)
     DA._pool_flush(0)
     assert rt.live == {} and DA._POOL.blocks == {}, "a segment stayed with the driver or a block stayed in the pool"
 
@@ -123,12 +123,12 @@ def test_the_simulation_holds_what_the_allocator_holds(rt, monkeypatch, cap_mb):
     for i in range(3000):
         if live and rng.random() < 0.45:
             k = rng.choice(list(live))
-            DA.free_cuda(live.pop(k))
+            DA.free_device(live.pop(k))
             events.append(("free", k, 0))
         else:
             n = rng.choice([512, 4096, MB, 3 * MB, 5 * MB + 7, 17 * MB])
             arena = rng.random() < 0.1                  # a block outside the pool: a weight arena
-            live[i] = DA.malloc_cuda(n, pooled=not arena)
+            live[i] = DA.alloc_device(n, pooled=not arena)
             events.append(("arena" if arena else "alloc", i, n))
     sim = simulate(events, parked_cap=cap_mb * MB)
     assert sim.peak_bytes == held_peak[0], (sim, held_peak[0])
@@ -141,18 +141,18 @@ def test_a_window_holds_the_most_held_since_it_opened_and_leaves_the_peak_alone(
     window resets. What it would do if wrong: the process peak or the bytes at the close instead (red)."""
     monkeypatch.setattr(DA, "_windows", {})
     monkeypatch.setattr(DA, "_window_starts", {})
-    big = DA.malloc_cuda(20 * MB)
-    DA.free_cuda(big)
+    big = DA.alloc_device(20 * MB)
+    DA.free_device(big)
     DA._pool_flush(0)                                  # the process peak stays 20 MB
-    resident = DA.malloc_cuda(2 * MB)                   # held before the window: not its own
+    resident = DA.alloc_device(2 * MB)                   # held before the window: not its own
     t = DA.open_window(0)
     assert DA.window_start(t) == 2 * MB
-    a = DA.malloc_cuda(3 * MB)
-    b = DA.malloc_cuda(5 * MB)
-    DA.free_cuda(a)
-    DA.free_cuda(b)
+    a = DA.alloc_device(3 * MB)
+    b = DA.alloc_device(5 * MB)
+    DA.free_device(a)
+    DA.free_device(b)
     DA._pool_flush(0)
     assert DA.close_window(0, t) == 10 * MB
     assert DA._cuda_peak_bytes[0] == 20 * MB
     assert DA.close_window(0, t) is None and DA.window_start(t) is None, "a closed window answers no figure"
-    DA.free_cuda(resident)
+    DA.free_device(resident)

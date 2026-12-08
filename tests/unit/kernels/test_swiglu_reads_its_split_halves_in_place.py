@@ -31,8 +31,8 @@ def test_the_halves_of_a_split_are_read_in_place_and_give_silu_gate_times_up(mon
     fused = NBXTensor.from_numpy(host).to_cuda(0)
     gate, up = fused[:, :, :32], fused[:, :, 32:]
     sizes = []
-    orig = DeviceAllocator.malloc_cuda
-    monkeypatch.setattr(DeviceAllocator, "malloc_cuda",
+    orig = DeviceAllocator.alloc_device
+    monkeypatch.setattr(DeviceAllocator, "alloc_device",
                         staticmethod(lambda n, *a, **k: (sizes.append(n), orig(n, *a, **k))[1]))
     out = _nbx_elementwise_wrappers.swiglu_fused_wrapper(gate, up)
     assert sizes == [2 * 7 * 32 * 4], f"allocations beside the output: {sizes}"

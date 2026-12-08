@@ -162,7 +162,7 @@ def _left_after_release(device, mode) -> str:
     if str(mode or "").startswith("triton"):
         _nbx_memory = _branch_door.library("nbxtensor", "memory")
         idx = int(dev.split(":")[1]) if ":" in dev else 0
-        return f"; the device still holds {_nbx_memory.memory_allocated(idx) / 2**20:.0f} MB live"
+        return f"; the device still holds {_nbx_memory.bytes_in_use(idx) / 2**20:.0f} MB live"
     from neurobrix.core.device_utils import device_allocator_figures
     f = device_allocator_figures(dev or None)
     if "allocated_mb" not in f:
@@ -2184,7 +2184,7 @@ class GraphExecutor:
         # under NBX_ALLOC_POOL=0. (2026-09-02, xlong int4 row: the pool
         # parked the load temporaries and the first attention chunk's
         # autotune bench found 121 MiB free on a 32 GB card.)
-        _nbx_memory.empty_cache_pool()
+        _nbx_memory.release_cached()
 
         # NBX_UNLOAD_DIAG=1: the device's memory right after the weight load committed the component's arena.
         if os.environ.get("NBX_UNLOAD_DIAG") == "1":
@@ -3102,7 +3102,7 @@ class GraphExecutor:
         # `store.pop` them, which drops their Python refcount. Unlike
         # the compiled path, the sequential dispatcher has no in-flight
         # kernel overlap — every op call is synchronous from Python's
-        # point of view — so `NBXTensor.__del__` → `free_cuda` at
+        # point of view — so `NBXTensor.__del__` → `free_device` at
         # refcount-0 is safe without an explicit sync_device().
         protected: set = set()
         for tid in tensors:
@@ -3469,7 +3469,7 @@ class GraphExecutor:
                 try:
                     # Sum NBX live across all devices for parity with
                     # native path.
-                    _live = _nbx_memory.memory_allocated() / 1024 / 1024
+                    _live = _nbx_memory.bytes_in_use() / 1024 / 1024
                     _out_ptr = "?"
                     if output_tids and output_tids[0] in store:
                         _t = store[output_tids[0]]
@@ -5007,7 +5007,7 @@ class GraphExecutor:
 
     def _drop_triton_sequence(self) -> None:
         """Release the compiled Triton sequence: its arena (NBXTensor slots) after a device sync,
-        so `__del__` -> free_cuda cannot race an async kernel still reading the memory, and its
+        so `__del__` -> free_device cannot race an async kernel still reading the memory, and its
         recorded replay plans (slabs + captured graphs), which the weak registry does not. The
         next triton run compiles anew (`_ensure_triton_compiled`)."""
         _nbx_memory = _branch_door.library("nbxtensor", "memory")  # the Triton branch's device (R34: never a PyTorch run's)
@@ -5041,7 +5041,7 @@ class GraphExecutor:
             self._compiled_seq = None
 
         # Step 1b: Clear triton sequence arena (NBXTensor refs).
-        # Sync before releasing NBXTensor Python refs so __del__ → free_cuda
+        # Sync before releasing NBXTensor Python refs so __del__ → free_device
         # can't race an async kernel still reading the memory (UAF).
         if hasattr(self, '_triton_seq') and self._triton_seq is not None:
             self._drop_triton_sequence()

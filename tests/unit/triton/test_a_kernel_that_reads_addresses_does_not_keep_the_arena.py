@@ -89,7 +89,7 @@ def _read_one_view_through_its_address(drv, t, expect):
 def _settle():
     gc.collect()
     DeviceAllocator.sync_device()
-    DeviceAllocator.empty_cache_pool()
+    DeviceAllocator.release_cached()
     time.sleep(0.5)
 
 
@@ -134,7 +134,7 @@ def test_a_pinned_scope_alone_never_keeps_its_arena():
         del view, t
         gc.collect()
         DeviceAllocator.sync_device()
-        DeviceAllocator.empty_cache_pool()
+        DeviceAllocator.release_cached()
         after.append(_footprint_mb())
     kept = after[-1] - after[1]                         # from the second round: the first pays one-off costs
     assert kept < arena_mb, (

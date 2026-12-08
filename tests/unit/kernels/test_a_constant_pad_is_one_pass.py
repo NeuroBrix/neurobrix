@@ -36,11 +36,11 @@ def test_the_pad_is_torch_s_and_allocates_its_output_only(shape, pad, value):
     x = torch.randn(*shape, dtype=torch.float32)
     want = torch.nn.functional.pad(x, pad, value=value)
     nx = NBXTensor.from_numpy(x.numpy()).to_cuda()
-    DA.empty_cache_pool()
-    DA.reset_peak_memory(0)
-    before = DA.memory_allocated(0)
+    DA.release_cached()
+    DA.reset_bytes_peak(0)
+    before = DA.bytes_in_use(0)
     got = _nbx_shape_wrappers.constant_pad_nd_wrapper(nx, pad, value)
-    extra = DA.peak_memory_allocated(0) - before
+    extra = DA.bytes_peak(0) - before
     out_bytes = int(got.numel()) * int(got.element_size())
     assert extra <= out_bytes, f"{extra} B allocated while padding, the output is {out_bytes} B"
     assert tuple(got.shape) == tuple(want.shape)

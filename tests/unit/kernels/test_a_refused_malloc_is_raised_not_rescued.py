@@ -1,7 +1,7 @@
 """A refused device allocation is RAISED, named by its op — never rescued by draining the
 deferred-free queue and retrying (ZERO FALLBACK, 2026-10-11).
 
-Until 2026-10-11 `DeviceAllocator.malloc_cuda` answered a refused malloc by calling the hot loops'
+Until 2026-10-11 `DeviceAllocator.alloc_device` answered a refused malloc by calling the hot loops'
 reclaim hooks (drain the deferred dead-tensor queue) and retrying: `[NBX_OOM_RECLAIM] freed ...`
 fired 1 279 times in Allegro's 16 GB triton run of the mq24 gate, up to 1 883 MB a time in
 CogVideoX-5b-I2V's. The plan had not priced the queue, and the run fitted only through the rescue.
@@ -65,7 +65,7 @@ def test_a_refused_malloc_raises_and_never_drains_the_deferred_queue(monkeypatch
 
     monkeypatch.setattr(DeviceAllocator, "_oom_reclaim_hooks", [queue_holding_2_gb])
     with pytest.raises(DeviceOOMError) as info:
-        DeviceAllocator.malloc_cuda(512 << 20, dev_idx=0)
+        DeviceAllocator.alloc_device(512 << 20, dev_idx=0)
     assert drained == [], "the allocator drained the deferred queue to rescue a refused malloc"
     assert rt.mallocs == 1, "the allocator retried a refused malloc"
     assert info.value.requested == 512 << 20

@@ -56,17 +56,17 @@ def rt(monkeypatch):
 
 def test_a_malloc_past_the_rung_flushes_the_pool_and_the_held_bytes_stay_under_it(rt, monkeypatch):
     DA.set_limit(1024 * MB)                                     # this process may hold 1024 - 300 = 724 MB
-    a = DA.malloc_cuda(400 * MB)
-    DA.free_cuda(a)                                             # parked in the pool, still held from the driver
-    b = DA.malloc_cuda(500 * MB)                                # 400 + 500 > 724: the pool is flushed first
+    a = DA.alloc_device(400 * MB)
+    DA.free_device(a)                                             # parked in the pool, still held from the driver
+    b = DA.alloc_device(500 * MB)                                # 400 + 500 > 724: the pool is flushed first
     assert b and sum(rt.live.values()) == 500 * MB, f"held {sum(rt.live.values()) / MB:.0f} MB past the 724 MB rung"
 
 
 def test_past_the_rung_with_nothing_to_flush_is_a_named_oom(rt, monkeypatch):
     DA.set_limit(1024 * MB)
-    DA.malloc_cuda(600 * MB)
+    DA.alloc_device(600 * MB)
     with pytest.raises(_nbx_allocator.DeviceOOMError, match="imposed limit: 724MB"):
-        DA.malloc_cuda(200 * MB)
+        DA.alloc_device(200 * MB)
 
 
 def test_without_a_rung_the_card_is_the_physical_one(rt, monkeypatch):
@@ -74,8 +74,8 @@ def test_without_a_rung_the_card_is_the_physical_one(rt, monkeypatch):
     # card. (A FREED block is flushed before the device grows whatever the limit — the pool's own rule since S4a
     # 2026-10-27, `memory/pool.py` — which is why this test, written before it, asserted 2600 MB after a free and
     # stood red on base.)
-    DA.malloc_cuda(600 * MB)
-    DA.malloc_cuda(2000 * MB)
+    DA.alloc_device(600 * MB)
+    DA.alloc_device(2000 * MB)
     assert sum(rt.live.values()) == 2600 * MB, "a malloc was refused with no limit set"
 
 
@@ -84,9 +84,9 @@ def test_a_weight_arena_freed_goes_back_to_the_driver_whole_not_into_the_pool(rt
     freed block, and the next segment's arena finds the rung held by a pool it cannot flush. Unpooled, the freed arena
     leaves, and the small tensor takes its own segment."""
     DA.set_limit(1024 * MB)                                     # 724 MB this process may hold
-    arena = DA.malloc_cuda(500 * MB, pooled=False)              # segment 0's weights
-    DA.free_cuda(arena)                                         # released after segment 0
+    arena = DA.alloc_device(500 * MB, pooled=False)              # segment 0's weights
+    DA.free_device(arena)                                         # released after segment 0
     assert not rt.live, "the freed weight arena stayed held from the driver"
-    small = DA.malloc_cuda(19 * MB)                             # the encoder's output, outliving the segment
-    DA.malloc_cuda(600 * MB, pooled=False)                      # the next segment's weights: 19 + 600 <= 724
+    small = DA.alloc_device(19 * MB)                             # the encoder's output, outliving the segment
+    DA.alloc_device(600 * MB, pooled=False)                      # the next segment's weights: 19 + 600 <= 724
     assert DA._POOL.blocks.get(small) is not None and sum(rt.live.values()) == 619 * MB

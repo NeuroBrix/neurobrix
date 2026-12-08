@@ -18,7 +18,7 @@ NEIGHBOUR = textwrap.dedent("""
     import sys, time
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     DA.set_device(0)
-    p = DA.malloc_cuda(1 << 30, pooled=False)
+    p = DA.alloc_device(1 << 30, pooled=False)
     print("held", flush=True)
     sys.stdin.read()
 """)

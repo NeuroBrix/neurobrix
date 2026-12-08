@@ -102,9 +102,9 @@ def test_the_triton_branch_reads_its_card_through_the_library(monkeypatch):
     seen = []
     monkeypatch.setattr(du, "aten", lambda: None)
     monkeypatch.setattr(nd, "drain", lambda i: seen.append(("drain", i)))
-    monkeypatch.setattr(nm, "empty_cache_pool", lambda: seen.append(("pool",)))
+    monkeypatch.setattr(nm, "release_cached", lambda: seen.append(("pool",)))
     monkeypatch.setattr(nd, "mem_info", lambda i: (6 * 2**20, 16 * 2**20))
-    monkeypatch.setattr(nm, "memory_allocated", lambda i: 2 * 2**20)
+    monkeypatch.setattr(nm, "bytes_in_use", lambda i: 2 * 2**20)
     du.device_sync("cuda:2")
     du.device_empty_cache("cuda:2")
     assert seen == [("drain", 2), ("pool",)]

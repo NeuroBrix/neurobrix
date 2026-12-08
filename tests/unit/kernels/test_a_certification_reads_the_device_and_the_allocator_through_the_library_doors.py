@@ -32,7 +32,7 @@ def test_the_certifying_card_is_the_device_door_s_current(monkeypatch):
 def test_the_per_key_line_reads_the_memory_door(monkeypatch):
     from nbxtensor import memory
     from neurobrix.triton.kernels import autotune_certify as AC
-    monkeypatch.setattr(memory, "memory_allocated", lambda: 3 * 2**20)
+    monkeypatch.setattr(memory, "bytes_in_use", lambda: 3 * 2**20)
     monkeypatch.setattr(memory, "pool_cached_bytes", lambda: 2 * 2**20)
     monkeypatch.setattr(memory, "pool_enabled", lambda: False)
     monkeypatch.setattr(memory, "pool_stats", lambda: {"flushes": 4, "evictions": 5})

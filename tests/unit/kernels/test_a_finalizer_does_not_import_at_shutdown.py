@@ -7,12 +7,12 @@ carried one, and the failure landed AFTER `cudaFree` had already been called, so
 it aborted the accounting that follows the free and printed a traceback of its own:
 
     Exception ignored in: <function NBXTensor.__del__>
-      File "nbx_tensor.py", line 1461, in free_cuda
+      File "nbx_tensor.py", line 1461, in free_device
       File "nbx_tensor.py", line 1807, in _range_del
     ImportError: sys.meta_path is None, Python is likely shutting down
 
 Harmless for the memory — the process is exiting and the driver reclaims — but not
-harmless as a signal. `free_cuda` deliberately PRINTS rather than raises when
+harmless as a signal. `free_device` deliberately PRINTS rather than raises when
 `cudaFree` returns non-zero, because that print is "the sticky-error surfacing
 site": it is how an asynchronous fault from an earlier kernel becomes visible. Two
 ignored tracebacks per teardown are exactly the noise that gets a real

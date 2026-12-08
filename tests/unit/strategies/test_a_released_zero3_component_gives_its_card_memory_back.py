@@ -3,7 +3,7 @@ before its load.
 
 The large class grows in an expandable range (`nbxtensor.memory`, the driver's VMM): a chunk mapped is counted live,
 and a block freed into the range keeps its chunks mapped (the next request's pages). The flow release (`release_flow_
-memory`: sync, collect, `empty_cache_pool`) leaves them mapped. So after a zero3 component's release, every block its
+memory`: sync, collect, `release_cached`) leaves them mapped. So after a zero3 component's release, every block its
 run and its ratchet took from the range (the activations, the 2-block window, the blocks kept on the card) stayed
 held from the driver: Sana 1600M --triton on a V100-16GB with 3 452 MB free, cold serving, held 1 554 MB after the
 text encoder (2 MB before its load), 2 454 MB after the transformer, and the VAE ran out of memory at its upsample.
@@ -95,31 +95,31 @@ def card(monkeypatch):
 def _component(order):
     """A zero3 component after its run: a block kept on the card (the executor's) and the window's block (the
     strategy's), both taken from the range."""
-    kept, window = DA.malloc_cuda(64 * MB, 0), DA.malloc_cuda(32 * MB, 0)
+    kept, window = DA.alloc_device(64 * MB, 0), DA.alloc_device(32 * MB, 0)
     executor = SimpleNamespace(_weights_loaded=True, device="cuda:0", _devices_computed=True,
-                               unload_weights=lambda: (order.append("unload"), DA.free_cuda(kept)))
+                               unload_weights=lambda: (order.append("unload"), DA.free_device(kept)))
     strategy = SimpleNamespace(uninstall_for_executor=lambda name, ex: (order.append("uninstall"),
-                                                                        DA.free_cuda(window)))
+                                                                        DA.free_device(window)))
     return executor, strategy
 
 
 def test_a_released_zero3_component_leaves_the_card_as_it_found_it(card):
-    before = DA.memory_allocated(0)
+    before = DA.bytes_in_use(0)
     order = []
     executor, strategy = _component(order)
-    assert DA.memory_allocated(0) == before + 96 * MB
+    assert DA.bytes_in_use(0) == before + 96 * MB
     engine = SimpleNamespace(executors={"transformer": executor}, strategy=strategy, mode="triton")
     RuntimeExecutor._unload_component_weights(engine, "transformer")
     assert order == ["uninstall", "unload"]
-    assert DA.memory_allocated(0) == before, f"{(DA.memory_allocated(0) - before) / MB:.0f} MB still held"
+    assert DA.bytes_in_use(0) == before, f"{(DA.bytes_in_use(0) - before) / MB:.0f} MB still held"
 
 
 def test_a_release_between_a_streams_chunks_keeps_the_range_mapped(card):
     """The same component's next chunk reuses the pages: the release between chunks gives back the pool only."""
     from neurobrix.triton.core.runtime.executor import _release_device_memory
-    before = DA.memory_allocated(0)
-    DA.free_cuda(DA.malloc_cuda(64 * MB, 0))
+    before = DA.bytes_in_use(0)
+    DA.free_device(DA.alloc_device(64 * MB, 0))
     _release_device_memory("triton", "cuda:0")
-    assert DA.memory_allocated(0) == before + 64 * MB
+    assert DA.bytes_in_use(0) == before + 64 * MB
     _release_device_memory("triton", "cuda:0", component_released=True)
-    assert DA.memory_allocated(0) == before
+    assert DA.bytes_in_use(0) == before

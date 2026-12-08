@@ -154,13 +154,13 @@ def run_kernel(runtime, library, name, block_size, x, w):
     if pipeline is None:
         raise RuntimeError(f"pipeline state failed: {error}")
 
-    x_ptr = DeviceAllocator.malloc_cuda(x.nbytes)
-    w_ptr = DeviceAllocator.malloc_cuda(w.nbytes)
-    o_ptr = DeviceAllocator.malloc_cuda(x.nbytes)
+    x_ptr = DeviceAllocator.alloc_device(x.nbytes)
+    w_ptr = DeviceAllocator.alloc_device(w.nbytes)
+    o_ptr = DeviceAllocator.alloc_device(x.nbytes)
     try:
         DeviceAllocator.memcpy(x_ptr, x.ctypes.data, x.nbytes, kind=1)
         DeviceAllocator.memcpy(w_ptr, w.ctypes.data, w.nbytes, kind=1)
-        DeviceAllocator.memset_cuda(o_ptr, 0, x.nbytes)
+        DeviceAllocator.fill_device_bytes(o_ptr, 0, x.nbytes)
 
         queue = runtime._queue
         command_buffer = queue.commandBuffer()
@@ -193,7 +193,7 @@ def run_kernel(runtime, library, name, block_size, x, w):
         return out
     finally:
         for pointer in (x_ptr, w_ptr, o_ptr):
-            DeviceAllocator.free_cuda(pointer)
+            DeviceAllocator.free_device(pointer)
 
 
 def main() -> int:

@@ -128,4 +128,4 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
             brick.cleanup()
         self._loaded_components.clear()
         self._pinned_components.clear()
-        _nbx_memory.empty_cache_pool()
+        _nbx_memory.release_cached()

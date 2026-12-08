@@ -36,7 +36,7 @@ Eviction flow per block:
        tensors again so subsequent pure-CPU ops from the block stay
        correct.
     3. Drop Python refs in gpu_cache[N-1] → NBXTensor.__del__
-       → DeviceAllocator.free_cuda → PCIe-visible memory returned
+       → DeviceAllocator.free_device → PCIe-visible memory returned
        to the driver.
 
 Priming (one-shot, first tick):
@@ -486,12 +486,12 @@ class Zero3Strategy(TritonStrategy):
         if os.environ.get("NBX_ZERO3_VRAM_LOG"):
             dev_idx = state['exec_dev_idx']
             from nbxtensor import memory as nbx_memory
-            peak_mb = nbx_memory.peak_memory_allocated(dev_idx) / 1e6
-            live_mb = nbx_memory.memory_allocated(dev_idx) / 1e6
+            peak_mb = nbx_memory.bytes_peak(dev_idx) / 1e6
+            live_mb = nbx_memory.bytes_in_use(dev_idx) / 1e6
             logger.debug(f"[Zero3] {component_name} pass_end: "
                 f"peak_vram={peak_mb:.1f}MB live_vram={live_mb:.1f}MB "
                 f"blocks_cached={len(state['gpu_cache'])}")
-            nbx_memory.reset_peak_memory(dev_idx)
+            nbx_memory.reset_bytes_peak(dev_idx)
         resident = state['resident']
         for bidx in list(state['gpu_cache'].keys()):
             if bidx not in resident:

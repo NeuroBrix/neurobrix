@@ -183,12 +183,12 @@ class Scan:
         """(peak above the live bytes before one call, absolute peak) by the library's allocator."""
         self.out = None
         self.sync()
-        self.M.empty_cache_pool()                   # parked blocks count as live: the call's own bytes start fresh
-        self.M.reset_peak_memory(self.idx)
-        base = self.M.memory_allocated(self.idx)
+        self.M.release_cached()                   # parked blocks count as live: the call's own bytes start fresh
+        self.M.reset_bytes_peak(self.idx)
+        base = self.M.bytes_in_use(self.idx)
         self.call()
         self.sync()
-        top = self.M.peak_memory_allocated(self.idx)
+        top = self.M.bytes_peak(self.idx)
         return top - base, top
 
     def deviations(self, ref_o, ref_s):

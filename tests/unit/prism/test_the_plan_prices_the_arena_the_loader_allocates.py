@@ -54,10 +54,10 @@ def test_the_arena_allocates_where_the_layout_says(monkeypatch):
     from nbxtensor.memory.memory_pool import ComponentArena
     asked = []
     monkeypatch.setattr(DeviceAllocator, "set_device", staticmethod(lambda i: None))
-    monkeypatch.setattr(DeviceAllocator, "malloc_cuda",
+    monkeypatch.setattr(DeviceAllocator, "alloc_device",
                         staticmethod(lambda n, dev_idx=None, pooled=True: asked.append((n, pooled)) or 1 << 30))
     # the library's signature: an owner frees with its device and the generation it allocated in
-    monkeypatch.setattr(DeviceAllocator, "free_cuda", staticmethod(lambda ptr, device=None, generation=None: None))
+    monkeypatch.setattr(DeviceAllocator, "free_device", staticmethod(lambda ptr, device=None, generation=None: None))
     sizes = [6, 0, 70, 512, 1, 257]
     layout = arena_layout(sizes)
     arena = ComponentArena(layout.total_bytes, 0)

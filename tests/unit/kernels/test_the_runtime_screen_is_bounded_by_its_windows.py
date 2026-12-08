@@ -189,7 +189,7 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.tensor import NBXTensor
     try:
-        DeviceAllocator.empty_cache_pool()
+        DeviceAllocator.release_cached()
     except Exception:                                   # noqa: BLE001
         pass
     need = N_ * CIN * H_ * W_ * 2 * 3 + (1 << 30)       # input, a candidate's traffic, headroom
