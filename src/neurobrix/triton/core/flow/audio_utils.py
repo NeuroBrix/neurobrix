@@ -223,7 +223,6 @@ def postprocess_text_output(ctx: FlowContext) -> None:
 
 def postprocess_audio_output(ctx: FlowContext) -> None:
     """Process TTS output: decode audio tokens or store raw waveform."""
-    device = ctx.primary_device
     defaults = ctx.pkg.defaults
     audio_output_type = defaults.get("audio_output_type")
     generated_ids = ctx.variable_resolver.resolved.get("global.generated_token_ids")
@@ -248,19 +247,11 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
         if "codec.decoder" in ctx.executors:
             return
 
-        from neurobrix.triton.core.module.audio.output_processor import AudioOutputProcessor
-        waveform = AudioOutputProcessor.decode_snac_tokens(
-            generated_ids, vocab_size=vocab_size, device=device,
-        )
-        if waveform.numel() > 1:
-            # Output saving is the CLI's responsibility via
-            # `output_dispatch.save_audio` — it reads
-            # `global.output_audio` from outputs and writes to
-            # args.output / family-aware default. The flow handler
-            # must NOT write directly (that produced a stray
-            # `output_<model>.wav` in cwd regardless of --output).
-            ctx.variable_resolver.resolved["global.output_audio"] = waveform
-            return
+        # The vendor SNAC package is a torch model: the Triton branch never runs it.
+        raise RuntimeError(
+            "ZERO FALLBACK: this container declares SNAC audio tokens but carries no `codec.decoder` component; the "
+            "Triton branch decodes audio tokens only with the codec built into the container. Remedy: the corrected "
+            "container with its codec built in, or run this one with --compiled.")
 
     # Raw waveform output. Triton mode stores the decoder output as an NBXTensor;
     # convert the chosen candidate to torch at this mode boundary (R33: NBX→torch
