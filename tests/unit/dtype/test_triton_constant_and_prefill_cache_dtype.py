@@ -9,7 +9,7 @@ import pytest
 def test_triton_convert_constant_matches_compiled_constant_dtype():
     nbx_dtype_mod = pytest.importorskip("nbxtensor.dtype.nbx_dtype")
     NBXDtype = nbx_dtype_mod.NBXDtype
-    from neurobrix.triton.dtype import TritonDTypeEngine
+    from neurobrix.triton.dtype import TritonDtypeEngine
 
     class _FakeTensor:
         def __init__(self, dt):
@@ -19,14 +19,49 @@ def test_triton_convert_constant_matches_compiled_constant_dtype():
             return _FakeTensor(target)
 
     # graph_dtype=float32, compute_dtype=float16 -> float32 constant converts to float16
-    eng = TritonDTypeEngine(NBXDtype.float16, graph_dtype="float32", stores_fp64=False)
+    eng = TritonDtypeEngine(NBXDtype.float16, graph_dtype="float32", stores_fp64=False)
     out = eng.convert_constant(_FakeTensor(NBXDtype.float32))
     assert out.nbx_dtype == NBXDtype.float16
 
     # graph_dtype=float16, compute_dtype=float16 -> float32 constant (e.g. inv_freq) is preserved
-    eng_half_graph = TritonDTypeEngine(NBXDtype.float16, graph_dtype="float16", stores_fp64=False)
+    eng_half_graph = TritonDtypeEngine(NBXDtype.float16, graph_dtype="float16", stores_fp64=False)
     kept = eng_half_graph.convert_constant(_FakeTensor(NBXDtype.float32))
     assert kept.nbx_dtype == NBXDtype.float32
+
+
+def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
+    nbx_dtype_mod = pytest.importorskip("nbxtensor.dtype.nbx_dtype")
+    NBXDtype = nbx_dtype_mod.NBXDtype
+    from nbxtensor.tensor import NBXTensor
+    import numpy as np
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+
+    class _FakeLoaded:
+        def __init__(self, dt):
+            self.dt = dt
+
+        def to(self, target):
+            return _FakeLoaded(target)
+
+    monkeypatch.setattr(
+        NBXTensor,
+        "from_numpy",
+        staticmethod(lambda arr, dtype=None, device=None: _FakeLoaded(dtype)),
+    )
+
+    ex = GraphExecutor.__new__(GraphExecutor)
+    ex.mode, ex.dtype, ex.device, ex._weights, ex._component_from = "triton", "float16", "cuda:0", {}, None
+    ex._decode_constant_triton = lambda b64, wname, tdata: (np.zeros(2, dtype=np.float32), NBXDtype.float32)
+
+    # graph torch_dtype=float32, compute=float16 -> float32 constant converts to float16
+    ex._dag = {"torch_dtype": "float32"}
+    ex._load_constant_triton("dummy", "c0", {})
+    assert ex._weights["c0"].dt == NBXDtype.float16
+
+    # graph torch_dtype=float16, compute=float16 -> float32 constant preserved
+    ex._dag = {"torch_dtype": "float16"}
+    ex._load_constant_triton("dummy", "c1", {})
+    assert ex._weights["c1"].dt == NBXDtype.float32
 
 
 def test_triton_prefill_sdpa_aligns_qkv_to_cache_dtype(monkeypatch):

@@ -2675,10 +2675,19 @@ class GraphExecutor:
         parse_device_idx = _branch_door.library("nbxtensor.memory.device_transfer", "parse_device_idx")
         decoded = decoded_constant(self, weight_name, lambda: self._decode_constant_triton(b64_data, weight_name, tdata))
         if decoded is not None:     # (array, the dtype its bits are)
+            from neurobrix.core.dtype.config import compiled_constant_dtype, graph_dtype_name
+            parse_dtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
+            _isz = _branch_door.library("nbxtensor.dtype", "itemsize")
             tensor = NBXTensor.from_numpy(decoded[0], dtype=decoded[1],
                                           device=parse_device_idx(self.device))
-            if self._dtype_engine is not None:
-                tensor = self._dtype_engine.convert_constant(tensor)
+            cur = _isz.canonical_name(decoded[1])
+            want = compiled_constant_dtype(
+                cur,
+                parse_dtype(self.dtype).name,
+                graph_dtype_name((self._dag or {}).get("torch_dtype")),
+            )
+            if want != cur and hasattr(tensor, "to"):
+                tensor = tensor.to(parse_dtype(want))
             self._weights[weight_name] = tensor
 
     def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
