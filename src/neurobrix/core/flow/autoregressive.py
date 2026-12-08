@@ -124,8 +124,9 @@ def get_graph_input_name(executor, fallback: str = "x") -> str:
     return fallback
 
 
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.flow.autoregressive, neurobrix.triton.core.flow.autoregressive),
+# SEP-b scaffold: the names of this file bound to a library live in its PyTorch branch copy
+# (neurobrix.pytorch.core.flow.autoregressive; the Triton branch's own is neurobrix.triton.flow.autoregressive),
 # read through the branch door on first use
 from neurobrix.branch_door import forward  # noqa: E402
 
-__getattr__ = forward(__name__)
+__getattr__ = forward(__name__, fixed_side="pytorch")
