@@ -165,8 +165,8 @@ def weight_load_gbps(root: Path, comp: str, gb: float) -> dict:
 
 def vmm_first_replay(device: int):
     """(replay s, child s) of the chunk probe's first replay, made ahead; None where the device has no VMM."""
-    from nbxtensor.memory import trace_replay as T
-    return None if T.vmm_granularity(device) is None else T.first_replay(device)
+    from nbxtensor import inspect as _nbx_inspect
+    return None if _nbx_inspect.vmm_granularity(device) is None else _nbx_inspect.first_vmm_replay(device)
 
 
 def best_of_unconcluded(times) -> Tuple[int, dict]:
@@ -209,11 +209,11 @@ def sweep_chunk(device: int, reps: int, ks: Sequence[int],
     concluded; (its best candidate, its spread) for a sweep where no chunk keeps up with the segments (a busy machine,
     `best_of_unconcluded`, row 167), never a 0 as if measured. On the
     V100 16 GB, quiet: OFF 2.16-2.29 s, 16 MiB 2.7 s, 32 MiB 2.0 s -> 32 MiB (vmm_v100.md)."""
-    from nbxtensor.memory import trace_replay as T
-    gran = T.vmm_granularity(device)
+    from nbxtensor import inspect as _nbx_inspect
+    gran = _nbx_inspect.vmm_granularity(device)
     if gran is None:
         return None, None
-    chunk, times = T.chunk_by_replay(device, gran, ks, reps, off_first=off_first)
+    chunk, times = _nbx_inspect.measure_vmm_chunk(device, gran, ks, reps, off_first=off_first)
     return (chunk, None) if chunk is not None else best_of_unconcluded(times)
 
 

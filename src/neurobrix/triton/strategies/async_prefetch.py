@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, Hashable, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from nbxtensor.memory import NBXStream
+from nbxtensor.memory import Stream as NBXStream
 
 logger = logging.getLogger(__name__)
 

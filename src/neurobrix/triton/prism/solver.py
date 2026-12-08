@@ -4691,7 +4691,7 @@ class PrismSolver:
         # profile (Triton: `triton_stores_fp64`; compiled: `device_supports_fp64`), which refuses
         # no profile. A profile with no device places every component on the host
         # (`cpu_execution`) and Triton has no host compute backend
-        # (`strategies/triton/cpu_execution.py`): the host's own answer is priced, on either branch.
+        # (`triton/strategies/cpu_execution.py`): the host's own answer is priced, on either branch.
         from neurobrix.triton.prism.runtime_widths import TRITON_ENGINES
         if self._mode in TRITON_ENGINES and profile is not None and profile.devices:
             from neurobrix.triton.dtype import profile_triton_stores_fp64
@@ -5363,7 +5363,7 @@ class PrismSolver:
                 pool = min(pool, declared_host)
             return DeviceReading(kind="device", capacity_mb=pool, free_mb=min(free, pool), unified=True,
                                  measured=bool(getattr(host, "measured", False)), source=str(getattr(host, "source", "")))
-        from nbxtensor.device import NoGpuRuntime
+        from nbxtensor.errors import NoGpuRuntime
         try:
             r = read_device_sharing(dev.index)          # a driver that refuses raises DeviceQueryError: the plan refused
             # A card this process has not touched yet holds no context of ours, and the run creates one there the
@@ -8484,8 +8484,8 @@ class PrismSolver:
         ATen CPU dispatcher; `sequential_dispatcher` and CompiledSequence are device-aware).
         The Triton engine never falls back to PyTorch: with a card, a `cpu`-placed component
         keeps its weights on the host and computes on the card (sized there by
-        `_size_host_placement_on_device`); without one, it needs the upstream `triton-cpu`
-        (`triton/cpu_backend.py`), and refuses by name when that is absent.
+        `_size_host_placement_on_device`); without one, it needs the upstream `triton-cpu`,
+        and refuses by name when that is absent.
 
         Activation budget: `sum(component peaks) <= _host_budget_mb(profile)` — the host's
         free reading rounded down onto the commercial ladder, which is where the headroom
@@ -9422,7 +9422,7 @@ class PrismSolver:
         serving session is never persistent (serving/engine.py keeps weights only for an eager
         plan) and the iterative handlers of both engines force-unload each pre_loop component
         after it runs and the loop's before post_loop, while a post_loop component is loaded when
-        it is reached (core/flow/iterative_process.py, triton/flow/iterative_process.py
+        it is reached (pytorch/core/flow/iterative_process.py, triton/flow/iterative_process.py
         `_unload_component`). The phases are the flow's own (`core/flow/base.py
         resident_together`, 38751c12). With several streamed components the largest reserve is
         taken: each is cut against the same budget. A component no phase names — streamed or

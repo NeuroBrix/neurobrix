@@ -2,7 +2,7 @@
 NeuroBrix Runtime Executor
 
 coordinator ONLY: This file coordinates execution flow.
-Flow logic is delegated to flow handlers in core/runtime/flow/.
+Flow logic is delegated to flow handlers in triton/flow/.
 
 ZERO SEMANTIC: Executes flow defined in topology.json mechanically.
 ZERO HARDCODE: All bindings come from topology.json connections.
@@ -339,7 +339,7 @@ class RuntimeExecutor:
         run's sampling generator (graph/run_generator), the stream the scheduler noise comes
         from, never from a second stream on the same seed. A seedless request keeps the
         unseeded draw in each engine, as before."""
-        from nbxtensor.random import rng_stream
+        from nbxtensor import random as rng_stream
         rng_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
 
     @staticmethod
@@ -1408,7 +1408,7 @@ class RuntimeExecutor:
         `_place_component` Strategy 4 (CPU fallback) lands. Also
         triggers for `cpu_execution` so its `prepare_inputs` runs
         consistently — host-resident producer outputs are still
-        torch.Tensors that need explicit `.to('cpu')` if they
+        tensors that need explicit `.to('cpu')` if they
         crossed a graph executor boundary.
 
         P-RUNTIME-HYBRID-DEVICE-DISPATCH 2026-05-12.
@@ -1454,7 +1454,7 @@ class RuntimeExecutor:
     # ========== WEIGHT MANAGEMENT ==========
 
     def _run_temporal_stream(self, comp_name: str, executor, comp_inputs: Dict[str, Any], spec: Dict[str, Any]):
-        """The component's output, computed in the plan's temporal chunks (`core/module/temporal_stream_runner.py`).
+        """The component's output, computed in the plan's temporal chunks (`triton/prism/temporal_stream.py`).
         The two chunk graphs run on piece executors that BORROW the component's loaded weights (one copy, the
         layer-streaming pieces' rule), on its device, in the run's engine."""
         _ts = _branch_door.names("prism", "", "temporal_stream")[0]

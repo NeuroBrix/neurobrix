@@ -24,7 +24,7 @@ from neurobrix.triton.range_census import observe as _observe_census
 # goes through the multi-device path — printing no advice at all (2026-09-18).
 import numpy as np
 
-from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspection, memory as _nbx_memory
+from nbxtensor import DType, Tensor, device as _nbx_device, inspect as _inspection, memory as _nbx_memory
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
 _oom_annotate = _oom_advice.annotate
