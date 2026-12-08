@@ -114,7 +114,6 @@ adapter = [
     "mistral-common>=1.0.0",
     "torchaudio>=2.1.0",
     "librosa>=0.10.0",
-    "snac>=1.0.0",
     "phonemizer>=3.0.0",
     "espeakng-loader>=0.2.0",
 ]

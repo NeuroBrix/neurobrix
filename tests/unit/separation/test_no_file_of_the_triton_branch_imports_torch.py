@@ -31,8 +31,8 @@ def test_no_triton_file_imports_torch_beyond_the_shrinking_list():
 
 
 def test_the_triton_audio_output_runs_no_torch_codec():
-    """A container's audio tokens are decoded on the Triton branch only by the codec built into it; the vendor codec
-    (a torch model) is the PyTorch branch's, and its decode is absent from the Triton copy."""
+    """A container's audio tokens are decoded on the Triton branch only by the codec built into it; no vendor codec
+    decode is in the Triton copy (nor in the PyTorch one)."""
     text = (TRITON / "core" / "module" / "audio" / "output_processor.py").read_text(encoding="utf-8")
     assert "decode_snac_tokens" not in text and "import snac" not in text
     flow = (TRITON / "core" / "flow" / "audio_utils.py").read_text(encoding="utf-8")
