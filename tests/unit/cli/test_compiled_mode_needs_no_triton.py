@@ -189,9 +189,10 @@ def test_the_tiling_interceptors_of_a_pytorch_mode_build_and_run_without_triton(
                                                                                   monkeypatch):
     """A tiled plan with in-place adds and a pixel_shuffle proxy chain imported the NBX kernels' modules (which need
     triton) before asking the tensor's type (core/module/tiling_engine.py): a PyTorch mode on a host without triton
-    met a raw ModuleNotFoundError. The torch tensors take the torch path and give torch's own answer."""
+    met a raw ModuleNotFoundError. The PyTorch engine's own tiling (pytorch/core/module/tiling_engine.py) takes the torch
+    path and gives torch's own answer."""
     torch = torch_first
-    te = _fresh("neurobrix.core.module.tiling_engine")
+    te = _fresh("neurobrix.pytorch.core.module.tiling_engine")
     plan = te.OpLevelTilingPlan("decoder")
     plan.add_inplace_add("add_0", 0)
     spec = {"expand_uid": "e", "clone_uid": "c", "view_uid": "v", "pixel_shuffle_uid": "ps", "bcast_dim": 1,

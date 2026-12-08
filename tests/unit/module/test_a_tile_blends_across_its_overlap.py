@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import torch
 
-from neurobrix.core.module.tiling_engine import TilingEngine
+from neurobrix.pytorch.core.module.tiling_engine import TilingEngine
 
 
 def _run(h, w, video=False):

@@ -25,7 +25,7 @@ from neurobrix.core.flow.base import requests_speech
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.core.runtime.resolution.input_synthesizer import InputSynthesizer
 from neurobrix.core.runtime.resolution.output_extractor import OutputExtractor
-from neurobrix.core.module.tiling_engine import TilingEngine
+from neurobrix.pytorch.core.module.tiling_engine import TilingEngine
 from neurobrix.core.runtime.tensor_compat import is_tensor as _is_tensor, is_torch_tensor
 from neurobrix import branch_door as _branch_door      # Prism's names are asked at the call: the branch is chosen later
 from neurobrix.core.runtime.phase_trace import load_span
@@ -620,7 +620,7 @@ class RuntimeExecutor:
         # when single-op overflow is detected (e.g. Sana 4Kpx VAE).
         op_tiling_plans = getattr(self.plan, 'runtime_op_tiling', None) or {}
         if op_tiling_plans:
-            from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+            from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine
             for comp_name, op_plan in op_tiling_plans.items():
                 if components is not None and comp_name not in components:
                     continue

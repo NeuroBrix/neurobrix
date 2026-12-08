@@ -1,22 +1,167 @@
-"""Band-streamed residual chain — the COMPILED (torch) half.
+"""Band-streamed residual chain — the PyTorch engine's, on torch (the Triton engine has its own): the sentinel a chain
+intermediate answers, the chain weights read from the DAG and the executor's weights, and the band-streamed compute.
 
-Split out of `residual_chain.py` on 2026-09-03. The two halves — this one and
-the R33-pure `band_streamed_chain_nbx` — lived in one module, whose
-module-level `import torch` therefore reached the triton branch through every
-consumer of the NBX variant. Dormant on the paths measured, but the import was
-unconditional, and dormant is not absent.
+The chain pattern (detected by `OpLevelTilingEngine._detect_residual_chains`, validated on Sana 4Kpx VAE DC-AE blocks):
 
-Nothing here is called from the triton path: `tiling_engine` selects the NBX
-variant in triton and triton_sequential modes and only imports this module in
-the compiled branch.
+    T_base (fork output)
+      |
+      |--- (chain): conv -> silu -> conv -> permute -> rms_norm -> add -> permute
+      |
+      +--- merge_add: chain_output + T_base = output
+
+Band by band along H: T_base sliced with the conv halo, the chain run on the band, the halo trimmed, the band added
+into T_base in place. Live footprint per band: T_base (full) + ~1 band intermediate.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import torch
 import torch.nn.functional as F
+
+
+class ChainSentinel:
+    """Zero-allocation sentinel returned by chain intermediate interceptors. Carries no real data — the merge
+    interceptor reads the precomputed merge output from the chain registry."""
+
+    __slots__ = ("chain_id", "shape", "dtype", "device")
+
+    def __init__(self, chain_id, shape, dtype, device):
+        self.chain_id = chain_id
+        self.shape = tuple(shape)
+        self.dtype = dtype
+        self.device = device
+
+    @property
+    def ndim(self):
+        return len(self.shape)
+
+    def nbytes(self) -> int:
+        """The bytes held: none (a slot's value answers one call, whatever it is)."""
+        return 0
+
+    def __repr__(self):
+        return f"ChainSentinel(chain_id={self.chain_id}, shape={self.shape})"
+
+
+def _arg_ints(arg) -> Optional[List[int]]:
+    """The ints of a `list` argument of the DAG, None for any other argument."""
+    if isinstance(arg, dict) and arg.get("type") == "list":
+        return [int(v) if isinstance(v, int) else int(v.get("value", 1)) for v in arg.get("value", [])]
+    return None
+
+
+def _arg_scalar(arg) -> Any:
+    """The value of a `scalar` argument of the DAG, None for any other argument."""
+    if isinstance(arg, dict) and arg.get("type") == "scalar":
+        return arg.get("value")
+    return None
+
+
+def _param(tid: Any, weights: Dict[str, Any]) -> Tuple[bool, Any]:
+    """(whether `tid` names a `param::` weight, that weight or None when the executor holds none of the name)."""
+    if isinstance(tid, str) and tid.startswith("param::"):
+        return True, weights.get(tid[len("param::"):])
+    return False, None
+
+
+def _conv_entry(op: Dict[str, Any], weights: Dict[str, Any], out: Dict[str, Any], n: int) -> bool:
+    """Fill conv `n`'s weight, bias, stride, padding, dilation and groups; False when its weight is not held."""
+    in_tids = op.get("input_tensor_ids", [])
+    if len(in_tids) >= 2:                       # input_tensor_ids: [activation, weight, optional bias]
+        named, w = _param(in_tids[1], weights)
+        if named:
+            if w is None:
+                return False
+            out[f"conv{n}_weight"] = w
+    if len(in_tids) >= 3:
+        named, b = _param(in_tids[2], weights)
+        if named:
+            out[f"conv{n}_bias"] = b
+    # args: [act, w, b, stride, padding, dilation, transposed, output_padding, groups]
+    args = op.get("attributes", {}).get("args", [])
+    for i, key in ((3, "stride"), (4, "padding"), (5, "dilation")):
+        if len(args) >= i + 1:
+            v = _arg_ints(args[i])
+            if v:
+                out[f"conv{n}_{key}"] = v
+    if len(args) >= 9:
+        v = _arg_scalar(args[8])
+        if isinstance(v, int):
+            out[f"conv{n}_groups"] = v
+    return True
+
+
+def _norm_entry(op: Dict[str, Any], weights: Dict[str, Any], out: Dict[str, Any]) -> bool:
+    """Fill the rms_norm's weight and eps; False when its weight is not held."""
+    in_tids = op.get("input_tensor_ids", [])
+    if len(in_tids) >= 2:
+        named, w = _param(in_tids[1], weights)
+        if named:
+            if w is None:
+                return False
+            out["norm_weight"] = w
+    for arg in op.get("attributes", {}).get("args", []):
+        if isinstance(arg, dict) and arg.get("type") == "scalar":
+            v = arg.get("value")
+            if isinstance(v, float):
+                out["norm_eps"] = v
+                break
+    return True
+
+
+def _permute_entry(op: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """Record the chain's NCHW -> NHWC or NHWC -> NCHW permutation."""
+    args = op.get("attributes", {}).get("args", [])
+    if len(args) >= 2 and isinstance(args[1], dict) and args[1].get("type") == "list":
+        perm = [int(v.get("value", 0)) if isinstance(v, dict) else int(v) for v in args[1].get("value", [])]
+        if perm == [0, 2, 3, 1]:
+            out["permute_forward"] = perm
+        elif perm == [0, 3, 1, 2]:
+            out["permute_backward"] = perm
+
+
+def resolve_chain_weights(chain_spec: Dict[str, Any], dag: Dict[str, Any], weights: Dict[str, Any]) -> Dict[str, Any]:
+    """The weight tensors and arguments each chain op needs, shaped for `band_streamed_chain_torch`: the chain ops'
+    `param::*` inputs (from the DAG) taken from the executor's `weights`, their convolution / norm / permutation
+    arguments from the DAG. `{}` when a required weight cannot be resolved (the caller refuses the chain by name)."""
+    ops = dag.get("ops", {})
+    out: Dict[str, Any] = {
+        "conv1_weight": None, "conv1_bias": None,
+        "conv1_padding": [1, 1], "conv1_stride": [1, 1],
+        "conv1_dilation": [1, 1], "conv1_groups": 1,
+        "conv2_weight": None, "conv2_bias": None,
+        "conv2_padding": [1, 1], "conv2_stride": [1, 1],
+        "conv2_dilation": [1, 1], "conv2_groups": 1,
+        "norm_weight": None, "norm_eps": 1e-6,
+        "post_norm_bias": None,
+        "permute_forward": [0, 2, 3, 1],
+        "permute_backward": [0, 3, 1, 2],
+    }
+    conv_idx = 0
+    for uid in chain_spec["chain_uids"]:
+        op = ops.get(uid, {})
+        op_type = op.get("op_type", "")
+        if op_type == "aten::convolution":
+            if not _conv_entry(op, weights, out, conv_idx + 1):
+                return {}
+            conv_idx += 1
+        elif op_type == "custom::rms_norm":
+            if not _norm_entry(op, weights, out):
+                return {}
+        elif op_type == "aten::add":
+            # the post-rms_norm bias add, a learnable shift: input_tensor_ids [activation, bias_param]
+            in_tids = op.get("input_tensor_ids", [])
+            if len(in_tids) >= 2:
+                named, b = _param(in_tids[1], weights)
+                if named:
+                    out["post_norm_bias"] = b
+        elif op_type == "aten::permute":
+            _permute_entry(op, out)
+    if out["conv1_weight"] is None or out["conv2_weight"] is None:
+        return {}
+    return out
 
 
 def band_streamed_chain_torch(

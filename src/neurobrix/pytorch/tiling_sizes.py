@@ -1,7 +1,7 @@
 """The PyTorch branch's tiling sizes: every size a compiled or sequential run's memory split is cut by.
 
 One module for the PyTorch branch's planner and its runtime alike — `pytorch/prism` prices with it, the compiled
-TilingEngine (core/module/tiling_engine.py, through the branch door), the compiled attention's chunks
+TilingEngine (pytorch/core/module/tiling_engine.py), the compiled attention's chunks
 (pytorch/prism/attention_scratch.chunk_plan, run by pytorch/core/runtime/graph/device_attention.py) and the compiled
 paged KV cache's page size (core/module/cache/factory.py) cut with it: the plan and the run read one rule.
 

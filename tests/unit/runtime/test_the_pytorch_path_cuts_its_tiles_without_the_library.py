@@ -30,11 +30,12 @@ LIBRARY_TILING = ("nbxtensor.ops.tiling_sizes", "nbxtensor.ops.tiling_policy", "
 #: the PyTorch path's files that size tiles, attention chunks or KV pages
 PYTORCH_PATH = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/prism/solver.py",
                 "pytorch/prism/profiler.py", "pytorch/prism/attention_scratch.py", "core/module/tiling_engine.py",
-                "pytorch/core/runtime/graph/device_attention.py", "pytorch/core/module/cache/factory.py",
-                "pytorch/core/runtime/graph/paged_kv_cache.py")
+                "pytorch/core/module/tiling_engine.py", "pytorch/core/runtime/graph/device_attention.py",
+                "pytorch/core/module/cache/factory.py", "pytorch/core/runtime/graph/paged_kv_cache.py")
 
 #: those that only a PyTorch run reaches: they import their own side directly, never the other one nor the door
-COMPILED_ONLY = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/core/runtime/graph/device_attention.py",
+COMPILED_ONLY = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/core/module/tiling_engine.py",
+                 "pytorch/core/runtime/graph/device_attention.py",
                  "pytorch/core/module/cache/factory.py", "pytorch/core/runtime/graph/paged_kv_cache.py")
 
 
@@ -103,8 +104,8 @@ _CHILD = textwrap.dedent("""
     from neurobrix import branch_door
     assert branch_door.choose("compiled") == "pytorch"
 
-    # the TilingEngine: its overlap, the chunked conv3d, the residual chain and in-place thresholds
-    from neurobrix.core.module import tiling_engine as te
+    # the PyTorch engine's TilingEngine: its overlap, the chunked conv3d, the residual chain and in-place thresholds
+    from neurobrix.pytorch.core.module import tiling_engine as te
     tsz = branch_door.module("tiling_sizes")
     assert tsz.__name__ == "neurobrix.pytorch.tiling_sizes", tsz.__name__
     x, w = torch.randn(1, 2, 5, 4, 4, dtype=torch.float64), torch.randn(3, 2, 3, 3, 3, dtype=torch.float64)

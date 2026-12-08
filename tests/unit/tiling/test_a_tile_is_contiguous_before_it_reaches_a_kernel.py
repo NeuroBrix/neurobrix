@@ -34,7 +34,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from neurobrix.core.module.tiling_engine import TilingEngine  # noqa: E402
+from neurobrix.pytorch.core.module.tiling_engine import TilingEngine  # noqa: E402
 
 
 def _engine(tile_size=32, t_tile=None):

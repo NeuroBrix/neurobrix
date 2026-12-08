@@ -19,15 +19,16 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
-
 torch = pytest.importorskip("torch")
+
+# the PyTorch engine's own tiling for the torch tensors; the NBX case below asks the shared one the Triton engine uses
+from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine  # noqa: E402
 
 GB = 1024 * 1024 * 1024
 
 
-def _interceptor(min_bytes=GB):
-    return OpLevelTilingEngine.build_inplace_unary_interceptor(
+def _interceptor(min_bytes=GB, engine=OpLevelTilingEngine):
+    return engine.build_inplace_unary_interceptor(
         "aten::leaky_relu", min_bytes)
 
 
@@ -65,24 +66,19 @@ def test_a_noncontiguous_big_torch_tensor_falls_out_of_place():
 
 
 def test_the_nbx_path_is_unchanged_below_and_above():
-    """The NBX branch: below → out-of-place, above+contiguous → out=x."""
-    calls = []
-
-    class _FakeNBX:
-        # stands in for NBXTensor via isinstance? No — the interceptor checks
-        # isinstance(x, NBXTensor). Use the real type with a tiny tensor.
-        pass
-
+    """The NBX branch (the shared tiling the Triton engine uses): below → out-of-place, above+contiguous → out=x. The
+    interceptor checks isinstance(x, NBXTensor): the real type, with a tiny tensor."""
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.memory.allocator import DeviceAllocator
     if DeviceAllocator.device_count() <= 0:
         pytest.skip("the NBX branch needs a device the wrapper can launch on")
     import numpy as np
+    from neurobrix.core.module.tiling_engine import OpLevelTilingEngine as SharedEngine
     x = NBXTensor.from_numpy(np.random.randn(8, 16).astype(np.float32))
-    fn_small = _interceptor(min_bytes=GB)
+    fn_small = _interceptor(min_bytes=GB, engine=SharedEngine)
     out = fn_small(x, 0.01)                       # below threshold: out-of-place
     assert out.data_ptr() != x.data_ptr()
-    fn_big = _interceptor(min_bytes=1)
+    fn_big = _interceptor(min_bytes=1, engine=SharedEngine)
     x2 = NBXTensor.from_numpy(np.random.randn(8, 16).astype(np.float32))
     out2 = fn_big(x2, 0.01)                       # above + contiguous: in place
     assert out2.data_ptr() == x2.data_ptr()
