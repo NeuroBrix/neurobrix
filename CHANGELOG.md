@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-download placement planning (`neurobrix plan <target> --json` and `/v1/plan`)**: inspect memory requirements, card capacity, placement strategy, and slow-plan consent from a local `.nbx` container, a compact `plan-inputs` payload, or the registry before downloading or loading model weights.
 
 ### Changed
+- **`neurobrix setup` plans the Triton engine in one place**: the PyTorch engine's setup planner hands a Triton plan to the Triton engine's planner instead of keeping its own copy, so the Apple GPU wheel check runs only on the Triton side
 - **The PyTorch engine keeps its own dtype map**: the map from a dtype name to a torch dtype and the graph dtype parse with its half-precision remap now live in the PyTorch engine alone; the common dtype rules carry names only and never load torch
 - **The PyTorch engine's own code holds no Triton paths**: its copies of the vendor tiling, the text and audio output steps, the list-batched denoiser step and the tiled convolutions now work on torch tensors only, and the Triton-only measurements its hardware detection carried (the Triton runtime base, the growth reading, the census explainer) are left to the Triton engine.
 - Stored kernel settings and the certification tools name each kernel by the name it declares in the library; served settings are unchanged.
