@@ -1214,13 +1214,6 @@
     "src/neurobrix/triton/core/module/audio/output_processor.py -> torch",
     "src/neurobrix/triton/core/module/autoregressive/samplers.py -> torch",
     "src/neurobrix/triton/core/module/cache/factory.py -> torch",
-    "src/neurobrix/triton/core/module/scheduler/consistency/lcm.py -> torch",
-    "src/neurobrix/triton/core/module/scheduler/diffusion/ddim.py -> torch",
-    "src/neurobrix/triton/core/module/scheduler/diffusion/euler.py -> torch",
-    "src/neurobrix/triton/core/module/scheduler/flow/flow_euler.py -> torch",
-    "src/neurobrix/triton/core/module/scheduler/utils/helpers.py -> torch",
-    "src/neurobrix/triton/core/module/scheduler/utils/noise_schedules.py -> torch",
-    "src/neurobrix/triton/core/module/scheduler/utils/timestep_utils.py -> torch",
     "src/neurobrix/triton/core/module/text/processor.py -> torch",
     "src/neurobrix/triton/core/module/vendor_tiling.py -> torch",
     "src/neurobrix/triton/core/runtime/executor.py -> torch",
@@ -1383,14 +1376,6 @@
      17,
      5
     ],
-    "src/neurobrix/triton/core/module/scheduler/diffusion/ddim.py::DDIMScheduler.step": [
-     86,
-     2
-    ],
-    "src/neurobrix/triton/core/module/scheduler/diffusion/euler.py::EulerAncestralDiscreteScheduler.step": [
-     69,
-     3
-    ],
     "src/neurobrix/triton/core/module/vendor_tiling.py::mask_sum": [
      38,
      6
@@ -1431,18 +1416,6 @@
    "src/neurobrix/triton/core/module/autoregressive/samplers.py": "src/neurobrix/pytorch/core/module/autoregressive/samplers.py",
    "src/neurobrix/triton/core/module/cache/__init__.py": "src/neurobrix/pytorch/core/module/cache/__init__.py",
    "src/neurobrix/triton/core/module/cache/factory.py": "src/neurobrix/pytorch/core/module/cache/factory.py",
-   "src/neurobrix/triton/core/module/scheduler/__init__.py": "src/neurobrix/pytorch/core/module/scheduler/__init__.py",
-   "src/neurobrix/triton/core/module/scheduler/consistency/__init__.py": "src/neurobrix/pytorch/core/module/scheduler/consistency/__init__.py",
-   "src/neurobrix/triton/core/module/scheduler/consistency/lcm.py": "src/neurobrix/pytorch/core/module/scheduler/consistency/lcm.py",
-   "src/neurobrix/triton/core/module/scheduler/diffusion/__init__.py": "src/neurobrix/pytorch/core/module/scheduler/diffusion/__init__.py",
-   "src/neurobrix/triton/core/module/scheduler/diffusion/ddim.py": "src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py",
-   "src/neurobrix/triton/core/module/scheduler/diffusion/euler.py": "src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py",
-   "src/neurobrix/triton/core/module/scheduler/flow/__init__.py": "src/neurobrix/pytorch/core/module/scheduler/flow/__init__.py",
-   "src/neurobrix/triton/core/module/scheduler/flow/flow_euler.py": "src/neurobrix/pytorch/core/module/scheduler/flow/flow_euler.py",
-   "src/neurobrix/triton/core/module/scheduler/utils/__init__.py": "src/neurobrix/pytorch/core/module/scheduler/utils/__init__.py",
-   "src/neurobrix/triton/core/module/scheduler/utils/helpers.py": "src/neurobrix/pytorch/core/module/scheduler/utils/helpers.py",
-   "src/neurobrix/triton/core/module/scheduler/utils/noise_schedules.py": "src/neurobrix/pytorch/core/module/scheduler/utils/noise_schedules.py",
-   "src/neurobrix/triton/core/module/scheduler/utils/timestep_utils.py": "src/neurobrix/pytorch/core/module/scheduler/utils/timestep_utils.py",
    "src/neurobrix/triton/core/module/text/__init__.py": "src/neurobrix/pytorch/core/module/text/__init__.py",
    "src/neurobrix/triton/core/module/text/processor.py": "src/neurobrix/pytorch/core/module/text/processor.py",
    "src/neurobrix/triton/core/module/vendor_tiling.py": "src/neurobrix/pytorch/core/module/vendor_tiling.py",

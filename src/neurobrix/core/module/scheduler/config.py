@@ -148,7 +148,7 @@ class SchedulerConfig:
 
 
 class DDIMSchedulerConfig:
-    """Config validation for DDIM/DDPM schedulers.
+    """Config validation for DDIM schedulers.
 
     DDIM only needs core diffusion parameters — NOT DPM++-specific keys
     like algorithm_type, solver_type, solver_order which are meaningless
