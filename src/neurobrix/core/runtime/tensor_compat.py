@@ -36,12 +36,12 @@ def is_torch_tensor(x: Any) -> bool:
 
 
 def is_nbx_tensor(x: Any) -> bool:
-    """True for an NBXTensor (the kernel layer is imported lazily)."""
+    """True for an nbxtensor.Tensor (the kernel layer is imported lazily)."""
     try:
-        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
+        Tensor = branch_door.library("nbxtensor", "Tensor")
     except ImportError:
         return False
-    return isinstance(x, NBXTensor)
+    return isinstance(x, Tensor)
 
 
 def is_tensor(x: Any) -> bool:
