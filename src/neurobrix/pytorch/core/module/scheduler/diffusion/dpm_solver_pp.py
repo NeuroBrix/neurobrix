@@ -1,4 +1,4 @@
-# core/scheduler/diffusion/dpm_solver_pp.py
+# pytorch/core/module/scheduler/diffusion/dpm_solver_pp.py
 """
 DPM-Solver++ Scheduler - ZERO FALLBACK.
 

@@ -1,4 +1,4 @@
-# core/scheduler/flow/flow_euler.py
+# pytorch/core/module/scheduler/flow/flow_euler.py
 """
 Flow Euler Scheduler for Flux and SD3.
 

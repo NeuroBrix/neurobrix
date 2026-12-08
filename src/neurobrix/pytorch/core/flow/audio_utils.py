@@ -253,11 +253,9 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
             "PyTorch branch decodes audio tokens only with the codec built into the container. Remedy: the corrected "
             "container with its codec built in.")
 
-    # Raw waveform output. Triton mode stores the decoder output as an NBXTensor;
-    # convert the chosen candidate to torch at this mode boundary (R33: NBX→torch
-    # only at the boundary) so the CLI save / crop see a torch waveform. Shape is
-    # read WITHOUT converting (NBXTensor exposes `.shape`), so only the matching
-    # waveform is materialised — non-waveform NBX outputs are never copied.
+    # Raw waveform output: the decoder's torch tensor, kept as it is (the output
+    # boundary reads it). Shape is read first, so only the matching waveform is
+    # taken; non-waveform outputs are left untouched.
     def _wave_shape(val):
         return tuple(getattr(val, "shape", ()) or ())
 

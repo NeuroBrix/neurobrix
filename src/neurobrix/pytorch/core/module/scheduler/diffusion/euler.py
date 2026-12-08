@@ -1,4 +1,4 @@
-# core/scheduler/diffusion/euler.py
+# pytorch/core/module/scheduler/diffusion/euler.py
 """
 Euler Discrete Scheduler.
 
