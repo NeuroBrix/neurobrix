@@ -47,7 +47,7 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
         from neurobrix.core.memory.manager import release_flow_memory
         release_flow_memory(device)
         return
-    from nbxtensor.memory.memory_pool import release_flow_memory     # the Triton branch's own (R33: no torch there)
+    from nbxtensor.memory import release_flow_memory     # the Triton branch's own (R33: no torch there)
     release_flow_memory(device)
     if component_released:
         import re

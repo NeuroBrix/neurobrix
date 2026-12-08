@@ -23,9 +23,8 @@ from typing import Any, Dict, List, Optional
 import os
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
-from nbxtensor.memory.device_transfer import parse_device_idx, transfer_tensor
-from nbxtensor.random.seeded_draw import apply_repetition_penalty, draw_from_probabilities
+from nbxtensor.memory import parse_device_idx, release_flow_memory, transfer_tensor
+from nbxtensor.random import apply_repetition_penalty, draw_from_probabilities
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 from nbxtensor import device as _nbx_device

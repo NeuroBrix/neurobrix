@@ -25,9 +25,8 @@ from typing import Any, Dict, List, Optional
 
 from neurobrix.triton.neurotax import SynonymRegistry
 from nbxtensor import Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
-from nbxtensor.memory.device_transfer import parse_device_idx
-from nbxtensor.random.seeded_draw import draw_from_masked_logits
+from nbxtensor.memory import parse_device_idx, release_flow_memory
+from nbxtensor.random import draw_from_masked_logits
 
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of

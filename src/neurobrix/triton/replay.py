@@ -51,7 +51,7 @@ import os
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
-from nbxtensor.memory.step_stabilizer import StepStabilizer
+from nbxtensor.memory import StepStabilizer
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)

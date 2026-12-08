@@ -12,9 +12,8 @@ import numpy as np
 from typing import Any, Dict, List, Optional
 
 from nbxtensor import Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
-from nbxtensor.memory.device_transfer import parse_device_idx
-from nbxtensor.random.seeded_draw import draw_from_probabilities as _sample_token_np   # a census shadow replaces it
+from nbxtensor.memory import parse_device_idx, release_flow_memory
+from nbxtensor.random import draw_from_probabilities as _sample_token_np   # a census shadow replaces it
 
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of

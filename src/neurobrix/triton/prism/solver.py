@@ -170,7 +170,7 @@ def _held_weight_sizes(comp, compute_dtype, exclude=frozenset()) -> Optional[Lis
         return None
     from neurobrix.core.runtime.expert_files import held_dtype
     from neurobrix.triton.strategies.expert_store import expert_dtype_reader
-    from nbxtensor.memory.layout import tensor_nbytes
+    from nbxtensor.memory import tensor_nbytes
     sizes = []
     for name, _stored, shape, dtype in entries:
         if name in exclude:
@@ -4340,7 +4340,7 @@ class PrismSolver:
             arena_bytes = dense_arena_bytes = None
             from neurobrix.triton.prism.host_footprint import engine_of as _engine_of
             if _engine_of(getattr(self, "_mode", "compiled")) == "triton":
-                from nbxtensor.memory.layout import arena_layout
+                from nbxtensor.memory import arena_layout
                 _held = _held_weight_sizes(_executed, comp_dtype_str)
                 arena_bytes = None if _held is None else arena_layout(_held).total_bytes
                 _topo = self._expert_topology.get(comp.name)

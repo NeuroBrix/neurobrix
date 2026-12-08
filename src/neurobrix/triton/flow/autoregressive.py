@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Tuple
 import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.dtype import parse_dtype
-from nbxtensor.memory.device_transfer import parse_device_idx, transfer_tensor
+from nbxtensor.memory import parse_device_idx, transfer_tensor
 
 from neurobrix.triton.generator import TritonGenerator
 from neurobrix.triton.session import TritonLMSession
@@ -125,7 +125,7 @@ def paged_kv_cache(kv_params: Dict[str, Any], kv_plan):
     file (the derivation the compiled engine takes too); a reallocation of its pools retires the replay plans
     recorded against the old addresses (`triton/replay`)."""
     from neurobrix.core.state.price import paged_cache_params
-    from nbxtensor.dtype.itemsize import itemsize
+    from nbxtensor.dtype import itemsize
     from nbxtensor.backend.device_files import in_force
     from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
     from nbxtensor.memory import PagedKVCache
@@ -206,7 +206,7 @@ class TritonAutoregressiveHandler:
         # stamp per phase boundary; the prefill stamp waits for the GPU.
         # R30 mirror of core/flow/autoregressive.py.
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
-        from nbxtensor.memory.device_transfer import parse_device_idxs as _pdi
+        from nbxtensor.memory import parse_device_idxs as _pdi
 
         def _dev_sync():  # every device of the (possibly compound) primary device
             prev = _nbx_device.current()
@@ -359,7 +359,7 @@ class TritonAutoregressiveHandler:
                 self._unload_component_weights(session_lm_name(gen_info, self.ctx.executors))
             session.cleanup(keep_cache=kv_session is not None)
         if kv_session is not None:
-            from nbxtensor.memory.kv_session import held_ids
+            from nbxtensor.memory import held_ids
             kv_session.record(held_ids(prompt_ids, generated_tokens, session.get_cache_len()), start,
                               len(prompt_ids), session.prefilled_rows, session.padded_rows)
         return self._resolved_with_the_prefilled_ids(input_ids)

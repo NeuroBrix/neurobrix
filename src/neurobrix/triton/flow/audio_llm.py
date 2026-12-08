@@ -28,7 +28,7 @@ from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sa
 from neurobrix.core.flow.shared_steps import AudioLLMSteps   # the steps both branches share
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
+from nbxtensor.memory import release_flow_memory
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 _log = logging.getLogger(__name__)

@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
+from nbxtensor.memory import release_flow_memory
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.flow.iterative_steps import IterativeSteps, _dump_final_latent, required_num_steps   # the steps both branches share

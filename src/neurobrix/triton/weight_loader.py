@@ -34,7 +34,7 @@ from neurobrix.nbx.weight_presence import (   # noqa: F401 — re-exported for t
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 from nbxtensor.memory import pin_host_buffer
-from nbxtensor.memory.layout import arena_layout
+from nbxtensor.memory import arena_layout
 _log = logging.getLogger(__name__)
 
 

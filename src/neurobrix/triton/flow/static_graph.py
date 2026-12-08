@@ -8,7 +8,7 @@ No torch imports in this file.
 
 from typing import Any, Callable, Dict, Optional
 
-from nbxtensor.memory.memory_pool import release_flow_memory
+from nbxtensor.memory import release_flow_memory
 from neurobrix.core.flow.shared_steps import StaticGraphSteps   # the steps both branches share
 
 

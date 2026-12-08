@@ -255,7 +255,7 @@ def _hold_experts_on_cards(z3: Any, component_name: str, executor: Any, seq: Any
     held: Dict[str, Any] = {}
     holders = []
     for card, lay in sorted(per_card.items()):
-        from nbxtensor.memory.expert_slots import HeldExperts
+        from nbxtensor.memory import HeldExperts
         holder = HeldExperts(_parse_device(card)[1], lay)
         holders.append(holder)
         for key in lay:

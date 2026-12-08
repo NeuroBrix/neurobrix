@@ -32,7 +32,7 @@ from typing import Any, Dict
 import numpy as np
 
 from nbxtensor import Tensor
-from nbxtensor.random.seeded_draw import seeded_gaussian
+from nbxtensor.random import seeded_gaussian
 from neurobrix.triton.flow.speech import SpeechLeg   # the speech leg's plumbing, the same
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.shared_steps import require_contract

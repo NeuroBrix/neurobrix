@@ -43,7 +43,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix import decode_progress, decode_stop
 import nbxtensor
 from nbxtensor import Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
+from nbxtensor.memory import release_flow_memory
 from neurobrix.triton.flow.audio_llm import (
     TritonAudioLLMEngine,   # its dtype, embedding and output helpers, the same
 )

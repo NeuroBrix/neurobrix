@@ -24,8 +24,7 @@ from typing import Any, Dict, List, Optional
 
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
-from nbxtensor.memory.device_transfer import parse_device_idx
+from nbxtensor.memory import parse_device_idx, release_flow_memory
 from neurobrix.core.flow.shared_steps import RNNTSteps, joint_role   # the steps both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging

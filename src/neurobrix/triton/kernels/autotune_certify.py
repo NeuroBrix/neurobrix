@@ -1473,7 +1473,7 @@ def _release_between_keys() -> None:
     11.0 GiB was refused on a 15.8 GiB card with `live_tracked=5632MB` still resident from
     the key before it. The same day, a drain looked up by guessed names resolved to nothing
     and a whole Apple campaign ran with it inert: the library's release is called by name."""
-    from nbxtensor.memory.memory_pool import release_flow_memory
+    from nbxtensor.memory import release_flow_memory
     release_flow_memory()
 
 

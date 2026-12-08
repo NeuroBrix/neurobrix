@@ -26,13 +26,10 @@ import numpy as np
 
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspection, memory as _nbx_memory
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
-from nbxtensor.memory.device_transfer import needs_move, transfer_tensor   # both transfer walkers (args, kwargs)
+from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, transfer_tensor   # both transfer walkers (args, kwargs)
 from nbxtensor.memory.oom_advice import annotate as _oom_annotate
 from nbxtensor.backend.runtime import invalidate_current_device_cache
 from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_drain_policy
-
-from nbxtensor.memory.deferred_frees import DeferredFrees
-from nbxtensor.memory.memory_pool import break_aliases
 from .symbols import SymbolResolver, impossible_extent_context
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
@@ -2057,7 +2054,7 @@ class TritonSequence(SequenceSteps):
                 # A block whose experts another card holds whole (S3, `expert_store._hold_experts_on_cards`): the
                 # hidden state and the routing cross to that card, the op runs there against resident weights (no
                 # store), and its result comes back to the hidden state's card.
-                from nbxtensor.memory.device_transfer import transfer_tensor as _xfer_card
+                from nbxtensor.memory import transfer_tensor as _xfer_card
                 from neurobrix.core.device_utils import _parse_device as _pd
                 _card = _pd(_held[0])[1]
                 _hs = arena[_hs_slot]

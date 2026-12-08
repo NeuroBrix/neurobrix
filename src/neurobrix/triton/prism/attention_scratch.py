@@ -143,7 +143,7 @@ def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
     over the cached keys (`keys_met`): its explicit mask made dense, the keys and values gathered from the pages as
     buffers of their own, at the dearest key length. Its route is a step function of the key length and, within one
     step, what it holds only grows with the keys: the dearest is the last length of a step, computed once per shape."""
-    from nbxtensor.ops import attention_wrappers as _aw
+    from nbxtensor import tuning as _tuning
     from nbxtensor.ops import launch_keys as _lk
     from nbxtensor.ops.operand import Spec
     takes, dearest = {}, {}                          # (device route, head dim) -> the unit runs its flash; chunk prices
@@ -152,7 +152,7 @@ def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
         budget, min_rows, max_chunks, unit = routes[i]
         if (i, D) not in takes:
             takes[(i, D)] = _lk.unit_flash_takes(D, unit_dtype, unit_dtype, unit_dtype, unit)
-        return _lk.sdpa_route(b, h, tq, tk, D, Dv, budget, min_rows, max_chunks, unit_flash=takes[(i, D)])
+        return _tuning.sdpa_route(b, h, tq, tk, D, Dv, budget, min_rows, max_chunks, unit_flash=takes[(i, D)])
 
     def at(b, h, tq, tk, D, Dv, hk, mask, gathered):
         # the math route's buffers as the wrapper takes them (`attention_wrappers.math_attention_cost` /
@@ -168,8 +168,8 @@ def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
             if route == "flash":
                 continue
             facts = dict(native_bf16=native_bf16[i], force_accum=False, contract_half=False, unit=routes[i][3])
-            cost = (_aw.math_attention_cost(q, k, v, m, False, **facts) if route == "math"
-                    else _aw.chunked_math_attention_cost(q, k, v, rows, m, False, **facts))
+            cost = (_tuning.math_attention_cost(q, k, v, m, False, **facts) if route == "math"
+                    else _tuning.chunked_math_attention_cost(q, k, v, rows, m, False, **facts))
             worst = max(worst, cost.peak_bytes - sum(x.nbytes for x in cost.outputs))
         return worst + (k.nbytes + v.nbytes if gathered else 0)
 

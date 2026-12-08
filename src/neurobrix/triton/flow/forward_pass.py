@@ -9,7 +9,7 @@ No torch imports in this file.
 import numpy as np
 from typing import Any, Dict, Optional
 
-from nbxtensor.memory.memory_pool import release_flow_memory
+from nbxtensor.memory import release_flow_memory
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import neurobrix.kernels.torch_interop as _torch_interop
 

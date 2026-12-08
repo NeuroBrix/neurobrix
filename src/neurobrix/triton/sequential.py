@@ -14,7 +14,7 @@ import nbxtensor as nt
 from nbxtensor import DType
 from nbxtensor.dtype import parse_dtype, has_native_bf16 as _has_bf16
 from nbxtensor.ops.dispatch import dispatch as kernel_dispatch
-from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
+from nbxtensor.nn import functional as _nbx_nn_functional
 from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
 
 from .symbols import SymbolResolver
@@ -321,9 +321,9 @@ class TritonSequentialDispatcher:
             dropout_p = float(_pos_or_kw(3, "dropout_p", 0.0))
             is_causal = bool(_pos_or_kw(4, "is_causal", False))
             scale = kw.get("scale", None)
-            output = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(
+            output = _nbx_nn_functional.scaled_dot_product_attention(
                 q, k, v, dropout_p=dropout_p, is_causal=is_causal, scale=scale,
-                k_pre_transposed=k_pre_transposed)
+                k_pre_transposed=bool(k_pre_transposed))
             lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
                            dtype=DType.float32,
                            device=f"cuda:{self.device_idx}")
@@ -339,11 +339,11 @@ class TritonSequentialDispatcher:
             dropout_p = _pos_or_kw(5, "dropout_p", 0.0)
             is_causal = _pos_or_kw(6, "is_causal", False)
             scale = _pos_or_kw(7, "scale", None)
-            output = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(
+            output = _nbx_nn_functional.scaled_dot_product_attention(
                 q, k, v, attn_mask=attn_mask,
                 dropout_p=float(dropout_p) if not isinstance(dropout_p, float) else dropout_p,
                 is_causal=bool(is_causal) if not isinstance(is_causal, bool) else is_causal,
-                scale=scale, k_pre_transposed=k_pre_transposed)
+                scale=scale, k_pre_transposed=bool(k_pre_transposed))
             lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
                            dtype=DType.float32,
                            device=f"cuda:{self.device_idx}")
@@ -357,11 +357,11 @@ class TritonSequentialDispatcher:
         dropout_p = _pos_or_kw(4, "dropout_p", 0.0)
         is_causal = _pos_or_kw(5, "is_causal", False)
         scale = _pos_or_kw(6, "scale", None)
-        return _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(
+        return _nbx_nn_functional.scaled_dot_product_attention(
             q, k, v, attn_mask=attn_mask,
             dropout_p=float(dropout_p) if not isinstance(dropout_p, float) else dropout_p,
             is_causal=bool(is_causal) if not isinstance(is_causal, bool) else is_causal,
-            scale=scale, k_pre_transposed=k_pre_transposed)
+            scale=scale, k_pre_transposed=bool(k_pre_transposed))
 
     def _fix_index_dtypes(self, base: str, inputs: List[Any]) -> List[Any]:
         """Cast floating-point index args to int64."""
@@ -463,5 +463,5 @@ class SequentialWeightView:
     def materialize_slots_depending_on(self, weight_slot_ids) -> int:
         """Copy out every live store entry that views one of the weights about to be
         evicted (mirror of TritonSequence.materialize_slots_depending_on)."""
-        from nbxtensor.memory.memory_pool import break_aliases
+        from nbxtensor.memory import break_aliases
         return break_aliases(self.store, weight_slot_ids)

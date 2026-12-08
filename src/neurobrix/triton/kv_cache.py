@@ -122,7 +122,7 @@ class TritonAttentionInterceptor:
         (correct dtypes already) or create unwanted upcasts. Marked
         explicit on the bound method below.
         """
-        from nbxtensor.memory.paged_kv import keys_seq_major, one_head_per_group
+        from nbxtensor.memory import keys_seq_major, one_head_per_group
         from nbxtensor.nn.functional import scaled_dot_product_attention
 
         if layer_idx < 0:

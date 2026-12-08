@@ -35,8 +35,8 @@ import numpy as np
 
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.random.seeded_draw import SeededDrawStream, seeded_gaussian
-from nbxtensor.memory.device_transfer import needs_move, transfer_tensor
+from nbxtensor.random import SeededDrawStream, seeded_gaussian
+from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.triton.flow.speech import _require
 import logging
