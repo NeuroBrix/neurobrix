@@ -1,6 +1,6 @@
 """THE TRITON BRANCH's hardware facts: read from the machine's driver once at first launch through the library, and
 the Triton branch's resolution of a vendor-file key, which is the library's (`nbxtensor.device.device_files().merged`).
-Its twin, `neurobrix/pytorch/prism/hardware_facts.py`, reads the same facts with the vendor reference's own calls and resolves them by
+Its twin, `neurobrix/pytorch/prism/hardware_facts.py`, reads the same facts with torch's own calls and resolves them by
 its own twin of the rule, for the PyTorch branch, which never reaches the library (red line 34).
 
 ONE READER. The library owns the driver ABI: `nbxtensor.device.device_facts().read(device_index)` answers, for the device
@@ -66,7 +66,7 @@ MEASURED_KEYS = frozenset(k for probe in MEASURED_ONCE.values() for k in probe["
 
 NOT_READ = "facts not read: this nbxtensor has no device_facts.read"
 #: This branch's own completion marker on the generated profile (its blocks: `ANSWER_BLOCKS`): the PyTorch twin writes
-#: its own, `torch_facts:` and `torch_facts_read`, in the same file, from the vendor reference's reads.
+#: its own, `torch_facts:` and `torch_facts_read`, in the same file, from torch's reads.
 MARK = "facts_read"
 POLICIES = Path(__file__).resolve().parents[2] / "config" / "vendors" / "policies.yml"     # engine data
 
@@ -245,7 +245,7 @@ def _stamped(profile: Dict[str, Any]) -> bool:
 
 def complete(profile: Dict[str, Any]) -> bool:
     """An older generated profile (no `facts_read`, or another engine version's): its devices read once, in place.
-    An Intel device the PyTorch side detected carries no largest single allocation (the vendor reference states none): the bound
+    An Intel device the PyTorch side detected carries no largest single allocation (torch.xpu states none): the bound
     of this engine's arena is asked of Level Zero, the device matched by its runtime index and its PCI id (one not
     matched stays without it: the loader refuses a unified one by name). True when the profile changed (the caller
     writes it atomically)."""

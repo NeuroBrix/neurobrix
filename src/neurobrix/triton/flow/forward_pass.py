@@ -1,9 +1,9 @@
-"""Triton Forward Pass Flow Handler — zero the vendor reference dependency.
+"""Triton Forward Pass Flow Handler — zero torch dependency.
 
 Ported from core/flow/forward_pass.py. Executes components in order
 from topology.flow.order. All tensor ops via Tensor + kernel wrappers.
 
-No the vendor reference imports in this file.
+No torch imports in this file.
 """
 
 import numpy as np
@@ -106,10 +106,10 @@ class TritonForwardPassHandler(ComponentFlowHandler):
         device = self.ctx.primary_device
 
         try:
-            # TextProcessor returns the vendor reference tensors; convert to Tensor
+            # TextProcessor returns torch tensors; convert to Tensor
             input_ids, attention_mask = tp.tokenize_for_diffusion(prompt, device)
 
-            # Convert the vendor reference tensors to Tensor if needed
+            # Convert torch tensors to Tensor if needed
             input_ids = _torch_interop.torch_to_nbx(input_ids)
             self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
             self.ctx.variable_resolver.resolved["input_ids"] = input_ids

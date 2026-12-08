@@ -141,7 +141,7 @@ def _consumed_weights(comp):
     # set, or the plan under-estimates in the direction the docstring calls
     # unsafe (review of 2026-09-13).
     if sizes is not None:
-        from neurobrix.nbx.weight_presence import is_block_key   # branch-pure
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         for name, meta in sizes.items():
             if name in seen or is_block_key(name):
                 continue
@@ -1835,7 +1835,7 @@ class PrismSolver:
         This is the CEILING: a device whose plan holds a component whole drains at the room that
         component leaves, never more than this (`_whole_usable_mb`, `_assign_drain_cliffs`).
 
-        0 under the compiled engine (the vendor reference frees at the kill point; there is no queue) and on a host
+        0 under the compiled engine (torch frees at the kill point; there is no queue) and on a host
         device (its queue is host memory, priced by the host ledger). A card whose profile states no
         cliff is refused by name: an unstated queue is not an empty one."""
         from neurobrix.triton.prism.memory_budget import deferred_drain_retained_bytes
@@ -3480,7 +3480,7 @@ class PrismSolver:
         priced at (`plan.load_ceiling`, declared to the loaders)."""
         from neurobrix.triton.prism.host_footprint import host_footprint, process_footprint_now
         from neurobrix.triton.prism.layer_partition import hold_on_host
-        from neurobrix.nbx.weight_presence import is_block_key   # branch-pure
+        from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         _engine = engine_of(self._mode)
         _base = (getattr(profile.cpu, "runtime_base_mb", None) or {}).get(_engine) if profile.cpu else None
         _args = (plan, self._weight_sizes_by_component(container), container.get_shard_sizes(), _engine,
@@ -4434,7 +4434,7 @@ class PrismSolver:
                         # tiling_engine.py:_detect_pixel_shuffle_broadcast_chains
                         # and the BroadcastClonePyroxy interceptor wiring).
                         # The chain's proxies avoid the allocation only where the TilingEngine's interceptor
-                        # wraps an NBXTensor (the Triton engines): on a the vendor reference tensor (compiled, sequential) its
+                        # wraps an NBXTensor (the Triton engines): on a torch tensor (compiled, sequential) its
                         # clone is a real `clone(contiguous)` (tiling_engine `_clone_proxy`). Priced at zero for
                         # every engine, Sana 4K's VAE peaked IN aten.clone::5 at 24 928 MB on the sequential
                         # engine for an in-op figure of 13 066 (2026-10-22). The chains are the TilingEngine's own
@@ -5524,7 +5524,7 @@ class PrismSolver:
                 _ram = float(getattr(getattr(profile, "cpu", None), "ram_mb", 0) or 0)
                 _pool = min(recommended, self._less_the_system_share(profile, _ram)) if _ram > 0 else recommended
                 capacity = max(0.0, _pool - float(_base))
-                # What the compiled engine's backend holds OUTSIDE the vendor reference's allocations on this device (MPS: compiled
+                # What the compiled engine's backend holds OUTSIDE torch's allocations on this device (MPS: compiled
                 # graphs, kernel temporaries; "other allocations" in its OOM line), a vendor fact
                 # (memory.compiled_private_reserve_mb): never in a component's price, so it is taken off the room before
                 # any schedule is chosen. Absent = none declared (0).
@@ -5557,7 +5557,7 @@ class PrismSolver:
                     "render killed mid-execution when the machine is busy",
                     dev.get_device_string(), host.source)
             # A DISCRETE card is measured here too — the driver's free figure,
-            # read through the tensor library's own door (no external tensor library, R33). What
+            # read through the tensor library's own door (no torch, R33). What
             # another process holds becomes `used_mb`, so `free_mb` is the
             # reading the ladder rounds and the picker compares. Unreadable
             # (no runtime, a CPU host) → the recommendation alone, as before.
@@ -7434,7 +7434,7 @@ class PrismSolver:
         # (_device_is_unified, 2026-09-09), and SELECTING zero3 there is a
         # plan accepted under one memory model and executed under another —
         # it then dies in zero3's CUDA machinery before an op runs
-        # (Sana 4Kpx compiled on mps, the vendor reference, 2026-09-21).
+        # (Sana 4Kpx compiled on mps, torch.cuda.set_device, 2026-09-21).
         # Selection consults the same device door the budget does.
         if (not _device_is_unified(largest.device_string, profile)
                 and self._live_activation_mb(mem, largest) + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, real_weight, cost_mult), usable - self._live_activation_mb(mem, largest), real_weight) <= usable):
@@ -9045,7 +9045,7 @@ class PrismSolver:
             # holding their non-block weights (most of a VAE: `mid_block.resnets.N` is not a block
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
             from neurobrix.triton.prism.layer_partition import flow_reads_by_name
-            from neurobrix.nbx.weight_presence import is_block_key   # branch-pure
+            from neurobrix.nbx.weight_presence import is_block_key   # torch-free
             _topology = self._flow_topology(container)
             _read = [name for name in streamed
                      if flow_reads_by_name(name, graphs.get(name), _topology)]

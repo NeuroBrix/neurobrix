@@ -1,11 +1,11 @@
-"""Triton VLMEngine — branch-pure vision-conditioned LLM flow.
+"""Triton VLMEngine — zero-torch vision-conditioned LLM flow.
 
 R33-pure mirror of core/flow/vlm.py (VLMEngine). Pattern:
 vision_encoder(pixel_values, grid_thw) → merge with text embeddings at
 the image-placeholder span → LLM(inputs_embeds, mrope position_ids) →
 text.
 
-All compute is Tensor + kernel wrappers; ZERO the vendor reference on the compute
+All compute is Tensor + kernel wrappers; ZERO torch on the compute
 path. Boundary notes (same doctrine as triton/flow/audio_llm.py):
 - The CLI feeds pixel_values / image_grid_thw as host tensors; the
   executor's component-input boundary converts them for the Triton
@@ -63,10 +63,10 @@ _log = logging.getLogger(__name__)
 def _maybe_log_topk(logits, step: int) -> None:
     """NBX_DECODE_TOPK=<jsonl>: per-step top-4 logits + top-2 margin.
 
-    R33-clean mirror of the the vendor reference-side helper (core/flow/vlm.py):
+    R33-clean mirror of the torch-side helper (core/flow/vlm.py):
     Tensor crosses to numpy at the diagnostic boundary (CPU glue,
     allowed), top-4 via argpartition. Default-off; records pair with
-    the the vendor reference engine's by (step) on identical inputs.
+    the torch engine's by (step) on identical inputs.
     """
     path = os.environ.get("NBX_DECODE_TOPK")
     if not path:

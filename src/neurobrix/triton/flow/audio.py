@@ -1,13 +1,13 @@
-"""Triton AudioEngine — zero the vendor reference coordinator for audio flows.
+"""Triton AudioEngine — zero torch coordinator for audio flows.
 
 Ported from core/flow/audio.py. Dispatches stage execution to
 model-specific handlers. All tensor ops via Tensor + kernel wrappers.
 
 Audio preprocessing (mel spectrogram, FFT) is a boundary operation:
-it uses the AudioInputProcessor which internally uses the vendor reference/torchaudio.
+it uses the AudioInputProcessor which internally uses torch/torchaudio.
 Output is converted to Tensor at the boundary.
 
-No the vendor reference imports in this file.
+No torch imports in this file.
 """
 
 import time
@@ -42,8 +42,8 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
     def _get_compute_dtype(self) -> str:
         """Return compute dtype as a STRING (e.g. "float16", "bfloat16").
 
-        branch-pure IN TRITON: this method MUST NOT import or return
-        the vendor reference.
+        ZERO TORCH IN TRITON: this method MUST NOT import or return
+        torch.dtype.
 
         Resolved from the Prism plan via the triton-side resolver
         (`triton/dtype.py:resolve_compute_dtype`) — the plan is the
@@ -93,11 +93,11 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
                 self._execute_forward_stage(stage)
             else:
                 # The former native_kokoro / diffusion / native_acoustic_decoder
-                # branches (which imported the vendor reference via core/flow/stages/) are gone:
+                # branches (which imported torch via core/flow/stages/) are gone:
                 # Kokoro now runs its prosody-predictor + iSTFTNet decoder through
                 # the graph in triton (all stages execution=forward), and
                 # VibeVoice's diffusion + acoustic decoder run in the self-contained
-                # branch-pure triton/flow/next_token_diffusion.py (flow type
+                # zero-torch triton/flow/next_token_diffusion.py (flow type
                 # next_token_diffusion, not audio). No flow=audio model reaches a
                 # non-forward execution, so this is a hard ZERO FALLBACK — R33 is
                 # restored for the triton audio stage loop (no core/flow/stages import).
@@ -119,12 +119,12 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
     # -----------------------------------------------------------------
 
     def _preprocess_audio_input(self, input_config: Dict, stages: List) -> None:
-        """Load audio file and extract mel/raw features — branch-pure (R33).
+        """Load audio file and extract mel/raw features — ZERO TORCH (R33).
 
         Delegates to the numpy/NBX front-end in ``triton.audio_frontend``: it
         loads the waveform, runs the family-specific extractor (whisper/nemo/
         conformer/raw), pads/truncates to the build dims and binds the result
-        as ``Tensor`` on the encoder device. No the vendor reference / torchaudio anywhere
+        as ``Tensor`` on the encoder device. No torch / torchaudio anywhere
         on the triton compute path.
         """
         from neurobrix.triton.audio_frontend import preprocess_audio_input_np
@@ -145,7 +145,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 
         tokenizer = self.ctx.modules.get("tokenizer")
 
-        # Phonemizer path (branch-pure: phonemizer/espeak g2p + numpy voicepack).
+        # Phonemizer path (zero-torch: phonemizer/espeak g2p + numpy voicepack).
         phoneme_vocab = self.ctx.pkg.defaults.get("phoneme_vocab")
         if tokenizer is None and phoneme_vocab:
             from neurobrix.triton.audio_frontend import preprocess_phonemizer_input_np
@@ -294,7 +294,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 
         def _resolve(iname):
             # Accept Tensor (frame inputs from upstream triton components) AND
-            # the vendor reference boundary tensors (e.g. the voicepack style vector) — convert
+            # torch boundary tensors (e.g. the voicepack style vector) — convert
             # the latter to Tensor so all chunking stays NBX-pure.
             for c in connections_all:
                 if c.get("to") == f"{comp_name}.{iname}":
@@ -394,17 +394,17 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 
     def _postprocess_audio_output(self, output_config: Dict) -> None:
         """Process TTS output: decode audio tokens or store raw waveform."""
-        # Delegate to shared audio_utils (these work with both the vendor reference and Tensor)
+        # Delegate to shared audio_utils (these work with both torch and Tensor)
         from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
         postprocess_audio_output(self.ctx)
 
 
 # -----------------------------------------------------------------
-# Module-level helpers (no external tensor library imports)
+# Module-level helpers (no torch imports)
 # -----------------------------------------------------------------
 
 def _is_tensor(val) -> bool:
-    """Check if val is any tensor type (Tensor or reference tensor)."""
+    """Check if val is any tensor type (Tensor or torch.Tensor)."""
     if isinstance(val, Tensor):
         return True
     return hasattr(val, 'shape') and hasattr(val, 'dtype') and hasattr(val, 'device')

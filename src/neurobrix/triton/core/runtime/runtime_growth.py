@@ -15,7 +15,7 @@ another measuring code, or by none, is not this measurement. Measured 2026-10-29
 48 models — written by the no-card census shadow (the coverage check), whose allocator answers no device — and 202 MB
 for Wan2.2-I2V-A14B, written by a branch's different reading; this code measures 872 MB there (the envelope: 911). Its
 16 GB plan, cut to 202 MB, ran out of memory at an attention. A census shadow records nothing.
-stdlib, and the Triton allocator only inside the Triton reading (`untracked_mb`): no external tensor library (R33), and a PyTorch run,
+stdlib, and the Triton allocator only inside the Triton reading (`untracked_mb`): no torch (R33), and a PyTorch run,
 which records its own reading (`COMPILED_MPS_METHOD`), imports no nbxtensor here (R34).
 """
 from __future__ import annotations

@@ -1,10 +1,10 @@
-"""Block Scatter Execution Strategy — triton path (NBXTensor, zero the vendor reference).
+"""Block Scatter Execution Strategy — triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/block_scatter.py. Blocks within a
 component are distributed across GPUs (best-fit-decreasing) via the Prism
 shard_map; the NBX weight loader places each block's weights on its device
 and the triton sequence aligns ops at block boundaries. Source-device
-detection uses NBXTensor `_device_idx` (no external tensor library `.device`).
+detection uses NBXTensor `_device_idx` (no torch `.device`).
 """
 
 from typing import Dict, Any, Optional, List, Set
@@ -15,7 +15,7 @@ from .shared_steps import BlockScatterSteps   # the Triton twin of the PyTorch s
 
 
 def _nbx_device_str(tensor: Any) -> Optional[str]:
-    """cuda:N string for an nbxtensor.Tensor, else None. Zero the vendor reference."""
+    """cuda:N string for an nbxtensor.Tensor, else None. Zero torch."""
     dev = getattr(tensor, "device", None)
     if dev is not None and hasattr(dev, "kind"):
         if dev.kind == "cpu":

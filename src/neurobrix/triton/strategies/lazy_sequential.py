@@ -1,10 +1,10 @@
-"""Lazy Sequential Strategy — triton path (NBXTensor, zero the vendor reference).
+"""Lazy Sequential Strategy — triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/lazy_sequential.py. One component
 resident at a time; peak GPU = max(single component), not sum(all). The
 zero3 sub-strategy CPU-pinning is handled by the NBX weight loader (host
 allocation via cudaMallocHost at load time), so the strategy-level pin is a
-no-op here — unlike the the vendor reference path which pins via reference tensor.pin_memory().
+no-op here — unlike the torch path which pins via torch.Tensor.pin_memory().
 """
 
 import logging
@@ -55,7 +55,7 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
 
         # zero3 sub-strategy: NBX weight loader already allocates host
         # weights in pinned memory (cudaMallocHost) for fast DMA — no
-        # the vendor reference() needed. Mark as handled.
+        # torch.pin_memory() needed. Mark as handled.
         comp_strategy = self._get_component_strategy(component_name)
         if comp_strategy in ("zero3", "expert_store"):
             self._pinned_components.add(component_name)

@@ -1,10 +1,10 @@
 """Triton Compiled Sequence — zero-overhead execution hot loop.
 
 Ported from compiled_sequence.py. Same proven logic for arg compilation,
-closure-based resolution, and liveness analysis. Replaces the vendor reference
+closure-based resolution, and liveness analysis. Replaces torch.dtype
 with DType and uses Arena + SymbolResolver for triton mode.
 
-Zero the vendor reference dependency in the hot loop.
+Zero torch dependency in the hot loop.
 """
 
 import os
@@ -113,7 +113,7 @@ def _resolve_drain_policy(planned_cliff: Optional[int] = None):
       - NBX_DEFERRED_DRAIN_RESERVE pins `reserve`; if the pressure branch was
         disabled it is re-enabled at the default floor.
     Shared by both hot loops so the policy is identical single- and multi-device
-    (R30 by construction). No the vendor reference, no compute (R33).
+    (R30 by construction). No torch, no compute (R33).
     """
     cliff, floor, reserve, interval = deferred_drain_policy()
     if planned_cliff is not None:
@@ -142,11 +142,11 @@ from neurobrix.nbx.weight_presence import BLOCK_RE
 
 # ============================================================================
 # ARGUMENT TYPES — compile-time only, never seen at runtime
-# Ported from compiled_sequence.py (pure Python, no external tensor library)
+# Ported from compiled_sequence.py (pure Python, no torch)
 # ============================================================================
 
 def _refuse_unbound(resolver, symbol_id, trace_value) -> None:
-    """ZERO FALLBACK for a symbol the runtime did not bind (R33: no external tensor library)."""
+    """ZERO FALLBACK for a symbol the runtime did not bind (R33: no torch)."""
     from neurobrix.triton.symbols import UnboundSymbolError
     info = {}
     if resolver is not None:
@@ -599,7 +599,7 @@ class TritonSequence(SequenceSteps):
     @staticmethod
     def _rewire_arg(arg: Any, rewire: Dict[str, str]) -> Any:
         """Rewire tensor_id references in a single arg dict — the one shared walk
-        (`pytorch/prism/layer_partition.rewire_arg`, branch-pure): type=tensor / tensor_ref,
+        (`pytorch/prism/layer_partition.rewire_arg`, torch-free): type=tensor / tensor_ref,
         type=tensor_tuple and nested type=list. Shared by _eliminate_detach_ops and
         _eliminate_weight_transpose_ops, and by a streamed piece's seam aliasing."""
         from neurobrix.triton.prism.layer_partition import rewire_arg
@@ -2291,7 +2291,7 @@ class TritonSequence(SequenceSteps):
     # commit ea90d66 so the correctness-only zero3 priming (and future
     # pipelining) works in triton mode. Semantics are exactly equivalent
     # on the observable side (arena slot swap, op.device / op.needs_transfer
-    # flag updates, block partition by transformer layer). Zero the vendor reference
+    # flag updates, block partition by transformer layer). Zero torch
     # throughout — all manipulations go through Tensor.
     # ========================================================================
 
@@ -2534,7 +2534,7 @@ class TritonSequence(SequenceSteps):
         """Pre-compile a single argument to a typed object.
 
         Ported from compiled_sequence._compile_arg — same logic,
-        DType instead of the vendor reference.
+        DType instead of torch.dtype.
         """
         if arg is None:
             return ScalarArg(None)
@@ -3307,8 +3307,8 @@ class TritonSequence(SequenceSteps):
         comparator pairs the two files by name.
 
         R33: the copy crosses the diagnostic boundary through Tensor →
-        numpy, never through the vendor reference (the triton-sequential loop used to
-        `import the vendor reference` and call `.cpu()`, a method an Tensor does not
+        numpy, never through torch (the triton-sequential loop used to
+        `import torch` and call `.cpu()`, a method an Tensor does not
         have: the run died on the first matching op — Apple silicon's report,
         2026-09-26). A bf16 output is widened to float32 (exact: bf16 is the
         top half of an fp32) because numpy's 2-byte void carrier cannot be

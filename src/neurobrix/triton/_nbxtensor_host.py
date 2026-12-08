@@ -6,7 +6,7 @@ memory limit (`nbxtensor.memory.set_limit` via `triton.prism.memory_budget.apply
 Every service resolves its engine function AT CALL TIME, in the module that owns it, so a value or a function the
 engine changes later — a test's monkeypatch included — is the one read. Installed idempotently on Triton entry
 (`triton/__init__.py`, `kernels/__init__.py`, `branch_door.choose`), never at `import neurobrix`.
-branch-pure (R33).
+Torch-free (R33).
 """
 from __future__ import annotations
 

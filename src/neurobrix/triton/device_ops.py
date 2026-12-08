@@ -1,7 +1,7 @@
-"""The Triton branch's readings of its device, through the NBX allocator (no external tensor library, R33).
+"""The Triton branch's readings of its device, through the NBX allocator (no torch, R33).
 
 The engine-neutral device helpers (`core/device_utils.py`) take the branch that owns the device: the ATen branch when
-the vendor reference is loaded, this module otherwise. A PyTorch run never imports it, so no nbxtensor reaches it (R34).
+torch is loaded, this module otherwise. A PyTorch run never imports it, so no nbxtensor reaches it (R34).
 """
 from __future__ import annotations
 

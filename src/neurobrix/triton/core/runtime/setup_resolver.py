@@ -2,7 +2,7 @@
 
 ZERO HARDCODE / ZERO SILENT FALLBACK:
 - Every compatibility fact lives in `src/neurobrix/config/runtime_matrix.yml`.
-- A plan for the PyTorch branch is the PyTorch twin's: this one answers `OTHER_BRANCH` and names no external tensor library release.
+- A plan for the PyTorch branch is the PyTorch twin's: this one answers `OTHER_BRANCH` and names no torch release.
 - Hardware detection uses in-process OS/driver probes (no subprocesses) and caches by environment.
 """
 from __future__ import annotations
@@ -103,7 +103,7 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
             target_branch = "pytorch"
     if target_branch != "triton":
         # the PyTorch branch's plan is its twin's (`resolve_runtime_plan` of the common resolver asks it): the
-        # validated the vendor reference release is that branch's, never named here
+        # validated torch release is that branch's, never named here
         return SetupPlan(default_branch=default_branch, target_branch=target_branch, action=OTHER_BRANCH,
                          hardware_summary="", summary_line="")       # never shown: the other twin's plan replaces it
     primary = select_primary_device(tuple(devices)) if devices else DetectedDevice(vendor="cpu", name="CPU", arch="cpu")

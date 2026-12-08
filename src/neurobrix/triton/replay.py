@@ -41,7 +41,7 @@ normal path forever): any host read of device data during recording
 retry, any exception mid-recording (the step is then re-executed
 normally — a recording failure never corrupts a user run).
 
-R33: zero the vendor reference. The compiled engine is untouched (D2-legit; its
+R33: zero torch. The compiled engine is untouched (D2-legit; its
 launch band is ~10x smaller — Phase 4b may revisit it separately).
 """
 

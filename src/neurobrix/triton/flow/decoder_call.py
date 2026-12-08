@@ -1,6 +1,6 @@
 """The decoder call of the Triton branch's audio_llm and encoder_decoder flows: one forward call of the decoding
 component, and the token embedding to read after it. The same function stands once per branch (twins by path:
-`the PyTorch branch`, `neurobrix.triton.flow.decoder_call`); each branch's flows import their own."""
+`neurobrix.pytorch.flow.decoder_call`, `neurobrix.triton.flow.decoder_call`); each branch's flows import their own."""
 from typing import Any, Callable
 
 

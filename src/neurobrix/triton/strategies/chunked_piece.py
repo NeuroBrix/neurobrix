@@ -13,7 +13,7 @@ it needs, run once per slice of the axis. A pass's inputs that carry the axis ar
 axis is summed over the slices and fed whole to the later passes. The weights are loaded ONCE per
 run, on the piece's own executor, and every pass borrows them (`GraphExecutor._borrow`).
 
-The Triton branch's twin of `pytorch/strategies/chunked_piece.py`, branch-pure (RED_LINES.md lines 16-19): the
+The Triton branch's twin of `pytorch/strategies/chunked_piece.py`, Torch-free (RED_LINES.md lines 16-19): the
 slicing is the library's (`nbxtensor.tuning.axis_slices`) on the Tensor the Triton engine hands out, the Prism
 it asks is `neurobrix.triton.prism`. A contraction's partials are summed
 in the dtype the pass executor's DtypeEngine names (`accumulation_dtype`) and stored once in the

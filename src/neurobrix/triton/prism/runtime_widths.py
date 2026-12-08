@@ -24,8 +24,8 @@ rules (`core/dtype/config.compiled_weight_dtype` / `compiled_constant_dtype`), t
 (`kernels/classification.canonical_aten`), and the precision contract's own functions
 (`core/runtime/precision_contract`, `core/dtype/calibration`). What cannot be called without
 a device — the per-op wrap decisions of `TritonDtypeEngine.wrap_op`, the wrappers' output
-allocations, the ATen `DtypeEngine.compile_op` (whose module imports the vendor reference; Prism is
-branch-pure) — is MIRRORED here, each rule beside its source `file:line`. This module is the
+allocations, the ATen `DtypeEngine.compile_op` (whose module imports torch; Prism is
+torch-free) — is MIRRORED here, each rule beside its source `file:line`. This module is the
 ONE place Prism holds them; `tests/unit/prism/test_the_estimator_prices_the_width_the_runtime_executes.py`
 compares the mirrored ATen sets with the engine's own (drift door).
 
@@ -73,7 +73,7 @@ _KNOWN = _FLOAT | _COMPLEX | frozenset({"int8", "int16", "int32", "int64", "uint
 
 
 # ---------------------------------------------------------------------------
-# The ATen engine's AMP classes — MIRRORED from pytorch/core/dtype/engine.py (it imports the vendor reference).
+# The ATen engine's AMP classes — MIRRORED from pytorch/core/dtype/engine.py (it imports torch).
 # A test reads the engine's own sets and fails on any drift.
 # ---------------------------------------------------------------------------
 
@@ -264,7 +264,7 @@ class TilingView:
 # ---------------------------------------------------------------------------
 
 def _name(dtype) -> str:
-    """A dtype NAME from a graph/meta string ("the vendor reference" -> "float32"). Refuses what
+    """A dtype NAME from a graph/meta string ("torch.float32" -> "float32"). Refuses what
     it does not know: a width guessed for an unknown name is the defect this module ends."""
     if dtype is None:
         raise ValueError("runtime_widths: a tensor with no dtype recorded in the graph — its width is unknown")
@@ -535,7 +535,7 @@ class _Rules:
     def widest(self, fl) -> Optional[str]:
         """The widest float operand, 0-dim operands excluded while a dimensioned one exists
         (wrappers.py:524-530 `_is_scalar`: a 0-d tensor is the scalar of a binary op and the
-        output is `empty_like` of the tensor, :596-615; the vendor reference's promotion does the same)."""
+        output is `empty_like` of the tensor, :596-615; torch's promotion does the same)."""
         dims = [d for _t, d, z in fl if not z] or [d for _t, d, _z in fl]
         if not dims:
             return None
@@ -923,7 +923,7 @@ class _TritonRules(_Rules):
 
 
 class _AtenRules(_Rules):
-    """`DtypeEngine.compile_op` (pytorch/core/dtype/engine.py:665-817) in its order, then the vendor reference's own
+    """`DtypeEngine.compile_op` (pytorch/core/dtype/engine.py:665-817) in its order, then torch's own
     promotion for what it leaves unwrapped."""
 
     def storage_dtype_name(self, name: str) -> str:
@@ -1076,5 +1076,5 @@ class _AtenRules(_Rules):
                 return _lk.sdpa_operand_dtypes(*(DType[d] for _t, d, _z in fl[:3]),
                                                alignment=self.attention_alignment(uid, fl))[0].name
             return self.first(fl) or self.default(op, fl)
-        # Everything else is unwrapped: the vendor reference's promotion (the widest operand; cat promotes).
+        # Everything else is unwrapped: torch's promotion (the widest operand; cat promotes).
         return self.default(op, fl)

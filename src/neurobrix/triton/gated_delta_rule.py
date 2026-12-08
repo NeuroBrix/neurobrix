@@ -1,4 +1,4 @@
-"""Triton-branch execution for ``custom::gated_delta_rule`` (zero the vendor reference, zero fallback).
+"""Triton-branch execution for ``custom::gated_delta_rule`` (zero torch, zero fallback).
 
 Delegates directly to ``nbxtensor.nn.functional.gated_delta_rule``
 with float32 compute precision. CPU operands (CPU ``NBXTensor`` or NumPy

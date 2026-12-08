@@ -1,6 +1,6 @@
-"""Triton DtypeEngine — AMP rules for triton mode. Zero the vendor reference dependency.
+"""Triton DtypeEngine — AMP rules for triton mode. Zero torch dependency.
 
-Same AMP logic as pytorch/core/dtype/engine.py but uses DType instead of the vendor reference.
+Same AMP logic as pytorch/core/dtype/engine.py but uses DType instead of torch.dtype.
 Wraps op functions with input casting for numerical stability.
 
 Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
@@ -128,7 +128,7 @@ _FLOATING = frozenset({DType.float16, DType.bfloat16, DType.float32, DType.float
 # ---------------------------------------------------------------------------
 # Saturating narrowing of scalars and one-element constants — the R30 mirror of
 # pytorch/core/dtype/engine.py's AMP_SCALAR_FILL_OPS / AMP_CREATION_FILL_OPS clamp
-# (duplicated, not imported: that module imports the vendor reference, R33), extended to the
+# (duplicated, not imported: that module imports torch, R33), extended to the
 # one-element operand of `where`.
 #
 # A finite value beyond a half dtype's range (a finfo(fp32).min mask sentinel a
@@ -383,10 +383,10 @@ def fp32_constant_names(dag: dict, narrow_op_uids=(), fp32_op_uids=()) -> set:
 
 
 class TritonDtypeEngine:
-    """AMP-driven dtype engine for triton mode. Zero the vendor reference dependency.
+    """AMP-driven dtype engine for triton mode. Zero torch dependency.
 
     Same logic as pytorch/core/dtype/engine.py DtypeEngine but operates on
-    DType instead of the vendor reference.
+    DType instead of torch.dtype.
     """
 
     def __init__(self, compute_dtype: DType, has_native_bf16: bool = True,

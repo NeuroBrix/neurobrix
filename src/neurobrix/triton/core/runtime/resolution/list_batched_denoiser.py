@@ -1,6 +1,6 @@
 """List-batched denoiser I/O & flow-matching step convention (NextDiT / Lumina2 / Z-Image).
 
-Pure, branch-pure brick (R33): works identically on reference tensor (compiled branch)
+Pure, torch-free brick (R33): works identically on torch.Tensor (compiled branch)
 and NBXTensor (Triton branch) through their shared tensor methods (`narrow`,
 `unsqueeze`, `squeeze`, `contiguous`, `__neg__`, `__mul__`, `__add__`, `__sub__`).
 
@@ -23,7 +23,7 @@ from neurobrix.core.runtime.resolution.list_batched_denoiser import is_nbx_tenso
 
 
 def _nbx_from_numpy(arr: Any, reference_tensor: Any) -> Any:
-    """Construct a Tensor on `reference_tensor`'s device without importing the vendor reference."""
+    """Construct a Tensor on `reference_tensor`'s device without importing torch."""
     dev = nbx_device_arg(reference_tensor)
     cls = type(reference_tensor)
     if hasattr(cls, "from_numpy"):

@@ -1,6 +1,6 @@
 """Triton Weight Loader — safetensors → Tensor via arena + cudaMemcpy.
 
-Zero the vendor reference dependency. Uses ComponentArena for one-shot GPU allocation
+Zero torch dependency. Uses ComponentArena for one-shot GPU allocation
 per device (zero fragmentation). Loads weights via raw byte parsing.
 
 Zero3 CPU offload support: when shard_map maps a weight key to "cpu"
@@ -23,9 +23,9 @@ from nbxtensor import DType, Tensor
 from nbxtensor.dtype import dtype_size
 from nbxtensor.shape import numel
 from nbxtensor.io import SF_DTYPE_INFO as _SF_DTYPE_INFO, safetensors as _sf
-# The loader's worker count — one figure for every loader and for Prism's host estimate (branch-pure).
+# The loader's worker count — one figure for every loader and for Prism's host estimate (torch-free).
 from neurobrix.core.workspace import weight_reader, apply_host_mmap_threshold, apply_host_huge_pages
-# The absent-weight rule lives beside the container format it guards (branch-pure), one rule for
+# The absent-weight rule lives beside the container format it guards (torch-free), one rule for
 # both engines' loaders and binds and for the validator.
 from neurobrix.nbx.weight_presence import (   # noqa: F401 — re-exported for this engine's callers
     AbsentWeightError, BLOCK_RE, is_block_key, read_weights_index, absent_weights, refuse_absent_weights,
@@ -88,7 +88,7 @@ def load_component_weights(
     only: Optional[Set[str]] = None,
     krsc: Optional[Set[str]] = None, keep: Optional[Dict[str, tuple]] = None,
 ) -> Dict[str, Tensor]:
-    """Load weights for a component as Tensor. Zero the vendor reference.
+    """Load weights for a component as Tensor. Zero torch.
 
     `only` restricts the load to the named weights. It is the capability two
     separate things need and neither had:

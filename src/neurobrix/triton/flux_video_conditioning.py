@@ -13,7 +13,7 @@ rotates by the wrong positions.
 
 R34: the positional ids are deterministic index generation, not neural compute —
 built with numpy CPU glue (the same allowance used by ``i2v_conditioning.py``),
-then materialized as Tensor on the packed-state device. Zero the vendor reference, zero
+then materialized as Tensor on the packed-state device. Zero torch, zero
 vendor import.
 """
 

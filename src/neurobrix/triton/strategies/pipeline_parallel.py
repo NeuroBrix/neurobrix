@@ -1,10 +1,10 @@
-"""Pipeline Parallel Execution Strategy — triton path (NBXTensor, zero the vendor reference).
+"""Pipeline Parallel Execution Strategy — triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/pipeline_parallel.py. Layers are
 distributed sequentially across GPUs (greedy fill) via the Prism shard_map;
 the NBX weight loader places each layer-range on its device and the triton
 sequence crosses GPU boundaries only at the split points. Source-device
-detection uses NBXTensor `_device_idx` (no external tensor library `.device`).
+detection uses NBXTensor `_device_idx` (no torch `.device`).
 """
 
 from typing import Dict, Any, Optional, List, Set

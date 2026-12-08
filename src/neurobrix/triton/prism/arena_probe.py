@@ -3,7 +3,7 @@ the cache's smallest container, its first component run whole twice through the 
 built extents (no flow, no prompt), the first run seating what runs once (sweeps, recordings), every free byte then
 given back, the allocator's peak window around the second; hold = the window's peak - its start, divided by the walk
 Prism prices (`ComponentMemory`, the KV cache apart). `python -m neurobrix.triton.prism.arena_probe <dir> <component>
-<hardware id> [scale]` runs one probe in its own process and prints `NBX-ARENA-PROBE {json}`. Triton branch: no external tensor library."""
+<hardware id> [scale]` runs one probe in its own process and prints `NBX-ARENA-PROBE {json}`. Triton branch: no torch."""
 from __future__ import annotations
 
 import json

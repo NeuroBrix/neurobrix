@@ -1,4 +1,4 @@
-"""Triton NextTokenDiffusion Flow — branch-pure VibeVoice TTS.
+"""Triton NextTokenDiffusion Flow — zero-torch VibeVoice TTS.
 
 Port of core/flow/next_token_diffusion.py to the Tensor + Triton substrate
 (R33). Same algorithm: an autoregressive LM emits a control token per step
@@ -9,13 +9,13 @@ by the acoustic tokenizer, re-encoded by the semantic tokenizer, and the
 acoustic+semantic connectors fuse the two into the embedding fed back to the LM.
 The final 24 kHz waveform is the concatenation of the per-step chunks.
 
-Zero the vendor reference: the heavy compute (LM forward, diffusion head, acoustic/semantic
+Zero torch: the heavy compute (LM forward, diffusion head, acoustic/semantic
 tokenizers, connectors) runs through the component graphs as Tensor; the
-diffusion sampler is the branch-pure `TritonDPMSolverPPScheduler` + the
+diffusion sampler is the zero-torch `TritonDPMSolverPPScheduler` + the
 `TritonCFGEngine` guidance formula; init noise comes from a seeded numpy RNG
 uploaded as an Tensor. numpy is used only for CPU coordination glue
 (prompt assembly, embedding-table lookups, scalar latent scaling) exactly as the
-sibling triton/flow/tts_llm.py does — numpy is not the vendor reference and never touches the
+sibling triton/flow/tts_llm.py does — numpy is not torch and never touches the
 GPU compute path.
 
 CFG mirrors the compiled engine: a prompt-free negative LM context grows with the
@@ -446,7 +446,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             return hidden.select(1, hidden.shape[1] - 1).contiguous()
         return hidden.contiguous()
 
-    # ─── diffusion sampling (Tensor + branch-pure scheduler/CFG) ─────────────
+    # ─── diffusion sampling (Tensor + zero-torch scheduler/CFG) ─────────────
     def _sample_speech_tokens(self, pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim, defaults) -> Tensor:
         sched = TritonDPMSolverPPScheduler({
             "num_train_timesteps": int(_require_default(defaults, "ddpm_num_steps")),

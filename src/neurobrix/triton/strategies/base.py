@@ -8,10 +8,10 @@ Prism decides WHAT strategy to use, strategies execute it.
 ZERO SEMANTIC: Strategies know nothing about model domains (image, audio, llm).
 They only know tensors, devices, and execution flow.
 
-The Triton branch's twin of `pytorch/strategies/base.py`, branch-pure (RED_LINES.md lines 16-19): the same
+The Triton branch's twin of `pytorch/strategies/base.py`, Torch-free (RED_LINES.md lines 16-19): the same
 `StrategyContext` and `ExecutionStrategy`, whose transfers move NBXTensors only, PLUS `TritonStrategy` (formerly this
 file alone), the base of every Triton strategy: a device name is read and a tensor moved or a device waited for by
-nbxtensor (`backend.device_names.to_named_device` / `synchronize_named`), R33: no `the vendor reference.*` on the triton path.
+nbxtensor (`backend.device_names.to_named_device` / `synchronize_named`), R33: no `torch.*` on the triton path.
 """
 
 from abc import ABC, abstractmethod
@@ -322,7 +322,7 @@ class ExecutionStrategy(ABC):
         """
         Transfer tensor to target device.
 
-        NBXTensor → NBXTensor.to_cuda(device_idx) (zero the vendor reference, uses
+        NBXTensor → NBXTensor.to_cuda(device_idx) (zero torch, uses
         DeviceAllocator under the hood); a value of another type is
         returned unchanged.
 
@@ -393,7 +393,7 @@ class ExecutionStrategy(ABC):
 
 class TritonStrategy(ExecutionStrategy):
     """ExecutionStrategy whose tensor transfers + device sync are
-    NBXTensor-native (no external tensor library). Subclass for each placement strategy on
+    NBXTensor-native (no torch). Subclass for each placement strategy on
     the triton path."""
 
     def transfer_tensor(self, tensor: Any, target_device: str, async_transfer: bool = False) -> Any:

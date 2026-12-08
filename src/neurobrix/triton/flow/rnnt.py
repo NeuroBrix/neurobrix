@@ -1,4 +1,4 @@
-"""Triton RNNTEngine — zero the vendor reference RNNT transducer flow.
+"""Triton RNNTEngine — zero torch RNNT transducer flow.
 
 Ported from core/flow/rnnt.py. Handles RNNT/TDT models (Parakeet, etc.)
 with greedy frame-by-frame decoding.
@@ -10,11 +10,11 @@ Architecture:
         joint(enc_frame, dec_frame) -> logits [B, 1, 1, V]
         token = argmax(logits)
 
-Audio preprocessing is a BOUNDARY operation (uses the vendor reference/torchaudio).
+Audio preprocessing is a BOUNDARY operation (uses torch/torchaudio).
 LSTM decoder + joint network run as native NumPy ops since their
 tiny graphs have build-time shapes incompatible with greedy decoding.
 
-No the vendor reference imports in hot path.
+No torch imports in hot path.
 """
 
 import time
@@ -109,13 +109,13 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         return self.ctx.variable_resolver.resolve_all()
 
     # -----------------------------------------------------------------
-    # Audio preprocessing (BOUNDARY — the vendor reference used internally)
+    # Audio preprocessing (BOUNDARY — torch used internally)
     # -----------------------------------------------------------------
 
     def _preprocess_audio(self, audio_config: Dict) -> None:
         """Load and preprocess audio to NeMo-compatible mel features.
 
-        This is a BOUNDARY operation. Uses the vendor reference/torchaudio for mel spectrogram
+        This is a BOUNDARY operation. Uses torch/torchaudio for mel spectrogram
         computation, then converts to Tensor.
         """
         audio_path = self.ctx.variable_resolver.resolved.get("global.audio_path")
@@ -127,8 +127,8 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
 
         _log.debug(f"   [Audio] Loading: {audio_path}")
 
-        # NeMo mel in PURE NUMPY (zero the vendor reference) — bit-close mirror of the
-        # torchaudio path (validated vs the vendor reference; STT-confirmed). The extractor
+        # NeMo mel in PURE NUMPY (zero torch) — bit-close mirror of the
+        # torchaudio path (validated vs torch; STT-confirmed). The extractor
         # loads + resamples the audio itself.
         from neurobrix.triton.audio_frontend import _nemo_mel, _model_config_path
         _mp = _model_config_path(self.ctx)   # raises like the compiled mirror

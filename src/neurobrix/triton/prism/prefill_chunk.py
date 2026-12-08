@@ -17,7 +17,7 @@ the bytes of the same turns prefilled together. C is chosen here, never written:
 - the cheapest eligible candidate is C, the smaller on a tie. None — one chunk of the turn's own rows — when no
   candidate is eligible, with the reason stated (the first candidate's first uncertified key).
 
-branch-pure (both engines' planner)."""
+Torch-free (both engines' planner)."""
 from __future__ import annotations
 
 import math

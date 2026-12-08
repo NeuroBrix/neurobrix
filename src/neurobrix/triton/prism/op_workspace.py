@@ -5,7 +5,7 @@ its input's bytes. MPS's conv3d takes about its input's size on top (measured on
 what the allocator can give and no more (0). `memory.compiled_conv3d_workspace_floor_bytes`: the bytes a conv3d takes
 whatever its size — MPS's heap, under which nothing runs (measured on an M4 Pro, 2026-11-05: the workspace is
 max(floor, fraction x input)); 0 on cuDNN. A vendor file that does not state either is refused by name, at the first
-conv3d priced on it — no default. branch-pure: Prism reads it, the Triton branch may import it (R33)."""
+conv3d priced on it — no default. Torch-free: Prism reads it, the Triton branch may import it (R33)."""
 from __future__ import annotations
 
 import logging

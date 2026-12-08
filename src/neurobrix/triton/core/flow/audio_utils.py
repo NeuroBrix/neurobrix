@@ -46,7 +46,7 @@ def preprocess_text_input(ctx: FlowContext) -> None:
     if ids and isinstance(ids[0], list):
         ids = ids[0]
 
-    # A library tensor on the primary device (the PyTorch branch's copy places a the vendor reference one).
+    # A library tensor on the primary device (the PyTorch branch's copy places a torch one).
     def _place(arr):
         t = to_engine_container(np.ascontiguousarray(arr), ctx.mode)
         if isinstance(device, str) and ":" in device:
@@ -107,7 +107,7 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
         if "codec.decoder" in ctx.executors:
             return
 
-        # The vendor SNAC package is a the vendor reference model: the Triton branch never runs it.
+        # The vendor SNAC package is a torch model: the Triton branch never runs it.
         raise RuntimeError(
             "ZERO FALLBACK: this container declares SNAC audio tokens but carries no `codec.decoder` component; the "
             "Triton branch decodes audio tokens only with the codec built into the container. Remedy: the corrected "

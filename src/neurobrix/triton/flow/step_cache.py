@@ -2,7 +2,7 @@
 
 R30 mirror of core/flow/step_cache.py for the triton engine, consumed
 by every NBXTensor step loop that denoises iteratively
-(iterative_process driver loop, image_gen leg). R33: no external tensor library — the
+(iterative_process driver loop, image_gen leg). R33: no torch — the
 signal is computed at the numpy flow boundary (latent-sized D2H once
 per executed step, same boundary class as the driver's own syncs).
 
@@ -18,7 +18,7 @@ from typing import Optional
 import numpy as np
 
 
-from neurobrix.core.flow.step_cache import StepCache as _SharedStepCache   # the steps both branches share (branch-pure)
+from neurobrix.core.flow.step_cache import StepCache as _SharedStepCache   # the steps both branches share (torch-free)
 
 class StepCache(_SharedStepCache):
     """Delayed-signal skip decision over consecutive step predictions.

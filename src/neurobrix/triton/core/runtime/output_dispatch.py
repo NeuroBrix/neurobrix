@@ -65,7 +65,7 @@ def final_as_array(final, batch_axis: Optional[int]):
     """The engine's final tensor as a float32 array with the batch axis
     selected (None: the whole batch kept) — the output boundary's container on
     the Triton branch: a library tensor through its own numpy(), an array as is.
-    A the vendor reference tensor never reaches it (the PyTorch branch's copy reads those) and
+    A torch tensor never reaches it (the PyTorch branch's copy reads those) and
     is refused by name."""
     import numpy as np
     from neurobrix.core.runtime.tensor_compat import is_nbx_tensor, is_torch_tensor

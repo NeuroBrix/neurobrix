@@ -2,7 +2,7 @@
 engines (R33-pure).
 
 Mirror of core/flow/speech_cfm.py over the SAME flow.speech contract and
-the SAME component graphs — Tensor end-to-end, zero the vendor reference (R33). The
+the SAME component graphs — Tensor end-to-end, zero torch (R33). The
 engines share BOTH seeded frontiers (nbxtensor/random/seeded_draw.py): the codec
 draws (draw_chattts) and the CFM initial noise (seeded_gaussian) come
 from one CPU fp64/np source, so codes and latents are byte-coupled
@@ -14,7 +14,7 @@ Structure is the compiled leg's, section for section:
 
   1. tts span over full_ids (python ints — engine-agnostic)
   2. condition: additive merge emb_text(ids) + L2norm(projector(hidden))
-     — wrappers + Tensor operators, no external tensor library
+     — wrappers + Tensor operators, no torch
   3. codec AR, full-context re-run per step (the validated omni brick:
      component forwards hold no KV session between calls)
   4. token2wav: per-speaker constants (package safetensors, numpy

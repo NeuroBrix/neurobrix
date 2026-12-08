@@ -1,10 +1,10 @@
-"""Triton DPM-Solver++ — branch-pure mirror of
+"""Triton DPM-Solver++ — zero-torch mirror of
 core/module/scheduler/diffusion/dpm_solver_pp.py.
 
 Same algorithm, byte-for-byte coefficient math, but: the noise schedule is numpy
 (CPU, init-time), every per-step coefficient (sigma_t, alpha_t, lambda, h, r0,
 exp/log) is a Python float, and the only tensor operands (sample, model_output)
-are Tensor — whose +,-,*,/ dispatch to triton kernels. No the vendor reference anywhere.
+are Tensor — whose +,-,*,/ dispatch to triton kernels. No torch anywhere.
 
 Coefficients are computed in fp64/float (numpy/math) exactly like diffusers'
 fp32 lambda/sigma path; the Tensor latent keeps its own dtype.
@@ -20,7 +20,7 @@ from .noise_schedules import (
 
 
 class TritonDPMSolverPPScheduler:
-    """branch-pure DPM-Solver++ multistep scheduler (Tensor latents)."""
+    """Zero-torch DPM-Solver++ multistep scheduler (Tensor latents)."""
 
     def __init__(self, config: dict):
         self.config = config
@@ -72,7 +72,7 @@ class TritonDPMSolverPPScheduler:
         self.sigmas = np.concatenate([self.sigmas, np.zeros(1, dtype=np.float64)])
         # Expose timesteps as 0/1-dim Tensor scalars (the triton pipeline —
         # loop iterator, CFG, components — expects tensor-like timesteps, the way
-        # the PyTorch path got the vendor reference tensors). numpy stays internal (_ts_np).
+        # the PyTorch path got torch tensors). numpy stays internal (_ts_np).
         self.timesteps = [Tensor.from_numpy(np.array([int(t)], dtype=np.int64))
                           for t in self._ts_np]
         self._step_index = None

@@ -1,4 +1,4 @@
-"""Single GPU Execution Strategy — triton path (NBXTensor, zero the vendor reference).
+"""Single GPU Execution Strategy — triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of `pytorch/strategies/single_gpu.py`, rebased on
 `TritonStrategy` so transfers/sync are NBXTensor-native. The logic is

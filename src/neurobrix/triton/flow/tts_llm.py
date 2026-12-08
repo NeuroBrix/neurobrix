@@ -1,4 +1,4 @@
-"""Triton TTS-LLM Flow — zero the vendor reference Speech Language Model TTS.
+"""Triton TTS-LLM Flow — zero torch Speech Language Model TTS.
 
 Ported from core/flow/tts_llm.py. Handles models where a backbone LLM
 autoregressively generates speech tokens using external embedding tables,
@@ -14,7 +14,7 @@ Pattern:
 
 Models: Chatterbox (T3 + LlamaModel backbone)
 
-No the vendor reference imports in hot path.
+No torch imports in hot path.
 """
 
 import time
@@ -461,7 +461,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         self, speech_emb_np: np.ndarray,
         speech_pos_emb_np: Optional[np.ndarray], speaker_emb,
     ) -> np.ndarray:
-        """Build conditioning by running the built cond_enc GRAPH (zero the vendor reference).
+        """Build conditioning by running the built cond_enc GRAPH (zero torch).
 
         R30 mirror of core _build_conditioning: cond_enc is the data-driven
         T3CondEnc graph (spkr_enc + Perceiver resampler + emotion_adv_fc ->
@@ -521,7 +521,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
 
 # -----------------------------------------------------------------
-# Module-level helpers (zero the vendor reference)
+# Module-level helpers (zero torch)
 # -----------------------------------------------------------------
 
 # The conditioning encoder component the flow runs (T3CondEnc, built as its own graph).
@@ -554,8 +554,8 @@ def tts_llm_text_ids(tokenizer, prompt: str, defaults) -> List[int]:
     vendor EnTokenizer.text_to_tokens contract (spaces substituted by the marker so they survive
     BPE, the text wrapped with sot/eot); the others keep the plain encode path."""
     def _norm_ids(_x):
-        # Tokenizer may return list / np / the vendor reference — flatten to a python list
-        # of ints with no external tensor library import (tolist() returns plain python).
+        # Tokenizer may return list / np / torch — flatten to a python list
+        # of ints with NO torch import (tolist() returns plain python).
         if hasattr(_x, "tolist"):
             _x = _x.tolist()
         if not isinstance(_x, list):
@@ -602,13 +602,13 @@ def tts_llm_vocoder_inputs(tensors, ids, conds) -> Dict[str, np.ndarray]:
 
 
 def _load_default_conditioning_np(ctx) -> Optional[Dict[str, np.ndarray]]:
-    """Load the embedded default-voice conditioning as numpy (zero the vendor reference).
+    """Load the embedded default-voice conditioning as numpy (zero torch).
 
     runtime/default_conditioning.safetensors holds the conds inputs:
     t3.{speaker_emb, cond_prompt_speech_tokens, emotion_adv} for cond_enc and
     gen.{prompt_token, prompt_token_len, prompt_feat, embedding} for the s3gen
-    ref-dict. Loaded via safetensors.numpy (NOT safetensors.the vendor reference) to stay
-    branch-pure. Cached on ctx. Returns None if the build has no default voice.
+    ref-dict. Loaded via safetensors.numpy (NOT safetensors.torch) to stay
+    torch-free. Cached on ctx. Returns None if the build has no default voice.
     """
     if hasattr(ctx, "_default_conditioning_np_cache"):
         return ctx._default_conditioning_np_cache

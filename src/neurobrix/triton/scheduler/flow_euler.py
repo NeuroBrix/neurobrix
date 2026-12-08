@@ -1,9 +1,9 @@
-"""Triton FlowEuler — branch-pure mirror of core/module/scheduler/flow/flow_euler.py.
+"""Triton FlowEuler — zero-torch mirror of core/module/scheduler/flow/flow_euler.py.
 
 Flow-matching Euler: timesteps run 1 -> 0 (with optional time-shift), sigma == t,
 and each step is  prev = sample + (t_next - t) * model_output. numpy for the
 timestep schedule, Python float for the dt scalar, Tensor for the latent.
-No the vendor reference. Used by Sana/Flex/SD3-class flow-matching diffusion in triton mode.
+No torch. Used by Sana/Flex/SD3-class flow-matching diffusion in triton mode.
 """
 import math
 
@@ -76,7 +76,7 @@ class TritonFlowEulerScheduler:
             t_next = float(self._ts_np[self._step_index + 1])
         else:
             # Terminal sigma: 1.0 for inverted flow (Mochi), 0.0 otherwise —
-            # mirrors core flow_euler.py + diffusers' the vendor reference([sigmas, 1/0]).
+            # mirrors core flow_euler.py + diffusers' torch.cat([sigmas, 1/0]).
             t_next = 1.0 if self.invert_sigmas else 0.0
         dt = t_next - t
         prev = sample + model_output * dt

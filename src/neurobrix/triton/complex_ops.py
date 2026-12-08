@@ -1,4 +1,4 @@
-"""Complex-valued ops for the Triton branch-pure execution branch."""
+"""Complex-valued ops for the Triton zero-Torch execution branch."""
 
 from __future__ import annotations
 

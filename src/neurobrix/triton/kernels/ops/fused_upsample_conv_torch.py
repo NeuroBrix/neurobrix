@@ -1,6 +1,6 @@
 """Fused upsample_nearest2d + convolution, the spatially tiled convolution and the tiled RMS norm — the Triton branch's
 dispatchers, which hand the library's tensors to the library (nbxtensor.nn.functional) and refuse any other kind by
-name. The the vendor reference versions are the PyTorch branch's copy of this file.
+name. The torch versions are the PyTorch branch's copy of this file.
 
 Mode-agnostic: used by the op-level tiling engine (core/module/tiling_engine.py), which wires these as op_uid
 interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::M was tagged for fusion by Prism.
@@ -112,7 +112,7 @@ def tiled_rms_norm_spatial(
     """
 
     # The library's rms_norm, untiled: on the Triton branch the kernels stream, so a single rms_norm does not
-    # overflow alone (the PyTorch branch's copy tiles the vendor reference's along H).
+    # overflow alone (the PyTorch branch's copy tiles torch's along H).
     _require_library_tensor(input_tensor)
     from nbxtensor.nn.functional import rms_norm as nbx_rms_norm
     return nbx_rms_norm(input_tensor, input_tensor.shape[-1:], weight, eps, weight_dtype=weight_dtype)

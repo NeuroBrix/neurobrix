@@ -1,4 +1,4 @@
-"""Component Placement Execution Strategy — triton path (NBXTensor, zero the vendor reference).
+"""Component Placement Execution Strategy — triton path (NBXTensor, zero torch).
 
 Behavioural duplicate of pytorch/strategies/component_placement.py, rebased on
 TritonStrategy. Whole components are distributed across GPUs; activations
@@ -21,7 +21,7 @@ class ComponentPlacementStrategy(ComponentPlacementSteps, TritonStrategy):
     def transfer_model_output(self, model_output: Any, state_tensor: Any) -> Any:
         """Move the model output (NBXTensor) to the state tensor's device for
         the diffusion loop's residual update. NBXTensor device identity is
-        carried by `_device_idx` (no external tensor library `.device`)."""
+        carried by `_device_idx` (no torch `.device`)."""
         src_dev = getattr(model_output, "device", None)
         dst_dev = getattr(state_tensor, "device", None)
         src_idx = src_dev.index if src_dev is not None and src_dev.index is not None else 0

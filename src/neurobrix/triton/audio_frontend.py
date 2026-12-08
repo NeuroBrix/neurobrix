@@ -1,11 +1,11 @@
-"""branch-pure audio front-end for the triton path.
+"""Zero-torch audio front-end for the triton path.
 
 NBXTensor / ctx glue around the shared vendor-free numpy DSP. The pure-numpy
 mel / waveform extractors live in `core/module/audio/mel_dsp.py` (single source
-of truth, R34 — no external tensor library, no torchaudio, no librosa, no transformers) and are
+of truth, R34 — no torch, no torchaudio, no librosa, no transformers) and are
 re-exported here so the triton flow handlers keep importing them from
 audio_frontend. This module keeps only the NBXTensor binding + ctx wiring so the
-triton compute path imports no external tensor library. R33: numpy is CPU glue, never the vendor reference.
+triton compute path imports NO torch. R33: numpy is CPU glue, never torch.
 
 Validated bit-close to the original vendor extractors (whisper mel maxdiff
 ~1.7e-5, conformer ~1.3e-5; filterbank ~5e-6 — fp32-level), then proven by STT.
@@ -13,7 +13,7 @@ Preprocessing types: mel_spectrogram (Whisper/Voxtral), nemo_mel (Canary),
 conformer (Granite), raw_waveform (Parakeet).
 
 Two totally separate front-ends (R30/two-modes): the PyTorch flows call
-core/flow/audio_utils.preprocess_audio_input (the vendor reference boundary wrap); the triton
+core/flow/audio_utils.preprocess_audio_input (torch boundary wrap); the triton
 flows call preprocess_audio_input_np here (numpy → NBXTensor). Both now share the
 same DSP core (mel_dsp.py).
 """
@@ -46,10 +46,10 @@ _log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# binding — branch-pure mirror of audio_utils.preprocess_audio_input
+# binding — zero-torch mirror of audio_utils.preprocess_audio_input
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-# branch-pure helpers (core/flow/audio_utils imports no external tensor library either: the readers
+# torch-free helpers (core/flow/audio_utils imports no torch either: the readers
 # identical there — input shape, text decode — are imported from it above)
 # ---------------------------------------------------------------------------
 
@@ -73,7 +73,7 @@ def _model_config_path(ctx) -> Path:
 
 
 def _load_pt_numpy(path: str) -> np.ndarray:
-    """Read a the vendor reference-saved .pt tensor (zip format) as numpy — zero the vendor reference. Tensor
+    """Read a torch-saved .pt tensor (zip format) as numpy — zero torch. Tensor
     storage = largest data file; shape = the multi-dim pickle tuple whose product
     equals the element count."""
     import zipfile
@@ -107,7 +107,7 @@ def _set_device_for(ctx):
 
 
 def _load_voicepack_np(engine, phoneme_count: int) -> None:
-    """branch-pure Kokoro voicepack load + split (decoder/predictor styles)."""
+    """Torch-free Kokoro voicepack load + split (decoder/predictor styles)."""
     vdir, available = shipped_voices(engine.ctx.nbx_path_str)
     vname = requested_voice(engine, available)
     vp = vdir / f"{vname}.pt"
@@ -140,8 +140,8 @@ def _load_voicepack_np(engine, phoneme_count: int) -> None:
 
 
 def preprocess_phonemizer_input_np(engine, prompt: str, phoneme_vocab: Dict) -> None:
-    """branch-pure g2p: text → IPA → phoneme IDs, bound as NBXTensor. Mirror of
-    core/audio_frontend.preprocess_phonemizer_input (which uses the vendor reference)."""
+    """Zero-torch g2p: text → IPA → phoneme IDs, bound as NBXTensor. Mirror of
+    core/audio_frontend.preprocess_phonemizer_input (which uses torch)."""
     klang = engine.ctx.pkg.defaults.get("phoneme_lang", "a")
     from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
     # R30 mirror of the compiled path (core/audio_frontend.py): ONE text-to-ids function, whose
@@ -169,7 +169,7 @@ def preprocess_phonemizer_input_np(engine, prompt: str, phoneme_vocab: Dict) -> 
 
 
 def resolve_preprocessing(preprocessing: str, input_shape) -> str:
-    """The feature extractor the first stage's graph shape asks for (mirror of the the vendor reference path):
+    """The feature extractor the first stage's graph shape asks for (mirror of the torch path):
     a raw-waveform declaration on a graph that takes [B, mels, frames] is a mel spectrogram, one on
     [B, frames, feats] a conformer front end."""
     if input_shape and len(input_shape) >= 3 and preprocessing == "raw_waveform":
@@ -182,7 +182,7 @@ def resolve_preprocessing(preprocessing: str, input_shape) -> str:
 
 
 def fit_features(feats: np.ndarray, input_shape) -> np.ndarray:
-    """Features padded / truncated to the first stage's build dims (mirror of the the vendor reference path) —
+    """Features padded / truncated to the first stage's build dims (mirror of the torch path) —
     the extent the encoder then runs at, which the derived census binds from."""
     if input_shape and len(input_shape) == feats.ndim and feats.ndim >= 3:
         for d in range(1, len(input_shape)):
@@ -198,7 +198,7 @@ def fit_features(feats: np.ndarray, input_shape) -> np.ndarray:
 
 
 def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> None:
-    """Load audio + extract features in numpy, bind as NBXTensor (no external tensor library)."""
+    """Load audio + extract features in numpy, bind as NBXTensor (no torch)."""
     find_model_config_path = _model_config_path
 
     input_config = audio_config.get("input", {})
@@ -220,7 +220,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     def _fit(feats):
         return fit_features(feats, input_shape)
 
-    # Long-form (D-STT-LONGFORM-CHUNKING, R30 mirror of the the vendor reference
+    # Long-form (D-STT-LONGFORM-CHUNKING, R30 mirror of the torch
     # path): audio longer than the whisper-class window runs the
     # vendor's timestamp-seek algorithm (rules in
     # core/module/audio/stt_longform.py); the flow builds each window's

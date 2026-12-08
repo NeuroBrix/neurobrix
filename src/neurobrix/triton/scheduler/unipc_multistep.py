@@ -1,4 +1,4 @@
-"""Triton UniPC multistep — branch-pure mirror of
+"""Triton UniPC multistep — zero-torch mirror of
 core/module/scheduler/diffusion/unipc_multistep.py.
 
 Same predictor (UniP) / corrector (UniC) B(h) algorithm and the same flow-sigma
@@ -6,12 +6,12 @@ schedule, but: the noise schedule + every per-step coefficient (sigma, alpha,
 lambda, h, h_phi, B_h, rks, rhos) is computed in numpy/Python float (CPU,
 init/step time), and the only tensor operands (sample, model_output, the
 multistep buffer) are Tensor — whose +,-,*,/ dispatch to triton kernels. No
-the vendor reference anywhere (R33).
+torch anywhere (R33).
 
 Scope: solver_order <= 2 (the closed-form rhos: predictor 2nd-order uses
 rhos_p=[0.5], corrector 1st-order uses rhos_c=[0.5]), which is what Wan2.1 (and
 every diffusers UniPC default) uses. Order >= 3 needs a linear solve over a
-coefficient matrix (the vendor reference in the PyTorch path); Tensor has no
+coefficient matrix (torch.linalg.solve in the PyTorch path); Tensor has no
 solver, so order >= 3 raises rather than silently degrade.
 """
 import math
@@ -23,9 +23,9 @@ from .noise_schedules import sigma_to_alpha_sigma_t
 
 
 def _safelog(v: float) -> float:
-    """log mirroring the vendor reference at the domain edge: log(0) = -inf (Python's
+    """log mirroring torch.log at the domain edge: log(0) = -inf (Python's
     math.log raises instead). The flow-matching schedule drives sigma_t -> 0 at
-    the final step; the vendor reference propagates the resulting -inf so the predictor
+    the final step; torch propagates the resulting -inf so the predictor
     coefficients collapse (h -> +inf, h_phi_1 = expm1(-inf) = -1) and the step
     returns the predicted clean sample x0 — the intended behaviour. The scalar
     port must reproduce that, not abort on it."""
@@ -37,7 +37,7 @@ def _safelog(v: float) -> float:
 
 
 class TritonUniPCMultistepScheduler:
-    """branch-pure UniPC multistep scheduler (Tensor latents), order <= 2."""
+    """Zero-torch UniPC multistep scheduler (Tensor latents), order <= 2."""
 
     def __init__(self, config: dict):
         self.config = config
@@ -49,7 +49,7 @@ class TritonUniPCMultistepScheduler:
         self.lower_order_final = bool(config.get("lower_order_final", True))
         self.disable_corrector = list(config.get("disable_corrector", []) or [])
         self.use_flow_sigmas = bool(config.get("use_flow_sigmas", False))
-        # R30 mirror of the the vendor reference UniPC: the container's declared diffusers version
+        # R30 mirror of the torch UniPC: the container's declared diffusers version
         # selects the flow-sigma formula (changed in diffusers 0.37.0, PR #12109).
         self.flow_sigma_formula = (_unipc_flow_sigma_formula(config.get("_diffusers_version"))
                                    if self.use_flow_sigmas else None)
@@ -236,7 +236,7 @@ class TritonUniPCMultistepScheduler:
     def _rhos_c_order2(self, h: float, rk: float):
         """Closed-form solve of R rhos = b for the order-2 corrector.
         R = [[1, 1], [rk, 1]], b = [h_phi_1/B_h - 1 (=h_phi_k), ...]. Mirrors the
-        diffusers 2x2 the vendor reference, done with Cramer's rule (scalars)."""
+        diffusers 2x2 torch.linalg.solve, done with Cramer's rule (scalars)."""
         hh = -h if self.predict_x0 else h
         h_phi_1 = math.expm1(hh)
         B_h = math.expm1(hh) if self.solver_type == "bh2" else hh

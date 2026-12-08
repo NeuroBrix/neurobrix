@@ -1,7 +1,7 @@
 """A value between a streamed component's pieces, parked on the host and brought back — the runtime of
 `Partition.swapped` (`LayerStreamingStrategy._run_pieces`, Prism's `LayerPartitioner._greedy_swapped`).
 
-The Triton branch's twin of `pytorch/strategies/value_parking.py`, branch-pure (RED_LINES.md lines 16-19): an
+The Triton branch's twin of `pytorch/strategies/value_parking.py`, Torch-free (RED_LINES.md lines 16-19): an
 NBXTensor moves with `to_cpu(pinned=True)` / `to_cuda(index)` (the pinned host buffer is what an upload reads
 fastest); anything that is not a tensor (a dict of inputs, a scalar) passes through unchanged; a tensor of another
 class is refused by name. A device name is read by nbxtensor's `accelerator_index`."""

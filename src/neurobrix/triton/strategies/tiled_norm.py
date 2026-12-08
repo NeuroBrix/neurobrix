@@ -3,7 +3,7 @@ norm over a sliced axis are taken ONCE over its whole input (`norm_statistics`, 
 frame, group by group), then each slice is normalised with them (`group_norm_apply`). The result is the whole op's
 up to the summation order of the statistics. No model, no family is named; the chunked piece calls it for every
 `NORM` its stretch starts at (`triton/prism/chunked_region.py`). The Triton branch's twin of
-`pytorch/strategies/tiled_norm.py`, branch-pure (RED_LINES.md lines 16-19): the library's NBXTensor passes
+`pytorch/strategies/tiled_norm.py`, Torch-free (RED_LINES.md lines 16-19): the library's NBXTensor passes
 (`nbxtensor.nn.functional.group_norm_statistics` / `group_norm_apply`, the first and second pass of its own group
 norm kernel, the statistics taken in the same fp32 sum and sum of squares); a value that is no NBXTensor is refused
 by name."""

@@ -10,7 +10,7 @@ vendor's schedule with its source (`vendor_chunks`).
 Prism reads here: which chunk lengths are exact (the conditions the declaration writes: a strided window's alignment, a
 leading slice's offset — never a model name), the schedule a request runs (the vendor's when declared, else the largest
 exact chunk whose activations fit), and a chunk's price (the activation profiler on the chunk graph, its time symbol
-bound to the chunk). Pure Python, no external tensor library (R33): the plan reads files and arithmetic.
+bound to the chunk). Pure Python, no torch (R33): the plan reads files and arithmetic.
 
 ZERO FALLBACK: a declaration whose clip-graph digest is not the container's graph is refused by name (a stale stream
 would run another function); a condition kind not read here is refused.

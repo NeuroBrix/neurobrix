@@ -187,7 +187,7 @@ _PCIE_BW_MAP = {
 
 # What every cascade answers when its OS probes find nothing: the host has no
 # accelerator, said by name, and Prism plans CPU. No compute branch is imported
-# to look again (R33; the reference GPU host's decision 2026-10-11 20:17): a the vendor reference-build
+# to look again (R33; the reference GPU host's decision 2026-10-11 20:17): a torch-build
 # fallback made the profile depend on which build was installed and made a
 # CPU-only discovery pay a framework import.
 _NO_DEVICE: Tuple[List[Dict[str, Any]], str] = ([], "none")
@@ -425,7 +425,7 @@ def load_default_profile():
 #: launched on the Triton engine (the JIT's compiler is loaded on first launch). The probe prints its
 #: resident memory at the planning state, then its peak, in MB; the difference is what the engine adds.
 #: Each runs under the interpreter and the card door of the process that builds the profile. The Triton
-#: probe imports no external tensor library (R33) and uses only kernels that are certified or need no autotune sweep, so
+#: probe imports no torch (R33) and uses only kernels that are certified or need no autotune sweep, so
 #: building a profile writes no autotune cache (read: the replay cache's files and mtimes unchanged).
 #: The probe's own memory, in MB: VmRSS ("now") / VmHWM ("peak") from /proc/self/status on Linux — never
 #: ru_maxrss there, which Linux carries across fork and exec (a probe started by a large process would
@@ -2377,7 +2377,7 @@ def runtime_card_facts(index: int) -> dict:
     library (`nbxtensor.device.process_memory().measure_runtime_context`): the total its allocator reports
     (cudaMemGetInfo) and this process's own context on it (exact per-process NVML on Linux/TCC, or device-level NVML
     used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) — or {} when the
-    runtime cannot answer (the census shadow then refuses the card by name). Never the vendor reference, never the engine's own query
+    runtime cannot answer (the census shadow then refuses the card by name). Never torch, never the engine's own query
     of the driver's tool."""
     from nbxtensor.device import process_memory
     measure_runtime_context = process_memory().measure_runtime_context
@@ -2513,7 +2513,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     first = measured_of(devices[0])
     # the runtime's card facts, READ in this process when it sees one card (`card_facts_reader`), are read FIRST: the
     # context the driver attributes to this process is the launch's own only before any measure of this process holds
-    # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after the vendor reference's GEMM and copies against
+    # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
     # 306 in a child); the child, which holds nothing of this process, keeps its place after the chunk is written
     now, after_chunk = P.card_facts_readers(devices)
     added.update(engine_facts.complete_runtime_card_facts(devices, now, kept.OWN_ENGINE))

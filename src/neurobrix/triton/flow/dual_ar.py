@@ -1,10 +1,10 @@
-"""Triton DualAR Engine — zero the vendor reference DualAR flow.
+"""Triton DualAR Engine — zero torch DualAR flow.
 
 Ported from core/flow/dual_ar.py. Handles DualAR architecture:
 backbone generates semantic tokens from 3D input [B, N+1, T],
 then embeds tokens for codec decoder -> waveform.
 
-No the vendor reference imports in hot path.
+No torch imports in hot path.
 """
 
 import time
@@ -114,7 +114,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # Full DualAR generation (slow backbone + fast/depth transformer) — R30
         # mirror of core/flow/dual_ar.py (replaces the slow-AR-only + numpy
         # embedding shortcut). Coordination in numpy, COMPUTE via executor.run on
-        # Tensors (R33 — the flow handler may use numpy, never the vendor reference).
+        # Tensors (R33 — the flow handler may use numpy, never torch).
         import json as _json
         from pathlib import Path as _Path
         n_rows = n_codebooks                 # grid rows: 1 semantic + N acoustic
