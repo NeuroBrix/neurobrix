@@ -1030,7 +1030,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
 
     With `keep_unit` (the shipped matrix-unit tile, `unit_tile`, or None for a certification naming none) the unit is
     proven as shipped (`shipped_unit_runs`): that tile alone, never a new choice by timing."""
-    from nbxtensor.ops import autotune_cache as atc
+    atc = _tuning.autotune_cache()
     made = synthesize(qual, tuner, key, rng, card_bytes=card_bytes, unified=unified,
                       budget_bytes=budget_bytes, floor_bytes=floor_bytes)
     if made is None:
@@ -1597,7 +1597,7 @@ def census_tuners(shapes) -> Dict[str, Any]:
     wrappers import lazily (inside the call that launches it) is not in the process until a launch, and
     `autotune_cache._autotuners` only sees what is loaded — every key of `gemv_vec_kernel` read "not an autotuner"
     and was skipped (2026-10-22)."""
-    from nbxtensor.ops import autotune_cache as atc
+    atc = _tuning.autotune_cache()
     kernel_names.declared()             # imports every kernel module of the library: every tuner is in the process
     return {qual: t for qual, t in atc._autotuners() if qual in shapes}
 
@@ -1641,7 +1641,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     root = Path(out) if out else C.directory()
     hw_id = _bind_hardware_profile()
     log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} — the wrappers' dtype policy in force")
-    from nbxtensor.ops import autotune_cache as atc
+    atc = _tuning.autotune_cache()
     tuners = {qual: t for qual, t in atc._autotuners()}
     # The card this run certifies on, read once: every proof names the class
     # it was made on, `--only-missing` asks the library (a proof on either
