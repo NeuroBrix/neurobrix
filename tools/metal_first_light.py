@@ -89,7 +89,7 @@ def _run_kernel(x_np, w_np, eps=1e-6):
     is the path whose kernels are portable as source. Comparing the torch
     path would measure PyTorch's backend, not ours.
     """
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
+    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.backend import launcher
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.ops.norm_wrappers import rms_norm

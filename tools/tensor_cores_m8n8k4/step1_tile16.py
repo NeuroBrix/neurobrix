@@ -12,7 +12,7 @@ import numpy as np
 import triton
 from triton.experimental import gluon
 from triton.experimental.gluon import language as gl
-import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
+import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
 from nbxtensor.tensor import NBXTensor
 from nbxtensor.memory.allocator import DeviceAllocator
 

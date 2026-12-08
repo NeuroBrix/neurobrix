@@ -48,7 +48,6 @@ def _rekey_proof(entry: dict, new_key: tuple) -> None:
 
 
 def migrate_directory(directory: Path, dry: bool) -> int:
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.ops import autotune_certified as C
     n = 0
     for path in sorted(directory.glob("conv2d_forward_kernel.*.json")):
