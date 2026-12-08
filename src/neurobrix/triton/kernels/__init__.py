@@ -27,9 +27,9 @@ __all__ = [
 # long before the first dispatch. Installed there, those launches went through
 # upstream's launcher and its torch-importing driver probe (whole-zoo probe
 # 2026-09-05: Sana, VibeVoice, Voxtral, canary, chatterbox).
-from nbxtensor.backend.launcher import install as _install_launcher  # noqa: E402
+from nbxtensor import device as _nbx_device  # noqa: E402
 
-_install_launcher()
+_nbx_device.install_launcher()
 
 import neurobrix.triton._nbxtensor_host as _nbxtensor_host  # noqa: E402
 

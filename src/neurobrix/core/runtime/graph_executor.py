@@ -1958,7 +1958,7 @@ class GraphExecutor:
             return key
         if mode not in ("triton", "triton_sequential"):
             return None
-        STORAGE_LEAVES = _branch_door.library("nbxtensor.quant.quantized_tensor", "STORAGE_LEAVES")
+        STORAGE_LEAVES = _branch_door.library("nbxtensor.quant", "STORAGE_LEAVES")
         leaf = next((lf for lf in STORAGE_LEAVES if key.endswith("." + lf)), None)
         name = None if leaf is None else key[: -len(leaf) - 1] + ".weight"
         return name if name is not None and name in weights else None

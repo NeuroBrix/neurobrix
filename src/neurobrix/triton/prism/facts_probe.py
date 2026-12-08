@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # The device's speeds are measured by the library (its kernels, its copies); the page cache is evicted by it too.
-from nbxtensor.io.read_rate import cold_read_gbps as storage_read_gbps, evict  # noqa: E402,F401
+from nbxtensor.io import cold_read_gbps as storage_read_gbps, evict  # noqa: E402,F401
 from nbxtensor import device as _nbx_device
 
 

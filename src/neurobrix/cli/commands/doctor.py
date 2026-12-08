@@ -163,7 +163,7 @@ def _report_gpu_drivers() -> None:
     if _apple_silicon():
         # an Apple GPU sits on no PCI bus nbxtensor reads: said as what it is, never "no GPU found"
         print("  GPU drivers:    Apple GPU (Metal), part of macOS")
-        blas = _branch_door.library("nbxtensor.backend.cpu", "blas")         # macOS 14's Accelerate: its threads are not controlled, said
+        blas = _branch_door.library("nbxtensor.device", "cpu_blas")()         # macOS 14's Accelerate: its threads are not controlled, said
         if blas.blas()[0] == blas.ACCELERATE_UNCONTROLLED:
             print("  " + blas.uncontrolled_note().replace("BLAS: ", "BLAS:           ", 1))
         return

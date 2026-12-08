@@ -164,11 +164,22 @@ def _store_slab_size(seq, sig: tuple, nbytes: int) -> None:
 # The replay MECHANISM is the library's (`nbxtensor.backend.frozen_plan`, moved 2026-11-12: the owner's red line): the
 # recording interceptor, the launch recorder and its seams, the frozen plan and its copies. What stays here is the
 # engine's policy: when a sequence measures, records, verifies and replays, its signature, its plans' lifetimes.
-from nbxtensor.backend import frozen_plan as FP  # noqa: E402
-from nbxtensor.backend.frozen_plan import (  # noqa: E402
-    FrozenPlan, STATE, H2D as _H2D, KERNEL as _KERNEL, MEMCPY as _MEMCPY, MEMSET as _MEMSET, SETDEV as _SETDEV,
-    SYNC as _SYNC, arm_launch_recorder as _arm_launch_recorder, copy_into as _copy_into, drop_plan as _drop_plan,
-    heap_copy as _heap_copy, install_seams as _install_seams, plan_of as _plan_of)
+from nbxtensor import device as _nbx_device  # noqa: E402
+FP = _nbx_device.frozen_plan()
+FrozenPlan = FP.FrozenPlan
+STATE = FP.STATE
+_H2D = FP.H2D
+_KERNEL = FP.KERNEL
+_MEMCPY = FP.MEMCPY
+_MEMSET = FP.MEMSET
+_SETDEV = FP.SETDEV
+_SYNC = FP.SYNC
+_arm_launch_recorder = FP.arm_launch_recorder
+_copy_into = FP.copy_into
+_drop_plan = FP.drop_plan
+_heap_copy = FP.heap_copy
+_install_seams = FP.install_seams
+_plan_of = FP.plan_of
 # where a recording broke: the first engine frame outside the replayer (the library names no application's files)
 STATE.site_of = lambda filename: "neurobrix" in filename and "replay" not in filename
 

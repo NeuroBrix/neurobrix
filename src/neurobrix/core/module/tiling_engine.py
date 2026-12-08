@@ -595,9 +595,9 @@ def conv3d_chunked(input_tensor, weight, bias=None, stride=1, padding=0, dilatio
     receptive field reads. Chunks of `tiling_sizes.chunk_frames(frame bytes)` output frames."""
     if _is_nbx_tensor(input_tensor):
         # an import that fails here is an error, never a drop to the torch path below (it was `except ImportError: pass`)
-        _nbx_conv_wrappers = _branch_door.library("nbxtensor.ops", "conv_wrappers")  # the family the moved names live in (M2 split)
-        return _nbx_conv_wrappers.conv3d_chunked_wrapper(input_tensor, weight, bias, stride, padding, dilation,
-                                                         transposed, output_padding, groups)
+        _conv3d_chunked = _branch_door.library("nbxtensor.nn.functional", "conv3d_chunked")
+        return _conv3d_chunked(input_tensor, weight, bias, stride, padding, dilation,
+                               transposed, output_padding, groups)
     torch = _branch_door.library("torch")
     F = _branch_door.library("torch.nn.functional")
 

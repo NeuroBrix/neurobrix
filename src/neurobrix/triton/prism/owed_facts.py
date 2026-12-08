@@ -86,7 +86,8 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     if path is None:
         return []
     from neurobrix.triton.prism.loader import vendor_block
-    from nbxtensor.backend import host_measure as H      # the library's measures (review finding-4: numpy measures are its own)
+    from nbxtensor import device as _nbx_device
+    H = _nbx_device.host_measure()      # the library's measures (review finding-4: numpy measures are its own)
     import time as _time
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
