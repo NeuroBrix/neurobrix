@@ -1,6 +1,6 @@
 """Triton NextTokenDiffusion Flow — zero-torch VibeVoice TTS.
 
-Port of core/flow/next_token_diffusion.py to the Tensor + Triton substrate
+Port of pytorch/core/flow/next_token_diffusion.py to the Tensor + Triton substrate
 (R33). Same algorithm: an autoregressive LM emits a control token per step
 (speech_start / speech_end / speech_diffusion / eos); on every speech_diffusion
 token a small DPM-Solver++ v-prediction head samples one acoustic latent

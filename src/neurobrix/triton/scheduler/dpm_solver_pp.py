@@ -1,5 +1,5 @@
 """Triton DPM-Solver++ — zero-torch mirror of
-core/module/scheduler/diffusion/dpm_solver_pp.py.
+pytorch/core/module/scheduler/diffusion/dpm_solver_pp.py.
 
 Same algorithm, byte-for-byte coefficient math, but: the noise schedule is numpy
 (CPU, init-time), every per-step coefficient (sigma_t, alpha_t, lambda, h, r0,

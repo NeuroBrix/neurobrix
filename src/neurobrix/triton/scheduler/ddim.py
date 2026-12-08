@@ -1,5 +1,5 @@
 """Triton DDIM scheduler — zero-torch mirror of
-core/module/scheduler/diffusion/ddim.py.
+pytorch/core/module/scheduler/diffusion/ddim.py.
 
 Denoising Diffusion Implicit Models (Song et al. 2020): deterministic at eta=0,
 stochastic at eta>0. The alpha_cumprod / timestep schedule is CPU numpy

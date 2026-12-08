@@ -1,7 +1,7 @@
 """
 TritonCFGEngine — Classifier-Free Guidance for triton mode.
 
-Ported from core/cfg/engine.py. Complete separation:
+Ported from pytorch/core/cfg/engine.py. Complete separation:
 native mode uses torch tensors, triton mode uses NBXTensor throughout.
 
 No torch imports in this file.
@@ -34,7 +34,7 @@ _log = logging.getLogger(__name__)
 def _resolve_optional_port(variable_resolver: Any, port: str) -> Any:
     """Resolve a connection source port that may legitimately be absent.
 
-    R30 mirror of core/cfg/engine._resolve_optional_port (own copy — the
+    R30 mirror of pytorch/core/cfg/engine._resolve_optional_port (own copy — the
     two engines never share compute-path helpers). Returns the resolved
     value, or None when the resolver reports the port as not found
     (KeyError — the documented VariableResolver.get absence signal). Any
@@ -163,7 +163,7 @@ class TritonCFGEngine(CFGSteps):
     ) -> Dict[str, Tensor]:
         """Execute component with CFG: the [uncond, cond] batch, in one pass or — when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) — one pass per
-        branch. R30 mirror of core/cfg/engine.py."""
+        branch. R30 mirror of pytorch/core/cfg/engine.py."""
         # Convert torch.Tensor → NBXTensor at boundary
         current_state = _torch_interop.torch_to_nbx(current_state)
         timestep = _torch_interop.torch_to_nbx(timestep)
@@ -184,7 +184,7 @@ class TritonCFGEngine(CFGSteps):
         cfg_split_components`) — one pass per branch, joined where the single pass would have produced them. A re-plan
         after a device out-of-memory in the single pass that splits this component's guidance stages the call again
         branch by branch (`replan.Restaged`): the batch the adopted plan does not price is never run again. R30 mirror
-        of core/cfg/engine.py."""
+        of pytorch/core/cfg/engine.py."""
         def by_branch():
             # Every input staged is the [uncond, cond] concatenation on axis 0, so its halves are the branches' own.
             inputs = dict(batched)
@@ -298,7 +298,7 @@ class TritonCFGEngine(CFGSteps):
         # I2V channel-concat conditioning on the batched (uncond+cond) state: the
         # triton brick repeats the shared per-step-invariant condition to batch=2
         # and channel-concats it (16->36ch for Wan-I2V) before the denoiser. R30
-        # mirror of core/cfg/engine.py; inert when there is no condition (R23).
+        # mirror of pytorch/core/cfg/engine.py; inert when there is no condition (R23).
         _cond = self._ctx.variable_resolver.resolved.get(_i2v.CONDITION_VAR)
         if isinstance(_cond, Tensor):
             batched_state = _i2v.apply(batched_state, _cond,
@@ -309,7 +309,7 @@ class TritonCFGEngine(CFGSteps):
         # so the connection-driven extra-input batching below cannot see it. Repeat
         # the batch-1 control to batch=2 to match the batched state; the per-layer
         # scale is batch-invariant. Restored after the forward. R30 mirror of
-        # core/cfg/engine.py; inert when absent (R23).
+        # pytorch/core/cfg/engine.py; inert when absent (R23).
         _vace_ctrl = self._ctx.variable_resolver.resolved.get(_vace.CONTROL_VAR)
         _vace_restore = None
         if isinstance(_vace_ctrl, Tensor) and _vace_ctrl.shape[0] == 1:
@@ -375,7 +375,7 @@ class TritonCFGEngine(CFGSteps):
 
         # Pre-combine batch=2 capture (NBX_DUMP_CFG_BATCH): raw transformer
         # output BEFORE the CFG combine, [2, ...] = [uncond; cond]. R30 mirror of
-        # core/cfg/engine.py, saved as numpy .npz (R33 forbids torch.save here).
+        # pytorch/core/cfg/engine.py, saved as numpy .npz (R33 forbids torch.save here).
         # Gated, zero-overhead when off. Distinguishes a per-branch transformer
         # divergence from CFG-combine amplification (the combine here is fp32).
         import os as _os_cfgb
@@ -452,7 +452,7 @@ class TritonCFGEngine(CFGSteps):
                 if from_comp in pre_loop and to_comp in loop_components:
                     if "hidden_state" in to_input.lower():
                         return from_port
-        # Pass 1b (R30 mirror of core/cfg/engine.py): a FLUX/MMDiT denoiser NAMES
+        # Pass 1b (R30 mirror of pytorch/core/cfg/engine.py): a FLUX/MMDiT denoiser NAMES
         # its text-condition input `txt` (not `*hidden_state`), so Pass 1 misses
         # it. Fall back to the OUTPUT side: a pre_loop text-encoder whose
         # `*_hidden_state` output feeds a loop component is the text condition.
@@ -497,7 +497,7 @@ def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes:
 
     if "txt_ids" in comp_inputs and "txt_ids" in comp_shapes:
         shape = comp_shapes["txt_ids"]
-        # The text ids follow the WIDTH the container declares (R30 mirror of core/cfg/engine.py
+        # The text ids follow the WIDTH the container declares (R30 mirror of pytorch/core/cfg/engine.py
         # `_synthesize_position_ids`): three axes (t, h, w) — FLUX.1 / Flex.1 — are zeros for
         # every text token (diffusers pipeline_flux.py: `text_ids = torch.zeros(L, 3)`); a fourth
         # axis is the text sequence coordinate L (pipeline_flux2_klein.py `_prepare_text_ids`),

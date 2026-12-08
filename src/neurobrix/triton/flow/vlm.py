@@ -1,6 +1,6 @@
 """Triton VLMEngine — zero-torch vision-conditioned LLM flow.
 
-R33-pure mirror of core/flow/vlm.py (VLMEngine). Pattern:
+R33-pure mirror of pytorch/core/flow/vlm.py (VLMEngine). Pattern:
 vision_encoder(pixel_values, grid_thw) → merge with text embeddings at
 the image-placeholder span → LLM(inputs_embeds, mrope position_ids) →
 text.
@@ -27,7 +27,7 @@ Second contract handled by the same engine — the STAGED-SPLICE chain
 inputs (input::all_pixel_values): vision tower → projection component →
 LM with the modality splice IN-GRAPH (bool-mask masked_scatter over
 placeholder-token runs), plain 1-D positions. R30 mirror of
-core/flow/vlm.py:_execute_staged_splice.
+pytorch/core/flow/vlm.py:_execute_staged_splice.
 
 ZERO SEMANTIC / ZERO HARDCODE: everything reads topology.flow.vlm and
 defaults.json.
@@ -63,7 +63,7 @@ _log = logging.getLogger(__name__)
 def _maybe_log_topk(logits, step: int) -> None:
     """NBX_DECODE_TOPK=<jsonl>: per-step top-4 logits + top-2 margin.
 
-    R33-clean mirror of the torch-side helper (core/flow/vlm.py):
+    R33-clean mirror of the torch-side helper (pytorch/core/flow/vlm.py):
     Tensor crosses to numpy at the diagnostic boundary (CPU glue,
     allowed), top-4 via argpartition. Default-off; records pair with
     the torch engine's by (step) on identical inputs.
@@ -159,7 +159,7 @@ def _keep_forward_rows(rows, resolved, output, was_whole) -> None:
 
 class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
     """Vision-conditioned LLM (R33): encode image → merge embeds →
-    mrope decode. Mirror of core/flow/vlm.py VLMEngine."""
+    mrope decode. Mirror of pytorch/core/flow/vlm.py VLMEngine."""
 
     _compute_dtype = TritonAudioLLMEngine._compute_dtype
 
@@ -251,7 +251,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "(global.video_grid_thw).")
         has_visual = has_image or has_video
         # Text-only→speech form (deepstack class) — R30 mirror of
-        # core/flow/vlm.py: a --mode audio request on a build declaring
+        # pytorch/core/flow/vlm.py: a --mode audio request on a build declaring
         # the generative-speech contract needs NO modality INPUT; the
         # LM runs the empty-stub deepstack form and the speech leg
         # consumes the generated ids + hidden tap as usual.
@@ -265,7 +265,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "tower.")
 
         # ── DeepStack detection (data-driven from the LM graph spec) ──
-        # R30 mirror of core/flow/vlm.py: a Qwen3-VL/omni-lineage LM graph
+        # R30 mirror of pytorch/core/flow/vlm.py: a Qwen3-VL/omni-lineage LM graph
         # declares visual_pos_masks + deepstack_visual_embeds.N inputs —
         # the vision tower's multi-scale features are injected into its
         # first N decoder layers. GLM-class graphs keep the legacy path.
@@ -990,7 +990,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # tts template ends the assistant prefix with the tts-bos marker
         # (use_tts_template) so generation ENTERS the speakable span.
         # Contract-driven append — inert for every other request. R30
-        # mirror of core/flow/vlm.py.
+        # mirror of pytorch/core/flow/vlm.py.
         if requests_speech(resolved.get("global.mode")):
             _sp_pre = self.ctx.pkg.topology.get("flow", {}).get("speech") \
                 or {}
@@ -1080,7 +1080,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         resolved["global.generated_token_ids"] = generated_ids
 
         # ── Generative-speech leg, CFM class (P-OMNI-GEN model 3/3) ──
-        # R30/R33 mirror of core/flow/vlm.py: activates on the request
+        # R30/R33 mirror of pytorch/core/flow/vlm.py: activates on the request
         # mode + the container's declared contract; condition_type
         # dispatches the leg VARIANT — data only, no model names.
         # `_kept_rows` are the hidden rows kept from each forward
@@ -1740,7 +1740,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
     def _tokenize_text_only(self, prompt: str) -> List[int]:
         """Chat-template a PLAIN-TEXT prompt (no modality span) — the
         text-only→speech form of the deepstack class. R30 mirror of
-        core/flow/vlm.py._tokenize_text_only."""
+        pytorch/core/flow/vlm.py._tokenize_text_only."""
         tokenizer = self.ctx.modules.get("tokenizer")
         if tokenizer is None:
             raise RuntimeError(

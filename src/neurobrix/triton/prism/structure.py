@@ -28,7 +28,7 @@ class DeviceBrand(Enum):
     APPLE = "apple"
 
     def to_device_prefix(self) -> str:
-        """Convert brand to PyTorch device prefix."""
+        """Convert brand to device prefix."""
         mapping = {
             DeviceBrand.NVIDIA: "cuda",
             DeviceBrand.AMD: "hip",
@@ -286,7 +286,7 @@ class DeviceSpec:
 
     def get_device_string(self) -> str:
         """
-        Get PyTorch device string for this GPU.
+        Get device string for this GPU.
 
         VENDORLESS: Converts brand enum to correct device prefix.
         - NVIDIA -> cuda:X

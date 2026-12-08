@@ -383,7 +383,7 @@ def uses_per_request(flow: Mapping[str, Any], steps: Optional[int], tokens: Opti
         for comp in loop:
             out[comp] = ("loop", int(steps))
         if (flow.get("generation") or {}).get("boundary_ratio") and len(loop) >= 2:
-            # A dual denoiser (Wan2.2-A14B's two experts, `core/flow/iterative_process._setup_dual_denoiser`): EACH step
+            # A dual denoiser (Wan2.2-A14B's two experts, `pytorch/core/flow/iterative_process._setup_dual_denoiser`): EACH step
             # runs ONE expert, the high-noise one above the boundary, the low-noise one below — `steps` uses between
             # them, not `steps` each (the rule-13 proof priced Wan2.2's layer_streaming at twice its reloads, 2026-10-27).
             # Every term of a plan's time is linear in an expert's uses and the experts are alike, so the split is read

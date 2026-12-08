@@ -1,6 +1,6 @@
 """FLUX-video (Open-Sora-v2) positional-id + cond synthesis (triton mode).
 
-R33/R34-pure mirror of ``core/runtime/resolution/flux_video_conditioning.py``.
+R33/R34-pure mirror of ``pytorch/core/runtime/resolution/flux_video_conditioning.py``.
 Open-Sora-v2's MMDiT is a FLUX-style packed-latent video denoiser; the vendor
 pipeline prepares, OUTSIDE the built graph:
   * FLUX 3-axis positional  img_ids [B, num_tokens, 3] over the (T, H/p, W/p) grid

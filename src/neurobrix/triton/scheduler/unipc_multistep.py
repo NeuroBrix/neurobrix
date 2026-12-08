@@ -1,5 +1,5 @@
 """Triton UniPC multistep — zero-torch mirror of
-core/module/scheduler/diffusion/unipc_multistep.py.
+pytorch/core/module/scheduler/diffusion/unipc_multistep.py.
 
 Same predictor (UniP) / corrector (UniC) B(h) algorithm and the same flow-sigma
 schedule, but: the noise schedule + every per-step coefficient (sigma, alpha,
@@ -297,7 +297,7 @@ class TritonUniPCMultistepScheduler:
         return 1.0
 
 
-# R30 mirror of core/module/scheduler/diffusion/unipc_multistep.py (two engines, no
+# R30 mirror of pytorch/core/module/scheduler/diffusion/unipc_multistep.py (two engines, no
 # shared compute code; numpy only, R33). See unipc_flow_sigma_formula there for the
 # upstream source (diffusers PR #12109, released in 0.37.0).
 _UNIPC_FLOW_SIGMAS_LINSPACE_FROM = (0, 37, 0)

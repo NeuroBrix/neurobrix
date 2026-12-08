@@ -450,7 +450,7 @@ class TritonDtypeEngine:
         fed to a bf16 component on Metal entered as bf16, which holds integers exactly only to 256
         (777 → 776; Allegro's halo, 2026-10-18). Non-floating graph dtype → preserved.
         Unknown / missing → None (no cast). The compiled branch's rule is the same sentence
-        (`core/runtime/graph/tensor_resolver.get_input_dtype`), and Prism prices the seed alike
+        (`pytorch/core/runtime/graph/tensor_resolver.get_input_dtype`), and Prism prices the seed alike
         (`pytorch/prism/runtime_widths`).
         """
         meta = graph_tensors.get(tid) or {}

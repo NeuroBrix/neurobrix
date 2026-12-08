@@ -21,7 +21,7 @@ where the rule lives, so a change there is a change to price here:
         them from the container's files and copies a missed expert into a cache slot on the device
         (`file_backed`: their keys). Their file pages are the page cache's, reclaimable, and the slots
         are the device plan's (the `device` term);
-    compiled, every load — whole or streamed: one tensor at a time per worker (core/io/weight_loader.py
+    compiled, every load — whole or streamed: one tensor at a time per worker (pytorch/core/io/weight_loader.py
         `_load_with_pinned_dma`), the pinned host cache emptied when the component's load ends (`load_component`,
         `load_component_with_shard_map`); a component HELD on the host (shards on "cpu": zero3, an expert store) is
         loaded to the host unpinned and then copied, one weight at a time, into ONE block registered once filled
@@ -29,7 +29,7 @@ where the rule lives, so a change there is a change to price here:
         anonymous peak 62.5 GB for 57.6 GB held, where the whole-component rule priced 115 GB of loading;
     compiled, a component the plan STREAMS (layer_streaming): the loader reads one tensor at a time per
         worker and keeps at most `io.pinned_uploads_in_flight` uploads outstanding, then empties the
-        pinned host cache after each load (core/io/weight_loader.py `_load_with_pinned_dma`). What a
+        pinned host cache after each load (pytorch/core/io/weight_loader.py `_load_with_pinned_dma`). What a
         load holds is its file pages — at most the stored bytes of the largest single load, a segment
         or the non-block rest, and at most the shards its workers hold open at once — plus the tensors in flight: at most workers x (1 + uploads in flight)
         of them, the largest that many, as read, as converted and pinned. deepseek-moe-16b-chat on V100 (2026-10-10): RssFile 9.4 GB of an ~11 GB segment
@@ -63,7 +63,7 @@ where the rule lives, so a change there is a change to price here:
 
 Under lazy loading one component is resident at a time, so steady is the largest component's; eager
 loading holds them all. The compiled load is priced the same way, as a bound: the loader synchronises once
-per component (core/io/weight_loader.py `load_component`), so a component's pinned blocks can all be
+per component (pytorch/core/io/weight_loader.py `load_component`), so a component's pinned blocks can all be
 outstanding until then, and afterwards they return to the allocator's free list, where the next component
 reuses them only where sizes fit. An eager plan's sum is the most its passes can hold (none reused), a
 lazy plan's largest pass what one component alone holds; the matrix's peaks lie between the two for
@@ -170,7 +170,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                 pinned = stored_bytes * dtype_bytes[str(alloc.dtype)] // min(widths)
             return stored_bytes + pinned
         def _pins(name):
-            # The loader's own test (core/io/weight_loader.py `_load_weight_file`: `is_cuda`).
+            # The loader's own test (pytorch/core/io/weight_loader.py `_load_weight_file`: `is_cuda`).
             if any(map(_on_host, (plan.components[name].shard_map or {}).values())):
                 return False                       # held on the host: loaded there unpinned (zero3 / expert store)
             return str(plan.components[name].device).startswith(("cuda", "hip"))

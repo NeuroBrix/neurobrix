@@ -1,6 +1,6 @@
 """Triton Static Graph Flow Handler — zero torch dependency.
 
-Ported from core/flow/static_graph.py. Executes all components in
+Ported from pytorch/core/flow/static_graph.py. Executes all components in
 topological order without iteration (single pass).
 
 No torch imports in this file.

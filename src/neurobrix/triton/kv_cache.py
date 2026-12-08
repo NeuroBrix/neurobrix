@@ -194,7 +194,7 @@ class TritonAttentionInterceptor:
         is_causal lands in the scale slot AND a scale kwarg arrives ->
         "multiple values for 'scale'") and drops the causal flag. Remap
         explicitly. Mirrors the per-variant interceptors on the compiled side
-        (core/runtime/graph/kv_cache_wrapper.py:622).
+        (pytorch/core/runtime/graph/kv_cache_wrapper.py).
         """
         return self.intercept(q, k, v, attn_mask=attn_bias, dropout_p=dropout_p,
                               is_causal=is_causal, scale=scale, layer_idx=layer_idx,
@@ -295,7 +295,7 @@ class TritonAttentionInterceptor:
         cache_len so it yields [cache_len, ..., cache_len+seq_len-1], i.e. the
         token's true absolute position, while keeping the output SIZE (symbolic
         shape) unchanged. Exact mirror of
-        core/runtime/graph/kv_cache_wrapper.py:intercept_arange — the missing
+        pytorch/core/runtime/graph/kv_cache_wrapper.py:intercept_arange — the missing
         R30 half that left triton-compiled decode broken while the op-by-op
         triton-sequential oracle (full-context recompute, correct arange) passed.
         R33-pure: returns NBXTensor through the library's public aten::arange handler.

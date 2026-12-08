@@ -9,7 +9,7 @@ from typing import Dict, List
 
 
 class AudioSteps:
-    """The steps the compiled `AudioEngine` and the Triton `TritonAudioEngine` ran alike (core/flow/audio.py, triton/flow/audio.py)."""
+    """The steps the compiled `AudioEngine` and the Triton `TritonAudioEngine` ran alike (pytorch/core/flow/audio.py, triton/flow/audio.py)."""
 
     def _preprocess_input(self, input_config: Dict, direction: str, stages: List) -> None:
         """Preprocess input based on modality and preprocessing type."""

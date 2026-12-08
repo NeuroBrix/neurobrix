@@ -21,7 +21,7 @@
   width symbols bound by name took the request's latent grid (60x104 at 480x832).
 * **A vision-language model's vision tower** — the request's image reaches it as the build's processor
   makes it (`input_processor.prepare_image_inputs`, the function the CLI runs): `hidden_states` the patch rows,
-  `grid_thw` the grid whose VALUES bind its grid symbols (the flow's contract, core/flow/vlm.py and
+  `grid_thw` the grid whose VALUES bind its grid symbols (the flow's contract, pytorch/core/flow/vlm.py and
   triton/flow/vlm.py). Unbound, every one of them took its build extent under the placement floor:
   Ming-Lite-Omni-1.5's tower was priced at its build's 17 020 patches (4 x 17 020 x 17 020 fp32 attention, 9.9 GB
   of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on Apple silicon and on a

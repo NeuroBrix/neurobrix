@@ -1,11 +1,10 @@
 """Triton AudioEngine — zero torch coordinator for audio flows.
 
-Ported from core/flow/audio.py. Dispatches stage execution to
+Ported from pytorch/core/flow/audio.py. Dispatches stage execution to
 model-specific handlers. All tensor ops via Tensor + kernel wrappers.
 
-Audio preprocessing (mel spectrogram, FFT) is a boundary operation:
-it uses the AudioInputProcessor which internally uses torch/torchaudio.
-Output is converted to Tensor at the boundary.
+Audio preprocessing (mel spectrogram, FFT) uses the pure-numpy
+`triton/audio_frontend.py` (zero torch) and binds as Tensor.
 
 No torch imports in this file.
 """

@@ -1,6 +1,6 @@
 """Noise-schedule math for the triton schedulers — pure numpy (zero torch).
 
-Mirror of core/module/scheduler/utils/noise_schedules.py with torch -> numpy.
+Mirror of pytorch/core/module/scheduler/utils/noise_schedules.py with torch -> numpy.
 These run ONCE at scheduler construction / set_timesteps on tiny 1-D arrays
 (betas/alphas/sigmas of length num_train_timesteps), never on the GPU latent —
 so numpy on CPU is correct and torch-free.

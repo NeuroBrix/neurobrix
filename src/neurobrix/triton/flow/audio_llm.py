@@ -4,15 +4,11 @@ R33-pure port of core/flow/audio_llm.py (AudioLLMEngine). Pattern:
 encoder(audio) → projector → LLM(inputs_embeds) → text.
 
 All compute is Tensor + kernel wrappers; ZERO torch on the compute
-path. Two sanctioned BOUNDARY helpers are imported from
-core.flow.audio_utils — exactly as the other triton audio handlers do
-(triton/flow/encoder_decoder.py, dual_ar.py): `preprocess_audio_input`
-(mel/FFT, torch/torchaudio internally, output converted to Tensor
-at the boundary) and `postprocess_text_output` (tokenizer decode of
-the generated ids — pure text, no compute tensor). These are the same
-torch-boundary subroutines the R33 doctrine explicitly allows for
-audio I/O; the model forward, embedding, concat, logits and sampling
-are all Tensor/Triton.
+path. Audio preprocessing and text decoding are imported from
+`triton/audio_frontend.py` (`preprocess_audio_input_np` — pure numpy
+mel/FFT bound as Tensor, zero torch — and `postprocess_text_output_np`,
+pure text decode); the model forward, embedding, concat, logits and
+sampling are all Tensor/Triton.
 
 ZERO SEMANTIC: no model-specific knowledge. ZERO HARDCODE: all
 parameters from the NBX container / defaults.json.

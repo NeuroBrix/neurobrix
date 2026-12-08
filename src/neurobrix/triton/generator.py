@@ -1,6 +1,6 @@
 """Triton Autoregressive Generator — zero torch dependency.
 
-Ported from core/module/autoregressive/generator.py.
+Ported from pytorch/core/module/autoregressive/generator.py.
 Drives token-by-token generation using NBXTensor + Triton samplers.
 """
 

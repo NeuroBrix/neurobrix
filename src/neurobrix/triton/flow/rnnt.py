@@ -1,6 +1,6 @@
 """Triton RNNTEngine — zero torch RNNT transducer flow.
 
-Ported from core/flow/rnnt.py. Handles RNNT/TDT models (Parakeet, etc.)
+Ported from pytorch/core/flow/rnnt.py. Handles RNNT/TDT models (Parakeet, etc.)
 with greedy frame-by-frame decoding.
 
 Architecture:
@@ -10,7 +10,7 @@ Architecture:
         joint(enc_frame, dec_frame) -> logits [B, 1, 1, V]
         token = argmax(logits)
 
-Audio preprocessing is a BOUNDARY operation (uses torch/torchaudio).
+Audio preprocessing uses pure-numpy mel extraction (`triton/audio_frontend._nemo_mel`, zero torch).
 LSTM decoder + joint network run as native NumPy ops since their
 tiny graphs have build-time shapes incompatible with greedy decoding.
 
@@ -31,7 +31,7 @@ import logging
 from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
 
-# R30 mirror of core/flow/rnnt.py: the joint's linears as NeMo names them, keyed by the parser.
+# R30 mirror of pytorch/core/flow/rnnt.py: the joint's linears as NeMo names them, keyed by the parser.
 
 
 
@@ -109,14 +109,14 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         return self.ctx.variable_resolver.resolve_all()
 
     # -----------------------------------------------------------------
-    # Audio preprocessing (BOUNDARY — torch used internally)
+    # Audio preprocessing (pure numpy, zero torch)
     # -----------------------------------------------------------------
 
     def _preprocess_audio(self, audio_config: Dict) -> None:
         """Load and preprocess audio to NeMo-compatible mel features.
 
-        This is a BOUNDARY operation. Uses torch/torchaudio for mel spectrogram
-        computation, then converts to Tensor.
+        Uses pure-numpy NeMo mel extraction (`triton/audio_frontend._nemo_mel`,
+        zero torch), then converts to Tensor.
         """
         audio_path = self.ctx.variable_resolver.resolved.get("global.audio_path")
         if audio_path is None:

@@ -2,10 +2,9 @@
 NeuroBrix Kernel System.
 
 Architecture:
-- dispatch.py: aten_op → Triton kernel wrapper (--triton mode)
-- wrappers.py: PyTorch wrappers for Triton kernels
 - ops/: Pure @triton.jit kernels (ZERO import torch)
 - classification.py: Op classification (TRITON vs METADATA)
+- autotune_certify.py: Autotune certification and census helpers
 
 Usage:
     from nbxtensor.tuning import resolve_op

@@ -1,5 +1,5 @@
 """Triton Euler schedulers — zero-torch mirror of
-core/module/scheduler/diffusion/euler.py.
+pytorch/core/module/scheduler/diffusion/euler.py.
 
 EulerDiscrete (first-order, optional Karras sigmas) and EulerAncestral (adds
 stochastic noise per step). The sigma/timestep schedule is CPU numpy (init-time,
@@ -162,7 +162,7 @@ class TritonEulerAncestralDiscreteScheduler(_EulerBase):
         sigma = float(self.sigmas[self._step_index])
         sigma_next = float(self.sigmas[self._step_index + 1])
         # fp32 step arithmetic — VENDOR PARITY / R30 mirror of the core
-        # EulerAncestral fix (see core/module/scheduler/diffusion/euler.py).
+        # EulerAncestral fix (see pytorch/core/module/scheduler/diffusion/euler.py).
         # Noise stays generated at the MODEL dtype (vendor randn_tensor
         # semantics), then joins the fp32 accumulation.
         _out_dtype = model_output.dtype

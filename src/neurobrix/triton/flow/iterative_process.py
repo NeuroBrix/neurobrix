@@ -1,6 +1,6 @@
 """Triton Flow Handler — zero torch iterative process (diffusion).
 
-Ported from core/flow/iterative_process.py. Complete separation:
+Ported from pytorch/core/flow/iterative_process.py. Complete separation:
 native mode uses torch tensors, triton mode uses Tensor throughout.
 
 No torch imports in this file.
@@ -37,7 +37,7 @@ _FLOAT_NBX_DTYPES = (DType.float16, DType.bfloat16,
 
 
 def _gate_component_outputs_finite(resolved: Any, comp_name: str) -> None:
-    """R30 mirror of core/flow/iterative_process._gate_component_outputs_finite
+    """R30 mirror of pytorch/core/flow/iterative_process._gate_component_outputs_finite
     (R33: Tensor + nbxtensor.isfinite/all, no torch)."""
     for key, val in list(resolved.items()):
         if not str(key).startswith(f"{comp_name}.output"):
@@ -60,7 +60,7 @@ def _gate_loop_state_finite(state: Any, step_idx: int, timestep: Any,
                             comp_name: str) -> None:
     """Always-on NaN/Inf gate on the diffusion loop state.
 
-    R30 mirror of core/flow/iterative_process._gate_loop_state_finite,
+    R30 mirror of pytorch/core/flow/iterative_process._gate_loop_state_finite,
     Tensor + Triton kernels only (R33): one `isfinite` elementwise
     kernel + `all` reduction per step boundary (catches NaN, +inf AND
     -inf), never per-op. A non-finite latent can only decode to garbage;
@@ -465,7 +465,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # (global.img) that the builder does not directly allocate; alias it to
         # the allocated 5D latent so the loop state resolves. Gated on the
         # denoiser taking an img_ids input (FLUX-family only) — inert otherwise.
-        # R30 mirror of core/flow/iterative_process.py.
+        # R30 mirror of pytorch/core/flow/iterative_process.py.
         self._flux_family = flux_video_conditioning.is_flux_family(self.ctx, components)
         if self._flux_family:
             vr = self.ctx.variable_resolver
@@ -512,7 +512,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # FLUX-family IMAGE models (Flex.1) also declare img_ids and take the
         # 4D pack — their conditioning comes from their own built path, and
         # the video synthesis would KeyError on the frameless packing_info.
-        # R30 mirror of core/flow/iterative_process.py.
+        # R30 mirror of pytorch/core/flow/iterative_process.py.
         if (self._flux_family and self._packing_info is not None
                 and self._packing_info.get('ndim') == 5):
             flux_video_conditioning.prepare(self.ctx, current_state, self._packing_info)
@@ -580,7 +580,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # two extra step-invariant inputs once — control_hidden_states (96ch latent
         # control from the vae_encoder pass) and control_hidden_states_scale
         # (ones(vace_layers)) — and store them as the globals the InputResolver binds
-        # by the global.<name> fallback. R30 mirror of core/flow/iterative_process.py;
+        # by the global.<name> fallback. R30 mirror of pytorch/core/flow/iterative_process.py;
         # the triton CFG engine repeats the control to batch=2 (scale is batch-
         # invariant). Inert without the vace_control_conditioning registry flag (R23).
         _vace_spec = (vace_control_conditioning.conditioning_spec(self.ctx, _loop_comp0)
@@ -600,12 +600,12 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     vace_control_conditioning.SCALE_VAR] = _scale
 
         # Dual-denoiser (Wan2.2-A14B) boundary switch — one expert per step.
-        # R30 mirror of core/flow/iterative_process.py.
+        # R30 mirror of pytorch/core/flow/iterative_process.py.
         dual = self._setup_dual_denoiser(components, driver)
 
         # F1 step cache (delayed-signal whole-output reuse, drift-tier,
         # per-model opt-in via registry defaults — scoping doc "F1").
-        # R30 mirror of core/flow/iterative_process.py.
+        # R30 mirror of pytorch/core/flow/iterative_process.py.
         _sc = self._setup_step_cache(components, dual, num_steps)
 
         # Main loop
@@ -743,7 +743,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     # 3D packed (Flux) layout carries channels on axis 2. Branch
                     # on tensor rank, never on model family (R34) — for 5D the
                     # naive `dim()==4` path mistook axis 2 (T) for channels.
-                    # (R30 mirror of core/flow/iterative_process.py.)
+                    # (R30 mirror of pytorch/core/flow/iterative_process.py.)
                     if current_state.dim() in (4, 5):
                         state_channels = current_state.shape[1]
                         model_channels = model_output.shape[1]
@@ -779,7 +779,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
                     # Always-on state-finiteness gate (one isfinite per
                     # step boundary; raises with step context). R30
-                    # mirror of core/flow/iterative_process.py.
+                    # mirror of pytorch/core/flow/iterative_process.py.
                     _gate_loop_state_finite(current_state, step_idx,
                                             timestep, comp_name)
 
@@ -809,7 +809,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
     # ------------------------------------------------------------------
     # F1 step cache — delayed-signal whole-output reuse (drift tier).
     # Design + the six-clause drift discipline: scoping doc "F1".
-    # R30 mirror of core/flow/iterative_process.py.
+    # R30 mirror of pytorch/core/flow/iterative_process.py.
     # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
