@@ -68,20 +68,20 @@ class RuntimeExecutor:
     """
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
 
-    def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "compiled",
+    def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "triton",
                  keep_host_tier: bool = False):
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
             execution_plan: Prism PipelineExecutionPlan (contains allocations).
-            mode: Execution engine mode. One of:
-                  - "compiled" (default): PyTorch fused (CompiledSequence + cuDNN)
-                  - "sequential": PyTorch eager op-by-op
-                  - "triton": Triton-pure compiled (TritonSequence)
+            mode: Execution engine mode, one of the Triton branch's:
+                  - "triton" (default): Triton-pure compiled (TritonSequence)
                   - "triton_sequential": Triton-pure op-by-op (debug)
-                  See project guidelines "Execution Modes" section. The legacy value
-                  "native" is deprecated — use "sequential".
+                  A PyTorch mode is refused by name: it runs the PyTorch branch's own executor.
         """
+        if _branch_door.side_of(mode) != "triton":
+            raise RuntimeError(f"ZERO FALLBACK: the Triton branch's executor runs --triton and --triton-sequential; mode "
+                               f"{mode!r} runs the PyTorch branch's executor (chosen through neurobrix.branch_door)")
         self.pkg = runtime_package
         self.plan = execution_plan
         from neurobrix.core.workspace import adopt_load_ceiling
@@ -948,15 +948,9 @@ class RuntimeExecutor:
                                               _flag, default=None)
                     if _val is not None:
                         config = dict(config, **{_flag: _val})
-                # Two totally separate scheduler implementations; the coordinator
-                # (this shared entry point) picks by mode. Triton gets the
-                # zero-torch NBXTensor scheduler; PyTorch gets the torch one.
-                if self.mode in ("triton", "triton_sequential"):
-                    from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
-                    self.modules[mod_name] = TritonSchedulerFactory.create(config)
-                else:
-                    from neurobrix.core.module.scheduler import SchedulerFactory
-                    self.modules[mod_name] = SchedulerFactory.create(config)
+                # The Triton branch's own zero-torch scheduler (the PyTorch branch's executor builds the torch one).
+                from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
+                self.modules[mod_name] = TritonSchedulerFactory.create(config)
             elif mod_type == "tokenizer":
                 self._setup_tokenizer(mod_name, mod_data)
             else:
