@@ -3,16 +3,16 @@ core/module/scheduler/diffusion/euler.py.
 
 EulerDiscrete (first-order, optional Karras sigmas) and EulerAncestral (adds
 stochastic noise per step). The sigma/timestep schedule is CPU numpy (init-time,
-1000-entry arrays); every per-step op on the latent is NBXTensor × Python-float
+1000-entry arrays); every per-step op on the latent is Tensor × Python-float
 scalar — no torch. Mirrors the core algorithm op-for-op so the two engines agree
 to fp16 on identical inputs (validated by a unit test vs the core scheduler).
 
-EulerAncestral draws N(0,1) noise via the NBXTensor randn wrapper, which honours
+EulerAncestral draws N(0,1) noise via the Tensor randn wrapper, which honours
 the shared `NBX_FORCE_RAND_SEED` pin for cross-mode determinism.
 """
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType, Tensor
 from .noise_schedules import (
     get_beta_schedule, betas_to_alphas_cumprod, alphas_cumprod_to_sigmas,
     get_timesteps_np, karras_sigmas,
@@ -20,13 +20,13 @@ from .noise_schedules import (
 
 
 def _to_nbx_timesteps(ts_np: np.ndarray):
-    """Expose timesteps as a list of NBXTensor [1] (tensor-like for loop/CFG)."""
-    return [NBXTensor.from_numpy(np.array([float(t)], dtype=np.float32))
+    """Expose timesteps as a list of Tensor [1] (tensor-like for loop/CFG)."""
+    return [Tensor.from_numpy(np.array([float(t)], dtype=np.float32))
             for t in ts_np]
 
 
 class _EulerBase:
-    """Shared schedule + scaling for the Euler family (NBXTensor, zero torch)."""
+    """Shared schedule + scaling for the Euler family (Tensor, zero torch)."""
 
     def __init__(self, config: dict):
         self.config = config
@@ -47,7 +47,7 @@ class _EulerBase:
 
         self.num_inference_steps = None
         self._ts_np = None       # np.int64 [N]
-        self.timesteps = None    # list[NBXTensor [1]]
+        self.timesteps = None    # list[Tensor [1]]
         self.sigmas = None       # np.float64 [N+1] (zero appended)
         self._step_index = None
 
@@ -80,7 +80,7 @@ class _EulerBase:
         self._step_index = None
 
     def _init_step_index(self, timestep):
-        t = float(timestep.item()) if isinstance(timestep, NBXTensor) else float(timestep)
+        t = float(timestep.item()) if isinstance(timestep, Tensor) else float(timestep)
         # nearest timestep in the schedule (mirror core init_step_index)
         self._step_index = int(np.abs(self._ts_np - t).argmin())
 
@@ -88,7 +88,7 @@ class _EulerBase:
     def step_index(self):
         return self._step_index
 
-    def scale_model_input(self, sample: NBXTensor, timestep) -> NBXTensor:
+    def scale_model_input(self, sample: Tensor, timestep) -> Tensor:
         if self._step_index is None:
             self._init_step_index(timestep)
         sigma = float(self.sigmas[self._step_index])
@@ -100,9 +100,9 @@ class _EulerBase:
             return float(self.sigmas[0])
         return 1.0
 
-    def _denoised_and_derivative(self, model_output: NBXTensor,
-                                 sample: NBXTensor, sigma: float):
-        """Return (denoised, d) per prediction_type — NBXTensor × scalar."""
+    def _denoised_and_derivative(self, model_output: Tensor,
+                                 sample: Tensor, sigma: float):
+        """Return (denoised, d) per prediction_type — Tensor × scalar."""
         if self.prediction_type == "epsilon":
             denoised = sample - model_output * sigma
             d = model_output  # (sample - denoised) / sigma == model_output
@@ -116,7 +116,7 @@ class _EulerBase:
         return denoised, d
 
     @staticmethod
-    def _maybe_chunk_variance(model_output: NBXTensor, sample: NBXTensor):
+    def _maybe_chunk_variance(model_output: Tensor, sample: Tensor):
         # Variance prediction → model_output has 2× the sample channels; keep first half.
         if (model_output.ndim >= 2 and sample.ndim >= 2
                 and model_output.shape[1] == sample.shape[1] * 2):
@@ -125,11 +125,10 @@ class _EulerBase:
 
 
 class TritonEulerDiscreteScheduler(_EulerBase):
-    def step(self, model_output: NBXTensor, timestep, sample: NBXTensor,
+    def step(self, model_output: Tensor, timestep, sample: Tensor,
              return_dict: bool = True, **kwargs):
         if self.num_inference_steps is None:
             raise RuntimeError("ZERO FALLBACK: set_timesteps() before step()")
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
         model_output = self._maybe_chunk_variance(model_output, sample)
         if self._step_index is None:
             self._init_step_index(timestep)
@@ -138,13 +137,13 @@ class TritonEulerDiscreteScheduler(_EulerBase):
         # fp32 step arithmetic — VENDOR PARITY / R30 mirror of the core Euler
         # fix: the fp16 derivative (sample - denoised)/sigma cancels
         # catastrophically at low sigma. Cast back to the model dtype at exit.
-        _out_dtype = model_output._dtype
-        if _out_dtype != NBXDtype.float32:
-            sample = sample.to(NBXDtype.float32)
-            model_output = model_output.to(NBXDtype.float32)
+        _out_dtype = model_output.nbx_dtype
+        if _out_dtype != DType.float32:
+            sample = sample.to(DType.float32)
+            model_output = model_output.to(DType.float32)
         denoised, d = self._denoised_and_derivative(model_output, sample, sigma)
         prev = sample + d * (sigma_next - sigma)
-        if _out_dtype != NBXDtype.float32:
+        if _out_dtype != DType.float32:
             prev = prev.to(_out_dtype)
             denoised = denoised.to(_out_dtype)
         self._step_index += 1
@@ -152,12 +151,11 @@ class TritonEulerDiscreteScheduler(_EulerBase):
 
 
 class TritonEulerAncestralDiscreteScheduler(_EulerBase):
-    def step(self, model_output: NBXTensor, timestep, sample: NBXTensor,
+    def step(self, model_output: Tensor, timestep, sample: Tensor,
              return_dict: bool = True, **kwargs):
         if self.num_inference_steps is None:
             raise RuntimeError("ZERO FALLBACK: set_timesteps() before step()")
         from nbxtensor.ops.random_wrappers import randn_like_wrapper
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
         model_output = self._maybe_chunk_variance(model_output, sample)
         if self._step_index is None:
             self._init_step_index(timestep)
@@ -167,11 +165,11 @@ class TritonEulerAncestralDiscreteScheduler(_EulerBase):
         # EulerAncestral fix (see core/module/scheduler/diffusion/euler.py).
         # Noise stays generated at the MODEL dtype (vendor randn_tensor
         # semantics), then joins the fp32 accumulation.
-        _out_dtype = model_output._dtype
+        _out_dtype = model_output.nbx_dtype
         _noise_ref = sample  # model-dtype reference for randn_like
-        if _out_dtype != NBXDtype.float32:
-            sample = sample.to(NBXDtype.float32)
-            model_output = model_output.to(NBXDtype.float32)
+        if _out_dtype != DType.float32:
+            sample = sample.to(DType.float32)
+            model_output = model_output.to(DType.float32)
         denoised, _ = self._denoised_and_derivative(model_output, sample, sigma)
         # Ancestral split of sigma_next into deterministic + stochastic parts.
         sigma_up = (max(sigma_next ** 2 * (sigma ** 2 - sigma_next ** 2)
@@ -181,10 +179,10 @@ class TritonEulerAncestralDiscreteScheduler(_EulerBase):
         prev = sample + d * (sigma_down - sigma)
         if sigma_next > 0:
             noise = randn_like_wrapper(_noise_ref)
-            if noise._dtype != NBXDtype.float32:
-                noise = noise.to(NBXDtype.float32)
+            if noise.nbx_dtype != DType.float32:
+                noise = noise.to(DType.float32)
             prev = prev + noise * sigma_up
-        if _out_dtype != NBXDtype.float32:
+        if _out_dtype != DType.float32:
             prev = prev.to(_out_dtype)
             denoised = denoised.to(_out_dtype)
         self._step_index += 1

@@ -1,21 +1,21 @@
-"""Triton-branch I2V latent channel-concat conditioning (NBXTensor, R33-pure).
+"""Triton-branch I2V latent channel-concat conditioning (Tensor, R33-pure).
 
 This is the TRITON-side brick. It mirrors the SEMANTICS of the compiled brick
 `core/runtime/resolution/i2v_conditioning.py` but lives entirely in the triton
-branch and computes end-to-end with NBXTensor — no torch, no `F.*`, no reach
+branch and computes end-to-end with Tensor — no torch, no `F.*`, no reach
 into `core/` compute. The two branches stay separate (Hocine Benkelaya's architecture
 invariant); this file is the R30 mirror of the core conditioning.
 
 Wan-I2V is the motivating case: hidden_states = cat([noise(16), mask(4),
 vae_encoded_image(16)]) = 36ch. The triton flow builds the 20ch condition once
-from the vae_encoder NBXTensor output plus a deterministic frame mask, and the
+from the vae_encoder Tensor output plus a deterministic frame mask, and the
 triton flow / triton CFG engine channel-concat it onto the (possibly batched)
-NBXTensor state before the transformer. Allegro-TI2V (`layout:
+Tensor state before the transformer. Allegro-TI2V (`layout:
 state_video_mask`) is the third style: hidden_states = cat([latents(4),
 masked_video(4), folded_pixel_mask(4)]) = 12ch, with the pixel-space frame
 mask temporally folded into vae_temporal_ratio channels.
 
-Allowed imports here: NBXTensor + triton device glue (R33), numpy for the
+Allowed imports here: Tensor + triton device glue (R33), numpy for the
 host-side deterministic mask / per-channel stats (R34 CPU glue), and the shared
 registry-flag / profile readers (data-driven config, not compute — the triton
 flow already reads registry flags the same way).
@@ -25,8 +25,8 @@ from typing import Any, Optional
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.memory.device_transfer import transfer_tensor
+import nbxtensor as nt
+from nbxtensor import Tensor
 from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 — the facts both branches read
     vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
 
@@ -35,7 +35,7 @@ CONDITION_VAR = "global.i2v_condition"
 
 def _target_latent_frames(ctx: Any) -> Optional[int]:
     """The denoiser's latent frame count (frames-first state dim 1), read from
-    the initialized noise latent NBXTensor."""
+    the initialized noise latent Tensor."""
     for var in ("global.latents", "global.hidden_states"):
         st = ctx.variable_resolver.resolved.get(var)
         if st is None:
@@ -43,13 +43,13 @@ def _target_latent_frames(ctx: Any) -> Optional[int]:
                 st = ctx.variable_resolver.get(var)
             except Exception:
                 st = None
-        if isinstance(st, NBXTensor) and st.dim() == 5:
+        if isinstance(st, Tensor) and st.dim() == 5:
             return int(st.shape[1])
     return None
 
 
-def _to_channels_first(latent: NBXTensor, latent_channels: int) -> NBXTensor:
-    """Arrange a 5D NBXTensor latent to [B, C, T, H, W] (channels at dim 1)."""
+def _to_channels_first(latent: Tensor, latent_channels: int) -> Tensor:
+    """Arrange a 5D Tensor latent to [B, C, T, H, W] (channels at dim 1)."""
     if latent.dim() != 5:
         return latent
     if latent.shape[1] == latent_channels:
@@ -119,7 +119,7 @@ def _state_video_mask_np(b: int, num_frames: int, ratio: int, lh: int, lw: int,
     return np.ascontiguousarray(mask.reshape(b, ratio, latent_size_t, lh, lw))
 
 
-def build_condition(ctx: Any, spec: dict, num_frames: int) -> Optional[NBXTensor]:
+def build_condition(ctx: Any, spec: dict, num_frames: int) -> Optional[Tensor]:
     """Build the per-step-invariant condition for the active style (R30 mirror
     of the compiled brick). "wan" (frame-mask + mean/std, channels-first),
     "cogvideox" (the encoded, already scaled image latent, temporally padded, no mask,
@@ -134,8 +134,8 @@ def build_condition(ctx: Any, spec: dict, num_frames: int) -> Optional[NBXTensor
     return _build_condition_wan(ctx, spec, num_frames)
 
 
-def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[NBXTensor]:
-    """CogVideoX-I2V conditioning (NBXTensor): the encoded image latent (the
+def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[Tensor]:
+    """CogVideoX-I2V conditioning (Tensor): the encoded image latent (the
     vae_encoder graph already applies scaling_factor; never scaled again here),
     temporally padded (frame 0 = image, rest zeros) to the denoiser's latent
     frame count, NO mask, frames-first [B, T, C, H, W]. R33-pure mirror of the
@@ -146,7 +146,7 @@ def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[NBXTensor]:
     img = res.get(f"{cond_comp}.output_0")
     if img is None:
         img = res.get(f"{cond_comp}.output")
-    if not isinstance(img, NBXTensor):
+    if not isinstance(img, Tensor):
         return None
     _, _, latent_channels = vae_latent_stats(ctx)
     img = _to_channels_first(img, latent_channels).float()  # [B, C, F, H, W]
@@ -154,15 +154,15 @@ def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[NBXTensor]:
     b, c, f, h, w = img.shape
     t_target = _target_latent_frames(ctx)
     if t_target and t_target > f:
-        pad = NBXTensor.from_numpy(np.zeros((b, c, t_target - f, h, w), dtype=np.float32), device=dev_idx)
-        img = NBXTensor.cat([img, pad], dim=2)  # [B, C, T, H, W], frame 0 = image
+        pad = Tensor.from_numpy(np.zeros((b, c, t_target - f, h, w), dtype=np.float32), device=dev_idx)
+        img = nt.cat([img, pad], dim=2)  # [B, C, T, H, W], frame 0 = image
     # frames-first to match the CogVideoX state layout [B, T, C, H, W]
     return img.permute(0, 2, 1, 3, 4).contiguous()
 
 
 def _build_condition_state_video_mask(ctx: Any, spec: dict,
-                                      num_frames: int) -> Optional[NBXTensor]:
-    """Allegro-TI2V conditioning (NBXTensor): cat([masked_video_latent(C),
+                                      num_frames: int) -> Optional[Tensor]:
+    """Allegro-TI2V conditioning (Tensor): cat([masked_video_latent(C),
     folded_mask(R)], dim=1) -> [B, C + ratio, T, lh, lw]. R33-pure mirror of
     the compiled _build_condition_state_video_mask.
 
@@ -190,7 +190,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     latent = res.get(f"{cond_comp}.output_0")
     if latent is None:
         latent = res.get(f"{cond_comp}.output")
-    if not isinstance(latent, NBXTensor):
+    if not isinstance(latent, Tensor):
         return None
 
     _, _, latent_channels = vae_latent_stats(ctx)
@@ -212,7 +212,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
 
     # Latent_T agreement between the encoded latent and the folded mask: the
     # compiled brick gets this from torch.cat (which validates non-cat dims);
-    # NBXTensor.cat sizes the output from tensors[0] without validating, so
+    # nt.cat sizes the output from tensors[0] without validating, so
     # the mirror enforces the same contract explicitly.
     if mask_np.shape[2] != latent_t:
         raise ValueError(
@@ -220,14 +220,14 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
             f"{latent_t} latent frames but the folded mask has "
             f"{mask_np.shape[2]} (num_frames={num_frames}, ratio={ratio})")
 
-    mask_t = NBXTensor.from_numpy(mask_np, device=dev_idx)
+    mask_t = Tensor.from_numpy(mask_np, device=dev_idx)
     if mask_t._dtype != latent._dtype:
         mask_t = mask_t.to(latent._dtype)
-    return NBXTensor.cat([latent, mask_t], dim=1)  # [B, C + ratio, T, lh, lw]
+    return nt.cat([latent, mask_t], dim=1)  # [B, C + ratio, T, lh, lw]
 
 
-def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[NBXTensor]:
-    """Build the 20ch per-step-invariant condition (channels at dim 1) as NBXTensor.
+def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[Tensor]:
+    """Build the 20ch per-step-invariant condition (channels at dim 1) as Tensor.
 
     condition = cat([frame_mask(mask_channels), normalized_vae_latent(C)], dim=1)
     Returns None if the vae_encoder output is not yet resolved.
@@ -237,7 +237,7 @@ def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[NBXT
     latent = res.get(f"{cond_comp}.output_0")
     if latent is None:
         latent = res.get(f"{cond_comp}.output")
-    if not isinstance(latent, NBXTensor):
+    if not isinstance(latent, Tensor):
         return None
 
     mean, std, latent_channels = vae_latent_stats(ctx)
@@ -247,24 +247,24 @@ def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[NBXT
 
     # Normalize exactly as the vendor pipeline: (x - mean) * (1/std). Pre-
     # broadcast the per-channel stats to the full latent shape in numpy so the
-    # NBXTensor elementwise kernels run same-shape (no broadcast dependency).
+    # Tensor elementwise kernels run same-shape (no broadcast dependency).
     if mean is not None and std is not None:
         shape = (b, latent_channels, latent_t, lh, lw)
         mean_full = np.ascontiguousarray(
             np.broadcast_to(np.asarray(mean, np.float32).reshape(1, -1, 1, 1, 1), shape))
         inv_std_full = np.ascontiguousarray(
             np.broadcast_to((1.0 / np.asarray(std, np.float32)).reshape(1, -1, 1, 1, 1), shape))
-        mean_t = NBXTensor.from_numpy(mean_full, device=dev_idx)
-        inv_std_t = NBXTensor.from_numpy(inv_std_full, device=dev_idx)
+        mean_t = Tensor.from_numpy(mean_full, device=dev_idx)
+        inv_std_t = Tensor.from_numpy(inv_std_full, device=dev_idx)
         latent = (latent - mean_t) * inv_std_t
 
-    mask_t = NBXTensor.from_numpy(_frame_mask_np(num_frames, latent_t, lh, lw,
+    mask_t = Tensor.from_numpy(_frame_mask_np(num_frames, latent_t, lh, lw,
                                     spec["mask_channels"]), device=dev_idx)
-    return NBXTensor.cat([mask_t, latent], dim=1)  # [B, mask_ch + C, T, H, W]
+    return nt.cat([mask_t, latent], dim=1)  # [B, mask_ch + C, T, H, W]
 
 
-def apply(state: NBXTensor, condition: NBXTensor,
-          channel_dim: int = 1) -> NBXTensor:
+def apply(state: Tensor, condition: Tensor,
+          channel_dim: int = 1) -> Tensor:
     """Channel-concat the condition onto the state — batch, device, dtype aware.
 
     The condition is shared across CFG cond/uncond, so it is repeated to the
@@ -276,7 +276,7 @@ def apply(state: NBXTensor, condition: NBXTensor,
     if condition.shape[0] != state.shape[0] and state.shape[0] % condition.shape[0] == 0:
         condition = condition.repeat(state.shape[0] // condition.shape[0], 1, 1, 1, 1)
     if condition._device_idx != state._device_idx:
-        condition = transfer_tensor(condition, state._device_idx)
+        condition = condition.to_device(state.device)
     if condition._dtype != state._dtype:
         condition = condition.to(state._dtype)
     # Extent guard: the condition must span every non-batch, non-channel dim of
@@ -297,7 +297,7 @@ def apply(state: NBXTensor, condition: NBXTensor,
         if condition.shape[d] < state.shape[d]:
             pad_shape = list(condition.shape)
             pad_shape[d] = state.shape[d] - condition.shape[d]
-            pad = NBXTensor.zeros(tuple(pad_shape), dtype=condition._dtype,
+            pad = nt.zeros(tuple(pad_shape), dtype=condition.nbx_dtype,
                                   device=f"cuda:{condition._device_idx}")
-            condition = NBXTensor.cat([condition, pad], dim=d)
-    return NBXTensor.cat([state, condition], dim=channel_dim)
+            condition = nt.cat([condition, pad], dim=d)
+    return nt.cat([state, condition], dim=channel_dim)

@@ -16,8 +16,10 @@ import os
 
 import numpy as np
 
+import nbxtensor as nt
+from nbxtensor import DType, Tensor
 from nbxtensor.inspection import host_values
-from nbxtensor.ops.moe_fused import fused_moe
+from nbxtensor.nn.functional import fused_moe
 
 _log = logging.getLogger(__name__)
 
@@ -119,41 +121,30 @@ def _choice_route_numpy(
 
 
 def _choice_route_cpu_tensor(gate_scores, top_k, norm_topk_prob, choice_routing, choice_bias):
-    """Run choice-score routing on a CPU NBXTensor via NumPy and wrap results back as CPU NBXTensors."""
-    from nbxtensor.tensor import NBXDtype, NBXTensor
-
+    """Run choice-score routing on a CPU Tensor via NumPy and wrap results back as CPU Tensors."""
     logits_np = host_values(gate_scores).reshape(gate_scores.shape)
     bias_np = None if choice_bias is None else host_values(choice_bias).reshape(choice_bias.shape)
     w_np, i_np = _choice_route_numpy(logits_np, top_k, norm_topk_prob, choice_routing, bias_np)
-    w_t = NBXTensor.empty_cpu(w_np.shape, dtype=NBXDtype.float32)
-    w_t._base[...] = w_np
-    i_t = NBXTensor.empty_cpu(i_np.shape, dtype=NBXDtype.int64)
-    i_t._base[...] = i_np
+    w_t = Tensor.from_numpy(np.ascontiguousarray(w_np), dtype=DType.float32, device="cpu")
+    i_t = Tensor.from_numpy(np.ascontiguousarray(i_np), dtype=DType.int64, device="cpu")
     return w_t, i_t
 
 
-def _device_choice_scores(logits, choice_routing: dict, choice_bias, dev_idx: int):
+def _device_choice_scores(logits, choice_routing: dict, choice_bias, target_device):
     """Compute unbiased routing scores and bias-adjusted choice scores on device."""
-    from nbxtensor.tensor import NBXDtype
-    from nbxtensor.ops import attention_wrappers as _aw
-    from nbxtensor.ops import elementwise_wrappers as _ew
-    from nbxtensor.memory.device_transfer import transfer_tensor as _xfer
-
     score_func = choice_routing.get("score_func")
     if score_func == "sigmoid":
-        scores = _ew.sigmoid_wrapper(logits)
+        scores = nt.sigmoid(logits)
     elif score_func == "softmax":
-        scores = _aw.softmax(logits, dim=-1)
+        scores = nt.softmax(logits, dim=-1)
     else:
         raise RuntimeError(f"ZERO FALLBACK: unsupported choice_routing score_func={score_func!r}")
     if choice_bias is None:
         return scores, scores
     bias = choice_bias
-    if getattr(bias, "_device", "cuda") == "cpu":
-        bias = bias.to_cuda(dev_idx)
-    elif getattr(bias, "device_idx", dev_idx) != dev_idx:
-        bias = _xfer(bias, dev_idx)
-    return scores, _ew.add(scores, bias.to(NBXDtype.float32))
+    if bias.device != target_device:
+        bias = bias.to_device(target_device)
+    return scores, nt.add(scores, bias.to(DType.float32))
 
 
 def choice_route_triton(
@@ -165,33 +156,22 @@ def choice_route_triton(
 ):
     """Choice-score MoE routing in fp32 (Triton/nbxtensor twin of `choice_route_torch`, ZERO Torch).
 
-    Runs on-device via `nbxtensor.ops` when `gate_scores` is a device `NBXTensor`,
-    or in pure NumPy fp32 when `gate_scores` is a host/CPU `NBXTensor` or `np.ndarray`.
+    Runs on-device via `nbxtensor` when `gate_scores` is a device `Tensor`,
+    or in pure NumPy fp32 when `gate_scores` is a host/CPU `Tensor` or `np.ndarray`.
     Returns `(weights [T, top_k] fp32, indices [T, top_k] int64)`.
     """
     if isinstance(gate_scores, np.ndarray):
         return _choice_route_numpy(gate_scores, top_k, norm_topk_prob, choice_routing, choice_bias)
 
-    from nbxtensor.tensor import NBXDtype, NBXTensor
-
-    if getattr(gate_scores, "_device", "cuda") == "cpu":
+    if gate_scores.device.kind == "cpu":
         return _choice_route_cpu_tensor(gate_scores, top_k, norm_topk_prob, choice_routing, choice_bias)
 
-    from nbxtensor.ops import attention_wrappers as _aw
-    from nbxtensor.ops import elementwise_wrappers as _ew
-    from nbxtensor.ops import index_wrappers as _iw
-    from nbxtensor.ops import reduction_wrappers as _rw
-    from nbxtensor.memory.device_transfer import transfer_tensor as _xfer
-
-    logits = gate_scores.to(NBXDtype.float32)
+    logits = gate_scores.to(DType.float32)
     if logits.ndim == 3:
         logits = logits.reshape(-1, logits.shape[-1])
     T, E = logits.shape
-    dev_idx = logits.device_idx
-    dev_kind = getattr(logits, "_device", "cuda")
-    dev_str = f"cuda:{dev_idx}" if dev_kind == "cuda" else dev_kind
 
-    scores, choice_scores = _device_choice_scores(logits, choice_routing, choice_bias, dev_idx)
+    scores, choice_scores = _device_choice_scores(logits, choice_routing, choice_bias, logits.device)
 
     n_group = int(choice_routing.get("n_group", 1))
     topk_group = int(choice_routing.get("topk_group", 1))
@@ -205,30 +185,30 @@ def choice_route_triton(
             )
         group_size = E // n_group
         grouped = choice_scores.reshape(T, n_group, group_size)
-        group_top_vals, _ = _ew.topk_wrapper(grouped, group_topk_k, dim=-1)
-        group_scores = _rw.sum_wrapper(group_top_vals, dim=-1)
-        _, group_idx = _ew.topk_wrapper(group_scores, topk_group, dim=-1, largest=True, sorted=False)
-        ones = NBXTensor.ones(group_idx.shape, dtype=NBXDtype.float32, device=dev_str)
-        group_mask = _iw.scatter_wrapper(NBXTensor.zeros_like(group_scores), 1, group_idx, ones)
+        group_top_vals, _ = nt.topk(grouped, group_topk_k, dim=-1)
+        group_scores = nt.sum(group_top_vals, dim=-1)
+        _, group_idx = nt.topk(group_scores, topk_group, dim=-1, largest=True, sorted=False)
+        ones = nt.ones(group_idx.shape, dtype=DType.float32, device=logits.device)
+        group_mask = nt.scatter(nt.zeros_like(group_scores), 1, group_idx, ones)
         score_mask = group_mask.unsqueeze(-1).expand(T, n_group, group_size).contiguous().reshape(T, E)
-        inv_mask = _ew.bitwise_not_wrapper(score_mask.to(NBXDtype.bool_))
-        choice_scores = _iw.masked_fill(choice_scores, inv_mask, mask_fill_value)
+        inv_mask = nt.bitwise_not(score_mask.to(DType.bool_))
+        choice_scores = nt.fill_where(choice_scores, inv_mask, mask_fill_value)
 
-    _, indices = _ew.topk_wrapper(choice_scores, top_k, dim=-1, largest=True, sorted=False)
-    if indices.nbx_dtype != NBXDtype.int64:
-        indices = indices.to(NBXDtype.int64)
-    weights = _iw.gather_wrapper(scores, 1, indices)
+    _, indices = nt.topk(choice_scores, top_k, dim=-1, largest=True, sorted=False)
+    if indices.nbx_dtype != DType.int64:
+        indices = indices.to(DType.int64)
+    weights = nt.gather(scores, 1, indices)
 
     if norm_topk_prob:
-        denom = _rw.sum_wrapper(weights, dim=-1, keepdim=True)
+        denom = nt.sum(weights, dim=-1, keepdim=True)
         norm_eps = float(choice_routing.get("norm_eps", 0.0))
         if norm_eps != 0.0:
-            denom = _ew.add(denom, norm_eps)
-        weights = _ew.div(weights, denom)
+            denom = nt.add(denom, norm_eps)
+        weights = nt.div(weights, denom)
 
     scale = float(choice_routing.get("routed_scaling_factor", 1.0))
     if scale != 1.0:
-        weights = _ew.mul(weights, scale)
+        weights = nt.mul(weights, scale)
 
     return weights, indices
 
