@@ -22,7 +22,7 @@ import torch
 import torch.nn.functional as F
 
 from neurobrix.core.dtype.config import get_torch_dtype
-from neurobrix.core.runtime.graph.attention_mask import require_causal_frozen_mask
+from neurobrix.pytorch.core.runtime.graph.attention_mask import require_causal_frozen_mask
 
 
 @dataclass
