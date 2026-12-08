@@ -41,6 +41,7 @@ from neurobrix.triton.prism.per_card_kv import (
     per_card_kv_accounting, plan_bounded_cards, serialize_plan_kv_dict,
 )
 from neurobrix.triton.prism import owed_facts as OF
+from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.triton.prism import load_ceiling
 from neurobrix.triton.prism import slow_plan as SP
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
@@ -5315,10 +5316,9 @@ class PrismSolver:
             # the plan the census derives keys from is the plan the run makes (rule 4: the coverage check's plan)
             total, ctx = getattr(dev, "runtime_total_mb", None), getattr(dev, "runtime_context_mb", None)
             if total is None or ctx is None:
-                raise RuntimeError(
+                raise ProfileFactMissing(
                     f"ZERO FALLBACK: the census shadow plans {dev.get_device_string()} as a run reads it, and the profile "
-                    f"carries no measured runtime_total_mb / runtime_context_mb for it (the profile is generated with them "
-                    f"by autodetect on the machine; a run reads them live)")
+                    f"carries no measured runtime_total_mb / runtime_context_mb for it: {CONTEXT_REMEDY}")
             return DeviceReading(kind="device", capacity_mb=float(total), free_mb=float(total) - float(ctx),
                                  own_context_mb=float(ctx), measured=True,
                                  source="census shadow: the profile's measured runtime total and context")
@@ -5384,8 +5384,7 @@ class PrismSolver:
                 raise ProfileFactMissing(
                     f"ZERO FALLBACK: the hardware profile declares no runtime_context_mb (nor runtime_total_mb) for "
                     f"{dev.get_device_string()} — the runtime's own context on that card, which a plan for it must leave "
-                    f"free. A profile generated on the machine carries both (delete it and run without --hardware to "
-                    f"regenerate it), or add the two measured figures to the profile's device entry")
+                    f"free: {CONTEXT_REMEDY}")
             if ctx is not None and r.measured and r.own_context_mb < float(ctx):
                 missing = float(ctx) - r.own_context_mb
                 r = dataclasses.replace(r, own_context_mb=float(ctx), free_mb=max(0.0, r.free_mb - missing))

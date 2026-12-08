@@ -6,7 +6,8 @@ runtime's context on each card (`runtime_context_mb`), the device's GEMM and cop
 What each test does if the code is wrong:
 1. a compiled launch on a profile a Triton launch measured keeps the Triton figures for itself (red at f272302e0:
    one field, written when absent, the first engine's figure read by both), or replaces them;
-2. a Prism reads the other engine's figure, or a figure that names no engine (red: refused by name);
+2. a Prism reads the other engine's figure, or a committed profile's figure that names no engine (red: refused
+   by name);
 3. a generated profile's figure written before the keys is kept as some engine's (red: dropped, measured again);
 4. the host's GEMM and copy of one engine stand for the other's (red);
 5. a committed profile or vendor file states a keyed fact for one engine only, or two different figures (its plans
@@ -90,12 +91,15 @@ def test_each_prism_reads_its_own_engine_s_figures(tmp_path, monkeypatch, side, 
 
 @pytest.mark.parametrize("side", ["pytorch", "triton"])
 def test_a_figure_that_names_no_engine_is_refused_by_name(tmp_path, monkeypatch, side):
+    """In a committed profile: a generated one's is dropped at its read (test_a_generated_profile_from_before_the_
+    engine_keys_is_read_without_a_launch)."""
     import importlib
     loader = importlib.import_module(f"neurobrix.{side}.prism.loader")
-    monkeypatch.setattr(loader, "GENERATED_DIR", tmp_path)
-    _profile(tmp_path, devices=[dict(CARD, runtime_context_mb=306, measured=dict(TRITON_FACTS))])
+    monkeypatch.setattr(loader, "HARDWARE_DIR", tmp_path)
+    _profile(tmp_path, devices=[dict(CARD, runtime_context_mb=306, measured=dict(TRITON_FACTS))]).rename(
+        tmp_path / "card-one.yml")
     with pytest.raises(ValueError, match=r"`runtime_context_mb: 306` names no engine"):
-        loader.load_profile("default-one")
+        loader.load_profile("card-one")
 
 
 def test_a_generated_figure_written_before_the_keys_is_no_engine_s():
