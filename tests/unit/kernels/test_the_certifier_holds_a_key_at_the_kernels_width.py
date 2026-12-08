@@ -28,9 +28,9 @@ from nbxtensor.ops.oracles import fp64 as F
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
-CONV = "nbxtensor.ops.conv2d.conv2d_forward_kernel"
-ADDMM = "nbxtensor.ops.matmul.addmm_kernel"
-MM = "nbxtensor.ops.matmul.matmul_kernel"
+CONV = "conv2d.forward"
+ADDMM = "matmul.addmm"
+MM = "matmul"
 CARD = 19069403136                                   # default-9f169c79's 18 186 MiB, the refusals' card
 
 REFUSED_ON_MQ19 = [

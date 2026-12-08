@@ -69,7 +69,7 @@ _MAC_TRITON = "Triton for Metal not installed — run: python -m nbxtensor insta
 
 
 def _apple_silicon() -> bool:
-    is_apple_silicon = _branch_door.library("nbxtensor.backend.metal_backend", "is_apple_silicon")
+    is_apple_silicon = _branch_door.library("nbxtensor.device", "is_apple_silicon")
     return is_apple_silicon()
 
 
@@ -88,16 +88,15 @@ def _triton_engine() -> tuple[bool, str]:
         triton_floor.ensure(getattr(triton, "__version__", ""))
     except (triton_floor.TritonBelowFloor, ValueError) as exc:
         return False, str(exc)
-    triton_cpu_installed = _branch_door.library("nbxtensor.backend.cpu_backend", "triton_cpu_installed")
+    cpu_backend_installed = _branch_door.library("nbxtensor.device", "cpu_backend_installed")
     try:
         _nbx_device = _branch_door.library("nbxtensor", "device")
-        gpu_backend = _branch_door.library("nbxtensor.backend.runtime", "gpu_backend")
-        backend, visible = gpu_backend(), _nbx_device.count()   # a runtime that refuses to count: said, never 0
+        backend, visible = _nbx_device.gpu_backend(), _nbx_device.count()   # a runtime that refuses to count: said, never 0
     except RuntimeError as exc:    # what to install (nbxtensor.backend.install_help), or the runtime's own refusal
         return False, f"GPU runtime not usable: {exc}"
     if visible > 0:
         return True, f"ready on {backend} (nbxtensor {nbxtensor.__version__}, Triton {triton.__version__})"
-    cpu = triton_cpu_installed()      # no device this process sees: what the engine can run on is the CPU, or nothing
+    cpu = cpu_backend_installed()      # no device this process sees: what the engine can run on is the CPU, or nothing
     return cpu, f"no {backend} device visible{_hidden_said()}; " + ("runs on the CPU (triton-cpu)" if cpu else
                                                                        "triton-cpu not installed: nothing to run on")
 

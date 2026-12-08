@@ -17,14 +17,14 @@ pytestmark = pytest.mark.needs_gpu_runtime
 from nbxtensor.ops import autotune_certified as C
 import nbxtensor.backend.capabilities as _nbx_capabilities  # the module the moved names live in (M2 cut of tensor.py)
 
-KERNEL = "nbxtensor.ops.matmul.matmul_kernel"
+KERNEL = "matmul"
 
 
 class _Tuner:
     keys = ["M", "N", "K", "IEEE_PRECISION", "PROMOTE_B"]
     arg_names = ["a_ptr", "b_ptr", "c_ptr", "M", "N", "K", "stride_am", "stride_ak", "stride_bk", "stride_bn",
                  "stride_cm", "stride_cn", "IEEE_PRECISION", "PROMOTE_B"]
-    base_fn = type("F", (), {"__name__": "matmul_kernel"})
+    base_fn = type("F", (), {"__name__": "matmul"})
 
     def __init__(self):
         self.cache = {}
@@ -83,7 +83,7 @@ def _one_16g_card(monkeypatch):
 
 
 def _write(root: Path, entries, vendor="nvidia", profile="volta", dtype="fp32", kernel=KERNEL, fmt=C.FORMAT):
-    path = root / vendor / profile / f"{C.kernel_short(kernel)}.{dtype}.json"
+    path = root / vendor / profile / f"{kernel}.{dtype}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"format": fmt, "vendor": vendor, "profile": profile, "kernel": kernel,
                                 "dtype": dtype, "entries": entries}))
@@ -176,7 +176,7 @@ def test_a_runtime_exclusion_that_contradicts_a_certification_is_reported(root, 
     monkeypatch.setattr(atc, "record_screen_exclusions", lambda entries: recorded.extend(entries) or len(entries))
 
     class Ex:
-        kernel = "matmul_kernel"; key = ("x",)
+        kernel = "matmul"; key = ("x",)
         config = "BLOCK_M: 64, BLOCK_N: 128, BLOCK_K: 32, GROUP_M: 8, num_warps: 4, num_ctas: 1, num_stages: 2"
         dtype = "fp32"; deviation = 0.3; tolerance = 1.0e-4
     found = C.report_contradictions(t, [Ex()])
@@ -194,7 +194,7 @@ def test_a_config_the_directory_did_not_certify_is_no_contradiction(root, monkey
     monkeypatch.setattr(atc, "key_of", lambda tuner, args, kwargs: KEY)
 
     class Ex:
-        kernel = "matmul_kernel"; key = ("x",); config = "BLOCK_M: 128, BLOCK_N: 128, BLOCK_K: 64, GROUP_M: 8, num_warps: 8, num_ctas: 1, num_stages: 3"
+        kernel = "matmul"; key = ("x",); config = "BLOCK_M: 128, BLOCK_N: 128, BLOCK_K: 64, GROUP_M: 8, num_warps: 8, num_ctas: 1, num_stages: 3"
         dtype = "fp32"; deviation = 0.5; tolerance = 1.0e-4
     assert C.report_contradictions(_Tuner(), [Ex()]) == []
     assert "CONTRADICTION" not in engine_log()
@@ -219,7 +219,7 @@ def test_a_contradiction_is_reported_even_with_the_apply_switch_off(root, engine
     monkeypatch.setattr(atc, "record_screen_exclusions", lambda entries: len(entries))
 
     class Ex:
-        kernel = "matmul_kernel"; key = ("x",)
+        kernel = "matmul"; key = ("x",)
         config = "BLOCK_M: 64, BLOCK_N: 128, BLOCK_K: 32, GROUP_M: 8, num_warps: 4, num_ctas: 1, num_stages: 2"
         dtype = "fp32"; deviation = 0.3; tolerance = 1.0e-4
     assert C.apply(KERNEL, _Tuner(), KEY) is False, "the switch stops applying"

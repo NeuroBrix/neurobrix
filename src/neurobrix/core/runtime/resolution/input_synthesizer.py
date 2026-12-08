@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from neurobrix.core.runtime.tensor_compat import is_torch_tensor
+from neurobrix.core.runtime.tensor_compat import is_nbx_tensor, is_tensor, is_torch_tensor
 from typing import Any, Dict, List, Optional
 import logging
 from neurobrix import branch_door
@@ -108,7 +108,7 @@ class InputSynthesizer:
         triton = getattr(self._variable_resolver, "mode", "compiled") in ("triton", "triton_sequential")
 
         def _tensor_like(v):
-            return is_torch_tensor(v) or (hasattr(v, "shape") and hasattr(v, "nbx_dtype"))
+            return is_tensor(v)
 
         # Get batch size from existing inputs
         batch_size = 1
@@ -126,16 +126,11 @@ class InputSynthesizer:
                 device = val.device
                 dtype = val.dtype
                 break
-            if hasattr(val, "nbx_dtype"):
-                idx = getattr(val, "_device_idx", None)
+            if is_nbx_tensor(val):
+                dev = val.device
+                idx = dev.index if dev is not None else None
                 device = f"cuda:{idx}" if idx is not None else None
-                # NBXDtype is an IntEnum: str(<NBXDtype.float16: 0>) is "0",
-                # so `.split(".")[-1]` yielded the VALUE, not the name, and
-                # `_np_dtype("0")` raised `data type '' not understood`. Read
-                # the enum's `.name` ("float16"). Surfaced by the Apple census
-                # shadow once Prism stopped mis-placing a component on the host
-                # (b23105fe); latent on any Triton run that synthesizes an input.
-                dtype = val.nbx_dtype.name
+                dtype = val.dtype.name
                 break
 
         # Fallback to plan/config if no tensors in inputs.

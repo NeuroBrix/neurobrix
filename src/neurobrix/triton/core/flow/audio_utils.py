@@ -191,8 +191,8 @@ def preprocess_text_input(ctx: FlowContext) -> None:
             return t.to(device)
         if isinstance(device, str) and ":" in device:
             idx = int(device.split(":")[1])
-            if idx != t._device_idx:
-                t = t.to_cuda(idx)
+            if t.device.kind == "cpu" or idx != t.device.index:
+                t = t.to_device(idx)
         return t
     ids_arr = np.asarray([ids], dtype=np.int64)
     input_ids = _place(ids_arr)
@@ -274,7 +274,8 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
         # The engine's own waveform stays what it is: a torch tensor on the
         # ATen branch, an NBXTensor on the Triton branch (the output boundary
         # reads either — R33: no NBX→torch round trip here any more).
-        if is_torch_tensor(val) or hasattr(val, "nbx_dtype"):
+        from neurobrix.core.runtime.tensor_compat import is_tensor
+        if is_tensor(val):
             return val
         return None
 

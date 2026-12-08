@@ -23,7 +23,7 @@ from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads
-from nbxtensor.io.mapped_shards import can_drop_pages
+from nbxtensor.io import can_drop_pages
 from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.triton.prism.expert_topology import (
     can_read_discrete_expert_files, expert_store_budget, expert_store_floor,
@@ -45,7 +45,7 @@ from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of
 from neurobrix.triton.prism import load_ceiling
 from neurobrix.triton.prism import slow_plan as SP
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
-from nbxtensor.backend.host_memory import MemoryState, memory_state
+from nbxtensor.memory import host_memory_state as memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
                                                 execution_door, host_budget_known)
@@ -70,7 +70,8 @@ from neurobrix.triton.prism.memory_estimator import compute_dtype_factor
 from neurobrix.core.config import engine_facts, get_prism_defaults
 from nbxtensor.dtype import itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
-from nbxtensor.ops import tiling_sizes as _ts
+from nbxtensor import tuning as _tuning
+_ts = _tuning.tiling_sizes()
 from nbxtensor import memory as _nbx_memory
 
 if TYPE_CHECKING:
@@ -170,7 +171,7 @@ def _held_weight_sizes(comp, compute_dtype, exclude=frozenset()) -> Optional[Lis
         return None
     from neurobrix.core.runtime.expert_files import held_dtype
     from neurobrix.triton.strategies.expert_store import expert_dtype_reader
-    from nbxtensor.memory.layout import tensor_nbytes
+    from nbxtensor.memory import tensor_nbytes
     sizes = []
     for name, _stored, shape, dtype in entries:
         if name in exclude:
@@ -434,7 +435,7 @@ class DeviceState:
     budget_note: str = ""
     #: The machine as it was when this plan was made. None where the plan was
     #: built without reading it (a discrete card, or an unreadable platform).
-    host_memory: Optional["MemoryState"] = None
+    host_memory: Optional[Any] = None
 
     @property
     def free_mb(self) -> float:
@@ -1600,14 +1601,13 @@ class PrismSolver:
     def _triton_attention_scratch(self, profile, dtype: str):
         if profile is None or not profile.devices:
             return None
+        from nbxtensor import DType
         from neurobrix.triton.prism.attention_scratch import vendor_memory
-        from nbxtensor.ops import tiling_sizes as _ts
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
         # the route the wrappers take on EACH card the plan may run on (`wrappers._sdpa_math_scores_budget_bytes_for`:
         # the executing device's budget, `tiling_sizes.sdpa_math_scores_budget`), priced at the dearest of them: on a
         # rack of 16 and 32 GB cards an attention between the two budgets runs the math route on the larger one
         from neurobrix.core.config.loader import vendor_config_for_device
-        from nbxtensor.ops.matrix_units import matrix_unit
+        matrix_unit = _tuning.matrix_unit
         routes = []
         for device in profile.devices:
             memory = vendor_memory(device)
@@ -1624,7 +1624,7 @@ class PrismSolver:
         # `dtype`: the dtype the component runs at (`_run_dtype`, the DtypeEngine's resolution the executor receives); the
         # run's bf16 flag is the profile's (`set_hardware_profile`)
         from neurobrix.triton.prism.attention_scratch import triton_scratch
-        return triton_scratch(routes, NBXDtype[dtype], [bool(profile.has_native_bf16)] * len(profile.devices), dtype)
+        return triton_scratch(routes, DType[dtype], [bool(profile.has_native_bf16)] * len(profile.devices), dtype)
 
     def _op_workspace(self, profile):
         """(op_type, x_shape, x_width, out_width) -> the bytes the compiled engine's implementation of an op holds beside
@@ -1659,9 +1659,9 @@ class PrismSolver:
         if profile is None or not profile.devices:
             return None
         if engine_of(getattr(self, "_mode", "compiled")) == "triton":
-            from nbxtensor.ops import conv_wrappers as _cw
-            from nbxtensor.ops.operand import Spec
-            from nbxtensor.ops.matrix_units import matrix_unit
+            Spec = _tuning.OperandSpec
+            matrix_unit = _tuning.matrix_unit
+            from nbxtensor.tuning import conv3d_cost
             from neurobrix.core.config.loader import vendor_config_for_device
             units = []
             for device in profile.devices:
@@ -1677,7 +1677,7 @@ class PrismSolver:
                 w = Spec.contiguous(tuple(int(d) for d in w_shape), names[int(x_width)])
                 worst = 0
                 for unit in units:
-                    cost = _cw.conv3d_cost(x, w, attrs.get("stride", 1), attrs.get("padding", 0),
+                    cost = conv3d_cost(x, w, attrs.get("stride", 1), attrs.get("padding", 0),
                                            attrs.get("dilation", 1), int(attrs.get("groups", 1) or 1),
                                            bool(attrs.get("has_bias")), names[int(out_width)], unit)
                     worst = max(worst, cost.peak_bytes - sum(b.nbytes for b in cost.outputs))
@@ -4340,7 +4340,7 @@ class PrismSolver:
             arena_bytes = dense_arena_bytes = None
             from neurobrix.triton.prism.host_footprint import engine_of as _engine_of
             if _engine_of(getattr(self, "_mode", "compiled")) == "triton":
-                from nbxtensor.memory.layout import arena_layout
+                from nbxtensor.memory import arena_layout
                 _held = _held_weight_sizes(_executed, comp_dtype_str)
                 arena_bytes = None if _held is None else arena_layout(_held).total_bytes
                 _topo = self._expert_topology.get(comp.name)
@@ -5220,7 +5220,7 @@ class PrismSolver:
         if len(cards) != 1 or None in next(iter(cards)):
             return None, f"one chunk per turn: the decoder's cards are of several classes {sorted(map(str, cards))}"
         vendor, arch, cls = cards.pop()
-        from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
+        PAGED_DECODE_TILE_CANDIDATES = _ts.PAGED_DECODE_TILE_CANDIDATES
         page, _ = P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
                                        get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
                                        PAGED_DECODE_TILE_CANDIDATES, _itemsize.itemsize)
@@ -9608,7 +9608,7 @@ class PrismSolver:
                 return result
 
         # The question is the library's: do all the floating weights fit float16's range? Prism decides placement with the answer.
-        from nbxtensor.io.safetensors import fp16_range_scan
+        from nbxtensor.io import fp16_range_scan
 
         shards = [shard for comp_dir in sorted(components_dir.iterdir())
                   for shard in sorted((comp_dir / "weights").glob("*.safetensors"))]

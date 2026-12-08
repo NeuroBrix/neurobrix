@@ -29,7 +29,6 @@ from neurobrix.core.runtime.resolution.list_batched_denoiser import (
     build_list_batched_passes,
     flow_step_convention,
     list_batched_spec,
-    resolve_state_variable_alias,
     trim_caption_embedding,
     unpack_list_batched_output,
 )
@@ -663,7 +662,8 @@ def test_trim_caption_embedding_real_nbxtensor_with_detach_and_cross_masks():
 def test_parse_dtype_preserves_complex64_and_complex128():
     """Complex dtypes (used by NextDiT / Z-Image 3D RoPE) must never fall back to float32."""
     import torch
-    from neurobrix.core.dtype.config import get_torch_dtype, is_floating_name, parse_dtype
+    from neurobrix.core.dtype.config import is_floating_name
+    from neurobrix.pytorch.core.dtype.config import get_torch_dtype, parse_dtype
 
     assert parse_dtype("torch.complex64") == torch.complex64
     assert parse_dtype("complex64", compute_dtype=torch.float16) == torch.complex64

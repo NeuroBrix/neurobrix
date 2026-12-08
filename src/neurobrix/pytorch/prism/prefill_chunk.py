@@ -34,14 +34,14 @@ def chunk_cost(cand: Dict, turn_rows: int, served: Served) -> Tuple[Optional[flo
     for kernel, key, dtype, n_ops in cand["graph"]:
         ms = served(kernel, dtype, key)
         if ms is None:
-            missing.append(f"{kernel.rsplit('.', 1)[-1]} {key}")
+            missing.append(f"{kernel} {key}")
         else:
             graph_ms += float(ms) * int(n_ops)
     attn: Dict[int, float] = {}
     for tk, kernel, key, dtype, n_ops in cand["attention"]:
         ms = served(kernel, dtype, key)
         if ms is None:
-            missing.append(f"{kernel.rsplit('.', 1)[-1]} {key} (key length {tk})")
+            missing.append(f"{kernel} {key} (key length {tk})")
         else:
             attn[int(tk)] = attn.get(int(tk), 0.0) + float(ms) * int(n_ops)
     if missing:

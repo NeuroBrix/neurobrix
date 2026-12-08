@@ -11,82 +11,10 @@ ZERO HARDCODE: All dtype-related constants defined here.
 """
 from __future__ import annotations
 
-from typing import Dict, Optional, Any
-from neurobrix import branch_door
+from typing import Dict, Optional
 
-# The torch views of the dtype table are built on first use, by the ATen
-# branch. A --triton process reads the string helpers only and never imports
-# torch (R33). Widths come from each engine's own dtype reader (pytorch/torch_dtypes, or the library's table on the
-# Triton branch); `DTYPE_MAP` / `DTYPE_TO_STR` stay importable
-# through the module __getattr__ below.
-_DTYPE_NAMES = ("bfloat16", "float16", "float32", "float64",
-                "complex64", "complex128",
-                "int8", "int16", "int32", "int64", "uint8", "bool")
-_TORCH_MAPS = None
-
-
-def _torch_maps():
-    global _TORCH_MAPS
-    if _TORCH_MAPS is None:
-        torch = branch_door.library("torch")
-        dtype_map = {name: getattr(torch, name) for name in _DTYPE_NAMES}
-        _TORCH_MAPS = (dtype_map, {v: k for k, v in dtype_map.items()})
-    return _TORCH_MAPS
-
-
-def __getattr__(name):
-    if name == "DTYPE_MAP":
-        return _torch_maps()[0]
-    if name == "DTYPE_TO_STR":
-        return _torch_maps()[1]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def get_torch_dtype(dtype_str: str) -> Any:
-    """
-    Convert dtype string to torch.dtype.
-
-    Args:
-        dtype_str: Dtype string (e.g., "float16", "bfloat16")
-
-    Returns:
-        torch.dtype (defaults to float32 if unknown)
-    """
-    torch = branch_door.library("torch")
-    return _torch_maps()[0].get(dtype_str, torch.float32)
-
-
-def parse_dtype(dtype_str: str, compute_dtype: Optional[Any] = None) -> Any:
-    """
-    Parse dtype string to torch.dtype with optional Prism remap.
-
-    Handles both "float16" and "torch.float16" formats.
-    When compute_dtype is provided, remaps half-precision dtypes:
-    bf16→fp16 when Prism wants fp16 (and vice versa).
-
-    This is the SINGLE implementation of dtype parsing + Prism remap.
-    All runtime code must use this instead of inline dicts or ad-hoc remaps.
-
-    Args:
-        dtype_str: Dtype string ("float16", "torch.float16", etc.)
-        compute_dtype: Prism compute dtype for half-precision remap (optional)
-
-    Returns:
-        Resolved torch.dtype
-    """
-    # Strip "torch." prefix
-    torch = branch_door.library("torch")
-    clean = dtype_str[6:] if dtype_str.startswith("torch.") else dtype_str
-    parsed = _torch_maps()[0].get(clean, torch.float32)
-
-    # Prism remap: bf16↔fp16 when hardware wants a different half-precision
-    if compute_dtype is not None:
-        if parsed == torch.bfloat16 and compute_dtype == torch.float16:
-            return torch.float16
-        if parsed == torch.float16 and compute_dtype == torch.bfloat16:
-            return torch.bfloat16
-
-    return parsed
+# The torch views of the dtype names (`DTYPE_MAP`, `get_torch_dtype`, `parse_dtype`) are the PyTorch branch's
+# (`pytorch/core/dtype/config.py`); this module holds the names-only rules both branches read.
 
 
 def is_floating_name(name: str) -> bool:

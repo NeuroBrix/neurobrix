@@ -34,5 +34,5 @@ def untracked_mb(devices) -> Optional[Dict[int, float]]:
         held = process_device_bytes(int(d))
         if held is None:
             return None
-        out[int(d)] = (int(held) - _nbx_memory.memory_allocated(int(d))) / (1024 * 1024)
+        out[int(d)] = (int(held) - _nbx_memory.bytes_in_use(int(d))) / (1024 * 1024)
     return out

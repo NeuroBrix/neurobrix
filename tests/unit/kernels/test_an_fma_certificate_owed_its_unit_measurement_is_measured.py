@@ -22,7 +22,7 @@ from neurobrix.triton.kernels import autotune_certify as AC
 from tests.unit.prism._pinned_machine import V100_16GB, profile
 from tests.unit.kernels._vendor_file import bind_vendor_file
 
-MM = "nbxtensor.ops.matmul.matmul_kernel"
+MM = "matmul"
 ABOVE = (1024, 3072, 3072, False, False, "fp16", "fp16", "fp16")      # rows the unit's smallest tile fills
 BELOW = (16, 3072, 3072, False, False, "fp16", "fp16", "fp16")        # rows below it: the FMA kernel's only
 CONFIG = {"kwargs": {"BLOCK_M": 64, "BLOCK_N": 64, "BLOCK_K": 32, "GROUP_M": 8}, "num_warps": 4, "num_stages": 3}
@@ -46,7 +46,7 @@ def test_only_an_unmeasured_gemm_the_unit_can_take_is_owed(volta):
     assert AC.unit_owed(MM, ABOVE, _entry(False))
     assert not AC.unit_owed(MM, ABOVE, _entry(True))
     assert not AC.unit_owed(MM, BELOW, _entry(False))
-    assert not AC.unit_owed("nbxtensor.ops.baddbmm_op.baddbmm_kernel", ABOVE, _entry(False))
+    assert not AC.unit_owed("baddbmm", ABOVE, _entry(False))
     assert not AC.unit_owed(MM, ABOVE, None)
 
 

@@ -11,7 +11,8 @@ print = functools.partial(print, flush=True)   # a run of hours is read while it
 
 
 def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
-    from nbxtensor.ops import autotune_certified as C
+    from nbxtensor import tuning as _tuning
+    C = _tuning.certified()
     action = getattr(args, "action", None)
     if action == "certify":
         if not getattr(args, "profile", None):
@@ -156,7 +157,8 @@ def _status_counts(prof) -> dict:
     that class's size-refusal register only by its own proof: `serving_heads`), the proofs per code generator, and
     those proven on a card no class names."""
     import json
-    from nbxtensor.ops import autotune_certified as C
+    from nbxtensor import tuning as _tuning
+    C = _tuning.certified()
     out = {"files": 0, "shapes": 0, "proven": {}, "served": {}, "unknown": 0, "backends": {}}
     if not prof:
         return out

@@ -1395,13 +1395,13 @@ class OpLevelTilingEngine:
         # semantics — torch CachingAllocator already handles the alloc
         # pattern efficiently but in-place still saves a transient).
         if self.plan.inplace_adds:
-            NBXTensor = _branch_door.library("nbxtensor", "Tensor")
+            _NBXTensor = _branch_door.library("nbxtensor", "Tensor")
 
             def make_inplace_add_interceptor(_reuse_index):
                 def _inplace_add(a, b, alpha=1.0, *args, **kwargs):
                     target = a if _reuse_index == 0 else b
                     other = b if _reuse_index == 0 else a
-                    if isinstance(target, NBXTensor):       # its kernel's module needs triton: imported here only
+                    if isinstance(target, _NBXTensor):       # its kernel's module needs triton: imported here only
                         add_inplace_nbx = _branch_door.library("nbxtensor.ops.elementwise_wrappers", "add_inplace_nbx")
                         return add_inplace_nbx(target, other,
                                                alpha=float(alpha))
@@ -1457,7 +1457,7 @@ class OpLevelTilingEngine:
             graph_executor)
         if chain_specs:
             BroadcastClonePyroxy = _branch_door.library("nbxtensor.ops.fused_upsample_conv", "BroadcastClonePyroxy")
-            NBXTensor = _branch_door.library("nbxtensor", "Tensor")
+            _NBXTensor = _branch_door.library("nbxtensor", "Tensor")
 
             def make_clone_proxy_interceptor(_bcast_dim, _bcast_factor,
                                              _post_clone_shape,
@@ -1465,7 +1465,7 @@ class OpLevelTilingEngine:
                 def _clone_proxy(input_tensor, *_args, **_kwargs):
                     # NBX path: input_tensor IS the expand stride-0 view —
                     # wrap it directly. No materialization, no _base walk.
-                    if isinstance(input_tensor, NBXTensor):
+                    if isinstance(input_tensor, _NBXTensor):
                         return BroadcastClonePyroxy(
                             input_tensor, _bcast_dim, _bcast_factor,
                             _post_clone_shape, _post_view_shape)
@@ -1509,7 +1509,7 @@ class OpLevelTilingEngine:
                     # auto-routes proxy -> _pixel_shuffle_broadcast_aware,
                     # plain NBXTensor -> standard kernel. Its module needs
                     # triton: imported on this branch only.
-                    if isinstance(input_tensor, (BroadcastClonePyroxy, NBXTensor)):
+                    if isinstance(input_tensor, (BroadcastClonePyroxy, _NBXTensor)):
                         nbx_pixel_shuffle = _branch_door.library("nbxtensor", "pixel_shuffle")
                         return nbx_pixel_shuffle(input_tensor, int(upscale_factor))
                     # Torch path: native pixel_shuffle (compiled mode).

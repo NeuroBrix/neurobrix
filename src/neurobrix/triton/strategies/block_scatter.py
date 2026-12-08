@@ -15,12 +15,13 @@ from .shared_steps import BlockScatterSteps   # the Triton twin of the PyTorch s
 
 
 def _nbx_device_str(tensor: Any) -> Optional[str]:
-    """cuda:N string for an NBXTensor, else None. Zero torch."""
-    if hasattr(tensor, "_device_idx") and hasattr(tensor, "_device"):
-        dev = getattr(tensor, "_device", "cuda")
-        if dev == "cpu":
+    """cuda:N string for an nbxtensor.Tensor, else None. Zero torch."""
+    dev = getattr(tensor, "device", None)
+    if dev is not None and hasattr(dev, "kind"):
+        if dev.kind == "cpu":
             return "cpu"
-        return f"cuda:{getattr(tensor, '_device_idx', 0)}"
+        idx = dev.index if dev.index is not None else 0
+        return f"{dev.kind}:{idx}"
     return None
 
 

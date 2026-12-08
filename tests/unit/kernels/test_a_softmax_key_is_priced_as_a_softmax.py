@@ -4,7 +4,7 @@ function fell through to: every Apple softmax certification failed on 'geometry'
 from neurobrix.triton.kernels import autotune_certify as C
 from nbxtensor.ops.oracles import fp64 as F
 
-Q = "nbxtensor.ops.softmax.softmax_forward_kernel"
+Q = "softmax.forward"
 
 
 def test_a_softmax_key_is_priced():

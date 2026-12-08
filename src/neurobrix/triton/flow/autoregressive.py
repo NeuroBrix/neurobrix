@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Tuple
 import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.dtype import parse_dtype
-from nbxtensor.memory.device_transfer import parse_device_idx, transfer_tensor
+from nbxtensor.memory import parse_device_idx, transfer_tensor
 
 from neurobrix.triton.generator import TritonGenerator
 from neurobrix.triton.session import TritonLMSession
@@ -125,9 +125,11 @@ def paged_kv_cache(kv_params: Dict[str, Any], kv_plan):
     file (the derivation the compiled engine takes too); a reallocation of its pools retires the replay plans
     recorded against the old addresses (`triton/replay`)."""
     from neurobrix.core.state.price import paged_cache_params
-    from nbxtensor.dtype.itemsize import itemsize
-    from nbxtensor.backend.device_files import in_force
-    from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
+    from nbxtensor.dtype import itemsize
+    from nbxtensor.device import device_files
+    from nbxtensor import tuning as _tuning
+    in_force = device_files().in_force
+    PAGED_DECODE_TILE_CANDIDATES = _tuning.tiling_sizes().PAGED_DECODE_TILE_CANDIDATES
     from nbxtensor.memory import PagedKVCache
     tokens, async_release = paged_cache_params(
         kv_params["num_kv_heads"], kv_params["k_head_dim"], kv_params["v_head_dim"], kv_params["dtype"].name,
@@ -206,7 +208,7 @@ class TritonAutoregressiveHandler:
         # stamp per phase boundary; the prefill stamp waits for the GPU.
         # R30 mirror of core/flow/autoregressive.py.
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
-        from nbxtensor.memory.device_transfer import parse_device_idxs as _pdi
+        from nbxtensor.memory import parse_device_idxs as _pdi
 
         def _dev_sync():  # every device of the (possibly compound) primary device
             prev = _nbx_device.current()
@@ -359,7 +361,7 @@ class TritonAutoregressiveHandler:
                 self._unload_component_weights(session_lm_name(gen_info, self.ctx.executors))
             session.cleanup(keep_cache=kv_session is not None)
         if kv_session is not None:
-            from nbxtensor.memory.kv_session import held_ids
+            from nbxtensor.memory import held_ids
             kv_session.record(held_ids(prompt_ids, generated_tokens, session.get_cache_len()), start,
                               len(prompt_ids), session.prefilled_rows, session.padded_rows)
         return self._resolved_with_the_prefilled_ids(input_ids)
@@ -887,7 +889,8 @@ class TritonTextStrategy:
         """Run lm_head over ALL positions ([B, T, H] -> [B, T, V]) —
         the teacher-forced scoring entry (quant-ppl-scoring). Same
         device dance as get_logits, no last-position select."""
-        hidden_dev = getattr(hidden, '_device_idx', 0)
+        hdev = getattr(hidden, "device", None)
+        hidden_dev = hdev.index if hdev is not None and hdev.index is not None else 0
         head_dev = self._head_device_idx
         if hidden_dev != head_dev:      # the library's card-to-card copy (a strided view materialised, source synced)
             hidden = transfer_tensor(hidden, head_dev)
@@ -901,7 +904,8 @@ class TritonTextStrategy:
         last_hidden = hidden.select(1, hidden.shape[1] - 1).unsqueeze(1)
 
         # Transfer hidden to lm_head's device if different (pipeline parallel)
-        hidden_dev = getattr(last_hidden, '_device_idx', 0)
+        ldev = getattr(last_hidden, "device", None)
+        hidden_dev = ldev.index if ldev is not None and ldev.index is not None else 0
         head_dev = self._head_device_idx
         if hidden_dev != head_dev:      # a [B>1] select() is a strided view: the library's copy materialises it
             last_hidden = transfer_tensor(last_hidden, head_dev)

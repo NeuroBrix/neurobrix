@@ -19,7 +19,7 @@ def drain_current() -> None:
 def memory_stats(idx: int) -> Dict[str, float]:
     """allocated/reserved/total/free MB of card `idx`: the allocator's live bytes and the driver's free/total."""
     free_b, total_b = _nbx_device.mem_info(idx)
-    allocated = _nbx_memory.memory_allocated(idx) / (1024 * 1024)
+    allocated = _nbx_memory.bytes_in_use(idx) / (1024 * 1024)
     total = total_b / (1024 * 1024)
     free = free_b / (1024 * 1024)
     return {

@@ -84,8 +84,7 @@ class FlowContext:
     def compute_dtype(self) -> 'Any':
         """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a torch.dtype — the
         compiled side's reading of `resolve_compute_dtype` (the one resolution, below)."""
-        from neurobrix.core.dtype.config import get_torch_dtype
-        return get_torch_dtype(resolve_compute_dtype(self))
+        return branch_door.module("core", "dtype.config", mode="compiled").get_torch_dtype(resolve_compute_dtype(self))
 
 
 def resolve_compute_dtype(ctx) -> str:

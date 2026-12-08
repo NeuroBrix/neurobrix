@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import os
 
-from nbxtensor.memory.expert_slots import ExpertSlotStore
+from nbxtensor.memory import ExpertSlotStore
 
 
 class NBXExpertStore(ExpertSlotStore):

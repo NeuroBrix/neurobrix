@@ -21,7 +21,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.dtype.config import get_torch_dtype
+from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.pytorch.core.runtime.graph.attention_mask import require_causal_frozen_mask
 
 

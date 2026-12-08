@@ -67,7 +67,7 @@ def test_one_matmul_shape_is_certified_gated_and_served(root, monkeypatch):
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.ops.matmul import matmul_kernel
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     prof = C.active_profile()
     assert prof is not None, "the launcher resolved no vendor profile on this card"
     vendor, profile = prof
@@ -116,7 +116,7 @@ def test_a_config_that_diverges_from_the_oracle_is_excluded_and_recorded(root, m
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.ops.matmul import matmul_kernel
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     vendor, profile = C.active_profile()
     rng = np.random.default_rng(3)
     a = (rng.standard_normal((64, 64)) * 0.1).astype(np.float16)

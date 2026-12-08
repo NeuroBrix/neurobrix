@@ -54,7 +54,7 @@ def _doc(entries):
 
 def _valid(entries, tmp_path):
     d = tmp_path / "apple" / "m4"; d.mkdir(parents=True, exist_ok=True)
-    path = d / "matmul_kernel.fp32.json"
+    path = d / "matmul.fp32.json"
     doc = _doc(entries)
     path.write_text(json.dumps(doc))
     return C.validate(json.loads(path.read_text()), path)
@@ -168,7 +168,7 @@ def test_lookup_serves_each_generator_its_own_certification(monkeypatch, tmp_pat
         C.reset()
         monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / f"r{i}"))
         monkeypatch.setattr(C, "running_generator", lambda gen=gen: _label(gen))
-        got = C.lookup("matmul_kernel", _Tuner(), KEY, memory_gb=16)
+        got = C.lookup("matmul", _Tuner(), KEY, memory_gb=16)
         assert (got["config"] if got else None) == want, (gen, got)
     C.reset()
 
@@ -192,8 +192,8 @@ def test_the_other_class_s_certification_for_the_generator_is_served_when_the_cl
     monkeypatch.setattr(C, "running_generator", lambda: _label(B))
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "r"))
     C.reset()
-    served = C.lookup("matmul_kernel", _Tuner(), KEY, memory_gb=16)
-    assert served is not None and served == C.lookup("matmul_kernel", _Tuner(), KEY, memory_gb=32)
+    served = C.lookup("matmul", _Tuner(), KEY, memory_gb=16)
+    assert served is not None and served == C.lookup("matmul", _Tuner(), KEY, memory_gb=32)
     C.reset()
 
 
@@ -251,7 +251,7 @@ def test_the_rename_tool_renames_every_proof_of_a_multi_proof_entry(tmp_path):
     C.file_certification(entries, KTEXT, _cert(X, B))
     C.file_certification(entries, KTEXT, _cert(Y, dict(B, backend_hash="5690465cfeedbee")))
     d = tmp_path / "apple" / "m4"; d.mkdir(parents=True)
-    f = d / "matmul_kernel.fp32.json"
+    f = d / "matmul.fp32.json"
     f.write_text(json.dumps(_doc(entries)))
     r = subprocess.run([sys.executable, str(REPO / "tools" / "certified_rename_generator.py"), "--dir", str(d),
                         "--from", "5690465c1234567,5690465cfeedbee", "--to", "content-0c61dc742284af40",
@@ -284,15 +284,15 @@ def test_the_checkpointers_gate_commits_a_multi_proof_file_and_refuses_a_bad_fur
     C.file_certification(entries, KTEXT, _cert(X, B))
     C.file_certification(entries, KTEXT, _cert(Y, dict(B, backend_hash="content-1111111111111111")))
     good = _doc(entries)
-    (d / "matmul_kernel.fp32.json").write_text(json.dumps(good))
+    (d / "matmul.fp32.json").write_text(json.dumps(good))
     bad = copy.deepcopy(good); bad["dtype"] = "fp16"; bad["kernel"] = "nbxtensor.ops.k.addmv_kernel"
     bad["entries"][KTEXT][C.ALSO_PROVEN][0]["deviation"] = 1.0           # a further proof above its tolerance
-    (d / "addmv_kernel.fp16.json").write_text(json.dumps(bad))
+    (d / "addmv.fp16.json").write_text(json.dumps(bad))
     res = CP.checkpoint(str(r), "src/neurobrix/config/autotune", ["origin"], CP.DEFAULT_GATE, [], say=lambda *a: None)
     names = [Path(f).name for f in res["committed"]]
     refused = [Path(f).name for f in res["refused"]]
-    assert "matmul_kernel.fp32.json" in names, res
-    assert "addmv_kernel.fp16.json" in refused and "addmv_kernel.fp16.json" not in names, res
+    assert "matmul.fp32.json" in names, res
+    assert "addmv.fp16.json" in refused and "addmv.fp16.json" not in names, res
 
 
 def test_the_certifier_re_proves_from_every_named_generator_and_never_the_running_one():
@@ -314,7 +314,7 @@ def test_the_re_proof_coverage_tool_counts_a_class_once_and_done_when_any_proof_
     C.file_certification(entries, KTEXT, _cert(X, dict(A, triton="3.7.0")))
     C.file_certification(entries, KTEXT, _cert(X, A))
     C.file_certification(entries, KTEXT, _cert(Y, dict(A, triton="3.7.0"), memory_mb=32768))
-    (tmp_path / "matmul_kernel.fp32.json").write_text(json.dumps(_doc(entries)))
+    (tmp_path / "matmul.fp32.json").write_text(json.dumps(_doc(entries)))
     rec = RC.coverage(tmp_path, "3.8.0+gitPIN")
     assert rec["by_memory_class"]["16g"] == {"total": 1, "done": 1, "behind": 0, "percent_done": 100.0}
     assert rec["by_memory_class"]["32g"]["total"] == 1 and rec["by_memory_class"]["32g"]["behind"] == 1

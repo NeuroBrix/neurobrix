@@ -106,11 +106,11 @@ def test_an_unknown_executing_class_is_served_nothing():
 
 def test_validate_refuses_a_variant_filed_under_another_class(tmp_path):
     root = tmp_path / "nvidia" / "volta"; root.mkdir(parents=True)
-    path = root / "matmul_kernel.fp32.json"
+    path = root / "matmul.fp32.json"
     e = _entry({"BLOCK_M": 64}, memory_mb=16384)
     e["variants"] = {"32g": _entry({"BLOCK_M": 128}, memory_mb=16384)}   # filed as 32g, proven on 16g
     doc = {"format": "nbx-autotune-certified/2", "vendor": "nvidia", "profile": "volta",
-           "kernel": "nbxtensor.ops.matmul.matmul_kernel", "dtype": "fp32",
+           "kernel": "matmul", "dtype": "fp32",
            "entries": {"(10, 1536, 1536)": e}}
     path.write_text(json.dumps(doc))
     problems = C.validate(doc, path)
@@ -168,14 +168,14 @@ class _Tuner:
     keys = ["M", "N", "K", "IEEE_PRECISION", "PROMOTE_B"]
     arg_names = ["a_ptr", "b_ptr", "c_ptr", "M", "N", "K", "stride_am", "stride_ak", "stride_bk", "stride_bn",
                  "stride_cm", "stride_cn", "IEEE_PRECISION", "PROMOTE_B"]
-    base_fn = type("F", (), {"__name__": "matmul_kernel"})
+    base_fn = type("F", (), {"__name__": "matmul"})
 
     def __init__(self):
         self.cache = {}
         self.nargs = {}
 
 
-KERNEL = "nbxtensor.ops.matmul.matmul_kernel"
+KERNEL = "matmul"
 KEY = (1500, 1280, 1280, True, True, "fp32", "fp16", "fp32")
 
 
@@ -207,7 +207,7 @@ def two_class_rig(tmp_path, monkeypatch):
     root = tmp_path / "nvidia" / "volta"; root.mkdir(parents=True)
     e = _entry({"BLOCK_M": 64, "BLOCK_N": 128, "BLOCK_K": 32, "GROUP_M": 8}, memory_mb=16384)
     e["proof"]["shape"] = list(KEY)
-    (root / "matmul_kernel.fp32.json").write_text(json.dumps(
+    (root / "matmul.fp32.json").write_text(json.dumps(
         {"format": C.FORMAT, "vendor": "nvidia", "profile": "volta", "kernel": KERNEL, "dtype": "fp32",
          "entries": {C.key_repr(KEY): e}}))
     C.reset()

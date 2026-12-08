@@ -9,8 +9,8 @@ ZERO HARDCODE: All bindings come from topology.json connections.
 """
 from __future__ import annotations
 from typing import TYPE_CHECKING
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
+if TYPE_CHECKING:  # annotations only: the Triton branch's tensors are the library's
+    import nbxtensor
 import copy
 import json
 from pathlib import Path
@@ -47,7 +47,7 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
         from neurobrix.core.memory.manager import release_flow_memory
         release_flow_memory(device)
         return
-    from nbxtensor.memory.memory_pool import release_flow_memory     # the Triton branch's own (R33: no torch there)
+    from nbxtensor.memory import release_flow_memory     # the Triton branch's own (R33: no torch there)
     release_flow_memory(device)
     if component_released:
         import re
@@ -341,9 +341,6 @@ class RuntimeExecutor:
         unseeded draw in each engine, as before."""
         from nbxtensor.random import rng_stream
         rng_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
-        if self.mode not in ("triton", "triton_sequential"):
-            from neurobrix.core.runtime.graph import run_generator
-            run_generator.arm(self.variable_resolver.sampling_generator)
 
     @staticmethod
     def run_seed(inputs: Dict[str, Any], merged_defaults: Dict[str, Any]):
@@ -443,16 +440,13 @@ class RuntimeExecutor:
                 _rel = getattr(_ex, "release_invariant_state", None)
                 if _rel is not None:
                     _rel()
-            if self.mode not in ("triton", "triton_sequential"):
-                from neurobrix.core.runtime.graph import run_generator
-                run_generator.arm(None)
-            if self.mode in ("triton", "triton_sequential"):
-                from nbxtensor.ops import autotune_certified as _cert
-                _served = _cert.served()
-                if _served.get("certified") or _served.get("swept") or _served.get("local"):
-                    logger.debug(f"[autotune] certified directory: {_served['certified']} key(s) served without a sweep, "
-                                 f"{_served['swept']} swept at runtime (kept locally), {_served.get('local', 0)} from the local "
-                                 f"replay cache")
+            from nbxtensor import tuning as _tuning
+            _cert = _tuning.certified()
+            _served = _cert.served()
+            if _served.get("certified") or _served.get("swept") or _served.get("local"):
+                logger.debug(f"[autotune] certified directory: {_served['certified']} key(s) served without a sweep, "
+                             f"{_served['swept']} swept at runtime (kept locally), {_served.get('local', 0)} from the local "
+                             f"replay cache")
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults from family config, pkg defaults, and user inputs."""
@@ -685,33 +679,15 @@ class RuntimeExecutor:
         assert self._input_synthesizer is not None, "input_synthesizer must be initialized"
 
         if flow_type == "iterative_process":
-            if ctx.mode in ("triton", "triton_sequential"):
-                # Triton mode: use TritonCFGEngine (zero torch dependency)
-                from neurobrix.triton.cfg.engine import TritonCFGEngine
-                cfg_engine = TritonCFGEngine.from_topology(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    extract_primary_output_fn=self._output_extractor.extract_primary_output
-                )
-                from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
-                return TritonIterativeProcessHandler(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    extract_primary_output_fn=self._output_extractor.extract_primary_output,
-                    cfg_engine=cfg_engine,
-                    output_extractor=self._output_extractor,
-                    unload_weights_fn=self._unload_component_weights
-                )
-            # Native mode: use CFGEngine (torch-based) — imported here, on
-            # the compiled branch only (R33).
-            from neurobrix.pytorch.core.cfg.engine import CFGEngine
-            cfg_engine = CFGEngine.from_topology(
+            # Triton mode: use TritonCFGEngine (zero torch dependency)
+            from neurobrix.triton.cfg.engine import TritonCFGEngine
+            cfg_engine = TritonCFGEngine.from_topology(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 extract_primary_output_fn=self._output_extractor.extract_primary_output
             )
-            from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
-            return IterativeProcessHandler(
+            from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
+            return TritonIterativeProcessHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 extract_primary_output_fn=self._output_extractor.extract_primary_output,
@@ -720,31 +696,15 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights
             )
         elif flow_type == "static_graph":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.static_graph import TritonStaticGraphHandler
-                return TritonStaticGraphHandler(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    unload_weights_fn=self._unload_component_weights
-                )
-            from neurobrix.pytorch.core.flow.static_graph import StaticGraphHandler
-            return StaticGraphHandler(
+            from neurobrix.triton.flow.static_graph import TritonStaticGraphHandler
+            return TritonStaticGraphHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 unload_weights_fn=self._unload_component_weights
             )
         elif flow_type == "forward_pass":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.forward_pass import TritonForwardPassHandler
-                return TritonForwardPassHandler(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights
-                )
-            from neurobrix.pytorch.core.flow.forward_pass import ForwardPassHandler
-            return ForwardPassHandler(
+            from neurobrix.triton.flow.forward_pass import TritonForwardPassHandler
+            return TritonForwardPassHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -752,19 +712,8 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights
             )
         elif flow_type == "autoregressive_generation":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
-                return TritonAutoregressiveHandler(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                    input_resolver=self._input_resolver,
-                    input_synthesizer=self._input_synthesizer,
-                    output_extractor=self._output_extractor
-                )
-            from neurobrix.triton.core.flow.autoregressive import AutoregressiveHandler
-            return AutoregressiveHandler(
+            from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+            return TritonAutoregressiveHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 ensure_weights_fn=self._ensure_weights_loaded,
@@ -774,17 +723,8 @@ class RuntimeExecutor:
                 output_extractor=self._output_extractor
             )
         elif flow_type == "audio":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.audio import TritonAudioEngine
-                return TritonAudioEngine(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                )
-            from neurobrix.pytorch.core.flow.audio import AudioEngine
-            return AudioEngine(
+            from neurobrix.triton.flow.audio import TritonAudioEngine
+            return TritonAudioEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -792,17 +732,8 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights,
             )
         elif flow_type == "rnnt":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.rnnt import TritonRNNTEngine
-                return TritonRNNTEngine(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                )
-            from neurobrix.pytorch.core.flow.rnnt import RNNTEngine
-            return RNNTEngine(
+            from neurobrix.triton.flow.rnnt import TritonRNNTEngine
+            return TritonRNNTEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -810,17 +741,8 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights,
             )
         elif flow_type == "encoder_decoder":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.encoder_decoder import TritonEncoderDecoderEngine
-                return TritonEncoderDecoderEngine(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                )
-            from neurobrix.triton.core.flow.encoder_decoder import EncoderDecoderEngine
-            return EncoderDecoderEngine(
+            from neurobrix.triton.flow.encoder_decoder import TritonEncoderDecoderEngine
+            return TritonEncoderDecoderEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -828,17 +750,8 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights,
             )
         elif flow_type == "audio_llm":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
-                return TritonAudioLLMEngine(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                )
-            from neurobrix.triton.core.flow.audio_llm import AudioLLMEngine
-            return AudioLLMEngine(
+            from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
+            return TritonAudioLLMEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -846,17 +759,8 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights,
             )
         elif flow_type == "vlm":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.vlm import TritonVLMEngine
-                return TritonVLMEngine(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                )
-            from neurobrix.pytorch.core.flow.vlm import VLMEngine
-            return VLMEngine(
+            from neurobrix.triton.flow.vlm import TritonVLMEngine
+            return TritonVLMEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -864,17 +768,8 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights,
             )
         elif flow_type == "dual_ar":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.dual_ar import TritonDualAREngine
-                return TritonDualAREngine(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                )
-            from neurobrix.triton.core.flow.dual_ar import DualAREngine
-            return DualAREngine(
+            from neurobrix.triton.flow.dual_ar import TritonDualAREngine
+            return TritonDualAREngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -882,17 +777,8 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights,
             )
         elif flow_type == "tts_llm":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.tts_llm import TritonTTSLLMEngine
-                return TritonTTSLLMEngine(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                )
-            from neurobrix.triton.core.flow.tts_llm import TTSLLMEngine
-            return TTSLLMEngine(
+            from neurobrix.triton.flow.tts_llm import TritonTTSLLMEngine
+            return TritonTTSLLMEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -900,17 +786,8 @@ class RuntimeExecutor:
                 unload_weights_fn=self._unload_component_weights,
             )
         elif flow_type == "next_token_diffusion":
-            if ctx.mode in ("triton", "triton_sequential"):
-                from neurobrix.triton.flow.next_token_diffusion import TritonNextTokenDiffusionEngine
-                return TritonNextTokenDiffusionEngine(
-                    ctx=ctx,
-                    execute_component_fn=self._execute_component,
-                    resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                    ensure_weights_fn=self._ensure_weights_loaded,
-                    unload_weights_fn=self._unload_component_weights,
-                )
-            from neurobrix.pytorch.core.flow.next_token_diffusion import NextTokenDiffusionEngine
-            return NextTokenDiffusionEngine(
+            from neurobrix.triton.flow.next_token_diffusion import TritonNextTokenDiffusionEngine
+            return TritonNextTokenDiffusionEngine(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
@@ -1170,7 +1047,7 @@ class RuntimeExecutor:
         self,
         comp_name: str,
         phase: str = "default",
-        loop_timestep: Optional[torch.Tensor] = None,
+        loop_timestep: Optional[nbxtensor.Tensor] = None,
         still: Optional[Callable[[], bool]] = None,
     ) -> Optional[Any]:
         """Execute a single component, the one component boundary of both engines' flows: a device out-of-memory there,

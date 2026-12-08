@@ -279,7 +279,7 @@ def _name(dtype) -> str:
 
 
 def _aten_kwarg_remap(name: str, c: str) -> str:
-    """An explicit dtype kwarg on the ATen branch — `core/dtype/config.parse_dtype(s,
+    """An explicit dtype kwarg on the ATen branch — `pytorch/core/dtype/config.parse_dtype(s,
     compute_dtype=C)` (config.py:103-133, read by sequential_dispatcher.py:81-85): only the
     two half dtypes swap to the compute half."""
     if name == "bfloat16" and c == "float16":

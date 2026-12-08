@@ -6,7 +6,7 @@ Iterative denoising schedulers for diffusion models ONLY.
 NOT for autoregressive generation.
 
 Scheduler Types:
-- diffusion/: DDPM, DDIM, DPM-Solver, Euler, etc.
+- diffusion/: DDIM, DPM-Solver, UniPC, Euler, etc.
 - consistency/: Consistency models
 - flow/: Flow matching schedulers
 """

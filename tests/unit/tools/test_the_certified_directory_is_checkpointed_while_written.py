@@ -169,21 +169,21 @@ def test_nothing_changed_commits_nothing(repo):
 ENGINE_DIR = Path(__file__).resolve().parents[3] / "src/neurobrix/config/autotune/nvidia/volta"
 
 
-@pytest.mark.skipif(not (ENGINE_DIR / "depthwise_conv2d_kernel.fp32.json").exists(), reason="engine directory absent")
+@pytest.mark.skipif(not (ENGINE_DIR / "depthwise_conv2d.fp32.json").exists(), reason="engine directory absent")
 def test_the_engines_real_gate_is_wired_and_refuses_a_deviation_above_tolerance(repo):
     """The real gate, on a copy of a real file, and on that file with one
     deviation pushed above the tolerance — the refused copy stays out."""
-    src = json.loads((ENGINE_DIR / "depthwise_conv2d_kernel.fp32.json").read_text())
+    src = json.loads((ENGINE_DIR / "depthwise_conv2d.fp32.json").read_text())
     d = Path(repo["path"]) / "src/neurobrix/config/autotune/nvidia/volta"; d.mkdir(parents=True)
-    (d / "depthwise_conv2d_kernel.fp32.json").write_text(json.dumps(src))
+    (d / "depthwise_conv2d.fp32.json").write_text(json.dumps(src))
     bad = json.loads(json.dumps(src)); bad["dtype"] = "fp16"
     first = next(iter(bad["entries"].values())); first["proof"]["deviation"] = first["proof"]["tolerance"] * 10
-    (d / "depthwise_conv2d_kernel.fp16.json").write_text(json.dumps(bad))
+    (d / "depthwise_conv2d.fp16.json").write_text(json.dumps(bad))
     res = CP.checkpoint(repo["path"], "src/neurobrix/config/autotune", ["origin"], CP.DEFAULT_GATE, [], say=lambda *a: None)
     names = [Path(f).name for f in res["committed"]]
-    assert "depthwise_conv2d_kernel.fp32.json" in names
-    assert "depthwise_conv2d_kernel.fp16.json" in [Path(f).name for f in res["refused"]]
-    assert "depthwise_conv2d_kernel.fp16.json" not in names   # the fixture's stand-in k.fp32.json is refused too, rightly
+    assert "depthwise_conv2d.fp32.json" in names
+    assert "depthwise_conv2d.fp16.json" in [Path(f).name for f in res["refused"]]
+    assert "depthwise_conv2d.fp16.json" not in names   # the fixture's stand-in k.fp32.json is refused too, rightly
 
 
 def test_pushes_are_batched_to_one_per_window_and_the_final_one_does_not_wait(repo):

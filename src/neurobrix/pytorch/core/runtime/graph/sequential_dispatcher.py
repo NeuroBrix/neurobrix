@@ -16,7 +16,7 @@ from neurobrix.pytorch.core.runtime.graph.device_attention import scaled_dot_pro
 import logging
 from typing import List, Any, Dict, Optional
 
-from neurobrix.core.dtype.config import parse_dtype
+from neurobrix.pytorch.core.dtype.config import parse_dtype
 from neurobrix.pytorch.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 
@@ -53,7 +53,7 @@ class NativeATenDispatcher:
     Used to validate graph topology and weights when Triton kernels are suspect.
     """
 
-    # No local DTYPE_MAP — uses neurobrix.core.dtype.config.parse_dtype()
+    # No local DTYPE_MAP — uses neurobrix.pytorch.core.dtype.config.parse_dtype()
 
     def __init__(self, device: Optional[str] = None, compute_dtype: Optional[torch.dtype] = None,
                  dtype_engine=None, attention_budget=None):

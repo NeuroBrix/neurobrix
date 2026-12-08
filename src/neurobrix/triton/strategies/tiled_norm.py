@@ -11,9 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Tuple
 
-
-def _is_nbx(t: Any) -> bool:
-    return hasattr(t, "to_cuda") and hasattr(t, "_device")
+from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx
 
 
 def norm_statistics(x: Any, group: int, eps: float) -> Tuple[Any, Any]:
@@ -21,7 +19,7 @@ def norm_statistics(x: Any, group: int, eps: float) -> Tuple[Any, Any]:
     `aten::native_group_norm` computes — taken by the library's first pass."""
     if not _is_nbx(x):
         raise RuntimeError(f"ZERO FALLBACK: the Triton tiled group norm takes an NBXTensor, got {type(x).__name__}")
-    from nbxtensor.ops.norm_wrappers import group_norm_statistics
+    from nbxtensor.nn.functional import group_norm_statistics
     return group_norm_statistics(x, int(group), float(eps))
 
 
@@ -31,5 +29,5 @@ def group_norm_apply(x: Any, weight: Any, bias: Any, group: int, mean: Any, rstd
     the interceptor gives it the op's operands, `ChunkedPiece._norm_interceptor`), mean and rstd [N, G]."""
     if not _is_nbx(x):
         raise RuntimeError(f"ZERO FALLBACK: the Triton tiled group norm takes an NBXTensor, got {type(x).__name__}")
-    from nbxtensor.ops.norm_wrappers import group_norm_apply as _apply
+    from nbxtensor.nn.functional import group_norm_apply as _apply
     return _apply(x, weight, bias, int(group), mean, rstd)

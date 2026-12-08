@@ -22,7 +22,7 @@ from typing import Dict, Optional, Set
 from nbxtensor import DType, Tensor
 from nbxtensor.dtype import dtype_size
 from nbxtensor.shape import numel
-from nbxtensor.io import safetensors as _sf
+from nbxtensor.io import SF_DTYPE_INFO as _SF_DTYPE_INFO, safetensors as _sf
 # The loader's worker count — one figure for every loader and for Prism's host estimate (torch-free).
 from neurobrix.core.workspace import weight_reader, apply_host_mmap_threshold, apply_host_huge_pages
 # The absent-weight rule lives beside the container format it guards (torch-free), one rule for
@@ -34,7 +34,7 @@ from neurobrix.nbx.weight_presence import (   # noqa: F401 — re-exported for t
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 from nbxtensor.memory import pin_host_buffer
-from nbxtensor.memory.layout import arena_layout
+from nbxtensor.memory import arena_layout
 _log = logging.getLogger(__name__)
 
 
@@ -272,7 +272,7 @@ def _stored_bytes(info: dict, compute_dtype: DType) -> int:
     bytes, then refused by the load loop only after its arena was made too small)."""
     shape = info["shape"]
     sf_dtype = info["dtype"]
-    dtype_info = _sf.SF_DTYPE_INFO.get(sf_dtype)
+    dtype_info = _SF_DTYPE_INFO.get(sf_dtype)
     if dtype_info is None:
         raise RuntimeError(f"Unknown safetensors dtype: {sf_dtype}")
     _, nbx_dtype, _ = dtype_info
@@ -327,7 +327,7 @@ def _load_shard_into_arenas(
             shape = tuple(info["shape"])
             start, end = info["data_offsets"]
 
-            dtype_info = _sf.SF_DTYPE_INFO.get(sf_dtype)
+            dtype_info = _SF_DTYPE_INFO.get(sf_dtype)
             if dtype_info is None:
                 raise RuntimeError(f"Unknown safetensors dtype: {sf_dtype}")
 

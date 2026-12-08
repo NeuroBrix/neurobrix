@@ -25,7 +25,7 @@ from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps bo
 import os
 import torch
 
-from neurobrix.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
+from neurobrix.pytorch.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
 from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
@@ -2666,7 +2666,7 @@ class CompiledSequence(SequenceSteps):
     def _parse_dtype(self, dtype_str: str) -> torch.dtype:
         """Parse dtype string to torch.dtype with Prism remap.
 
-        Delegates to neurobrix.core.dtype.config.parse_dtype (single source of truth).
+        Delegates to neurobrix.pytorch.core.dtype.config.parse_dtype (single source of truth).
         Handles "torch." prefix and bf16↔fp16 remap automatically.
         """
         return _cfg_parse_dtype(dtype_str, compute_dtype=self.dtype)

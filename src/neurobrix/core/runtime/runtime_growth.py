@@ -92,7 +92,7 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
     return grown
 
 
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.runtime_growth, neurobrix.triton.core.runtime.runtime_growth),
+# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.triton.core.runtime.runtime_growth: the Triton reading `untracked_mb`; the PyTorch branch records its own),
 # read through the branch door on first use
 from neurobrix.branch_door import forward  # noqa: E402
 

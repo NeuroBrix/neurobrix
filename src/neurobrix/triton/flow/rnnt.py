@@ -24,8 +24,7 @@ from typing import Any, Dict, List, Optional
 
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.memory.memory_pool import release_flow_memory
-from nbxtensor.memory.device_transfer import parse_device_idx
+from nbxtensor.memory import parse_device_idx, release_flow_memory
 from neurobrix.core.flow.shared_steps import RNNTSteps, joint_role   # the steps both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -516,7 +515,7 @@ def _to_numpy_f32(tensor) -> np.ndarray:
     sixteen bits of an fp32 — and lives in `nbx_tensor`, beside the table that
     creates the carrier.
     """
-    from nbxtensor.dtype.convert import bf16_bits_to_f32
+    from nbxtensor.dtype import bf16_bits_to_f32
     arr = _to_numpy(tensor)
     if isinstance(tensor, Tensor) and tensor.dtype == DType.bfloat16:
         arr = bf16_bits_to_f32(arr)

@@ -6,6 +6,8 @@ What these tests would do if the code were wrong: a device the plan does not nam
 baseline reads every visible card — RED."""
 from types import SimpleNamespace as NS
 
+import pytest
+
 from neurobrix.core import device_utils
 
 
@@ -26,6 +28,7 @@ def test_sync_plan_synchronizes_those_devices_and_no_other(monkeypatch):
     assert seen == ["cuda:2", "cuda:3"]
 
 
+@pytest.mark.usefixtures("branch_side")     # the Triton host's reading: read on the Triton side
 def test_the_growth_baseline_reads_the_profiles_cards_only(monkeypatch):
     from neurobrix.cli.commands import run
     from neurobrix.core.runtime import runtime_growth

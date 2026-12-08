@@ -13,10 +13,20 @@ Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
 from typing import Callable, FrozenSet, Optional
 
 from nbxtensor import DType, Tensor
-from nbxtensor.dtype import parse_dtype, promoted as _promoted
-from nbxtensor.dtype import itemsize as _itemsize
-from nbxtensor.dtype.operands import attention_operand_alignment, contraction_accumulator_dtype  # the library's rules
-from nbxtensor.dtype.convert import saturate_scalar  # noqa: F401 — the library's rule, used below
+from nbxtensor.dtype import (  # noqa: F401 — re-exported for runtime_widths and dtype callers
+    amp_fp32_output_dtype,
+    attention_operand_alignment,
+    built_output_dtype_name,
+    built_output_is_complex,
+    contraction_accumulator_dtype,
+    get_activations_fp16_safe,
+    get_compute_dtype,
+    itemsize as _itemsize,
+    parse_dtype,
+    promoted as _promoted,
+    saturate_scalar,
+    set_compute_dtype,
+)
 
 
 # ============================================================================
@@ -143,10 +153,8 @@ def _is_half(dtype) -> bool:
     return _itemsize.kind(name) == "float" and _itemsize.itemsize(name) == 2
 
 
-# `built_output_dtype_name`, `built_output_is_complex` and `amp_fp32_output_dtype` are the library's
-# (nbxtensor/dtype/outputs.py), one definition for both engines.
-from nbxtensor.dtype.outputs import (  # noqa: F401 — the library's rules, one definition for both engines
-    amp_fp32_output_dtype, built_output_dtype_name, built_output_is_complex)
+# `built_output_dtype_name`, `built_output_is_complex` and `amp_fp32_output_dtype` are
+# imported at the top from `nbxtensor.dtype` (one definition for both engines).
 
 
 def _is_float_tensor(a) -> bool:
@@ -158,8 +166,8 @@ def _is_float_tensor(a) -> bool:
 
 def _get_nbx_dtype(a) -> DType:
     """Get DType from tensor."""
-    if hasattr(a, 'nbx_dtype'):
-        return a.nbx_dtype
+    if hasattr(a, 'dtype'):
+        return a.dtype
     return DType.float32
 
 
@@ -221,20 +229,20 @@ def declare_hardware_profile(profile) -> None:
     if profile is None:
         return
     from nbxtensor.ops.wrappers import set_hardware_profile
-    from nbxtensor.backend.capabilities import set_backend_has_fp64
+    from nbxtensor.device import device_facts, set_fp64_support
     set_hardware_profile(profile)
-    set_backend_has_fp64(profile_triton_has_fp64(profile))
+    set_fp64_support(profile_triton_has_fp64(profile))
     # the library's CPU pool (host work: conversions, pre-processing, the parallel loop) is sized by the profile's
     # compute threads — the performance cores of a hybrid CPU, else the physical ones (Hocine Benkelaya 2026-10-29 18:11, rule 1)
     cpu = getattr(profile, "cpu", None)
     if cpu is None:
         raise ValueError("declare_hardware_profile: the hardware profile declares no cpu: section — the library's CPU "
                          "pool is sized by the profile's compute threads (rule 1), never by a count read off the machine")
-    from nbxtensor.backend.cpu.pool import set_threads
-    set_threads(int(cpu.compute_threads))
+    from nbxtensor.device import set_cpu_threads
+    set_cpu_threads(int(cpu.compute_threads))
     # each device's memory as the profile states it: the size the library's certified store serves entries for —
     # a census shadow sees no card, and a plan made for a profile is keyed by ITS cards
-    from nbxtensor.backend.device_facts import declare_device_memory
+    declare_device_memory = device_facts().declare_device_memory
     for device in getattr(profile, "devices", None) or []:
         if getattr(device, "memory_mb", None):
             declare_device_memory(int(getattr(device, "index", 0)), int(device.memory_mb) << 20)
@@ -426,7 +434,7 @@ class TritonDtypeEngine:
                 cast[tid] = tensor
                 continue
             target = self._target_dtype_for_input(tid, graph_tensors)
-            if target is not None and tensor._dtype != target:
+            if target is not None and tensor.dtype != target:
                 tensor = tensor.to(target)
             cast[tid] = tensor
         return cast
@@ -487,7 +495,7 @@ class TritonDtypeEngine:
         """Mirror of `DtypeEngine.convert_constant` via `core/dtype/config.compiled_constant_dtype`:
         narrow fp64/complex128 if the branch holds no fp64, then convert a graph-dtype floating
         constant to `compute_dtype` while preserving constants in any other dtype."""
-        cur = tensor.nbx_dtype
+        cur = tensor.dtype
         stored = self.storage_dtype(cur)
         if stored != cur:
             tensor = tensor.to(stored)
@@ -714,7 +722,6 @@ class TritonDtypeEngine:
         after the call, nested-safe."""
         widens = bool(getattr(func, "_nbx_widens_on_load", False))
         def fp32_func(*args, **kwargs):
-            from nbxtensor.ops import wrappers as _w
             if widens:
                 # the island holds through the store dtype asked of a wrapper whose kernel
                 # widens its loads: no materialised fp32 input (the copy lever, 2026-09-07)
@@ -727,12 +734,12 @@ class TritonDtypeEngine:
                     else (a.contiguous() if hasattr(a, 'contiguous') and hasattr(a, 'is_contiguous') and not a.is_contiguous() else a)
                     for a in args
                 )
-            prev = _w.get_compute_dtype()
-            _w.set_compute_dtype(DType.float32)
+            prev = get_compute_dtype()
+            set_compute_dtype(DType.float32)
             try:
                 return func(*new_args, **kwargs)
             finally:
-                _w.set_compute_dtype(prev)
+                set_compute_dtype(prev)
         return fp32_func
 
     def _wrap_fp32_internal_compute_dtype_output(self, func: Callable, force_cast_back: bool = False,
@@ -761,8 +768,7 @@ class TritonDtypeEngine:
         widens = bool(getattr(func, "_nbx_widens_on_load", False))
 
         def cast_back(result):
-            from nbxtensor.dtype import policy as _policy
-            if amp_fp32_output_dtype(cname, gname, _policy.compute().activations_fp16_safe,
+            if amp_fp32_output_dtype(cname, gname, get_activations_fp16_safe(),
                                      force_cast_back, built) != cname:
                 return result          # fp16 without the contract, non-bf16 graph, or built-fp32 output: fp32
             # every floating tensor of the result, a `native_*_norm` tuple included — the compiled engine's

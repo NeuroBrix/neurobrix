@@ -35,8 +35,8 @@ import numpy as np
 
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.random.seeded_draw import SeededDrawStream, seeded_gaussian
-from nbxtensor.memory.device_transfer import needs_move, transfer_tensor
+from nbxtensor.random import SeededDrawStream, seeded_gaussian
+from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.triton.flow.speech import _require
 import logging
@@ -102,7 +102,7 @@ class SpeechCFMLeg(FlowLeg):
         full_ids: List[int] = state["full_ids"]
         lm_hidden: Tensor = state["lm_hidden"]      # [1, S, H_llm]
         dtype = lm_hidden.dtype
-        self._dev = int(lm_hidden._device_idx)
+        self._dev = int(lm_hidden.device.index)
 
         comps = _require(sp, "components", "functional component slots")
         c_bb = _require(comps, "backbone", "speech components")

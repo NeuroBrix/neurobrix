@@ -15,6 +15,8 @@ import yaml
 
 from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import facts_probe as P
+from neurobrix.triton.prism import autodetect as TA
+from neurobrix.triton.prism import facts_probe as TP
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
@@ -28,16 +30,20 @@ DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch"
 
 @pytest.fixture
 def hw(tmp_path, monkeypatch):
-    monkeypatch.setattr(A, "HARDWARE_DIR", tmp_path)
+    for auto in (A, TA):
+        monkeypatch.setattr(auto, "HARDWARE_DIR", tmp_path)
     import neurobrix.core.paths as paths
     (tmp_path / "cache").mkdir()
     monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path / "cache")         # no container: no reload probe owed
-    for mod, name in ((P, "matmul_tflops_for_engine"), (P, "copies"), (P, "card_facts_in_a_child"), (P, "gemv_gbps"),
-                      (P, "host_matmul_gflops"), (P, "host_memory_gbps")):
-        monkeypatch.setattr(mod, name, lambda *a, _n=name, **k: (_ for _ in ()).throw(AssertionError(f"{_n} measured")))
+    for mod in (P, TP):
+        for name in ("matmul_tflops_for_engine", "copies", "card_facts_in_a_child", "gemv_gbps", "host_matmul_gflops",
+                     "host_memory_gbps"):
+            if hasattr(mod, name):
+                monkeypatch.setattr(mod, name, lambda *a, _n=name, **k: (_ for _ in ()).throw(AssertionError(f"{_n} measured")))
     measured = []
-    monkeypatch.setattr(A, "_measure_runtime_base_mb", lambda engine: measured.append(engine) or {"compiled": 800,
-                                                                                                    "triton": 90}[engine])
+    for auto in (A, TA):     # each branch measures its own engine's base (`_BASE_PROBES` of its own autodetect)
+        monkeypatch.setattr(auto, "_measure_runtime_base_mb", lambda engine: measured.append(engine) or {
+            "compiled": 800, "triton": 90}[engine])
     return tmp_path, measured
 
 
@@ -54,9 +60,9 @@ def _base(directory, name):
 def test_each_engine_s_base_is_measured_at_its_own_first_launch_and_kept(hw):
     d, measured = hw
     _profile(d, "default-abc", {"model": "x"})
-    A.ensure_measured_facts("default-abc", "triton")
+    TA.ensure_measured_facts("default-abc", "triton")
     assert measured == ["triton"] and _base(d, "default-abc") == {"triton": 90}
-    A.ensure_measured_facts("default-abc", "triton")
+    TA.ensure_measured_facts("default-abc", "triton")
     assert measured == ["triton"], "a kept base is measured again"
     A.ensure_measured_facts("default-abc", "compiled")
     assert measured == ["triton", "compiled"] and _base(d, "default-abc") == {"triton": 90, "compiled": 800}
@@ -74,9 +80,10 @@ def test_one_child_of_the_asked_engine_alone(monkeypatch):
     run = []
     monkeypatch.setattr(subprocess, "run", lambda argv, **k: run.append(argv) or
                         subprocess.CompletedProcess(argv, 0, "33\n123\n", ""))
-    assert A._measure_runtime_base_mb("triton") == 90
+    assert TA._measure_runtime_base_mb("triton") == 90
     (argv,), = [run]
-    assert A._BASE_PROBES["triton"] in argv[-1] and "import torch" not in argv[-1]
+    assert TA._BASE_PROBES["triton"] in argv[-1] and "import torch" not in argv[-1]
+    assert set(A._BASE_PROBES) == {"compiled"}, "the PyTorch branch measures its own engine's base only"
 
 
 def test_a_second_sibling_s_measure_is_taken_when_the_first_lacks_this_engine(hw):

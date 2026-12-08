@@ -49,24 +49,12 @@ class TextProcessor:
 
         # Pre-compute extracted values
         self._tokenizer_vals = topology.get("extracted_values", {}).get(tokenizer_name, {})
-        # The executing engine's container for the token tensors this brick
-        # returns: torch on the ATen branch, NBXTensor on the Triton branch
-        # (R33: that branch never imports torch). Read from the resolver.
-        self._mode = getattr(variable_resolver, "mode", "compiled")
 
     def _place(self, ids, device: str):
-        """int64 [1, L] from a list/array of ids, in the engine's container on ``device``."""
+        """int64 [1, L] from a list/array of ids, a torch tensor on ``device``."""
         arr = np.ascontiguousarray(np.asarray(ids, dtype=np.int64))
         if arr.ndim == 1:
             arr = arr[None, :]
-        if self._mode in ("triton", "triton_sequential"):
-            from nbxtensor.tensor import NBXTensor
-            t = NBXTensor.from_numpy(arr)
-            if isinstance(device, str) and ":" in device:
-                idx = int(device.split(":")[1])
-                if idx != t._device_idx:
-                    t = t.to_cuda(idx)
-            return t
         import torch
         return torch.from_numpy(arr).to(device)
 
@@ -206,10 +194,6 @@ class TextProcessor:
 
         max_length = self.get_max_sequence_length(encoder_name)
 
-        # Check if text encoder is a chat model that needs formatted input.
-        # DATA-DRIVEN: model_type from topology.extracted_values.text_encoder.
-        te_config = self._topology.get("extracted_values", {}).get(encoder_name, {})
-        model_type = te_config.get("model_type", "")
         system_message = (
             self._topology.get("extracted_values", {})
             .get("tokenizer", {})

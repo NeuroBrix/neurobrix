@@ -43,7 +43,7 @@ def _matmul_kernel():          # the oracle table is keyed on __name__
     raise AssertionError("never called")
 
 
-_matmul_kernel.__name__ = "matmul_kernel"
+_matmul_kernel.__name__ = "matmul"
 
 
 class _Tuner:

@@ -56,8 +56,8 @@ def test_one_row_keys_bucket_their_width_and_two_d_keys_stay_exact(tmp_path):
     out = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True, timeout=600)
     assert out.returncode == 0, out.stderr[-3000:]
     lines = rec.read_text().splitlines()
-    conv = [l for l in lines if "conv2d_forward_kernel::" in l]
-    dw = [l for l in lines if "depthwise_conv2d_kernel::" in l]
+    conv = [l for l in lines if "conv2d.forward::" in l]
+    dw = [l for l in lines if "depthwise_conv2d::" in l]
     assert len(conv) == 2 and len(dw) == 1, lines
     one_row = next(l for l in conv if "(1, 64, 1, " in l)
     two_d = next(l for l in conv if "(1, 64, 37, " in l)
