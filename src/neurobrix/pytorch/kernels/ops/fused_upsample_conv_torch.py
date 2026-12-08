@@ -3,7 +3,6 @@ dispatchers both engines call, which pick a branch by tensor type (NBXTensor -> 
 
 Mode-agnostic: used by the op-level tiling engine (core/module/tiling_engine.py), which wires these as op_uid
 interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::M was tagged for fusion by Prism.
-Split from kernels/ops/fused_upsample_conv.py when that file entered nbxtensor (M1, 2026-10-29), unchanged.
 """
 from typing import Any, Optional
 from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy, pair, tiled_conv2d, tiled_upsample_conv2d

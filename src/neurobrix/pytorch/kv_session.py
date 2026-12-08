@@ -1,4 +1,4 @@
-"""PyTorch-branch serving session KV cache state (zero nbxtensor, zero triton).
+"""PyTorch-branch serving session KV cache state (red line R34).
 
 Tracks which token IDs a serving session's KV cache holds across turns, which engine cache holds them, and the
 per-turn prefill/match ledger.

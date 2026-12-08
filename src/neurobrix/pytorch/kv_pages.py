@@ -1,11 +1,10 @@
 """The compiled paged KV cache's page bookkeeping: which page holds which position, who holds a page, and when a
 released page may be granted again (state engine step 2, docs/design/state-engine.md §4.3 and §4.5).
 
-The PyTorch branch never reaches the library (red line R34), so the compiled cache (core/runtime/graph/paged_kv_cache.py)
-keeps its own pages; the rules are the library's `nbxtensor.memory.pages` ones (PagePool, PageTable), which the Triton
-branch's cache reads, and `tests/unit/tiling/test_the_pytorch_tiling_sizes_equal_the_librarys.py` drives both through
-one script and holds every state equal. Pure bookkeeping (the standard library only): the pages themselves are the
-cache's torch tensors.
+The compiled cache (core/runtime/graph/paged_kv_cache.py) keeps its own pages (red line R34); the rules (PagePool,
+PageTable) are the Triton branch's cache's, and `tests/unit/tiling/test_the_pytorch_tiling_sizes_equal_the_librarys.py`
+drives both through one script and holds every state equal. Pure bookkeeping (the standard library only): the pages
+themselves are the cache's torch tensors.
 
 Release: on a device whose pages are written only by work on the queue that reads them, a released page is free at
 once; a device that declares `async_release` keeps it in the release queue under the fence the engine names until the

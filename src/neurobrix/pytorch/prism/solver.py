@@ -288,7 +288,7 @@ class ComponentMemory:
     arena_bytes: Optional[int] = None
     dense_arena_bytes: Optional[int] = None
     #: what the Triton allocator holds at its peak while the component runs whole: the walk's allocations, its frees
-    #: through the hot loop's deferred queue, replayed through the allocator's pool (`nbxtensor.memory.pool.simulate`);
+    #: through the hot loop's deferred queue, replayed through the allocator's pool;
     #: None under the compiled engine and with no graph. Stated beside the run's measured figure (M3 exit).
     held_peak_bytes: Optional[int] = None
     #: what the Triton pool alone holds over the walked live set, as a ratio (the walk replayed with every dead tensor
@@ -1576,7 +1576,7 @@ class PrismSolver:
         """(x_shape, w_shape, attrs, x_width, out_width) -> the bytes a 3-D convolution holds beside its input and
         output while it runs, by the engine this plan is for: the compiled engine's cuDNN workspace as the vendor file
         states it (pytorch/prism/op_workspace.py, read at the first conv3d priced); the Triton engines' declared cost
-        (`nbxtensor.ops.conv_wrappers.conv3d_cost`, the wrapper's own path: the temporal pad, each tap and its conv2d on
+        (the wrapper's own path: the temporal pad, each tap and its conv2d on
         each card's matrix unit, the bias), its peak less the result the walk already counts, at the dearest card the
         plan may run on. `dtype`: the component's run dtype, the name a 2-byte width stands for. None with no device.
         It replaced `tiling_sizes.conv3d_one_shot_peak`, a formula of the wrapper written beside it that had drifted
@@ -9355,7 +9355,7 @@ class PrismSolver:
 
     def _parse_blocks(self, container: "NBXContainer", comp_name: str) -> Dict:
         """Parse weight keys to identify transformer block structure, each weight's dtype read by this branch's own
-        torch-backed reader (`torch_dtypes`, R34: the PyTorch branch never reaches nbxtensor)."""
+        torch-backed reader (`torch_dtypes`, R34)."""
         from neurobrix.pytorch.prism import block_parser
         return (block_parser.parse_blocks_from_index if getattr(container, "has_preloaded_plan_metadata", False)
                 else block_parser.parse_blocks)(container, comp_name, _dtypes())
@@ -9405,7 +9405,7 @@ class PrismSolver:
                 self._bf16_fp16_safe_cache = result
                 return result
 
-        # Container-level float16 range check lives in nbx/ (no torch, no nbxtensor); Prism decides placement.
+        # Container-level float16 range check lives in nbx/ (no torch, no device library); Prism decides placement.
         from neurobrix.nbx.safetensors_scan import fp16_range_scan
 
         shards = [shard for comp_dir in sorted(components_dir.iterdir())

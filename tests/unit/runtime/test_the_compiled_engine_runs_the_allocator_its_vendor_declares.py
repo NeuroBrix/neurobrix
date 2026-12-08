@@ -64,7 +64,9 @@ def setter(monkeypatch):
 
 
 def _setup(monkeypatch, mode, plan):
-    ex = RuntimeExecutor.__new__(RuntimeExecutor)
+    from neurobrix import branch_door
+    executor = branch_door.module("core.runtime", "executor", mode=mode).RuntimeExecutor   # the mode's branch's own
+    ex = executor.__new__(executor)
     ex.mode, ex.plan, ex._is_setup = mode, plan, False
     for name in ("_setup_modules", "_setup_executors", "_init_strategy"):
         monkeypatch.setattr(ex, name, lambda: None)

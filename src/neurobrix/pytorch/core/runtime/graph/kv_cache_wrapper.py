@@ -446,8 +446,8 @@ class KVCacheAttentionWrapper:
         return m
 
     def _prefill_over_spill(self, q, layer_idx: int, start: int, rows: int, scale) -> torch.Tensor:
-        """A prefill chunk of a sequence whose first positions spilled to host memory (R30 mirror of nbxtensor
-        memory/paged_kv._chunk_attention_spilled): the card's keys and the spilled ones (the library's blocks), read in
+        """A prefill chunk of a sequence whose first positions spilled to host memory (R30 mirror of the Triton
+        engine's spilled chunk attention): the card's keys and the spilled ones (the host spill's blocks), read in
         key blocks by spans of query rows, each (span, block) one fp32 partial, merged by log-sum-exp in a fixed
         order — exact. (The host partial is the decode step's, one row.) What it holds at once is cut to the session
         chunk's reserve (`spill_scores_bytes`, `_spill_cut`): ONE score matrix and one fp32 key block."""
@@ -504,7 +504,8 @@ class KVCacheAttentionWrapper:
     def _decode_over_spill(self, q, k_card, v_card, attn_mask, scale, layer_idx: int) -> torch.Tensor:
         """A decode step of a sequence whose oldest positions spilled to host memory: the card's partial over its
         positions (unnormalised acc, max m, sum l, fp32, as the Triton split kernel's) and the host's over the spilled
-        ones (nbxtensor ops/host_decode_partial, the same op as the Triton engine's), merged by log-sum-exp — exact.
+        ones (pytorch/kv_host_tier's host decode partial, the same op as the Triton engine's), merged by log-sum-exp —
+        exact.
         q [1, H, 1, D] · k_card / v_card [1, H_kv, T_card, D] (the KV heads, never expanded) -> [1, H, 1, D_v]."""
         if attn_mask is not None:
             require_causal_frozen_mask(attn_mask, 1, int(attn_mask.shape[-1]),

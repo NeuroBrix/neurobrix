@@ -244,7 +244,7 @@ class AutoregressiveGenerator:
 
         # Sample using configured sampler
         # Sampler handles temperature, top-k, top-p, repetition penalty
-        if self.constraint is not None:      # the compiled twin of nbxtensor.ops.token_bitmask: the same words, torch-side
+        if self.constraint is not None:      # the Triton engine's same mask, torch-side
             from neurobrix.core.state.constraint import allowed_tokens, step_mask
             allowed = allowed_tokens(step_mask(self.constraint, logits.shape[-1]), logits.shape[-1])
             logits = logits.masked_fill(~torch.from_numpy(allowed).to(logits.device), float("-inf"))

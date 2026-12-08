@@ -4,7 +4,6 @@
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
   "items": [
-   "cli/commands/upscale.py",
    "core/audio_frontend.py",
    "core/flow/audio_llm.py",
    "core/flow/audio_utils.py",
@@ -75,20 +74,17 @@
   "reason": "SEP-c pytorch cleanup",
   "why": "pytorch copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
-   "pytorch/cli/commands/upscale.py",
    "pytorch/core/module/audio/output_processor.py",
    "pytorch/core/module/scheduler/diffusion/ddim.py",
    "pytorch/core/module/scheduler/diffusion/euler.py",
    "pytorch/core/module/text/processor.py",
    "pytorch/core/module/vendor_tiling.py",
-   "pytorch/core/optim/passes/normalize.py",
    "pytorch/core/runtime/executor.py",
    "pytorch/core/runtime/output_dispatch.py",
    "pytorch/core/runtime/resolution/list_batched_denoiser.py",
    "pytorch/core/runtime/runtime_growth.py",
    "pytorch/core/runtime/setup_resolver.py",
    "pytorch/kernels/census_table.py",
-   "pytorch/kernels/classification.py",
    "pytorch/kernels/ops/fused_upsample_conv_torch.py"
   ]
  },
@@ -103,7 +99,6 @@
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
-   "triton/cli/commands/upscale.py",
    "triton/core/audio_frontend.py",
    "triton/core/flow/audio_llm.py",
    "triton/core/flow/audio_utils.py",

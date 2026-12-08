@@ -1,4 +1,4 @@
-"""PyTorch-branch KV cache host tier and mid-decode spill (zero nbxtensor, zero triton).
+"""PyTorch-branch KV cache host tier and mid-decode spill (red line R34).
 
 Provides the compiled/PyTorch side of `core/state/kv_tier.py`: page bookkeeping (`HostPagePool`, `PrefixIndex`,
 `host_tier_pages`, `sequence_pages`), host page storage (`HostPages`, using torch pinned tensors when `pinned=True`

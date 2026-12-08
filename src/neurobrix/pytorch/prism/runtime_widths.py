@@ -137,8 +137,8 @@ ATEN_AMP_CREATION_FILL_OPS: FrozenSet[str] = frozenset({"full", "new_full", "ful
 # Op families read by the wrapper rules (names, not models)
 # ---------------------------------------------------------------------------
 
-# Every conv the Triton branch lands in `conv2d_wrapper` / `conv_transpose_wrapper` /
-# `_conv3d_via_conv2d`, whose output is `_NBX_COMPUTE_DTYPE` (wrappers.py:4187, :3844, :3905).
+# The convolutions: one fed by a fused upsample reads its operands as they are and stores at the compute dtype C
+# (`_fused_upsample_conv2d_torch` allocates at the weights' dtype, `_class_rule`).
 _CONV = frozenset({"_convolution", "convolution", "conv1d", "conv2d", "conv3d",
                    "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
                    "conv_depthwise2d"})
