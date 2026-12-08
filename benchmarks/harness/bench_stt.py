@@ -36,10 +36,12 @@ from ONE directory, the configured snapshots root (`NEUROBRIX_HF_SNAPSHOTS`,
 else `paths.snapshots` in src/neurobrix/config/system.yml; read by
 benchmarks/vendor_snapshot.py). FW_MODEL / TF_MODEL name the model as the
 vendor library does (a faster-whisper size or a hub id, a hub id or a path);
-the root is handed to the library as its download_root / cache_dir with
-local files only, so a model is read there and never fetched into the
-Hugging Face hub cache. A model absent from the root refuses: download it
-there once (`hf download --cache-dir <root> <hub id>`).
+the model is resolved in the root with local files only (faster-whisper:
+benchmarks/vendor_snapshot.py FASTER_WHISPER_LOCAL; transformers: cache_dir),
+so it is read there and never fetched into the Hugging Face hub cache. A
+model absent from the root, or a faster-whisper snapshot without its
+tokenizer.json, refuses: download it there once
+(`hf download --cache-dir <root> <hub id>`).
 
 Determinism cells: the transcript sha is byte-level PER ARM.
 Cross-ENGINE (nbx triton vs nbx compiled) byte-identity is the
@@ -75,7 +77,7 @@ HARNESS_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HARNESS_DIR, "..", ".."))
 from benchmarks.harness.bench_row import (  # noqa: E402
     ClockWatch, check_exclusive, gpu_state, lock_clocks, unlock_clocks)
-from benchmarks.vendor_snapshot import snapshots_root  # noqa: E402
+from benchmarks.vendor_snapshot import FASTER_WHISPER_LOCAL, snapshots_root  # noqa: E402
 
 #: The --help note on where the vendor arms read their models (the module docstring says why).
 VENDOR_MODELS_HELP = ("vendor models: the fwhisper and transformers arms read FW_MODEL / TF_MODEL from the snapshots "
@@ -196,12 +198,11 @@ def run_once_nbx(args, arm_env: dict, tag: str, outdir: Path) -> dict:
             "gpu_before": before, "gpu_after": after}
 
 
-_FW_SCRIPT = r'''
+_FW_SCRIPT = FASTER_WHISPER_LOCAL + r'''
 import json, sys, time
 from faster_whisper import WhisperModel
 model_id, compute, lang, audio, root = sys.argv[1:6]
-m = WhisperModel(model_id, device="cuda", compute_type=compute,
-                 download_root=root, local_files_only=True)
+m = WhisperModel(local_whisper(model_id, root), device="cuda", compute_type=compute)
 t0 = time.time()
 segs, info = m.transcribe(audio, beam_size=1, temperature=0,
                           language=(lang or None))

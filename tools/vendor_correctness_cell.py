@@ -17,10 +17,11 @@ the green count.
 Vendor models of the `faster_whisper` kind are read from ONE directory, the
 configured snapshots root (`NEUROBRIX_HF_SNAPSHOTS`, else `paths.snapshots` in
 src/neurobrix/config/system.yml; read by benchmarks/vendor_snapshot.py): the
-cell's `vendor.ref` is the hub id, the root is handed to faster-whisper as its
-download_root with local files only, so the model is read there and never
-fetched into the Hugging Face hub cache. A model absent from the root reports
-NOT-RUN with the directory looked in.
+cell's `vendor.ref` is the hub id, resolved in the root with local files only
+(benchmarks/vendor_snapshot.py FASTER_WHISPER_LOCAL), so the model is read
+there and never fetched into the Hugging Face hub cache. A model absent from
+the root reports NOT-RUN with the directory looked in; a snapshot without its
+tokenizer.json is refused by name (faster-whisper would fetch one).
 
 Usage:
     python3 tools/vendor_correctness_cell.py --cells benchmarks/harness/vendor_cells.yml \
@@ -48,7 +49,7 @@ from one_name import cli_name  # noqa: E402  (the one name a command line passes
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "benchmarks"))
-from vendor_snapshot import snapshots_root  # noqa: E402  (path set just above)
+from vendor_snapshot import FASTER_WHISPER_LOCAL, snapshots_root  # noqa: E402  (path set just above)
 
 #: The --help note on where the vendor models are read (the module docstring says why).
 VENDOR_MODELS_HELP = ("vendor models (faster_whisper kind): vendor.ref is the hub id, read from the snapshots root "
@@ -225,12 +226,11 @@ def vendor_diffusers(cell: Dict[str, Any], defaults: Dict[str, Any],
     return {"output": png, "error": None}
 
 
-FWHISPER_DRIVER = r"""
+FWHISPER_DRIVER = FASTER_WHISPER_LOCAL + r"""
 import json, sys
 from faster_whisper import WhisperModel
 ref, root, audio, beam = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
-model = WhisperModel(ref, device="cuda", compute_type="float16",
-                     download_root=root, local_files_only=True)
+model = WhisperModel(local_whisper(ref, root), device="cuda", compute_type="float16")
 segs, info = model.transcribe(audio, beam_size=beam, temperature=0)
 print(json.dumps({"text": "".join(s.text for s in segs).strip(),
                   "language": info.language}))

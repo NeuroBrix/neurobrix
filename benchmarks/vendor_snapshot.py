@@ -45,6 +45,26 @@ def snapshots_root(environ: Mapping[str, str] | None = None) -> Path:
     return Path(root).expanduser()      # `~/...`: the shipped value names no machine's home
 
 
+#: Python source a faster-whisper driver runs first, in the vendor's interpreter (it imports nothing of this
+#: repository). `local_whisper(ref, root)` is the directory of the faster-whisper model `ref` (a size or a hub id) in
+#: the snapshots root `root`, resolved by faster-whisper's own `download_model` with local files only, and handed to
+#: `WhisperModel` as a directory. A snapshot without `tokenizer.json` is refused by name: for one, faster-whisper
+#: fetches a tokenizer from the hub into its cache (`tokenizers.Tokenizer.from_pretrained`, which has no local-only
+#: switch; faster_whisper 1.2.1 `WhisperModel.__init__`).
+FASTER_WHISPER_LOCAL = r'''
+import os as _os
+from faster_whisper.utils import download_model as _download_model
+
+
+def local_whisper(ref, root):
+    path = _download_model(ref, local_files_only=True, cache_dir=root)
+    if not _os.path.isfile(_os.path.join(path, "tokenizer.json")):
+        raise SystemExit(f"the snapshot {path} of {ref} has no tokenizer.json: faster-whisper would fetch one from "
+                         f"the hub into its cache. Download the complete snapshot into {root} once.")
+    return path
+'''
+
+
 def vendor_snapshot(*names: str) -> Path:
     """The first of `names` present under the snapshots root, or a refusal.
 
