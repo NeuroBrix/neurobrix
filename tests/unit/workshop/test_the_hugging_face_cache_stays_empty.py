@@ -123,7 +123,9 @@ def _the_codec_package(monkeypatch, torch):
 @pytest.mark.parametrize("side", ["pytorch", "triton"])
 def test_the_audio_codec_is_read_in_the_snapshots_root_and_nothing_reaches_the_hub_cache(
         an_empty_offline_hub, monkeypatch, side):
-    torch = pytest.importorskip("torch")
+    # Both branches decode with SNAC, a torch model, and `decode_snac_tokens` imports torch first: on a host without
+    # torch the codec cannot run, so this case skips by name; the source scan below needs no torch and still runs.
+    torch = pytest.importorskip("torch", reason="the SNAC codec both branches decode with is a torch model")
     import importlib
     hub, snapshots = an_empty_offline_hub
     read, fetched = _the_codec_package(monkeypatch, torch)
