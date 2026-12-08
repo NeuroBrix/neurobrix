@@ -2,7 +2,7 @@
 
 Every name the engine reads from `nbxtensor` — a `from nbxtensor... import name`, an `import nbxtensor...`, a
 `branch_door.library("nbxtensor...", "name", ...)` read, or an attribute read on a name one of those binds
-(`nt.memory.pin_host_buffer`, `Tensor.cat`) — in the engine's source, must be:
+(`nt.memory.pin_host_buffer`, `Tensor.cat`) — in the engine's source and its tools, must be:
 
 - on a public module path (no segment starting with `_`, so never the library's private implementation);
 - present in that module, and public there: listed in the module's `__all__` when the module declares one, and never
@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-SCANNED = (ROOT / "src" / "neurobrix",)
+SCANNED = (ROOT / "src" / "neurobrix", ROOT / "tools")
 
 
 def _library_call(node):
@@ -79,7 +79,7 @@ def _bindings(tree):
 
 
 def _library_reads():
-    """{(module, name or None, attribute path): first "path:line" that reads it} over the engine's source;
+    """{(module, name or None, attribute path): first "path:line" that reads it} over the engine's source and tools;
     the attribute path is () for an import or door read, ("cat",) for `Tensor.cat`, ("memory", "x") for `nt.memory.x`."""
     reads = {}
 
