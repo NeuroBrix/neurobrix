@@ -199,7 +199,6 @@ class DDIMScheduler(DiffusionSchedulerBase):
         sqrt_alpha_prod_t = alpha_prod_t ** 0.5
         sqrt_one_minus_alpha_prod_t = (1 - alpha_prod_t) ** 0.5
         sqrt_alpha_prod_t_prev = alpha_prod_t_prev ** 0.5
-        sqrt_one_minus_alpha_prod_t_prev = (1 - alpha_prod_t_prev) ** 0.5
 
         # Predict x0 based on prediction type
         if self.prediction_type == PredictionType.EPSILON:
@@ -232,11 +231,10 @@ class DDIMScheduler(DiffusionSchedulerBase):
 
         # Add noise if eta > 0
         if self.eta > 0:
-            from nbxtensor.random import rng_stream
-            if rng_stream.active():
-                # A seeded run: the run stream's next draw (nbxtensor/random/rng_stream), the Triton scheduler's same values.
-                noise = torch.from_numpy(rng_stream.next_normal(tuple(sample.shape))).to(
-                    device=sample.device, dtype=sample.dtype)
+            from neurobrix.pytorch import run_stream
+            if run_stream.active():
+                # A seeded run: the run stream's next draw (the vendor's one generator, continued).
+                noise = run_stream.next_normal(tuple(sample.shape)).to(device=sample.device, dtype=sample.dtype)
             else:
                 noise = torch.randn(
                     sample.shape,

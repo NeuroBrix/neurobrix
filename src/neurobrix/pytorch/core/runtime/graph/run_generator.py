@@ -14,10 +14,10 @@ the global stream equals, element for element, the first frame of the
 2026-10-04, 86 400 of 86 400) — the correlated-injection class the
 resolver's docstring records for the scheduler noise.
 
-This module is the ATen mirror of `nbxtensor/random/rng_stream` (the Triton branch,
-where every draw — graph op, initial noise, scheduler — already comes from
-one stream): the executor arms it once per request with the resolver's
-generator, and the graph's random ops draw from it. Draws follow diffusers'
+A seeded run's graph draws are the branch's run stream's next values
+(`neurobrix.pytorch.run_stream`, the vendor's CPU generator continued); the
+executor also arms this module once per request with the resolver's
+generator, which a run with no stream draws from. Draws follow diffusers'
 `randn_tensor` semantics: on the generator's device, then moved (a
 `torch.Generator` is device-bound; a multi-device plan may run the op
 elsewhere). A run with no generator (a seedless request) draws from the
@@ -25,7 +25,9 @@ global stream, as before.
 """
 from typing import Any, Callable, Optional, Sequence
 
-from neurobrix import branch_door
+import torch
+
+from neurobrix.pytorch import run_stream
 
 _PROVIDER: Optional[Callable[[], Optional[Any]]] = None
 
@@ -51,15 +53,12 @@ def draw(op_name: str, shape: Sequence[int], dtype: Any,
     """The op's draw from the run's generator, or None when the run has none.
 
     `op_name` is one of DRAW_OPS; anything else is refused by name."""
-    torch = branch_door.library("torch")
     if op_name not in DRAW_OPS:
         raise ValueError(f"run_generator.draw: {op_name!r} is not one of {DRAW_OPS}")
-    # A seeded run: the vendor's CPU stream, continued (nbxtensor/random/rng_stream) — the same values the Triton branch
-    # draws for the same op, in the same order.
-    rng_stream = branch_door.library("nbxtensor.random", "rng_stream")
-    if rng_stream.active():
-        arr = (rng_stream.next_uniform(shape) if op_name in UNIFORM_OPS else rng_stream.next_normal(shape))
-        return torch.from_numpy(arr).to(device=device, dtype=dtype)
+    # A seeded run: the run stream's next values (the vendor's CPU generator, continued).
+    if run_stream.active():
+        out = run_stream.next_uniform(shape) if op_name in UNIFORM_OPS else run_stream.next_normal(shape)
+        return out.to(device=device, dtype=dtype)
     gen = generator()
     if gen is None:
         return None

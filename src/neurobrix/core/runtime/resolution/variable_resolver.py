@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Dict, Any, List, Optional, Union
+from typing import Dict, Any, Optional, Union
 import logging
 from neurobrix import branch_door
 _log = logging.getLogger(__name__)
@@ -133,7 +133,6 @@ class VariableResolver:
         import numpy as np
         NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
         parse_dtype = branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
-        W = branch_door.library("nbxtensor.ops", "wrappers")
         _nbx_random_wrappers = branch_door.library("nbxtensor.ops", "random_wrappers")  # the family the moved names live in (M2 split)
         dt = parse_dtype(str(dtype_str).replace("torch.", ""))
         dev = self.device if isinstance(self.device, str) else "cuda"
@@ -401,12 +400,11 @@ class VariableResolver:
                         _ft = torch.load(_fl, map_location=self.device, weights_only=True)
                     if tuple(_ft.shape) == tuple(shape_tuple):
                         return _ft.to(dtype=dtype, device=self.device)
-                # THE ONE DRAW (owner 2026-10-13): a seeded run draws its initial noise from the shared
-                # run stream — the vendor's CPU draw, torch-free, the same bytes the Triton branch
-                # draws (`nbxtensor/random/rng_stream.init_draw`); a seedless run keeps torch's unseeded draw.
-                _rng = branch_door.library("nbxtensor.random", "rng_stream")
-                if _rng.active():
-                    _t = torch.from_numpy(_rng.init_draw(shape_tuple)).to(device=self.device, dtype=dtype)
+                # THE ONE DRAW (owner 2026-10-13): a seeded run draws its initial noise from the branch's run
+                # stream (`neurobrix.pytorch.run_stream`, the vendor's CPU generator for the seed); a seedless run
+                # keeps torch's unseeded draw.
+                if (_rng := branch_door.module("run_stream", mode=self.mode)).active():
+                    _t = _rng.next_normal(shape_tuple).to(device=self.device, dtype=dtype)
                 elif self.defaults.get("seed") is not None:
                     raise RuntimeError(
                         f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed "
