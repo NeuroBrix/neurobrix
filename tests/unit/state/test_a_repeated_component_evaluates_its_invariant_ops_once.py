@@ -160,7 +160,7 @@ def test_the_triton_sequence_reuses_only_bit_identical_invariant_inputs(needs_de
     from nbxtensor.tensor import NBXTensor
     try:
         from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.ensure_triton_device(0)
+        DeviceAllocator.ensure_launch_device(0)
     except Exception:
         pytest.skip("no CUDA card")
     from neurobrix.triton.sequence import TritonSequence

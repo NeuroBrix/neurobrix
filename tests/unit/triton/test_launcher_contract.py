@@ -118,7 +118,7 @@ class _Args:
 
 
 def _make_buffer(nbytes: int) -> int:
-    return DeviceAllocator.malloc_cuda(nbytes)
+    return DeviceAllocator.alloc_device(nbytes)
 
 
 def _read_buffer(address: int, nbytes: int) -> bytes:
@@ -128,7 +128,7 @@ def _read_buffer(address: int, nbytes: int) -> bytes:
 
 
 def _free_buffer(address: int) -> None:
-    DeviceAllocator.free_cuda(address)
+    DeviceAllocator.free_device(address)
 
 
 def test_driver_satisfies_the_launcher_contract(driver):

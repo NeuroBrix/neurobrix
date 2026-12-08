@@ -36,7 +36,7 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
     """Each engine's own release of `device`: sync, collect, the allocator's cache returned to the driver.
 
     `component_released` (a component's weights released, `_unload_component_weights`): on the Triton branch the
-    expandable range's free chunks go back to the driver too (`give_back_cached`). The flow release empties the pool
+    expandable range's free chunks go back to the driver too (`return_to_driver`). The flow release empties the pool
     and leaves them mapped, the next request's pages, and they are counted live. Every block a component's run and its
     zero3 ratchet took from the range (activations, the window, the blocks kept on the card) then stayed held from
     the driver after its release: on a V100-16GB with 3 452 MB free, Sana's text encoder left 1 554 MB, the
@@ -53,7 +53,7 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
         import re
         from nbxtensor import memory as nbx_memory
         for idx in sorted({int(i) for i in re.findall(r"[a-z]+:(\d+)", str(device or ""))}):   # "fgp:cuda:0,cuda:1"
-            nbx_memory.give_back_cached(idx)
+            nbx_memory.return_to_driver(idx)
 
 
 class RuntimeExecutor:

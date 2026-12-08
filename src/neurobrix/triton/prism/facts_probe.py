@@ -35,7 +35,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # The device's speeds are measured by the library (its kernels, its copies); the page cache is evicted by it too.
 from nbxtensor.io import cold_read_gbps as storage_read_gbps, evict  # noqa: E402,F401
-from nbxtensor import device as _nbx_device
+from nbxtensor import device as _nbx_device, errors as _nbx_errors
 
 
 def copies(*args, **kwargs):
@@ -247,7 +247,7 @@ def card_facts_reader(devices):
     from neurobrix.triton.prism import autodetect as A
     try:
         one = _dev.count() == 1 and len(devices) == 1
-    except _dev.NoGpuRuntime:   # no runtime here: the child answers {} as before, the shadow refuses by name
+    except _nbx_errors.NoGpuRuntime:   # no runtime here: the child answers {} as before, the shadow refuses by name
         one = False
     return A.runtime_card_facts if one else card_facts_in_a_child
 

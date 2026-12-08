@@ -119,7 +119,7 @@ def device_empty_cache(device: Optional[str] = None) -> None:
         return
     if kind == "cuda":
         _nbx_memory = branch_door.library("nbxtensor", "memory")      # the Triton branch only (R34)
-        _nbx_memory.empty_cache_pool()
+        _nbx_memory.release_cached()
 
 
 def device_seed(device: Optional[str], seed: int) -> None:
@@ -173,7 +173,7 @@ class SampledDevicePeak:
     driver's current allocation (`torch.mps.driver_allocated_memory`) and nothing about the past, so the native [Peak] of
     every Metal run read "na" (rule 3: every gate cell writes its peak). A thread reads the driver every `period_s`
     between `start()` and `stop()`; the peak is the largest reading — what the driver held for this process, caches
-    included, the same quantity the Triton allocator reports for its own driver (`DeviceAllocator.peak_device_bytes`).
+    included, the same quantity the Triton allocator reports for its own driver (`DeviceAllocator.driver_bytes_peak`).
     A runtime that keeps a counter (CUDA's max_memory_reserved) is read directly, never sampled. `cache_read` (MPS: the
     driver less the allocator's live bytes) is kept as `cache_start` and its largest, `cache_peak`."""
 

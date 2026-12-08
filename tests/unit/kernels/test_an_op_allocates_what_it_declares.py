@@ -40,7 +40,7 @@ def _no_pool(monkeypatch):
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     DA._maybe_init_pool()
     DA.device_synchronize(0)
-    DA.empty_cache_pool()
+    DA.release_cached()
     monkeypatch.setattr(DA, "_pool_enabled", False)
 
 

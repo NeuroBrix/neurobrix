@@ -4,7 +4,7 @@
 `__init__`, that attribute does not exist and the finalizer raises
 `AttributeError`. Python does not propagate an exception from `__del__` — it
 prints it as an unraisable exception and ABANDONS THE REST OF THE METHOD. The
-rest of the method is the `free_cuda` call, so on a tensor that did own device
+rest of the method is the `free_device` call, so on a tensor that did own device
 memory the buffer would never be returned to the allocator.
 
 `NBXTensor.__new__(NBXTensor)` is not a contrivance: it is what `copy`,

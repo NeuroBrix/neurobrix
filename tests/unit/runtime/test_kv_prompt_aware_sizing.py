@@ -22,7 +22,7 @@ from __future__ import annotations
 import pytest
 
 from neurobrix.triton.dtype import NBXDtype
-from nbxtensor.memory.paged_kv import PagedTritonKVCache
+from nbxtensor.memory.paged_kv import PagedKVCache
 import nbxtensor.memory.allocator as _nbx_allocator  # the module the moved names live in (M2 cut of tensor.py)
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
@@ -33,7 +33,7 @@ def _paged(**kw):
     from neurobrix.triton.flow.autoregressive import retire_replay_plans
     kw.setdefault("page_tokens", 16)
     kw.setdefault("async_release", False)
-    cache = PagedTritonKVCache(**kw)
+    cache = PagedKVCache(**kw)
     cache.on_reallocate = retire_replay_plans
     return cache
 

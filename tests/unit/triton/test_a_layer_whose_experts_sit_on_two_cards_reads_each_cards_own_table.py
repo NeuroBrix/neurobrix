@@ -73,7 +73,7 @@ def test_each_card_reads_its_own_table(routed, needs_device, declared_profile):
                 for e in range(E)]
     lists = [on_cards(w) for w in (gate, up, down)]
     DeviceAllocator.set_device(here)
-    DeviceAllocator.ensure_triton_device(here)
+    DeviceAllocator.ensure_launch_device(here)
     out = execute_moe_fused(gs, hs, *lists, top_k=K_, num_experts=E, norm_topk_prob=True,
                             cache_key=f"experts-on-two-cards-{routed}")
     got = np.asarray(out.numpy(), dtype=np.float64).reshape(T, H)

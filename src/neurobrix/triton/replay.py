@@ -231,7 +231,7 @@ def drop_plans_by_contribution(pred) -> int:
     satisfies `pred(contribution)` — frozen plans and pending VERIFY
     plans (slab retired, captured graph destroyed), plus the measuring /
     unreplayable states behind the same keys. Returns the number of keys
-    dropped. Called by `PagedTritonKVCache` at a pool growth with a
+    dropped. Called by `PagedKVCache` at a pool growth with a
     predicate scoped to THAT cache's previous generation."""
     dropped = 0
     for seq in list(_PLAN_SEQS):
@@ -245,7 +245,7 @@ def drop_plans_by_contribution(pred) -> int:
 
 
 def release_idle_slabs(dev: int) -> int:
-    """A malloc refused on `dev` after the pool's flush (`DeviceAllocator.malloc_cuda`): every recorded plan holding a
+    """A malloc refused on `dev` after the pool's flush (`DeviceAllocator.alloc_device`): every recorded plan holding a
     slab on `dev` between its runs is retired — a slab carries no live tensor between two runs of its sequence, it is
     cached memory exactly as the pool's free blocks are, and the plan Prism priced runs each component's activations,
     not a frozen copy of another's beside them. The sequence measures and records again at its next run. Returns the

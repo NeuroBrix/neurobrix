@@ -45,7 +45,7 @@ def _cuda_free_bytes():
 def _require_room():
     try:
         from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.empty_cache_pool()
+        DeviceAllocator.release_cached()
     except Exception:
         pass
     free = _cuda_free_bytes()

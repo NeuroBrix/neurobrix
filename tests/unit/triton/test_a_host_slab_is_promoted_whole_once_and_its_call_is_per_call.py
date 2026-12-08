@@ -25,11 +25,11 @@ def malloc(nbytes, dev_idx=None):
     b = ctypes.create_string_buffer(max(nbytes, 1)); keep.append(b); return ctypes.addressof(b)
 def memcpy(dst, src, nbytes, kind=3):
     calls.append(nbytes); ctypes.memmove(dst, src, nbytes)
-_nbx_allocator.DeviceAllocator.malloc_cuda = staticmethod(malloc)
+_nbx_allocator.DeviceAllocator.alloc_device = staticmethod(malloc)
 _nbx_allocator.DeviceAllocator.memcpy = staticmethod(memcpy)
 _nbx_allocator.DeviceAllocator.set_device = staticmethod(lambda *a, **k: None)
-_nbx_allocator.DeviceAllocator.ensure_triton_device = staticmethod(lambda *a, **k: None)
-_nbx_allocator.DeviceAllocator.free_cuda = staticmethod(lambda *a, **k: None)
+_nbx_allocator.DeviceAllocator.ensure_launch_device = staticmethod(lambda *a, **k: None)
+_nbx_allocator.DeviceAllocator.free_device = staticmethod(lambda *a, **k: None)
 import neurobrix.triton.moe as M
 from nbxtensor.ops.moe_fused import StackedSlabPromotion
 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists

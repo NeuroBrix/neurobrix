@@ -3,7 +3,7 @@ is priced with the arena the allocator keeps parked beside the next one.
 
 ONE ALLOCATION PER ARENA. The Triton engine loads the weights of a component held whole, of one
 streamed piece, and of a streamed component's base each as ONE buffer (`triton/weight_loader.py`:
-`ComponentArena(total, dev)`, one `malloc_cuda(total)`). A Metal device holds `memory_mb` in all
+`ComponentArena(total, dev)`, one `alloc_device(total)`). A Metal device holds `memory_mb` in all
 and refuses any ONE buffer above `MTLDevice.maxBufferLength`, however much is free: 13 639 MB
 against 18 186 MB on the M4 Pro. At 17.1 GB free Prism cut deepseek-moe-16b-chat in 3 pieces whose
 first arena asked 14 661 558 272 bytes and the device refused it by SIZE: "GPU malloc failed

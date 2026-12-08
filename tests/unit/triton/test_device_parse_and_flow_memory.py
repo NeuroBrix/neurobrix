@@ -98,7 +98,7 @@ class _FakeDeviceAllocator:
     def sync_device(self):
         self.events.append("sync")
 
-    def empty_cache_pool(self):
+    def release_cached(self):
         self.events.append("pool_flush")
         return 0
 
