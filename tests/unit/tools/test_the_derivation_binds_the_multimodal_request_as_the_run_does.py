@@ -19,7 +19,11 @@ The site tests bind a committed hardware profile the way the census's own entry 
 path asks the profile whether the Triton branch stores float64 and refuses, rightly, under none
 ("ZERO FALLBACK: no hardware profile with a device"). Before 2026-10-16 these two tests bound none
 and failed on that refusal whenever no earlier test in the process had left a profile bound. The
-values asserted are profile-independent (token and patch counts); the binding is restored after."""
+values asserted are profile-independent (token and patch counts); the binding is restored after.
+
+The two site tests read the real containers of the catalogue (`NEUROBRIX_CACHE`, else the configured home): their
+values are measured on those containers, so no fixture stands in for them. A machine without a container skips the
+case by name, the container and the path it looked at, as a test that needs a card skips without one."""
 import ast
 import inspect
 import sys
@@ -34,7 +38,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 
 import derived_census as D  # noqa: E402
-from tests.unit.workshop_configuration import off_the_workshop, the_workshop_configuration  # noqa: E402
+from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
 
 
 #: A committed profile, bound as the census entry binds `--hardware` (any profile with a device serves:
@@ -70,8 +74,8 @@ def _request_sites(model, cache_len=None):
     from neurobrix.cli import create_parser
     root = D.CACHE / model
     if not (root / "topology.json").exists():
-        off_the_workshop(f"{model}'s container in the catalogue {D.CACHE} (`neurobrix import`)")
-        pytest.fail(f"{model} is not in the catalogue {D.CACHE}: the census cannot be checked")
+        pytest.skip(f"needs {model}'s container at {root} (`neurobrix import {model}`, or NEUROBRIX_CACHE naming a "
+                    f"catalogue that holds it): absent here")
     topo = json.loads((root / "topology.json").read_text())
     defaults = json.loads((root / "runtime" / "defaults.json").read_text())
     args = create_parser().parse_args(["run", "--model", model, *derived_request(model), "--triton"])
