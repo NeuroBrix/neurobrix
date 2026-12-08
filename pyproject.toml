@@ -64,10 +64,11 @@ dependencies = [
     # The version mirrors the PyTorch branch's torch (pytorch/torch_version.py, VALIDATED_TORCH_TRITON; a test reads
     # both): below Python 3.15 the triton it pins, so both engines share one triton, installing torch never replaces it,
     # and it is the version the certified kernel settings shipped with the engine were measured on. From Python 3.15
-    # triton 3.8 publishes no wheel and torch asks for none: the first triton with a 3.15 wheel (its kernels are tuned
-    # at runtime, no certified setting being recorded for it).
+    # triton 3.8 publishes no wheel and torch asks for none: the first triton with a 3.15 wheel, pinned exactly, since
+    # the certified kernel settings shipped for that line were measured on it (a newer triton comes with its own
+    # certified settings and a new pin, never through an open floor).
     "triton~=3.8.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64') and python_version < '3.15'",
-    "triton>=3.9.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64') and python_version >= '3.15'",
+    "triton==3.9.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64') and python_version >= '3.15'",
     "numpy>=1.24.0",
     # .nbx container + config + schema
     "safetensors>=0.4.0",
