@@ -83,7 +83,7 @@ def _triton_engine() -> tuple[bool, str]:
         if _apple_silicon():
             return False, f"not installed ({exc}): {_MAC_TRITON}"
         return False, f"not installed ({exc}): pip install neurobrix"
-    triton_floor = _branch_door.library("nbxtensor.backend", "triton_floor")
+    triton_floor = _branch_door.library("nbxtensor.device", "backend_floor")()
     try:
         triton_floor.ensure(getattr(triton, "__version__", ""))
     except (triton_floor.TritonBelowFloor, ValueError) as exc:
@@ -103,7 +103,7 @@ def _triton_engine() -> tuple[bool, str]:
 
 def _hidden_said() -> str:
     """`: GPUs hidden by <variable>='<value>' (the driver sees N)` when the environment hides the devices, else ''."""
-    hidden_gpus = _branch_door.library("nbxtensor.backend.install_help", "hidden_gpus")
+    hidden_gpus = _branch_door.library("nbxtensor.device", "install_help")().hidden_gpus
     hidden = hidden_gpus()
     return f": GPUs hidden by {hidden[0]}={hidden[1]!r} (the driver sees {hidden[2]})" if hidden else ""
 
@@ -167,7 +167,7 @@ def _report_gpu_drivers() -> None:
         if blas.blas()[0] == blas.ACCELERATE_UNCONTROLLED:
             print("  " + blas.uncontrolled_note().replace("BLAS: ", "BLAS:           ", 1))
         return
-    report = _branch_door.library("nbxtensor.backend.install_help", "report")
+    report = _branch_door.library("nbxtensor.device", "install_help")().report
     log.debug("  GPU drivers:    " + report().replace("\n", "\n                  "))
 
 

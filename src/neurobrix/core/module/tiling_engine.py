@@ -470,7 +470,7 @@ class TilingEngine:
         if temporal:     # tiled in time only for a LINEAR temporal map (Prism's gate): a causal decoder never is
             axes.append((self.t_axis_out if down else 2, [_out(p, self.t_scale) for p in t_positions],
                          _out(self.t_tile, self.t_scale)))
-        TileBlend = _branch_door.library("nbxtensor.ops.tiles", "TileBlend")
+        TileBlend = _branch_door.library("nbxtensor.tuning", "TileBlend")
         blend = TileBlend(first_result, out_shape, weight_shape, axes)
         tile_count = 0
         for it, t in enumerate(t_positions):
@@ -537,7 +537,7 @@ class TilingEngine:
         ts = self.tile_size
         starts, sizes = ((t, y, x), (self.t_tile, ts, ts)) if t is not None else ((y, x), (ts, ts))
         if _is_nbx_tensor(input_tensor):
-            tile_window = _branch_door.library("nbxtensor.ops.tiles", "tile_window")
+            tile_window = _branch_door.library("nbxtensor.nn.functional", "tile_window")
             return tile_window(input_tensor, starts, sizes)
         # The PyTorch engine's own tile, the same window: sliced, edge-replicated on H, W (`replicate` takes one pad
         # pair per spatial dim of the rank: 6 values for a 5-D tile, time never padded), made contiguous (a slice
@@ -908,11 +908,11 @@ class OpLevelTilingEngine:
         contiguous, and otherwise the ordinary out-of-place op of the
         correct kind runs.
         """
-        _w = _branch_door.library("nbxtensor.ops", "wrappers")
+        resolve_op = _branch_door.library("nbxtensor.tuning", "resolve_op")
         _NBXT = _branch_door.library("nbxtensor", "Tensor")
 
         fn_name = OpLevelTilingEngine.INPLACE_SAFE_UNARY[op_type]
-        fn = _w.function(fn_name)
+        fn = resolve_op(fn_name)
 
         def _inplace_unary(x, *args, **kwargs):
             # Bytes at the tensor's own width (torch and NBXTensor both answer
@@ -1268,7 +1268,7 @@ class OpLevelTilingEngine:
         is created, BEFORE the first execute() so interceptors are in
         place when CompiledSequence is compiled.
         """
-        make_upsample_proxy_interceptor = _branch_door.library("nbxtensor.ops.fused_upsample_conv", "make_upsample_proxy_interceptor")
+        make_upsample_proxy_interceptor = _branch_door.library("nbxtensor.nn.functional", "make_upsample_proxy_interceptor")
         from neurobrix.kernels.ops.fused_upsample_conv_torch import fused_upsample_conv2d
 
         # The in-place residual adds are Prism's decision, taken at the
@@ -1402,15 +1402,17 @@ class OpLevelTilingEngine:
                     target = a if _reuse_index == 0 else b
                     other = b if _reuse_index == 0 else a
                     if isinstance(target, _NBXTensor):       # its kernel's module needs triton: imported here only
-                        add_inplace_nbx = _branch_door.library("nbxtensor.ops.elementwise_wrappers", "add_inplace_nbx")
-                        return add_inplace_nbx(target, other,
-                                               alpha=float(alpha))
+                        if float(alpha) == 1.0:
+                            add_inplace = _branch_door.library("nbxtensor.nn.functional", "add_inplace")
+                            return add_inplace(target, other)
+                        resolve_op = _branch_door.library("nbxtensor.tuning", "resolve_op")
+                        return resolve_op("add")(target, other, alpha=float(alpha))
                     if not is_torch_tensor(target):
                         # neither engine's tensor: a named error, never a plain `+` (R33: torch is not imported
                         # before the type says it is the compiled engine's)
                         raise TypeError(
                             f"ZERO FALLBACK: an in-place add met a {type(target).__name__} as its target: neither "
-                            f"an NBXTensor nor a torch tensor")
+                            f"a Tensor nor a torch tensor")
                     # Torch path (compiled / sequential modes): `other` cast to the target's dtype where the
                     # promotion keeps the target's (the NBX wrapper's rule); a wider result is the op's own
                     # `torch.add` in a new buffer, never written into the narrower target.
@@ -1456,7 +1458,7 @@ class OpLevelTilingEngine:
         chain_specs = OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains(
             graph_executor)
         if chain_specs:
-            BroadcastClonePyroxy = _branch_door.library("nbxtensor.ops.fused_upsample_conv", "BroadcastClonePyroxy")
+            BroadcastClonePyroxy = _branch_door.library("nbxtensor.tuning", "BroadcastClonePyroxy")
             _NBXTensor = _branch_door.library("nbxtensor", "Tensor")
 
             def make_clone_proxy_interceptor(_bcast_dim, _bcast_factor,
@@ -1575,7 +1577,8 @@ class OpLevelTilingEngine:
             and _mode in ("compiled", "sequential", "triton", "triton_sequential")
         )
         if _residual_chains_active:
-            ChainSentinel, resolve_chain_weights, band_streamed_chain_nbx = _branch_door.library("nbxtensor.ops.residual_chain", "ChainSentinel", "resolve_chain_weights", "band_streamed_chain_nbx")
+            ChainSentinel = _branch_door.library("nbxtensor.tuning", "ChainSentinel")
+            resolve_chain_weights, band_streamed_chain_nbx = _branch_door.library("nbxtensor.nn.functional", "resolve_chain_weights", "band_streamed_chain")
             # Pick the chain wrapper for the runtime mode. The torch variant
             # lives in its own module and is imported ONLY on the compiled
             # branch: importing it here unconditionally would pull torch into
@@ -1803,10 +1806,9 @@ class OpLevelTilingEngine:
                             _target = args[0] if _ridx == 0 else args[1]
                             _other = args[1] if _ridx == 0 else args[0]
                             _NBXT_ia = _branch_door.library("nbxtensor", "Tensor")
-                            if isinstance(_target, _NBXT_ia):
-                                add_inplace_nbx = _branch_door.library("nbxtensor.ops.elementwise_wrappers", "add_inplace_nbx")
-                                value = add_inplace_nbx(
-                                    _target, _other, alpha=float(alpha))
+                            if isinstance(_target, _NBXT_ia) and float(alpha) == 1.0:
+                                add_inplace = _branch_door.library("nbxtensor.nn.functional", "add_inplace")
+                                value = add_inplace(_target, _other)
                             elif (is_torch_tensor(_target)
                                   and is_torch_tensor(_other)):
                                 torch = _branch_door.library("torch")

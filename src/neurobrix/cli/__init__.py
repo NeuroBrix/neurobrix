@@ -916,8 +916,8 @@ def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = 
     log = logging.getLogger("neurobrix.cli")
     named = None
     if not isinstance(e, str) and "nbxtensor" in sys.modules:
-        compiler_missing = branch_door.library("nbxtensor.backend.install_help", "compiler_missing")
-        named = compiler_missing(e)
+        install_help = branch_door.library("nbxtensor.device", "install_help")()
+        named = install_help.compiler_missing(e)
     log.error(f"Error: {named or what + (type(e).__name__ + ': ' if unexpected and not isinstance(e, str) else '') + str(e)}")
     if terminal.tracebacks() and (exc or not isinstance(e, str)):
         log.debug("Traceback:", exc_info=exc or e)

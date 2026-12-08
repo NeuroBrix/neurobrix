@@ -65,7 +65,8 @@ def require_engine(mode: str) -> None:
             "  Giving mode 1 its own key-formation walk is owed (docs/reference/owed-proofs.md, 2026-09-24).")
     if mode in TRITON_MODES:
         if importlib.util.find_spec("triton") is None:
-            TritonMetalNotInstalledError, ensure_triton_metal_or_raise = branch_door.library("nbxtensor.backend.metal_backend", "TritonMetalNotInstalledError", "ensure_triton_metal_or_raise")
+            mb = branch_door.library("nbxtensor.device", "metal_backend")()
+            TritonMetalNotInstalledError, ensure_triton_metal_or_raise = mb.TritonMetalNotInstalledError, mb.ensure_triton_metal_or_raise
             try:
                 ensure_triton_metal_or_raise()      # an Apple GPU: the library's refusal names its Metal triton
             except TritonMetalNotInstalledError as exc:

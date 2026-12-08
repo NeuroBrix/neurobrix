@@ -59,7 +59,7 @@ def torch_device_str(device_idx: int) -> str:
     every oracle test in tests/unit/kernels (161 of them, 13 files) failed
     here without ever comparing a number.
     """
-    _nbx_runtime = branch_door.library("nbxtensor.backend.runtime")
+    _nbx_runtime = branch_door.library("nbxtensor.device", "runtime")()
     backend = _nbx_runtime.gpu_backend()
     name = _TORCH_DEVICE_BY_BACKEND.get(backend)
     if name is None:
@@ -89,7 +89,7 @@ def nbx_to_torch(tensor: 'Any'):
 
     Used at the boundary between triton execution and torch-based pipeline.
     """
-    _nbx_runtime = branch_door.library("nbxtensor.backend.runtime")
+    _nbx_runtime = branch_door.library("nbxtensor.device", "runtime")()
     copy_to_address, host_bytes = branch_door.library("nbxtensor.interop", "copy_to_address", "host_bytes")
     torch = branch_door.library("torch")
     backend = _nbx_runtime.gpu_backend()

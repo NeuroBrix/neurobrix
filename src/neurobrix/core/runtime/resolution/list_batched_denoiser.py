@@ -327,7 +327,7 @@ def trim_caption_embedding(emb: Any, mask: Optional[Any] = None) -> List[Any]:
             start, length, contiguous = _mask_active_span(m)
             if not contiguous:
                 raise RuntimeError(
-                    "ZERO FALLBACK: non-contiguous attention_mask cannot be trimmed with narrow() on NBXTensor."
+                    "ZERO FALLBACK: non-contiguous attention_mask cannot be trimmed with narrow() on Tensor."
                 )
             if length == 0:
                 trimmed.append(row.narrow(0, 0, 1).contiguous())

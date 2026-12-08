@@ -98,8 +98,10 @@ def triton_backend_refusal() -> Optional[str]:
     from neurobrix.kernels import census as _census
     if _census.requested():
         return None
-    TritonCPUNotInstalledError, ensure_triton_cpu_or_raise = _branch_door.library("nbxtensor.backend.cpu_backend", "TritonCPUNotInstalledError", "ensure_triton_cpu_or_raise")
-    TritonMetalNotInstalledError, ensure_triton_metal_or_raise = _branch_door.library("nbxtensor.backend.metal_backend", "TritonMetalNotInstalledError", "ensure_triton_metal_or_raise")
+    cpu_backend = _branch_door.library("nbxtensor.device", "cpu_backend")()
+    metal_backend = _branch_door.library("nbxtensor.device", "metal_backend")()
+    TritonCPUNotInstalledError, ensure_triton_cpu_or_raise = cpu_backend.TritonCPUNotInstalledError, cpu_backend.ensure_triton_cpu_or_raise
+    TritonMetalNotInstalledError, ensure_triton_metal_or_raise = metal_backend.TritonMetalNotInstalledError, metal_backend.ensure_triton_metal_or_raise
     from neurobrix.core.paths import BackendOnClearedStorage, refuse_a_backend_on_cleared_storage
     try:
         ensure_triton_metal_or_raise()          # Apple GPUs: the out-of-tree Metal backend
@@ -124,7 +126,7 @@ def declare_for(mode: str, hw_profile, plan=None, proof_card=None) -> None:
         declare_hardware_profile = _branch_door.library("neurobrix.triton.dtype", "declare_hardware_profile")
         declare_hardware_profile(hw_profile)
         if plan is not None:
-            declare_proof_cards = _branch_door.library("nbxtensor.ops.ew_proof_child", "declare_proof_cards")
+            declare_proof_cards = _branch_door.library("nbxtensor.tuning", "declare_proof_cards")
             declare_proof_cards(run_cards(plan, proof_card, hw_profile))
     elif proof_card is not None:
         raise ValueError(f"--proof-card {proof_card}: the element-wise proofs run in the Triton modes only, not in "
