@@ -343,36 +343,34 @@ def test_triton_gathering_a_piece_never_holds_it_twice(monkeypatch):
     piece plus one weight, never twice the piece (a `b"".join` of the parts held a second full copy).
 
     Measured on the piece itself, not on the process's resident pages (which another load on the machine moves by
-    paging the inputs out and back): each weight hands its bytes through the buffer protocol, so every read of a weight
-    is seen, and a finalizer marks the moment its buffer is dropped."""
+    paging the inputs out and back). The weights are real arrays, each with a finalizer marking the moment its buffer
+    is dropped; the piece's table samples the piece's bytes each time the gather points a weight at its slice of the
+    block, the moment its own buffer is still held, so the sample is the high-water mark."""
     from neurobrix.triton import weight_loader as W
     n, count = 1 << 20, 6
-    alive, reads, peak = set(range(count)), [0] * count, [0]
+    alive, peak = set(range(count)), [0]
 
-    class Weight:                                     # a weight's own buffer, seen when read and when dropped
-        def __init__(self, i):
-            self.i, self.data = i, np.full(n, i + 1, dtype=np.uint8)
+    class Piece(dict):                                # the held table, sampled as each weight is pointed at the block
+        written = 0
 
-        def __buffer__(self, flags):
-            reads[self.i] += 1
-            if reads[self.i] == 2:                    # its second read is its copy into the block (the first sizes it)
-                written = sum(1 for r in reads if r >= 2) - 1
-                peak[0] = max(peak[0], (written + 1 + len(alive)) * n)   # block so far + this copy + buffers alive
-            return memoryview(self.data)
+        def __setitem__(self, key, value):
+            Piece.written += 1
+            peak[0] = max(peak[0], (Piece.written + len(alive)) * n)   # block written so far + buffers still alive
+            super().__setitem__(key, value)
 
-    held = {}
+    held = Piece()
     for i in range(count):
-        w = Weight(i)
-        weakref.finalize(w, alive.discard, i)
-        held[f"w{i}"] = (w, (n,), NBXDtype.float16)
-    del w
+        raw = np.full(n, i + 1, dtype=np.uint8)       # a weight's own buffer, as the loader holds it
+        weakref.finalize(raw, alive.discard, i)
+        dict.__setitem__(held, f"w{i}", (raw, (n,), NBXDtype.float16))
+    del raw
     answers = []
     monkeypatch.setattr(W, "pin_host_buffer",
                         lambda buf: answers.append(memoryview(buf).nbytes) or HostPin(PINNED, "cuda", 0, 0))
     W.page_lock_held(held)
     assert answers and answers[0] >= n * count
     assert all(bytes(held[f"w{i}"][0][:4]) == bytes([i + 1]) * 4 for i in range(count))
-    assert reads == [2] * count, reads
+    assert Piece.written == count, Piece.written
     assert alive == set(), f"weights still alive after the gather: {sorted(alive)}"
     assert peak[0] <= (count + 1) * n, (f"gathering {count} x {n >> 20} MB held {peak[0] >> 20} MB of the piece at "
                                        f"once; the piece is {count * n >> 20} MB, plus one weight at most")
