@@ -295,8 +295,7 @@ def _run_venv_script(args, arm_env, tag, outdir, py, script, argv) -> dict:
 
 
 def run_once_fwhisper(args, arm_env, tag, outdir) -> dict:
-    py = arm_env.get("FW_PYTHON",
-                     _atelier.python("oracle"))
+    py = arm_env.get("FW_PYTHON") or _atelier.python("oracle")
     model = arm_env.get("FW_MODEL") or sys.exit("fwhisper arm needs FW_MODEL")
     return _run_venv_script(
         args, arm_env, tag, outdir, py, _FW_SCRIPT,
@@ -308,8 +307,7 @@ def run_once_transformers(args, arm_env, tag, outdir) -> dict:
     """Vendor-of-record arm: the transformers stack the artifacts are
     built FROM (S2 addendum 2026-08-30). fp16, greedy, chrono on
     generate alone."""
-    py = arm_env.get("TF_PYTHON",
-                     _atelier.python("competitors"))
+    py = arm_env.get("TF_PYTHON") or _atelier.python("competitors")
     model = arm_env.get("TF_MODEL") or sys.exit("transformers arm needs TF_MODEL")
     return _run_venv_script(
         args, arm_env, tag, outdir, py, _TF_SCRIPT,
@@ -317,8 +315,7 @@ def run_once_transformers(args, arm_env, tag, outdir) -> dict:
 
 
 def run_once_oaiwhisper(args, arm_env, tag, outdir) -> dict:
-    py = arm_env.get("OAIW_PYTHON",
-                     str(_atelier.root("venvs") / "oaiwhisper" / "bin" / "python"))
+    py = arm_env.get("OAIW_PYTHON") or str(_atelier.root("venvs") / "oaiwhisper" / "bin" / "python")
     model = arm_env.get("OAIW_MODEL") or sys.exit(
         "oaiwhisper arm needs OAIW_MODEL")
     return _run_venv_script(
@@ -327,8 +324,7 @@ def run_once_oaiwhisper(args, arm_env, tag, outdir) -> dict:
 
 
 def run_once_nemo(args, arm_env, tag, outdir) -> dict:
-    py = arm_env.get("NEMO_PYTHON",
-                     str(_atelier.root("venvs") / "nemo" / "bin" / "python"))
+    py = arm_env.get("NEMO_PYTHON") or str(_atelier.root("venvs") / "nemo" / "bin" / "python")
     model = arm_env.get("NEMO_MODEL", "nvidia/parakeet-tdt-1.1b")
     return _run_venv_script(
         args, arm_env, tag, outdir, py, _NEMO_SCRIPT, [model, args.audio])
