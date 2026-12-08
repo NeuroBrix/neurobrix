@@ -265,14 +265,9 @@ def install(hardware: Optional[str] = None) -> None:
     # imports run first): orpheus's cleanup reached the original through the manager's name.
     import sys as _sys
     from neurobrix.core import device_utils as _du
-    def _multinomial_zero(probs, num_samples=1):
-        # A draw from probabilities the shadow cannot make (NaN after the filters on zero
-        # logits — chatterbox, 2026-09-21): token 0, the same shapes as any other.
-        import numpy as _np
-        return _np.zeros((num_samples,), dtype=_np.int64)
     _noop = lambda *_a, **_k: None  # noqa: E731
-    for _name, _rep in (("device_sync", _noop), ("device_empty_cache", _noop), ("device_seed", _noop),
-                        ("device_multinomial", _multinomial_zero)):
+    # (`device_multinomial` is the PyTorch branch's alone: the Triton samplers draw on the host, shadowed below.)
+    for _name, _rep in (("device_sync", _noop), ("device_empty_cache", _noop), ("device_seed", _noop)):
         _orig = getattr(_du, _name, None)
         if _orig is None:
             continue
