@@ -1,5 +1,5 @@
-"""The environment of a child process that sees ONE card, for the PyTorch branch (red line R34: a PyTorch run never
-reaches nbxtensor). The PyTorch Prism reads a card's runtime facts in such a child (`prism/facts_probe.
+"""The environment of a child process that sees ONE card, for the PyTorch branch (red line R34). The
+PyTorch Prism reads a card's runtime facts in such a child (`prism/facts_probe.
 card_facts_in_a_child`), so that no process opens a context on a card the launch's plan may not name.
 
 The runtime that hides cards is the one torch was built for (`torch.version`: ROCm's HIP, NVIDIA's CUDA, Intel's Level
@@ -9,8 +9,8 @@ first of those two that is set and not empty is read: rocm.docs.amd.com, "GPU is
 `ZE_AFFINITY_MASK`. The innermost variable the runtime reads is narrowed to its own entry for the card (the outer ones
 kept: the inner indexes into them); none read, the innermost is set to the card. The child then knows the card as its
 device 0. A build of no such runtime, or a card this process does not see, is refused by name: never a child shown
-every card. The Triton twin reads the same rule from its library (`nbxtensor.backend.install_help.one_device_env`), held
-equal to this one by tests/unit/prism/test_the_one_card_child_env_is_the_library_s_rule.py.
+every card. The Triton twin's rule is held equal to this one by
+tests/unit/prism/test_the_one_card_child_env_is_the_library_s_rule.py.
 """
 from __future__ import annotations
 

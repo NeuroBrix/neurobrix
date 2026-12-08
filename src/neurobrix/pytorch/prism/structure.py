@@ -194,8 +194,8 @@ _ARCHITECTURE_IS_UNIFIED = {
 # legacy proof) call these, so the name's grammar cannot drift from its reading.
 # ---------------------------------------------------------------------------
 def memory_class_gb(memory_mb) -> Optional[int]:
-    """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown — matching
-    `nbxtensor.backend.device_facts.memory_gb`, which the certified store keys proofs by: one figure for one card."""
+    """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown — the class
+    the certified store keys proofs by: one figure for one card."""
     from neurobrix.core.config import system as _cfg_sys
     return _cfg_sys.memory_class_gb(memory_mb)
 

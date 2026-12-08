@@ -1,14 +1,14 @@
-"""The PyTorch branch's noise pin: `NBX_FORCE_RAND_SEED` (red line R34: this branch reaches no nbxtensor).
+"""The PyTorch branch's noise pin: `NBX_FORCE_RAND_SEED` (red line R34).
 
 Under the pin every `rand` / `randn` / `*_like` op of the compiled and sequential engines and the Euler ancestral
-noise draw from ONE sequential `numpy.RandomState`, the same stream the Triton branch draws from through its library
-(`nbxtensor.random.rng_pin`): both run the same graph, same draw order and shapes, so `--compiled` and `--triton` add
-the same noise and a cross-engine comparison past the first stochastic op compares kernels, not two noise streams. Two
-uses: a diagnostic (an op-by-op drift that stays meaningful past the first random op), and a seeded determinism equal
-across the four execution modes (a stochastic vocoder's source noise).
+noise draw from ONE sequential `numpy.RandomState`, the same stream the Triton branch draws from: both run the same
+graph, same draw order and shapes, so `--compiled` and `--triton` add the same noise and a cross-engine comparison
+past the first stochastic op compares kernels, not two noise streams. Two uses: a diagnostic (an op-by-op drift that
+stays meaningful past the first random op), and a seeded determinism equal across the four execution modes (a
+stochastic vocoder's source noise).
 
 Numpy only: the functions return float32 arrays, which the callers wrap with `torch.from_numpy(...).to(device, dtype)`.
-A torch generator would not give the Triton branch's values. The rules are the library's;
+A torch generator would not give the Triton branch's values. The rules are the Triton branch's;
 `tests/unit/runtime/test_the_pytorch_noise_pin_draws_the_librarys_stream.py` imports both and holds every draw equal.
 """
 

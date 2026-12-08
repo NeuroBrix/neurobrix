@@ -257,7 +257,7 @@ class CompiledOpResolver:
         # [PINNED NOISE] R30 mirror of the sequential dispatcher's block and
         # the triton rand wrappers: under NBX_FORCE_RAND_SEED all engines
         # draw from ONE shared numpy RandomState (this branch's pytorch/rng_pin.py,
-        # the Triton branch's library twin nbxtensor/random/rng_pin.py), so a
+        # the Triton branch's twin), so a
         # stochastic vocoder (s3gen CFM + NSF/SineGen source) is reproducible
         # per engine and draw-coupled across engines. The compiled path was
         # the uncovered side (MiniCPM-o HiFT pin rows, 2026-08-02). Default

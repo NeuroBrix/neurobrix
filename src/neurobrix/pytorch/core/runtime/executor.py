@@ -366,7 +366,7 @@ class RuntimeExecutor:
     def execute(self, inputs: Dict[str, Any], kv_session: Any = None, constraint: Any = None) -> Dict[str, Any]:
         """
         Main execution entry point. `kv_session`: a serving session's KV cache record
-        (pytorch/kv_session.KVSession or nbxtensor.memory.kv_session.KVSession) — the request is one turn of that session, and only an
+        (pytorch/kv_session.KVSession) — the request is one turn of that session, and only an
         autoregressive flow takes one.
 
         1. Setup modules & executors (idempotent — skipped if already done)
@@ -1307,7 +1307,7 @@ class RuntimeExecutor:
         note = (f"[Prism] re-planned after a device out-of-memory: {said}; plan {old_strategy} -> {new_plan.strategy}, "
                 f"re-placed {', '.join(changed)}; the flow re-enters at {comp_name}, the outputs of "
                 f"{', '.join(sorted(self._completed - {comp_name})) or 'no finished component'} kept")
-        logger.warning(note)                # a fact the user must know: shown whatever the level (nbxtensor.terminal)
+        logger.warning(note)                # a fact the user must know: shown whatever the level
 
     def _held_beside_after_replan(self, comp_name: str, loaded: list) -> list:
         """Which of `loaded` (what the flow had loaded when `comp_name` ran out of device memory) the new plan holds

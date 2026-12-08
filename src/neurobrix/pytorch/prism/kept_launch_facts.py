@@ -146,7 +146,7 @@ def kept_read_width(hardware_id: Optional[str], source=None) -> Optional[int]:
 
 
 def note_read_width(hardware_id: Optional[str], measured: Optional[dict], source=None) -> bool:
-    """What the weight reader measured on this process's loads (`nbxtensor.io.reader.Reader.measured()`), KEPT on a
+    """What the weight reader measured on this process's loads (`core.workspace.weight_reader_measured()`), KEPT on a
     generated profile as `host_measured.weight_read`: the width, the low and high rate of its rounds at that width and
     their count, whether its growth settled, the date. The library measures; the engine keeps and reuses (row 167). A
     growth that did not settle gives its best width so far (`measured["workers"]`, None when no width was measured:

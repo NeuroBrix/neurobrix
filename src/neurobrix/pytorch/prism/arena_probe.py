@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any, Dict
 
 MARK = "NBX-ARENA-PROBE "
-#: the allocators' refusals, word for word: nbxtensor's (nbxtensor.memory.allocator: "the message is unchanged to the
-#: byte") and torch's (`torch.OutOfMemoryError`), the compiled engine's reload probe loading through torch
+#: the allocators' refusals, word for word: the Triton allocator's ("the message is unchanged to the byte") and
+#: torch's (`torch.OutOfMemoryError`), the compiled engine's reload probe loading through torch
 _OOM_TEXTS = ("GPU malloc failed", "CUDA out of memory")
 
 
@@ -66,7 +66,7 @@ def child_env(scale) -> Dict[str, str]:
     the directory does not serve bounds the measure. The RELOAD probe (scale = the engine's mode) is part of a FIRST
     launch: it loads the weights as the run does, so it proves what the load meets once and keeps it, exactly as the
     run would. A certified-only run proves an element-wise variant no table holds at its first launch and keeps it, as
-    a first launch does (nbxtensor.ops.ew_proof); it still runs no timing sweep."""
+    a first launch does; it still runs no timing sweep."""
     if str(scale) in ("triton", "compiled"):
         return dict(os.environ)
     return dict(os.environ, NBX_AUTOTUNE_CERTIFIED_ONLY="1")

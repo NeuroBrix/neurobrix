@@ -1,12 +1,11 @@
 """An Intel GPU refused at run time, as the PyTorch side sees it: never. The twin of
 `neurobrix/triton/prism/intel_refusal.py`, which holds the policy (the owner, 2026-11-10 13:09): a Level Zero error
-(`nbxtensor.backend.level_zero.IntelDeviceError`) whose result says the chip cannot build or run the NeuroBrix Triton
-kernels is said, recorded per chip under the Level Zero driver and nbxtensor versions, and the request started again
-without the chip.
+whose result says the chip cannot build or run the NeuroBrix Triton kernels is said, recorded per chip under the
+Level Zero driver and Triton library versions, and the request started again without the chip.
 
-That refusal is a verdict on the Triton kernels (a module the Level Zero driver would not build): torch XPU runs its
-own kernels and never raises it, and this side loads no nbxtensor (red line R34). So on the PyTorch side no error is an
-Intel refusal (`intel_error`), nothing is handled, recorded or started again (`handle`), and a record the Triton side
+That refusal is a verdict on the Triton kernels (a module the Level Zero driver would not build): torch XPU runs its own
+kernels and never raises it, and this side runs torch's kernels alone (red line R34). So on the PyTorch side no error is
+an Intel refusal (`intel_error`), nothing is handled, recorded or started again (`handle`), and a record the Triton side
 wrote neither refuses the chip at detection nor is dropped here (it is keyed by a library version this side does not
 load: the Triton side drops it, `stale`). `neurobrix doctor` still says the experimental label and every record, read
 from the files (`doctor_lines`)."""
@@ -46,7 +45,7 @@ def _read() -> Dict[str, Dict[str, str]]:
 
 
 def intel_error(exc: Optional[BaseException]):
-    """None: torch XPU raises no Level Zero refusal (the Triton twin finds nbxtensor's IntelDeviceError in the chain)."""
+    """None: torch XPU raises no Level Zero refusal."""
     return None
 
 

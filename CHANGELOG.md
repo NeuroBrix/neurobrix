@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-download placement planning (`neurobrix plan <target> --json` and `/v1/plan`)**: inspect memory requirements, card capacity, placement strategy, and slow-plan consent from a local `.nbx` container, a compact `plan-inputs` payload, or the registry before downloading or loading model weights.
 
 ### Changed
+- The engine's PyTorch branch describes itself in its own comments; nothing changes for a run.
 - The engine's PyTorch and Triton branches each keep their own files and their own copy of the shared code they use, leaving out what they never run; nothing changes for a run.
 - `neurobrix run` loads nothing of either engine before the engine is chosen, then only the chosen engine's code: several engine flags are refused with the same message as before without loading either engine, and a census run (`NBX_CENSUS=1`) is set up when the Triton engine starts, recording the same keys as before.
 - The PyTorch engine's dtype engine (`DtypeEngine`), compiled sequence, compiled operations, sequential dispatcher and attention helpers moved into the PyTorch branch: import them from `neurobrix.pytorch.core.dtype.engine` and `neurobrix.pytorch.core.runtime.graph.*` instead of `neurobrix.core...`; nothing changes for a run.
