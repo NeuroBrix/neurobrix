@@ -244,8 +244,3 @@ class LCMScheduler(DiffusionSchedulerBase):
     def init_noise_sigma(self) -> float:
         """Initial noise sigma."""
         return 1.0
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "LCMScheduler":
-        """Create scheduler from NBX config."""
-        return cls(config)

@@ -252,11 +252,6 @@ class EulerDiscreteScheduler(DiffusionSchedulerBase):
     def restore_state(self, state) -> None:
         self._step_index = state.get("_step_index")
 
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "EulerDiscreteScheduler":
-        """Create scheduler from NBX config."""
-        return cls(config)
-
 
 class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
     """
@@ -484,8 +479,3 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
         while reporting success. Refusing is the correct answer until the
         generator state travels too."""
         return None
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "EulerAncestralDiscreteScheduler":
-        """Create scheduler from NBX config."""
-        return cls(config)
