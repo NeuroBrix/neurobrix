@@ -44,18 +44,18 @@ def test_the_launch_oracle_is_computed_from_the_launch_operands_not_the_whole(mo
     tuner = types.SimpleNamespace(base_fn=matmul_kernel.fn if hasattr(matmul_kernel, "fn") else matmul_kernel,
                                   nargs={"a_ptr": NBXTensor.from_numpy(np.ascontiguousarray(band)),
                                          "b_ptr": NBXTensor.from_numpy(b), "c_ptr": out, "M": 8, "N": 32, "K": 16})
-    oracle = H.launch_oracle("nbxtensor.ops.matmul.matmul_kernel", tuner, {}, out)
+    oracle = H.launch_oracle("matmul", tuner, {}, out)
     assert hasattr(oracle, "blocks") and [w for w, _ in oracle.blocks] == [(0, 8)], oracle.describe
     np.testing.assert_allclose(oracle.blocks[0][1], band.astype(np.float64) @ b.astype(np.float64), rtol=0, atol=1e-12)
     # a launch over the cap is windowed on ITS rows, never past them
     monkeypatch.setattr(F, "ORACLE_MAX_MACS", 8 * 32 * 16 // 2)
-    windowed = H.launch_oracle("nbxtensor.ops.matmul.matmul_kernel", tuner, {}, out)
+    windowed = H.launch_oracle("matmul", tuner, {}, out)
     assert all(r1 <= 8 for (r0, r1), _ in windowed.blocks), windowed.describe
     # families the screen does not row-window, or whose output is not a matrix, keep the
     # synthesized oracle — read from the screen's table and the output's rank, not a name list
-    assert H.launch_oracle("nbxtensor.ops.baddbmm_op.baddbmm_kernel", tuner, {}, out) is None
+    assert H.launch_oracle("baddbmm", tuner, {}, out) is None
     out4 = NBXTensor.from_numpy(np.zeros((1, 2, 4, 4), np.float32))
-    assert H.launch_oracle("nbxtensor.ops.matmul.matmul_kernel", tuner, {}, out4) is None
+    assert H.launch_oracle("matmul", tuner, {}, out4) is None
 
 
 def _cuda_free_bytes():
@@ -81,7 +81,7 @@ def test_a_key_the_wrapper_streams_in_bands_is_certified_on_its_launches(monkeyp
     from nbxtensor.ops import autotune_cache as atc
     monkeypatch.setattr(_nbx_linalg_wrappers, "_NBX_MM_MAX_OUTPUT_ELEMS", 4096)
     AC._bind_hardware_profile()
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     tuner = dict(atc._autotuners())[qual]
     # the key the wrapper forms for this shape, captured at the autotuner's seam
     captured = {}
@@ -114,7 +114,7 @@ def test_a_later_band_that_writes_nothing_is_REFUSED_not_counted(monkeypatch, tm
     from nbxtensor.ops import autotune_cache as atc
     monkeypatch.setattr(_nbx_linalg_wrappers, "_NBX_MM_MAX_OUTPUT_ELEMS", 4096)
     AC._bind_hardware_profile()
-    qual = "nbxtensor.ops.matmul.matmul_kernel"
+    qual = "matmul"
     tuner = dict(atc._autotuners())[qual]
     captured = {}
     saved = tuner.run
@@ -152,7 +152,7 @@ def test_a_batched_key_with_a_bias_is_certified_by_its_synthesized_oracle(monkey
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay_cache"))
     from nbxtensor.ops import autotune_cache as atc
     AC._bind_hardware_profile()
-    qual = "nbxtensor.ops.baddbmm_op.baddbmm_kernel"
+    qual = "baddbmm"
     tuner = dict(atc._autotuners())[qual]
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)

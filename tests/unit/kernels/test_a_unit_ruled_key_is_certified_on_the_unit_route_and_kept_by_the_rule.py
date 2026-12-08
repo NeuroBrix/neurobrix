@@ -39,7 +39,7 @@ def _served_tile(monkeypatch, entry, rows):
     tuner = object()
     C.reset_refused_unit_entries()
     C._UNIT_CHOICES.clear()
-    monkeypatch.setitem(C._UNIT_QUALS, id(tuner), "nbxtensor.ops.matmul.matmul_kernel")
+    monkeypatch.setitem(C._UNIT_QUALS, id(tuner), "matmul")
     monkeypatch.setattr(ATC, "key_of", lambda *a, **k: ("a", "ruled", "key"))
     monkeypatch.setattr(C, "executing_memory_gb", lambda *a, **k: None)
     monkeypatch.setattr(C, "lookup", lambda *a, **k: entry)

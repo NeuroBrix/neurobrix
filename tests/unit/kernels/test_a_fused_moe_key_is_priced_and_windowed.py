@@ -20,7 +20,7 @@ from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
 from tests.unit.kernels._expert_tables import expert_tables_released
 
-QUAL = "nbxtensor.ops.fused_moe.fused_moe_kernel"
+QUAL = "fused_moe"
 
 
 def _key(N, K, nv, E, mul=False):

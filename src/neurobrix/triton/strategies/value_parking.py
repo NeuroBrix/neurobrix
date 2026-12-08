@@ -19,18 +19,19 @@ def _refuse_foreign(value: Any) -> Any:
 
 def to_host(value: Any) -> Any:
     """`value` on the host (itself when it already is, or is no tensor)."""
-    if hasattr(value, "to_cpu") and hasattr(value, "is_cuda"):          # NBXTensor
-        on_device = value.is_cuda or str(getattr(value, "_device", "cpu")) not in ("cpu", "")
-        return value.to_cpu(pinned=True) if on_device else value
+    if hasattr(value, "to_host") and hasattr(value, "device"):          # nbxtensor.Tensor
+        on_device = value.device.kind != "cpu"
+        return value.to_host(pinned=True) if on_device else value
     return _refuse_foreign(value)
 
 
 def to_device(value: Any, device: Optional[str]) -> Any:
     """`value` on `device` (the piece's executor's), itself when it already is there or is no tensor."""
-    from nbxtensor.backend.device_names import accelerator_index      # the one reading of a device name
-    index = accelerator_index(device)
-    if index is None:
+    if not device:
         return value
-    if hasattr(value, "to_cuda") and hasattr(value, "is_cuda"):          # NBXTensor
-        return value if value.is_cuda else value.to_cuda(index)
+    from nbxtensor import Device
+    if Device.parse(device).kind == "cpu":
+        return value
+    if hasattr(value, "to_device") and hasattr(value, "device"):        # nbxtensor.Tensor
+        return value if value.device.kind != "cpu" else value.to_device(device)
     return _refuse_foreign(value)

@@ -10,14 +10,8 @@ from typing import Any, Dict, Optional
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.ops import wrappers as w
-from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.ops import index_wrappers as _nbx_index_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.ops import random_wrappers as _nbx_random_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
+import nbxtensor as nt
+from nbxtensor import DType, Tensor
 from nbxtensor.ops.token_filters import outside_nucleus, penalize_repeats
 
 
@@ -56,8 +50,8 @@ class GreedySampler:
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         self.config = config or {}
 
-    def __call__(self, logits: NBXTensor, **kwargs) -> NBXTensor:
-        return _nbx_reduction_wrappers.argmax_wrapper(logits, dim=-1, keepdim=True)
+    def __call__(self, logits: Tensor, **kwargs) -> Tensor:
+        return nt.argmax(logits, dim=-1, keepdim=True)
 
 
 class TemperatureSampler:
@@ -67,11 +61,11 @@ class TemperatureSampler:
         validated = SamplerConfig.validate(config)
         self.temperature = validated["temperature"]
 
-    def __call__(self, logits: NBXTensor, **kwargs) -> NBXTensor:
+    def __call__(self, logits: Tensor, **kwargs) -> Tensor:
         if self.temperature != 1.0 and self.temperature > 0:
-            logits = _nbx_elementwise_wrappers.div(logits, self.temperature)
-        probs = _nbx_attention_wrappers.softmax(logits, dim=-1)
-        return _nbx_random_wrappers.multinomial_wrapper(probs, num_samples=1)
+            logits = nt.div(logits, self.temperature)
+        probs = nt.softmax(logits, dim=-1)
+        return nt.multinomial(probs, num_samples=1)
 
 
 class TopKSampler:
@@ -83,20 +77,20 @@ class TopKSampler:
         self.temperature = validated["temperature"]
         self.min_tokens_to_keep = validated["min_tokens_to_keep"]
 
-    def __call__(self, logits: NBXTensor, **kwargs) -> NBXTensor:
+    def __call__(self, logits: Tensor, **kwargs) -> Tensor:
         if self.temperature != 1.0 and self.temperature > 0:
-            logits = _nbx_elementwise_wrappers.div(logits, self.temperature)
+            logits = nt.div(logits, self.temperature)
 
         if self.top_k > 0:
             top_k = min(max(self.top_k, self.min_tokens_to_keep), logits.shape[-1])
-            values, _indices = _nbx_elementwise_wrappers.topk_wrapper(logits, top_k, dim=-1)
+            values, _indices = nt.topk(logits, top_k, dim=-1)
             # kth value is the last in top-k (smallest of the top)
             kth = values.select(-1, top_k - 1).unsqueeze(-1)
-            mask = _nbx_elementwise_wrappers.lt(logits, kth)
-            logits = _nbx_index_wrappers.masked_fill(logits, mask, float('-inf'))
+            mask = nt.lt(logits, kth)
+            logits = nt.fill_where(logits, mask, float('-inf'))
 
-        probs = _nbx_attention_wrappers.softmax(logits, dim=-1)
-        return _nbx_random_wrappers.multinomial_wrapper(probs, num_samples=1)
+        probs = nt.softmax(logits, dim=-1)
+        return nt.multinomial(probs, num_samples=1)
 
 
 class TopPSampler:
@@ -109,35 +103,35 @@ class TopPSampler:
         self.temperature = validated["temperature"]
         self.min_tokens_to_keep = validated["min_tokens_to_keep"]
 
-    def __call__(self, logits: NBXTensor, **kwargs) -> NBXTensor:
+    def __call__(self, logits: Tensor, **kwargs) -> Tensor:
         if self.temperature != 1.0 and self.temperature > 0:
-            logits = _nbx_elementwise_wrappers.div(logits, self.temperature)
+            logits = nt.div(logits, self.temperature)
 
         # Top-k pre-filter
         if self.top_k > 0:
             top_k = min(max(self.top_k, self.min_tokens_to_keep), logits.shape[-1])
-            values, _indices = _nbx_elementwise_wrappers.topk_wrapper(logits, top_k, dim=-1)
+            values, _indices = nt.topk(logits, top_k, dim=-1)
             kth = values.select(-1, top_k - 1).unsqueeze(-1)
-            mask = _nbx_elementwise_wrappers.lt(logits, kth)
-            logits = _nbx_index_wrappers.masked_fill(logits, mask, float('-inf'))
+            mask = nt.lt(logits, kth)
+            logits = nt.fill_where(logits, mask, float('-inf'))
 
         # Top-p filter
         if self.top_p < 1.0:
-            sorted_logits, sorted_indices = _nbx_elementwise_wrappers.sort_wrapper(logits, dim=-1, descending=True)
-            sorted_probs = _nbx_attention_wrappers.softmax(sorted_logits, dim=-1)
-            cumulative_probs = _nbx_reduction_wrappers.cumsum_wrapper(sorted_probs, dim=-1)
+            sorted_logits, sorted_indices = nt.sort(logits, dim=-1, descending=True)
+            sorted_probs = nt.softmax(sorted_logits, dim=-1)
+            cumulative_probs = nt.cumsum(sorted_probs, dim=-1)
 
             # Mask tokens with cumulative prob above threshold
-            sorted_mask = _nbx_elementwise_wrappers.gt(cumulative_probs, self.top_p)
+            sorted_mask = nt.gt(cumulative_probs, self.top_p)
 
             # Keep at least min_tokens_to_keep: zero out first N positions in mask
             # Shift mask right by 1 to include the boundary token
             # These are small CPU operations on the mask tensor
             # For simplicity, use the sorted logits approach: mask and scatter back
-            logits = _nbx_index_wrappers.masked_fill(logits, sorted_mask, float('-inf'))
+            logits = nt.fill_where(logits, sorted_mask, float('-inf'))
 
-        probs = _nbx_attention_wrappers.softmax(logits, dim=-1)
-        return _nbx_random_wrappers.multinomial_wrapper(probs, num_samples=1)
+        probs = nt.softmax(logits, dim=-1)
+        return nt.multinomial(probs, num_samples=1)
 
 
 class CombinedSampler:
@@ -161,7 +155,7 @@ class CombinedSampler:
         self.repetition_penalty = validated["repetition_penalty"]
         self.min_tokens_to_keep = validated["min_tokens_to_keep"]
 
-    def _sample_from_candidates(self, logits: NBXTensor) -> NBXTensor:
+    def _sample_from_candidates(self, logits: Tensor) -> Tensor:
         """Sample from the top-k candidates, working at width k.
 
         The masking formulation keeps the vector at full vocabulary width
@@ -187,31 +181,31 @@ class CombinedSampler:
         stable across versions, but a recorded baseline will move.
         """
         top_k = min(max(self.top_k, self.min_tokens_to_keep), logits.shape[-1])
-        cand_logits, cand_ids = _nbx_elementwise_wrappers.topk_wrapper(logits, top_k, dim=-1)
+        cand_logits, cand_ids = nt.topk(logits, top_k, dim=-1)
 
         if self.top_p < 1.0:
-            probs = _nbx_attention_wrappers.softmax(cand_logits, dim=-1)
-            cum = _nbx_reduction_wrappers.cumsum_wrapper(probs, dim=-1)
+            probs = nt.softmax(cand_logits, dim=-1)
+            cum = nt.cumsum(probs, dim=-1)
             mask = outside_nucleus(cum, self.top_p)
-            cand_logits = _nbx_index_wrappers.masked_fill(cand_logits, mask, float('-inf'))
+            cand_logits = nt.fill_where(cand_logits, mask, float('-inf'))
 
-        probs = _nbx_attention_wrappers.softmax(cand_logits, dim=-1)
+        probs = nt.softmax(cand_logits, dim=-1)
         # A position within the candidate set, not a vocabulary id.
-        pos = _nbx_random_wrappers.multinomial_wrapper(probs, num_samples=1)
-        return _nbx_index_wrappers.gather_wrapper(cand_ids, -1, pos)
+        pos = nt.multinomial(probs, num_samples=1)
+        return nt.gather(cand_ids, -1, pos)
 
-    def __call__(self, logits: NBXTensor,
-                 input_ids: Optional[NBXTensor] = None, **kwargs) -> NBXTensor:
+    def __call__(self, logits: Tensor,
+                 input_ids: Optional[Tensor] = None, **kwargs) -> Tensor:
         # 1. Repetition penalty (in place: the caller hands a row of its own)
         logits = penalize_repeats(logits, input_ids, self.repetition_penalty)
 
         # 2. Temperature scaling
         if self.temperature != 1.0 and self.temperature > 0:
-            logits = _nbx_elementwise_wrappers.div(logits, self.temperature)
+            logits = nt.div(logits, self.temperature)
 
         # Greedy needs no candidate set and draws nothing.
         if self.temperature <= 0:
-            return _nbx_reduction_wrappers.argmax_wrapper(logits, dim=-1, keepdim=True)
+            return nt.argmax(logits, dim=-1, keepdim=True)
 
         # 3+4+5 at width k when a top-k cut bounds the candidate set.
         if self.top_k > 0:
@@ -219,18 +213,18 @@ class CombinedSampler:
 
         # 4. Top-p filtering (the library's sort; values read in fp32)
         if self.top_p < 1.0:
-            sorted_logits, sorted_indices = _nbx_elementwise_wrappers.sort_wrapper(
-                logits.to(NBXDtype.float32), dim=-1, descending=True)
-            sorted_probs = _nbx_attention_wrappers.softmax(sorted_logits, dim=-1)
-            cum_probs = _nbx_reduction_wrappers.cumsum_wrapper(sorted_probs, dim=-1)
+            sorted_logits, sorted_indices = nt.sort(
+                logits.to(DType.float32), dim=-1, descending=True)
+            sorted_probs = nt.softmax(sorted_logits, dim=-1)
+            cum_probs = nt.cumsum(sorted_probs, dim=-1)
             sorted_mask = outside_nucleus(cum_probs, self.top_p)
-            indices_to_remove = _nbx_index_wrappers.scatter_wrapper(
+            indices_to_remove = nt.scatter(
                 sorted_mask, -1, sorted_indices, sorted_mask)
-            logits = _nbx_index_wrappers.masked_fill(logits, indices_to_remove, float('-inf'))
+            logits = nt.fill_where(logits, indices_to_remove, float('-inf'))
 
         # 5. Sample. Greedy already returned above.
-        probs = _nbx_attention_wrappers.softmax(logits, dim=-1)
-        return _nbx_random_wrappers.multinomial_wrapper(probs, num_samples=1)
+        probs = nt.softmax(logits, dim=-1)
+        return nt.multinomial(probs, num_samples=1)
 
 
 # =============================================================================
@@ -238,14 +232,14 @@ class CombinedSampler:
 # =============================================================================
 
 
-def sample_next_id(sampler: CombinedSampler, logits: NBXTensor, context_ids) -> int:
+def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids) -> int:
     """One token id from a decode step's logits ([1, S, V] or [1, V]) through `sampler`. The row is read in fp32 once
     whatever the head stored (the TritonGenerator's rule, as vLLM: never computed in half) and copied when it already
     is fp32 — the penalty scales in place and the logits stay the model's. `context_ids`: the ids the penalty reads."""
     row = logits[:, -1, :] if logits.ndim == 3 else logits
-    row = row.to(NBXDtype.float32) if row._dtype != NBXDtype.float32 else row.clone()
+    row = row.to(DType.float32) if row.dtype != DType.float32 else row.clone()
     ids = None
     if context_ids:
-        ids = NBXTensor.from_numpy(np.array([list(context_ids)], dtype=np.int64), device=row._device_idx)
+        ids = Tensor.from_numpy(np.array([list(context_ids)], dtype=np.int64), device=row.device)
     return int(sampler(row, input_ids=ids).item())
 

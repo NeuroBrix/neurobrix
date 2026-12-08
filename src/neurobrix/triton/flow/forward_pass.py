@@ -1,7 +1,7 @@
 """Triton Forward Pass Flow Handler — zero torch dependency.
 
 Ported from core/flow/forward_pass.py. Executes components in order
-from topology.flow.order. All tensor ops via NBXTensor + kernel wrappers.
+from topology.flow.order. All tensor ops via Tensor + kernel wrappers.
 
 No torch imports in this file.
 """
@@ -9,9 +9,6 @@ No torch imports in this file.
 import numpy as np
 from typing import Any, Dict, Optional
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.memory_pool import release_flow_memory
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import neurobrix.kernels.torch_interop as _torch_interop
@@ -83,7 +80,7 @@ class TritonForwardPassHandler(ComponentFlowHandler):
         Preprocess user inputs for forward_pass models.
 
         Delegates to TextProcessor for unified tokenization.
-        Tokenizer output converted to NBXTensor for triton mode.
+        Tokenizer output converted to Tensor for triton mode.
         """
         prompt = None
         for key in ["global.prompt", "prompt"]:
@@ -109,10 +106,10 @@ class TritonForwardPassHandler(ComponentFlowHandler):
         device = self.ctx.primary_device
 
         try:
-            # TextProcessor returns torch tensors; convert to NBXTensor
+            # TextProcessor returns torch tensors; convert to Tensor
             input_ids, attention_mask = tp.tokenize_for_diffusion(prompt, device)
 
-            # Convert torch tensors to NBXTensor if needed
+            # Convert torch tensors to Tensor if needed
             input_ids = _torch_interop.torch_to_nbx(input_ids)
             self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
             self.ctx.variable_resolver.resolved["input_ids"] = input_ids

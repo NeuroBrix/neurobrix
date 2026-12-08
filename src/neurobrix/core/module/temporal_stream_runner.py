@@ -23,7 +23,7 @@ from neurobrix import branch_door
 
 
 def is_nbx(t: Any) -> bool:
-    return hasattr(t, "to_cuda") and hasattr(t, "_device")
+    return hasattr(t, "to_device") and hasattr(t, "to_host")
 
 
 def _out_frames(dag: Dict[str, Any], out_tid: str, axis: int, symbol: str, frames: int) -> int:
@@ -40,9 +40,8 @@ def _out_frames(dag: Dict[str, Any], out_tid: str, axis: int, symbol: str, frame
 
 def empty_like_shape(ref: Any, shape: List[int]) -> Any:
     if is_nbx(ref):
-        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
-        dev = f"cuda:{getattr(ref, '_device_idx', 0)}" if ref._device == "cuda" else ref._device
-        return NBXTensor.empty(shape, dtype=ref.dtype, device=dev)
+        empty = branch_door.library("nbxtensor", "empty")
+        return empty(shape, dtype=ref.dtype, device=ref.device)
     torch = branch_door.library("torch")
     return torch.empty(*shape, dtype=ref.dtype, device=ref.device)
 
@@ -92,8 +91,8 @@ class ParkedTensor:
 
     def __init__(self, t: Any):
         if is_nbx(t):
-            self._host = t.to_cpu(pinned=t._device == "cuda")
-            self._device = getattr(t, "_device_idx", 0) if t._device == "cuda" else None
+            self._host = t.to_host(pinned=t.device.kind == "cuda")
+            self._device = t.device if t.device.kind != "cpu" else None
         else:
             torch = branch_door.library("torch")
             self._host = torch.empty(tuple(t.shape), dtype=t.dtype, pin_memory=t.is_cuda)
@@ -107,7 +106,7 @@ class ParkedTensor:
         if h is None:
             raise RuntimeError("ZERO FALLBACK: a parked tensor is uploaded once; this one already was")
         if is_nbx(h):
-            return h if self._device is None else h.to_cuda(self._device)
+            return h if self._device is None else h.to_device(self._device)
         return h.to(self._device)
 
 

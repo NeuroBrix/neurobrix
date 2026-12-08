@@ -23,7 +23,7 @@ from typing import Dict, List, Optional, Tuple  # noqa: F401
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 # Shared vendor-free DSP — single source of truth (compiled + triton).
 from neurobrix.core.module.audio.mel_dsp import (  # noqa: F401
@@ -103,8 +103,7 @@ def _load_pt_numpy(path: str) -> np.ndarray:
 
 
 def _set_device_for(ctx):
-    from nbxtensor.memory.device_transfer import parse_device_idx
-    _nbx_device.select(parse_device_idx(getattr(ctx, "primary_device", "cuda:0")))
+    _nbx_device.select(getattr(ctx, "primary_device", "cuda:0"))
 
 
 def _load_voicepack_np(engine, phoneme_count: int) -> None:
@@ -131,8 +130,8 @@ def _load_voicepack_np(engine, phoneme_count: int) -> None:
         ref_s = voicepack.reshape(-1, voicepack.shape[-1])[0:1]
     split = ref_s.shape[-1] // 2
     _set_device_for(engine.ctx)
-    sd = NBXTensor.from_numpy(np.ascontiguousarray(ref_s[:, :split]))
-    sp = NBXTensor.from_numpy(np.ascontiguousarray(ref_s[:, split:]))
+    sd = Tensor.from_numpy(np.ascontiguousarray(ref_s[:, :split]))
+    sp = Tensor.from_numpy(np.ascontiguousarray(ref_s[:, split:]))
     for k in ["global.decoder_style", "decoder_style"]:
         engine.ctx.variable_resolver.resolved[k] = sd
     for k in ["global.predictor_style", "predictor_style"]:
@@ -153,17 +152,17 @@ def preprocess_phonemizer_input_np(engine, prompt: str, phoneme_vocab: Dict) -> 
                                               engine.ctx.pkg.defaults))
     actual_len = len(ids)
     _set_device_for(engine.ctx)
-    input_ids = NBXTensor.from_numpy(np.array([ids], dtype=np.int64))
+    input_ids = Tensor.from_numpy(np.array([ids], dtype=np.int64))
     engine.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
     engine.ctx.variable_resolver.resolved["input_ids"] = input_ids
     _shown = prompt if len(prompt) <= 60 else prompt[:60] + "…"
     _log.debug(f"   [Phonemizer·np] '{_shown}' ({len(prompt)} chars) -> {len(phonemes)} phonemes "
                f"-> {actual_len} IDs")
-    text_lengths = NBXTensor.from_numpy(np.array([actual_len], dtype=np.int64))
+    text_lengths = Tensor.from_numpy(np.array([actual_len], dtype=np.int64))
     for k in ["global.text_lengths", "text_lengths", "input_lengths"]:
         engine.ctx.variable_resolver.resolved[k] = text_lengths
     # mask convention: True=PADDING; batch=1 no padding → all-False.
-    text_mask = NBXTensor.from_numpy(np.zeros((1, actual_len), dtype=bool))
+    text_mask = Tensor.from_numpy(np.zeros((1, actual_len), dtype=bool))
     for k in ["global.text_mask", "text_mask", "m"]:
         engine.ctx.variable_resolver.resolved[k] = text_mask
     _load_voicepack_np(engine, actual_len)
@@ -242,7 +241,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
         if _seek is not None:
             def _build(mel_np):
                 _set_device_for(ctx)   # the encoder's device, explicitly, every window
-                return NBXTensor.from_numpy(_fit(mel_np))
+                return Tensor.from_numpy(_fit(mel_np))
             _seek["build"] = _build
             ctx._stt_seek = _seek
             feats = _fit(whisper_window_mel(_seek, 0))
@@ -257,7 +256,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
         _wins = fixed_window_mels(str(audio_path), Path(find_model_config_path(ctx)), input_shape)
         if _wins is not None:
             _set_device_for(ctx)
-            ctx._audio_windows = [NBXTensor.from_numpy(_fit(w[None])) for w in _wins]
+            ctx._audio_windows = [Tensor.from_numpy(_fit(w[None])) for w in _wins]
             feats = _fit(_wins[0][None])
     if feats is None:
         feats = _fit(extract_features_np(preprocessing, str(audio_path),
@@ -266,17 +265,16 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
                      + (" (long-form: timestamp seek)" if ctx._stt_seek else "")
                      + (f" (long-form: {len(ctx._audio_windows)} fixed windows)" if getattr(ctx, "_audio_windows", None) else ""))
 
-    # Place the feature tensor on the encoder's device (NBXTensor.from_numpy uses
+    # Place the feature tensor on the encoder's device (Tensor.from_numpy uses
     # the CURRENT DeviceAllocator device — without this it lands on cuda:0 while a
     # multi-GPU-placed encoder may be on another device → "cpu tensor" at conv).
-    from nbxtensor.memory.device_transfer import parse_device_idx
-    _nbx_device.select(parse_device_idx(getattr(ctx, "primary_device", "cuda:0")))
-    nbx = NBXTensor.from_numpy(feats)
+    _nbx_device.select(getattr(ctx, "primary_device", "cuda:0"))
+    nbx = Tensor.from_numpy(feats)
     ctx.variable_resolver.resolved[variable] = nbx
     short = variable.split(".")[-1] if "." in variable else variable
     ctx.variable_resolver.resolved[short] = nbx
 
     frames = feats.shape[-1] if preprocessing in ("mel_spectrogram", "nemo_mel") else feats.shape[1]
-    length = NBXTensor.from_numpy(np.array([frames], dtype=np.int64))
+    length = Tensor.from_numpy(np.array([frames], dtype=np.int64))
     for k in ["global.audio_signal_length", "audio_signal_length", "global.length", "length"]:
         ctx.variable_resolver.resolved[k] = length

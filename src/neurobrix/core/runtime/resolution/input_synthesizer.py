@@ -187,22 +187,22 @@ class InputSynthesizer:
         # The two constructions of the rule table below.
         if triton:
             import numpy as np
-            NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
-            _nbx_dtype = branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
+            Tensor = branch_door.library("nbxtensor", "Tensor")
+            _nbx_dtype = branch_door.library("nbxtensor.dtype", "parse_dtype")
 
             def _np_dtype(name):
                 name = str(name).replace("torch.", "")
                 return np.float32 if name == "bfloat16" else np.dtype(name)
 
             def _place(arr, dtype_name):
-                t = NBXTensor.from_numpy(np.ascontiguousarray(arr))
+                t = Tensor.from_numpy(np.ascontiguousarray(arr))
                 want = _nbx_dtype(str(dtype_name).replace("torch.", ""))
-                if t.nbx_dtype != want:
+                if t.dtype != want:
                     t = t.to(want)
                 if device is not None and ":" in str(device):
                     idx = int(str(device).split(":")[1])
-                    if idx != t._device_idx:
-                        t = t.to_cuda(idx)
+                    if idx != t.device.index or t.device.kind == "cpu":
+                        t = t.to_device(str(device))
                 return t
 
             def _full2(row, n):

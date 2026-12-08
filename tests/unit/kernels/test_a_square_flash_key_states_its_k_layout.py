@@ -7,7 +7,7 @@ from nbxtensor.ops import attention_wrappers as AW
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
 
-Q = "nbxtensor.ops.flash_attention.flash_attention_certified_kernel"
+Q = "attention.flash.forward"
 
 
 def test_a_square_flash_key_tells_the_wrapper_k_is_not_transposed(monkeypatch):

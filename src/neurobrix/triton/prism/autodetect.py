@@ -359,7 +359,7 @@ def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
 def work_said(probes, replay, replays: int) -> str:
     """The time this launch expects, from what this machine measured: `replays` more chunk-probe children at what the
     first cost (`replay`: replay s, child s), each reload probe at that cost plus its five loads at this storage's rate."""
-    from nbxtensor.io.read_rate import read_seconds
+    from nbxtensor.tuning import read_seconds
     child_s = replay[1] if replay else 0.0
     s = child_s * replays + sum(child_s + read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
     took = f"{s / 60:.0f} min" if s >= 90 else f"{s:.0f} s"
@@ -443,13 +443,12 @@ _PLANNING_STATE = (_MB_OF +
 _BASE_PROBES = {
     "triton": (
         "import neurobrix.triton.flow.iterative_process\n"
-        "from nbxtensor.memory.allocator import DeviceAllocator; from nbxtensor.dtype.nbx_dtype import NBXDtype; from nbxtensor.tensor import NBXTensor\n"
-        "from nbxtensor.ops import elementwise_wrappers, linalg_wrappers\n"
-        "if DeviceAllocator.device_count() > 0:\n"
-        "    DeviceAllocator.set_device(0)\n"
-        "    a = NBXTensor.zeros((64, 64), NBXDtype.float16)\n"
-        "    elementwise_wrappers.add(a, a)\n"
-        "    linalg_wrappers.mm(a, a)\n"),
+        "import nbxtensor, nbxtensor.device\n"
+        "if nbxtensor.device.count() > 0:\n"
+        "    nbxtensor.device.select(0)\n"
+        "    a = nbxtensor.zeros((64, 64), dtype=nbxtensor.DType.float16)\n"
+        "    nbxtensor.add(a, a)\n"
+        "    nbxtensor.mm(a, a)\n"),
 }
 _PEAK_MB = "print(_mb('peak'))\n"
 
@@ -2564,7 +2563,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
                    "card-side miss copy is not its path")
     elif engine == "triton" and "expert_copy" not in first:
         # the expert store's miss copy on this card (the maintainer 2026-11-03 10:32: 75-93 % of a MoE decode's GPU time)
-        from nbxtensor.ops.moe_device_residency import measure_miss_copy
+        from nbxtensor.inspect import measure_miss_copy
         first["expert_copy"] = {k: v for k, v in measure_miss_copy(q["copy_bytes"], q["expert_copy_reps"],
                                                                    q["expert_copy_blocks"], q["expert_copy_warps"],
                                                                    q["expert_copy_experts"]).items() if k != "grid"}

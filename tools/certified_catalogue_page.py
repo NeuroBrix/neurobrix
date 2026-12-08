@@ -103,7 +103,7 @@ for r in hub:
     for f in sample:
         key = f.get("key", "")
         short = key.split("::", 1)[-1]
-        kern = key.split("::", 1)[0].split(".")[-1]
+        kern = key.split("::", 1)[0]
         findings.append(
             f'<li><div class="f-head"><code class="f-model">{html.escape(r["hub"])}</code>'
             f'<span class="f-margin">{f.get("margin",0)*100:.0f} % margin</span></div>'

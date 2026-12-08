@@ -916,7 +916,7 @@ def _choices_ab(d: Path, src: Path) -> dict:
     certified = _certified_entries(src) if src is not None else {}
     def entry(k):
         mod, _, shape = k.partition("::")
-        return certified.get((mod.rsplit(".", 1)[-1], shape))
+        return certified.get((mod, shape))
     keys = sorted(set(stores["A"]) | set(stores["B"]))
     def pick(arm, k):
         """The arm's setting for the key: its runtime sweep's when it swept, else the

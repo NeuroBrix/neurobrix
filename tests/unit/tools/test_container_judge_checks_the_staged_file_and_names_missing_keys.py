@@ -64,21 +64,21 @@ def test_the_digest_is_streamed_and_exact(tmp_path):
 
 
 HELD = "(64, 64, 64, 'fp16')"
-NAMES = ["matmul_kernel::(128, 64, 32, 'fp16')", "softmax_forward_kernel::(4096, 'fp32')"]
+NAMES = ["matmul::(128, 64, 32, 'fp16')", "softmax.forward::(4096, 'fp32')"]
 
 
 def _replay(rig, swept: bool):
     """The frozen directory certifies HELD; the replay cache holds HELD, plus the two NAMES when `swept`."""
     freeze = rig.state()["autotune_freeze"]
-    cert = J.Path(freeze["directory"]) / "apple" / "apple_m4_pro" / "matmul_kernel.fp16.json"
+    cert = J.Path(freeze["directory"]) / "apple" / "apple_m4_pro" / "matmul.fp16.json"
     cert.parent.mkdir(parents=True, exist_ok=True)
     cert.write_text(json.dumps({"entries": {HELD: {"kwargs": {}}}}))
     replay = J.Path(freeze["replay"])
     replay.mkdir(parents=True, exist_ok=True)
-    stored = {f"nbxtensor.ops.matmul.matmul_kernel::{HELD}": {"kwargs": {}}}
+    stored = {f"matmul::{HELD}": {"kwargs": {}}}
     if swept:
-        stored.update({"nbxtensor.ops.matmul.matmul_kernel::(128, 64, 32, 'fp16')": {"kwargs": {}},
-                       "nbxtensor.ops.softmax.softmax_forward_kernel::(4096, 'fp32')": {"kwargs": {}}})
+        stored.update({"matmul::(128, 64, 32, 'fp16')": {"kwargs": {}},
+                       "softmax.forward::(4096, 'fp32')": {"kwargs": {}}})
     (replay / "autotune_configs_apple-42e-e3.json").write_text(json.dumps(stored))
     return freeze
 

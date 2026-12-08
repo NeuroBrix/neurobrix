@@ -40,7 +40,7 @@ def _doc(fmt, with_built=True):
         proof["built"] = {"gpu": True, "how": "test", "fallback": None}
     return {
         "format": fmt, "vendor": "apple", "profile": "apple_m4_pro",
-        "kernel": "nbxtensor.ops.matmul.matmul_kernel", "dtype": "fp32",
+        "kernel": "matmul", "dtype": "fp32",
         "entries": {"(4, 4, 4, False, False, 'fp32', 'fp32', 'fp32')":
                     {"config": {"kwargs": {"BLOCK_M": 32}, "num_warps": 4,
                                 "num_stages": 2},
@@ -48,7 +48,7 @@ def _doc(fmt, with_built=True):
     }
 
 
-_PATH = Path("/x/apple/apple_m4_pro/matmul_kernel.fp32.json")
+_PATH = Path("/x/apple/apple_m4_pro/matmul.fp32.json")
 
 
 def test_a_current_entry_without_built_is_refused():

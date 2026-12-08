@@ -12,17 +12,17 @@ TOOL = REPO / "tools/census_retire_unreachable.py"
 sys.path.insert(0, str(REPO / "tools"))
 from census_retire_unreachable import retire, unreachable_from_logs  # noqa: E402
 
-LOG_LINE = ("[certify] matmul_kernel fp16 M=67 N=65 K=33 IEEE_PRECISION=False PROMOTE_B=False fp16,fp16,fp16: "
+LOG_LINE = ("[certify] matmul fp16 M=67 N=65 K=33 IEEE_PRECISION=False PROMOTE_B=False fp16,fp16,fp16: "
             "UNREACHABLE — the wrapper computed key (67, 65, 33, True, True, 'fp16', 'fp16', 'fp32') for inputs "
             "synthesized from (67, 65, 33, False, False, 'fp16', 'fp16', 'fp16'): the census and the kernel disagree")
-OLD = "nbxtensor.ops.matmul.matmul_kernel::(67, 65, 33, False, False, 'fp16', 'fp16', 'fp16')"
-NEW = "nbxtensor.ops.matmul.matmul_kernel::(67, 65, 33, True, True, 'fp16', 'fp16', 'fp32')"
+OLD = "matmul::(67, 65, 33, False, False, 'fp16', 'fp16', 'fp16')"
+NEW = "matmul::(67, 65, 33, True, True, 'fp16', 'fp16', 'fp32')"
 OTHER = "neurobrix.triton.kernels.ops.baddbmm.baddbmm_kernel::(67, 65, 33, False, False, 'fp16', 'fp16', 'fp16')"
 
 
 def test_it_retires_the_named_key_and_keeps_the_rest_including_the_same_key_text_on_another_kernel():
     named = unreachable_from_logs([_log(LOG_LINE)])
-    assert named == {("matmul_kernel", "(67, 65, 33, False, False, 'fp16', 'fp16', 'fp16')"):
+    assert named == {("matmul", "(67, 65, 33, False, False, 'fp16', 'fp16', 'fp16')"):
                      "(67, 65, 33, True, True, 'fp16', 'fp16', 'fp32')"}
     kept, retired = retire({OLD: {"a": 1}, NEW: {"b": 2}, OTHER: {"c": 3}}, named)
     assert set(retired) == {OLD}
@@ -48,7 +48,7 @@ def test_the_real_run_writes_backup_record_and_doc_and_is_reversible(tmp_path):
     rec = json.loads(next(tmp_path.glob("census_retired_*.json")).read_text())
     assert rec["entries"] == {OLD: {"a": 1}}, "reversible: the retired entry travels with its config"
     assert next(tmp_path.glob("c.json.bak.*")).exists()
-    assert "1 keys retired" in doc.read_text() and "`matmul_kernel` | 1" in doc.read_text()
+    assert "1 keys retired" in doc.read_text() and "`matmul` | 1" in doc.read_text()
 
 
 def _log(text: str) -> Path:

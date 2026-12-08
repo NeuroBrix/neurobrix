@@ -10,7 +10,7 @@ from nbxtensor.ops import autotune_certified as C
 
 from neurobrix.triton.cli_commands import autotune as A
 
-QUAL = "nbxtensor.ops.matmul.matmul_kernel"
+QUAL = "matmul"
 
 
 def _proof(mb):
@@ -21,7 +21,7 @@ def test_a_proof_on_one_class_is_served_on_both_and_a_refused_key_is_not(tmp_pat
     root = tmp_path / "nvidia" / "volta"
     root.mkdir(parents=True)
     k16, k32 = "(1, 2, 3)", "(4, 5, 6)"
-    (root / "matmul_kernel.fp32.json").write_text(json.dumps({
+    (root / "matmul.fp32.json").write_text(json.dumps({
         "kernel": QUAL, "entries": {k16: {"config": {}, "proof": _proof(16384)},
                                     k32: {"config": {}, "proof": _proof(32768)}}}))
     # the 32 GB key is too large for a 16 GB card: refused there by size, never served there by the other class

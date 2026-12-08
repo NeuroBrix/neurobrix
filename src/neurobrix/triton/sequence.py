@@ -2,7 +2,7 @@
 
 Ported from compiled_sequence.py. Same proven logic for arg compilation,
 closure-based resolution, and liveness analysis. Replaces torch.dtype
-with NBXDtype and uses Arena + SymbolResolver for triton mode.
+with DType and uses Arena + SymbolResolver for triton mode.
 
 Zero torch dependency in the hot loop.
 """
@@ -24,11 +24,10 @@ from neurobrix.triton.range_census import observe as _observe_census
 # goes through the multi-device path — printing no advice at all (2026-09-18).
 import numpy as np
 
-from nbxtensor import device as _nbx_device, inspection as _inspection, memory as _nbx_memory
+from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspection, memory as _nbx_memory
+from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory.device_transfer import needs_move, transfer_tensor   # both transfer walkers (args, kwargs)
 from nbxtensor.memory.oom_advice import annotate as _oom_annotate
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
 from nbxtensor.backend.runtime import invalidate_current_device_cache
 from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_drain_policy
 
@@ -213,8 +212,8 @@ class ListArg:
 
 @dataclass(frozen=True)
 class DtypeArg:
-    """Pre-resolved NBXDtype."""
-    dtype: NBXDtype
+    """Pre-resolved DType."""
+    dtype: DType
 
 
 @dataclass(frozen=True)
@@ -262,8 +261,8 @@ def _deferred_drain_context(exc, deferred_bytes: int, drain_cliff: int,
     longer drains the queue and retries (2026-10-11): an OOM is raised, and this line says whether
     the queue stayed inside its price — then the plan under-priced the op's live set — or not.
     Any other failure passes through with nothing appended."""
-    from nbxtensor.memory.allocator import DeviceOOMError
-    if not isinstance(exc, DeviceOOMError):
+    from nbxtensor.errors import OutOfDeviceMemory
+    if not isinstance(exc, OutOfDeviceMemory):
         return ""
     mb = 1024 * 1024
     asked = getattr(exc, "requested", None)
@@ -326,7 +325,7 @@ class TritonSequence(SequenceSteps):
     _replay_advances = True   # this replayed run mirrors the step's advance onto the host's state owners
 
     def __init__(self, dag: dict, device_idx: int = 0,
-                 compute_dtype: NBXDtype = NBXDtype.float16,
+                 compute_dtype: DType = DType.float16,
                  config_constants=None, *, stores_fp64: bool,
                  drain_cliff_bytes: Optional[int] = None):
         self.dag = dag
@@ -357,7 +356,6 @@ class TritonSequence(SequenceSteps):
 
         # Engines
         self._symbol_resolver: Optional[SymbolResolver] = None
-        from nbxtensor.ops.wrappers import has_native_bf16 as _has_bf16
         # graph_dtype: the container's built `torch_dtype` (graph.json top level; a
         # streamed segment and a const-fold sub-graph carry it too) — the AMP_FP32
         # cast-back rule reads it under bf16 compute.
@@ -517,7 +515,7 @@ class TritonSequence(SequenceSteps):
         # Phase -0.35: const_fold partition (optim Phase 2) — R30 mirror
         # of CompiledSequence Phase -0.4: the planner-annotated partition
         # leaves the hot sequence; bind_weights() executes it once
-        # through THIS engine's own op machinery (NBXTensor + Triton).
+        # through THIS engine's own op machinery (Tensor + Triton).
         self._extract_const_fold_partition(tensors, exec_order)
 
         # Phase -0.33: cse (optim Phase 3) — R30 mirror of
@@ -802,8 +800,8 @@ class TritonSequence(SequenceSteps):
         for op in self._ops:
             if any(k in frontier for k in op.kill_slots):
                 op.kill_slots = tuple(k for k in op.kill_slots if k not in frontier)
-        self._invariant = InvariantState(plan, NBXTensor.same_bits, NBXTensor.clone, NBXTensor.shares_storage,
-                                         NBXTensor.data_ptr)
+        self._invariant = InvariantState(plan, Tensor.same_bits, Tensor.clone, Tensor.shares_storage,
+                                         Tensor.data_ptr)
         self._inv_skip = self._invariant.skip_flags(len(self._ops))
 
     def release_invariant_state(self) -> None:
@@ -811,12 +809,12 @@ class TritonSequence(SequenceSteps):
         if getattr(self, "_invariant", None) is not None:
             self._invariant.release()
 
-    def _execute_const_fold(self, weights: Dict[str, "NBXTensor"]) -> None:
+    def _execute_const_fold(self, weights: Dict[str, "Tensor"]) -> None:
         """Run the const_fold partition ONCE and fill the frontier slots.
 
         R30 mirror of the compiled lowering, R33-pure by construction:
         the partition executes through a nested TritonSequence — the
-        same NBXTensor + Triton kernel callables that computed these
+        same Tensor + Triton kernel callables that computed these
         values per-forward before the fold, same device and dtype
         engine configuration.
         """
@@ -2093,7 +2091,7 @@ class TritonSequence(SequenceSteps):
                 _hs = arena[_hs_slot]
                 if _hs is None:
                     raise RuntimeError(f"MoE fused: hidden_states is None ({op_uid})")
-                from nbxtensor.ops.moe_fused import StackedSlabPromotion as _Promote
+                from nbxtensor.memory import StackedSlabPromotion as _Promote
                 _promo = _Promote(_lut.get, _hs._device_idx)
                 _g, _u, _d = _ewl(_stacked_attrs, _promo)
                 _per_call = _promo.per_call
@@ -2186,7 +2184,7 @@ class TritonSequence(SequenceSteps):
         """Ported from compiled_sequence.py:2430. Sets op.device_idx and
         op.needs_transfer from weight placement in the arena.
 
-        Zero3 (CPU offload) interaction: CPU NBXTensors have
+        Zero3 (CPU offload) interaction: CPU Tensors have
         `_device_idx=0` (default placeholder) which matches cuda:0's
         index, so a naive device_idx-only set-intersection would
         classify everything as single-device and skip the multi-device
@@ -2299,10 +2297,10 @@ class TritonSequence(SequenceSteps):
     # pipelining) works in triton mode. Semantics are exactly equivalent
     # on the observable side (arena slot swap, op.device / op.needs_transfer
     # flag updates, block partition by transformer layer). Zero torch
-    # throughout — all manipulations go through NBXTensor.
+    # throughout — all manipulations go through Tensor.
     # ========================================================================
 
-    def rebind_partial(self, partial_map: Dict[str, NBXTensor]) -> List[int]:
+    def rebind_partial(self, partial_map: Dict[str, Tensor]) -> List[int]:
         """Replace a subset of weights in the arena without touching the rest.
 
         Mirror of CompiledSequence.rebind_partial. Used by zero3 to swap
@@ -2313,7 +2311,7 @@ class TritonSequence(SequenceSteps):
         the arena.
 
         Args:
-            partial_map: tensor_id → NBXTensor. Tensor IDs not in
+            partial_map: tensor_id → Tensor. Tensor IDs not in
                 self._tid_to_slot are silently skipped.
 
         Returns:
@@ -2331,7 +2329,7 @@ class TritonSequence(SequenceSteps):
             modified.append(slot)
         return modified
 
-    def _transposed_view(self, tid: str, tensor: NBXTensor) -> NBXTensor:
+    def _transposed_view(self, tid: str, tensor: Tensor) -> Tensor:
         """The `.t()` view of a weight whose aten::t was eliminated, ONE per source tensor (kept in the arena, dropped
         with its weights): binding the same weight again hands the same view back, so a replayed step's restored
         arena is recognised as the bound one (`Arena.restore_from`). A fresh view at every bind or zero3 rebind made
@@ -2375,7 +2373,7 @@ class TritonSequence(SequenceSteps):
                 tensor = arena[ws]
                 if tensor is not None and hasattr(tensor, '_device_idx'):
                     new_dev = tensor._device_idx
-                    # NBXTensor has explicit _device; we must not treat
+                    # Tensor has explicit _device; we must not treat
                     # a CPU tensor with _device_idx=0 as "on cuda:0".
                     is_cpu = getattr(tensor, '_device', 'cuda') == 'cpu'
                     break
@@ -2426,7 +2424,7 @@ class TritonSequence(SequenceSteps):
                 continue
             for ws in op.weight_input_slots:
                 t = self._arena[ws]
-                # CPU NBXTensor — _device attribute is the truth source;
+                # CPU Tensor — _device attribute is the truth source;
                 # _device_idx alone is ambiguous (CPU tensors report 0).
                 if t is not None and getattr(t, '_device', None) == 'cpu':
                     op.device_idx = exec_device_idx
@@ -2541,7 +2539,7 @@ class TritonSequence(SequenceSteps):
         """Pre-compile a single argument to a typed object.
 
         Ported from compiled_sequence._compile_arg — same logic,
-        NBXDtype instead of torch.dtype.
+        DType instead of torch.dtype.
         """
         if arg is None:
             return ScalarArg(None)
@@ -2639,8 +2637,8 @@ class TritonSequence(SequenceSteps):
 
         return arg
 
-    def _parse_dtype(self, dtype_str: str) -> NBXDtype:
-        """Parse dtype string to NBXDtype with Prism remap.
+    def _parse_dtype(self, dtype_str: str) -> DType:
+        """Parse dtype string to DType with Prism remap.
 
         Remaps bf16↔fp16 based on compute_dtype from Prism:
         - compute_dtype=fp16 (V100): bf16 in graph → fp16
@@ -2650,10 +2648,10 @@ class TritonSequence(SequenceSteps):
         s = dtype_str.replace("torch.", "")
         parsed = parse_dtype(s)
         # Remap half-precision types to match hardware
-        if parsed == NBXDtype.bfloat16 and self._compute_dtype == NBXDtype.float16:
-            return NBXDtype.float16
-        if parsed == NBXDtype.float16 and self._compute_dtype == NBXDtype.bfloat16:
-            return NBXDtype.bfloat16
+        if parsed == DType.bfloat16 and self._compute_dtype == DType.float16:
+            return DType.float16
+        if parsed == DType.float16 and self._compute_dtype == DType.bfloat16:
+            return DType.bfloat16
         # fp64/complex128 as the branch holds them (`precision.kernels_carry_fp64.triton`):
         # where the kernels are fp32-max (the elementwise/index kernels read at fp32
         # stride) an explicit fp64 cast in the graph (e.g. the Wan rotary-embedding chain,
@@ -2828,7 +2826,7 @@ class TritonSequence(SequenceSteps):
         if sig is not None:
             self._bound_sig = (sig[0], self._arena.epoch) + sig[2:]
 
-    def bind_weights(self, weights: Dict[str, NBXTensor]):
+    def bind_weights(self, weights: Dict[str, Tensor]):
         """Bind weight tensors to arena slots, then compute per-op devices."""
         # The same weights as the last bind (the same dict, the same tensor objects): every slot already holds them
         # or what a zero3 ratchet installed in their place (it re-installs a block before that block's first op), the
@@ -2841,9 +2839,9 @@ class TritonSequence(SequenceSteps):
         self._bind_weights(weights)
         self._bound_sig = sig
 
-    def _bind_weights(self, weights: Dict[str, NBXTensor]):
+    def _bind_weights(self, weights: Dict[str, Tensor]):
         # A fresh weight bind invalidates every cached seq-dependent-constant
-        # original: they are NBXTensor views into the PREVIOUS bind's
+        # original: they are Tensor views into the PREVIOUS bind's
         # component arena, which is explicitly freed when weights unload
         # (zero3/lazy streaming reloads per request — "setup persists,
         # weights do not"). Re-narrowing from a stale original reads freed
@@ -2877,7 +2875,7 @@ class TritonSequence(SequenceSteps):
                         break
             if tensor is not None:
                 # Pre-transpose weights whose aten::t was eliminated.
-                # .t() is a stride-only view (no copy) on NBXTensor.
+                # .t() is a stride-only view (no copy) on Tensor.
                 if tid in self._pretranspose_weights and tensor.ndim == 2:
                     tensor = self._transposed_view(tid, tensor)
                 self._arena[self._tid_to_slot[tid]] = tensor
@@ -2896,7 +2894,7 @@ class TritonSequence(SequenceSteps):
         self._execute_const_fold(weights)
         self.compute_op_devices()
 
-    def bind_inputs(self, inputs: Dict[str, NBXTensor]):
+    def bind_inputs(self, inputs: Dict[str, Tensor]):
         """Bind input tensors to arena slots.
 
         Casts each input to its expected runtime dtype via the engine
@@ -2919,11 +2917,10 @@ class TritonSequence(SequenceSteps):
                 # component device. Inert when already co-located (single-GPU on the
                 # default device) and for CPU sources (zero3 handles those). R30
                 # mirror of the compiled cross-device input handling.
-                if (hasattr(tensor, "_device_idx")
-                        and tensor._device_idx != self.device_idx
-                        and getattr(tensor, "_device", "cuda") != "cpu"):
-                    from nbxtensor.memory.device_transfer import transfer_tensor
-                    tensor = transfer_tensor(tensor, self.device_idx)
+                if (hasattr(tensor, "device")
+                        and tensor.device.kind != "cpu"
+                        and tensor.device.index != self.device_idx):
+                    tensor = tensor.to_device(self.device_idx)
                 self._arena[slot] = tensor
 
     def _expert_tail_cut(self):
@@ -3112,7 +3109,7 @@ class TritonSequence(SequenceSteps):
         if _live_diag:
             self._run_live_n = getattr(self, "_run_live_n", 0) + 1
             _log.debug(f"[NBX_RUN_LIVE] {self.dag.get('component_name')} run#{self._run_live_n} entry "
-                       f"live={_nbx_memory.memory_allocated(self.device_idx) / 2**20:.0f}MB "
+                       f"live={_nbx_memory.bytes_in_use(self.device_idx) / 2**20:.0f}MB "
                        f"pool={_nbx_memory.pool_cached_bytes(self.device_idx) / 2**20:.0f}MB")
         try:
             # Phase 4a frozen-plan replay (the engine's default, `replay.ENABLED`):
@@ -3181,7 +3178,7 @@ class TritonSequence(SequenceSteps):
             _w.set_activations_fp16_safe(_prev_safe)
             if _live_diag:
                 _log.debug(f"[NBX_RUN_LIVE] {self.dag.get('component_name')} run#{self._run_live_n} exit  "
-                           f"live={_nbx_memory.memory_allocated(self.device_idx) / 2**20:.0f}MB "
+                           f"live={_nbx_memory.bytes_in_use(self.device_idx) / 2**20:.0f}MB "
                            f"pool={_nbx_memory.pool_cached_bytes(self.device_idx) / 2**20:.0f}MB")
 
     def _maybe_trace_nan(self, op: 'CompiledOp', arena) -> None:
@@ -3218,7 +3215,7 @@ class TritonSequence(SequenceSteps):
 
     @staticmethod
     def nbx_tid_stats(tensor, tid: str = "op") -> dict:
-        """Stats for one NBXTensor output for the NBX_DUMP_TIDS diagnostic:
+        """Stats for one Tensor output for the NBX_DUMP_TIDS diagnostic:
         {shape, dtype, is_complex, head10, l2_norm, batch_norms}.
 
         Single source of truth shared by the compiled hot loop
@@ -3278,7 +3275,7 @@ class TritonSequence(SequenceSteps):
             tensor = self._arena[out_slot] if self._arena else None
             if tensor is None:
                 continue
-            # NBXTensor → first 10 floats + norm + shape
+            # Tensor → first 10 floats + norm + shape
             try:
                 new_record = {
                     "component": self.dag.get("component_name", "?"),
@@ -3306,14 +3303,14 @@ class TritonSequence(SequenceSteps):
         """NBX_DUMP_RAW for the Triton engine — ONE brick for its two op loops
         (the compiled sequence below and graph_executor's triton-sequential
         loop). `spec` = "<dir>:<csv of tid/op_uid substrings>"; `get(tid)`
-        returns the NBXTensor for a tid or None. Each matching output is
+        returns the Tensor for a tid or None. Each matching output is
         saved ONCE as `<component>_<tid>.npy` — the ATen branch's sequential
         dump writes `<component>_<tid>.pt` under the same sanitization, so a
         comparator pairs the two files by name.
 
-        R33: the copy crosses the diagnostic boundary through NBXTensor →
+        R33: the copy crosses the diagnostic boundary through Tensor →
         numpy, never through torch (the triton-sequential loop used to
-        `import torch` and call `.cpu()`, a method an NBXTensor does not
+        `import torch` and call `.cpu()`, a method an Tensor does not
         have: the run died on the first matching op — Apple silicon's report,
         2026-09-26). A bf16 output is widened to float32 (exact: bf16 is the
         top half of an fp32) because numpy's 2-byte void carrier cannot be
@@ -3338,7 +3335,7 @@ class TritonSequence(SequenceSteps):
                 continue
             try:
                 _host = tensor.numpy()
-                _np_r.save(fn, bf16_bits_to_f32(_host) if tensor.nbx_dtype == NBXDtype.bfloat16 else _host)
+                _np_r.save(fn, bf16_bits_to_f32(_host) if tensor.nbx_dtype == DType.bfloat16 else _host)
                 _log.debug(f"[NBX_DUMP_RAW triton] {tid} {list(tensor.shape)} "
                            f"-> {fn}")
             except Exception as e:
@@ -3444,7 +3441,7 @@ class TritonSequence(SequenceSteps):
 
         Both output-slot overwrites and kill_slots defer their old tensors
         to a single list, released after a sync at the end of the run.
-        Without this, NBXTensor.__del__ frees GPU memory while async kernels
+        Without this, Tensor.__del__ frees GPU memory while async kernels
         may still be reading from it.
 
         pre_op_callback is accepted for signature parity with the multi-
@@ -3561,14 +3558,14 @@ class TritonSequence(SequenceSteps):
                         f" ptr={getattr(a, '_data_ptr', 0):#x}"
                         f" shape={tuple(getattr(a, '_shape', ()))}"
                         for i, a in enumerate(args)
-                        if isinstance(a, NBXTensor))
+                        if isinstance(a, Tensor))
                     _msg = _oom_annotate(
                         f"Failed at {op.op_uid} ({op.op_type}): {e}{impossible_extent_context(e, args, self._symbol_resolver)}"
                         f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)} | None args at "
                         f"positions {_none_pos} of {len(args)} | NBX args: {_arg_diag}",
                         e,
                         next((tuple(getattr(a, "_shape", ())) for a in args
-                              if isinstance(a, NBXTensor)), None))
+                              if isinstance(a, Tensor)), None))
                     raise RuntimeError(_msg) from e
             # Defer old slot tensors before overwriting — cudaFree is
             # synchronous so immediate release while a kernel may still
@@ -3636,7 +3633,7 @@ class TritonSequence(SequenceSteps):
             # NBX_TRACE_TIDS="tid1,tid2" prints [ALLOC] when a slot for a
             # matching tid receives a tensor, and [KILL] when that slot
             # is killed by op.kill_slots. Refcount snapshot at each event
-            # tells us whether the NBXTensor is held only by the arena
+            # tells us whether the Tensor is held only by the arena
             # (refcount==2: 1 from arena, 1 from sys.getrefcount's own
             # arg) or by some other reference too (refcount>2 = leak).
             # Gate + tid set hoisted to run start (C1).
@@ -3680,7 +3677,7 @@ class TritonSequence(SequenceSteps):
                     arena[s] = None
                 # Python `for` loop variables persist after the loop,
                 # bound to the last iteration's value. If the last
-                # killed slot held a large NBXTensor, `old` retains
+                # killed slot held a large Tensor, `old` retains
                 # that reference across subsequent outer-loop iterations
                 # until the next op with kill_slots rebinds it. On
                 # Sana 4Kpx VAE this leaked an 8 GiB conv::63 tensor
@@ -3693,7 +3690,7 @@ class TritonSequence(SequenceSteps):
 
             # Diagnostic: NBX_FORCE_GC=N forces Python gc.collect() every N
             # ops to test if the live_tracked watermark gap is from stale
-            # Python references holding NBXTensor __del__ from firing.
+            # Python references holding Tensor __del__ from firing.
             # Per-op (N=1) is too slow for production but useful for diag.
             # Gate hoisted to run start (C1).
             if _gc_int > 0 and op_idx % _gc_int == 0:
@@ -3823,7 +3820,7 @@ class TritonSequence(SequenceSteps):
                         f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)} | None args at "
                         f"positions {_none_pos} of {len(args)}", e,
                         next((tuple(getattr(a, "_shape", ())) for a in args
-                              if isinstance(a, NBXTensor)), None))) from e
+                              if isinstance(a, Tensor)), None))) from e
             else:
                 # SLOW PATH: transfer inputs to target device
                 target = op.device_idx
@@ -3842,7 +3839,7 @@ class TritonSequence(SequenceSteps):
                         f"Failed at {op.op_uid} ({op.op_type}): {e}{impossible_extent_context(e, args, self._symbol_resolver)}"
                         f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)}", e,
                         next((tuple(getattr(a, "_shape", ())) for a in args
-                              if isinstance(a, NBXTensor)), None))) from e
+                              if isinstance(a, Tensor)), None))) from e
 
             # Defer any tensors currently in the output slots before overwriting.
             for s in op.output_slots:
@@ -3904,7 +3901,7 @@ class TritonSequence(SequenceSteps):
 
     @staticmethod
     def _find_cuda_arg(args) -> 'Optional[int]':
-        """Return the device_idx of the first CUDA NBXTensor in args (scanning
+        """Return the device_idx of the first CUDA Tensor in args (scanning
         nested lists/tuples one level deep), or None if args contains no
         CUDA tensor.
 
@@ -3912,7 +3909,7 @@ class TritonSequence(SequenceSteps):
         promote CPU args if there's already a CUDA arg in the list. For
         metadata ops (aten::t, view, reshape, permute) on a CPU weight
         with no CUDA activation, this returns None → no promotion → the
-        op runs as a pure-Python NBXTensor view on the CPU weight, which
+        op runs as a pure-Python Tensor view on the CPU weight, which
         is correctness-equivalent to the native `cpu_weight.t()` path
         and crucially avoids allocating a 3-MB GPU temp per call (which
         is then retained by the view's _base chain in the arena,
@@ -3920,20 +3917,20 @@ class TritonSequence(SequenceSteps):
         mechanism documented in LEAK_PINPOINT_REPORT.md).
         """
         for a in args:
-            if isinstance(a, NBXTensor) and getattr(a, '_device', 'cuda') == 'cuda':
+            if isinstance(a, Tensor) and getattr(a, '_device', 'cuda') == 'cuda':
                 return a._device_idx
             if isinstance(a, (list, tuple)):
                 for item in a:
-                    if isinstance(item, NBXTensor) and getattr(item, '_device', 'cuda') == 'cuda':
+                    if isinstance(item, Tensor) and getattr(item, '_device', 'cuda') == 'cuda':
                         return item._device_idx
         return None
 
     def _transfer_args(self, args, target_dev: int):
-        """Transfer NBXTensor args to target CUDA device.
+        """Transfer Tensor args to target CUDA device.
 
         Handles both cross-GPU (D2D) and CPU-offload (H2D via zero3).
 
-        Zero3 metadata-op preservation: if ALL NBXTensor args are CPU
+        Zero3 metadata-op preservation: if ALL Tensor args are CPU
         (no CUDA tensor in the list), returns args unchanged instead
         of promoting. Matches native compiled_sequence behavior — the
         slow path only promotes CPU→GPU when compute on GPU is actually
@@ -3951,12 +3948,12 @@ class TritonSequence(SequenceSteps):
 
         new_args = []
         for a in args:
-            if isinstance(a, NBXTensor) and needs_move(a, target_dev):
+            if isinstance(a, Tensor) and needs_move(a, target_dev):
                 new_args.append(transfer_tensor(a, target_dev))
             elif isinstance(a, (list, tuple)):
                 moved = [
                     transfer_tensor(item, target_dev)
-                    if isinstance(item, NBXTensor) and needs_move(item, target_dev)
+                    if isinstance(item, Tensor) and needs_move(item, target_dev)
                     else item
                     for item in a
                 ]
@@ -3966,10 +3963,10 @@ class TritonSequence(SequenceSteps):
         return new_args
 
     def _transfer_kwargs(self, kwargs, target_dev: int):
-        """Transfer NBXTensor kwargs to target CUDA device (the library's transfer, imported for the module)."""
+        """Transfer Tensor kwargs to target CUDA device (the library's transfer, imported for the module)."""
         new_kw = {}
         for k, v in kwargs.items():
-            if isinstance(v, NBXTensor) and needs_move(v, target_dev):
+            if isinstance(v, Tensor) and needs_move(v, target_dev):
                 new_kw[k] = transfer_tensor(v, target_dev)
             else:
                 new_kw[k] = v

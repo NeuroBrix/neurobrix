@@ -59,8 +59,8 @@ def test_table_rows_carry_the_op_and_keep_the_op_less_key():
     from tests.unit.workshop_configuration import the_workshop_configuration
     with the_workshop_configuration():
         import certified_census as CC
-    k1 = "nbxtensor.ops.matmul.matmul_kernel::(19, 2048, 2048, True, True, 'fp16', 'fp16', 'fp16')"
-    k2 = "nbxtensor.ops.matmul.matmul_kernel::(23, 2048, 2048, True, True, 'fp16', 'fp16', 'fp16')"
+    k1 = "matmul::(19, 2048, 2048, True, True, 'fp16', 'fp16', 'fp16')"
+    k2 = "matmul::(23, 2048, 2048, True, True, 'fp16', 'fp16', 'fp16')"
     rows = CC.table_rows("M", "sha", "triton", 16384, [k1, k2],
                          [("aten.mm::7", k1), ("aten.mm::9", k1)])
     got = sorted((r["key"][:4], tuple(r["ops"]), tuple(r["rungs_mb"])) for r in rows)

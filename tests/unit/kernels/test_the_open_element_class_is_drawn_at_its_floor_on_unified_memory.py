@@ -12,7 +12,7 @@ from neurobrix.triton.kernels import autotune_certify as A
 from nbxtensor.ops.oracles import fp64 as F
 from nbxtensor.ops.autotune_bucket import class_floor
 
-EW = "nbxtensor.ops.elementwise_launch.ew_launch_kernel"
+EW = "elementwise.launch"
 UNIFIED = 19 * 1024 ** 3
 LADDER = [(65536, 65536), (1048576, 1048576), (16777216, 16777216), (None, 68719476736)]
 
@@ -27,12 +27,12 @@ def profile(monkeypatch):
 
 def test_a_class_whose_top_fits_is_drawn_at_its_top(profile):
     key = (16777216, "fp32", "fp32")
-    assert A._unified_padded_row(EW, None, key, UNIFIED, "ew_launch_kernel") == key
+    assert A._unified_padded_row(EW, None, key, UNIFIED) == key
 
 
 def test_the_open_class_is_drawn_and_priced_at_its_floor(profile):
     key = (68719476736, "fp32", "fp32")
-    drawn = A._unified_padded_row(EW, None, key, UNIFIED, "ew_launch_kernel")
+    drawn = A._unified_padded_row(EW, None, key, UNIFIED)
     assert drawn == (class_floor("elements", 68719476736),) + key[1:] and drawn[0] == 16777217, drawn
     A._refuse_unified(EW, None, drawn, UNIFIED)
 
@@ -60,7 +60,7 @@ def test_a_windowed_oracle_keeps_only_its_windows_rows_on_the_host():
     # the Mac's re-proof (2026-11-07): softmax 2 621 440 x 1 024 fp32 held its 10 GB host draw whole for an oracle that
     # reads three windows; the price counts the windows' rows, and the oracle computes the same numbers from them
     import numpy as np
-    SM = "nbxtensor.ops.attention_wrappers.softmax_forward_kernel"
+    SM = "softmax.forward"
     key = (2621440, 1024, False, "fp32", "fp32")
     pr = A.price_key(SM, None, key)
     whole = 2621440 * 1024 * 4

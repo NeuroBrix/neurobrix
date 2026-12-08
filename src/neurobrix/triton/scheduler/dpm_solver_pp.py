@@ -4,16 +4,15 @@ core/module/scheduler/diffusion/dpm_solver_pp.py.
 Same algorithm, byte-for-byte coefficient math, but: the noise schedule is numpy
 (CPU, init-time), every per-step coefficient (sigma_t, alpha_t, lambda, h, r0,
 exp/log) is a Python float, and the only tensor operands (sample, model_output)
-are NBXTensor — whose +,-,*,/ dispatch to triton kernels. No torch anywhere.
+are Tensor — whose +,-,*,/ dispatch to triton kernels. No torch anywhere.
 
 Coefficients are computed in fp64/float (numpy/math) exactly like diffusers'
-fp32 lambda/sigma path; the NBXTensor latent keeps its own dtype.
+fp32 lambda/sigma path; the Tensor latent keeps its own dtype.
 """
 import math
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType, Tensor
 from .noise_schedules import (
     get_beta_schedule, betas_to_alphas_cumprod, alphas_cumprod_to_sigmas,
     get_timesteps_linspace, sigma_to_alpha_sigma_t,
@@ -21,7 +20,7 @@ from .noise_schedules import (
 
 
 class TritonDPMSolverPPScheduler:
-    """Zero-torch DPM-Solver++ multistep scheduler (NBXTensor latents)."""
+    """Zero-torch DPM-Solver++ multistep scheduler (Tensor latents)."""
 
     def __init__(self, config: dict):
         self.config = config
@@ -45,7 +44,7 @@ class TritonDPMSolverPPScheduler:
 
         self.num_inference_steps = None
         self._ts_np = None              # np.int64 [N] — internal indexing/argmin
-        self.timesteps = None           # list[NBXTensor [1]] — exposed to the loop/CFG
+        self.timesteps = None           # list[Tensor [1]] — exposed to the loop/CFG
         self.sigmas = None              # np.float64 [N+1] (zero appended)
         self._step_index = None
         self.model_outputs = [None] * self.solver_order
@@ -71,17 +70,17 @@ class TritonDPMSolverPPScheduler:
             self.sigmas = alphas_cumprod_to_sigmas(self.alphas_cumprod[idx])
         # append zero sigma for the final step
         self.sigmas = np.concatenate([self.sigmas, np.zeros(1, dtype=np.float64)])
-        # Expose timesteps as 0/1-dim NBXTensor scalars (the triton pipeline —
+        # Expose timesteps as 0/1-dim Tensor scalars (the triton pipeline —
         # loop iterator, CFG, components — expects tensor-like timesteps, the way
         # the PyTorch path got torch tensors). numpy stays internal (_ts_np).
-        self.timesteps = [NBXTensor.from_numpy(np.array([int(t)], dtype=np.int64))
+        self.timesteps = [Tensor.from_numpy(np.array([int(t)], dtype=np.int64))
                           for t in self._ts_np]
         self._step_index = None
         self.model_outputs = [None] * self.solver_order
         self.lower_order_nums = 0
 
     def _init_step_index(self, timestep):
-        ts = int(timestep.item()) if isinstance(timestep, NBXTensor) else int(timestep)
+        ts = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)
         diffs = np.abs(self._ts_np - ts)
         self._step_index = int(diffs.argmin())
 
@@ -89,8 +88,8 @@ class TritonDPMSolverPPScheduler:
     def step_index(self):
         return self._step_index
 
-    # ---- model-output conversion (NBXTensor) ----
-    def convert_model_output(self, model_output: NBXTensor, sample: NBXTensor) -> NBXTensor:
+    # ---- model-output conversion (Tensor) ----
+    def convert_model_output(self, model_output: Tensor, sample: Tensor) -> Tensor:
         sigma = float(self.sigmas[self._step_index])
         alpha_t, sigma_t = sigma_to_alpha_sigma_t(sigma, self.use_flow_sigmas)
         pt = self.prediction_type
@@ -104,8 +103,8 @@ class TritonDPMSolverPPScheduler:
             return sample - model_output * sigma_t
         raise RuntimeError(f"ZERO FALLBACK: unknown prediction_type '{pt}'")
 
-    # ---- updates (scalar coeffs + NBXTensor) ----
-    def _first_order(self, model_output: NBXTensor, sample: NBXTensor) -> NBXTensor:
+    # ---- updates (scalar coeffs + Tensor) ----
+    def _first_order(self, model_output: Tensor, sample: Tensor) -> Tensor:
         sigma_t_raw = float(self.sigmas[self._step_index + 1])
         sigma_s_raw = float(self.sigmas[self._step_index])
         if sigma_t_raw == 0:
@@ -117,7 +116,7 @@ class TritonDPMSolverPPScheduler:
             return sample * (sigma_t / sigma_s) - model_output * (alpha_t * (math.exp(-h) - 1.0))
         return sample * (alpha_t / alpha_s) - model_output * (sigma_t * (math.exp(h) - 1.0))
 
-    def _second_order(self, model_output_list, sample: NBXTensor) -> NBXTensor:
+    def _second_order(self, model_output_list, sample: Tensor) -> Tensor:
         sigma_t_raw = float(self.sigmas[self._step_index + 1])
         sigma_s0_raw = float(self.sigmas[self._step_index])
         sigma_s1_raw = float(self.sigmas[self._step_index - 1])
@@ -153,7 +152,7 @@ class TritonDPMSolverPPScheduler:
         raise RuntimeError(f"ZERO FALLBACK: unknown solver_type '{self.solver_type}'")
 
     # ---- step ----
-    def step(self, model_output: NBXTensor, timestep, sample: NBXTensor,
+    def step(self, model_output: Tensor, timestep, sample: Tensor,
              return_dict: bool = True, **kwargs):
         if self.num_inference_steps is None:
             raise RuntimeError("ZERO FALLBACK: set_timesteps() before step()")
@@ -175,7 +174,7 @@ class TritonDPMSolverPPScheduler:
             self.model_outputs[i] = self.model_outputs[i + 1]
         self.model_outputs[-1] = model_output
 
-        sample = sample.to(NBXDtype.float32)
+        sample = sample.to(DType.float32)
         if self.solver_order == 1 or self.lower_order_nums < 1 or lower_order_final:
             prev = self._first_order(model_output, sample)
         else:
@@ -188,7 +187,7 @@ class TritonDPMSolverPPScheduler:
         self._step_index += 1
         return {"prev_sample": prev} if return_dict else prev
 
-    def scale_model_input(self, sample: NBXTensor, timestep) -> NBXTensor:
+    def scale_model_input(self, sample: Tensor, timestep) -> Tensor:
         return sample
 
     @property

@@ -506,6 +506,27 @@ def cuda_arch_compat_note(target_arch: str, build_archs: Any) -> Optional[str]:
     return f"runs via sm_{best_cc}+PTX" if best_ptx else f"runs via sm_{best_cc} binary"
 
 
+#: A twin's answer that the plan asked of it installs the OTHER branch (`resolve_runtime_plan` then asks that twin).
+#: The Triton twin gives it for a PyTorch target: the validated torch release is the PyTorch branch's, never named on
+#: the Triton side.
+OTHER_BRANCH = "other_branch"
+_TWIN_MODE = {"triton": "triton", "pytorch": "compiled"}
+
+
+def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] = None,
+                         requested_branch: Optional[str] = None) -> SetupPlan:
+    """The setup plan, by the twin of the branch it installs: the twin of the branch this process runs answers, and a
+    twin whose answer is `OTHER_BRANCH` hands the plan to the other twin, asked for that branch by name."""
+    from neurobrix import branch_door
+    plan = branch_door.module("core.runtime", "setup_resolver",
+                              mode=_TWIN_MODE[branch_door.side()]).resolve_runtime_plan(probe, matrix, requested_branch)
+    if plan.action != OTHER_BRANCH:
+        return plan
+    return branch_door.module("core.runtime", "setup_resolver",
+                              mode=_TWIN_MODE[plan.target_branch]).resolve_runtime_plan(probe, matrix,
+                                                                                        plan.target_branch)
+
+
 # SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.setup_resolver, neurobrix.triton.core.runtime.setup_resolver),
 # read through the branch door on first use
 from neurobrix.branch_door import forward  # noqa: E402
