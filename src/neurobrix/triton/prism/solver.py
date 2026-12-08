@@ -67,7 +67,7 @@ class PlanNotComputable(RuntimeError):
 
 
 from neurobrix.triton.prism.memory_estimator import compute_dtype_factor
-from neurobrix.core.config import get_prism_defaults
+from neurobrix.core.config import engine_facts, get_prism_defaults
 from nbxtensor.dtype import itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from nbxtensor.ops import tiling_sizes as _ts
@@ -5312,16 +5312,14 @@ class PrismSolver:
             if dev.has_unified_memory:
                 return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(dev.memory_mb),
                                      source="census shadow: the profile's capacity")
-            # a dedicated card in the shadow: the card AS A RUN READS IT, from the profile's measured runtime facts —
-            # the plan the census derives keys from is the plan the run makes (rule 4: the coverage check's plan)
+            # the card AS A RUN READS IT (its profile's runtime facts): the census plans what the run plans (rule 4)
             total, ctx = getattr(dev, "runtime_total_mb", None), getattr(dev, "runtime_context_mb", None)
             if total is None or ctx is None:
                 raise ProfileFactMissing(
                     f"ZERO FALLBACK: the census shadow plans {dev.get_device_string()} as a run reads it, and the profile "
                     f"carries no measured runtime_total_mb / runtime_context_mb for it: {CONTEXT_REMEDY}")
-            return DeviceReading(kind="device", capacity_mb=float(total), free_mb=float(total) - float(ctx),
-                                 own_context_mb=float(ctx), measured=True,
-                                 source="census shadow: the profile's measured runtime total and context")
+            return DeviceReading(kind="device", **engine_facts.declared_card_reading(
+                dev, float(total), "census shadow", ProfileFactMissing, CONTEXT_REMEDY))
         if dev.has_unified_memory:
             free = float(host.available_mb) if getattr(host, "measured", False) else float(capacity)
             # A plan taken under a PROFILE may not assume more host memory than that profile
@@ -5395,9 +5393,9 @@ class PrismSolver:
                 over = r.capacity_mb - float(total)
                 r = dataclasses.replace(r, capacity_mb=float(total), free_mb=max(0.0, r.free_mb - over))
             return r
-        except NoGpuRuntime:              # a plan for a target profile on a host with no GPU runtime: its card, unmeasured
-            return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(capacity),
-                                 measured=False, source="no GPU runtime on this host: the profile's capacity, unmeasured")
+        except NoGpuRuntime:              # a target profile planned on a host with no GPU runtime: its card as declared
+            return DeviceReading(kind="device", **engine_facts.declared_card_reading(
+                dev, capacity, "no GPU runtime on this host", ProfileFactMissing, CONTEXT_REMEDY))
 
     @staticmethod
     def _less_the_system_share(profile, installed: float) -> float:
