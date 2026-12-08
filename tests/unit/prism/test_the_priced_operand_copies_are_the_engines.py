@@ -1,11 +1,12 @@
 """The operand copies Prism prices (`runtime_widths.operand_casts`) are the ones each engine's dtype wrapper makes.
 
 Prism cannot call a wrapper (the ATen one imports torch; a Triton one needs a device), so it MIRRORS their choice of
-copies. This file is the drift door: each engine's own wrapper — `DtypeEngine.compile_op` (core/dtype/engine.py) and
-`TritonDtypeEngine.wrap_op` (triton/dtype.py) — is handed real tensors and a spy kernel; every operand the spy
-receives as ANOTHER object than the one passed is a copy, at the dtype it arrives in. Prism's list for the same op,
-over the same operand dtypes, must be that list. The self-managed Triton wrappers (mm, bmm, addmm, conv2d) align their
-operands inside the kernel wrapper by `launch_keys` functions that Prism calls itself: not mirrored, not tested here.
+copies. This file is the drift door: each engine's own wrapper — `DtypeEngine.compile_op`
+(pytorch/core/dtype/engine.py) and `TritonDtypeEngine.wrap_op` (triton/dtype.py) — is handed real tensors and a spy
+kernel; every operand the spy receives as ANOTHER object than the one passed is a copy, at the dtype it arrives in.
+Prism's list for the same op, over the same operand dtypes, must be that list. The self-managed Triton wrappers (mm,
+bmm, addmm, conv2d) align their operands inside the kernel wrapper by `launch_keys` functions that Prism calls itself:
+not mirrored, not tested here.
 
 What it would do if the mirror drifted: a class whose wrapper changes (an op moved between AMP sets, a promote
 threshold changed, the squaring guard dropped) gives a list that differs — red, naming the op.
@@ -14,10 +15,16 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_dtypes
+from neurobrix.pytorch.prism import runtime_widths as pytorch_widths
+from neurobrix.triton.prism import runtime_widths as triton_widths
 
 torch = pytest.importorskip("torch")
-NONE = conservative_contract("test: no contract")
+
+
+def _widths(engine):
+    """The Prism that prices `engine`: the Triton branch's for the Triton engines, the PyTorch branch's for the ATen
+    ones (the PyTorch resolver refuses a Triton engine by name)."""
+    return triton_widths if engine in triton_widths.TRITON_ENGINES else pytorch_widths
 
 # (op_type, operand dtypes, the same tensor twice)
 CASES = [
@@ -43,8 +50,9 @@ def _prism(op_type, dtypes, same, engine):
     dag = {"tensors": T, "ops": {"op::0": op}, "execution_order": ["op::0"], "input_tensor_ids": sorted(set(ins)),
            "output_tensor_ids": ["out"], "torch_dtype": "float16"}
     casts = {}
-    runtime_dtypes(dag, "float16", engine, has_native_bf16=False, attention_operands="narrowest", contract=NONE,
-                   stores_fp64=False, casts=casts)
+    rw = _widths(engine)
+    rw.runtime_dtypes(dag, "float16", engine, has_native_bf16=False, attention_operands="narrowest",
+                      contract=rw.conservative_contract("test: no contract"), stores_fp64=False, casts=casts)
     return sorted((ins.index(t) if not same else 0, d) for t, d in casts.get("op::0", []))
 
 
@@ -68,7 +76,7 @@ def _dtype(x):
 @pytest.mark.parametrize("op_type,dtypes,same", CASES, ids=[f"{c[0]}:{'/'.join(c[1])}{':same' if c[2] else ''}"
                                                           for c in CASES])
 def test_the_compiled_engine_s_copies_are_priced(op_type, dtypes, same):
-    from neurobrix.core.dtype.engine import DtypeEngine
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     eng = DtypeEngine(torch.float16, graph_dtype=torch.float16)
     if same:
         t = torch.zeros(4, 4, dtype=getattr(torch, dtypes[0]))
@@ -77,6 +85,15 @@ def test_the_compiled_engine_s_copies_are_priced(op_type, dtypes, same):
         args = tuple(torch.zeros(4, 4, dtype=getattr(torch, d)) for d in dtypes)
     got = _spied(lambda f: eng.compile_op(op_type, f, {}, "op::0"), args)
     assert _prism(op_type, dtypes, same, "compiled") == got, f"{op_type} {dtypes}: Prism vs the engine's {got}"
+
+
+@pytest.mark.parametrize("engine", ["triton", "triton_sequential"])
+def test_a_triton_engine_s_copies_are_priced_by_triton_prism(engine):
+    # no device: the pricing side alone. The PyTorch resolver refuses a Triton engine by name, so a Triton case handed
+    # to it raised before the GPU test below could compare anything. Each engine reads its own rules: a Triton mm
+    # aligns its operands inside the kernel wrapper (no copy priced), the compiled one widens both fp16 operands.
+    assert _prism("aten::mm", ["float16", "float16"], False, engine) == []
+    assert _prism("aten::mm", ["float16", "float16"], False, "compiled") == [(0, "float32"), (1, "float32")]
 
 
 def _cuda() -> bool:

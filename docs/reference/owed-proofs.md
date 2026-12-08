@@ -1098,7 +1098,7 @@ PIXEL-UNSHUFFLE upscaler. `aten.view::0` targets `[s0, 3, 32, 2, 32, 2]` (32 = b
 and `aten._unsafe_view::0` targets `[s0, 12, 32, 32]` — the spatial dims enter as H/2, W/2
 at the pixel-unshuffle positions, NOT as H, W. The census confirms s1/s2 (height/width) are
 `never_carried`, first broken here. The spatial-promotion pass
-(`triton/promotion._spatial_promotion_pass`) matches H/W at shape positions [-1]/[-2]
+(`core/runtime/graph/promotion._spatial_promotion_pass`) matches H/W at shape positions [-1]/[-2]
 against the BUILD-TIME H/W (64); the pixel-unshuffle `32` (=64/2) matches neither, so it is left
 frozen (MEASURED: view::0 args byte-identical before and after the pass). With the spatial
 frozen at 32, the batch symbol `s0` (build-time value 1) inflates to 49 to absorb the runtime
@@ -1582,7 +1582,7 @@ is the request large enough to tile. The Mac's census in bucketed form should ru
 flag once the Apple profile declares its ladder.
 
 **Where the shadow's value-reading fixes live** (the Mac aligns on them, never rewrites):
-`src/neurobrix/kernels/census.py::install` — an integer read answers 1 and a host read ones; a
+`src/neurobrix/triton/census.py::install` — an integer read answers 1 and a host read ones; a
 value born on the host (`NBXTensor.from_numpy`) is kept and read back as written; the lazy
 strategy's execution device resolves to the shadow's card; `device_utils` rebound to no-ops in
 every loaded module; the dual-AR sampler draws token 0; a key with a negative extent is refused.
@@ -2945,7 +2945,7 @@ upcast.** `Flex.1-alpha`'s manifest declares `dtype: bfloat16`, and the RACK's f
 bf16 ones (16 977 MB for an ~8B transformer is 2 bytes/param). This machine's are the fp32
 ones.
 
-**Not yet followed past `MemoryBreakdown.weight_bytes`** — certification is running and a
+**Not yet followed past `ComponentMemory.weight_bytes`** — certification is running and a
 half-followed mechanism is worse than a measured ratio. What is claimed is the 2.000×, measured
 on one model at one budget on two machines.
 

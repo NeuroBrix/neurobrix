@@ -15,6 +15,7 @@ from pathlib import Path
 
 from neurobrix import __version__
 from neurobrix.cli.engine_choice import add_engine_flags
+from neurobrix import branch_door
 
 # The top-level help's closing lines.
 EPILOG = """
@@ -242,6 +243,49 @@ _REPROVE_EPOCH_HELP = ('re-prove, into the draft tree --out (required, apart fro
                        '(tools/certified_epoch_stamp.py replaces a shipped file from the draft)')
 
 
+def _add_plan_subparser(subparsers):
+    """Register `neurobrix plan <target>` (pre-download & weight-free Prism plan)."""
+    p = subparsers.add_parser(
+        'plan',
+        help='Compute a Prism execution plan without downloading or loading weights',
+        description='Plan memory placement and strategy from a local .nbx, installed model, '
+                    'plan-inputs JSON, or Hub model slug.',
+    )
+    p.add_argument('target', nargs='?', default=None,
+                   help='Local .nbx path, installed model, plan-inputs JSON, or Hub org/name slug')
+    p.add_argument('--plan-inputs', default=None, dest='plan_inputs', metavar='PATH_OR_URL',
+                   help='Path or URL to a compact plan-inputs JSON payload')
+    p.add_argument('--registry', default=None, help='Registry base URL (default: https://neurobrix.org)')
+    p.add_argument('--hub', action='store_true', default=False,
+                   help='Fetch plan-inputs from the Hub even if the model is installed locally')
+    p.add_argument('--hardware', default=None, help='Target hardware profile ID (default: auto-detect)')
+    add_engine_flags(p)
+    from neurobrix.cli.slow_consent import add_accept_slow_argument
+    add_accept_slow_argument(p)   # the engine switch's consent, as `run` asks it
+    p.add_argument('--height', type=int, default=None, help='Planned output height in pixels')
+    p.add_argument('--width', type=int, default=None, help='Planned output width in pixels')
+    p.add_argument('--steps', type=int, default=None, help='Planned denoising/inference steps')
+    p.add_argument('--num-frames', type=int, default=None, dest='num_frames', help='Planned video frame count')
+    p.add_argument('--fps', type=int, default=None, help='Planned video fps')
+    p.add_argument('--max-tokens', type=int, default=None, dest='max_tokens', help='Planned max decode tokens')
+    p.add_argument('--max-context', type=int, default=None, dest='max_context', help='Planned max KV context')
+    p.add_argument('--batch-size', type=int, default=None, dest='batch_size', help='Planned batch size')
+    p.add_argument('--mode', default=None, help='Planned execution mode for multimodal models')
+    p.add_argument('--dtype', default=None, help='Planned compute dtype override')
+    p.add_argument('--prompt', default=None, help='Optional prompt for prompt-token sizing')
+    p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')
+    p.add_argument('--audio', default=None, help='Optional input audio path')
+    p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
+                   help='Disable vendor resolution binning when sizing')
+    p.add_argument('--json', action='store_true',
+                   help='Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr')
+
+def _add_extra_subparsers(subparsers):
+    _add_setup_subparser(subparsers)
+    _add_plan_subparser(subparsers)
+    _add_upscale_subparser(subparsers)
+
+
 def _add_setup_subparser(subparsers):
     """Register `neurobrix setup` (hardware-aware PyTorch / Triton Metal runtime installer)."""
     p = subparsers.add_parser(
@@ -256,7 +300,6 @@ def _add_setup_subparser(subparsers):
     p.add_argument('--plan-only', action='store_true', dest='plan_only', help='Print plan and exit without installing')
     p.add_argument('--json', action='store_true', help='Emit the resolved plan as JSON on stdout')
     p.add_argument('--force-detect', action='store_true', dest='force_detect', help='Re-probe hardware and refresh cache')
-
 
 
 def _add_clean_subparser(subparsers):
@@ -699,9 +742,7 @@ Validation levels:
     validate_parser.add_argument('--json', action='store_true', help='Output results as JSON')
     validate_parser.add_argument('--verbose', '-v', action='store_true', help='Show detailed info')
 
-    _add_setup_subparser(subparsers)
-
-    _add_upscale_subparser(subparsers)
+    _add_extra_subparsers(subparsers)
     for name, sub in subparsers.choices.items():
         if not any('-v' in a.option_strings for a in sub._actions):    # `validate` keeps its own -v
             _add_verbose(sub)
@@ -715,11 +756,15 @@ def _utf8_streams(*streams) -> None:
     """stdout and stderr in UTF-8 wherever the platform's default is another code page (Windows' cp1252 when piped or
     redirected): a generated character outside it ended the run in UnicodeEncodeError."""
     for stream in streams:
-        if (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8" and hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        enc = (getattr(stream, "encoding", "") or "").lower().replace("_", "-")
+        if enc not in ("utf-8", "utf8") and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
 
 
-#: the loggers the engine's command line owns (nbxtensor/terminal.py configures them)
+#: the loggers the engine's command line owns (neurobrix/cli/terminal.py configures them)
 LOGGERS = ("neurobrix", "nbxtensor")
 
 
@@ -738,6 +783,7 @@ CALLED = {
     'stop': ('serve', 'cmd_stop'),
     'validate': ('validate', 'cmd_validate'),
     'setup': ('setup', 'cmd_setup'),
+    'plan': ('plan', 'cmd_plan'),
     'upscale': ('upscale', 'cmd_upscale'),
 }
 
@@ -758,7 +804,7 @@ def _build_parser(show_dev: bool):
 def main():
     """Main entry point."""
     _utf8_streams(sys.stdout, sys.stderr)
-    from nbxtensor import terminal
+    from neurobrix.cli import terminal
     from neurobrix.core.paths import PathNotConfigured
 
     def _configure(verbose: int, as_json: bool) -> None:
@@ -779,9 +825,10 @@ def main():
     if os.environ.get("NBX_CENSUS") == "1":
         # The certification census (kernels/census.py): this process becomes a shadow —
         # no device memory, no launch, no value, no weight file — and records every key
-        # the dispatch would hand the launcher. Installed before any engine import.
+        # the dispatch would hand the launcher. Only requested here: the Triton branch's
+        # start-up installs it when the branch is chosen, before any of its own services.
         from neurobrix.kernels import census as _census
-        _census.install(hardware=getattr(args, "hardware", None))
+        _census.request(hardware=getattr(args, "hardware", None))
     # the update notice from the cache and the local metadata only; the index is asked by a detached child
     importlib.import_module("neurobrix.cli.update_check").warn(args)
 
@@ -830,39 +877,47 @@ def main():
     except PathNotConfigured as e:
         _fail_path(e)
     except FileNotFoundError as e:
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except ValueError as e:
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except (PyTorchBranchNotInstalledError, TritonBranchNotInstalledError) as e:
         # An engine asked for where its branch (torch, triton) is not installed: the named message, never a traceback dump
-        _fail(e, trace=False)
+        fail(e, trace=False)
     except ModuleNotFoundError as e:
         if (e.name or "").split(".")[0] != "torch":
-            _fail(e, unexpected=True)
+            fail(e, unexpected=True)
         # a PyTorch-engine path that imports torch before any mode check: the same message, never a traceback dump
         from neurobrix.core.runtime.engines import torch_missing_message
-        _fail(torch_missing_message(f'neurobrix {args.command}'), trace=False)
+        fail(torch_missing_message(f'neurobrix {args.command}'), trace=False)
     except Exception as e:
-        _fail(e, unexpected=True)
+        fail(e, unexpected=True)
 
 
 def _fail_path(e) -> None:
     """A configured location that does not exist (`core.paths.PathNotConfigured`): one line and its remedy."""
     from neurobrix.core.paths import InvalidPath
     msg = str(e) if isinstance(e, InvalidPath) else f"{e} Create or mount that directory, or change the setting that names it."
-    _fail(msg, trace=False, exc=e)
+    fail(msg, trace=False, exc=e)
 
 
-def _fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = "", drain=None) -> None:
+def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = "", drain=None) -> None:
     """An error said once on stderr, `Error: <cause>` (its remedy in the cause's text, or a missing compiler named:
     nbxtensor's install_help); the traceback under -vv. Exit 1. `drain`: the engine's device drained first, so a device
     error reported late (Metal) is said here, once, not raised by torch's allocator at exit (SIGABRT)."""
-    try: drain and drain()
-    except Exception as late: e = RuntimeError(f"{e} — the device then reported: {late}")
-    from nbxtensor import terminal
-    from nbxtensor.backend.install_help import compiler_missing
-    log = __import__("logging").getLogger("neurobrix.cli")
-    named = None if isinstance(e, str) else compiler_missing(e)
+    try:
+        drain and drain()
+    except Exception as late:
+        e = RuntimeError(f"{e} — the device then reported: {late}")
+    from neurobrix.core.slow_consent import engine_switch_question
+    if not isinstance(e, str) and engine_switch_question(e, "model") is not None:
+        e, trace, unexpected = str(e), False, False      # a named refusal (the CPU plan is another engine's), said once
+    import logging
+    from neurobrix.cli import terminal
+    log = logging.getLogger("neurobrix.cli")
+    named = None
+    if not isinstance(e, str) and "nbxtensor" in sys.modules:
+        compiler_missing = branch_door.library("nbxtensor.backend.install_help", "compiler_missing")
+        named = compiler_missing(e)
     log.error(f"Error: {named or what + (type(e).__name__ + ': ' if unexpected and not isinstance(e, str) else '') + str(e)}")
     if terminal.tracebacks() and (exc or not isinstance(e, str)):
         log.debug("Traceback:", exc_info=exc or e)

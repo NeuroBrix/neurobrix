@@ -78,13 +78,13 @@ def test_no_count_is_read_from_a_profile_or_the_system_file(W):
 
 def test_the_loaders_read_it_when_they_load_never_at_import(W):
     import importlib
-    for mod in ("neurobrix.core.io.weight_loader", "neurobrix.nbx.loader", "neurobrix.triton.weight_loader"):
+    for mod in ("neurobrix.pytorch.core.io.weight_loader", "neurobrix.nbx.loader", "neurobrix.triton.weight_loader"):
         importlib.reload(importlib.import_module(mod))          # no plan in force: the import must not build a reader
     assert W._READER is None
 
 
 def test_no_loader_keeps_a_pool_or_a_count_of_its_own():
-    for rel in ("core/io/weight_loader.py", "nbx/loader.py", "triton/weight_loader.py"):
+    for rel in ("pytorch/core/io/weight_loader.py", "nbx/loader.py", "triton/weight_loader.py"):
         text = (SRC / rel).read_text()
         assert "ThreadPoolExecutor" not in text, rel
         assert "weight_reader" in text, rel

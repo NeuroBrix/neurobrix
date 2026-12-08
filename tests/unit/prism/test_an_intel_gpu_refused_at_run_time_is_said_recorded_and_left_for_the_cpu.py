@@ -1,4 +1,4 @@
-"""The experimental Intel backend's policy (pytorch/prism/intel_refusal.py; the owner 2026-11-10 13:09, the Dell's review
+"""The experimental Intel backend's policy (triton/prism/intel_refusal.py, the side that builds Level Zero modules; the owner 2026-11-10 13:09, the Dell's review
 16:0x): a chip whose Level Zero driver is present is tried; a Level Zero result that says the chip cannot do it is SAID
 by name with its cause and the experimental label, RECORDED for THAT device under the driver and nbxtensor versions,
 and `neurobrix run` starts again ONCE in a fresh process that plans without it. Never said falsely: no restart with a
@@ -15,7 +15,9 @@ import subprocess
 import pytest
 
 from nbxtensor.backend.level_zero import IntelDeviceError
-from neurobrix.pytorch.prism import autodetect, intel_refusal as R
+from neurobrix.triton.prism import autodetect, intel_refusal as R
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 BUILD, LOST, ARG = 0x70000004, 0x70000001, 0x78000004
 PROFILE = ("devices:\n- {index: 0, brand: intel, model: Iris Xe, pci_id: '8086:9a49'}\n"
@@ -37,8 +39,15 @@ def home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def execs(monkeypatch):
+    from neurobrix import process_restart
     calls = []
-    monkeypatch.setattr(os, "execve", lambda *a: calls.append(a))
+
+    def _execve(*a):
+        calls.append(a)
+        raise SystemExit(0)                 # an exec never returns
+    monkeypatch.setattr(os, "execve", _execve)
+    monkeypatch.setattr(process_restart, "_exec_replaces_the_process", lambda: True)
+    monkeypatch.setattr(process_restart, "_closed_on_exec", lambda: None)   # the dispatch only, never this process's fds
     return calls
 
 
@@ -57,7 +66,8 @@ ARGV = ["-m", "neurobrix", "run", "--model", "m"]
 
 def test_the_refusal_is_said_recorded_for_its_device_and_the_run_started_again_once(home, execs, capsys):
     tmp, _ = home
-    R.handle(_failure(), "default-abc", False, ARGV)
+    with pytest.raises(SystemExit):
+        R.handle(_failure(), "default-abc", False, ARGV)
     said = capsys.readouterr().err.strip()
     assert "Arc A770 (8086:56a0)" in said and "Iris Xe" not in said                      # the device the error names
     assert "zeModuleCreate: ZE_RESULT_ERROR_MODULE_BUILD_FAILURE" in said and "error: unsupported" in said
@@ -94,8 +104,11 @@ def test_nothing_is_restarted_or_recorded_when_it_would_be_said_falsely(home, ex
 
 
 def test_on_windows_the_child_s_status_is_the_run_s(home, monkeypatch, capsys):
-    import sys
-    monkeypatch.setattr(sys, "platform", "win32")
+    from neurobrix import process_restart
+    # a system with no exec that replaces the process (`process_restart.start_again`): the platform alone no longer
+    # decides it, and a real exec here replaced the test process itself
+    monkeypatch.setattr(process_restart, "_exec_replaces_the_process", lambda: False)
+    monkeypatch.setattr(process_restart.os, "execve", lambda *a: pytest.fail("no exec on this path"))
     seen = []
     monkeypatch.setattr(subprocess, "run", lambda cmd, env: seen.append((cmd, env)) or subprocess.CompletedProcess(cmd, 3))
     with pytest.raises(SystemExit) as e:

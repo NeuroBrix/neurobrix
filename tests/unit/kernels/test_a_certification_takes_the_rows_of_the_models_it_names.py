@@ -2,7 +2,7 @@
 kernel (~7 500 Apple conv keys at ~29 s), and the keys of the models that need it first are a subset of the table."""
 import json
 
-from neurobrix.kernels import autotune_certify as A
+from neurobrix.triton.kernels import autotune_certify as A
 from neurobrix.kernels import census_table as T
 
 

@@ -17,8 +17,9 @@ import yaml
 from neurobrix.pytorch.prism import autodetect as A
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism import facts_probe as P
-from nbxtensor.backend import host_measure as H
 from neurobrix.pytorch.prism.kept_launch_facts import card_key
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 CALLS = []
 
@@ -27,17 +28,12 @@ CALLS = []
 def hw(tmp_path, monkeypatch):
     monkeypatch.setattr(A, "HARDWARE_DIR", tmp_path)
     CALLS.clear()
-    monkeypatch.setattr(P, "matmul_tflops", lambda t, *a, **k: CALLS.append(("mm", t)) or {"best": 10.0})
-    # the engine-aware door measures the PyTorch branch with torch.mm itself (never through matmul_tflops): mocked
-    # too, or an engine "compiled" probe times real GEMMs on the host's CPU for minutes
+    # the compiled engine's GEMM is torch.mm: mocked, or the probe times real GEMMs on the host's CPU for minutes
     monkeypatch.setattr(P, "matmul_tflops_for_engine", lambda t, *a, **k: CALLS.append(("mm", t)) or {"best": 10.0})
     monkeypatch.setattr(P, "copies", lambda *a, **k: CALLS.append(("copies",)) or
                         {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0, "h2d_pageable_gbps": 5.0})
-    monkeypatch.setattr(H, "host_matmul_gflops", lambda *a, **k: CALLS.append(("hmm",)) or 300.0)
-    monkeypatch.setattr(H, "host_memory_gbps", lambda *a, **k: CALLS.append(("hmem",)) or 20.0)
-    monkeypatch.setattr(P, "sweep_chunk", lambda *a, **k: CALLS.append(("vmm",)) or (2 << 20, None))
-    monkeypatch.setattr(P, "ruled_chunk", lambda *a, **k: None)   # a class the library's rule does not answer: swept
-    monkeypatch.setattr(P, "vmm_first_replay", lambda *a, **k: None)      # no VMM: nothing replayed ahead
+    monkeypatch.setattr(P, "host_matmul_gflops", lambda *a, **k: CALLS.append(("hmm",)) or 300.0)
+    monkeypatch.setattr(P, "host_memory_gbps", lambda *a, **k: CALLS.append(("hmem",)) or 20.0)
     # the runtime's total and own context on each card (255bc661d), read in a child on the real card: mocked like the
     # other probes, so the expected keys do not depend on whether this host has a card
     monkeypatch.setattr(P, "card_facts_in_a_child", lambda index: CALLS.append(("card", index)) or
@@ -57,16 +53,18 @@ DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch"
 def test_a_generated_profile_without_facts_is_probed_once_and_written(hw):
     _profile(hw, "default-abc", DEV)
     # the host's GEMM and copy wait for a host-held plan's pricing (line 5 of the ruling of 22/11/2026 17:43)
-    assert set(A.ensure_measured_facts("default-abc")) == {"measured", "vmm_chunk_bytes", "runtime_card_facts"}
+    assert set(A.ensure_measured_facts("default-abc")) == {"measured", "runtime_card_facts"}
     data = yaml.safe_load((hw / "default-abc.yml").read_text())
     for d in data["devices"]:
-        assert d["runtime_total_mb"] == 16000 and d["runtime_context_mb"] == 300
-        assert d["measured"]["matmul_tflops"] == {"float16": 10.0, "float32": 10.0} and d["measured"]["h2d_gbps"] == 10.0
+        # each engine's own figures, under its name (`engine_facts`, qa 1877a B4): this launch's, the compiled engine's
+        assert d["runtime_total_mb"] == 16000 and d["runtime_context_mb"] == {"compiled": 300}
+        assert d["measured"]["matmul_tflops"] == {"compiled": {"float16": 10.0, "float32": 10.0}}
+        assert d["measured"]["h2d_gbps"] == {"compiled": 10.0}
         assert "first launch" in d["measured"]["source"] and "weight_load_gbps" not in d["measured"]
-        assert d["measured"]["vmm_chunk_bytes"] == 2 << 20
+        assert "vmm_chunk_bytes" not in d["measured"]          # the Triton engine's fact: a compiled launch reads none
     assert "host_measured" not in data and not any(c[0] in ("hmm", "hmem") for c in CALLS)
     assert OF.measure_host_facts("default-abc") == ["host_matmul_gflops", "host_memory_gbps"]
-    assert yaml.safe_load((hw / "default-abc.yml").read_text())["host_measured"]["host_memory_gbps"] == 20
+    assert yaml.safe_load((hw / "default-abc.yml").read_text())["host_measured"]["host_memory_gbps"] == {"compiled": 20}
     CALLS.clear()
     assert A.ensure_measured_facts("default-abc") == {} and CALLS == []
 
@@ -84,9 +82,8 @@ def test_what_the_vendor_file_states_is_not_probed_again(hw):
     does not state, wait for a host-held plan's pricing since the ruling of 22/11/2026 17:43, line 5)."""
     _profile(hw, "default-v100", {"brand": "nvidia", "model": "Tesla V100-SXM2-16GB", "architecture": "volta",
                                   "compute_capability": "7.0", "supports_dtypes": ["float16", "float32"]})
-    # the expandable pool's chunk is the machine's measure, never the vendor file's (R16)
-    # and so is the runtime's own context on the card, which no vendor file states
-    assert set(A.ensure_measured_facts("default-v100")) == {"vmm_chunk_bytes", "runtime_card_facts"}
+    # the runtime's own context on the card is the machine's, which no vendor file states
+    assert set(A.ensure_measured_facts("default-v100")) == {"runtime_card_facts"}
     assert not any(c[0] in ("mm", "copies") for c in CALLS), CALLS
 
 
@@ -99,7 +96,7 @@ def test_the_loader_measures_itself_cold_then_warm_then_stops(hw):
     assert not A.note_loader_rate("default-abc", "triton", "bfloat16", "device", 4 * 10 ** 9, 1.0, "m:c")
     d = yaml.safe_load((hw / "default-abc.yml").read_text())["devices"][1]["measured"]
     assert d["weight_load_gbps"]["triton"]["BF16"]["device"] == {"cold": 1.0, "warm": 2.0}
-    assert d["matmul_tflops"]["float16"] == 10.0, "the probe's facts kept beside the loader's"
+    assert d["matmul_tflops"]["compiled"]["float16"] == 10.0, "the probe's facts kept beside the loader's"
 
 
 def test_the_engine_measures_its_per_token_reload_once_on_a_generated_profile(hw):
@@ -122,6 +119,7 @@ def test_the_engine_measures_its_per_token_reload_once_on_a_generated_profile(hw
     assert not A.note_reload_rate("c4140-something", "compiled", "bfloat16", 2 * 10 ** 9, 2.0, "m:c")
 
 
+@pytest.mark.branch_side("pytorch")     # it chooses the compiled engine itself
 def test_an_unsteady_reload_is_kept_at_its_low_draw_until_a_steady_one(hw, monkeypatch):
     """The supervisor 2026-11-02 09:50: a profile fact a neighbour can disturb is no fact — so three runs that disagree
     were never written, and every later launch on a busy machine probed again (the catalogue's kept homes, 2026-11-19:
@@ -276,7 +274,7 @@ def test_a_probe_in_a_child_reads_the_facts_measured_before_it(hw, monkeypatch, 
     """A child probe (the reload rate, the arena factor) reads the profile from disk, and the engine it starts refuses by
     name a fact the profile lacks: on a clean machine (the stable's install test, 2026-11-05) the first child's Triton
     pool refused the vmm_chunk_bytes measured in the parent and not yet written. Red if a child is started before the
-    in-process facts are on disk."""
+    in-process facts are on disk (the compiled ones: the GEMM, the copies)."""
     from neurobrix.pytorch.prism import arena_probe as AP
     from neurobrix.core import paths
     cache = tmp_path / "cache"
@@ -295,4 +293,4 @@ def test_a_probe_in_a_child_reads_the_facts_measured_before_it(hw, monkeypatch, 
     _profile(hw, "default-abc", {**DEV, "memory_mb": 16384})
     A.ensure_measured_facts("default-abc", "compiled")
     OF.measure_reload_rates("default-abc", "compiled")        # asked by Prism when it prices a streamed candidate
-    assert seen and all(m.get("vmm_chunk_bytes") == 2 << 20 for m in seen), seen
+    assert seen and all(m.get("matmul_tflops") and m.get("h2d_gbps") == {"compiled": 10.0} for m in seen), seen

@@ -15,10 +15,28 @@ from typing import Any, Dict, Optional
 
 from neurobrix.serving.protocol import (
     SOCKET_PATH, PID_PATH,
-    IPC_FAMILY, IPC_ADDRESS, IS_WINDOWS, INSTANCE,
+    IPC_FAMILY, IS_WINDOWS, INSTANCE,
     send_message, recv_message,
     make_request,
 )
+
+
+def _a_thread_runs(pid: int) -> bool:
+    """Whether a thread of process `pid` is not yet a zombie (Linux: `/proc/<pid>/task/<tid>/stat`). A thread that
+    left the list between the two reads has ended."""
+    try:
+        tids = os.listdir(f"/proc/{pid}/task")
+    except FileNotFoundError:
+        return False
+    for tid in tids:
+        try:
+            with open(f"/proc/{pid}/task/{tid}/stat", encoding="utf-8", errors="replace") as f:
+                stat = f.read()
+        except FileNotFoundError:
+            continue
+        if stat[stat.rindex(")") + 2:][:1] not in ("Z", "X"):
+            return True
+    return False
 
 
 class DaemonClient:
@@ -47,7 +65,7 @@ class DaemonClient:
             return False
 
         try:
-            pid = int(PID_PATH.read_text().strip())
+            pid = int(PID_PATH.read_text(encoding="utf-8").strip())
         except (ValueError, OSError):
             return False
         return DaemonClient.process_alive(pid)
@@ -57,7 +75,7 @@ class DaemonClient:
         """The start time of process `pid` as the kernel counts it (Linux: field 22 of `/proc/<pid>/stat`), or None
         where it cannot be read. Read with the pid, it tells the daemon from a later process that reuses its pid."""
         try:
-            with open(f"/proc/{int(pid)}/stat") as f:
+            with open(f"/proc/{int(pid)}/stat", encoding="utf-8", errors="replace") as f:
                 stat = f.read()
             return stat[stat.rindex(")") + 2:].split()[19]
         except (OSError, ValueError, IndexError, TypeError):
@@ -66,7 +84,7 @@ class DaemonClient:
     @staticmethod
     def process_alive(pid: int, started: Optional[str] = None) -> bool:
         """Whether process `pid` is still alive. An exited process its parent has not reaped yet (a zombie) holds no
-        memory and runs no code: it counts as gone. A process of another user is not this daemon: gone too. With
+        memory and runs no code: it counts as gone — once every thread of it has ended, not when its main thread has. A process of another user is not this daemon: gone too. With
         `started` (`process_started` read with the pid), a process that now holds the pid but started at another time
         is another process: the daemon is gone; so is one whose start time can no longer be read, since nothing then
         proves it is the daemon, and a process not proven to be the daemon is never waited on nor signalled."""
@@ -102,9 +120,14 @@ class DaemonClient:
             return False
         try:
             # Linux: the state letter follows the command name's closing parenthesis; Z is a zombie
-            with open(f"/proc/{pid}/stat") as f:
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
                 stat = f.read()
-            return stat[stat.rindex(")") + 2:][:1] != "Z"
+            if stat[stat.rindex(")") + 2:][:1] != "Z":
+                return True
+            # Z there is the MAIN thread's state: it reads Z as soon as that thread has ended, while another thread of
+            # the process may still run (the exit of a daemon that held a large model releases its memory and its
+            # device context there, seconds after its pid read Z). The process has exited once no thread of it runs.
+            return _a_thread_runs(pid)
         except FileNotFoundError:
             if os.path.isdir("/proc/self"):
                 return False            # procfs is there and the pid left it between the two reads
@@ -148,7 +171,7 @@ class DaemonClient:
         if not PID_PATH.exists():
             return None
         try:
-            return int(PID_PATH.read_text().strip())
+            return int(PID_PATH.read_text(encoding="utf-8").strip())
         except (ValueError, OSError):
             return None
 

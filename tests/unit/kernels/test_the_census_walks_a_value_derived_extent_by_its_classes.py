@@ -22,8 +22,11 @@ from __future__ import annotations
 import pytest
 
 from neurobrix.kernels import census
+from neurobrix.triton import census as triton_census
 from nbxtensor.ops.autotune_bucket import bucket_of
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 PROFILE = None
 
@@ -56,13 +59,13 @@ def test_the_walk_meets_every_class_of_the_extent(shadow):
 
     def run(n):
         ran.append(n)
-        for obs in census._OBSERVERS:
+        for obs in triton_census._OBSERVERS:
             for i, v in enumerate(_classes_of(n)):
                 obs.add(f"k{i}::({v},)")
         return n
 
     assert census.walks_extents()
-    last = census.walk_extent(1, 2048, run, name="synthetic")
+    last = triton_census.walk_extent(1, 2048, run, name="synthetic")
     truth = {_classes_of(n) for n in range(1, 2049)}
     met = {_classes_of(n) for n in ran}
     assert truth - met == set(), sorted(truth - met)[:5]
@@ -81,11 +84,11 @@ def test_an_extent_the_graph_refuses_is_its_own_class(shadow):
     def run(n):
         if n < 4:
             raise RuntimeError("integer division or modulo by zero")
-        for obs in census._OBSERVERS:
+        for obs in triton_census._OBSERVERS:
             obs.add(f"k::({bucket_of('M', n, _profile())},)")
         return n
 
-    census.walk_extent(1, 256, run, name="partly refused")     # returns; the refusal is a class
+    triton_census.walk_extent(1, 256, run, name="partly refused")     # returns; the refusal is a class
 
 
 def test_a_walk_that_refuses_everywhere_fails_instead_of_reading_as_censused(shadow):
@@ -93,7 +96,7 @@ def test_a_walk_that_refuses_everywhere_fails_instead_of_reading_as_censused(sha
         raise RuntimeError("integer division or modulo by zero")
 
     with pytest.raises(RuntimeError, match="every extent refused"):
-        census.walk_extent(1, 256, run, name="all refused")
+        triton_census.walk_extent(1, 256, run, name="all refused")
 
 
 def test_outside_the_shadow_the_door_is_shut(monkeypatch):

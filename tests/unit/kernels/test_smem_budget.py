@@ -25,13 +25,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import yaml
 
 from nbxtensor.ops._configs import arch_smem_budget, configs_within_smem_budget, smem_bytes_for_config
 from nbxtensor.ops.matmul import _MATMUL_AUTOTUNE_AMPERE_PLUS, _MATMUL_AUTOTUNE_VOLTA
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 from tests.unit.accelerator_vendor_files import documentation_sourced_unmeasured
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 
 @pytest.fixture(autouse=True)
@@ -195,8 +196,8 @@ _MAY_OMIT = {
     "memory.compiled_allocator_retention":
         "stated as a table where the compiled allocator keeps the heaps it frees (Apple: dedicated_heap_min_bytes, "
         "round_bytes) and as null where it reuses freed memory (NVIDIA): the reference's null leaf is the other "
-        "profiles' table; AMD states it once a compiled plan runs there (core/runtime/graph/compiled_sequence.py refuses "
-        "a vendor file that states nothing)",
+        "profiles' table; AMD states it once a compiled plan runs there "
+        "(pytorch/core/runtime/graph/compiled_sequence.py refuses a vendor file that states nothing)",
 }
 _MAY_OMIT.update({
     "block_sizes.dequant_gemv.min_programs":
@@ -227,6 +228,14 @@ _MAY_OMIT.update({
     "memory.max_registers_per_thread":
         "optional by contract (ops/_configs.fits_thread_registers): a profile that declares no per-thread bound bounds "
         "nothing there — Apple's lowering bounds a reduced extent itself (backend.capabilities.reduced_extent_max)",
+    "memory.deferred_drain_cliff_bytes":
+        "stated where measured (V100, M4 Pro); elsewhere the engine policy's fraction of the device's memory "
+        "(config/vendors/policies.yml, derived from Volta; the branch twin hardware_facts.resolve)",
+    "memory.deferred_drain_pressure_reserve_bytes": "the same: stated where measured, else the policy's fraction",
+    "memory.deferred_drain_floor_bytes":
+        "MEASURED once on a card of the family; unmeasured, the reader drains at the cliff and says so "
+        "(triton/prism/memory_budget.deferred_drain_policy_of)",
+    "memory.deferred_drain_freecheck_interval": "read with its default, 8 ops (the same reader)",
     "memory.compiled_stream_driver_over_price":
         "stated as a table where measured (the M4 Pro: `vae: {ratio, source}`) and as null where not (V100): the "
         "reference's null leaf is the measured profiles' table",
@@ -275,7 +284,7 @@ def _flatten(d, prefix=""):
 #: compiled engine reads none of them. A key outside this list is still required of such a profile.
 _UNMEASURED_MAY_OMIT_PREFIX = ("autotune.", "autotune_screen_rtol.", "block_sizes.", "pipelining.")
 _UNMEASURED_MAY_OMIT = {
-    "autotune_screen_max_bytes", "sdpa_smem_safety",
+    "autotune_screen_max_bytes",
     "tiling.extent_lattice", "memory.alloc_pool_fit_slack_fraction", "memory.alloc_pool_parked_cap_fraction",
     "memory.deferred_drain_cliff_bytes", "memory.deferred_drain_floor_bytes", "memory.deferred_drain_freecheck_interval",
     "memory.deferred_drain_pressure_reserve_bytes", "memory.sdpa_math_max_scores_bytes",

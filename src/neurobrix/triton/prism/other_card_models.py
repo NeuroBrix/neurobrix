@@ -2,6 +2,8 @@
 expandable pool's chunk measured on its own first card."""
 from typing import Any, Dict, Optional
 
+from neurobrix.core.config import engine_facts
+
 
 def measured_of_others(devices, measured_of, added, q, chunks=None) -> Dict[Any, dict]:
     """{model: its device facts} of every card model of the machine but card 0's: its own block (its vendor file's),
@@ -35,11 +37,6 @@ def place(devices, first, others) -> None:
         d["measured"] = dict(first if d.get("model") == devices[0].get("model") else others[d.get("model")])
 
 
-#: the device-entry facts a card's runtime gives (`facts_probe.complete_runtime_card_facts`): the same on every card of
-#: one model
-RUNTIME_CARD_FACTS = ("runtime_total_mb", "runtime_context_mb")
-
-
 def sibling_profiles(directory, exclude=None):
     """The GENERATED profiles of `directory` (`default-*.yml`: one machine's, each seen through its card set) but
     `exclude`, read; unreadable ones named in the result's second item."""
@@ -50,82 +47,10 @@ def sibling_profiles(directory, exclude=None):
         if exclude is not None and p.resolve() == Path(exclude).resolve():
             continue
         try:
-            out.append((p, yaml.safe_load(p.read_text()) or {}))
-        except (OSError, yaml.YAMLError) as exc:
+            out.append((p, yaml.safe_load(p.read_text(encoding="utf-8")) or {}))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             skipped.append(f"{p.name}: {exc}")
     return out, skipped
-
-
-def _take_measured(d, i, mine, name, donor, took) -> None:
-    """Onto `mine` (the `measured` block of device `d`, the `i`-th of its profile) the facts of `donor`'s block it lacks
-    (a donor of the same model, from the profile or file `name`), with their source worded in `source`."""
-    theirs = donor.get("measured") or {}
-    missing = {k: v for k, v in theirs.items() if k not in mine and k != "source"}
-    if not missing:
-        return
-    src = theirs.get("source")
-    mine.update(missing)
-    mine["source"] = (f"{mine['source']}; " if mine.get("source") else "") + \
-        f"{sorted(missing)} of {d.get('model')} from {name}" + (f" ({src})" if src else "")
-    took.append(f"card {d.get('index', i)}: {sorted(missing)} from {name}")
-
-
-def _take_card_facts(d, i, donors, took) -> None:
-    """Onto device `d` (the `i`-th of its profile): the `measured` facts and the runtime's card facts it lacks, from the
-    donors of its own model (`from_siblings`)."""
-    mine = dict(d.get("measured") or {})
-    for name, donor in donors:
-        if donor is d or donor.get("model") != d.get("model"):
-            continue
-        _take_measured(d, i, mine, name, donor, took)
-        for k in RUNTIME_CARD_FACTS:
-            if d.get(k) is None and donor.get(k) is not None:
-                d[k] = donor[k]
-                took.append(f"card {d.get('index', i)}: {k} from {name}")
-    if mine != dict(d.get("measured") or {}):
-        d["measured"] = mine
-
-
-def _take_reload_rates(host, theirs, name, took) -> None:
-    """Into `host` (the profile's `host_measured`) the reload rates `theirs` (a sibling's `host_measured`) holds that it
-    lacks, per engine and stored dtype: a rate comes with its spread when the sibling kept it unsteady."""
-    for eng, by in (theirs.get("weight_reload_gbps") or {}).items():
-        for st, val in (by or {}).items():
-            if st in ((host.get("weight_reload_gbps") or {}).get(eng) or {}):
-                continue
-            host.setdefault("weight_reload_gbps", {}).setdefault(eng, {})[st] = val
-            spread = ((theirs.get("weight_reload_spread") or {}).get(eng) or {}).get(st)
-            if spread is not None:
-                host.setdefault("weight_reload_spread", {}).setdefault(eng, {})[st] = spread
-            took.append(f"host: weight_reload_gbps.{eng}.{st} from {name}")
-
-
-def _take_host_facts(data, name, sibling, took) -> None:
-    """Into the profile `data` the host's measured facts the `sibling` profile (the file `name`) holds that it lacks, key
-    by key; the reload rates per engine and stored dtype, each with its spread (`_take_reload_rates`)."""
-    theirs = sibling.get("host_measured") or {}
-    if not theirs:
-        return
-    host = data.setdefault("host_measured", {})
-    for k, v in theirs.items():
-        if k == "weight_reload_gbps" and isinstance(v, dict):
-            _take_reload_rates(host, theirs, name, took)
-        elif k == "weight_read":
-            if not isinstance(v, dict) or "workers" in v:
-                continue             # a width kept with no key (before 1215's cure) is no fact to take
-            # the reader's widths, each under its key (library, storage, kernel): a key this profile lacks is taken
-            mine = host.get("weight_read") if isinstance(host.get("weight_read"), dict) else {}
-            mine = {} if "workers" in mine else mine
-            for key in (key for key in v if key not in mine):
-                mine[key] = v[key]
-                took.append(f"host: weight_read [{key}] from {name}")
-            host["weight_read"] = mine
-        elif k == "weight_reload_source":
-            have = host.setdefault(k, [])
-            have.extend(x for x in (v or []) if x not in have)
-        elif k != "weight_reload_spread" and k not in host:
-            host[k] = v
-            took.append(f"host: {k} from {name}")
 
 
 def _take_runtime_base(data, name, sibling, took) -> None:
@@ -142,8 +67,10 @@ def from_siblings(path, data, devices) -> dict:
     2026-11-19: a fresh home measured the same 16 GB class again for its 1-, 2- and 4-card profiles, 24 replay children
     each time). Onto each device of `devices` (the profile at `path`, `data` its whole content) that lacks them: the
     `measured` facts and the runtime's card facts of a device of the SAME model — earlier in this profile or in a
-    sibling generated profile (`sibling_profiles`); onto the profile: the host's measured facts (`host_measured`, key by
-    key, the reload rates per engine and stored dtype) and the engine's base (`cpu.runtime_base_mb`) a sibling holds.
+    sibling generated profile (`sibling_profiles`), each engine's own facts per engine (`engine_facts.take_card_facts`);
+    onto the profile: the host's measured facts (`host_measured`, key by key, each engine's per engine, the reload
+    rates per engine and stored dtype: `engine_facts.take_host_facts`) and the engine's base (`cpu.runtime_base_mb`) a
+    sibling holds.
     Identical cards are never measured again; a fact no sibling holds is left for the launch to measure; a sibling's
     fact measured under another driver or library (`kept_launch_facts.drop_stale`) is not taken, and this profile's own
     such facts are dropped first, for the launch to measure again. Returns {"class_facts_from": [what came from where],
@@ -158,9 +85,9 @@ def from_siblings(path, data, devices) -> dict:
     donors = [(path.name if hasattr(path, "name") else str(path), d) for d in devices] + \
              [(p.name, d) for p, s in siblings for d in (s.get("devices") or [])]
     for i, d in enumerate(devices):
-        _take_card_facts(d, i, donors, took)
+        engine_facts.take_card_facts(d, i, donors, took)
     for p, s in siblings:
-        _take_host_facts(data, p.name, s, took)
+        engine_facts.take_host_facts(data, p.name, s, took)
         _take_runtime_base(data, p.name, s, took)
     return {k: v for k, v in (("class_facts_from", took), ("stale_dropped", stale)) if v}
 
@@ -194,3 +121,4 @@ def shipped_or_sibling_base(device: dict, path, engine: str) -> Optional[int]:
     if shipped is not None and str(block["runtime_base_library"]) == str(nbxtensor.__version__):
         return int(shipped)
     return base_from_siblings(path.parent, exclude=path, engine=engine).get(engine)
+

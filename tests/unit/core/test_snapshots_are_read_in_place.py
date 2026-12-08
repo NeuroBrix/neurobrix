@@ -24,7 +24,9 @@ from neurobrix.core.workspace import (
 )
 
 REPO = Path(__file__).resolve().parents[3]
-OUTPUT_PROCESSOR = REPO / "src" / "neurobrix" / "core" / "module" / "audio" / "output_processor.py"
+# the code of core/module/audio/output_processor.py lives in its two branch copies (verbatim): both are read
+OUTPUT_PROCESSORS = tuple(REPO / "src" / "neurobrix" / side / "core" / "module" / "audio" / "output_processor.py"
+                          for side in ("pytorch", "triton"))
 
 
 def test_the_root_comes_from_the_engine_configuration():
@@ -70,21 +72,22 @@ def test_no_bare_hub_id_is_handed_to_from_pretrained_in_the_audio_path():
     """Scanned over the AST, not the text: this file's own comment quotes the
     removed hub id while explaining it, and a line-based scan reads that as the
     defect still being present — which happened three times on 2026-09-17."""
-    tree = ast.parse(OUTPUT_PROCESSOR.read_text())
-    docstrings = set()
-    # Only the node types that CARRY a docstring: `getattr(node, "body")` over
-    # every node hits `IfExp.body`, which is one expression and not a list.
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.Module, ast.ClassDef,
-                                 ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        body = node.body
-        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
-                and isinstance(body[0].value.value, str):
-            docstrings.add(id(body[0].value))
-    constants = [n.value for n in ast.walk(tree)
-                 if isinstance(n, ast.Constant) and isinstance(n.value, str)
-                 and id(n) not in docstrings]
-    assert "hubertsiuzdak/snac_24khz" not in constants, \
-        "a bare hub id downloads a second copy into the Hugging Face cache"
-    assert "snapshot_path" in OUTPUT_PROCESSOR.read_text()
+    for output_processor in OUTPUT_PROCESSORS:
+        tree = ast.parse(output_processor.read_text())
+        docstrings = set()
+        # Only the node types that CARRY a docstring: `getattr(node, "body")` over
+        # every node hits `IfExp.body`, which is one expression and not a list.
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Module, ast.ClassDef,
+                                     ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            body = node.body
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                    and isinstance(body[0].value.value, str):
+                docstrings.add(id(body[0].value))
+        constants = [n.value for n in ast.walk(tree)
+                     if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                     and id(n) not in docstrings]
+        assert "hubertsiuzdak/snac_24khz" not in constants, \
+            "a bare hub id downloads a second copy into the Hugging Face cache"
+        assert "snapshot_path" in output_processor.read_text()

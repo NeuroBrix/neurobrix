@@ -25,6 +25,7 @@ from neurobrix.core.flow.shared_steps import _is_tensor, float32_host   # dual_a
 import logging
 from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
 from nbxtensor import device as _nbx_device
+from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
 
 
@@ -59,7 +60,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: dual_ar flow requires at least one stage.")
 
         # -- Step 1: Tokenize text input --
-        from neurobrix.core.flow.audio_utils import preprocess_text_input
+        from neurobrix.triton.core.flow.audio_utils import preprocess_text_input
         preprocess_text_input(self.ctx)
 
         # -- Step 2: DualAR generation --
@@ -123,7 +124,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         acoustic_cb_size = 1024
 
         st_path = _Path(self.ctx.nbx_path_str) / "modules" / "tokenizer" / "special_tokens.json"
-        special = _json.load(open(st_path)) if st_path.exists() else {}
+        special = _json.load(open(st_path, encoding="utf-8")) if st_path.exists() else {}
         semantic_begin_id = special.get("<|semantic:0|>")
         if semantic_begin_id is None:
             raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")
@@ -220,9 +221,8 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 acoustic_codes.append(ctx)
                 grid_cols.append([slow_token] + ctx)
                 # A census shadow walks the grid by bucket classes, not by columns (the
-                # positions up to the bucket's top produce this step's keys): kernels/census.py.
-                from neurobrix.kernels import census as _census
-                _skip = min(_census.pace(len(grid_cols)), max(0, max_tokens - len(grid_cols)))
+                # positions up to the bucket's top produce this step's keys): triton/census.py.
+                _skip = min(_triton_census.pace(len(grid_cols)), max(0, max_tokens - len(grid_cols)))
                 if _skip:
                     grid_cols.extend([[slow_token] + list(ctx)] * _skip)
                     slow_history.extend([slow_token] * _skip)
@@ -265,7 +265,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         self._decode_codes(codes_np, comp_name, stages, max_tokens)
 
         # -- Step 5: Output waveform --
-        from neurobrix.core.flow.audio_utils import postprocess_audio_output
+        from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
         postprocess_audio_output(self.ctx)
 
         return self._resolved_with_the_prefilled_ids(prompt_ids)
@@ -329,7 +329,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             # value a shadow does not have: it decodes the one length its draws happened to
             # reach, and openaudio's run decoded others (26 misses, 2026-09-28). The census
             # meets every key class of that extent up to the request's token bound.
-            _census.walk_extent(1, max_tokens, lambda n: _decode(
+            _triton_census.walk_extent(1, max_tokens, lambda n: _decode(
                 np.ascontiguousarray(codes_np[:, :, np.arange(n) % T])),
                 name=f"{codec_q} frames")
         else:

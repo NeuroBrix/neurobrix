@@ -80,7 +80,7 @@ memory:
   # refused by name on this device until Apple silicon's ceiling bisection of the op alone (T = 4, 8, 16) writes the value.
   compiled_op_workspace:
     aten::linalg_vector_norm: 0.01   # MEASURED 2026-10-18 on the M4 Pro (MPS, torch 2.14): the op alone, fp32 (1,96,T,512,512), dim 1, ceiling bisection: 0.01 x input at T 8 and 16 (a fixed ~650 MB floor at T 4)
-  # The compiled engine's allocator retention (core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): MPS gives a tensor of at
+  # The compiled engine's allocator retention (pytorch/core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): MPS gives a tensor of at
   # least kXLargeHeap / 2 = 512 MiB a dedicated heap (OVERSIZE), rounded up to kRoundLarge = 2 MiB, and keeps it
   # cached once freed, serving only a later tensor that fits in it; cached heaps return only through garbage
   # collection above the low watermark (aten/src/ATen/mps/MPSAllocator.h). Measured: Open-Sora-v2's VAE decode, live
@@ -139,9 +139,6 @@ memory:
   deferred_drain_floor_bytes: 268435456
   deferred_drain_pressure_reserve_bytes: 4294967296
   deferred_drain_freecheck_interval: 8
-
-# SMEM budget safety factor — see volta.yml. Same 0.7 across vendors.
-sdpa_smem_safety: 0.7
 
 # How kernels are COMPILED on this vendor. Not a tuning knob: both lines
 # below decided results or refusals on real kernels, and both were defaults

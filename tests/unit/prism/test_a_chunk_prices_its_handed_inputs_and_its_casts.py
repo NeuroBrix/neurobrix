@@ -22,6 +22,9 @@ from __future__ import annotations
 from neurobrix.pytorch.prism.profiler import ActivationProfiler
 from neurobrix.pytorch.prism.runtime_widths import conservative_contract, runtime_widths as _pt_widths
 from neurobrix.triton.prism.runtime_widths import runtime_widths as _tr_widths
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 NONE = conservative_contract("test: no contract")
 

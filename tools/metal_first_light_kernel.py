@@ -86,8 +86,6 @@ def cmd_compile_only(ref_path) -> int:
     from triton_msl.backend.compiler import MetalBackend
     from triton_msl.backend.driver import _detect_metal_arch
 
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
-
     from nbxtensor.ops.rmsnorm import rms_norm_forward_kernel
     from nbxtensor.ops.elementwise_wrappers import _batch_block
 

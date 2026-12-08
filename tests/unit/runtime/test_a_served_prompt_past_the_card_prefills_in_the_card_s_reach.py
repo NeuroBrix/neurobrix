@@ -13,7 +13,7 @@ torch = pytest.importorskip("torch")
 
 from nbxtensor.memory.host_spill import HostSpill  # noqa: E402
 from neurobrix.core.flow.autoregressive import GraphLMSession  # noqa: E402
-from neurobrix.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig  # noqa: E402
+from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig  # noqa: E402
 
 LAYERS, HK, H, D, PT, HID, POSITIONS = 2, 2, 8, 64, 64, 16, 512
 #: the Dell's figures (Qwen2.5-Coder-7B, gate 1393, turn 2): 28 query heads, 4 KV heads of 128, pages of 64, the plan's

@@ -587,7 +587,7 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
 
     NOT applied to the compiled engine, by measurement owed and not by symmetry: there the view is
     free too, but on fp16 hardware a contraction outside an fp16-safe contract runs under
-    `DtypeEngine._make_fp32_wrapper` (core/dtype/engine.py), which copies EVERY float operand to
+    `DtypeEngine._make_fp32_wrapper` (pytorch/core/dtype/engine.py), which copies EVERY float operand to
     fp32 — the weight included, twice its fp16 bytes, per call. The transpose's bytes were the only
     price near that copy, so the compiled estimate keeps them until the copy is measured and priced
     as what it is.
@@ -687,7 +687,7 @@ class ActivationProfiler:
         if not graph_path.exists():
             raise FileNotFoundError(f"Graph not found: {graph_path}")
 
-        with open(graph_path, 'r') as f:
+        with open(graph_path, 'r', encoding="utf-8") as f:
             dag = json.load(f)
 
         return cls(dag)
@@ -1449,7 +1449,7 @@ class ActivationProfiler:
             _name = str(self.dag.get("component_name") or "component")
             _path = os.path.join(_curve_dir, f"{_name}.{mode}.{os.getpid()}.{id(_curve_dump)}.jsonl")
             os.makedirs(_curve_dir, exist_ok=True)
-            with open(_path, "w") as _fh:
+            with open(_path, "w", encoding="utf-8") as _fh:
                 _fh.write(_json.dumps({"component": _name, "mode": mode, "binding": binding,
                                        "symbols": {k: (v if isinstance(v, (int, float)) else str(v)) for k, v in symbol_map.items()},
                                        "widths": widths is not None, "peak_bytes": peak_bytes, "peak_op": peak_op_uid,

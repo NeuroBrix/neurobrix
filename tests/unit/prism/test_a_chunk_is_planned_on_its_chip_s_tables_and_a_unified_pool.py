@@ -21,6 +21,9 @@ import json
 
 from tests.unit.prism._pinned_machine import (APPLE_M4_PRO, V100_16GB, container_root, pin_no_calibration,
                                               profile)
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 MODEL = "TinyLlama-1.1B-Chat-v1.0"
 
@@ -34,13 +37,13 @@ def _record(model_root, container_sha):
 def _plan(monkeypatch, tmp_path, machine, vendor, table, cls, kv_devices=None):
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
-    from neurobrix.pytorch.prism import PrismSolver, prefill_chunk as PC
+    from neurobrix.triton.prism import PrismSolver, loader as triton_loader, prefill_chunk as PC
     from neurobrix.kernels import census_table as T
     from neurobrix.nbx import NBXContainer
     pin_no_calibration(monkeypatch)
     if vendor == "nvidia":      # a discrete card is read by its driver: the test plans one, on any host, card-less too
-        from neurobrix.pytorch.prism import solver as solver_mod
-        from neurobrix.pytorch.prism.memory_budget import DeviceReading
+        from neurobrix.triton.prism import solver as solver_mod
+        from neurobrix.triton.prism.memory_budget import DeviceReading
         monkeypatch.setattr(solver_mod, "read_device_sharing", lambda i: DeviceReading(
             kind="device", capacity_mb=16151, free_mb=15845, own_context_mb=306, measured=True,
             source="injected: a quiet card (the test plans; no card is read)"))
@@ -57,7 +60,7 @@ def _plan(monkeypatch, tmp_path, machine, vendor, table, cls, kv_devices=None):
     c = NBXContainer.load(str(root))
     man = c.get_manifest() or {}
     args = create_parser().parse_args(["run", "--model", MODEL, "--prompt", "hi", "--max-tokens", "32", "--triton"])
-    kv = PrismSolver().solve(c, profile(machine), request_input_config(args, man, man.get("family"), c.cache_path),
+    kv = PrismSolver().solve(c, profile(machine, loader=triton_loader), request_input_config(args, man, man.get("family"), c.cache_path),
                              mode="triton").kv_cache_plan
     return kv, asked
 

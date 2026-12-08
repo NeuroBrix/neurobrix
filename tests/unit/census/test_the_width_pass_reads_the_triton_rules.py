@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 
 import derived_census as D  # noqa: E402
-from neurobrix.kernels import census as _census  # noqa: E402
+from neurobrix.triton import census as _census  # noqa: E402
 
 MODEL, COMP = "synthetic-triton-widths", "linear"
 S1 = {"type": "symbol", "id": "s1", "trace": 40}
@@ -53,7 +53,7 @@ def synthetic(monkeypatch):
     """The synthetic graph served as the component's runtime graph, the plan-time contract empty (the Triton
     branch's own object), the width pass itself NOT replaced: it is what is under test."""
     _census._bind_target("c4140-4xv100-16GB-nvlink", None)     # a committed V100 profile: its ladders
-    from neurobrix.pytorch.prism.loader import load_profile
+    from neurobrix.triton.prism.loader import load_profile
     from neurobrix.triton.prism.runtime_widths import conservative_contract
     from nbxtensor.ops import wrappers as W
     monkeypatch.setattr(W, "_NBX_HW_PROFILE", load_profile("c4140-4xv100-16GB-nvlink"))  # as the census binds it

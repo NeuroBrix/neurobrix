@@ -32,9 +32,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from neurobrix.pytorch.mapped_pages import can_drop_pages
 from neurobrix.pytorch.neurotax import SynonymRegistry as _NeuroTax
+from neurobrix.pytorch.prism.zero3_window import expert_store_takes
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 MB = 1024 * 1024
 
@@ -45,7 +48,6 @@ FUSED_OP = "custom::moe_fused"
 _LAYERS = _NeuroTax.resolve("layers")
 _SHARED = _NeuroTax.resolve("shared_experts")
 _BLOCK_OF = re.compile(rf"^(?:param::)?{re.escape(_LAYERS)}\.(\d+)\.")
-
 
 
 @dataclass
@@ -62,6 +64,9 @@ class RoutedLayer:
     #: the routed experts' weight names (the graph's `weight_name`, the weights index's keys) — what an
     #: expert store reads from the container's files per miss; empty for a stacked slab
     expert_weight_names: Tuple[str, ...] = ()
+    #: the layer's key as every engine's dispatch names it (`expert_residency.routed_layers`: the first expert's gate
+    #: weight id) — what the routing record counts per layer; empty for a stacked slab
+    key: str = ""
 
 
 @dataclass
@@ -120,9 +125,8 @@ def _tensor_bytes(tid: str, tensors: Dict[str, Any], sizes: Optional[Dict[str, A
             raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has a symbolic shape {t.get('shape')} "
                                "and no weights_index entry — its bytes cannot be read")
         n *= d
-    from nbxtensor.dtype import itemsize as _itemsize   # the one table (config/dtypes.yml)
     try:
-        width = _itemsize.itemsize(t.get("dtype"))
+        width = _dtypes().itemsize(t.get("dtype"))
     except (KeyError, ValueError) as e:
         raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has dtype {t.get('dtype')!r}, of unknown "
                            f"width ({e})") from e
@@ -193,7 +197,7 @@ def read_expert_topology(component: str, graph: Dict[str, Any], weights_index: O
             norm_topk_prob=(None if a.get("norm_topk_prob") is None else bool(a["norm_topk_prob"])),
             expert_bytes=int(slab // e * dtype_mult),
             shared_bytes=int(shared_by_block.get(block, 0) * dtype_mult) if block is not None else 0,
-            stacked=bool(st), expert_weight_names=names))
+            stacked=bool(st), expert_weight_names=names, key="" if st else first))
 
     if lm_config is not None and declared_component == component:
         want_e, want_k = lm_config.get("num_experts"), lm_config.get("num_experts_per_tok")
@@ -266,14 +270,14 @@ def routing_reuse(cache_path, component: str) -> Optional[List[Tuple[float, floa
     curve = None
     f = Path(cache_path) / "components" / component / "profile.json"
     if f.exists():
-        curve = ((json.loads(f.read_text()) or {}).get("routing_reuse") or {}).get("hit_by_slots_per_layer")
+        curve = ((json.loads(f.read_text(encoding="utf-8")) or {}).get("routing_reuse") or {}).get("hit_by_slots_per_layer")
         src = f
     if not curve:
         from neurobrix.core.dtype.calibration import STORE_ROOT
         from neurobrix.core.runtime.precision_contract import registry_model_name
         src = Path(STORE_ROOT) / str(registry_model_name(cache_path)) / f"{component}.routing_reuse.json"
         if src.exists():
-            curve = (json.loads(src.read_text()) or {}).get("curve")
+            curve = (json.loads(src.read_text(encoding="utf-8")) or {}).get("curve")
     if not curve:
         return None
     pts = sorted((float(k), float(v)) for k, v in curve.items())
@@ -293,3 +297,287 @@ def hit_rate(curve: List[Tuple[float, float]], slots_per_layer: float) -> float:
             return prev[1] + (h - prev[1]) * (slots_per_layer - prev[0]) / (s - prev[0])
         prev = (s, h)
     return curve[-1][1]
+
+
+def host_held_weight_mb(floor, weight_mb: float, alloc=None) -> float:
+    """MB of a component's weights held in host memory under a host-held placement (zero3 or discrete store).
+
+    Returns full `weight_mb` whenever `alloc` is None or `alloc.strategy != "expert_store"` (B1);
+    the dense-only + pinned figure applies only once an allocation is settled as `expert_store`."""
+    if floor is None or alloc is None or alloc.strategy != "expert_store":
+        return float(weight_mb)
+    dense_mb, _floor_mb, routed_mb = floor
+    pinned = getattr(alloc, "expert_host_pinned_mb", None)
+    return dense_mb + (routed_mb if pinned is None else float(pinned))
+
+
+def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, compute_dtype: str, engine: str) -> bool:
+    """True when `topo`'s routed experts can be mapped directly from container files without conversion (m3).
+
+    Returns False when `container` has no on-disk cache or when mapped page release is unsupported on `compiled`
+    (e.g. Windows); otherwise verifies `weights_index.json` exists and every routed expert's stored dtype equals
+    its held dtype on `engine`."""
+    if topo is None or not topo.layers:
+        return False
+    if engine == "compiled" and not can_drop_pages():
+        return False
+    from neurobrix.core.runtime.expert_files import is_stored_in_held_dtype
+    from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader
+    dtype_reader = expert_dtype_reader()
+    base = getattr(container, "cache_path", None) if container is not None else None
+    if base is None:
+        return False
+    from pathlib import Path as _P
+    if not _P(base).exists():
+        return False
+    from neurobrix.nbx.weight_presence import read_weights_index
+    index = read_weights_index(topo.component, _P(base) / "components" / topo.component)
+    if index is None:
+        return False
+    for l in topo.layers:
+        for n in l.expert_weight_names:
+            entry = index.get(n)
+            if not isinstance(entry, dict) or not entry.get("dtype"):
+                return False
+            if not is_stored_in_held_dtype(entry["dtype"], compute_dtype, dtype_reader):
+                return False
+    return True
+
+
+def _plan_routing_frequency(topo: Optional[ExpertTopology], container, name: str):
+    """Read routing frequency once in Prism, validating layer expert counts (m1, m2)."""
+    if topo is None or not topo.layers:
+        return None
+    from neurobrix.core.runtime.routing_reuse import recorded_frequency
+    expected = {l.key: l.n_experts for l in topo.layers if l.key}
+    return recorded_frequency(getattr(container, "cache_path", None), name, n_experts=expected or None)
+
+
+def pin_experts_to_host_budget(floor_fn, host_mb_fn, is_unified_fn, refuse_fn, container, plan,
+                               name: str, alloc, profile, *,
+                               topo: Optional[ExpertTopology] = None,
+                               others_mb_fn=None, engine: Optional[str] = None,
+                               can_read_files: bool = True) -> None:
+    """Pin routed experts up to the remaining host budget; the rest stay read from the container files.
+
+    Reads the routing frequency once, computes `expert_host_homes` once, and hands both on `alloc` (m2).
+    Never raises `ZERO FALLBACK` via `_refuse_unheld_expert_files` (m3), and refuses if `room_mb < 0` (m4)."""
+    freq = _plan_routing_frequency(topo, container, name)
+    if freq is not None:
+        alloc.expert_frequency = freq
+    cpu = getattr(profile, "cpu", None)
+    if not (cpu and cpu.ram_mb > 0):
+        return
+    mem = plan.component_memory[name]
+    dense_mb, _floor_mb, routed_mb = floor_fn(name, mem.weight_mb, 1.0)
+    if others_mb_fn is not None:
+        others_mb = float(others_mb_fn(plan, name))
+    else:
+        from .host_ram_ledger import host_held_pieces_mb
+        others_mb = sum(
+            host_held_weight_mb(floor_fn(n, m.weight_mb, 1.0), m.weight_mb, plan.components[n])
+            for n, m in plan.component_memory.items()
+            if n != name and n in plan.components and plan.components[n].strategy in ("zero3", "expert_store")
+            and not is_unified_fn(plan.components[n].device, profile)
+        ) + sum(host_held_pieces_mb(getattr(plan, "layer_stream_host_held", None), exclude=name).values())
+    from .host_ram_ledger import HostDenseBudgetError
+    room_mb = host_mb_fn(profile) - others_mb - dense_mb
+    if room_mb < 0:
+        raise HostDenseBudgetError(name, dense_mb, room_mb, others_mb)
+    if room_mb >= routed_mb:
+        alloc.expert_host_pinned_mb = None
+        alloc.expert_host_homes = None
+        return
+    if engine == "compiled" and not can_drop_pages():
+        from .host_ram_ledger import HostPageReleaseUnsupportedError
+        raise HostPageReleaseUnsupportedError(name)
+    if not can_read_files:
+        raise HostDenseBudgetError(name, dense_mb + routed_mb, room_mb - routed_mb, others_mb)
+    alloc.expert_host_pinned_mb = float(int(room_mb))
+    if topo is not None and topo.layers:
+        from neurobrix.core.runtime.expert_residency import expert_host_homes
+        alloc.expert_host_homes = expert_host_homes(
+            {l.key: l.n_experts for l in topo.layers},
+            {l.key: l.expert_bytes for l in topo.layers},
+            int(alloc.expert_host_pinned_mb * 1024 * 1024),
+            freq,
+        )
+
+
+def file_backed_experts(topologies: Dict[str, ExpertTopology], plan, profile, is_unified_fn,
+                        container=None) -> Dict[str, set]:
+    """{component: routed expert weight names} read from the container files (unified store or discrete past host budget)."""
+    out: Dict[str, set] = {}
+    for name, alloc in plan.components.items():
+        if alloc.strategy != "expert_store":
+            continue
+        if not is_unified_fn(alloc.device, profile):
+            held = file_held_experts(topologies.get(name), container, alloc)
+            if held:
+                out[name] = held
+            continue
+        topo = topologies.get(name)
+        names = {n for l in (topo.layers if topo else []) for n in l.expert_weight_names}
+        if not names:
+            raise RuntimeError(f"ZERO FALLBACK: '{name}' is an expert store on {alloc.device} and its "
+                               f"topology names no routed expert weight")
+        out[name] = names
+    return out
+
+
+def file_held_experts(topo: Optional[ExpertTopology], container, alloc) -> set:
+    """Routed expert weight names of a discrete store whose plan does not pin them (`expert_host_pinned_mb`)."""
+    from neurobrix.core.runtime.expert_residency import FILE, expert_host_homes
+    pinned_mb = getattr(alloc, "expert_host_pinned_mb", None)
+    if pinned_mb is None or topo is None or not topo.layers:
+        return set()
+    homes = getattr(alloc, "expert_host_homes", None)
+    if homes is None:
+        freq = _plan_routing_frequency(topo, container, topo.component)
+        homes = expert_host_homes(
+            {l.key: l.n_experts for l in topo.layers},
+            {l.key: l.expert_bytes for l in topo.layers},
+            int(pinned_mb * 1024 * 1024),
+            freq,
+        )
+    out = set()
+    for l in topo.layers:
+        n = l.n_experts
+        for e, home in homes[l.key].items():
+            if home == FILE:
+                out.update(l.expert_weight_names[p * n + e] for p in range(3))
+    return out
+
+
+def expert_store_record(alloc) -> dict:
+    """Plan record sub-dict for an `expert_store` component."""
+    return {"resident_weight_mb": float(alloc.resident_weight_mb),
+            "expert_cache_mb": float(alloc.expert_cache_mb),
+            "expert_files": bool(getattr(alloc, "expert_files", False)),
+            "expert_host_pinned_mb": getattr(alloc, "expert_host_pinned_mb", None)}
+
+
+def explain_expert_store(alloc) -> List[str]:
+    """Human-readable plan lines for an `expert_store` component (card cache and host pinning order)."""
+    lines = [
+        f"  {'':<20}    expert store: the dense {alloc.resident_weight_mb:.0f} MB resident on "
+        f"{alloc.device}, routed experts on the host through a {alloc.expert_cache_mb:.0f} MB "
+        f"expert cache (filled the most routed first where the routing is recorded, else in layer order)"
+    ]
+    if getattr(alloc, "expert_host_pinned_mb", None) is not None:
+        lines.append(
+            f"  {'':<20}    host side: {alloc.expert_host_pinned_mb:.0f} MB of experts pinned, the most "
+            f"routed first where the routing is recorded, else in layer order; the rest read from "
+            f"the container's files")
+    return lines
+
+
+def expert_store_to_dict(alloc) -> dict:
+    """Serialize `ComponentAllocation`'s expert-store fields into `ExecutionPlan.to_dict`."""
+    return {
+        "expert_cache_mb": alloc.expert_cache_mb,
+        "expert_host_pinned_mb": alloc.expert_host_pinned_mb,
+        "expert_host_homes": alloc.expert_host_homes,
+        "expert_frequency": alloc.expert_frequency,
+        "expert_cards": {k: dict(v) for k, v in (alloc.expert_cards or {}).items()},
+    }
+
+
+def expert_store_from_dict(comp: dict) -> dict:
+    """Deserialize `ComponentAllocation`'s expert-store fields from `ExecutionPlan.load`."""
+    homes = comp.get("expert_host_homes")
+    return {
+        "expert_cache_mb": float(comp.get("expert_cache_mb", 0.0)),
+        "expert_host_pinned_mb": comp.get("expert_host_pinned_mb"),
+        "expert_host_homes": (
+            {str(k): {int(e): v for e, v in hv.items()} for k, hv in homes.items()}
+            if homes is not None else None),
+        "expert_frequency": comp.get("expert_frequency"),
+        "expert_cards": {k: dict(v) for k, v in (comp.get("expert_cards") or {}).items()},
+    }
+
+
+def expert_store_floor(topologies: Mapping[str, ExpertTopology], name: str, weight_mb: float,
+                       mult: float) -> Optional[Tuple[float, float, float]]:
+    """(dense MB, floor MB, routed MB) of `name` served as an expert store at multiplier `mult`."""
+    import math
+    topo = (topologies or {}).get(name)
+    if topo is None or not topo.layers or any(l.stacked for l in topo.layers):
+        return None
+    routed_mb = topo.routed_bytes / MB * mult
+    dense_mb = float(math.ceil(weight_mb - routed_mb))
+    floor_mb = max(l.top_k * l.expert_bytes for l in topo.layers) / MB * mult
+    return dense_mb, floor_mb, routed_mb
+
+
+def expert_store_budget(topologies: Mapping[str, ExpertTopology], name: str, weight_mb: float,
+                        room_mb: float, mult: float) -> Optional[Tuple[float, float]]:
+    """(resident dense MB, expert cache MB) when `name` runs as an expert store in `room_mb`, else None."""
+    floor = expert_store_floor(topologies, name, weight_mb, mult)
+    if floor is None:
+        return None
+    dense_mb, floor_mb, routed_mb = floor
+    if not expert_store_takes(floor, room_mb, weight_mb):
+        return None
+    cache_mb = float(min(room_mb - dense_mb, routed_mb))
+    if cache_mb < floor_mb:
+        return None
+    return dense_mb, cache_mb
+
+
+def spread_home_experts(
+    name: str,
+    topo: ExpertTopology,
+    layers: List[RoutedLayer],
+    cards: Dict[str, Dict[str, Any]],
+    alloc,
+    mult: float,
+    container=None,
+) -> Optional[float]:
+    """Select home-card blocks via `routing_reuse` and return validated remaining home cache MB, or None."""
+    import math
+    curve = routing_reuse(getattr(container, "cache_path", None), name) if container is not None else None
+    floor_mb = max(l.top_k * l.expert_bytes for l in topo.layers) / MB * mult
+    mb, k_best = 0.0, 0
+    if curve and layers:
+        def missed(k: int) -> float:
+            left = layers[:len(layers) - k]
+            block_mb = sum(l.n_experts * l.expert_bytes for l in layers[len(layers) - k:]) / MB * mult
+            cache = alloc.expert_cache_mb - block_mb
+            if cache < floor_mb:
+                return float("inf")
+            if not left:
+                return 0.0
+            left_k_mb = sum(l.n_experts * l.expert_bytes for l in left) / MB * mult
+            if left_k_mb < floor_mb:
+                return float("inf")
+            slots = cache / (left[0].expert_bytes / MB * mult) / len(left)
+            return sum(l.top_k * l.expert_bytes * (1.0 - hit_rate(curve, slots)) for l in left)
+        k_best = min(range(len(layers) + 1), key=lambda k: (missed(k), k))
+    if k_best:
+        home = layers[len(layers) - k_best:]
+        del layers[len(layers) - k_best:]
+        mb = sum(l.n_experts * l.expert_bytes for l in home) / MB * mult
+        cards[alloc.device] = {"blocks": [home[0].block, home[-1].block], "cache_mb": float(math.ceil(mb)),
+                               "experts": sum(l.n_experts for l in home)}
+    if not cards:
+        return None
+    left_mb = sum(l.n_experts * l.expert_bytes for l in layers) / MB * mult
+    remaining_cache_mb = float(min(alloc.expert_cache_mb - mb, left_mb if layers else floor_mb))
+    if remaining_cache_mb < floor_mb:
+        raise RuntimeError(
+            f"ZERO FALLBACK: '{name}' remaining expert cache {remaining_cache_mb:.2f} MB after spreading "
+            f"is below the floor {floor_mb:.2f} MB required for top_k experts"
+        )
+    return remaining_cache_mb
+
+
+def refuse_unheld_expert_files(topo: Optional[ExpertTopology], container, name: str, alloc, engine: str) -> None:
+    """Refuse at plan time a unified expert store whose routed experts cannot be mapped unconverted or released."""
+    if engine == "compiled" and not can_drop_pages():
+        from .host_ram_ledger import HostPageReleaseUnsupportedError
+        raise HostPageReleaseUnsupportedError(name)
+    from neurobrix.core.runtime.expert_files import refuse_unheld_expert_files as _refuse
+    from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader
+    names = {n for l in (topo.layers if topo else []) for n in l.expert_weight_names}
+    _refuse(names, container, name, alloc.device, alloc.dtype, engine, expert_dtype_reader())

@@ -66,10 +66,12 @@ def test_a_row_carries_the_runs_device_peak(tmp_path):
     assert r["device_peak_mb"] is None and "no [Peak] line" in r["peak_error"]
 
 
-def test_a_run_names_its_hardware_profile_only_when_asked():
+def test_a_run_names_its_hardware_profile_only_when_asked(monkeypatch):
     """`run --hardware`: every cell names the profile (a class proven on another machine's cards: the 16 GB class on
     four cards, 2026-10-27); absent, the argv every gate launches is unchanged (autodetect)."""
     import regression_matrix as RM
+    monkeypatch.setattr(RM, "cell_request", lambda model: ["--audio", "/x/audio.wav"])
+    monkeypatch.setattr(RM, "cli_name", lambda model: model)
     RM.HARDWARE = None
     plain = RM.cell_argv("whisper-large", "native", "/x/a.txt")
     assert "--hardware" not in plain

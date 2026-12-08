@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import shutil
 import struct
 import time
@@ -29,6 +30,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
+
+_log = logging.getLogger(__name__)
 from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_reasoning, typed_arguments
 
 # -- what each endpoint reads -------------------------------------------------------------------------------
@@ -116,6 +119,14 @@ def _constrained(body, tokenizer, forced, tools, parser, named, reasoning):
     call = _decided(policy.with_tools, want, forced, tools, parser, named, body.get("parallel_tool_calls"),
                     reasoning_end, gap)
     return grammar if call is want else _compiled(call, tokenizer, "call")
+
+
+def _retried(body, tokenizer, tools, parser, reasoning, turn):
+    """The grammar of the one retry of an unconstrained turn that wrote a call block its dialect could not read (the
+    call forced, as tool_choice required: constraint_policy.retry_an_unparsed_call), or None: no retry."""
+    reasoning_end, gap = (reasoning[1], reasoning_gap(tokenizer, reasoning)) if reasoning else (None, None)
+    want = policy.retry_an_unparsed_call(turn, tools, parser, body.get("parallel_tool_calls"), reasoning_end, gap)
+    return None if want is None else _compiled(want, tokenizer, "call")
 
 
 def _is_neutral(key: str, value: Any) -> bool:
@@ -276,12 +287,17 @@ def _run(door, handler, method: str, work, deliver=None, on_op=None) -> Tuple[An
     except ValueError as e:
         raise errors.ApiError(400, str(e), code="op_id")
     handler.op_id = op.op_id
+    op.accept_slow = handler.accept_slow      # this request's consent to a slow plan, for its own work only
     if on_op is not None:
         on_op(op)
     door.watch(handler, op)
     state, result = daemon.run_operation(op, work, deliver)
     snap = daemon._ops.snapshot(op)
     if snap["state"] == "failed":
+        if snap.get("slow_consent"):    # a slower plan asked mid-request: the structured slow-plan answer (409)
+            from neurobrix.core.slow_consent import SlowPlanConsentRequired
+            asked = SlowPlanConsentRequired.from_record(snap["slow_consent"])
+            raise errors.SlowConsentApiError(asked.model, asked.assessment)
         if snap.get("api_code"):        # refused during the work for the request's own fault: the same 400 as before it
             raise errors.ApiError(400, snap.get("detail") or "the request was refused", param="messages",
                                   code=snap["api_code"])
@@ -466,11 +482,12 @@ def _context_length(engine) -> Optional[int]:
     return int(reach()[0])
 
 
-def _turn_reader(tokenizer, parser, reasoning, opens) -> TurnReader:
-    """The reader of one chat turn, told the gap the template writes before a reply (core/runtime/reply_boundary)."""
+def _turn_reader(tokenizer, parser, reasoning, opens, hold_unparsed=False) -> TurnReader:
+    """The reader of one chat turn, told the gap the template writes before a reply (core/runtime/reply_boundary);
+    `hold_unparsed`: the turn may be decoded once more, so an unparsed call block is kept back until released."""
     from neurobrix.core.runtime.reply_boundary import reply_gap
     return TurnReader(tokenizer, parser=parser, reasoning=reasoning, opens_in_reasoning=opens,
-                      gap=reply_gap(tokenizer))
+                      gap=reply_gap(tokenizer), hold_unparsed=hold_unparsed)
 
 
 def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer):
@@ -577,8 +594,9 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
                 kwargs["tools"] = tools
             prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
             opens = prompt.rstrip().endswith(reasoning[0])
-        reader = _turn_reader(tokenizer, parser, reasoning, opens)
         grammar = _constrained(body, tokenizer, forced, tools, parser, named, reasoning if opens else None)
+        again = _retry_of(grammar is not None, body, engine, messages, tools, parser, reasoning, opens, ctk, decode)
+        reader = _turn_reader(tokenizer, parser, reasoning, opens, hold_unparsed=again is not None)
         extra = {"grammar": grammar} if grammar is not None else {}
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, ConversationNotKept
         try:          # a prompt that alone fills what a served session holds: refused before it runs (OpenAI's code)
@@ -589,30 +607,71 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         spool = None
     else:
         spool, reader, work, tools = _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
+        again = None
 
     created = int(time.time())
     method = "complete" if "agent" in served.supported else "generate"
     try:
         if stream:
-            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops=stops)
-        from neurobrix.serving.openai_api.stop_buffer import make_nonstream_stopper, apply_stop_to_content
-        stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
-        op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
+            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops, again)
+        op, result, turn, stopper = _run_nonstream(door, handler, method, reader, work, stops, again)
     finally:
         if spool is not None:
             shutil.rmtree(spool, ignore_errors=True)
-    return _finalize_nonstream_chat(op, result, reader, stop_deliver, stopper, tools, created, model)
+    return _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model)
 
 
-def _finalize_nonstream_chat(op, result, reader, stop_deliver, stopper, tools, created, model):
+def _retry_of(constrained, body, engine, messages, tools, parser, reasoning, opens, ctk, decode):
+    """The one retry of a turn whose call block did not parse: the turn -> the reader and the work of the same request
+    decoded again with the call forced by the grammar, or None (no retry for that turn); None for a request whose turn
+    is never retried (constraint_policy.an_unparsed_call_is_retried)."""
+    if not policy.an_unparsed_call_is_retried(constrained, tools, parser):
+        return None
+    tokenizer = engine.tokenizer
+
+    def again(turn):
+        forced_call = _retried(body, tokenizer, tools, parser, reasoning if opens else None, turn)
+        if forced_call is None:
+            return None
+        return (_turn_reader(tokenizer, parser, reasoning, opens),
+                lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None,
+                                             grammar=forced_call, **decode))
+    return again
+
+
+def _run_nonstream(door, handler, method, reader, work, stops, again):
+    """A non-streamed chat operation, its caller stops matched as it runs, then its turn read; a turn `again` retries
+    (an unparsed call block) runs once more. Returns (op, result, turn, stop matcher)."""
+    from neurobrix.serving.openai_api.stop_buffer import make_nonstream_stopper
+    stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
+    op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
+    turn = _read_turn(reader, result, stop_deliver)
+    retried = again(turn) if (again is not None and turn is not None and not stopper.stopped) else None
+    if retried is not None:                     # the unparsed block is not the answer: the turn, once more, forced
+        reader, work = retried
+        stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
+        op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op)
+        turn = _read_turn(reader, result, stop_deliver)
+    return op, result, turn, stopper
+
+
+def _read_turn(reader, result, stop_deliver):
+    """The finished turn of a non-streamed result (its ids pushed here unless the stop matcher pushed them while it
+    ran), or None when there is no reader or no ids (the text is the answer)."""
+    ids = result.get("token_ids")
+    if reader is None or ids is None:
+        return None
+    if stop_deliver is None:
+        for t in ids:
+            reader.push(t)
+    reader.finish()
+    return reader.turn
+
+
+def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model):
     from neurobrix.serving.openai_api.stop_buffer import apply_stop_to_content
     ids = result.get("token_ids")
-    if reader is not None and ids is not None:
-        if stop_deliver is None:
-            for t in ids:
-                reader.push(t)
-        reader.finish()
-        turn = reader.turn
+    if turn is not None:
         content, reasoning_text, calls = turn.content, turn.reasoning, turn.calls
     else:
         content, reasoning_text, calls = result.get("text", ""), "", []
@@ -672,11 +731,13 @@ def _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, deltas):
             state["calls"] += 1
 
 
-def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops: Optional[List[str]] = None) -> None:
+def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage,
+                 stops: Optional[List[str]] = None, again=None) -> None:
+    """`again`: the turn -> the reader and work of its one retry (an unparsed call block, chat_completions), or None."""
     from neurobrix.serving.openai_api.stop_buffer import StopBuffer
     stopper = StopBuffer(stops or [])
     sse = handler.start_sse()
-    state: Dict[str, Any] = {"id": None, "calls": 0, "op": None}
+    state: Dict[str, Any] = {"id": None, "calls": 0, "op": None, "reader": reader}
     chunk = lambda delta, finish=None: {"id": state["id"], "object": "chat.completion.chunk", "created": created, "model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
 
     def deliver(step, n, token_id, done):
@@ -685,11 +746,23 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         if state["id"] is None:
             state["id"] = f"chatcmpl-{handler.op_id}"
             sse.send(chunk({"role": "assistant", "content": ""}))
-        if reader is not None:
-            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.push(token_id))
+        if state["reader"] is not None:
+            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, state["reader"].push(token_id))
 
+    last = None                                 # the finished turn's last deltas, once read before the end
     try:
         op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a), on_op=lambda o: state.__setitem__("op", o))
+        if reader is not None and again is not None and not stopper.stopped:
+            last = reader.finish()
+            retried = again(reader.turn)
+            if retried is None:                 # no retry: the answer kept back goes out after the rest
+                last += reader.release_held()
+            else:                               # the unparsed block is not the answer: the turn, once more, forced
+                _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, last)
+                last, (reader, work) = None, retried
+                state["reader"] = reader
+                op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a),
+                                  on_op=lambda o: state.__setitem__("op", o))
     except errors.ApiError as e:
         if not sse.started:
             raise
@@ -702,7 +775,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
     ids = result.get("token_ids")
     if reader is not None:
         if not stopper.stopped:
-            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.finish())
+            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.finish() if last is None else last)
             tail = stopper.flush()
             if tail:
                 sse.send(chunk({"content": tail}))
@@ -946,3 +1019,144 @@ def embeddings(door, handler, body) -> Dict[str, Any]:
         data.append({"object": "embedding", "index": i, "embedding": vec if fmt == "float" else
                      base64.b64encode(struct.pack(f"<{len(vec)}f", *vec)).decode("ascii")})
     return {"object": "list", "data": data, "model": model, "usage": {"prompt_tokens": tokens, "total_tokens": tokens}}
+
+
+_PLAN_INT_KEYS = ("height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context", "batch_size")
+_PLAN_BOOL_KEYS = ("no_resolution_binning",)
+_PLAN_STR_KEYS = ("mode", "dtype", "prompt")
+_PLAN_ALLOWED_KEYS = frozenset({
+    "target", "model", "hub", "mode_engine", "engine_mode",
+    *_PLAN_INT_KEYS, *_PLAN_BOOL_KEYS, *_PLAN_STR_KEYS,
+})
+
+
+def _parse_plan_bool(raw: Any, key: str, *, from_query: bool) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if from_query and isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in ("true", "1", "yes"):
+            return True
+        if low in ("false", "0", "no"):
+            return False
+    raise errors.ApiError(400, f"`{key}` must be a boolean.", param=key)
+
+
+def _parse_plan_int(raw: Any, key: str, *, from_query: bool) -> int:
+    if isinstance(raw, bool):
+        raise errors.ApiError(400, f"`{key}` must be an integer.", param=key)
+    if isinstance(raw, int):
+        val = raw
+    elif from_query and isinstance(raw, str) and raw.strip() != "":
+        try:
+            val = int(raw.strip())
+        except ValueError as exc:
+            raise errors.ApiError(400, f"`{key}` must be an integer.", param=key) from exc
+    else:
+        raise errors.ApiError(400, f"`{key}` must be an integer.", param=key)
+    if val <= 0:
+        raise errors.ApiError(400, f"`{key}` must be positive.", param=key)
+    return val
+
+
+def _parse_plan_request(params: Dict[str, Any], *, from_query: bool) -> Tuple[str, Dict[str, Any], Optional[str]]:
+    if not isinstance(params, dict):
+        raise errors.ApiError(400, "Plan request parameters must be a JSON object.")
+    for key in params:
+        if key not in _PLAN_ALLOWED_KEYS:
+            raise errors.ApiError(400, f"Parameter `{key}` is not supported on HTTP /v1/plan.", param=key)
+    if "hub" in params and params["hub"] is not None:
+        if not _parse_plan_bool(params["hub"], "hub", from_query=from_query):
+            raise errors.ApiError(400, "HTTP /v1/plan only plans Hub models; local planning is CLI-only.", param="hub")
+    target = params.get("target")
+    model = params.get("model")
+    if target is not None and model is not None and target != model:
+        raise errors.ApiError(400, "`target` and `model` must match when both are provided.", param="target")
+    slug = target if target is not None else model
+    from neurobrix.nbx.plan_inputs import validate_hub_slug
+    try:
+        validate_hub_slug(slug)
+    except ValueError as exc:
+        raise errors.ApiError(400, "Invalid Hub model slug; expected <org>/<name>.", param="target") from exc
+
+    overrides: Dict[str, Any] = {}
+    for k in _PLAN_INT_KEYS:
+        if params.get(k) is not None:
+            overrides[k] = _parse_plan_int(params[k], k, from_query=from_query)
+    for k in _PLAN_BOOL_KEYS:
+        if params.get(k) is not None:
+            overrides[k] = _parse_plan_bool(params[k], k, from_query=from_query)
+    for k in _PLAN_STR_KEYS:
+        if params.get(k) is not None:
+            if not isinstance(params[k], str):
+                raise errors.ApiError(400, f"`{k}` must be a string.", param=k)
+            overrides[k] = params[k]
+    asked_mode = params.get("mode_engine") or params.get("engine_mode")
+    if asked_mode is not None and not isinstance(asked_mode, str):
+        raise errors.ApiError(400, "`mode_engine` must be a string.", param="mode_engine")
+    return str(slug), overrides, asked_mode
+
+
+def _daemon_plan_context(door, asked_mode: Optional[str]) -> Tuple[Any, str]:
+    from neurobrix import branch_door as _branch_door
+
+    daemon = door.daemon
+    engine = getattr(daemon, "_engine", None)
+    daemon_mode = getattr(engine, "mode", None) or getattr(daemon, "_mode", None)
+    if daemon_mode is None:
+        daemon_mode = "triton" if _branch_door.side() == "triton" else "compiled"
+    if asked_mode is not None:
+        try:
+            asked_side = _branch_door.side_of(asked_mode)
+            daemon_side = _branch_door.side_of(daemon_mode)
+        except ValueError as exc:
+            raise errors.ApiError(400, str(exc), param="mode_engine") from exc
+        if asked_side != daemon_side:
+            raise errors.ApiError(
+                400, f"Serving daemon runs the {daemon_side} branch; cannot plan {asked_mode!r}.", param="mode_engine"
+            )
+        execution_mode = asked_mode
+    else:
+        execution_mode = str(daemon_mode)
+
+    hw_profile = getattr(engine, "_hw_profile", None) or getattr(daemon, "_hw_profile", None)
+    if hw_profile is None:
+        hw_id = getattr(engine, "hardware_id", None)
+        if hw_id:
+            load_profile = _branch_door.names("prism", "loader", "load_profile")[0]
+            hw_profile = load_profile(hw_id)
+        else:
+            raise errors.ApiError(503, "Serving daemon hardware profile is not loaded.")
+    return hw_profile, execution_mode
+
+
+def plan(door, handler, params: Dict[str, Any], *, from_query: bool = False) -> Dict[str, Any]:
+    """Compute a Hub `neurobrix.plan/1` record using the daemon's read-only profile and active mode."""
+    import zipfile
+    import requests
+    from neurobrix import __version__
+    from neurobrix.cli.commands.plan import engine_switch_offer, plan_hub_slug
+    from neurobrix.cli.commands.registry import HubUnanswered
+    from neurobrix.cli.json_out import SCHEMAS
+
+    slug, overrides, asked_mode = _parse_plan_request(params, from_query=from_query)
+    hw_profile, execution_mode = _daemon_plan_context(door, asked_mode)
+    try:
+        rec = plan_hub_slug(slug, execution_mode=execution_mode, hw_profile=hw_profile, overrides=overrides)
+    except HubUnanswered as exc:
+        raise errors.ApiError(502, "Hub service unavailable.", type_="server_error", code="hub_unavailable") from exc
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else 0
+        if status == 404:
+            raise errors.ApiError(404, "Model plan-inputs not found on Hub.", param="target") from exc
+        raise errors.ApiError(400, "Hub rejected plan-inputs lookup.", param="target") from exc
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise errors.ApiError(400, "Invalid Hub plan-inputs payload.", param="target") from exc
+    except (ValueError, RuntimeError) as exc:
+        # the engine switch `neurobrix plan` offers, as data: a daemon runs one branch and asks nothing
+        offer = engine_switch_offer(exc, slug, execution_mode, forced=False, accept_slow=False, as_data=True)
+        if offer is not None:
+            return {"schema": f"neurobrix.plan/{SCHEMAS['plan']}", "engine": __version__, **offer}
+        _log.warning("HTTP /v1/plan failed for %s: %s", slug, exc)
+        raise errors.ApiError(400, "Cannot compute placement plan for the requested model.", param="target") from exc
+    return {"schema": f"neurobrix.plan/{SCHEMAS['plan']}", "engine": __version__, **rec}

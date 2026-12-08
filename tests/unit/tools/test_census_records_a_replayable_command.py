@@ -20,8 +20,9 @@ import shlex
 def _recorded(argv):
     """The line the census writes, as it writes it."""
     import sys, pathlib
-    sys.path.insert(0, str(pathlib.Path("tools").resolve()))
-    src = pathlib.Path("tools/certified_census.py").read_text(encoding="utf-8")
+    root = pathlib.Path(__file__).resolve().parents[3]
+    sys.path.insert(0, str(root / "tools"))
+    src = (root / "tools/certified_census.py").read_text(encoding="utf-8")
     assert "shlex.join(cmd[2:])" in src, \
         'the census still records `" ".join(cmd[2:])`: a multi-word argument cannot be replayed'
     return shlex.join(argv)

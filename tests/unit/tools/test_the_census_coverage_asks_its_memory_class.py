@@ -3,11 +3,13 @@
 On 2026-09-26 the census printed "directory nvidia/volta: 0 served, 743 to certify" over a
 directory of thousands of entries: it asked `lookup`, which resolves the vendor profile from the
 driver, in a process that sees no card by design, and a bare `except: continue` turned the
-failure into "not served". It also asked `any_class`, which would count an entry proven on a
-32 GB card as served to a 16 GB census.
+failure into "not served". The same count came back on 2026-12-06 when `import neurobrix` stopped
+installing the library's host services: the census read the library's own empty store, not the
+engine's directory.
 
-Here, with no card visible: a real entry of the directory is served on the class its proof
-names and not on another class. On the old reader both fail (0 served, and any_class).
+Here, with no card visible: a real entry of the directory proven on one class only is served on
+that class and on the profile's other class (one profile is one die at one clock: the library's
+`entry_covers` asks per profile, owner 2026-12-05). On either old reader it is served on neither.
 """
 import json
 import os
@@ -23,7 +25,6 @@ CHILD = textwrap.dedent('''
     from pathlib import Path
     sys.path.insert(0, "tools")
     import certified_census as CC
-    import neurobrix  # the application: nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
     root = Path("src/neurobrix/config/autotune/nvidia/volta")
     picked = None
@@ -55,12 +56,12 @@ def _child_env() -> dict:
     }
 
 
-def test_an_entry_is_served_on_its_class_only_with_no_card_visible(workshop_configuration):
+def test_an_entry_is_served_on_both_classes_of_its_profile_with_no_card_visible(workshop_configuration):
     r = subprocess.run([sys.executable, "-c", CHILD], cwd=REPO, env=_child_env(), capture_output=True, text=True, timeout=900)
     assert r.returncode == 0, r.stderr[-3000:]
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out["on_class"] == [out["ident"]], out
-    assert out["other_class"] == [], out
+    assert out["other_class"] == [out["ident"]], out
 
 
 LAZY_CHILD = textwrap.dedent("""

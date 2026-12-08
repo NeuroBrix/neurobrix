@@ -76,6 +76,7 @@ def declared_profile(monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "needs_gpu_runtime: skipped, said, where no GPU runtime loads on the machine")
+    config.addinivalue_line("markers", "branch_side(side): the branch the `branch_side` fixture chooses (tests/conftest.py)")
 
 
 def pytest_runtest_setup(item):
@@ -126,3 +127,22 @@ def workshop_roles(monkeypatch, tmp_path):
     before = set(sys.modules)
     yield pinned_roles(monkeypatch, tmp_path)
     forget_the_tools_imported(before)
+
+
+@pytest.fixture(autouse=True)
+def _hardware_facts_of_no_machine(request, monkeypatch):
+    """No unit test reads this machine's driver, and none sees the facts another test declared: the reading child of a
+    first launch, in either branch, says the facts are not read (as a library with no reader would), and the facts in
+    force are forgotten after each test (pytorch/prism/hardware_facts, triton/prism/hardware_facts). The tests of the
+    readers themselves install their own answers."""
+    from neurobrix.pytorch.prism import hardware_facts as torch_side
+    from neurobrix.triton.prism import hardware_facts as triton_side
+
+    for twin in (torch_side, triton_side):
+        def _not_read(_count, twin=twin):
+            raise twin.FactsNotRead("facts not read: a unit test reads no driver")
+        if "hardware_facts" not in request.module.__name__:
+            monkeypatch.setattr(twin, "_read_in_child", _not_read)
+    yield
+    torch_side.forget()
+    triton_side.forget()

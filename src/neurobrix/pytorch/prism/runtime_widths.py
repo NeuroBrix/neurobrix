@@ -16,16 +16,16 @@ plan, `runtime_dtypes` walks the execution order with THE ENGINE'S rules and ret
 dtype every tensor holds at runtime; `runtime_widths` returns the same as bytes per element.
 Non-floating tensors keep their built dtype.
 
-Where the rules come from. Everything that can be CALLED is called: the Triton engine's AMP
-classes and its fp32-constant rule (`triton/dtype.py`), the stored-weight rule
-(`triton/weight_loader.stored_dtype_in_compute`) and the compiled engine's own weight and constant
-rules (`core/dtype/config.compiled_weight_dtype` / `compiled_constant_dtype`), the seam predicate
-(`pytorch/prism/layer_partition.is_seam_tensor`), the op-name aliases
-(`kernels/classification.canonical_aten`), and the precision contract's own functions
-(`core/runtime/precision_contract`, `core/dtype/calibration`). What cannot be called without
-a device — the per-op wrap decisions of `TritonDtypeEngine.wrap_op`, the wrappers' output
-allocations, the ATen `DtypeEngine.compile_op` (whose module imports torch; Prism is
-torch-free) — is MIRRORED here, each rule beside its source `file:line`. This module is the
+Where the rules come from. Everything that can be CALLED is called: this branch's dtype rules
+(`pytorch/torch_dtypes`, loaded at the first rule read through `neurobrix.pytorch.dtype_rules`:
+widths, the storage rule, promotion, the attention operand dtypes, the fp32 cast-back, the built
+output's reading), the compiled engine's own weight and constant rules
+(`core/dtype/config.compiled_weight_dtype` / `compiled_constant_dtype`), the entry-width rule
+(`core/dtype/entry_width`), the built fp32 island predicate (`core/dtype/built_island`), the seam
+predicate (`pytorch/prism/layer_partition.is_seam_tensor`), and the precision contract's own
+functions (`core/runtime/precision_contract`, `core/dtype/calibration`). What the ATen
+`DtypeEngine.compile_op` decides op by op while it wraps a graph (its classes' order, the operand
+copies) is MIRRORED here, each rule beside its source `file:line`. This module is the
 ONE place Prism holds them; `tests/unit/prism/test_the_estimator_prices_the_width_the_runtime_executes.py`
 compares the mirrored ATen sets with the engine's own (drift door).
 
@@ -45,12 +45,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 
-from neurobrix.core.dtype.config import compiled_constant_dtype, compiled_weight_dtype
+from neurobrix.pytorch import dtype_rules as _dtypes
+from neurobrix.core.dtype.config import (
+    compiled_constant_dtype,
+    compiled_weight_dtype,
+    graph_dtype_name,
+)
 from neurobrix.core.dtype.entry_width import enters_at_built_width
+from neurobrix.core.dtype.op_classes import fp16_gemm_ops, fp16_need_fp32_ops
 from neurobrix.pytorch.prism.layer_partition import is_seam_tensor
-from neurobrix.triton import dtype as _tdt
 from neurobrix.core.dtype.built_island import is_built_fp32_island   # the engines' one predicate
-from nbxtensor.dtype import itemsize as _itemsize
 
 
 # ---------------------------------------------------------------------------
@@ -70,11 +74,11 @@ _KNOWN = _FLOAT | _COMPLEX | frozenset({"int8", "int16", "int32", "int64", "uint
 
 
 # ---------------------------------------------------------------------------
-# The ATen engine's AMP classes — MIRRORED from core/dtype/engine.py (it imports torch).
+# The ATen engine's AMP classes — MIRRORED from pytorch/core/dtype/engine.py (it imports torch).
 # A test reads the engine's own sets and fails on any drift.
 # ---------------------------------------------------------------------------
 
-# core/dtype/engine.py:420-484 AMP_FP32_OPS. Unlike the Triton set it keeps the nearest
+# pytorch/core/dtype/engine.py:420-484 AMP_FP32_OPS. Unlike the Triton set it keeps the nearest
 # upsamples and holds no `rms_norm` (the compiled rms_norm is `rms_norm_fp32`, below).
 ATEN_AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "acos", "asin", "cosh", "erfinv", "exp", "expm1",
@@ -100,7 +104,7 @@ ATEN_AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "cumprod", "cumsum", "sum",
     "linalg_vector_norm", "linalg_matrix_norm",
 })
-# core/dtype/engine.py:488-514 AMP_FP16_OPS.
+# pytorch/core/dtype/engine.py:488-514 AMP_FP16_OPS.
 ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "_convolution", "conv1d", "conv2d", "conv3d", "conv_tbc", "convolution",
     "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
@@ -113,20 +117,20 @@ ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "prelu",
     "div",
 })
-# core/dtype/engine.py:519 _FP16_NEED_FP32, :525 _FP16_GEMM_OPS, :531-534 _FP32_OPS_HALF_IO.
-ATEN_FP16_NEED_FP32: FrozenSet[str] = frozenset({"mm", "bmm", "div", "addmm"})
-ATEN_FP16_GEMM_OPS: FrozenSet[str] = frozenset({"mm", "bmm", "addmm"})
+# Read from core/dtype/op_classes (single brick shared with DtypeEngine).
+ATEN_FP16_NEED_FP32: FrozenSet[str] = fp16_need_fp32_ops()
+ATEN_FP16_GEMM_OPS: FrozenSet[str] = fp16_gemm_ops()
 ATEN_FP32_OPS_HALF_IO: FrozenSet[str] = frozenset({
     "native_layer_norm", "layer_norm", "native_group_norm", "group_norm",
     "_softmax", "softmax", "_log_softmax", "log_softmax",
 })
-# core/dtype/engine.py:538-552 AMP_PROMOTE_OPS.
+# pytorch/core/dtype/engine.py:538-552 AMP_PROMOTE_OPS.
 ATEN_AMP_PROMOTE_OPS: FrozenSet[str] = frozenset({
     "addcdiv", "addcmul", "atan2", "bilinear", "cross",
     "dot", "vdot", "grid_sampler", "grid_sampler_2d", "grid_sampler_3d", "index_put",
     "tensordot", "scatter_add", "index_add",
 })
-# core/dtype/engine.py:577-579 AMP_CREATION_FILL_OPS (the clamp; output = the resolved dtype).
+# pytorch/core/dtype/engine.py:577-579 AMP_CREATION_FILL_OPS (the clamp; output = the resolved dtype).
 ATEN_AMP_CREATION_FILL_OPS: FrozenSet[str] = frozenset({"full", "new_full", "full_like"})
 
 
@@ -134,8 +138,8 @@ ATEN_AMP_CREATION_FILL_OPS: FrozenSet[str] = frozenset({"full", "new_full", "ful
 # Op families read by the wrapper rules (names, not models)
 # ---------------------------------------------------------------------------
 
-# Every conv the Triton branch lands in `conv2d_wrapper` / `conv_transpose_wrapper` /
-# `_conv3d_via_conv2d`, whose output is `_NBX_COMPUTE_DTYPE` (wrappers.py:4187, :3844, :3905).
+# The convolutions: one fed by a fused upsample reads its operands as they are and stores at the compute dtype C
+# (`_fused_upsample_conv2d_torch` allocates at the weights' dtype, `_class_rule`).
 _CONV = frozenset({"_convolution", "convolution", "conv1d", "conv2d", "conv3d",
                    "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
                    "conv_depthwise2d"})
@@ -274,13 +278,6 @@ def _name(dtype) -> str:
     return s
 
 
-def _wider(a: str, b: str) -> str:
-    """The wider of two dtypes as binary ops take it: nbxtensor's one rule
-    (`dtype.promotion.binary_result`)."""
-    from nbxtensor.dtype.promotion import binary_result
-    return binary_result(a, b)
-
-
 def _aten_kwarg_remap(name: str, c: str) -> str:
     """An explicit dtype kwarg on the ATen branch — `core/dtype/config.parse_dtype(s,
     compute_dtype=C)` (config.py:103-133, read by sequential_dispatcher.py:81-85): only the
@@ -293,7 +290,7 @@ def _aten_kwarg_remap(name: str, c: str) -> str:
 
 
 def _aten_to_copy(name: str, c: str) -> str:
-    """`DtypeEngine._make_to_copy` (core/dtype/engine.py:1055-1071): a half target becomes
+    """`DtypeEngine._make_to_copy` (pytorch/core/dtype/engine.py:1055-1071): a half target becomes
     the compute dtype (whatever it is); fp32 and every other target are preserved."""
     return c if name in _HALF else name
 
@@ -331,9 +328,9 @@ def runtime_widths(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
         dag, compute_dtype, engine, has_native_bf16=has_native_bf16,
         attention_operands=attention_operands, contract=contract,
         stores_fp64=stores_fp64, tiling=tiling, shape_of=shape_of, casts=casts, seams=seams)
-    w = ExecutedWidths((tid, _itemsize.itemsize(n)) for tid, n in names.items())
+    w = ExecutedWidths((tid, _dtypes().itemsize(n)) for tid, n in names.items())
     w.dtypes = names
-    w.casts = {uid: [(t, _itemsize.itemsize(d)) for t, d in cs] for uid, cs in casts.items()}
+    w.casts = {uid: [(t, _dtypes().itemsize(d)) for t, d in cs] for uid, cs in casts.items()}
     return w
 
 
@@ -400,8 +397,8 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if is_seam_tensor(meta):
                 out[tid] = (seams or {}).get(tid, name)
             else:
-                out[tid] = (_itemsize.storage_dtype(name, stores_fp64)
-                            if enters_at_built_width(_itemsize.itemsize(name), _itemsize.itemsize(c), tensors) else c)
+                out[tid] = (_dtypes().storage_dtype(name, stores_fp64)
+                            if enters_at_built_width(_dtypes().itemsize(name), _dtypes().itemsize(c), tensors, _dtypes().itemsize) else c)
         else:
             out[tid] = rule.weight_dtype(tid, name)
 
@@ -459,7 +456,7 @@ class _Rules:
         # The component's GRAPH dtype — the container's built `torch_dtype`, the source
         # both engines read (TritonSequence / TritonSequentialDispatcher / DtypeEngine
         # `graph_dtype`): the AMP_FP32 cast-back rule reads it under bf16 compute.
-        self.graph_dtype = _tdt.graph_dtype_name(dag.get("torch_dtype"))
+        self.graph_dtype = graph_dtype_name(dag.get("torch_dtype"))
         self.native_bf16 = bool(has_native_bf16)
         self.contract = contract
         self.tiling = tiling
@@ -510,7 +507,7 @@ class _Rules:
             return None
         acc = dims[0]
         for d in dims[1:]:
-            acc = _wider(acc, d)
+            acc = _dtypes().binary_result(acc, d)
         return acc
 
     def default(self, op, fl) -> str:
@@ -578,13 +575,13 @@ class _Rules:
 
 
 class _AtenRules(_Rules):
-    """`DtypeEngine.compile_op` (core/dtype/engine.py:665-817) in its order, then torch's own
+    """`DtypeEngine.compile_op` (pytorch/core/dtype/engine.py:665-817) in its order, then torch's own
     promotion for what it leaves unwrapped."""
 
     def storage_dtype_name(self, name: str) -> str:
-        # The compiled branch's ceiling on a device without fp64: the one table's storage rule at that fact
-        # (`nbxtensor.dtype.itemsize`); R33 binds the Triton one.
-        return _itemsize.storage_dtype(name, False)
+        # The compiled branch's ceiling on a device without fp64: this branch's storage rule at that fact
+        # (`torch_dtypes.storage_dtype`).
+        return _dtypes().storage_dtype(name, False)
 
     def complex_dtype(self, name: str) -> str:
         # `_make_complex_output_wrapper` is a floor, never a leveller (engine.py:859-887):
@@ -646,7 +643,7 @@ class _AtenRules(_Rules):
             return to(c)
         if name in ATEN_AMP_PROMOTE_OPS:
             widest = self.widest([(t, d, False) for t, d in fl])
-            return to(widest) if widest is not None and _itemsize.itemsize(widest) > 2 else []
+            return to(widest) if widest is not None and _dtypes().itemsize(widest) > 2 else []
         if name == "mul" and c == "float16":
             a = op.get("input_tensor_ids") or [None, None]
             if len(a) >= 2 and a[0] == a[1] and fl[0][1] == "float16":
@@ -671,7 +668,7 @@ class _AtenRules(_Rules):
             return "float32"
         r = self._class_rule(uid, op, name, fl, ins)
         if explicit is not None:
-            r = _wider(r, self.remap_explicit(explicit))
+            r = _dtypes().binary_result(r, self.remap_explicit(explicit))
         return r
 
     def _class_rule(self, uid, op, name, fl, ins) -> str:
@@ -691,7 +688,7 @@ class _AtenRules(_Rules):
             weight = [d for t, d, _z in fl[1:2]]
             r = weight[0] if weight else (self.first(fl) or c)
             if self.is_tiled(uid, op):
-                r = _wider(r, self.first(fl) or r)
+                r = _dtypes().binary_result(r, self.first(fl) or r)
             return r
         if self.half:
             contract = self.contract.safe and c == "float16"               # :725-727
@@ -699,12 +696,12 @@ class _AtenRules(_Rules):
                 if contract and name in ATEN_FP32_OPS_HALF_IO:
                     return c
                 # The store is the engine's `amp_fp32_output_dtype(c, graph, False, narrowed, built)`
-                # (the library's rule, nbxtensor/dtype/outputs.py, which both engines import):
+                # (this branch's rule, pytorch/torch_dtypes, which its DtypeEngine reads too):
                 # bf16 -> bf16 on a bf16 graph (unless built float32 and not narrowed), fp32 on another;
                 # fp16 -> C only when narrowed (and built float32 keeps fp32 unless narrowed).
-                return _tdt.amp_fp32_output_dtype(
+                return _dtypes().amp_fp32_output_dtype(
                     c, self.graph_dtype, False, contract and uid in self.contract.narrow_op_uids,
-                    _tdt.built_output_dtype_name(op))
+                    _dtypes().built_output_dtype_name(op))
             if name in ATEN_AMP_FP16_OPS:                                   # :754-791
                 if is_built_fp32_island(op, self.graph_dtype):
                     return "float32"        # the build's own fp32 island: `_make_fp32_wrapper`, fp32 kept
@@ -723,13 +720,11 @@ class _AtenRules(_Rules):
                     return "float32"
         if name in _SDPA:
             # compiled_ops `_make_attention` aligns q, k, v first (`DtypeEngine.
-            # align_attention_operands`, the same decision as the Triton wrapper's) and hands them
+            # align_attention_operands`, which reads the same `attention_operand_dtypes`) and hands them
             # to F.sdpa: the output is the ALIGNED q's.
             if len(fl) >= 3 and len({d for _t, d, _z in fl[:3]}) > 1:
-                from nbxtensor.ops import launch_keys as _lk
-                from nbxtensor.dtype.nbx_dtype import NBXDtype
-                return _lk.sdpa_operand_dtypes(*(NBXDtype[d] for _t, d, _z in fl[:3]),
-                                               alignment=self.attention_alignment(uid, fl))[0].name
+                return _dtypes().attention_operand_dtypes(*(d for _t, d, _z in fl[:3]),
+                                                self.attention_alignment(uid, fl))[0]
             return self.first(fl) or self.default(op, fl)
         # Everything else is unwrapped: torch's promotion (the widest operand; cat promotes).
         return self.default(op, fl)

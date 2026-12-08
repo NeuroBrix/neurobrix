@@ -12,6 +12,8 @@ from neurobrix.core.components.handlers.text_encoder_handler import finalized_te
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 F16, F32 = NBXDtype.float16, NBXDtype.float32
 
 
@@ -194,7 +196,7 @@ def test_a_spatial_downscaler_reads_pixels_whatever_its_time_map():
     (time a concrete 1) and Allegro-TI2V's / Wan2.1-I2V's (a time map neither class recognises)
     were bound latent-side: priced 8 x 8 too small per frame and derived at the latent grid while
     the walk encoded 160 x 352 pixels. Injection: the temporal-class requirement restored -> RED."""
-    from neurobrix.pytorch.prism.profiler import is_downscale_graph
+    from neurobrix.triton.prism.profiler import is_downscale_graph
 
     def dag(t_in, t_out):
         return {"tensors": {"input::x": {"shape": [1, 3, t_in, 112, 176]},
@@ -212,10 +214,10 @@ def test_the_denoisers_packed_inputs_are_the_flows_own_shapes():
     denoiser with the same functions: Open-Sora's [1, 16, 13, 4, 8] latent packs to 104 tokens of 64
     (the walk's 208 = 2 x 104 rows under CFG), its ids and cond follow; Flex's [1, 16, 48, 64] packs to
     768 tokens. Injection: a pack that forgets the /2 of either side -> RED."""
-    from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler as H
+    from neurobrix.core.runtime.resolution.flux_video_spec import packed_4d_shape, packed_5d_shape
     from neurobrix.triton import flux_video_conditioning as FV
-    assert H.packed_5d_shape([1, 16, 13, 4, 8]) == [1, 104, 64]
-    assert H.packed_4d_shape([1, 16, 48, 64]) == [1, 768, 64]
+    assert packed_5d_shape([1, 16, 13, 4, 8]) == [1, 104, 64]
+    assert packed_4d_shape([1, 16, 48, 64]) == [1, 768, 64]
     cs = FV.conditioning_shapes(1, 104, 64, 16, 13, 4, 8, 512)
     assert (cs["img_ids"], cs["txt_ids"], cs["cond"], cs["p"]) == ([1, 104, 3], [1, 512, 3], [1, 104, 68], 2)
 

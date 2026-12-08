@@ -151,17 +151,17 @@ def test_a_tokenizer_with_no_chat_template_has_no_gap():
 
 
 def test_the_cli_text_of_a_chat_mode_run_drops_the_gap_and_a_non_chat_run_keeps_it():
-    from neurobrix.core.runtime.output_dispatch import _extract_text
+    from neurobrix.core.runtime.output_dispatch import extract_text
     tok = _Tok(DEEPSEEK, BOS, EOS)
     outputs = {"global.output_tokens": REPLY}
 
     def executor(chat, defaults=None):
         return NS(modules={"tokenizer": tok}, variable_resolver=NS(resolved={} if chat is None else {"global.chat_mode": chat}),
                   pkg=NS(defaults=defaults or {}))
-    assert _extract_text(outputs, executor(True)) == "Hello! How can I help?"
-    assert _extract_text(outputs, executor(None, {"chat_mode": True})) == "Hello! How can I help?"
-    assert _extract_text(outputs, executor(False, {"chat_mode": True})) == " Hello! How can I help?"
-    assert _extract_text(outputs, executor(None, {"chat_mode": False})) == " Hello! How can I help?"
+    assert extract_text(outputs, executor(True)) == "Hello! How can I help?"
+    assert extract_text(outputs, executor(None, {"chat_mode": True})) == "Hello! How can I help?"
+    assert extract_text(outputs, executor(False, {"chat_mode": True})) == " Hello! How can I help?"
+    assert extract_text(outputs, executor(None, {"chat_mode": False})) == " Hello! How can I help?"
     import pytest
     with pytest.raises(RuntimeError, match="declares no chat_mode"):      # neither the request nor the container says
-        _extract_text(outputs, executor(None))
+        extract_text(outputs, executor(None))

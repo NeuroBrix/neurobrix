@@ -25,6 +25,8 @@ from neurobrix.triton.dtype import NBXDtype
 from nbxtensor.memory.paged_kv import PagedTritonKVCache
 import nbxtensor.memory.allocator as _nbx_allocator  # the module the moved names live in (M2 cut of tensor.py)
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 def _paged(**kw):
     """A paged cache as the engine builds one (`paged_kv_cache`): its reallocations retire the replay plans."""

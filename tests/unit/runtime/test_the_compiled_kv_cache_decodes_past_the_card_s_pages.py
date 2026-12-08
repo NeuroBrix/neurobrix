@@ -10,7 +10,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from nbxtensor.memory.host_spill import HostSpill  # noqa: E402
-from neurobrix.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig  # noqa: E402
+from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig  # noqa: E402
 
 LAYERS, HK, H, D, PT = 2, 2, 8, 64, 64
 
@@ -151,7 +151,7 @@ def test_a_spilled_chunk_holds_one_score_matrix_and_one_key_block_within_its_res
     w = _wrapper(card_pages, "cpu")
     w.spill_scores_bytes = budget
     q, k, v = rnd(1, H, prompt, D), rnd(1, HK, prompt, D), rnd(1, HK, prompt, D)
-    from neurobrix.core.runtime.graph import kv_cache_wrapper as module
+    from neurobrix.pytorch.core.runtime.graph import kv_cache_wrapper as module
     worst, real = [0], module._partial
 
     def partial(qg, kb, vb, sc, allowed):                                   # one score matrix + its fp32 key block

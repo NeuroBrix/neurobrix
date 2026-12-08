@@ -8,7 +8,8 @@ carried no key, Prism let a 13 912.6 MiB arena through and Open-Sora-v2's Triton
 swallowed its own failure (`except Exception: pass; return None`).
 
 Two doors: the detection that cannot ask the device refuses by name (it never writes a profile without the fact), and
-the loader refuses a unified Apple device whose profile does not carry it, naming the file and how to regenerate it.
+the Triton loader, whose engine's arena the fact bounds, refuses a unified Apple device whose profile does not carry
+it, naming the file and how to regenerate it (the PyTorch loader does not: its engine allocates each tensor apart).
 A CUDA profile is untouched: it declares no such fact and none is asked of it.
 """
 from __future__ import annotations
@@ -31,8 +32,9 @@ def test_the_detection_that_cannot_ask_the_device_refuses_by_name(monkeypatch):
 def test_a_unified_apple_profile_without_the_fact_is_refused_with_the_way_out():
     silent = copy.deepcopy(APPLE_M4_PRO)
     silent["devices"][0].pop("max_allocation_mb", None)
+    from neurobrix.triton.prism import loader as triton_loader
     with pytest.raises(ValueError) as refused:
-        profile(silent)
+        profile(silent, loader=triton_loader)
     said = str(refused.value)
     assert "max_allocation_mb" in said and "maxBufferLength" in said
     assert "regenerat" in said                              # how to get it back

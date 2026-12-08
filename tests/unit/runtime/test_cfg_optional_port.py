@@ -20,7 +20,7 @@ from __future__ import annotations
 import pytest
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-from neurobrix.core.cfg.engine import (
+from neurobrix.pytorch.core.cfg.engine import (
     _resolve_optional_port as _resolve_compiled,
 )
 from neurobrix.triton.cfg.engine import (
@@ -70,5 +70,5 @@ def test_resolver_bug_propagates(resolve_port):
 def test_engines_carry_separate_helpers(resolve_port):
     """Path separation: the two engines must not share the helper."""
     assert _resolve_compiled is not _resolve_triton
-    assert _resolve_compiled.__module__ == "neurobrix.core.cfg.engine"
+    assert _resolve_compiled.__module__ == "neurobrix.pytorch.core.cfg.engine"
     assert _resolve_triton.__module__ == "neurobrix.triton.cfg.engine"

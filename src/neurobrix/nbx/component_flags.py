@@ -21,6 +21,8 @@ engine so the container format stays the lower layer.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 from typing import Any, Dict, Optional
 
 # Flag names the engine reads per component. A registry annotation outside
@@ -39,6 +41,24 @@ RUNTIME_COMPONENT_FLAGS = (
 
 _ABSENT = object()
 _TABLE: Dict[str, Dict[str, Dict[str, Any]]] = {}
+_LOCAL_TABLE: contextvars.ContextVar[Optional[Dict[str, Dict[str, Dict[str, Any]]]]] = contextvars.ContextVar(
+    "nbx_component_flags_local", default=None
+)
+
+
+def _active_table() -> Dict[str, Dict[str, Dict[str, Any]]]:
+    local = _LOCAL_TABLE.get()
+    return local if local is not None else _TABLE
+
+
+@contextlib.contextmanager
+def isolated_scope():
+    """Isolate `register`/`get`/`registered` calls to the active context without mutating global `_TABLE`."""
+    token = _LOCAL_TABLE.set({})
+    try:
+        yield
+    finally:
+        _LOCAL_TABLE.reset(token)
 
 
 def register(model_name: Optional[str], extracted_values: Optional[Dict[str, Any]]) -> int:
@@ -57,7 +77,7 @@ def register(model_name: Optional[str], extracted_values: Optional[Dict[str, Any
         carried = {k: vals[k] for k in RUNTIME_COMPONENT_FLAGS if k in vals}
         if carried:
             table[str(comp_name)] = carried
-    _TABLE[str(model_name)] = table
+    _active_table()[str(model_name)] = table
     return sum(len(v) for v in table.values())
 
 
@@ -66,7 +86,7 @@ def get(model_name: Optional[str], component_name: Optional[str], flag_name: str
     """The flag the container declares on this component, else `default`."""
     if not model_name or not component_name:
         return default
-    comp = _TABLE.get(str(model_name), {}).get(str(component_name))
+    comp = _active_table().get(str(model_name), {}).get(str(component_name))
     if comp is None:
         return default
     return comp.get(flag_name, default)
@@ -74,7 +94,7 @@ def get(model_name: Optional[str], component_name: Optional[str], flag_name: str
 
 def registered(model_name: Optional[str]) -> Dict[str, Dict[str, Any]]:
     """What the table holds for a model (a copy), for diagnostics and tests."""
-    return {c: dict(v) for c, v in _TABLE.get(str(model_name), {}).items()}
+    return {c: dict(v) for c, v in _active_table().get(str(model_name), {}).items()}
 
 
 def clear() -> None:

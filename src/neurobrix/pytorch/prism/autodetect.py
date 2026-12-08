@@ -14,7 +14,7 @@ Supports:
   CPU        — x86_64 (AVX2/AVX512/AMX), ARM64 (NEON), RISC-V
   NVIDIA     — nvidia-smi
   AMD        — rocm-smi / rocminfo
-  Intel      — the PCI bus (sysfs / Win32_VideoController) + Level Zero
+  Intel      — the PCI bus (sysfs / Win32_VideoController) + torch.xpu
   Apple      — system_profiler / MPS
   Tenstorrent — tt-smi
   Moore Threads — mtsmi
@@ -36,6 +36,7 @@ from neurobrix.core.runtime.device_visibility import names_a_uuid as _names_a_uu
 from neurobrix.core.runtime.device_visibility import visible_devices as _visible_devices
 from neurobrix.core.runtime.nvidia_nvml import nvidia_identifiers as _nvidia_identifiers
 import subprocess
+import time as _time
 import yaml
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -45,10 +46,11 @@ from typing import Any, Dict, List, Optional, Tuple
 # CONSTANTS
 # ============================================================================
 
-from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR   # the generated profiles' one place per machine
+from neurobrix.pytorch.prism.loader import GENERATED_DIR as HARDWARE_DIR, vendor_block   # the generated profiles' one place per machine
+from neurobrix.core.config import engine_facts
 from neurobrix.pytorch.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
-from nbxtensor import device as _nbx_device
+from neurobrix.pytorch.prism import hardware_facts
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -73,7 +75,7 @@ _NVIDIA_ARCH_MAP = {
 # the doctrine: guessing a block size produces a wrong result, not an error.
 _NVIDIA_ARCH_REFINE = {
     "7.5": "turing",            # RTX 2080, T4 — 64 KB smem vs volta's 96 KB
-    # A10, A40, RTX 30: ampere.yml (nbxtensor backend/devices/nvidia/ampere.yml) declares 8.6 through its
+    # A10, A40, RTX 30: the ampere device file declares 8.6 through its
     # memory.by_capability "8.6" (99 KB smem per block, not 8.0's 164 KB), the profile the shipped 8.6 hardware
     # files (architecture: ampere) plan and launch on.
     "8.6": "ampere",
@@ -231,7 +233,7 @@ def write_profile_atomically(path: Path, profile_data: dict) -> None:
 
     HARDWARE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         summary = profile_data.get("notes", "Auto-detected hardware profile")
         first_line = summary.strip().split("\n")[0]
         f.write(f"# Hardware Profile: {first_line}\n")
@@ -288,14 +290,44 @@ def _describes_the_whole_machine(profile_data: Dict[str, Any]) -> bool:
     return len(profile_data.get("devices", [])) == machine
 
 
-def _complete_measured_fields(path: Path) -> None:
+def detect_and_write_profile(path: Path, update_shared: bool = False) -> Dict[str, Any]:
+    """Detect hardware once and atomically write `path` (and `DEFAULT_PROFILE_PATH` if whole-machine)."""
+    launch_lines.say("detect")
+    profile_data = detect_hardware()
+    write_profile_atomically(path, profile_data)
+    if update_shared and _describes_the_whole_machine(profile_data):
+        # The shared default.yml is the MACHINE's most recent detection, so only a
+        # process that sees the whole machine may write it. The condition used
+        # to be `tag != "cpu"`, which fixed the one partial view that had been
+        # caught — a process seeing NO card turned a four-card rack into a CPU
+        # host for every reader (2026-09-13) — and left the privilege with
+        # every other one. A process pinned to two of four cards then wrote a
+        # 2x16GB machine over a 2x16GB+2x32GB rack (2026-09-17).
+        write_profile_atomically(DEFAULT_PROFILE_PATH, profile_data)
+    _log.debug(f"   [Auto-detect] Created profile: {path}")
+    return profile_data
+
+
+def read_or_remeasure_profile(path: Path, update_shared: bool = False) -> Tuple[Dict[str, Any], bool]:
+    """Read a generated hardware profile as UTF-8, or log one line and re-measure on UnicodeDecodeError."""
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}, False
+    except UnicodeDecodeError as exc:
+        _log.warning(
+            f"Generated hardware profile '{path.name}' cannot be decoded as UTF-8 ({exc}); re-measuring hardware."
+        )
+        return detect_and_write_profile(path, update_shared=update_shared), True
+
+
+def _complete_measured_fields(path: Path, update_shared: bool = False) -> None:
     """A profile written by an older detector lacks what the current one measures, and was returned as
     is forever: the rack's eight auto profiles predated `cpu.runtime_base_mb`, so every plan on them
     priced no engine base (deepseek-moe triton layer_streaming: 1 264 MB priced, 1 347 measured,
     2026-10-10). The missing measurement is taken here and written into the profile; what the file
     already says is kept."""
-    with open(path) as f:
-        data = yaml.safe_load(f) or {}
+    data, remeasured = read_or_remeasure_profile(path, update_shared=update_shared)
+    if remeasured:
+        return
     cpu = data.get("cpu")
     if not isinstance(cpu, dict):
         return
@@ -315,19 +347,19 @@ def _complete_measured_fields(path: Path) -> None:
         # AVX2 only, a 12th-14th gen Core as AVX-512): it is read again, from the processor
         added["features"] = _windows_cpu_features(_canonical_cpu_arch(platform.machine()))
         added["features_source"] = WINDOWS_FEATURES_SOURCE
-    if not added:
+    facts_read = hardware_facts.complete(data)     # an older profile's devices read once (pytorch/prism/hardware_facts)
+    if not added and not facts_read:
         return
     cpu.update(added)
     write_profile_atomically(path, data)
     _log.debug(f"   [Auto-detect] Completed {path.name}: {added}")
 
 
-def work_said(probes, replay, replays: int) -> str:
-    """The time this launch expects, from what this machine measured: `replays` more chunk-probe children at what the
-    first cost (`replay`: replay s, child s), each reload probe at that cost plus its five loads at this storage's rate."""
+def work_said(probes) -> str:
+    """The time this launch expects, from what this machine measured: each reload probe's five loads at this storage's
+    rate."""
     from neurobrix.core.runtime.io_rate import read_seconds
-    child_s = replay[1] if replay else 0.0
-    s = child_s * replays + sum(child_s + read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
+    s = sum(read_seconds(Path(r) / "components" / c, 5 * b) for b, r, c, _st in probes)
     took = f"{s / 60:.0f} min" if s >= 90 else f"{s:.0f} s"
     return f", up to about {took} (from what one measure took here; first kernel compiles add to it)" if s else ""
 
@@ -352,36 +384,16 @@ def get_or_create_default_profile() -> str:
     if tag is None:
         if DEFAULT_PROFILE_PATH.exists():
             _complete_measured_fields(DEFAULT_PROFILE_PATH)
-            return "default"
-        launch_lines.say("detect")
-        profile_data = detect_hardware()
-        write_profile_atomically(DEFAULT_PROFILE_PATH, profile_data)
-        _log.debug(f"   [Auto-detect] Created profile: {DEFAULT_PROFILE_PATH}")
+        else:
+            detect_and_write_profile(DEFAULT_PROFILE_PATH)
         return "default"
 
     hardware_id = f"default-{tag}"
     path = HARDWARE_DIR / f"{hardware_id}.yml"
-    from neurobrix.pytorch.prism import intel_refusal
-    if path.exists() and intel_refusal.stale():       # an Intel refusal recorded under another driver / nbxtensor
-        path.unlink()                                  # version: the machine is detected again, the chip tried again
     if path.exists():
-        _complete_measured_fields(path)
-        return hardware_id
-
-    launch_lines.say("detect")
-    _log.debug("   [Auto-detect] No --hardware specified, detecting system hardware...")
-    profile_data = detect_hardware()
-    write_profile_atomically(path, profile_data)
-    if _describes_the_whole_machine(profile_data):
-        # The shared default.yml is the MACHINE's latest detection, so only a
-        # process that sees the whole machine may write it. The condition used
-        # to be `tag != "cpu"`, which fixed the one partial view that had been
-        # caught — a process seeing NO card turned a four-card rack into a CPU
-        # host for every reader (2026-09-13) — and left the privilege with
-        # every other one. A process pinned to two of four cards then wrote a
-        # 2x16GB machine over a 2x16GB+2x32GB rack (2026-09-17).
-        write_profile_atomically(DEFAULT_PROFILE_PATH, profile_data)
-    _log.debug(f"   [Auto-detect] Created profile: {path}")
+        _complete_measured_fields(path, update_shared=True)
+    else:
+        detect_and_write_profile(path, update_shared=True)
     return hardware_id
 
 
@@ -486,7 +498,7 @@ def detect_hardware() -> Dict[str, Any]:
     # its own child (`ensure_measured_facts`, `_measure_runtime_base_mb`) — never here for both
     cpu["runtime_base_mb"] = other_card_models.base_from_siblings(HARDWARE_DIR)
     # No parallel-read count is measured here or kept: the weight reader measures itself on each load (core.workspace.
-    # weight_reader, nbxtensor.io.reader) — a count measured ahead cost 130 s on a quiet store, and a busy one gave none
+    # weight_reader) — a count measured ahead cost 130 s on a quiet store, and a busy one gave none
     # and owed it again at every launch (the launch-time cure, 2026-11-19).
 
     # --- GPUs (OS-specific cascade): the driven ones, and the ones no backend drives, refused by name ---
@@ -579,7 +591,7 @@ def detect_hardware() -> Dict[str, Any]:
         # Read by Prism, which plans without them and says so in the plan (`ExecutionPlan.refused_devices`).
         profile["refused_devices"] = refused
 
-    return profile
+    return hardware_facts.stamp(profile)        # each device's facts read with torch, once (pytorch/prism/hardware_facts)
 
 
 # ============================================================================
@@ -616,10 +628,10 @@ def _hybrid_cores_linux(sys_root: Path) -> Dict[str, int]:
     classes = {}
     for key, pmu in (("performance_cores", "cpu_core"), ("efficiency_cores", "cpu_atom")):
         f = sys_root / "devices" / pmu / "cpus"
-        cpus = _cpu_list(f.read_text()) if f.is_file() else []
+        cpus = _cpu_list(f.read_text(encoding="utf-8")) if f.is_file() else []
         topo = sys_root / "devices" / "system" / "cpu"
-        classes[key] = len({((topo / f"cpu{n}/topology/physical_package_id").read_text().strip(),
-                             (topo / f"cpu{n}/topology/core_id").read_text().strip()) for n in cpus})
+        classes[key] = len({((topo / f"cpu{n}/topology/physical_package_id").read_text(encoding="utf-8").strip(),
+                             (topo / f"cpu{n}/topology/core_id").read_text(encoding="utf-8").strip()) for n in cpus})
     return classes if all(classes.values()) else {}
 
 
@@ -657,7 +669,6 @@ def _hybrid_cores_windows() -> Dict[str, int]:
     return {"performance_cores": classes.count(top), "efficiency_cores": len(classes) - classes.count(top)}
 
 
-
 def _canonical_cpu_arch(machine: str) -> str:
     """Normalize platform.machine() to canonical hardware profile architecture names."""
     m = (machine or "").strip().lower()
@@ -691,7 +702,7 @@ def _detect_cpu_linux() -> Dict[str, Any]:
 
     # --- /proc/cpuinfo ---
     try:
-        cpuinfo = Path("/proc/cpuinfo").read_text()
+        cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
         # Model name (x86)
         m = re.search(r'^model name\s*:\s*(.+)$', cpuinfo, re.MULTILINE)
         if m:
@@ -720,7 +731,7 @@ def _detect_cpu_linux() -> Dict[str, Any]:
 
     # --- /proc/meminfo ---
     try:
-        meminfo = Path("/proc/meminfo").read_text()
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace")
         m = re.search(r'^MemTotal:\s*(\d+)\s*kB', meminfo, re.MULTILINE)
         if m:
             ram_mb = int(m.group(1)) // 1024
@@ -896,7 +907,6 @@ def _detect_cpu_windows() -> Dict[str, Any]:
                 capture_output=True, text=True, timeout=10,
             )
             if result.returncode == 0:
-                import json
                 data = json.loads(result.stdout)
                 if isinstance(data, list):
                     data = data[0]
@@ -966,7 +976,7 @@ def _detect_gpus(os_type: str) -> Tuple[List[Dict[str, Any]], str]:
 def _detect_gpus_linux() -> Tuple[List[Dict[str, Any]], str]:
     """
     Linux GPU detection cascade:
-    nvidia-smi → rocm → Intel (the PCI bus + Level Zero) → tt-smi → chinese SMI → the PCI bus → no device.
+    nvidia-smi → rocm → Intel (the PCI bus + torch.xpu) → tt-smi → chinese SMI → the PCI bus → no device.
 
     A detector's answer stands when it drives one device; the GPUs it found and could not drive ride with it, refused
     by name (`_refused`). When none drives anything, every GPU the PCI bus lists is refused by name and the machine
@@ -1019,7 +1029,7 @@ def _detect_gpus_darwin() -> Tuple[List[Dict[str, Any]], str]:
 def _detect_gpus_windows() -> Tuple[List[Dict[str, Any]], str]:
     """
     Windows GPU detection cascade:
-    nvidia-smi → rocm-smi → Intel (Win32_VideoController + Level Zero) → Win32_VideoController → no device
+    nvidia-smi → rocm-smi → Intel (Win32_VideoController + torch.xpu) → Win32_VideoController → no device
     """
     for detector, brand in [
         (_parse_nvidia_smi, "nvidia"),
@@ -1221,9 +1231,11 @@ def _refusals(devices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 @functools.lru_cache(maxsize=1)
 def _pci_platforms() -> Dict[int, Dict[str, Any]]:
     """{vendor id: {device id: platform row}} of `config/vendors/pci_platforms.yml` (the kernel's PCI id tables, each
-    row with its source), with each vendor's `no_target` reasons resolved into the rows."""
+    row with its source), with each vendor's `no_target` reasons resolved into the rows, and the device file that
+    drives an id (its `targets`: `target`, the file's name, and `compute_capability`, its compiler target) into that
+    id's row. A target id no platform row lists is refused by name: the table is malformed."""
     from neurobrix.core.config.loader import CONFIG_ROOT
-    data = yaml.safe_load((CONFIG_ROOT / "vendors" / "pci_platforms.yml").read_text()) or {}
+    data = yaml.safe_load((CONFIG_ROOT / "vendors" / "pci_platforms.yml").read_text(encoding="utf-8")) or {}
     out: Dict[int, Dict[str, Any]] = {}
     for vendor in data.values():
         reasons = vendor.get("no_target") or {}
@@ -1231,6 +1243,12 @@ def _pci_platforms() -> Dict[int, Dict[str, Any]]:
         for row in vendor.get("platforms") or []:
             row = dict(row, no_target=reasons[row["no_target"]] if row.get("no_target") else None)
             rows.update({int(i): row for i in row["ids"]})
+        for name, target in (vendor.get("targets") or {}).items():
+            for i in target["ids"]:
+                if int(i) not in rows:
+                    raise ValueError(f"config/vendors/pci_platforms.yml: target {name} lists {int(i):#06x}, which no "
+                                     f"platform row lists")
+                rows[int(i)] = dict(rows[int(i)], target=name, compute_capability=str(target["compute_capability"]))
     return out
 
 
@@ -1248,66 +1266,62 @@ def _refused(gpu: Dict[str, Any], why: str) -> Dict[str, Any]:
 
 
 def _parse_xpu() -> List[Dict[str, Any]]:
-    """The Intel GPUs the operating system lists (`_listed_gpus`), each driven or refused by name. One is DRIVEN when a
-    device file lists its PCI id (nbxtensor/backend/devices/intel, `pci_device_ids`: the architecture Intel's compiler
-    targets) and the Level Zero loader reports it; its facts are then the device's own (`level_zero.gpu_facts`): its
-    integration with the host, the memory it may hold and its largest single allocation. No oneAPI tool is asked
-    (xpu-smi and sycl-ls are absent from an ordinary machine: they made every Intel laptop a GPU of architecture
-    "unknown", whose plan was refused)."""
+    """The Intel GPUs the operating system lists (`_listed_gpus`), each driven or refused by name. One is DRIVEN when the
+    engine's PCI table names the device file of its PCI id (`config/vendors/pci_platforms.yml`, `intel.targets`: the
+    architecture Intel's compiler targets, held equal to the library's device files by a test) and torch reports it
+    (`torch.xpu.get_device_properties`); its facts are then the device's own as torch states them: its name, its
+    integration with the host and the memory it may hold. Torch states no largest single allocation: this side writes
+    none (its compiled engine allocates each tensor apart; the Triton side, whose arena it bounds, asks Level Zero for
+    it). No oneAPI tool is asked (xpu-smi and sycl-ls are absent from an ordinary machine: they made every Intel laptop
+    a GPU of architecture "unknown", whose plan was refused)."""
     intel = [g for g in _listed_gpus() if _PCI_VENDOR_MAP.get(f"{g['vendor_id']:04x}") == "intel"]
     if not intel:
         return []
-    from nbxtensor.backend import device_files, level_zero
-    facts = level_zero.gpu_facts()
+    import torch
+    props = ([torch.xpu.get_device_properties(i) for i in range(torch.xpu.device_count())]
+             if torch.xpu.is_available() else None)
     taken: set = set()
     out = []
     for gpu in intel:
         row = _pci_platforms().get(gpu["vendor_id"], {}).get(gpu["device_id"]) or {}
-        found = device_files.for_pci_id("intel", gpu["device_id"])
-        if found is None:
-            out.append(_refused(gpu, row.get("no_target") or "no device file lists its PCI id (nbxtensor/backend/"
-                                                              "devices/intel/*.yml, pci_device_ids)"))
+        if not row.get("target"):
+            out.append(_refused(gpu, row.get("no_target") or "no device file lists its PCI id (config/vendors/"
+                                                              "pci_platforms.yml, intel.targets)"))
             continue
-        if facts is None:
-            out.append(_refused(gpu, f"the Level Zero loader ({', '.join(level_zero.LIBS)}), through which Intel GPUs "
-                                     f"are driven, is not installed — `neurobrix doctor` names the packages; then "
-                                     f"delete the generated hardware profile to detect the machine again"))
+        if props is None:
+            out.append(_refused(gpu, f"this torch {torch.__version__} drives no Intel GPU (torch.xpu.is_available() is "
+                                     f"False: it takes an XPU build of torch and Intel's GPU driver) — install them, "
+                                     f"then delete the generated hardware profile to detect the machine again"))
             continue
-        index = next((i for i, f in enumerate(facts) if f["pci_device_id"] == gpu["device_id"] and i not in taken),
-                     None)
+        index = next((i for i, p in enumerate(props) if int(p.device_id) == gpu["device_id"] and i not in taken), None)
         if index is None:
-            out.append(_refused(gpu, "the Level Zero loader reports no such GPU (the Intel compute runtime is not "
-                                     "installed for it) — `neurobrix doctor` names the packages"))
+            out.append(_refused(gpu, "torch.xpu reports no such GPU (the Intel compute runtime is not installed for "
+                                     "it) — `neurobrix doctor` names the packages"))
             continue
         taken.add(index)
-        from neurobrix.pytorch.prism import intel_refusal
-        why = intel_refusal.recorded(f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}")
-        if why:                              # refused at run time under these versions: planned without, said
-            out.append(_refused(gpu, why))
-            continue
-        out.append(_intel_device(index, facts[index], found, gpu))
+        out.append(_intel_device(index, props[index], row, gpu))
     return out
 
 
-def _intel_device(index: int, fact: Dict[str, Any], found: Tuple[str, Dict[str, Any]],
-                  gpu: Dict[str, Any]) -> Dict[str, Any]:
-    """The profile's device of an Intel GPU Level Zero reports: its architecture is its device file's (the compiler's
-    target), its precision the engine's half of that file, its memory the device's. An integrated GPU draws on the
-    host's memory: it is described as unified (`memory_mb` what the driver lets it hold, `host_memory_mb` the machine's,
-    `max_allocation_mb` its largest single allocation) and Prism plans it as one pool with the host."""
-    name, desc = found
+def _intel_device(index: int, props: Any, row: Dict[str, Any], gpu: Dict[str, Any]) -> Dict[str, Any]:
+    """The profile's device of an Intel GPU torch reports (`props`: torch.xpu.get_device_properties): its architecture
+    is its device file's (`row`, the engine's PCI table: the compiler's target), its precision the engine's half of that
+    file, its memory the device's. An integrated GPU draws on the host's memory: it is described as unified
+    (`memory_mb` what the driver lets it hold, `host_memory_mb` the machine's) and Prism plans it as one pool with the
+    host."""
+    name = row["target"]
     from neurobrix.core.config.loader import get_vendor_config
-    precision = get_vendor_config("intel", name).get("precision") or {}
+    precision = get_vendor_config("intel", name, side="pytorch").get("precision") or {}
     dtypes = ["float32"] + [d for d, key in (("float16", "supports_fp16"), ("bfloat16", "supports_bf16"))
                             if precision.get(key)]
+    integrated = bool(props.is_integrated_gpu)
     dev: Dict[str, Any] = {
-        "index": index, "brand": "intel", "model": fact["name"], "memory_mb": fact["memory_bytes"] >> 20,
-        "compute_capability": str(desc["compute_capability"]), "supports_dtypes": dtypes, "architecture": name,
-        "pcie_version": "N/A" if fact["integrated"] else _detect_pcie_version_sysfs(gpu.get("bus") or ""),
+        "index": index, "brand": "intel", "model": str(props.name), "memory_mb": int(props.total_memory) >> 20,
+        "compute_capability": row["compute_capability"], "supports_dtypes": dtypes, "architecture": name,
+        "pcie_version": "N/A" if integrated else _detect_pcie_version_sysfs(gpu.get("bus") or ""),
         "pci_id": f"{gpu['vendor_id']:04x}:{gpu['device_id']:04x}",
-        "max_allocation_mb": fact["max_allocation_bytes"] >> 20,
     }
-    if fact["integrated"]:
+    if integrated:
         dev["unified_memory"] = True
     return dev
 
@@ -1389,7 +1403,6 @@ def _parse_tenstorrent() -> List[Dict[str, Any]]:
 
     # Try JSON
     try:
-        import json
         data = json.loads(result.stdout)
         for dev in data.get("devices", data if isinstance(data, list) else []):
             name = dev.get("board_type", dev.get("name", "Tenstorrent Accelerator"))
@@ -1499,7 +1512,6 @@ def _parse_system_profiler() -> List[Dict[str, Any]]:
         return []
 
     try:
-        import json
         data = json.loads(result.stdout)
     except Exception:
         return []
@@ -1624,7 +1636,6 @@ def _parse_listed() -> Tuple[List[Dict[str, Any]], str]:
             gpu, f"no {vendor} runtime answered on this machine (its driver or compute runtime is not installed) — "
                  f"`neurobrix doctor` names the packages"))
     return out, "none"
-
 
 
 # ============================================================================
@@ -1865,7 +1876,7 @@ def _detect_amd_interconnect(
         hive_path = card / "device" / "xgmi_hive_id"
         if hive_path.exists():
             try:
-                hive_id = hive_path.read_text().strip()
+                hive_id = hive_path.read_text(encoding="utf-8").strip()
                 if hive_id and hive_id != "0":
                     return {
                         "groups": [{
@@ -1981,7 +1992,7 @@ def _detect_vendor_linux() -> str:
     }
     for path in paths:
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 raw = f.read().strip().lower()
             for keyword, name in known_vendors.items():
                 if keyword in raw:
@@ -2074,7 +2085,7 @@ def _amd_get_vram_mb(gpu_idx: int) -> Optional[int]:
         vram_path = card / "device" / "mem_info_vram_total"
         if vram_path.exists():
             try:
-                vram_bytes = int(vram_path.read_text().strip())
+                vram_bytes = int(vram_path.read_text(encoding="utf-8").strip())
                 if vram_bytes > 1_000_000_000:
                     return vram_bytes // (1024 * 1024)
             except (ValueError, PermissionError):
@@ -2107,7 +2118,7 @@ def _detect_pcie_version_sysfs(pci_addr: str) -> str:
         addr = pci_addr.lower().strip()
         sysfs_path = Path(f"/sys/bus/pci/devices/{addr}/current_link_speed")
         if sysfs_path.exists():
-            speed = sysfs_path.read_text().strip()
+            speed = sysfs_path.read_text(encoding="utf-8").strip()
             gt_match = re.search(r'([\d.]+)\s*GT/s', speed)
             if gt_match:
                 gt_val = gt_match.group(1)
@@ -2124,7 +2135,6 @@ def _apple_supports_bf16(chip_name: str) -> bool:
     bf16 requires M2 or later AND macOS 14+ (Sonoma).
     M1 family does NOT support bf16 in hardware.
     """
-    import platform
     gen = _apple_chip_generation(chip_name)
     if gen < 2:
         return False
@@ -2145,7 +2155,6 @@ def _apple_chip_generation(chip_name: str) -> int:
     "Apple M1 Max" → 1, "Apple M4 Pro" → 4, "Apple M5" → 5
     Returns 0 if not recognized.
     """
-    import re
     m = re.search(r'\bm(\d+)', chip_name.lower())
     return int(m.group(1)) if m else 0
 
@@ -2204,21 +2213,12 @@ def _detect_apple_memory_mb() -> int:
     Measured 2026-09-09: recommendedMaxWorkingSetSize = 19069665280 bytes
     against hw.memsize = 25769803776.
 
-    The device is asked, never guessed. When the GPU API is not reachable the
-    machine is not going to run on it either, so total RAM is the honest
-    answer for what is then a host-only profile, and it is returned rather
-    than a made-up fraction of it.
+    The device is asked, never guessed. A budget the device does not answer is
+    refused by name by its reader (`hardware_facts.device_memory_budget_bytes`):
+    the host's RAM is not what the GPU may hold, and a profile that recorded it
+    would keep planning against it (rule 1, ZERO FALLBACK).
     """
-    try:
-        import Metal                                    # vendor layer: allowed here
-        device = Metal.MTLCreateSystemDefaultDevice()
-        if device is not None:
-            budget = int(device.recommendedMaxWorkingSetSize())
-            if budget > 0:
-                return budget // (1024 * 1024)
-    except Exception:
-        pass
-    return _detect_apple_host_memory_mb()
+    return hardware_facts.device_memory_budget_bytes(0) // (1024 * 1024)   # recommendedMaxWorkingSetSize, torch.mps
 
 
 def _detect_apple_max_allocation_mb() -> int:
@@ -2386,23 +2386,24 @@ def _board_of(index: int, rows: Dict[int, Dict[str, Any]]) -> "Optional[int]":
 
 
 def runtime_card_facts(index: int) -> dict:
-    """{runtime_total_mb, runtime_context_mb} of a dedicated card as the engine's runtime sees it, READ through the
-    library (`nbxtensor.backend.process_memory.measure_runtime_context`): the total its allocator reports
-    (cudaMemGetInfo) and this process's own context on it (exact per-process NVML on Linux/TCC, or device-level NVML
-    used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) — or {} when the
-    runtime cannot answer (the census shadow then refuses the card by name). Never torch, never the engine's own query
-    of the driver's tool."""
-    from nbxtensor.backend.process_memory import measure_runtime_context
+    """{runtime_total_mb, runtime_context_mb} of a dedicated card as the PyTorch run's runtime sees it, READ through
+    torch (`neurobrix.pytorch.torch_device_memory.runtime_context`, red line R34): the total torch's `mem_get_info`
+    reports and this process's own context on the card, the one torch opens at that first device query, as NVIDIA's
+    driver attributes it (exact per-process NVML on Linux/TCC; on Windows WDDM, where NVML gives no per-process figure,
+    the card's used-memory rise around torch opening its context in a fresh child) — or {} when no figure can be read
+    (the census shadow then refuses the card by name); an NVML that cannot start rises with its status
+    (`nvidia_nvml.NvidiaProbeFailed`). Before 0.7.11 the context was the library's bare runtime context
+    (the Triton twin's reading), not torch's: a profile generated since carries torch's. Never the
+    engine's own query of the driver's tool."""
+    from neurobrix.pytorch.torch_device_memory import NoTorchDevice, runtime_context
     try:
-        measured = measure_runtime_context(index)
-        if measured is None:
-            return {}
-        total, own = measured
-        if total <= 0 or not own or own <= 0:
-            return {}
-        return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
-    except _nbx_device.NoGpuRuntime:  # no runtime here: the facts are absent, said by the shadow's refusal
+        measured = runtime_context(index)
+    except NoTorchDevice:  # torch has no device here: the facts are absent, said by the shadow's refusal
         return {}
+    if measured is None:                   # no figure above 0 (runtime_context never answers a context of 0)
+        return {}
+    total, own = measured
+    return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
 
 
 def device_sharing(index: int):
@@ -2412,7 +2413,6 @@ def device_sharing(index: int):
     card as shared, the safe side). `index` is the device as this process numbers it — the same
     index the allocator's free figure is read at; the board nvidia-smi is asked about is mapped
     from it through `CUDA_VISIBLE_DEVICES` (`_board_of`)."""
-    import os as _os
     try:
         q = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,display_active,memory.used,memory.total",
                             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
@@ -2431,7 +2431,7 @@ def device_sharing(index: int):
                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
         own, others = 0.0, 0.0
         if apps.returncode == 0:
-            me = _os.getpid()
+            me = os.getpid()
             for line in apps.stdout.strip().splitlines():
                 parts = [x.strip() for x in line.split(",")]
                 if len(parts) >= 3 and parts[0] == rows[board]["uuid"] and parts[1].isdigit():
@@ -2453,19 +2453,13 @@ def device_sharing(index: int):
 #: the quick first-launch probe (`facts_probe`): one GEMM size, 256 MB copies
 FIRST_LAUNCH = {"gemm_sizes": (4096,), "gemm_warmup": 10, "gemm_rep": 30, "copy_bytes": 256 << 20, "copy_reps": 5,
                 "host_gemm_n": 2048, "host_copy_bytes": 256 << 20,
-                # the expandable pool's chunk (facts_probe.vmm_chunk_bytes): the multiples of the granularity tried,
-                # ascending, and the repetitions of each timing
-                "vmm_ks": (1, 2, 4, 8, 16, 32, 64), "vmm_reps": 3,
                 # one decode step's linear (a 7B model's MLP: x[1, 4096] @ W[14336, 4096]^T), timed over 50 launches
-                "gemv_kn": (4096, 14336), "gemv_reps": 50,
-                # the expert store's miss copy (moe_device_residency.measure_miss_copy): copy_bytes as that many experts
-                "expert_copy_blocks": (1024, 2048, 4096, 8192, 16384), "expert_copy_warps": (2, 4, 8, 16),
-                "expert_copy_reps": 5, "expert_copy_experts": 8}
+                "gemv_kn": (4096, 14336), "gemv_reps": 50}
 #: a load smaller than this is not a loader rate (its fixed costs dominate)
 LOADER_RATE_MIN_BYTES = 256 << 20
 #: draws of one measure agree when their spread is within this share of their median: the steadiness gate the
 #: maintainer set for profile facts a neighbour can disturb (2026-11-02 09:50) — the reload rate's three runs
-#: (`layer_streaming._note_reload`) and the arena factor's (`_measure_arena_factor`); a policy, not a measure
+#: (`layer_streaming._note_reload`); a policy, not a measure
 STEADY_SPREAD = 0.05
 #: the hardware profile this process runs under (set by the run once it resolved it): the one its loaders write into
 ACTIVE_HARDWARE_ID: Optional[str] = None
@@ -2473,12 +2467,11 @@ ACTIVE_HARDWARE_ID: Optional[str] = None
 
 def stored_major(cache_path, component: str) -> Optional[str]:
     """The floating dtype most of `component`'s stored bytes are in (its weights index), or None."""
-    import json as _json
     index = Path(cache_path) / "components" / component / "weights_index.json"
     if not index.exists():
         return None
     by: Dict[str, int] = {}
-    for v in (_json.loads(index.read_text()).get("tensors") or {}).values():
+    for v in (json.loads(index.read_text(encoding="utf-8")).get("tensors") or {}).values():
         d = str(v.get("dtype", "")) if isinstance(v, dict) else ""
         if d in STORED_DTYPES:
             by[d] = by.get(d, 0) + int(v.get("size_bytes") or 0)
@@ -2489,9 +2482,9 @@ STORED_DTYPES = {"bfloat16": "BF16", "float32": "F32", "float16": "F16"}
 def generated_profile(hardware_id: Optional[str]) -> Optional[Path]:
     """The generated profile (`default-*`) of `hardware_id` that a first-launch or owed measure writes, or None: a
     committed profile is never written, and no file has nothing to complete
-    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures. Relies on the CLI door
-    (`cli/commands/run.py`) refusing `NBX_CENSUS=1` in PyTorch modes (`--compiled`, `--sequential`), so no census
-    shadow ever reaches this PyTorch-branch guard."""
+    — the one guard of `ensure_measured_facts` and of `owed_facts`' measures. No census shadow reaches this
+    PyTorch-branch guard: `core/runtime/engines.require_engine` refuses `NBX_CENSUS=1` in the PyTorch modes
+    (`--compiled`, `--sequential`) when the command chooses its engine, before any profile is read or measured."""
     if not str(hardware_id).startswith("default"):
         return None
     path = HARDWARE_DIR / f"{hardware_id}.yml"
@@ -2508,14 +2501,12 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     path = generated_profile(hardware_id)
     if path is None:
         return {}
-    from neurobrix.pytorch.prism.loader import vendor_block
     from neurobrix.pytorch.prism import facts_probe as P
-    import time as _time
-    data = yaml.safe_load(path.read_text()) or {}
+    data, _ = read_or_remeasure_profile(path)
     devices = data.get("devices") or []
     if not devices:
         return {}
-    stamp, q = _time.strftime("%Y-%m-%d %H:%M:%S %Z"), FIRST_LAUNCH
+    stamp, q = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()), FIRST_LAUNCH
     # class facts measured ONCE per card model and machine: what a sibling card set's profile (or an identical card of
     # this one) measured is taken, never measured again (other_card_models.from_siblings)
     # (and a kept fact of another driver or library is dropped first, measured again: qa on 1215)
@@ -2527,9 +2518,9 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     # the runtime's card facts, READ in this process when it sees one card (`card_facts_reader`), are read FIRST: the
     # context the driver attributes to this process is the launch's own only before any measure of this process holds
     # memory on the card (review finding-1, the reference GPU host p1235 TABLE_c1: compiled 564 MiB read after torch's GEMM and copies against
-    # 306 in a child); the child, which holds nothing of this process, keeps its place after the chunk is written
-    now, after_chunk = P.card_facts_readers(devices)
-    added.update(P.complete_runtime_card_facts(devices, now))
+    # 306 in a child); the child, which holds nothing of this process, keeps its place after the measures
+    now, after = P.card_facts_readers(devices)
+    added.update(engine_facts.complete_runtime_card_facts(devices, now, kept.OWN_ENGINE))
     if engine in _BASE_PROBES and isinstance(cpu := data.get("cpu"), dict):
         # the launched engine's runtime base, lazily (line 3 of the ruling of 22/11/2026 17:43): a sibling's measure
         # of this engine, else one child of this engine now; the other engine's waits for its own first launch
@@ -2542,69 +2533,31 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
             if mb is not None:
                 cpu["runtime_base_mb"] = {**base, engine: int(mb)}
                 added["runtime_base_mb"] = [engine]
-    # the chunk is READ from the library's rule where it answers the card's class (kept.chunk_owed); swept once else
-    owed_chunk = kept.chunk_owed(devices[0], first, 0)
-    replay = P.vmm_first_replay(0) if owed_chunk else None    # made ahead: it prices the rest
-    if not first or owed_chunk:
-        launch_lines.say("measure", work_said([], replay, q["vmm_reps"] * (1 + len(q["vmm_ks"])) - 1 if replay else 0))
+    # the expandable pool's chunk is the Triton engine's fact: a compiled launch reads none and sweeps none
     dtypes = [t for t in (devices[0].get("supports_dtypes") or []) if t in ("float16", "float32", "bfloat16")]
-    if not first:
-        first = {"source": f"measured {stamp} at the first launch on this machine (autodetect, quick: one GEMM size, "
-                           f"{q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)",
-                 "matmul_tflops": {t: round(P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"], 1)
-                                   for t in dtypes},
-                 **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}
-        added["measured"] = sorted(k for k in first if k != "source")
+    if engine_facts.device_speeds_owed(first, kept.OWN_ENGINE):     # the compiled engine's own, never the other's
+        launch_lines.say("measure")
+        added["measured"] = engine_facts.put_device_speeds(first, kept.OWN_ENGINE, {
+            "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"] for t in dtypes},
+            **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}, f"measured {stamp} at the first "
+            f"launch on this machine (autodetect, quick: one GEMM size, {q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)")
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
-    # every card model's chunk swept at once, each on its own first card, side by side (`kept.sweep_chunks`)
-    chunks = kept.sweep_chunks(devices, first, measured_of, q, replay)
-    if owed_chunk:
-        # the expandable pool's chunk on this machine's card (R16; 0: the device has no VMM, the pool keeps segments)
-        kept.set_chunk(first, chunks[devices[0].get("model")])
-        added["vmm_chunk_bytes"] = first["vmm_chunk_bytes"]
-    # written BEFORE any child probe reads the profile: on a clean machine the first child refused the vmm_chunk_bytes
-    # measured above and not yet written (the stable's install test, 2026-11-05)
-    added.update(P.complete_runtime_card_facts(devices, after_chunk))
-    # another card model's chunk swept here is written too, when nothing else was measured (it rode on the host
-    # facts' write until those left the first launch)
-    if added or chunks:
-        _write_first(path, data, devices, first, measured_of, added, q, chunks)
+    added.update(P.measure_compiled_memory(devices, first, engine, measured_of))   # design 1815 §5: --compiled ops, once
+    added.update(engine_facts.complete_runtime_card_facts(devices, after, kept.OWN_ENGINE))
     if not added:
         return {}
-    _write_first(path, data, devices, first, measured_of, added, q, chunks)
+    _write_first(path, data, devices, first, measured_of)
     _log.debug(f"   [Auto-detect] measured on this machine and written into {path.name}: {added}")
     return added
 
 
-def _write_first(path, data, devices, first, measured_of, added, q, chunks=None) -> None:
+def _write_first(path, data, devices, first, measured_of) -> None:
     """The first launch's device facts onto every card of card 0's model (they share what card 0 measured), and each
-    other model's own facts onto its cards (`other_card_models`: a second write finds their chunk in the blocks and measures nothing), written."""
-    other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of, added, q, chunks))
+    other model's own facts onto its cards (`other_card_models`), written."""
+    other_card_models.place(devices, first, other_card_models.measured_of_others(devices, measured_of))
     write_profile_atomically(path, data)
-
-
-def _measure_arena_factor(hardware_id: str, device: dict) -> float:
-    """The arena factor of `device` (the generated profile's card 0), measured on the cache's smallest container
-    (`arena_probe`); refused by name when the runs disagree — never a value carried from another card."""
-    from neurobrix.core.paths import cache_dir
-    from neurobrix.pytorch.prism import arena_probe as A
-    total, ctx = device.get("runtime_total_mb"), device.get("runtime_context_mb")
-    unified = device.get("memory_mb") if device.get("unified_memory") else None   # the card as the planner reads it
-    if unified is None and (total is None or ctx is None):
-        raise RuntimeError("ZERO FALLBACK: no runtime_total_mb / runtime_context_mb (nor memory_mb on a unified device)")
-    steady = STEADY_SPREAD
-    root, comp = A.smallest_container(cache_dir())
-    weights = sum(f.stat().st_size for f in (root / "components" / comp).rglob("*.safetensors"))
-    import json as _json
-    grows = bool(A.scaled_names(_json.loads((root / "components" / comp / "graph.json").read_text())))
-    factor, runs = A.factor_on_card(int(unified or int(total) - int(ctx)) << 20, weights,
-                                    lambda k: A.child(str(root), comp, hardware_id, k), 3, steady, grows)
-    if factor is None:
-        raise RuntimeError(f"ZERO FALLBACK: the arena probe's runs on {root.name}:{comp} disagree "
-                           f"({[round(r['hold_bytes'] / r['walked_bytes'], 3) for r in runs]}): no factor written")
-    return round(float(factor), 3)
 
 
 def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloaded_bytes: int, seconds: float,
@@ -2629,9 +2582,7 @@ def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloa
     path = HARDWARE_DIR / f"{hardware_id}.yml"
     if not path.exists():
         return False
-    from neurobrix.pytorch.prism.loader import vendor_block
-    import time as _time
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     kept.drop_stale(data)          # rates of another driver or library are no rates to keep beside (qa on 1215)
     host = data.get("host_measured")
@@ -2639,7 +2590,7 @@ def note_reload_rate(hardware_id: Optional[str], engine: str, stored: str, reloa
     if not kept.reload_may_be_written(host, vendor, engine, st, spread):
         return False
     host = data.setdefault("host_measured", {})           # over the vendor's block key by key (loader.load_profile)
-    stamp = _time.strftime('%Y-%m-%d %H:%M:%S %Z')
+    stamp = _time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())
     gbps = round(reloaded_bytes / seconds / 1e9, 3) if spread is None else round(float(min(spread)), 3)
     how = kept.put_reload(host, engine, st, gbps, spread, stamp)
     host.setdefault("weight_reload_source", []).append(
@@ -2664,9 +2615,7 @@ def note_loader_rate(hardware_id: Optional[str], engine: str, stored: str, where
     path = HARDWARE_DIR / f"{hardware_id}.yml"
     if not path.exists():
         return False
-    from neurobrix.pytorch.prism.loader import vendor_block
-    import time as _time
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     if not devices:
         return False
@@ -2680,7 +2629,7 @@ def note_loader_rate(hardware_id: Optional[str], engine: str, stored: str, where
     tree.setdefault(where, {})[state] = gbps
     measured.setdefault("weight_load_source", []).append(
         f"{engine} {st} {where} {state}: {gbps} GB/s measured by the loader itself at a real load "
-        f"{_time.strftime('%Y-%m-%d %H:%M:%S %Z')}, {what}, {landed_bytes / 1e9:.2f} GB landed")
+        f"{_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())}, {what}, {landed_bytes / 1e9:.2f} GB landed")
     same = devices[0].get("model")
     for d in devices:
         if d.get("model") == same:

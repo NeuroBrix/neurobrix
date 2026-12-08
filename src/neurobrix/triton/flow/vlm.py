@@ -80,7 +80,7 @@ def _maybe_log_topk(logits, step: int) -> None:
            "ids": [int(i) for i in order],
            "vals": [round(v, 6) for v in vals],
            "margin12": round(vals[0] - vals[1], 6)}
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         json.dump(rec, f)
         f.write("\n")
 
@@ -189,7 +189,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                / vision_name / "graph.json")
             _vis_tensors = {}
             if _vis_graph_path.exists():
-                with open(_vis_graph_path, "r") as _f:
+                with open(_vis_graph_path, "r", encoding="utf-8") as _f:
                     _vis_tensors = json.load(_f).get("tensors", {})
             if "input::all_pixel_values" in _vis_tensors:
                 return self._execute_staged_splice(vlm)
@@ -204,7 +204,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                / lm_name / "graph.json")
             _lm_tensors0 = {}
             if _lm_graph_path0.exists():
-                with open(_lm_graph_path0, "r") as _f:
+                with open(_lm_graph_path0, "r", encoding="utf-8") as _f:
                     _lm_tensors0 = json.load(_f).get("tensors", {})
             if "input::image_pos_masks" in _lm_tensors0:
                 return self._execute_mrope_masked_splice(vlm, _lm_tensors0)
@@ -272,7 +272,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # first N decoder layers. GLM-class graphs keep the legacy path.
         _lm_graph_path = (Path(self.ctx.pkg.cache_path) / "components"
                           / lm_name / "graph.json")
-        with open(_lm_graph_path, "r") as _f:
+        with open(_lm_graph_path, "r", encoding="utf-8") as _f:
             _lm_dag_tensors = json.load(_f).get("tensors", {})
         has_deepstack = "input::visual_pos_masks" in _lm_dag_tensors
         ds_input_names = sorted(
@@ -366,7 +366,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                / audio_name / "graph.json")
             _in_shape = None
             try:
-                with open(_aud_graph_path, "r") as _f:
+                with open(_aud_graph_path, "r", encoding="utf-8") as _f:
                     _in_shape = (json.load(_f).get("tensors", {})
                                  .get("input::input_features", {})
                                  .get("shape"))
@@ -765,7 +765,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # builder.
         _lm_graph_path = (Path(self.ctx.pkg.cache_path) / "components"
                           / lm_name / "graph.json")
-        with open(_lm_graph_path, "r") as _f:
+        with open(_lm_graph_path, "r", encoding="utf-8") as _f:
             _lm_tensors = json.load(_f).get("tensors", {})
         _pos_rank = len((_lm_tensors.get("input::position_ids", {})
                          .get("shape")) or [])

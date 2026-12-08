@@ -9,12 +9,15 @@ import pytest
 
 diffusers = pytest.importorskip("diffusers")
 
-from neurobrix.core.module.scheduler.utils.timestep_utils import get_timesteps, trailing_timesteps
+import importlib
 
 
+@pytest.mark.parametrize("side", ["pytorch", "triton"])     # the helper lives in both branch copies: each is held
 @pytest.mark.parametrize("steps", [2, 8, 20, 25, 50])
 @pytest.mark.parametrize("vendor", ["DPMSolverMultistepScheduler", "EulerDiscreteScheduler", "DDIMScheduler"])
-def test_trailing_is_the_vendors(vendor, steps):
+def test_trailing_is_the_vendors(vendor, steps, side):
+    timestep_utils = importlib.import_module(f"neurobrix.{side}.core.module.scheduler.utils.timestep_utils")
+    get_timesteps, trailing_timesteps = timestep_utils.get_timesteps, timestep_utils.trailing_timesteps
     s = getattr(diffusers, vendor)(num_train_timesteps=1000, timestep_spacing="trailing")
     s.set_timesteps(steps)
     expected = [int(t) for t in s.timesteps.tolist()]

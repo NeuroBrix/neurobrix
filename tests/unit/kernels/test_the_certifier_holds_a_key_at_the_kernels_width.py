@@ -22,9 +22,11 @@ import numpy as np
 from nbxtensor.dtype import convert as CV
 import pytest
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops.oracles import fp64 as F
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 CONV = "nbxtensor.ops.conv2d.conv2d_forward_kernel"
 ADDMM = "nbxtensor.ops.matmul.addmm_kernel"

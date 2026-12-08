@@ -20,6 +20,8 @@ from typing import Any, Dict, Optional
 
 import yaml
 
+from neurobrix.core.config import engine_facts
+
 
 def set_chunk(block: dict, measured) -> None:
     """A sweep's answer, (chunk, spread) as `facts_probe.sweep_chunk` gives it, into a device's measured block: an
@@ -106,11 +108,11 @@ def driver_key() -> str:
     if root.is_dir():
         for dev in root.iterdir():
             try:
-                if not (dev / "class").read_text().strip().startswith("0x03") or not (dev / "driver").exists():
+                if not (dev / "class").read_text(encoding="utf-8").strip().startswith("0x03") or not (dev / "driver").exists():
                     continue
                 module = (dev / "driver" / "module").resolve().name
                 stated = Path("/sys/module") / module / "version"
-                found.add(f"{module} {stated.read_text().strip() if stated.exists() else '(no version stated)'}")
+                found.add(f"{module} {stated.read_text(encoding='utf-8').strip() if stated.exists() else '(no version stated)'}")
             except OSError:
                 continue
     return ", ".join(sorted(found)) if found else f"{platform.system()} {platform.release()} {platform.version()}"
@@ -131,7 +133,7 @@ def storage_key(source) -> str:
     major, minor = os.major(st.st_dev), os.minor(st.st_dev)
     where = f"device {major}:{minor}"
     try:
-        with open("/proc/self/mountinfo") as f:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
             for line in f:
                 fields = line.split()
                 if len(fields) > 2 and fields[2] == f"{major}:{minor}" and "-" in fields:
@@ -144,7 +146,7 @@ def storage_key(source) -> str:
     if block.exists():
         for model in (block.resolve() / "device" / "model", block.resolve().parent / "device" / "model"):
             if model.exists():
-                where += f", {model.read_text().strip()}"
+                where += f", {model.read_text(encoding='utf-8').strip()}"
                 break
     return where
 
@@ -159,7 +161,9 @@ def read_key(source) -> str:
 
 #: the facts `drop_stale` drops with a stale key, per block
 _CHUNK_FACTS = ("vmm_chunk_bytes", "vmm_chunk_spread", "vmm_chunk_under")
-_RELOAD_FACTS = ("weight_reload_gbps", "weight_reload_spread", "weight_reload_source", "weight_reload_under")
+#: the engine whose facts this Prism measures, keeps and judges in the profile both Prisms write (the compiled engine's:
+#: the PyTorch Prism's; `neurobrix.core.config.engine_facts`)
+OWN_ENGINE = "triton"
 
 
 def drop_stale(data: dict) -> list:
@@ -167,7 +171,10 @@ def drop_stale(data: dict) -> list:
     this process's (`card_key`), so the launch measures them again (qa on 1215, the coordinator's decision: the chunk
     and the reload rates were kept by card model alone and copied into every sibling profile): each device's chunk
     (`vmm_chunk_bytes` with its spread, keyed by `vmm_chunk_under`), the host's reload rates (keyed by
-    `weight_reload_under`), and a reader width kept with no key. A fact with no key is stale. Returns what was dropped,
+    `weight_reload_under.<engine>`), and a reader width kept with no key. A fact with no key is stale. Each engine's
+    rates carry their own key, and this Prism judges its own engine's only (`OWN_ENGINE`): the PyTorch Prism's
+    cleanup and this one never drop each other's facts in the profile both write. A fact each engine measures for
+    itself kept with no engine is no engine's, dropped too (`engine_facts.drop_unkeyed`). Returns what was dropped,
     worded for the launch's account."""
     key, dropped = card_key(), []
     for i, d in enumerate(data.get("devices") or []):
@@ -177,10 +184,8 @@ def drop_stale(data: dict) -> list:
             for k in _CHUNK_FACTS:
                 m.pop(k, None)
     host = data.get("host_measured") or {}
-    if host.get("weight_reload_gbps") and host.get("weight_reload_under") != key:
-        dropped.append(f"host: weight_reload_gbps measured under {host.get('weight_reload_under') or 'no key'}")
-        for k in _RELOAD_FACTS:
-            host.pop(k, None)
+    dropped += engine_facts.drop_stale_reloads(host, OWN_ENGINE, key)
+    dropped += engine_facts.drop_unkeyed(data)
     if isinstance(host.get("weight_read"), dict) and "workers" in host["weight_read"]:
         dropped.append("host: weight_read kept with no key")
         host.pop("weight_read")
@@ -212,7 +217,7 @@ def kept_read_width(hardware_id: Optional[str], source=None) -> Optional[int]:
     path = _profile_path(hardware_id)
     if path is None or source is None:
         return None
-    kept = _kept_widths(yaml.safe_load(path.read_text()) or {}).get(read_key(source)) or {}
+    kept = _kept_widths(yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(read_key(source)) or {}
     return int(kept["workers"]) if kept.get("workers") else None
 
 
@@ -231,14 +236,14 @@ def note_read_width(hardware_id: Optional[str], measured: Optional[dict], source
     from neurobrix.triton.prism import autodetect as A
     width = int(measured["workers"])
     at = (measured.get("draws") or {}).get(width) or []
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     key, widths = read_key(source), _kept_widths(data)
     kept = widths.get(key)
     if not at or (kept and (kept.get("settled") or not measured.get("settled") or measured.get("start") is not None)):
         return False
     widths[key] = {
         "workers": width, "low_gbps": round(min(at) / 1e9, 3), "high_gbps": round(max(at) / 1e9, 3),
-        "rounds": len(at), "settled": bool(measured.get("settled")), "measured": time.strftime("%Y-%m-%d %H:%M:%S %Z")}
+        "rounds": len(at), "settled": bool(measured.get("settled")), "measured": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     data.setdefault("host_measured", {})["weight_read"] = widths
     A.write_profile_atomically(path, data)
     return True
@@ -275,7 +280,7 @@ def put_reload(host: dict, engine: str, stored: str, gbps: float, spread, stamp:
     `weight_reload_spread` when its draws were unsteady (`spread`: (low, high) GB/s), the spread dropped when they were
     steady. Returns how the rate came, worded for `weight_reload_source`."""
     host.setdefault("weight_reload_gbps", {}).setdefault(engine, {})[stored] = gbps
-    host["weight_reload_under"] = card_key()       # every rate kept is of this driver and library (`drop_stale`)
+    engine_facts.key_reload(host, engine, card_key())     # each engine's rates under their own key (`drop_stale`)
     spreads = host.setdefault("weight_reload_spread", {})
     if spread is None:
         (spreads.get(engine) or {}).pop(stored, None)

@@ -36,7 +36,6 @@ reported with its arithmetic rather than approximated.
 
 from __future__ import annotations
 
-import os
 
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
@@ -49,7 +48,7 @@ def tensor_bytes(tensor: Dict[str, Any]) -> Optional[int]:
     """Bytes for one tensor, or None when the graph does not say.
 
     A symbolic or negative dimension means the size is not known: None says
-    so. The width is the dtype table's (config/dtypes.yml); a dtype it does
+    so. The width is the library dtype table's (nbxtensor/dtype/dtypes.yml); a dtype it does
     not carry is refused by name, never guessed.
     """
     n = 1
@@ -99,6 +98,98 @@ class Partition:
     @property
     def fits(self) -> bool:
         return self.refusal is None
+
+
+def piece_constant_bytes(graph: Dict[str, Any], part: Partition, price: Callable[[Dict[str, Any]], int],
+                         compute: Optional[str] = None) -> int:
+    """The host bytes of the graph constants `part`'s pieces keep DECODED on the host between their
+    loads (`host_held.decoded_constant`), every piece its own copy, held in host RAM or not: the constants its load
+    decodes (`host_held.decoded_constants_of`) on its own graph as the strategy cuts it (`build_segment_graph`: those
+    its ops read, as inputs or from their attributes only). A stretch run in slices keeps one copy, its holder's, which
+    holds every pass's (`host_held._keeper`). Priced from the graph's constant table by `price` (the solver's
+    `_graph_constant_bytes` at the branch's store). At the dtype the decode keeps: under the Triton engine (`compute`,
+    the component's compute dtype) the loader's own rule (`constant_load_dtype`, `GraphExecutor._decode_constant_triton`:
+    a bfloat16 constant at the compute half, else at float32), then the store's narrowing; None (the compiled engine):
+    the stored dtype, narrowed by the store."""
+    from nbxtensor.dtype.operands import constant_load_dtype
+    from neurobrix.core.runtime.host_held import decoded_constants_of
+
+    def kept(t: Dict[str, Any]) -> Dict[str, Any]:
+        return t if compute is None else {**t, "dtype": constant_load_dtype(
+            _itemsize.canonical_name(t.get("dtype")), _itemsize.canonical_name(compute), True)}
+    order_index = {u: i for i, u in enumerate(graph.get("execution_order") or [])}
+    return sum(price({"tensors": {n: kept(t) for n, t in
+                                  decoded_constants_of(build_segment_graph(graph, seg, order_index)).items()}})
+               for seg in part.segments)
+
+
+def host_pieces(partitions: Dict[str, Partition], budget_bytes: int,
+                pinned_cap_bytes: int) -> Dict[str, Dict[str, Any]]:
+    """The streamed pieces held in HOST memory between their component's runs, so a run reads them from RAM and not
+    from the container: of `partitions` (the re-entered components the plan streams), every piece the card does not
+    hold (`Partition.resident`) is a candidate, the largest first across the components, each taken while the held
+    bytes stay within `budget_bytes`; a piece that does not fit leaves the room to a smaller one (the disk serves it).
+    Largest first because a piece held saves its bytes on every run whatever its place: the pieces of a stack are near
+    one size, so what the budget leaves unused is under one piece. The same order the card's choice takes
+    (`LayerPartitioner._held_pieces`). The first pieces whose sum stays within `pinned_cap_bytes` are the ones meant
+    page-locked (`pinned`), the rest pageable. {component: {"pieces", "bytes", "pinned", "pinned_bytes"}}, empty when
+    none fits."""
+    streamed = [(name, i, seg.weight_bytes) for name, part in sorted(partitions.items())
+                for i, seg in enumerate(part.segments) if i not in set(part.resident)]
+    out: Dict[str, Dict[str, Any]] = {}
+    held = pinned = 0
+    for name, i, size in sorted(streamed, key=lambda s: -s[2]):
+        if size <= 0 or held + size > budget_bytes:
+            continue
+        held += size
+        entry = out.setdefault(name, {"pieces": [], "bytes": 0, "pinned": [], "pinned_bytes": 0})
+        entry["pieces"].append(i)
+        entry["bytes"] += size
+        if pinned + size <= pinned_cap_bytes:
+            pinned += size
+            entry["pinned"].append(i)
+            entry["pinned_bytes"] += size
+    for entry in out.values():
+        entry["pieces"].sort()
+        entry["pinned"].sort()
+    return out
+
+
+def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Callable[[], Set[str]],
+                 host_budget_mb: float, profile) -> bool:
+    """Prism's host tier for a streamed plan: records on `plan.layer_stream_host_held` the pieces `host_pieces` holds in
+    host memory, and says it in the plan's reason; True when it holds any (the caller prices the plan again).
+
+    The budget is the host RAM Prism plans by (`host_budget_mb`: the measured free memory, at most the installed, rounded
+    DOWN onto the memory ladder, `PrismSolver._host_budget_mb` — the law zero3's host check holds, whose rounding is the
+    margin, less what the plan's host-RAM ledger counts beside the footprint: the graph constants its pieces keep decoded,
+    `host_ram_ledger.decoded_constants_mb`), less what the plan already holds and loads on the host beyond what this
+    process holds now (`plan.host_footprint`: total less resident, the moment's reading already excludes the resident).
+    The page-locked share is bounded by the pinned-memory cap of the profile's CPU (`cpu_config.pinned_cap_mb`).
+
+    Nothing is held for a plan that streams no re-entered component (a piece read once per request gains nothing
+    held), on a unified device (the host IS the card's memory, which the rung already prices), or without a priced
+    footprint."""
+    from neurobrix.triton.prism.cpu_config import pinned_cap_mb
+    names = set(getattr(plan, "layer_stream_plan", None) or ())
+    fp = getattr(plan, "host_footprint", None) or {}
+    if (not names or not fp or not partitions
+            or any(getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or ()))):
+        return False
+    names &= set(reentered())
+    budget = int(host_budget_mb * (1 << 20)) - (int(fp.get("total_bytes", 0)) - int(fp.get("resident_bytes", 0)))
+    cpu = getattr(profile, "cpu", None)
+    cap = int(pinned_cap_mb(cpu.ram_mb) * (1 << 20)) if cpu is not None else 0
+    held = host_pieces({n: p for n, p in partitions.items() if n in names}, budget, cap)
+    plan.layer_stream_host_held = held
+    for name, entry in sorted(held.items()):
+        part = partitions[name]
+        on_card = sum(part.segments[i].weight_bytes for i in part.resident)
+        plan.selection_reason = (
+            f"{plan.selection_reason} — {name}: {len(entry['pieces'])} streamed piece(s) ({entry['bytes'] / 2 ** 20:,.0f}"
+            f" MB) held in host RAM between runs, {(part.total_weight_bytes - on_card - entry['bytes']) / 2 ** 20:,.0f}"
+            f" MB read from the disk per run")
+    return bool(held)
 
 
 class LayerPartitioner:
@@ -293,10 +384,10 @@ class LayerPartitioner:
 
     # -- the partition ----------------------------------------------------
 
-    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
+    def parked_partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
                   parked_cap_bytes: Optional[float] = None,
                   pool_fit_slack: Optional[float] = None) -> Partition:
-        """The cut `_greedy` takes, held to `budget_bytes` at every piece CHANGE as well when the
+        """The cut `partition` takes, held to `budget_bytes` at every piece CHANGE as well when the
         allocator parks a freed arena (`parked_cap_bytes`; None: it parks nothing the next load
         cannot take back, the plan is the greedy one).
 
@@ -323,9 +414,9 @@ class LayerPartitioner:
         (triton-sequential) stepped from 1 508 to 1 427 MB, under its 1 461 MB floor, and was
         refused, where every cut from 1 461 to 1 470 MB fits every change at 1 439 MB."""
         if parked_cap_bytes is not None and pool_fit_slack is None:
-            raise ValueError("LayerPartitioner.partition: parked_cap_bytes given without pool_fit_slack — the pool's "
-                             "take-back rule is the profile's memory.alloc_pool_fit_slack_fraction")
-        part = self._greedy(budget_bytes, max_arena_bytes)
+            raise ValueError("LayerPartitioner.parked_partition: parked_cap_bytes given without pool_fit_slack — the "
+                             "pool's take-back rule is the profile's memory.alloc_pool_fit_slack_fraction")
+        part = self.partition(budget_bytes, max_arena_bytes)
         if parked_cap_bytes is None or not part.fits:
             return part
         cut_at = budget_bytes
@@ -338,7 +429,7 @@ class LayerPartitioner:
                 return part
             step = max(min(over, cut_at // 10), 1024 * 1024)
             cut_at = floor if cut_at - step < floor < cut_at else cut_at - step
-            again = self._greedy(cut_at, max_arena_bytes)
+            again = self.partition(cut_at, max_arena_bytes)
             if not again.fits:
                 again.refusal = (
                     f"the piece changes peak at {change / (1024*1024):.1f} MB against the "
@@ -353,14 +444,14 @@ class LayerPartitioner:
                pool_fit_slack: Optional[float] = None) -> Partition:
         """The cut for a component the flow RE-ENTERS (a language model per token, a denoiser per step): the pieces the
         budget holds beside the streaming window stay loaded between runs (`Partition.resident`), and only the rest is
-        reloaded at every run. Of the cuts `_greedy` takes at the plain cut's budget and at each halving of its weight
+        reloaded at every run. Of the cuts `partition` takes at the plain cut's budget and at each halving of its weight
         part down to the cut's floor, the one that reloads the fewest bytes per run (then the fewest pieces); the plain
         cut, every piece streamed, when none holds a piece. At the worst moment the device holds the held pieces, the
         largest streamed piece — or a streamed change with the outgoing arena parked (`_change_peak`) — and the
         activations' peak, all within `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
         two pieces both re-read per token, 716 reloads in 38 min, where 190 MB was missing (2026-10-27).
         A cut that runs stretches in slices or parks values on the host is kept as it is."""
-        plain = self.partition(budget_bytes, max_arena_bytes, parked_cap_bytes, pool_fit_slack)
+        plain = self.parked_partition(budget_bytes, max_arena_bytes, parked_cap_bytes, pool_fit_slack)
         if not plain.fits or len(plain.segments) < 2 or plain.chunks or plain.swapped:
             return plain
         best, best_streamed = plain, plain.total_weight_bytes
@@ -371,7 +462,7 @@ class LayerPartitioner:
             cut = live + (cut - live) // 2
             if cut < floor:
                 break
-            part = self._greedy(cut, max_arena_bytes)
+            part = self.partition(cut, max_arena_bytes)
             if not part.fits or part.chunks or part.swapped:
                 break
             held, peak = self._held_pieces(part, budget_bytes, parked_cap_bytes, pool_fit_slack)
@@ -407,7 +498,7 @@ class LayerPartitioner:
         """The lowest cut the greedy can take: the activations' peak (reserved in every piece) plus
         the most weight a single op reads (an op is never split across pieces) — or, when stretches
         run in slices (`_chunk_regions`), the peak those slices leave plus the most weight one op
-        or one stretch reads (a stretch is one piece). Below it `_greedy` refuses by construction;
+        or one stretch reads (a stretch is one piece). Below it `partition` refuses by construction;
         at or above it the op that reads the most fits in a piece."""
         if self._regions_used is not None:
             regions, reserve = self._regions_used
@@ -434,7 +525,7 @@ class LayerPartitioner:
             peak = max(peak, inc.weight_bytes + parked + out.live_bytes_at_exit)
         return peak
 
-    def _greedy(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
+    def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The cut between ops (`_greedy_on` over the activation curve); when it refuses and the
         solver allows it, the same cut over the curve that running some stretches in slices of a
         token axis leaves (`_chunk_regions`), each such stretch a piece of its own."""

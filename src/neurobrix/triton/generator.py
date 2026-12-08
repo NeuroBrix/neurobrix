@@ -127,7 +127,7 @@ class TritonGenerator:
             _row = np.asarray(logits.numpy(), dtype=np.float64).reshape(-1, logits.shape[-1])[0]
             _idx = np.argsort(-_row)[:4]
             _vals = [float(_row[i]) for i in _idx]
-            with open(_topk_path, "a") as _tf:
+            with open(_topk_path, "a", encoding="utf-8") as _tf:
                 _json.dump({"engine": "triton", "step": int(step_idx),
                             "ids": [int(i) for i in _idx],
                             "vals": [round(v, 6) for v in _vals],
@@ -165,7 +165,7 @@ class TritonGenerator:
             # Documented diagnostic (src/neurobrix/project guidelines §8): buffer-immune
             # per-token decode trajectory with wall-clock, for pace measurement
             # on long/offloaded decodes. Default-off, zero hot-path cost.
-            with open(prog_path, "a") as pf:
+            with open(prog_path, "a", encoding="utf-8") as pf:
                 pf.write(f"t={time.time():.3f} step={step_idx} "
                          f"n={len(self._state.generated_tokens)} "
                          f"last={token_id} done={self._state.is_done}\n")

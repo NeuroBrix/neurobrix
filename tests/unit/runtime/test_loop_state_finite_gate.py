@@ -26,7 +26,7 @@ import pytest
 import torch
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-from neurobrix.core.flow.iterative_process import (
+from neurobrix.pytorch.core.flow.iterative_process import (
     _gate_loop_state_finite as _gate_compiled,
 )
 from neurobrix.triton.flow.iterative_process import (

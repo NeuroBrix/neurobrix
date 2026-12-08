@@ -78,7 +78,7 @@ def test_a_contributors_draft_needs_no_checkpointer(monkeypatch, tmp_path, capsy
     Red if the draft is refused; the engine directory itself stays refused (the test above)."""
     import argparse
     from neurobrix.cli.commands import autotune as A
-    import neurobrix.kernels.autotune_certify as C
+    import neurobrix.triton.kernels.autotune_certify as C
     monkeypatch.setattr(A, "_checkpointer_holds", lambda _r: False)
     monkeypatch.setattr(C, "certify", lambda *a, **k: {"certified": 0, "directory": str(tmp_path), "excluded_configs": 0, "failed": 0})
     args = argparse.Namespace(action="certify", profile="volta", vendor=None, census=None, out=str(tmp_path), kernels=None,

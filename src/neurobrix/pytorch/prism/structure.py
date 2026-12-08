@@ -194,8 +194,8 @@ _ARCHITECTURE_IS_UNIFIED = {
 # legacy proof) call these, so the name's grammar cannot drift from its reading.
 # ---------------------------------------------------------------------------
 def memory_class_gb(memory_mb) -> Optional[int]:
-    """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown — matching
-    `nbxtensor.backend.device_facts.memory_gb`, which the certified store keys proofs by: one figure for one card."""
+    """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown — the class
+    the certified store keys proofs by: one figure for one card."""
     from neurobrix.core.config import system as _cfg_sys
     return _cfg_sys.memory_class_gb(memory_mb)
 
@@ -534,16 +534,18 @@ class PrismProfile:
     @property
     def attention_operands(self) -> str:
         """The alignment every device's vendor profile declares for attention operands that
-        disagree in dtype (`precision.attention_operands`, read by the one reader
-        `nbxtensor/dtype/operands.attention_operand_alignment`). Prism prices a plan's attention widths with
+        disagree in dtype (`precision.attention_operands`, read by this branch's reader
+        `pytorch/torch_dtypes.attention_operand_alignment` over every device, in the engine's one brick
+        `core/dtype/config.profile_attention_operand_alignment`). Prism prices a plan's attention widths with
         THIS profile's answer — the profile it plans for, never the one the planning process
         happens to run on (stage B P3). Devices that declare different alignments are refused
         by name. A profile with no device (a CPU plan) declares none: its answer is a word that
         is no alignment, so an attention whose operands agree is priced unchanged and one whose
         operands disagree is refused by name at the decision — as the compiled DtypeEngine
         refuses when it was given no hardware."""
-        from neurobrix.triton.dtype import profile_attention_operand_alignment
-        said = profile_attention_operand_alignment(self)     # the one reader; a mixed answer refused
+        from neurobrix.core.dtype.config import profile_attention_operand_alignment
+        from neurobrix.pytorch.torch_dtypes import attention_operand_alignment
+        said = profile_attention_operand_alignment(self, attention_operand_alignment)     # the one reader; a mixed answer refused
         if said is None:
             return f"undeclared (hardware profile {self.id!r} has no device)"
         return said

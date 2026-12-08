@@ -71,21 +71,26 @@ def test_the_rule_is_the_engines_not_a_constant(tmp_path):
     (`stored_dtype_in_compute`) — so the compiled plan is refused and the triton plan is not."""
     with pytest.raises(RuntimeError, match="stored float16 held as float32"):
         _plan_store(tmp_path, stored="float16", plan_dtype="float32", mode="compiled")
-    a = _plan_store(tmp_path, stored="float16", plan_dtype="float32", mode="triton")
-    assert a.strategy == "expert_store" and a.expert_files
+    from neurobrix.triton.prism.solver import PrismSolver as TritonSolver     # the Triton planner, its loader's rule
+    t = TritonSolver.__new__(TritonSolver)
+    t._mode, t._expert_topology = "triton", _solver()._expert_topology
+    t._refuse_unheld_expert_files(_indexed(tmp_path, "float16"), "model", SimpleNamespace(device="mps:0", dtype="float32"))
 
 
 def test_the_plan_reads_the_rule_the_load_reads():
     """`held_dtype` is what both engines' views call (graph_executor `_expert_file_views`); on the
     triton engine it IS the loader's `stored_dtype_in_compute`, pair by pair."""
+    from neurobrix.pytorch.strategies.expert_store import expert_dtype_reader as pt_expert_dtype_reader
+    from neurobrix.triton.strategies.expert_store import expert_dtype_reader as tr_expert_dtype_reader
     from neurobrix.triton.weight_loader import stored_dtype_in_compute
+    pt_reader = pt_expert_dtype_reader()
+    tr_reader = tr_expert_dtype_reader()
     floats = [NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32, NBXDtype.float64]
     for st in floats + [NBXDtype.int8]:
         for c in floats:
-            assert held_dtype(st, c, "triton") == stored_dtype_in_compute(st, c)
-            assert held_dtype(st, c, "compiled") == (c if st in floats else st)
-    with pytest.raises(RuntimeError, match="no engine named"):
-        held_dtype(NBXDtype.float16, NBXDtype.float16, "metal")
+            assert held_dtype(st, c, tr_reader) == stored_dtype_in_compute(st, c)
+            expected_pt = pt_reader.parse(c.name) if st in floats else pt_reader.parse(st.name)
+            assert held_dtype(st.name, c.name, pt_reader) == expected_pt
 
 
 def test_an_index_that_cannot_be_read_is_refused(tmp_path):

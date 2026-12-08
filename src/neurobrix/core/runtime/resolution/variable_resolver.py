@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: the ATen branch draws through torch; the Triton flows carry their own stream
-    import torch
 from typing import Dict, Any, List, Optional, Union
 import logging
+from neurobrix import branch_door
 _log = logging.getLogger(__name__)
 
 def to_engine_container(value: Any, mode: str) -> Any:
@@ -19,9 +16,9 @@ def to_engine_container(value: Any, mode: str) -> Any:
     if not isinstance(value, np.ndarray):
         return value
     if mode in ("triton", "triton_sequential"):
-        from nbxtensor.tensor import NBXTensor
+        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
         return NBXTensor.from_numpy(np.ascontiguousarray(value))
-    import torch
+    torch = branch_door.library("torch")
     return torch.from_numpy(np.ascontiguousarray(value))
 
 
@@ -114,7 +111,7 @@ class VariableResolver:
             seed = self.defaults.get("seed")
             if seed is None:
                 return None
-            import torch
+            torch = branch_door.library("torch")
             self._sampling_generator = torch.Generator(
                 device=self.device).manual_seed(int(seed))
         return self._sampling_generator
@@ -134,10 +131,10 @@ class VariableResolver:
         each is reproducible per (seed, draw order)."""
         import os
         import numpy as np
-        from nbxtensor.tensor import NBXTensor
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
-        from nbxtensor.ops import wrappers as W
-        from nbxtensor.ops import random_wrappers as _nbx_random_wrappers  # the family the moved names live in (M2 split)
+        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
+        parse_dtype = branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
+        W = branch_door.library("nbxtensor.ops", "wrappers")
+        _nbx_random_wrappers = branch_door.library("nbxtensor.ops", "random_wrappers")  # the family the moved names live in (M2 split)
         dt = parse_dtype(str(dtype_str).replace("torch.", ""))
         dev = self.device if isinstance(self.device, str) else "cuda"
         if init_type == "empty":
@@ -159,7 +156,7 @@ class VariableResolver:
             # THE ONE DRAW (owner 2026-10-13): the seeded run's initial noise is the shared run stream's
             # draw (`nbxtensor/random/rng_stream.init_draw`, the vendor's CPU draw), the same bytes as the compiled
             # branch; the house randn kernel serves a seedless run and the hot loop's own draws.
-            from nbxtensor.random import rng_stream as _rng
+            _rng = branch_door.library("nbxtensor.random", "rng_stream")
             if _rng.active():
                 # from_numpy lands on the process's card (the Triton branch's one device); the dtype
                 # follows the variable's declared one.
@@ -371,7 +368,7 @@ class VariableResolver:
             if self.mode in ("triton", "triton_sequential"):
                 return self._allocate_nbx(name, init_type, shape_tuple, dtype_str, resolver_node)
 
-            import torch  # the ATen branch's allocation and generator
+            torch = branch_door.library("torch")  # the ATen branch's allocation and generator
             if not hasattr(torch, dtype_str):
                 raise RuntimeError(f"Invalid torch dtype: {dtype_str}")
             dtype = getattr(torch, dtype_str)
@@ -407,7 +404,7 @@ class VariableResolver:
                 # THE ONE DRAW (owner 2026-10-13): a seeded run draws its initial noise from the shared
                 # run stream — the vendor's CPU draw, torch-free, the same bytes the Triton branch
                 # draws (`nbxtensor/random/rng_stream.init_draw`); a seedless run keeps torch's unseeded draw.
-                from nbxtensor.random import rng_stream as _rng
+                _rng = branch_door.library("nbxtensor.random", "rng_stream")
                 if _rng.active():
                     _t = torch.from_numpy(_rng.init_draw(shape_tuple)).to(device=self.device, dtype=dtype)
                 elif self.defaults.get("seed") is not None:

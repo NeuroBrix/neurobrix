@@ -55,14 +55,14 @@ def _check(ops):
 
 
 def test_triton_promotion_sizes_exact_slice_ends_keep_plus_one():
-    from neurobrix.triton.promotion import promote_seq_len_scalars
+    from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
     dag = _dag()
     promote_seq_len_scalars(dag, dag["tensors"], dag["ops"])
     _check(dag["ops"])
 
 
 def test_compiled_promotion_sizes_exact_slice_ends_keep_plus_one():
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     dag = _dag()
     seq = CompiledSequence.__new__(CompiledSequence)
     seq.dag = dag
@@ -74,8 +74,8 @@ def test_both_mirrors_skip_a_seq_len_whose_build_value_is_a_config_constant():
     """R30: a seq_len symbol whose build value equals a profile.json config
     int is a collision on BOTH mirrors — the triton promotion (which also
     serves the PyTorch-sequential oracle) takes the same set."""
-    from neurobrix.triton.promotion import promote_seq_len_scalars
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.core.runtime.graph.promotion import promote_seq_len_scalars
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     dag = _dag()
     dag["symbolic_context"]["symbols"]["s6"]["trace_value"] = 24  # collides with a head count of 24
     dag["tensors"]["input::encoder_hidden_states"]["symbolic_shape"]["dims"][1]["trace"] = 24
@@ -84,7 +84,6 @@ def test_both_mirrors_skip_a_seq_len_whose_build_value_is_a_config_constant():
             if isinstance(a, dict) and a.get("type") == "list":
                 a["value"] = [25 if v == 24 else v for v in a["value"]]
     dag["ops"]["aten.slice::0"]["attributes"]["args"][3]["value"] = 24
-    import copy
     d1 = copy.deepcopy(dag); promote_seq_len_scalars(d1, d1["tensors"], d1["ops"], config_constants={24})
     assert d1["ops"]["aten.slice::0"]["attributes"]["args"][3] == {"type": "scalar", "value": 24}
     d2 = copy.deepcopy(dag); seq = CompiledSequence.__new__(CompiledSequence); seq.dag = d2; seq._config_constants = {24}

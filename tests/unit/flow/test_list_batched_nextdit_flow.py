@@ -16,9 +16,9 @@ import pytest
 import torch
 
 from neurobrix.core.components.base import ComponentConfig
-from neurobrix.core.components.handlers.vae_handler import VAEComponentHandler
+from neurobrix.pytorch.core.components.handlers.vae_handler import VAEComponentHandler
 from neurobrix.core.flow.base import FlowContext
-from neurobrix.core.flow.iterative_process import IterativeProcessHandler
+from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
 from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 from neurobrix.core.module.text.processor import TextProcessor
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver

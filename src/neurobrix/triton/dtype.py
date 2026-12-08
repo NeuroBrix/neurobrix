@@ -1,12 +1,12 @@
 """Triton DtypeEngine — AMP rules for triton mode. Zero torch dependency.
 
-Same AMP logic as core/dtype/engine.py but uses NBXDtype instead of torch.dtype.
+Same AMP logic as pytorch/core/dtype/engine.py but uses NBXDtype instead of torch.dtype.
 Wraps op functions with input casting for numerical stability.
 
 Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
   - FP32 ops: upcast inputs to fp32 (pow, rsqrt, softmax, layernorm, ...)
   - FP16 ops: cast inputs to compute_dtype (mm, conv, bmm, ...)
-  - FP16_NEED_FP32: on fp16 hardware, mm/bmm/div/addmm need fp32
+  - FP16_NEED_FP32: on fp16 hardware, ops from core/dtype/op_classes need fp32
   - Promote ops: promote to widest input dtype
 """
 
@@ -21,7 +21,7 @@ from nbxtensor.dtype.convert import saturate_scalar  # noqa: F401 — the librar
 
 
 # ============================================================================
-# AMP OP SETS — identical to core/dtype/engine.py
+# AMP OP SETS — identical to pytorch/core/dtype/engine.py
 # ============================================================================
 
 AMP_FP32_OPS: FrozenSet[str] = frozenset({
@@ -42,7 +42,7 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "poisson_nll_loss", "cosine_embedding_loss", "nll_loss",
     "mse_loss", "smooth_l1_loss", "huber_loss",
     # FALLBACK only — the primary protection is `built_output_is_complex`
-    # (container output_dtypes). See the note in core/dtype/engine.py: do not
+    # (container output_dtypes). See the note in pytorch/core/dtype/engine.py: do not
     # try to complete this pair, and note this set LEVELS to fp32 while the
     # complex rule is a FLOOR that preserves float64.
     "polar", "view_as_complex",
@@ -95,15 +95,14 @@ AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "linear", "prelu", "div",
 })
 
-# Must stay identical to core/dtype/engine.py _FP16_NEED_FP32.
-# mm / bmm / addmm handle their own fp32 output internally (see wrappers.py):
-# the kernel accumulates in fp32 and is instructed to store into an fp32 output
-# buffer when inputs are half-precision. This keeps inputs in fp16 (zero copy,
-# pre-transpose intact, M<=4 mv routing stays valid) while avoiding the
-# fp32-accumulator→fp16-store overflow that broke Qwen3-30B on V100. So these
-# ops no longer need the wrapper's blanket input-upcast path.
-# Keeping div for epsilon underflow (1e-15 → 0 in fp16).
-_FP16_NEED_FP32: FrozenSet[str] = frozenset({"div"})
+from neurobrix.core.dtype.op_classes import fp16_need_fp32_always_ops as _fp16_need_fp32_always_ops
+
+# Must stay aligned with pytorch/core/dtype/engine.py via core/dtype/op_classes.
+# mm / bmm / addmm / linear / matmul handle their own fp32 output internally
+# (see nbxtensor/ops/linalg_wrappers.py): the kernel accumulates in fp32 and
+# stores into an fp32 output buffer when inputs are half-precision and
+# _NBX_ACTIVATIONS_FP16_SAFE is False. Keeping div for epsilon underflow.
+_FP16_NEED_FP32: FrozenSet[str] = _fp16_need_fp32_always_ops()
 
 AMP_PROMOTE_OPS: FrozenSet[str] = frozenset({
     "addcdiv", "addcmul", "atan2", "bilinear", "cross",
@@ -119,7 +118,7 @@ _FLOATING = frozenset({NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32, NB
 
 # ---------------------------------------------------------------------------
 # Saturating narrowing of scalars and one-element constants — the R30 mirror of
-# core/dtype/engine.py's AMP_SCALAR_FILL_OPS / AMP_CREATION_FILL_OPS clamp
+# pytorch/core/dtype/engine.py's AMP_SCALAR_FILL_OPS / AMP_CREATION_FILL_OPS clamp
 # (duplicated, not imported: that module imports torch, R33), extended to the
 # one-element operand of `where`.
 #
@@ -248,41 +247,16 @@ def profile_triton_stores_fp64(profile) -> bool:
     return _profile_fp64(profile, triton_stores_fp64)
 
 
+from neurobrix.core.dtype.config import (  # noqa: E402,F401 — engine-neutral helpers, one definition
+    compiled_constant_dtype,
+    graph_dtype_name,
+    profile_attention_operand_alignment as _profile_attention_operand_alignment,
+)
+
+
 def profile_attention_operand_alignment(profile) -> Optional[str]:
-    """`precision.attention_operands` of the hardware profile a plan TARGETS (a PrismProfile),
-    read from every device's vendor profile and refused if they disagree; None for a profile with
-    no device (it places on the host, where no vendor profile declares one, and a width pass that
-    then meets operands that disagree refuses by name).
-
-    The plan's answer, never the process's: the launcher's `active_vendor_profile()` is the card
-    THIS process drives — nothing at all on a host with no visible card — while Prism prices the
-    hardware it was handed (a census of the other machine, the 16 GB card planned from the 32 GB
-    one, a Mac profile planned on the rack). Read off the driver, the plan's width estimate
-    depended on which card the planning process could see (2026-10-12: 30 plans refused under
-    CUDA_VISIBLE_DEVICES='', "hardware profile None")."""
-    if profile is None or not getattr(profile, "devices", None):
-        return None
-    from neurobrix.core.config import loader
-    answers = {}
-    for dev in profile.devices:
-        key = (getattr(dev.brand, "value", dev.brand), dev.architecture)
-        answers[key] = attention_operand_alignment(loader.get_vendor_config(*key))
-    if len(set(answers.values())) > 1:
-        raise ValueError(f"ZERO FALLBACK: the profile's devices disagree on "
-                         f"precision.attention_operands ({answers!r}); one plan prices one "
-                         f"answer, so a mixed profile is refused rather than decided by its "
-                         f"first device")
-    return next(iter(answers.values()))
-
-
-def graph_dtype_name(graph_dtype) -> Optional[str]:
-    """The component's graph dtype as a plain name ("bfloat16"), from what the container
-    carries (`torch_dtype`, "torch."-prefixed or not); None when it states none."""
-    if graph_dtype is None or graph_dtype == "":
-        return None
-    if isinstance(graph_dtype, NBXDtype):
-        return graph_dtype.name
-    return str(graph_dtype).rsplit(".", 1)[-1]
+    """The Triton branch's `precision.attention_operands` for `profile`, read via nbxtensor."""
+    return _profile_attention_operand_alignment(profile, attention_operand_alignment)
 
 
 def declared_input_dtype(op_record: Optional[dict], index: int) -> Optional[NBXDtype]:
@@ -404,7 +378,7 @@ def fp32_constant_names(dag: dict, narrow_op_uids=(), fp32_op_uids=()) -> set:
 class TritonDtypeEngine:
     """AMP-driven dtype engine for triton mode. Zero torch dependency.
 
-    Same logic as core/dtype/engine.py DtypeEngine but operates on
+    Same logic as pytorch/core/dtype/engine.py DtypeEngine but operates on
     NBXDtype instead of torch.dtype.
     """
 
@@ -498,7 +472,7 @@ class TritonDtypeEngine:
             # throughout is at its width, not wider (orpheus-3b, 2026-10-18).
             from neurobrix.core.dtype.entry_width import enters_at_built_width
             if not enters_at_built_width(_itemsize.itemsize(graph_dt), _itemsize.itemsize(self.compute_dtype),
-                                          graph_tensors):
+                                          graph_tensors, _itemsize.itemsize):
                 return self.compute_dtype
             return self.storage_dtype(graph_dt)
         return graph_dt
@@ -511,6 +485,26 @@ class TritonDtypeEngine:
         # which only `canonical_name` maps to the table's `bool` (mq24 Allegro triton, 2026-10-11).
         from nbxtensor.dtype.nbx_dtype import parse_dtype
         return parse_dtype(_itemsize.storage_dtype(dtype, self.stores_fp64))
+
+    def convert_constant(self, tensor):
+        """Mirror of `DtypeEngine.convert_constant` via `core/dtype/config.compiled_constant_dtype`:
+        narrow fp64/complex128 if the branch holds no fp64, then convert a graph-dtype floating
+        constant to `compute_dtype` while preserving constants in any other dtype."""
+        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        cur = tensor.nbx_dtype
+        stored = self.storage_dtype(cur)
+        if stored != cur:
+            tensor = tensor.to(stored)
+            cur = stored
+        if self.compute_dtype is None:
+            return tensor
+        want = compiled_constant_dtype(
+            _itemsize.canonical_name(cur),
+            _itemsize.canonical_name(self.compute_dtype),
+            self.graph_dtype,
+        )
+        target = parse_dtype(want)
+        return tensor if target == cur else tensor.to(target)
 
     def accumulation_dtype(self, dtype: NBXDtype) -> NBXDtype:
         """The dtype the partials of a contraction split over its reduced axis are summed in

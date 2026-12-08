@@ -31,6 +31,8 @@ import nbxtensor.backend.capabilities as _nbx_capabilities  # the module the mov
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 PROFILES = accelerator_vendor_files()   # a CPU device's float64 is the DtypeEngine's own table (device_supports_fp64)
 BRANCHES = ("compiled", "triton")
 KEYS = ("kernels_carry_fp64", "stores_fp64")
@@ -172,7 +174,7 @@ _WIDTHS = ("float64", "complex128", "float32", "complex64", "float16", "bfloat16
 
 @pytest.mark.parametrize("stores_fp64", [True, False])
 def test_both_engines_hold_every_dtype_at_the_same_width(stores_fp64):
-    from neurobrix.core.dtype.engine import DtypeEngine
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     from neurobrix.triton.dtype import TritonDtypeEngine
     core = DtypeEngine(torch.float16, graph_dtype=torch.float16)
     core.device_has_fp64 = stores_fp64
@@ -294,8 +296,9 @@ def test_a_compiled_serve_does_not_read_the_triton_surface():
     from neurobrix.serving import engine
     src = inspect.getsource(engine)
     site = src.index("declare_hardware_profile(hw_profile)")
-    assert re.search(r'if self\.mode in TRITON_ENGINES:\s*\n\s*from neurobrix\.triton\.dtype import '
-                     r'declare_hardware_profile\s*\n\s*declare_hardware_profile\(hw_profile\)', src), \
+    assert re.search(r'if self\.mode in TRITON_ENGINES:\s*\n\s*(?:from neurobrix\.triton\.dtype import '
+                     r'declare_hardware_profile|declare_hardware_profile = \w+\.library\("neurobrix\.triton\.dtype", '
+                     r'"declare_hardware_profile"\))\s*\n\s*declare_hardware_profile\(hw_profile\)', src), \
         "the serving engine declares the Triton surface in every mode"
     assert src.count("declare_hardware_profile(") == 1 and "set_hardware_profile(" not in src and site
 

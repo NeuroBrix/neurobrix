@@ -3,10 +3,11 @@ the runtime, and a runtime that refuses the read (error 700) is raised by name, 
 
 Moved from the library's tests (`tests/test_a_device_question_the_runtime_refuses_is_raised_by_name.py`, 2026-11-13),
 where it imported this engine across the border; the library keeps its own device questions, the engine keeps the
-one that is Prism's: `memory_budget.read_device_sharing`, written here against that public function.
+one that is Prism's: `memory_budget.read_device_sharing`, written here against that public function, in each twin.
 
-What this stands on: a fake GPU runtime (nbxtensor's own seam, `backend.runtime.device_memory`) that refuses the read
-of every card, and no sharing tool (`autodetect.device_sharing` answers None); no device.
+What this stands on: for the Triton Prism, a fake GPU runtime (nbxtensor's own seam, `backend.runtime.device_memory`)
+that refuses the read of every card; for the PyTorch Prism, which reads the card through torch (R34), torch's
+`mem_get_info` refusing it; no sharing tool (`autodetect.device_sharing` answers None); no device.
 
 What this test does if the code were wrong: a refusing runtime read as 0 MB free (the 2026-11-13 fault), or
 swallowed into a reading, returns a DeviceReading instead of raising DeviceQueryError naming the code - red; a healthy
@@ -49,22 +50,47 @@ def runtime(monkeypatch):
         monkeypatch.setattr(R, "invalidate_current_device_cache", lambda: None)
         monkeypatch.setattr(DeviceAllocator, "clear_last_error", staticmethod(lambda: None))
         monkeypatch.setattr(DeviceAllocator, "restore_device", staticmethod(lambda prev: setattr(fake, "current", prev)))
-        from neurobrix.pytorch.prism import autodetect
+        from neurobrix.triton.prism import autodetect
         monkeypatch.setattr(autodetect, "device_sharing", lambda index: None)     # no sharing tool answers
         return fake
     return install
 
 
-def test_prism_never_builds_a_card_of_0_mb_from_a_broken_driver(runtime):
+@pytest.fixture
+def torch_runtime(monkeypatch):
+    """torch as a host with CUDA cards answers it (the PyTorch Prism's runtime, R34): each card's free figure, or a
+    refusal named by its error code."""
+    import torch
+
+    def install(free, refuse=None):
+        def mem_get_info(index):
+            if (refuse or {}).get(index):
+                raise RuntimeError(f"CUDA error {refuse[index]}: cudaMemGetInfo refused on device {index}")
+            return free[index], 32 << 30
+        monkeypatch.setattr(torch.accelerator, "is_available", lambda: True)
+        monkeypatch.setattr(torch.accelerator, "current_accelerator", lambda: torch.device("cuda"))
+        monkeypatch.setattr(torch.cuda, "mem_get_info", mem_get_info)
+        from neurobrix.pytorch.prism import autodetect
+        monkeypatch.setattr(autodetect, "device_sharing", lambda index: None)     # no sharing tool answers
+    return install
+
+
+def test_prism_never_builds_a_card_of_0_mb_from_a_broken_driver(runtime, torch_runtime):
     runtime([5 << 30, 9 << 30], refuse={0: 700, 1: 700})
-    from neurobrix.pytorch.prism import memory_budget as B
+    from neurobrix.triton.prism import memory_budget as B
     with pytest.raises(DeviceQueryError, match=r"error 700"):
         B.read_device_sharing(1)
+    torch_runtime([5 << 30, 9 << 30], refuse={0: 700, 1: 700})
+    from neurobrix.pytorch.prism import memory_budget as PB
+    with pytest.raises(RuntimeError, match=r"error 700"):
+        PB.read_device_sharing(1)
 
 
-def test_a_card_a_healthy_runtime_answers_is_read_with_its_real_figures_unmeasured_for_sharing(runtime):
+def test_a_card_a_healthy_runtime_answers_is_read_with_its_real_figures_unmeasured_for_sharing(runtime, torch_runtime):
     runtime([5 << 30, 9 << 30])
-    from neurobrix.pytorch.prism import memory_budget as B
-    r = B.read_device_sharing(1)
-    assert r.capacity_mb == 32 << 10 and r.free_mb == 9 << 10
-    assert not r.measured
+    torch_runtime([5 << 30, 9 << 30])
+    from neurobrix.pytorch.prism import memory_budget as PB
+    from neurobrix.triton.prism import memory_budget as B
+    for r in (B.read_device_sharing(1), PB.read_device_sharing(1)):
+        assert r.capacity_mb == 32 << 10 and r.free_mb == 9 << 10
+        assert not r.measured

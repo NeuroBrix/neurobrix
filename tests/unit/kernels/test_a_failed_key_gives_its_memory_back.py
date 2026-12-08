@@ -10,7 +10,7 @@ import ast
 import inspect
 import weakref
 
-import neurobrix.kernels.autotune_certify as A
+import neurobrix.triton.kernels.autotune_certify as A
 
 
 class _Operand:

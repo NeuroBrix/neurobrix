@@ -20,7 +20,7 @@ from __future__ import annotations
 import pytest
 
 from neurobrix.pytorch.prism.layer_partition import (
-    LayerPartitioner, Partition, tensor_bytes)
+    LayerPartitioner, tensor_bytes)
 
 
 def _chain(n_blocks: int, weight_mb: int, act_mb: int = 1) -> dict:
@@ -106,9 +106,9 @@ def test_weight_sizes_from_the_index_win_over_the_graph():
 
 def test_tensor_bytes_refuses_to_guess():
     assert tensor_bytes({"shape": [4], "dtype": "float32"}) == 16
-    # A dtype the table does not carry is REFUSED by name (dtypes.yml), never a silent
+    # A dtype the table does not carry is REFUSED by name, never a silent
     # None the partition then counts as zero bytes.
-    with pytest.raises(ValueError, match=r"'who knows'.*dtypes.yml"):
+    with pytest.raises(ValueError, match=r"unknown dtype 'who knows'"):
         tensor_bytes({"shape": [4], "dtype": "who knows"})
     assert tensor_bytes({"shape": ["s0", 4], "dtype": "float32"}) is None
 
@@ -218,7 +218,7 @@ def test_the_rung_scores_below_every_whole_component_strategy():
     import re
     from pathlib import Path
 
-    src = Path("src/neurobrix/pytorch/prism/solver.py").read_text()
+    src = (Path(__file__).resolve().parents[3] / "src/neurobrix/pytorch/prism/solver.py").read_text()
     scores = dict(re.findall(r'"([a-z0-9_]+)":\s*(\d+)(?:\.\d+)?,', src))
     assert "layer_streaming" in scores, "the rung must carry a score"
     layer = int(scores["layer_streaming"])

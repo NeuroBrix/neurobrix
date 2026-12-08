@@ -69,9 +69,16 @@ def installed_container(name: str) -> Path:
         pytest.skip(f"container {name} not installed at {root}")
     return root
 
-# The engine provides its tensor library with what the library does not own (src/neurobrix/_nbxtensor_host.py): a test
+# The engine provides its tensor library with what the library does not own (src/neurobrix/triton/_nbxtensor_host.py): a test
 # that imports nbxtensor alone runs under the engine all the same, whatever test ran before it.
 import neurobrix  # noqa: E402,F401
+try:
+    import nbxtensor as _nbxtensor  # noqa: E402,F401
+except ImportError:
+    pass
+else:
+    import neurobrix.triton._nbxtensor_host as _nbxtensor_host  # noqa: E402
+    _nbxtensor_host.install()
 
 # No test asks the real package index: every `neurobrix` the suite starts (in process or as a child) runs with the
 # update check off; tests/unit/cli/test_the_engine_says_when_it_is_behind_the_index.py turns it on against a fake one.
@@ -98,9 +105,23 @@ def engine_log(caplog):
 
 @pytest.fixture(autouse=True)
 def _branch_door_unchosen():
-    """Each test starts with no branch chosen (`neurobrix.branch_door`): a process runs one branch, and a test
-    process runs many commands one after the other, each choosing its own."""
+    """Each test starts with no branch chosen (`neurobrix.branch_door`) and no profile declared to a branch's facts
+    twin: a process runs one branch, and a test process runs many commands one after the other, each choosing its own
+    (the side whose vendor files it reads, `core/config/loader._side`)."""
     from neurobrix import branch_door
-    branch_door._CHOSEN[0] = None
+    from neurobrix.core.config import loader
+    branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None     # nor any prism loader's declaration (`declare_facts`)
     yield
-    branch_door._CHOSEN[0] = None
+    branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None
+
+
+@pytest.fixture
+def branch_side(request, _branch_door_unchosen):
+    """THE fixture of a test that reads a vendor file outside a command that chose its branch: the branch door's choice
+    set to the side the test's `branch_side` mark names ("triton" when it names none) — a vendor file is refused by
+    name to a process that chose no side (`core/config/loader._side`). Reset after the test by `_branch_door_unchosen`.
+    Applied per file: `pytestmark = pytest.mark.usefixtures("branch_side")`."""
+    from neurobrix import branch_door
+    mark = request.node.get_closest_marker("branch_side")
+    branch_door._CHOSEN[0] = mark.args[0] if mark else "triton"
+    yield branch_door._CHOSEN[0]

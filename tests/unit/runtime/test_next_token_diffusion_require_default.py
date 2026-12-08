@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-from neurobrix.core.flow.next_token_diffusion import (
+from neurobrix.pytorch.core.flow.next_token_diffusion import (
     _require_default as _require_default_compiled,
 )
 from neurobrix.triton.flow.next_token_diffusion import (

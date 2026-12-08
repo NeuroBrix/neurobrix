@@ -190,7 +190,7 @@ class NBXRuntimeLoader:
     def _load_json_from_cache(self, file_path: Path) -> Dict[str, Any]:
         """Loads a JSON file from cache directory."""
         try:
-            with open(file_path) as f:
+            with open(file_path, encoding="utf-8") as f:
                 return json.load(f)
         except json.JSONDecodeError as e:
             raise RuntimeError(f"Malformed JSON in '{file_path}': {str(e)}")

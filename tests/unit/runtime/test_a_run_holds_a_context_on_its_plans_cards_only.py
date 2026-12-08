@@ -41,7 +41,7 @@ def _cards():
 
 
 def test_a_tensor_already_there_is_returned_as_it_is_and_the_host_cases_are_torchs():
-    from neurobrix.core.runtime.card_handoff import to_card
+    from neurobrix.pytorch.core.runtime.card_handoff import to_card
     a = torch.arange(12, dtype=torch.float16).reshape(3, 4)
     assert to_card(a, "cpu") is a
     assert to_card(a, torch.device("cpu")) is a
@@ -49,7 +49,7 @@ def test_a_tensor_already_there_is_returned_as_it_is_and_the_host_cases_are_torc
 
 @pytest.mark.skipif(_cards() < 1, reason="needs a card")
 def test_host_to_card_and_back_keep_values_dtype_and_shape():
-    from neurobrix.core.runtime.card_handoff import to_card
+    from neurobrix.pytorch.core.runtime.card_handoff import to_card
     a = torch.arange(24, dtype=torch.int64).reshape(2, 3, 4)
     d = to_card(a, "cuda:0")
     assert d.device.type == "cuda" and d.dtype == a.dtype and d.shape == a.shape and to_card(d, "cuda:0") is d
@@ -59,7 +59,7 @@ def test_host_to_card_and_back_keep_values_dtype_and_shape():
 _TWO = '''
 import os, subprocess, sys, torch
 sys.path[:0] = [{src!r}]
-from neurobrix.core.runtime.card_handoff import to_card
+from neurobrix.pytorch.core.runtime.card_handoff import to_card
 def cards():
     rows = subprocess.run(["nvidia-smi", "--query-compute-apps=gpu_bus_id,pid", "--format=csv,noheader"],
                           capture_output=True, text=True).stdout.splitlines()
@@ -92,12 +92,10 @@ def test_crossing_two_cards_leaves_the_process_on_those_two():
 
 def test_prism_reads_a_card_from_the_drivers_tool_without_the_runtime(monkeypatch):
     from neurobrix.pytorch.prism import autodetect, memory_budget
-    from nbxtensor.memory.allocator import DeviceAllocator
 
     def no_runtime(*a, **k):
         raise AssertionError("the runtime was asked about a card the driver's tool had answered for: a context is made")
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(no_runtime))
-    monkeypatch.setattr(DeviceAllocator, "device_total_bytes", staticmethod(no_runtime))
+    monkeypatch.setattr(memory_budget, "card_memory", no_runtime)
     monkeypatch.setattr(autodetect, "device_sharing", lambda index: {
         "display_active": False, "held_by_others_mb": 100.0, "own_context_mb": 0.0, "total_mb": 32768.0,
         "free_mb": 32665.0, "source": "nvidia-smi"})
@@ -107,10 +105,8 @@ def test_prism_reads_a_card_from_the_drivers_tool_without_the_runtime(monkeypatc
 
 def test_prism_asks_the_runtime_only_when_no_tool_answers(monkeypatch):
     from neurobrix.pytorch.prism import autodetect, memory_budget
-    from nbxtensor.memory.allocator import DeviceAllocator
     monkeypatch.setattr(autodetect, "device_sharing", lambda index: None)
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda index: 1000.0))
-    monkeypatch.setattr(DeviceAllocator, "device_total_bytes", staticmethod(lambda index: 2000 << 20))
+    monkeypatch.setattr(memory_budget, "card_memory", lambda index: (1000 << 20, 2000 << 20))
     r = memory_budget.read_device_sharing(0)
     assert (r.capacity_mb, r.free_mb, r.measured) == (2000.0, 1000.0, False)
 

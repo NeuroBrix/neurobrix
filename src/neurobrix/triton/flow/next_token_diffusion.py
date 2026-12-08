@@ -43,6 +43,7 @@ from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's fou
 import logging
 from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
 from nbxtensor import device as _nbx_device
+from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
 
 
@@ -309,9 +310,9 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 neg_inputs_embeds_np = np.concatenate([neg_inputs_embeds_np, next_embed_np], axis=1)
             if _census.active():
                 # The loop is walked by the key classes of the context length, not step by
-                # step (kernels/census.py::pace): every bucket top is still met once, and a
+                # step (triton/census.py::pace): every bucket top is still met once, and a
                 # request whose bound is 2 048 steps costs the number of BUCKETS instead.
-                _skip = min(_census.pace(int(inputs_embeds_np.shape[1])),
+                _skip = min(_triton_census.pace(int(inputs_embeds_np.shape[1])),
                             max(0, max_steps - len(emitted_tokens)))
                 if _skip:
                     _pad = np.repeat(next_embed_np, _skip, axis=1)
@@ -432,8 +433,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             if _census.active():
                 # Walked by the key classes of the context length, not step by step: the
                 # decoder's counters move past the positions whose keys this step already
-                # produced (kernels/census.py::pace, 0 on a live run).
-                _skip = min(_census.pace(int(seq)), max(0, max_steps - len(emitted_tokens)))
+                # produced (triton/census.py::pace, 0 on a live run).
+                _skip = min(_triton_census.pace(int(seq)), max(0, max_steps - len(emitted_tokens)))
                 if _skip:
                     _kvw = getattr(session, "kv_wrapper", None)
                     if _kvw is not None and hasattr(_kvw, "skip_positions"):

@@ -18,7 +18,7 @@ import pytest
 
 pytestmark = pytest.mark.needs_gpu_runtime
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 from tests.unit.prism._pinned_machine import V100_16GB, profile
 from tests.unit.kernels._vendor_file import bind_vendor_file
 

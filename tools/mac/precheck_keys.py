@@ -16,9 +16,8 @@ from pathlib import Path
 tree, model, modes = Path(sys.argv[1]), sys.argv[2], sys.argv[3].split(",")
 sys.path.insert(0, str(tree / "src")); sys.path.insert(0, str(tree / "tools"))
 from neurobrix.kernels import census_table as T
-import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
 from nbxtensor.ops import autotune_certified as C
-from neurobrix.kernels import autotune_certify as A
+from neurobrix.triton.kernels import autotune_certify as A
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.backend.host_memory import memory_state
 

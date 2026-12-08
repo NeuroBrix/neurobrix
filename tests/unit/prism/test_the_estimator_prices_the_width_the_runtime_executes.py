@@ -39,7 +39,7 @@ reverted):
   * the profiler ignoring `widths` (sizing at `_compute_size` as before):
     red — test_the_estimate_sizes_an_fp32_activation_at_four_bytes.
   * the in-place filter removed: red — test_an_in_place_add_into_a_narrower_buffer_is_a_new_buffer.
-  * one ATen set edited in core/dtype/engine.py: red — test_the_mirrored_aten_tables_are_the_engine_s.
+  * one ATen set edited in pytorch/core/dtype/engine.py: red — test_the_mirrored_aten_tables_are_the_engine_s.
   * `import torch` added at the module top: red — test_the_pass_imports_no_torch.
   * the plan-time contract skipping the record's signature check, or never safe:
     red — test_the_plan_time_contract_is_the_runtime_s_triple.
@@ -60,6 +60,8 @@ from neurobrix.pytorch.prism.runtime_widths import (
     runtime_dtypes as _pt_dtypes, runtime_widths as _pt_widths)
 from neurobrix.triton.prism.runtime_widths import (
     runtime_dtypes as _tr_dtypes, runtime_widths as _tr_widths)
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 
 def runtime_dtypes(dag, c, engine, *a, **kw):
@@ -258,7 +260,7 @@ def test_the_matmul_store_reads_the_hardware_and_m():
 
 def test_triton_and_compiled_differ_where_their_tables_differ():
     """custom::rms_norm: Triton AMP_FP32 -> fp32; ATen `rms_norm_fp32` -> the weight's dtype
-    (core/dtype/engine.py:26-50). upsample_nearest: Triton dtype passthrough (self-managed);
+    (pytorch/core/dtype/engine.py:26-50). upsample_nearest: Triton dtype passthrough (self-managed);
     ATen AMP_FP32 -> fp32."""
     g = _block()
     assert _w(g, "triton")["r0"] == "float32"
@@ -353,11 +355,11 @@ def test_an_in_place_add_into_a_narrower_buffer_is_a_new_buffer():
 
 
 def test_the_mirrored_aten_tables_are_the_engine_s():
-    """The ATen engine's AMP classes are mirrored (core/dtype/engine.py imports torch, Prism
+    """The ATen engine's AMP classes are mirrored (pytorch/core/dtype/engine.py imports torch, Prism
     may not). This door compares the mirror with the engine's own sets — torch is imported
     by THIS test only."""
     pytest.importorskip("torch")
-    from neurobrix.core.dtype import engine as E
+    from neurobrix.pytorch.core.dtype import engine as E
     from neurobrix.pytorch.prism import runtime_widths as R
     assert R.ATEN_AMP_FP32_OPS == E.AMP_FP32_OPS
     assert R.ATEN_AMP_FP16_OPS == E.AMP_FP16_OPS
@@ -479,7 +481,7 @@ def test_the_mirrors_answer_what_the_engines_execute():
     tensors (no card) — for bf16 and for fp16 without contract, with the flag, with the
     narrow set. The mirrored SETS are compared above; this compares the RULE."""
     torch = pytest.importorskip("torch")
-    from neurobrix.core.dtype.engine import DtypeEngine
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     from nbxtensor.ops import wrappers as _wr
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     from neurobrix.triton.dtype import TritonDtypeEngine

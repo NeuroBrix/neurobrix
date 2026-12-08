@@ -2,7 +2,7 @@
 oracle's own — q's rows, k and v whole and the window's scores in float64, every window's result kept — not the conv
 geometry the function fell through to: every Apple flash certification (C3) failed on 'geometry' before its first
 launch (Mac, 2026-10-23). What this test would do if the code were wrong: KeyError 'geometry' -> red."""
-from neurobrix.kernels import autotune_certify as C
+from neurobrix.triton.kernels import autotune_certify as C
 from nbxtensor.ops import attention_wrappers as AW
 
 Q = "nbxtensor.ops.flash_attention.flash_attention_certified_kernel"

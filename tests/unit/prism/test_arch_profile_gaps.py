@@ -29,6 +29,8 @@ from neurobrix.core.config.loader import (
 )
 from neurobrix.pytorch.prism.autodetect import _nvidia_cc_to_arch
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 # 2026-11-17 (GitHub issue 6): turing and ada have their own profiles, read from NVIDIA's documentation (below); the
 # architectures still without one keep the refusal. 2026-11-24: maxwell (5.x) and pascal (6.x) have their engine half
@@ -72,8 +74,8 @@ def test_the_refusal_says_what_would_close_the_gap():
     with pytest.raises(UnsupportedArchitectureError) as excinfo:
         get_vendor_config("nvidia", "kepler")
     msg = str(excinfo.value)
-    for needed in ("max_shared_memory_per_block", "compute_capability",
-                   "block_sizes", "pipelining.max_num_stages", "volta.yml"):
+    for needed in ("max_shared_memory_per_block", "compute_capability", "max_registers_per_block", "warp_size",
+                   "pipelining.max_num_stages", "volta.yml"):        # the keys the refusal names (no block sizes since 04/12)
         assert needed in msg, f"the refusal does not mention {needed!r}"
 
 

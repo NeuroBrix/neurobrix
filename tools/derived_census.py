@@ -66,16 +66,17 @@ def plan_record(model: str, request: list, mode: str, hardware: str, rung: int) 
                         MODE_FLAGS[mode], "--hardware", hardware, "--explain-plan", "--json"],
                        env=env, capture_output=True, text=True, timeout=600, cwd=str(REPO))
     if r.returncode != 0:
-        if CANNOT_RUN in r.stderr:
+        if NO_PLAN_FITS in r.stderr:
             # Prism's one refusal (`PrismSolver._fail_error`): the exact ladder is exhausted for this mode on this
             # class — a fact of the catalogue, not a defect of the derivation; the model forms no key here
-            raise PlanRefused(f"{model}: {CANNOT_RUN} ({mode}, {hardware}, rung {rung})")
+            raise PlanRefused(f"{model}: {NO_PLAN_FITS} ({mode}, {hardware}, rung {rung})")
         raise SystemExit(f"{model}: the plan could not be read (rc {r.returncode}): {r.stderr[-800:]}")
     return json.loads(r.stdout)
 
 
-#: Prism's single refusal sentence (`PrismSolver._fail_error`), the one place the engine says a model does not run.
-CANNOT_RUN = "This model cannot run on this machine"
+#: The opening words of Prism's single capacity refusal (`PrismSolver._fail_error`), the one place the engine says no
+#: plan of it fits the memory (what binds against what is free, and the path that runs it, follow).
+NO_PLAN_FITS = "No plan fits"
 
 
 class PlanRefused(SystemExit):
@@ -301,7 +302,6 @@ def _chain_band_rows(ops, chain, shape) -> list:
 def _triton_fp64() -> bool:
     """The Triton branch's fp64 on the hardware profile this census bound
     (`wrappers.set_hardware_profile`; refused when none is bound)."""
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
     from nbxtensor.ops.wrappers import get_hardware_profile
     from neurobrix.triton.dtype import profile_triton_stores_fp64
     return profile_triton_stores_fp64(get_hardware_profile())
@@ -615,7 +615,7 @@ def _contract(model: str, comp: str, g: dict, cdtype: str):
     return _CONTRACTS[key]
 
 
-#: A component's chunk graphs (its temporal stream, `pytorch/prism/temporal_stream.py`) are derived as variants of it:
+#: A component's chunk graphs (its temporal stream, `triton/prism/temporal_stream.py`) are derived as variants of it:
 #: "<component>#stream_first" reads components/<component>/stream_first.json.
 VARIANT = "#"
 
@@ -810,7 +810,7 @@ def value_range(g: dict, tid: str, shape) -> tuple:
     rule (a graph input, a parameter, a tensor-tensor arithmetic): an unbounded range is never
     guessed."""
     import math
-    T, ops = g["tensors"], g["ops"]
+    ops = g["ops"]
     u = _producers(g).get(tid)
     if u is None:
         raise ValueDerivedAxisRefused(f"{tid} is a graph input or a stored tensor: the graph does not "
@@ -1188,10 +1188,11 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 # a cached decode step: the interceptor reads the paged cache (`kv_cache.intercept` ->
                 # `paged_kv_cache.decode`), its page derived as the session derives it (core/state/price)
                 from neurobrix.core.state.price import paged_cache_params
+                from nbxtensor.dtype.itemsize import itemsize as _nbx_itemsize
                 from nbxtensor.backend.device_files import in_force as _in_force
                 from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES as _tiles
                 _pt, _ = paged_cache_params(int(Hk), int(D), int(Dv), kd.name, (_in_force() or {}).get("memory"),
-                                            1 << 62, _tiles)       # the cache's bytes bound only a refusal
+                                            1 << 62, _tiles, _nbx_itemsize)  # the cache's bytes bound only a refusal
                 return LK.paged_decode_launches(H, Hk, Tk, D, Dv, q_vec, kd, _pt)
             route, rows = LK.sdpa_route(B, H, Tq, Tk, D, Dv, sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks,
                                         unit_flash=LK.unit_flash_takes(D, qd, kd, vd))
@@ -1529,7 +1530,7 @@ def cut_bindings(model: str, comp: str, g: dict, syms: dict, plan: dict) -> list
     each chunk length (`plan.component_stream`), its vendor's tiles at each tile extent the request makes
     (`plan.component_tiling[comp]["vendor"]`, `core/module/vendor_tiling.py`), each tile in its stream when the plan
     streams it; an engine tile (`tile_bindings`); else the component whole at the request."""
-    from neurobrix.pytorch.prism import temporal_stream as _ts
+    from neurobrix.triton.prism import temporal_stream as _ts
     table = (g.get("symbolic_context") or {}).get("symbols") or {}
     by_name = {v.get("name"): k for k, v in table.items()}
     tilings = plan.get("component_tiling") or {}
@@ -1621,14 +1622,14 @@ def tile_bindings(g: dict, syms: dict, spec: dict) -> list:
 
 def sliced_bindings(model: str, comp: str, syms: dict, plan: dict, unhandled) -> list:
     """[(op uids, binding)] of the stretches the plan runs in slices of a token axis
-    (`plan.layer_stream_chunks[comp]`, run by `pytorch/strategies/chunked_piece.ChunkedPiece`): the
+    (`plan.layer_stream_chunks[comp]`, run by `triton/strategies/chunked_piece.ChunkedPiece`): the
     ops of the stretch's SLICED passes (`plan_region` on the graph the executor runs), at each
     length a slice READS (`slice_reads` over the slice count — the runtime's own split, widened by the stretch's
     halo). A pass
     that does not touch the axis runs once at the request's binding, already derived. One entry
     per binding, its ops every stretch's at it ({op uid: pinned at the accumulator's width}): the
     component is derived once per length (SANA's 40 stretches take 4)."""
-    from neurobrix.pytorch.prism.chunked_region import (
+    from neurobrix.triton.prism.chunked_region import (
         TokenAxis, plan_region, region_carriers, slice_reads)
     chunks = (plan.get("layer_stream_chunks") or {}).get(comp) or []
     if not chunks:
@@ -2513,15 +2514,16 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_
       apart) and its attention at every Tk, each with its op count and the certified file dtype it is served from."""
     from neurobrix.core.state import price as P
     from neurobrix.kernels import census as _census
-    from neurobrix.kernels.autotune_certify import census_tuners
+    from neurobrix.triton.kernels.autotune_certify import census_tuners
     from nbxtensor.backend.device_files import in_force as _in_force
+    from nbxtensor.dtype.itemsize import itemsize as _nbx_itemsize
     from nbxtensor.ops import autotune_certified as AC
     from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES as _tiles
     kv = plan["kv_cache"]
     lm, feed, reach = session["lm"], session["feed"], int(session["reach"])
     page, _ = P.paged_cache_params(int(kv["num_kv_heads"]), int(kv["k_head_dim"]), int(kv["v_head_dim"]),
                                    str(kv["dtype"]).replace("torch.", ""), (_in_force() or {}).get("memory"),
-                                   int(kv["memory_bytes"]), _tiles)
+                                   int(kv["memory_bytes"]), _tiles, _nbx_itemsize)
     pages = -(-reach // page)
     cont = {}
 
@@ -2548,7 +2550,7 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_
     C = kv.get("prefill_chunk")
     cands_rows = [c for c in P.prefill_chunk_candidates(page, P.session_prefill_rows(defaults)) if c <= reach]
     # The chunk sizes a session's turns can run: the plan's C, or — none chosen yet — every candidate, the keys whose
-    # certification lets Prism choose one (pytorch/prism/prefill_chunk.py). A turn with no chunk planned runs its own rows
+    # certification lets Prism choose one (triton/prism/prefill_chunk.py). A turn with no chunk planned runs its own rows
     # in one chunk: those keys cross every turn length with every whole-page key length (measured 2026-11-08: +841
     # keys on TinyLlama, +1 169 on deepseek-moe-16b-chat; Qwen3-30B-A3B's ~442 pages x ~400 row classes on each of the
     # class's rungs did not finish in 50 minutes) — not derived, so such a turn under certified-only names its key.
@@ -2590,9 +2592,9 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     """The (op uid, kernel, key) triples one request forms at one rung and mode — DERIVED from the
     plan record and the graphs, never executed — with the plan, the prompt's token count and the
     items the derivation cannot place yet (`unhandled`, a Counter: a model with any is not derived)."""
-    from neurobrix.pytorch.prism.loader import load_profile
+    from neurobrix.triton.prism.loader import load_profile
     from nbxtensor.ops import autotune_certified as C
-    from neurobrix.kernels import census as _census
+    from neurobrix.triton import census as _census
     from types import SimpleNamespace
     a = SimpleNamespace(model=model, hardware=hardware, mode=mode)
     plan = plan_record(a.model, request, a.mode, a.hardware, rung)
@@ -2601,7 +2603,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     P = None
     unhandled: collections.Counter = collections.Counter()
     derived = set()
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
     from neurobrix.triton.dtype import declare_hardware_profile
     declare_hardware_profile(prof)
@@ -2632,7 +2633,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     # through `ActivationProfiler.build_symbol_map` at the request (no placement floor).
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
-    from neurobrix.pytorch.prism.profiler import ActivationProfiler
+    from neurobrix.triton.prism.profiler import ActivationProfiler
     if "op_level_tiling_ops" not in plan:
         raise SystemExit("the plan record names no per-op tiling (`op_level_tiling_ops`): this "
                          "tree's --explain-plan predates it, and the widths need the plan's cut")
@@ -2645,7 +2646,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # cfg_split_components`): their launches are at one branch's batch, as the plan priced them.
         import dataclasses as _dc
         ic = _dc.replace(ic, flow=ic.flow.split_guidance(plan["cfg_split_components"]))
-    loop_comps = set((flow.get("loop") or {}).get("components") or [])
     if flow.get("type") == "rnnt":
         # the rnnt flow executes its forward stages' graphs; the greedy decoder and the joint run from their
         # weights one step at a time, outside their graphs — their launches are derived below (`derive_keys`)
@@ -2658,7 +2658,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # image-generation and speech legs on `global.mode`, a request with no image).
         for leg in vlm_legs_not_derived(request, args):
             unhandled[f"vlm {vlm_contract(a.model, topo)} contract: {leg} (not yet derived)"] += 1
-    tilings = plan.get("component_tiling") or {}
     _prompt = args.prompt or ""                              # the parser's answer: the LAST --prompt
     _defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \
         if (CACHE / a.model / "runtime" / "defaults.json").exists() else {}
@@ -2697,7 +2696,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
                     unhandled[f"{comp}: symbol {sid} '{info.get('name')}' unbound by the plan's map"] += 1
             # The flow's per-component bindings (CFG batch, the encoders' tokenized length, the
             # denoiser's text axis, a FLUX denoiser's packed inputs) are IN this map: the request's
-            # InputConfig carries `pytorch.prism.flow_bindings.FlowBindings`, the plan's own rules.
+            # InputConfig carries `triton.prism.flow_bindings.FlowBindings`, the plan's own rules.
         if len(syms) < len(((g.get("symbolic_context") or {}).get("symbols") or {})):
             continue
         for comp_v, b in cut_bindings(a.model, comp, g, syms, plan):
@@ -2803,7 +2802,7 @@ def _norm_logs(obj):
 
 
 #: The plan record's fields priced FROM THE EXPLAINING PROCESS ITSELF: `host_footprint` holds its `resident` term,
-#: what the planning process holds when Prism prices, "passed in measured" (pytorch/prism/host_footprint.py) — it
+#: what the planning process holds when Prism prices, "passed in measured" (triton/prism/host_footprint.py) — it
 #: moves from one explanation to the next (TinyLlama, 2026-10-22: 171 057 152 then 171 933 696 bytes). The
 #: derivation reads none of them (tests/unit/census/test_the_census_scope_is_what_the_rows_are_derived_from.py
 #: derives with them removed), so the digest leaves them out; any other field of the record is hashed.
@@ -2977,7 +2976,7 @@ def _machine_cores(hw: str) -> int:
     detection behind `load_default_profile` opens a driver context on every visible card, and a derivation, cardless
     by construction, held 306 MiB on each of the rack's four cards for over an hour (2026-11-08 16:37, two Qwen3-30B
     tables: the device suite refused every card as busy)."""
-    from neurobrix.pytorch.prism.loader import load_profile
+    from neurobrix.triton.prism.loader import load_profile
     cpu = getattr(load_profile(hw), "cpu", None)
     if cpu is None:
         raise RuntimeError("derived census: this machine's hardware profile declares no cpu: section, so the workers "
@@ -3004,7 +3003,7 @@ def _workers_memory_holds(n_jobs: int, worker_bytes: int, hw: str, running: int 
     pool sized once at the start of Qwen3-Coder, while a gate held 207 GiB, ran its 13 derivations one at a time
     for hours after the gate had ended (2026-10-23 21:34 -> 23:10)."""
     from nbxtensor.backend.host_memory import memory_state
-    from neurobrix.pytorch.prism.memory_budget import rung_down_mb
+    from neurobrix.triton.prism.memory_budget import rung_down_mb
     cores = max(0 if running else 1, _machine_cores(hw) - int(os.getloadavg()[0]))
     state = memory_state()
     free = state.available_mb
@@ -3173,7 +3172,7 @@ def table(a) -> int:
     # A census without its hardware profile is a setup error, never Prism's verdict on a model: every model would
     # read as "does not run on this class" and the run would end 0 with no row (the Mac, a fresh worktree, 2026-10-20).
     try:
-        from neurobrix.pytorch.prism.loader import load_profile
+        from neurobrix.triton.prism.loader import load_profile
         load_profile(hw)
     except Exception as e:
         raise SystemExit(f"--hardware {hw!r}: the hardware profile cannot be loaded ({e}) — a fresh worktree carries "
@@ -3304,6 +3303,8 @@ def main(argv=None) -> int:
                         "container, a plan, a unit of code the derivation executed or a file it read; the others' "
                         "rows are kept and said unchanged")
     a = ap.parse_args(argv)
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the census derives the Triton launches: their vendor files read whole
     if a.cmd != "table":
         return compare(a)
     _PROGRESS["file"] = a.record

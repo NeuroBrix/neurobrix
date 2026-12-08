@@ -36,6 +36,7 @@ import json
 import os
 from pathlib import Path
 from typing import Optional
+from neurobrix import branch_door
 
 #: Where the machine's durable answer lives. Not configurable — it is the thing
 #: that says where everything else is.
@@ -115,7 +116,7 @@ def read_config() -> dict:
     """The machine's configuration file as one object ({} when there is none): the paths, and the settings a person
     chose (`core.settings`). Refused by name when it cannot be read or is not a JSON object."""
     try:
-        text = CONFIG_FILE.read_text()
+        text = CONFIG_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
     except OSError as exc:                                # pragma: no cover
@@ -337,7 +338,7 @@ def installation_refusals(module_name: str, search_root=None) -> list:
         if not record.exists():
             continue
         try:
-            url = json.loads(record.read_text()).get("url") or ""
+            url = json.loads(record.read_text(encoding="utf-8")).get("url") or ""
         except (OSError, ValueError):
             continue
         if not url.startswith("file://"):
@@ -361,7 +362,7 @@ def refuse_a_backend_on_cleared_storage() -> None:
     It REFUSES rather than warns: a measurement would be attributed to a backend that may not exist by the time anyone
     reads it. It was a hook nbxtensor's Metal selection called (`nbxtensor.host`, `installation_refusals`); it is
     NeuroBrix's rule, so the engine applies it on the backend the library selected (API.md section 11, 2026-10-29)."""
-    from nbxtensor.backend import metal_backend as mb
+    mb = branch_door.library("nbxtensor.backend", "metal_backend")
     if not mb.is_apple_silicon():
         return
     name = mb.selected_metal_backend()

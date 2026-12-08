@@ -15,7 +15,7 @@ Run: PYTHONPATH=src python -m pytest tests/unit/core/test_compiled_loader_loads_
 import torch
 from safetensors.torch import save_file
 
-from neurobrix.core.io.weight_loader import WeightLoader
+from neurobrix.pytorch.core.io.weight_loader import WeightLoader
 
 
 def _loader(only):

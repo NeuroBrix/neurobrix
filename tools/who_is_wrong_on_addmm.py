@@ -41,7 +41,7 @@ M, N, K = 8, 768, 128
 def main() -> int:
     enforce_owned_cache("the addmm arbitration")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.tensor import NBXTensor

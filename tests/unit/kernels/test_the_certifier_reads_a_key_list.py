@@ -2,7 +2,7 @@
 2026-10-26 12:35). What this test would do if the code were wrong: a parser that skipped lines or accepted an empty
 file would make a run that certified nothing read green — the refusals below go RED."""
 import pytest
-from neurobrix.kernels.autotune_certify import keys_file
+from neurobrix.triton.kernels.autotune_certify import keys_file
 
 
 def test_a_key_list_gives_each_kernel_its_keys(tmp_path):

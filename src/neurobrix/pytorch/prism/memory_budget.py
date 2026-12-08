@@ -38,10 +38,10 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from neurobrix.core.config.system import PRISM_DEFAULTS
-from nbxtensor import memory as _nbx_memory
+from neurobrix.pytorch.torch_device_memory import card_memory
 
 
 @dataclass(frozen=True)
@@ -156,9 +156,9 @@ def read_device_sharing(index: int) -> DeviceReading:
     """The sharing facts of one card, read from the driver's own tool through the vendor's
     seam (`neurobrix.pytorch.prism.autodetect.device_sharing`): its capacity and free memory, display activity, memory
     other processes hold, the runtime's own context. The tool answers WITHOUT a context on the card: reading a card
-    through the runtime (`DeviceAllocator.free_memory_mb`) creates this process's context there, and a plan that then
-    never names the card kept it — 306 MiB on the second card of a two-card profile for a model planned on the first
-    (2026-11-10). The runtime is asked only when no seam answers; the card is then read as shared
+    through the runtime (torch's `mem_get_info`, `torch_device_memory.card_memory`) creates this process's context
+    there, and a plan that then never names the card kept it — 306 MiB on the second card of a two-card profile for a
+    model planned on the first (2026-11-10). The runtime is asked only when no seam answers; the card is then read as shared
     (`measured=False`) — the plan rounds the free figure down, the safe side."""
     from neurobrix.pytorch.prism import autodetect
     facts = autodetect.device_sharing(index)
@@ -172,10 +172,11 @@ def read_device_sharing(index: int) -> DeviceReading:
 
 
 def _read_through_the_runtime(index: int, facts) -> DeviceReading:
-    """The card's capacity and free memory as the runtime answers (it selects the card: a context), beside whatever
-    sharing facts the seam gave."""
-    free = _nbx_memory.free_memory_mb(index)                       # a refused read rises: never a card of 0 MB (qa)
-    total = _nbx_memory.device_total_bytes(index) / (1024 * 1024)
+    """The card's capacity and free memory as torch's runtime answers (it selects the card: a context), beside
+    whatever sharing facts the seam gave. A host where torch has no device raises `NoTorchDevice`; a refused read
+    rises as torch's error: never a card of 0 MB (qa)."""
+    free_b, total_b = card_memory(index)
+    free, total = free_b / (1024 * 1024), total_b / (1024 * 1024)
     if facts is None:
         return DeviceReading(kind="device", capacity_mb=float(total), free_mb=float(free),
                              measured=False, source="no sharing reading for this device")
@@ -192,6 +193,17 @@ def host_reading() -> DeviceReading:
     return DeviceReading(kind="host", capacity_mb=float(getattr(st, "total_mb", 0) or 0),
                          free_mb=float(getattr(st, "available_mb", 0) or 0),
                          measured=bool(getattr(st, "measured", False)), source=str(getattr(st, "source", "")))
+
+
+def host_budget_known(profile, budget: Callable[[object], float]) -> Optional[float]:
+    """The host budget `budget(profile)` (the solver's, `PrismSolver._host_budget_mb`) where something gives it — a host
+    reading, the installed figure, the budget door, a unified pool — a zero included (a reading under the lowest rung);
+    None where nothing does: the capacity refusal then says it is not measured, never a zero it did not read."""
+    installed = float(getattr(getattr(profile, "cpu", None), "ram_mb", 0) or 0)
+    unified = any(getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or []))
+    if installed <= 0 and not unified and door_mb() is None and not host_reading().measured:
+        return None
+    return budget(profile)
 
 
 def host_budget_mb() -> int:

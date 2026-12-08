@@ -25,6 +25,8 @@ from neurobrix.nbx import NBXContainer
 from tests.unit.prism._pinned_machine import (V100_16GB, container_root, pin_dedicated_card, pin_host,
                                               pin_no_calibration, profile)
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 NVIDIA = CONFIG_ROOT / "vendors" / "nvidia"
 ADDED = ("turing", "ada", "blackwell")
 
@@ -87,7 +89,9 @@ def _plan(monkeypatch, arch, mode, serve):
     assert device["architecture"] == arch, device
     spec = dict(V100_16GB, id=f"scenario-{arch}", preferred_dtype="float16", cpu=dict(V100_16GB["cpu"]))
     usable = memory_mb - 300
-    spec["devices"] = [{**device, "runtime_total_mb": usable, "runtime_context_mb": 306}]
+    # the runtime context is a fact each engine measures for itself, kept per engine (core/config/engine_facts.py):
+    # a bare figure names no engine and is refused
+    spec["devices"] = [{**device, "runtime_total_mb": usable, "runtime_context_mb": {"compiled": 306, "triton": 306}}]
     pin_host(monkeypatch, 32768, 24576, "a desktop host with 32 GB")
     pin_dedicated_card(monkeypatch, usable, 306, f"a dedicated {name}")
     pin_no_calibration(monkeypatch)

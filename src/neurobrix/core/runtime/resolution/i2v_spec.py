@@ -53,7 +53,7 @@ def condition_channel_dim(ctx: Any, loop_comp: str) -> int:
     return int(spec.get("channel_dim", 1)) if spec else 1
 
 
-def _vae_temporal_ratio(ctx: Any) -> Optional[int]:
+def vae_temporal_ratio(ctx: Any) -> Optional[int]:
     """Read the VAE temporal compression ratio (pixel frames per latent frame).
 
     From the vae profile config: `temporal_compression_ratio` (diffusers-style
@@ -61,7 +61,7 @@ def _vae_temporal_ratio(ctx: Any) -> Optional[int]:
     pipelines expose a (t, h, w) tuple). Data-driven, never hardcoded.
     """
     prof_path = ctx.pkg.cache_path / "components" / "vae" / "profile.json"
-    prof = json.loads(prof_path.read_text())
+    prof = json.loads(prof_path.read_text(encoding="utf-8"))
     cfg = prof.get("config") if isinstance(prof.get("config"), dict) else prof
     ratio = (cfg.get("temporal_compression_ratio")
              or prof.get("temporal_compression_ratio"))
@@ -72,14 +72,14 @@ def _vae_temporal_ratio(ctx: Any) -> Optional[int]:
     return int(ratio) if ratio else None
 
 
-def _vae_latent_stats(ctx: Any) -> tuple:
+def vae_latent_stats(ctx: Any) -> tuple:
     """Read (latents_mean, latents_std, latent_channels) from the vae profile.
 
     Data-driven, never hardcoded — the same values the vendor pipeline applies
     after vae.encode: `latent = (latent - mean) * (1/std)`.
     """
     prof_path = ctx.pkg.cache_path / "components" / "vae" / "profile.json"
-    prof = json.loads(prof_path.read_text())
+    prof = json.loads(prof_path.read_text(encoding="utf-8"))
     # profile.json nests the vendor config under "config"; fall back to
     # top-level for older layouts. (Reading top-level only silently returned
     # None -> normalization skipped -> the unnormalized condition poisoned the

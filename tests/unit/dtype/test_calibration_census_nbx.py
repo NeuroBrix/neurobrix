@@ -44,18 +44,19 @@ def test_census_observes_nbx_outputs(monkeypatch):
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.memory.allocator import DeviceAllocator
     _bind_executing_profile(monkeypatch)
+    from neurobrix.triton.range_census import observe
     c = cal.RangeCensus()
     a = np.array([[1.0, -7.5], [3.0, 0.5]], dtype=np.float32)
-    c.observe("aten.add::0", NBXTensor.from_numpy(a))
+    observe(c, "aten.add::0", NBXTensor.from_numpy(a))
     b = np.array([2.0, np.inf, -1.0], dtype=np.float32)
-    c.observe("aten.mul::1", NBXTensor.from_numpy(b))
-    c.observe("aten.mul::1", NBXTensor.from_numpy(np.array([4.0], dtype=np.float16)))
+    observe(c, "aten.mul::1", NBXTensor.from_numpy(b))
+    observe(c, "aten.mul::1", NBXTensor.from_numpy(np.array([4.0], dtype=np.float16)))
     DeviceAllocator.sync_device()
     got = c.finalize()
     assert got["aten.add::0"] == 7.5
     assert got["aten.mul::1"] == 4.0                    # the finite maximum, across two observations
     assert c.non_finite_ops() == ["aten.mul::1"]
-    c.observe("aten.arange::0", NBXTensor.from_numpy(np.arange(3, dtype=np.int64)))
+    observe(c, "aten.arange::0", NBXTensor.from_numpy(np.arange(3, dtype=np.int64)))
     assert "aten.arange::0" not in c.finalize()         # integers are not recorded
 
 
@@ -68,7 +69,7 @@ def test_measured_preference_keeps_the_conservative_path(monkeypatch, tmp_path):
     rec.prefer["cuda-70"] = "conservative"
     monkeypatch.setattr(pc, "load_calibration", lambda *a, **k: rec)
     from nbxtensor.ops import autotune_cache as atc
-    monkeypatch.setattr(atc, "_arch_fingerprint", lambda: "cuda-70")
+    monkeypatch.setattr(atc, "arch_fingerprint", lambda: "cuda-70")
     monkeypatch.delenv(pc.FLAG_ENV, raising=False)
     safe, pins, narrow = pc.resolve(str(tmp_path), "model", dag, compute_dtype="float16")
     assert (safe, pins, narrow) == (False, frozenset(), frozenset())

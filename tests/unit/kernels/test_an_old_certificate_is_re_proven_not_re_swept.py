@@ -11,7 +11,7 @@ import json
 import numpy as np
 import pytest
 
-from neurobrix.kernels import autotune_certify as Z
+from neurobrix.triton.kernels import autotune_certify as Z
 from nbxtensor.ops import autotune_certified as C
 from nbxtensor.ops import autotune_cache as atc
 from neurobrix.kernels import census_table as T

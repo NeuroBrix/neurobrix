@@ -23,7 +23,7 @@ JOINT_KEYS = {"pred_proj.weight": "dec_weight", "pred_proj.bias": "dec_bias",
 
 
 def _modules():
-    import neurobrix.core.flow.rnnt as core_rnnt
+    import neurobrix.pytorch.core.flow.rnnt as core_rnnt
     import neurobrix.triton.flow.rnnt as triton_rnnt
     return core_rnnt, triton_rnnt
 

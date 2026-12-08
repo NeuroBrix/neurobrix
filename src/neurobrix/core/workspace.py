@@ -84,7 +84,7 @@ def weight_reader(source=None):
     global _READER
     ceiling = load_ceiling()
     if _READER is None or _READER[0] != os.getpid() or _READER[2].ceiling != ceiling:
-        from nbxtensor.io.reader import Reader
+        Reader = _branch_door.library("nbxtensor.io.reader", "Reader")
         _ad, _kept = _branch_door.names("prism", "", "autodetect", "kept_launch_facts")
         if _READER is not None and _READER[:2] == (os.getpid(), threading.get_ident()):
             # the reader a new ceiling replaces ends its threads when this thread made it: a load of another thread
@@ -115,12 +115,24 @@ def pinned_uploads_in_flight() -> int:
     """How many non-blocking uploads one loader worker keeps outstanding (`io.pinned_uploads_in_flight`
     in config/system.yml) — read by the compiled loader AND by Prism's host estimate, which prices the
     pinned bytes of a load as workers x this x the largest tensor."""
-    cfg = yaml.safe_load(SYSTEM_YML.read_text()) or {}
+    cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
     n = (cfg.get("io") or {}).get("pinned_uploads_in_flight")
     if not isinstance(n, int) or n < 1:
         raise RuntimeError(
             f"ZERO FALLBACK: no pinned upload depth is configured: looked at {SYSTEM_YML} under "
             f"`io.pinned_uploads_in_flight` (got {n!r}).")
+    return n
+
+
+def expert_host_compute_max_tokens() -> int:
+    """The most tokens an expert store's call may carry for a routed expert that is not on the card to be computed on
+    the host instead of uploaded (`experts.host_compute_max_tokens` in config/system.yml; 0 = never)."""
+    cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
+    n = (cfg.get("experts") or {}).get("host_compute_max_tokens")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise RuntimeError(
+            f"ZERO FALLBACK: no host-compute threshold for off-card experts is configured: looked at {SYSTEM_YML} "
+            f"under `experts.host_compute_max_tokens` (got {n!r}; an integer >= 0).")
     return n
 
 
@@ -146,7 +158,7 @@ def apply_host_mmap_threshold() -> None:
     import platform
     if platform.libc_ver()[0] != "glibc":
         return
-    cfg = yaml.safe_load(SYSTEM_YML.read_text()) or {}
+    cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
     n = (cfg.get("io") or {}).get("host_mmap_threshold_bytes")
     if not isinstance(n, int) or n < 1:
         raise RuntimeError(
@@ -170,7 +182,7 @@ def apply_host_huge_pages() -> None:
     if _huge_pages_set:
         return
     _huge_pages_set = True
-    cfg = yaml.safe_load(SYSTEM_YML.read_text()) or {}
+    cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
     v = (cfg.get("io") or {}).get("host_huge_pages")
     if not isinstance(v, bool):
         raise RuntimeError(
@@ -191,7 +203,7 @@ def snapshots_root() -> Path:
     if env:
         return Path(env)
     if _root is None:
-        cfg = yaml.safe_load(SYSTEM_YML.read_text()) or {}
+        cfg = yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}
         declared = (cfg.get("paths") or {}).get("snapshots")
         if not declared:
             raise SnapshotNotPresent(

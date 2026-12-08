@@ -15,7 +15,8 @@ another measuring code, or by none, is not this measurement. Measured 2026-10-29
 48 models — written by the no-card census shadow (the coverage check), whose allocator answers no device — and 202 MB
 for Wan2.2-I2V-A14B, written by a branch's different reading; this code measures 872 MB there (the envelope: 911). Its
 16 GB plan, cut to 202 MB, ran out of memory at an attention. A census shadow records nothing.
-stdlib + the engine's own allocator: no torch (R33).
+stdlib, and the Triton allocator only inside the Triton reading (`untracked_mb`): no torch (R33), and a PyTorch run,
+which records its own reading (`COMPILED_MPS_METHOD`), imports no nbxtensor here (R34).
 """
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ import json
 from pathlib import Path
 from typing import Dict, Optional
 import logging
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)
 
 
@@ -53,25 +53,10 @@ def load(model: Optional[str], engine: str, architecture: str) -> Optional[float
     p = path(model)
     if not p.is_file():
         return None
-    value = ((json.loads(p.read_text()) or {}).get(engine) or {}).get(str(architecture))
+    value = ((json.loads(p.read_text(encoding="utf-8")) or {}).get(engine) or {}).get(str(architecture))
     if not isinstance(value, dict) or value.get("method") != METHODS.get(engine):
         return None              # another method's figure, or one that states none: not this measurement
     return float(value["mb"])
-
-
-def untracked_mb(devices) -> Optional[Dict[int, float]]:
-    """{device index: MB the driver attributes to THIS process that the Triton allocator does not hold} for `devices`;
-    None when the backend gives no per-process accounting — the growth is then not measured (said by `record`), never
-    read from the card's free/total, which counts every other process."""
-    from nbxtensor.backend.process_memory import process_device_bytes
-    out = {}
-    for d in devices:
-        _nbx_device.mem_info(d)        # the context exists before it is read (the before-reading held it in v2 as well)
-        held = process_device_bytes(int(d))
-        if held is None:
-            return None
-        out[int(d)] = (int(held) - _nbx_memory.memory_allocated(int(d))) / (1024 * 1024)
-    return out
 
 
 def record(model: Optional[str], engine: str, architecture: str, before: Dict[int, float],
@@ -83,13 +68,14 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
             _log.debug(f"   [RuntimeGrowth] not measured for {model}: the backend gives no per-process accounting of the "
                        f"device (the card's free/total would count other processes)")
         return None
-    from neurobrix.kernels import census
-    if census.active():
-        return None
+    if engine == "triton":                 # the census shadow runs the Triton dispatch only (engines.py refuses the
+        from neurobrix.kernels import census       # PyTorch modes under it)
+        if census.active():
+            return None
     grown = max(after[d] - before[d] for d in after if d in before)
     grown = max(0.0, round(grown, 1))
     p = path(model)
-    data = json.loads(p.read_text()) if p.is_file() else {}
+    data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
     per = data.setdefault(engine, {})
     prior = per.get(str(architecture))
     method = METHODS[engine]
@@ -101,6 +87,13 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
                           "(core/runtime/runtime_growth.py)")
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1, sort_keys=True))
+        tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
         tmp.replace(p)
     return grown
+
+
+# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.runtime_growth, neurobrix.triton.core.runtime.runtime_growth),
+# read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__)

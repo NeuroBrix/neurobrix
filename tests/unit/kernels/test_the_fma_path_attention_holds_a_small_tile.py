@@ -21,6 +21,8 @@ import pytest
 import yaml
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 REPO = Path(__file__).resolve().parents[3]
 VENDORS = REPO / "src" / "neurobrix" / "config" / "vendors" / "nvidia"
 

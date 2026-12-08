@@ -9,16 +9,17 @@ strategy, ladder rung and tile unit. CERTIFICATION — the keys are swept and or
 synthetic tensors (`neurobrix autotune certify --census <this file>`). VERIFICATION — one judged
 run per served mode at zero miss; a miss is a census defect.
 
-How the shape-only pass works: the engine runs as a SHADOW (`kernels/census.py`, installed by
-the CLI under NBX_CENSUS=1): no device memory, no launch, no value, no weight file — the
-allocator answers fake pointers, the launcher answers None, every autotuned kernel's `run`
-answers None behind the one wrapper that forms and records its key (`_configs.run_with_notice`,
-the same door the live record uses), value reads answer zero, and each component's parameters
-are shadow tensors shaped from the graph's own param specs. The run is started with NO visible
-device (`CUDA_VISIBLE_DEVICES=`), which is the door: whatever the stack does, no context can
-exist on a card. The profile is the census's INPUT (`--hardware <profile>`); the plan, the
-strategy, the rung and the tile unit are the engine's own for that profile, because the engine
-solves them itself from the profile and the graphs.
+How the shape-only pass works: the engine runs as a SHADOW (`triton/census.py`, requested by
+the CLI under NBX_CENSUS=1 and installed by the Triton branch at the engine choice): no device
+memory, no launch, no value, no weight file — the allocator answers fake pointers, the launcher
+answers None, every autotuned kernel's `run` answers None behind the one wrapper that forms and
+records its key (`_configs.run_with_notice`, the same door the live record uses), value reads
+answer zero, and each component's parameters are shadow tensors shaped from the graph's own
+param specs. The run is started with NO visible device (`CUDA_VISIBLE_DEVICES=`), which is the
+door: whatever the stack does, no context can exist on a card. The profile is the census's
+INPUT (`--hardware <profile>`); the plan, the strategy, the rung and the tile unit are the
+engine's own for that profile, because the engine solves them itself from the profile and the
+graphs.
 
 A frozen dimension where a symbolic one is expected is detected BEFORE any key is harvested
 (`tools/where_the_symbol_chain_breaks.py`: a declared input symbol whose chain breaks on a
@@ -98,7 +99,7 @@ def _device_count(hardware: str) -> int:
     """The profile's device count — the shadow's `device_count()` answer. A profile that does
     not load, or declares no device, refuses here: a one-card census taken in silence for a
     four-card profile would be wrong at every placement."""
-    from neurobrix.pytorch.prism.loader import load_profile
+    from neurobrix.triton.prism.loader import load_profile
     n = len(load_profile(hardware).devices)
     if n < 1:
         raise SystemExit(f"profile {hardware!r} declares no device; the census needs the machine's cards")
@@ -175,8 +176,8 @@ def rungs_for(hardware: str) -> list:
     no rung of the ladder — Wan2.2-I2V-A14B on the 32 GB V100 at the gate's request kept its guidance
     batch with the door at 32 768 MB (cross-attention softmax rows 393 216) where the card itself
     splits it (196 608 rows), and the W1 replay missed that key (2026-10-22)."""
-    from neurobrix.pytorch.prism.loader import load_profile
-    from neurobrix.pytorch.prism.memory_budget import memory_ladder_mb
+    from neurobrix.triton.prism.loader import load_profile
+    from neurobrix.triton.prism.memory_budget import memory_ladder_mb
     cap = max(int(d.memory_mb) for d in load_profile(hardware).devices)
     rungs = [r for r in memory_ladder_mb() if r <= cap]
     if cap not in rungs:
@@ -405,7 +406,7 @@ def census_model(model: str, hardware: str, modes: list, extra: list, requests: 
                              # thousands of buckets — is gone with the quarter-octave tail.
                              walk_extents=(not ri and rung == _rungs[-1]))
                 res["request"] = "probe" if ri else "ordinary"
-                refused = res["rc"] != 0 and "cannot run on this machine" in (res.get("error") or "")
+                refused = res["rc"] != 0 and "No plan fits" in (res.get("error") or "")     # Prism's capacity refusal
                 if refused and (ri or rung != _rungs[-1]):
                     # A plan the solver refuses at a rung BELOW the top — a tiling probe anywhere, or
                     # the model's own request on a rung too small for it (Janus-Pro-7B and
@@ -468,8 +469,8 @@ def table_rows(model: str, container: str, mode: str, rung: int, keys: list, op_
 def census_memory_class(hardware: str) -> int:
     """The memory class (GB) the census is taken for: its profile's cards, one class. A census is
     per (profile, memory class) — a profile mixing classes has no single answer and is refused."""
-    from neurobrix.pytorch.prism.loader import load_profile
-    from neurobrix.pytorch.prism.structure import memory_class_gb
+    from neurobrix.triton.prism.loader import load_profile
+    from neurobrix.triton.prism.structure import memory_class_gb
     classes = {memory_class_gb(d.memory_mb) for d in load_profile(hardware).devices}
     if len(classes) != 1 or None in classes:
         raise SystemExit(f"profile {hardware!r} spans memory classes {sorted(map(str, classes))}: "
@@ -487,7 +488,10 @@ def directory_idents(vendor_profile: str, idents, memory_class: int) -> set:
     failure into "not served": the 2026-09-26 census printed "0 served, 743 to certify" over a
     directory holding thousands of entries. It also asked `any_class`, which calls an entry
     proven on a 32 GB card served to a 16 GB census. Nothing is swallowed here."""
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    # the Triton branch's start-up installs nbxtensor's host services, the engine's certified directory among them
+    # (neurobrix/triton/_nbxtensor_host.py); `import neurobrix` alone installs none, and the library then reads its own
+    # empty store in the user's cache: every key "to certify"
+    import neurobrix.triton  # noqa: F401
     from nbxtensor.ops import autotune_certified as C
     import importlib
     from nbxtensor.ops.autotune_cache import _autotuners
@@ -552,6 +556,8 @@ def main() -> int:
     ap.add_argument("--out", default=None, help="a census report JSON beside the logs (optional: the table is the product)")
     ap.add_argument("--logs", required=True, help="where the shadow logs and key records go")
     a = ap.parse_args()
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the certified keys are the Triton kernels': their vendor files read whole
     global TOOL_REV
     TOOL_REV = tool_revision()
     vendor, _, profile = a.table.partition("/")

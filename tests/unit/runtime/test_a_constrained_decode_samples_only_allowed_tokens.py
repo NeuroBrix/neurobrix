@@ -36,7 +36,7 @@ def _logits(rng):
 
 def test_the_compiled_generator_samples_only_allowed_tokens():
     torch = pytest.importorskip("torch")
-    from neurobrix.core.module.autoregressive.generator import AutoregressiveGenerator
+    from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
     g = AutoregressiveGenerator(_config())
     g.constraint = Fake()
     rng = np.random.default_rng(0)

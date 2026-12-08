@@ -86,7 +86,7 @@ V100_16GB = {           # the rack's `default-ff6008b7`, one V100-SXM2-16GB, 202
     "cpu": {"model": "Intel(R) Xeon(R) Gold 6230 CPU @ 2.10GHz", "cores": 40, "threads": 80,
             "ram_mb": 257530, "architecture": "x86_64", "features": ["avx2", "avx512f"]},
     "devices": [{"index": 0, "brand": "nvidia", "model": "Tesla V100-SXM2-16GB", "memory_mb": 16384,
-                 "runtime_total_mb": 16151, "runtime_context_mb": 306,   # the profile's measured runtime facts
+                 "runtime_total_mb": 16151, "runtime_context_mb": {"compiled": 306, "triton": 306},   # the profile's measured runtime facts
                  "compute_capability": "7.0", "supports_dtypes": ["float32", "float16"],
                  "architecture": "volta", "pcie_version": "3.0"}],
     "interconnect": {"groups": []},
@@ -98,23 +98,24 @@ V100_32GB = {           # the rack's `default-5ca6057c`, one V100-SXM2-32GB (car
     "id": "scenario-v100-32gb", "vendor": "dell", "preferred_dtype": "float16",
     "cpu": dict(V100_16GB["cpu"]),
     "devices": [{"index": 0, "brand": "nvidia", "model": "Tesla V100-SXM2-32GB", "memory_mb": 32768,
-                 "runtime_total_mb": 32501, "runtime_context_mb": 306,   # the profile's measured runtime facts
+                 "runtime_total_mb": 32501, "runtime_context_mb": {"compiled": 306, "triton": 306},   # the profile's measured runtime facts
                  "compute_capability": "7.0", "supports_dtypes": ["float32", "float16"],
                  "architecture": "volta", "pcie_version": "3.0"}],
     "interconnect": {"groups": []},
     "pcie_fallback": {"version": "3.0", "lanes": 16, "bandwidth_gbps": 32},
 }
 
-def profile(spec: dict):
-    """Load `spec` through the engine's own profile loader, from a file this call writes."""
+def profile(spec: dict, loader=profile_loader):
+    """Load `spec` through the engine's own profile loader (the PyTorch twin's unless `loader` names the Triton one),
+    from a file this call writes."""
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / f"{spec['id']}.yml").write_text(yaml.safe_dump(spec))
-        saved = profile_loader.HARDWARE_DIR
-        profile_loader.HARDWARE_DIR = Path(d)
+        saved = loader.HARDWARE_DIR
+        loader.HARDWARE_DIR = Path(d)
         try:
-            return profile_loader.load_profile(spec["id"])
+            return loader.load_profile(spec["id"])
         finally:
-            profile_loader.HARDWARE_DIR = saved
+            loader.HARDWARE_DIR = saved
 
 
 # ─────────────────────────────── the readings ───────────────────────────────
@@ -161,10 +162,9 @@ def pin_reload(monkeypatch, engine: str, stored: str, gbps: float, why: str) -> 
 def pin_dedicated_card(monkeypatch, driver_total_mb: int, own_context_mb: int, why: str) -> None:
     """Every discrete card reads as dedicated: nothing else on it, the runtime's own context.
 
-    BOTH readings `_prepare_devices` takes of a discrete card are pinned — the sharing facts and
-    the driver's free figure — so a machine whose own driver answers differently (a Mac has no
-    CUDA card at index 0; a rack card may be busy) plans the same card."""
-    from nbxtensor.memory.allocator import DeviceAllocator
+    The reading `_prepare_devices` takes of a discrete card (`read_device_sharing`, each twin's) is pinned, so a
+    machine whose own driver answers differently (a Mac has no CUDA card at index 0; a rack card may be busy) plans
+    the same card."""
     from neurobrix.triton.prism import solver as triton_solver_mod
     from neurobrix.triton.prism.memory_budget import DeviceReading as TritonDeviceReading
     free = driver_total_mb - own_context_mb
@@ -174,7 +174,6 @@ def pin_dedicated_card(monkeypatch, driver_total_mb: int, own_context_mb: int, w
     monkeypatch.setattr(triton_solver_mod, "read_device_sharing", lambda _index: TritonDeviceReading(
         kind="device", capacity_mb=driver_total_mb, free_mb=free,
         own_context_mb=own_context_mb, measured=True, source=f"injected: {why}"))
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _index: free))
 
 
 def pin_no_calibration(monkeypatch) -> None:
@@ -199,9 +198,7 @@ def pin_shared_card(monkeypatch, driver_total_mb: int, held_by_others_mb: int, o
                     why: str) -> None:
     """Every discrete card reads as SHARED: another process holds `held_by_others_mb` of it, so the
     law rounds the free reading down onto the ladder and the rung sits below the capacity."""
-    from nbxtensor.memory.allocator import DeviceAllocator
     free = driver_total_mb - own_context_mb - held_by_others_mb
     monkeypatch.setattr(solver_mod, "read_device_sharing", lambda _index: DeviceReading(
         kind="device", capacity_mb=driver_total_mb, free_mb=free, held_by_others_mb=held_by_others_mb,
         own_context_mb=own_context_mb, measured=True, source=f"injected: {why}"))
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _index: free))

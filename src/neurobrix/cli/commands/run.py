@@ -18,11 +18,10 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from neurobrix.cli.utils import find_model, refuse_unread_flags
+from neurobrix.cli.utils import find_model, refuse_unread_flags, plan_why_unsaid
 
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
 from neurobrix import branch_door as _branch_door
 
 
@@ -43,8 +42,6 @@ def _rt(name, args, container, family, **kw):
 _REQUEST_FLAG = {"num_inference_steps": "steps", "guidance_scale": "cfg"}
 
 log = logging.getLogger(__name__)      # INFO: the engine and the time; DEBUG: the plan, the gate's lines; result: stdout
-
-
 
 
 def explicit_engine_mode(args):
@@ -98,7 +95,12 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 accept_slow=bool(getattr(args, "accept_slow", False)),
             )
         except Exception as exc:
-            from neurobrix.cli.slow_consent import EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired
+            from neurobrix.cli.slow_consent import (EXIT_SLOW_PLAN_CONSENT_REQUIRED, SlowPlanConsentRequired,
+                                                    offer_the_cpu_plan)
+            # the served engine has no plan that fits the card, another engine has the CPU plan: refused when the
+            # engine was forced, else its consent asked and the command started again under it (does not return)
+            offer_the_cpu_plan(exc, forced=explicit_engine_mode(args) is not None,
+                               accept_slow=bool(getattr(args, "accept_slow", False)), model=args.model)
             if isinstance(exc, SlowPlanConsentRequired):
                 sys.stderr.write(f"Warning: {exc}\nRe-run with --accept-slow to proceed.\n")
                 sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
@@ -146,29 +148,10 @@ def _try_warm_path(args) -> bool:
 
     log.info(f"Using the running daemon (PID {DaemonClient.get_pid()})")
 
-    kwargs = {}
-    if args.steps is not None:
-        kwargs["steps"] = args.steps
-    if args.height is not None:
-        kwargs["height"] = args.height
-    if args.width is not None:
-        kwargs["width"] = args.width
-    if args.cfg is not None:
-        kwargs["cfg"] = args.cfg
-    if args.temperature is not None:
-        kwargs["temperature"] = args.temperature
-    if args.repetition_penalty is not None:
-        kwargs["repetition_penalty"] = args.repetition_penalty
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
-    if args.top_k is not None:
-        kwargs["top_k"] = args.top_k
-    if args.top_p is not None:
-        kwargs["top_p"] = args.top_p
-    if args.max_tokens is not None:
-        kwargs["max_tokens"] = args.max_tokens
-    if args.chat_mode is not None:
-        kwargs["chat_mode"] = args.chat_mode
+    kwargs = {k: getattr(args, k) for k in ("steps", "height", "width", "cfg", "temperature", "repetition_penalty",
+                                            "top_k", "top_p", "max_tokens", "chat_mode") if getattr(args, k) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
     # cold path ships them to the flow. Mode resolves once, here — the
@@ -188,6 +171,9 @@ def _try_warm_path(args) -> bool:
         kwargs["speaker"] = args.speaker
     if args.seed is not None:
         kwargs["seed"] = args.seed
+    # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
+    if getattr(args, "accept_slow", False):
+        kwargs["accept_slow"] = True
 
     # Audio models: pass audio_path to daemon
     if getattr(args, 'audio', None):
@@ -245,7 +231,7 @@ def load_turns(args):
     if getattr(args, "prompt", None):
         raise SystemExit("ERROR: --turns plays its own messages; --prompt beside it would be ignored. Give one.")
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             turns = json.load(f)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"ERROR: --turns {path!r}: {exc}")
@@ -259,7 +245,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     daemon's `chat` plays — on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
     from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
-    from neurobrix.core.runtime.output_dispatch import _extract_text
+    from neurobrix.core.runtime.output_dispatch import extract_text
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
     from neurobrix.core.runtime import run_timings
     from neurobrix.core.runtime.prompt_length import declared_context_keeps
@@ -285,7 +271,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
                                     "global.max_tokens": bound}, kv_session=kv_session)
         drain()
         run_timings.end_request()
-        text = _extract_text(outputs, executor)
+        text = extract_text(outputs, executor)
         if text is None:
             raise RuntimeError(f"ZERO FALLBACK: the turn produced no text output ({list(outputs.keys())})")
         return {"text": text}
@@ -366,7 +352,7 @@ def binned_size(args, topo_path, height: int, width: int) -> tuple:
     (`binning_line`, the vendor's default; both branches pass here)."""
     from neurobrix.core.runtime.resolution.resolution_binning import bin_request, binning_line
     hw = {"height": height, "width": width}
-    line = binning_line(bin_request(json.load(open(topo_path)), hw, binning_asked(args)))
+    line = binning_line(bin_request(json.load(open(topo_path, encoding="utf-8")), hw, binning_asked(args)))
     if line:
         log.info(line)
     return hw["height"], hw["width"]
@@ -414,7 +400,7 @@ def _request_image_hw(args, cache_path):
         return None
     from neurobrix.core.module.vision.input_processor import conditioning_image_size, is_conditioning_image
     _topo_path = Path(cache_path) / "topology.json"
-    if is_conditioning_image(json.loads(_topo_path.read_text()) if _topo_path.exists() else {}, cache_path):
+    if is_conditioning_image(json.loads(_topo_path.read_text(encoding="utf-8")) if _topo_path.exists() else {}, cache_path):
         return conditioning_image_size(cache_path, _img_path, getattr(args, 'height', None),
                                        getattr(args, 'width', None))
     if getattr(args, 'height', None) or getattr(args, 'width', None):
@@ -436,7 +422,7 @@ def _request_image_hw(args, cache_path):
 def container_defaults(cache_path) -> dict:
     """The container's runtime/defaults.json, {} when it carries none."""
     defaults_path = Path(cache_path) / "runtime" / "defaults.json"
-    return json.load(open(defaults_path)) if defaults_path.exists() else {}
+    return json.load(open(defaults_path, encoding="utf-8")) if defaults_path.exists() else {}
 
 
 def note_the_size(cached_defaults: dict, args) -> None:
@@ -457,7 +443,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     anything."""
     InputConfig = _branch_door.names("prism", "", "InputConfig")[0]
     defaults_path = cache_path / "runtime" / "defaults.json"
-    cached_defaults = json.loads(defaults_path.read_text()) if defaults_path.exists() else {}
+    cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
     # Resolution for the Prism activation estimate MUST match the resolution the
     # executor actually generates at — otherwise Prism over/under-estimates the VAE
@@ -487,7 +473,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The topology as the executor reads it: the cache path's own file (the container
     # object answers an empty topology for an extracted directory).
     _topo_path = cache_path / "topology.json"
-    _topo_components = (json.load(open(_topo_path)).get("components") or {}) if _topo_path.exists() else {}
+    _topo_components = (json.load(open(_topo_path, encoding="utf-8")).get("components") or {}) if _topo_path.exists() else {}
     _cos = container_output_size(manifest, cached_defaults, _topo_components)
     height = _rt("height", args, cached_defaults, _fam_defaults,
                  extra=[("the input image's height", _img_hw[0] if _img_hw else None),
@@ -558,7 +544,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # text axis, a FLUX denoiser's packed inputs) — `pytorch.prism.flow_bindings`, one for the plan
     # and the derived census.
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
-    _flow = (FlowBindings(json.load(open(_topo_path)), cache_path, manifest.get("model_name"),
+    _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None))
              if _topo_path.exists() else None)
 
@@ -627,14 +613,29 @@ def _record_triton_growth(growth, cache_path, hw_profile):
 def growth_baseline(execution_mode, hw_profile):
     """What the runtime itself grows to outside every allocator (core/runtime/runtime_growth.py), read before the
     executor exists, on the Triton engine with discrete accelerators; None elsewhere (a census shadow measures nothing)."""
+    if execution_mode in ("compiled", "sequential"):
+        return None              # the PyTorch branch records its own reading (`compiled_sampler`); no Triton import here
     from neurobrix.kernels import census as _census_g
-    if execution_mode in ("compiled", "sequential") or _census_g.active() or not getattr(hw_profile, "devices", None) or any(
+    if _census_g.active() or not getattr(hw_profile, "devices", None) or any(
             getattr(d, "has_unified_memory", False) for d in hw_profile.devices):
         return None
+    _nbx_device = _branch_door.library("nbxtensor", "device")
     from neurobrix.core.runtime import runtime_growth as _rg
     # the PROFILE's cards (rule 1): reading every visible card made the run open a context on each of them
     _gdevs = [int(d.index) for d in hw_profile.devices if int(d.index) < _nbx_device.count()]
     return (_rg, _gdevs, _rg.untracked_mb(_gdevs)) if _gdevs else None
+
+
+def run_device_peak(execution_mode, sampled_peak):
+    """The run's device peak in bytes, each engine through its own allocator: the PyTorch branch through torch (CUDA's
+    reserved peak over every card, else the MPS sampler), the Triton branch through its allocator; None unread."""
+    if execution_mode in ("compiled", "sequential"):
+        torch = _branch_door.library("torch")
+        from neurobrix.core.runtime.graph_executor import process_peak_reserved
+        return (max(process_peak_reserved(d) for d in range(torch.cuda.device_count()))
+                if torch.cuda.is_available() else (sampled_peak.stop() if sampled_peak is not None else None))
+    _nbx_memory = _branch_door.library("nbxtensor", "memory")
+    return _nbx_memory.peak_device_bytes()
 
 
 def compiled_sampler(execution_mode):
@@ -645,13 +646,26 @@ def compiled_sampler(execution_mode):
     return sampled_device_peak()
 
 
-def arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, sampler, growth) -> None:
+def _replan_consent(args, hw_profile) -> dict:
+    """A run's consent for `arm_replan`: `--accept-slow` lets it descend below a plan that ran out of device memory, and
+    a plan Prism gives it mid-flight passes the consent the planned one did (`gate_run_plan`)."""
+    from neurobrix.cli.slow_consent import gate_run_plan
+    return {"consented": lambda: bool(getattr(args, "accept_slow", False)),
+            "consent": lambda plan: gate_run_plan(args, plan, hw_profile, tokens=getattr(args, "max_tokens", None),
+                                                  steps=getattr(args, "steps", None))}
+
+
+def arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, sampler, growth,
+               persistent=None, consented=None, consent=None) -> None:
     """The run's recovery from a device out-of-memory at a component (core/runtime/replan.py) with its engine's facts: its
-    OOM (compiled: torch's OutOfMemoryError or the vendor file's untyped message; triton: DeviceOOMError), its growth."""
+    OOM (compiled: torch's OutOfMemoryError or the vendor file's untyped message; triton: DeviceOOMError), its growth;
+    `persistent`: a serving daemon's warm or cold decision for a plan (`Replan.persistent`), None for a run; `consented`
+    and `consent`: the user's consent to a slow plan (`Replan.consented`, the descent below a plan that failed) and the
+    gate a re-planned plan passes (`Replan.consent`)."""
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
     from neurobrix.core.runtime.replan import Replan, UNTYPED_OOM_KEY, in_chain
     if execution_mode in ("compiled", "sequential"):
-        import torch
+        torch = _branch_door.library("torch")
         from neurobrix.core.config.loader import get_vendor_config
         marks = {m for d in (getattr(hw_profile, "devices", None) or []) if not str(d.get_device_string()).startswith("cpu")
                  for m in [(get_vendor_config(getattr(d.brand, "value", d.brand), d.architecture).get("memory") or {})
@@ -659,16 +673,178 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         is_oom = lambda x: isinstance(x, torch.OutOfMemoryError) or any(m in str(x) for m in marks)
         record = lambda: _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
     else:
-        from nbxtensor.memory.allocator import DeviceOOMError
+        DeviceOOMError = _branch_door.library("nbxtensor.memory.allocator", "DeviceOOMError")
         is_oom = lambda x: isinstance(x, DeviceOOMError)
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
 
-    def solve():
-        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode)
+    def solve(declined=()):
+        plan = PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode, declined=declined)
         if getattr(plan, "execution_door", None):
             raise RuntimeError(plan.execution_door)
         return plan
-    executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve)
+    executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve,
+                             persistent=persistent, consented=consented, consent=consent)
+
+
+class _PlanGateRefusal(RuntimeError):
+    """Refusal at container/mode validation before Prism planning."""
+
+
+def _check_build_mode_gates(cache_path: Path, model_label: str, family: str, mode: Optional[str]) -> None:
+    from neurobrix.core.runtime.build_modes import build_refuses_mode
+    from neurobrix.core.runtime.output_dispatch import get_family_config
+
+    topo_path = cache_path / "topology.json"
+    if not topo_path.exists():
+        return
+    with open(topo_path, encoding="utf-8") as f:
+        topo = json.load(f)
+    refusal = build_refuses_mode(topo, mode)
+    if refusal:
+        raise _PlanGateRefusal(f"'{model_label}': {refusal}. Re-import a container built for that mode to use it.")
+    mm_strict = get_family_config(family).get("modes", {}).get("multimodal_strict", False)
+    if mm_strict and mode == "audio" and not topo.get("flow", {}).get("speech"):
+        raise _PlanGateRefusal(
+            f"this '{model_label}' build carries no generative-speech contract (topology.flow.speech). "
+            "--mode audio requires a speech-declaring build (P-OMNI-GEN speech leg)."
+        )
+
+
+def _resolve_plan_hw_profile(args, execution_mode: str, cache_path: Path):
+    get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
+    launch_profile = _branch_door.names("prism", "loader", "launch_profile")[0]
+    hardware_id = getattr(args, "hardware", None) or get_or_create_default_profile()
+    return launch_profile(hardware_id, execution_mode, container_dir=cache_path)
+
+
+def model_context(cache_path, components, args) -> Optional[dict]:
+    """The context a request without --prompt nor --turns is planned for: the window the model declares
+    (`lm_facts.declared_context`, its config's max_position_embeddings), capped by --max-context
+    (`price.effective_kv_window`, the serving session's rule). {"tokens", "declared", "max_context"}, or None when the
+    request carries a prompt or the model declares no context window."""
+    if getattr(args, "prompt", None) or getattr(args, "turns", None) is not None:
+        return None
+    from neurobrix.core.runtime.lm_facts import declared_context
+    from neurobrix.core.state.price import effective_kv_window, validate_max_context
+    topo_path = Path(cache_path) / "topology.json"
+    topology = json.loads(topo_path.read_text(encoding="utf-8")) if topo_path.exists() else {}
+    declared = declared_context(container_defaults(cache_path), topology, [c.name for c in components])
+    if not declared:
+        return None
+    cap = validate_max_context(getattr(args, "max_context", None))
+    return {"tokens": effective_kv_window(declared, cap), "declared": declared, "max_context": cap}
+
+
+def context_line(context: dict) -> str:
+    """The plan text's line saying which context a prompt-less plan was made for."""
+    cap = context["max_context"]
+    source = ("the model's own context window (its config's max_position_embeddings)" if cap is None or
+              cap >= context["declared"] else
+              f"--max-context {cap}, below the model's own context window of {context['declared']} tokens (its "
+              f"config's max_position_embeddings)")
+    return (f"context         {context['tokens']} tokens: {source}. No --prompt was given, so this is the plan of a "
+            f"session at that context, as neurobrix serve plans it (a prompt is prefilled in chunks); give --prompt "
+            f"to plan one run of that prompt")
+
+
+def _say_the_plan(args, planned: dict) -> int:
+    """--explain-plan: the plan, and nothing after it: no weights load, no card is touched beyond what the hardware
+    profile read. What is printed is the plan object the runtime would have received, after the context it was made
+    for when no prompt was given (`context_line`)."""
+    explain_plan, plan_record = _branch_door.names("prism", "solver", "explain_plan", "plan_record")
+    log.debug("[plan] --explain-plan: the placement decision, read from the plan the runtime would receive")
+    context, execution_plan = planned["context"], planned["execution_plan"]
+    if getattr(args, "json", False):
+        from neurobrix.cli.json_out import emit
+        emit("explain-plan", {"model": getattr(args, "model", None), **plan_record(execution_plan),
+                              **({"context": context} if context else {})})
+    else:
+        if context:
+            print(context_line(context))
+        print(explain_plan(execution_plan))
+    return 0
+
+
+def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context):
+    """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
+    if context is not None:
+        solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
+        return solve_served(container, hw_profile, input_config, mode=execution_mode, replan=replan)
+    PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
+    return PrismSolver().solve_smart(container, hw_profile, input_config, mode=execution_mode,
+                                     replan=replan), input_config
+
+
+def plan_container(
+    container_or_path,
+    args,
+    execution_mode: str,
+    *,
+    model_label: Optional[str] = None,
+    hw_profile=None,
+    validate_inputs: bool = True,
+    replan: bool = False,
+    open_processors: bool = True,
+    check_execution_door: bool = False,
+    context_without_prompt: bool = False,
+) -> dict:
+    """Shared planning brick used by `neurobrix run --explain-plan`, `neurobrix run`, and `neurobrix plan`.
+    `context_without_prompt` (--explain-plan): a request with no --prompt nor --turns on a model that declares a context
+    window is planned as a serving session at that context (`model_context`, the prism's `solve_served`), never
+    refused for its missing prompt; the result's "context" names it (None otherwise)."""
+    from neurobrix.core.runtime.output_dispatch import resolve_mode, validate_required_inputs
+    from neurobrix.nbx import NBXContainer
+    from neurobrix.processors import open_declared
+
+    container = container_or_path if isinstance(container_or_path, NBXContainer) else NBXContainer.load(str(container_or_path))
+    manifest = container.get_manifest() or {}
+    label = model_label or manifest.get("model_name") or str(container.cache_path)
+    family = manifest.get("family")
+    if family is None:
+        raise _PlanGateRefusal(f"'family' missing in manifest for '{label}'.")
+
+    cache_path = container._cache_path
+    assert cache_path is not None
+    neural_components = container.get_neural_components()
+    context = model_context(cache_path, neural_components, args) if context_without_prompt else None
+
+    try:
+        if validate_inputs:
+            validate_required_inputs(family, args, waived=("--prompt",) if context else ())
+        mode = resolve_mode(family, args)
+    except RuntimeError as e:
+        raise _PlanGateRefusal(str(e)) from e
+
+    _check_build_mode_gates(cache_path, str(label), family, mode)
+
+    log.debug(f"   Components: {[c.name for c in neural_components]}")
+    if open_processors:
+        open_declared(manifest, cache_path, [c.name for c in neural_components])
+
+    log.debug("[2/4] Solving hardware allocation...")
+    if hw_profile is None:
+        hw_profile = _resolve_plan_hw_profile(args, execution_mode, cache_path)
+    log.debug(f"   Profile: {hw_profile.id} ({hw_profile.total_vram_gb:.1f} GB)")
+
+    cached_defaults = container_defaults(cache_path)
+    note_the_size(cached_defaults, args)
+    input_config = request_input_config(args, manifest, family, cache_path)
+
+    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context)
+    if check_execution_door and getattr(execution_plan, "execution_door", None):
+        raise RuntimeError(execution_plan.execution_door)
+    return {
+        "container": container,
+        "manifest": manifest,
+        "family": family,
+        "mode": mode,
+        "cache_path": cache_path,
+        "hw_profile": hw_profile,
+        "cached_defaults": cached_defaults,
+        "input_config": input_config,
+        "execution_plan": execution_plan,
+        "context": context,
+    }
 
 
 def run_command(args):
@@ -676,21 +852,45 @@ def run_command(args):
     backend) is said by name, recorded, and the request started again once on the CPU (pytorch/prism/intel_refusal.py);
     anything else is the run's own."""
     from neurobrix.cli.engine_choice import asked_mode
-    if (mode := asked_mode(args)) is not None:
+    if (mode := asked_mode(args)) is None:
+        # several engine flags: no branch is chosen, none is read; cmd_run's choice refuses them (and an error before
+        # that choice is refused the same way, by explicit_engine_mode in the handler below)
+        autodetect = intel_refusal = None
+    else:
         from neurobrix.core.runtime import engines
         engines.require_engine(mode)           # a PyTorch mode without torch: refused by name before any Prism is read
         _branch_door.choose(mode)              # the hardware is read below, by this branch's Prism
-    autodetect, intel_refusal = _branch_door.names("prism", "", "autodetect", "intel_refusal")
-    intel_refusal.announce()
-    autodetect.ACTIVE_HARDWARE_ID = None       # this run's: set once its profile is chosen (cmd_run)
+        autodetect, intel_refusal = _branch_door.names("prism", "", "autodetect", "intel_refusal")
+        intel_refusal.announce()
+        autodetect.ACTIVE_HARDWARE_ID = None   # this run's: set once its profile is chosen (cmd_run)
     try:
         return cmd_run(args)
     except Exception as exc:
+        # the Triton engine has no plan that fits the card, the PyTorch engine has the CPU plan: refused by name when
+        # the engine was forced, else its consent asked and the request started again under it (does not return)
+        from neurobrix.cli.slow_consent import offer_the_cpu_plan
+        offer_the_cpu_plan(exc, forced=explicit_engine_mode(args) is not None,
+                           accept_slow=bool(getattr(args, "accept_slow", False)), model=getattr(args, "model", None))
         # does not return when it starts the request again; a profile given with --hardware is never replaced, and
         # a refusal before any profile was chosen names no device: the error stands
+        from neurobrix.cli.device_release import given_back
         intel_refusal.handle(exc, autodetect.ACTIVE_HARDWARE_ID, bool(getattr(args, "hardware", None)),
-                             ["-m", "neurobrix"] + sys.argv[1:])
+                             ["-m", "neurobrix"] + sys.argv[1:], release=given_back(exc))
         raise
+
+
+def _pipeline_failed(exc, args, drain) -> None:
+    """The run's failure during its execution, said once (`cli.fail`, exit 1), the device drained first. A re-plan
+    after a device out-of-memory that found no plan of the Triton engine on the card while the PyTorch engine has the
+    CPU plan (`CpuPlanUnderPyTorch`): on the default engine, the CPU plan is offered first, as for a refusal before the
+    run (`offer_the_cpu_plan`: its consent asked, given it the command starts again under that engine; does not
+    return); a forced engine keeps the named refusal, said once by `_fail`."""
+    if explicit_engine_mode(args) is None:
+        from neurobrix.cli.slow_consent import offer_the_cpu_plan
+        offer_the_cpu_plan(exc, forced=False, accept_slow=bool(getattr(args, "accept_slow", False)),
+                           model=getattr(args, "model", None))
+    from neurobrix.cli import fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
+    fail(exc, what="the pipeline failed: ", drain=drain)
 
 
 def _execute(executor, inputs, args):
@@ -698,19 +898,12 @@ def _execute(executor, inputs, args):
     (nbxtensor.profile.kernel_times), its table printed (and written as JSON to the path given)."""
     if getattr(args, "profile_kernels", None) is None:
         return executor.execute(inputs)
-    from nbxtensor import profile
+    profile = _branch_door.library("nbxtensor", "profile")
     return profile.ranked_call(lambda: executor.execute(inputs), args.profile_kernels or None)
 
 
 def cmd_run(args):
     """Generate output using NeuroBrix Runtime."""
-    from neurobrix.nbx import NBXContainer
-    PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")
-    get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
-    from neurobrix.core.runtime.loader import NBXRuntimeLoader
-    from neurobrix.core.runtime.executor import RuntimeExecutor
-    from neurobrix.core.config import get_output_processing
-
     # A confirmation run serves the certified directory only (the owner's method, 2026-09-28):
     # said to the engine before any kernel is defined, and never answered by a daemon, whose
     # process keeps its own autotune state.
@@ -758,109 +951,46 @@ def cmd_run(args):
     execution_mode = choose_engine(args, log)
     if execution_mode is None:
         return 1
+    # the runtime this run builds, imported only now: the executor resolves to the chosen branch's (nothing
+    # branch-bound is imported before the choice)
+    from neurobrix.core.runtime.loader import NBXRuntimeLoader
+    from neurobrix.core.runtime.executor import RuntimeExecutor
     if execution_mode in ("triton", "triton_sequential"):
-        from nbxtensor.backend.launcher import prewarm_compiler
+        prewarm_compiler = _branch_door.library("nbxtensor.backend.launcher", "prewarm_compiler")
         prewarm_compiler()          # Triton's 1.3 s cache key, computed while the model loads
 
-    # 1. Load NBX Container
+    # 1-2. Load NBX Container, validate mode/gates, and solve hardware allocation (shared with `neurobrix plan`)
     log.debug("[1/4] Loading NBX container...")
     from neurobrix.core.runtime import run_timings
     run_timings.open_container()
-    container = NBXContainer.load(str(nbx_path))
-
-    # DATA-DRIVEN: Validate inputs against family YAML inputs.required spec
-    manifest = container.get_manifest() or {}
-
-    # CHAIN OF CUSTODY. The runtime cache is keyed by model NAME, so a local
-    # re-build silently replaces the graph of a published model under an
-    # unchanged name — and nothing in the run said which container had
-    # actually executed. That produced a wrong verdict on 2026-09-02: a probe
-    # reported "fails at HEAD on the hub container" while running a build that
-    # had overwritten it eight hours earlier. Naming the container on every
-    # run is what makes that impossible to repeat silently.
+    try:
+        planned = plan_container(
+            nbx_path,
+            args,
+            execution_mode,
+            model_label=args.model,
+            validate_inputs=True,
+            replan=not getattr(args, "explain_plan", False),
+            open_processors=True,
+            check_execution_door=not getattr(args, "explain_plan", False),
+            context_without_prompt=bool(getattr(args, "explain_plan", False)),
+        )
+    except _PlanGateRefusal as e:
+        log.error(f"Error: {e}")
+        sys.exit(1)
+    container = planned["container"]
+    manifest = planned["manifest"]
     _built = manifest.get("created_at")
     if _built:
         log.debug(f"Container: built {_built}  ({nbx_path})")
-
-    family = manifest.get("family")
-    if family is None:
-        log.error(f"Error: 'family' missing in manifest for '{args.model}'.")
-        sys.exit(1)
-
-    from neurobrix.core.runtime.output_dispatch import validate_required_inputs, resolve_mode, get_family_config
-    try:
-        validate_required_inputs(family, args)
-        mode = resolve_mode(family, args)
-    except RuntimeError as e:
-        log.error(f"Error: {e}")
-        sys.exit(1)
-
-    # Multimodal-strict build/mode coherence: a Janus-style .nbx is built
-    # for ONE generation_type at build time. If the user asks for a mode the
-    # build cannot serve, error clearly here instead of running the image AR
-    # path and writing image tokens to a .txt.
-    cache_path = container._cache_path
-    assert cache_path is not None
-    _topo_path = cache_path / "topology.json"
-    if _topo_path.exists():
-        with open(_topo_path) as f:
-            _topo = json.load(f)
-        from neurobrix.core.runtime.build_modes import build_refuses_mode
-        _refusal = build_refuses_mode(_topo, mode)
-        if _refusal:
-            log.error(f"Error: '{args.model}': {_refusal}. Re-import a container built for that mode to use it.")
-            sys.exit(1)
-        # Speech capability gates — scoped to multimodal_strict families
-        # (the generative-speech leg: builds where --mode audio routes
-        # through topology.flow.speech). Audio-native families (tts, stt,
-        # audio_llm) serve mode "audio" through their own flow handlers,
-        # closed in both engines — these gates must never fire for them.
-        _mm_strict = get_family_config(family).get("modes", {}).get("multimodal_strict", False)
-        if _mm_strict and mode == "audio":
-            # All four engines serve --mode audio: the compiled leg
-            # (core/flow/speech.py) and its R33-pure triton mirror
-            # (triton/flow/speech.py) consume the same contract and the
-            # same graphs (P-OMNI-GEN §1, R30).
-            # --mode audio requires the generative-speech contract in the
-            # container (topology.flow.speech, emitted from the model's
-            # declared registry contract). Builds without it refuse HERE.
-            if not _topo.get("flow", {}).get("speech"):
-                log.error(f"Error: this '{args.model}' build carries no generative-speech contract (topology.flow.speech). "
-                          f"--mode audio requires a speech-declaring build (P-OMNI-GEN speech leg).")
-                sys.exit(1)
-
-    neural_components = container.get_neural_components()
-    log.debug(f"   Components: {[c.name for c in neural_components]}")
-    # The sub-components the container declares (neurobrix/processors), present and verified before anything is
-    # planned: fetched once at a first run, said in two lines; nothing at all for a container that declares none
-    from neurobrix.processors import open_declared
-    open_declared(manifest, cache_path, [c.name for c in neural_components])
-
-    # 2. Prism Allocation
-    log.debug("[2/4] Solving hardware allocation...")
-    hardware_id = args.hardware or get_or_create_default_profile()
-    # A generated profile measures, once, the device and host facts Prism's time estimate reads and neither it nor its
-    # vendor file states; the loader's rate is measured by the loader itself at its first real load (S2, 2026-10-27)
-    launch_profile = _branch_door.names("prism", "loader", "launch_profile")[0]
-    hw_profile = launch_profile(hardware_id, execution_mode, container_dir=cache_path)
-    log.debug(f"   Profile: {hw_profile.id} ({hw_profile.total_vram_gb:.1f} GB)")
-
-    # Build InputConfig for activation profiling (cache_path: the container's, read and asserted above)
-    cached_defaults = container_defaults(cache_path)
-    note_the_size(cached_defaults, args)              # the vendor size note, when the request names another size
-    input_config = request_input_config(args, manifest, family, cache_path)
-    # The resolved request the inputs below are built from — the same values Prism plans with.
+    family = planned["family"]
+    mode = planned["mode"]
+    cache_path = planned["cache_path"]
+    hw_profile = planned["hw_profile"]
+    cached_defaults = planned["cached_defaults"]
+    input_config = planned["input_config"]
     height, width, num_frames = input_config.height, input_config.width, input_config.num_frames
-
-    solver = PrismSolver()
-    # The mode reaches Prism: `layer_streaming` cuts the graph the EXECUTOR will run, and
-    # the two branches rewrite it differently before running.
-    execution_plan = solver.solve_smart(container, hw_profile, input_config, mode=execution_mode,
-                                        replan=not getattr(args, "explain_plan", False))
-    # The execution door (the owner, 2026-10-25): a plan sized by the pool's facts whose pool holds less NOW is
-    # refused by name here, before anything is loaded; a dry run (--explain-plan) prints the plan and the door's verdict.
-    if getattr(execution_plan, "execution_door", None) and not getattr(args, "explain_plan", False):
-        raise RuntimeError(execution_plan.execution_door)
+    execution_plan = planned["execution_plan"]
 
     # Apply CPU optimizations from hardware profile
     if hw_profile.cpu:
@@ -877,8 +1007,8 @@ def cmd_run(args):
     # The choice, said out loud. Prism scores every viable strategy and takes
     # the fastest — invisible unless printed, and an engine that decides
     # without saying so is indistinguishable from one that decides badly.
-    if getattr(execution_plan, "selection_reason", ""):
-        log.debug(f"   Why:      {execution_plan.selection_reason}")
+    if plan_why_unsaid(execution_plan):
+        log.debug(f"   Why:      {plan_why_unsaid(execution_plan)}")
     _cards = sorted({
         d for a in execution_plan.components.values()
         for d in (getattr(a, "devices", None) or [])
@@ -893,17 +1023,7 @@ def cmd_run(args):
         log.debug(f"   {comp_name} → {alloc.device}")
 
     if getattr(args, "explain_plan", False):
-        # The plan, and nothing after it: no weights load, no card is touched
-        # beyond what the hardware profile read. What is printed is the plan
-        # object the runtime would have received.
-        explain_plan, plan_record = _branch_door.names("prism", "solver", "explain_plan", "plan_record")
-        log.debug("[plan] --explain-plan: the placement decision, read from the plan the runtime would receive")
-        if getattr(args, "json", False):
-            from neurobrix.cli.json_out import emit
-            emit("explain-plan", {"model": getattr(args, "model", None), **plan_record(execution_plan)})
-        else:
-            print(explain_plan(execution_plan))
-        return 0
+        return _say_the_plan(args, planned)
 
     # 3. Slow-plan consent gate + Load RuntimePackage
     from neurobrix.cli.slow_consent import gate_run_plan
@@ -1045,7 +1165,7 @@ def cmd_run(args):
         if execution_mode in ("compiled", "sequential"):
             # The ATen branch's RNG. The Triton flows seed their own
             # streams from global.seed (R33: a --triton run never loads torch).
-            import torch
+            torch = _branch_door.library("torch")
             torch.manual_seed(args.seed)
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(args.seed)
@@ -1095,36 +1215,6 @@ def cmd_run(args):
     # 6. Execute (engine resolved before the container gates, above)
     log.debug(f"[Execute] Running pipeline... (engine: {execution_mode})")
 
-    # ---- the census shadow's door for mode 1 (2026-09-24) ------------------
-    # A shadow enumerates the keys a plan demands and EXECUTES NOTHING. The
-    # Triton branch is held to that by `metal_device.py`, which refuses to open
-    # the Metal runtime under NBX_CENSUS=1 and says so. Mode 1 goes through
-    # torch/MPS and never reaches that door, so it ran on — and because
-    # `_prepare_devices` deliberately skips the host-availability clamp for a
-    # shadow, the plan is ACCEPTED where a real run refuses it, and the engine
-    # went on to LOAD WEIGHTS.
-    #
-    # Those weights are mmap'd safetensors, on this machine over NFS. A page the
-    # filesystem cannot deliver is KERN_MEMORY_ERROR, i.e. SIGBUS: the process
-    # dies with no traceback and every buffered line is lost, so the run reports
-    # ZERO output and reads as a hang. Measured 2026-09-24 on PixArt-XL-1024;
-    # the same command without the shadow refuses cleanly at plan time.
-    #
-    # A door, not a census: the harmful state is made unreachable rather than
-    # measured as absent. Covering mode 1 properly means giving the ATen path
-    # its own pure key-formation walk, which is a chantier, not this guard.
-    if _os_dbg.environ.get("NBX_CENSUS") == "1" and execution_mode in ("compiled", "sequential"):
-        raise RuntimeError(
-            f"ZERO FALLBACK: the census shadow does not cover --{execution_mode}.\n"
-            "  A shadow forms keys from the graph and executes nothing, and the "
-            "ATen path has no pure walk: it would load weights here, which under "
-            "a shadow means a plan accepted above the real budget and, on an "
-            "mmap'd container, a SIGBUS with no traceback and no output.\n"
-            "  Census the Triton modes (`--triton`, `--triton-sequential`), which "
-            "are held to purity by the Metal device door, and run --compiled / --sequential "
-            "WITHOUT NBX_CENSUS to get a real plan and a real refusal.\n"
-            "  Giving mode 1 its own key-formation walk is owed "
-            "(docs/reference/owed-proofs.md, 2026-09-24).")
     # Data-driven hardware capability surface for Triton kernel wrappers.
     # Set once per process from the resolved PrismProfile.
     #
@@ -1152,14 +1242,14 @@ def cmd_run(args):
             from neurobrix.core.device_utils import sync_plan
             sync_plan(execution_plan)                 # the plan's devices, never the runtime's current one
         else:
-            if _nbx_device.count() > 0:
-                _nbx_device.drain()
+            drain_current = _branch_door.library("neurobrix.triton.device_ops", "drain_current")
+            drain_current()
 
     if turns is not None:
         return play_turns(args, turns, executor, pkg, execution_plan, inputs, _drain_device)
 
     _sampled_peak = compiled_sampler(execution_mode)      # MPS keeps no peak counter: its driver is read through the run
-    arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, _sampled_peak, _growth)
+    arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, _sampled_peak, _growth, **_replan_consent(args, hw_profile))
     try:
         _drain_device()
         t_exec_start = time.time()
@@ -1170,20 +1260,13 @@ def cmd_run(args):
         t_exec_total = time.time() - t_exec_start
     except Exception as e:
         _record_compiled_growth(_sampled_peak, cache_path, hw_profile)
-        from neurobrix.cli import _fail     # one line; the traceback under -vv / NBX_LOG=debug (the gate's row reads it)
-        _fail(e, what="the pipeline failed: ", drain=_drain_device)
+        _pipeline_failed(e, args, _drain_device)
 
     log.info(f"[Timing] Total execution: {t_exec_total:.2f}s")
     # The run's four timings on one parseable line (core/runtime/run_timings.py), read by the gate (NBX_LOG=debug).
     log.debug(run_timings.format_line(run_timings.measured()))
     # The run's device peak (rule 3: every gate cell writes it to the register), each engine through its own allocator.
-    if execution_mode in ("compiled", "sequential"):
-        import torch
-        from neurobrix.core.runtime.graph_executor import process_peak_reserved
-        _peak = (max(process_peak_reserved(d) for d in range(torch.cuda.device_count()))
-                 if torch.cuda.is_available() else (_sampled_peak.stop() if _sampled_peak is not None else None))
-    else:
-        _peak = _nbx_memory.peak_device_bytes()
+    _peak = run_device_peak(execution_mode, _sampled_peak)
     log.debug(run_timings.format_peak(None if _peak is None else _peak / 2**20))
     _record_compiled_growth(_sampled_peak, cache_path, hw_profile)
     _record_triton_growth(_growth, cache_path, hw_profile)
@@ -1212,12 +1295,12 @@ def cmd_run(args):
 
     # Text-output families: print to stdout; only write file if --output given.
     if fmt == "txt":
-        from neurobrix.core.runtime.output_dispatch import _extract_text, _extract_token_count
-        text = _extract_text(outputs, executor)
+        from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
+        text = extract_text(outputs, executor)
         if text is None:
             log.error(f"Error: the run produced no text output (outputs: {list(outputs.keys())})")
             sys.exit(1)
-        tokens = _extract_token_count(outputs)
+        tokens = extract_token_count(outputs)
         if tokens:
             log.debug(f"[Output] Generated {tokens} tokens")
         if args.output:

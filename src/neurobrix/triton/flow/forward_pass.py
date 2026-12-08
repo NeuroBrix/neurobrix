@@ -97,7 +97,7 @@ class TritonForwardPassHandler(ComponentFlowHandler):
         if "tokenizer" not in self.ctx.modules:
             return
 
-        from neurobrix.core.module.text.processor import TextProcessor
+        from neurobrix.triton.core.module.text.processor import TextProcessor
 
         tp = TextProcessor(
             tokenizer=self.ctx.modules["tokenizer"],

@@ -36,6 +36,7 @@ from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's fou
 from neurobrix.core.flow.shared_steps import _is_tensor, float32_host   # dual_ar and tts_llm, the same
 import logging
 from nbxtensor import device as _nbx_device
+from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
 
 
@@ -296,7 +297,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         _forced_seq = None
         if _force_ids:
             import json as _j_fsi
-            _forced_seq = [int(t) for t in _j_fsi.load(open(_force_ids))]
+            _forced_seq = [int(t) for t in _j_fsi.load(open(_force_ids, encoding="utf-8"))]
             if _t3dump:
                 generated_ids = []  # filled by the teacher-forcing loop below
                 _log.debug(f"   [{lm_name}] TEACHER-FORCING {len(_forced_seq)} tokens; "
@@ -357,9 +358,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
             # A census shadow walks the context by bucket classes, not by tokens: the
             # positions up to the current bucket's top produce the keys this step produced,
-            # so they are appended at once (kernels/census.py::pace; 0 outside the shadow).
-            from neurobrix.kernels import census as _census
-            _skip = min(_census.pace(int(context_np.shape[1])), max(0, _nsteps - len(generated_ids)))
+            # so they are appended at once (triton/census.py::pace; 0 outside the shadow).
+            _skip = min(_triton_census.pace(int(context_np.shape[1])), max(0, _nsteps - len(generated_ids)))
             if _skip:
                 token_embed = np.repeat(token_embed, 1 + _skip, axis=1)
                 generated_ids.extend([next_token] * _skip)
@@ -393,7 +393,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
         if _os_fsi.environ.get("NBX_DUMP_SPEECH_IDS"):
             import json as _jd_si
-            with open(_os_fsi.environ["NBX_DUMP_SPEECH_IDS"], "w") as _f_si:
+            with open(_os_fsi.environ["NBX_DUMP_SPEECH_IDS"], "w", encoding="utf-8") as _f_si:
                 _jd_si.dump([int(t) for t in speech_ids], _f_si)
             _log.debug(f"   [{lm_name}] Dumped {len(speech_ids)} speech ids -> "
                        f"{_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
@@ -434,8 +434,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                     # The vocoder's extent is the number of speech tokens that survived the
                     # value filter — a value the shadow does not have. The census meets every
                     # key class of that extent up to the request's token bound instead.
-                    output = _census.walk_extent(1, max_tokens, lambda n: _run_vocoder(_census.extent_ids(speech_ids, n)),
-                                                 name=f"{voc_name} speech tokens")
+                    output = _triton_census.walk_extent(1, max_tokens, lambda n: _run_vocoder(_census.extent_ids(speech_ids, n)),
+                                                        name=f"{voc_name} speech tokens")
                 else:
                     output = _run_vocoder(speech_ids)
 
@@ -678,7 +678,7 @@ def _dump_t3_logits_np(path, step, cond, uncond, comb) -> None:
         return {"l2": float((f * f).sum() ** 0.5),
                 "head": [round(float(x), 5) for x in f[:8]],
                 "argmax": int(f.argmax())}
-    with open(path, "a") as _fh:
+    with open(path, "a", encoding="utf-8") as _fh:
         _j.dump({"step": step, "cond": _st(cond),
                  "uncond": _st(uncond), "comb": _st(comb)}, _fh)
         _fh.write("\n")

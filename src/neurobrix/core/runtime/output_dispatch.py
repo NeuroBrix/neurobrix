@@ -121,7 +121,7 @@ def family_uses_text_warmup(family: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def validate_required_inputs(family: str, args) -> None:
+def validate_required_inputs(family: str, args, waived: tuple = ()) -> None:
     """
     Validate that all required CLI flags for the family are provided.
 
@@ -130,7 +130,9 @@ def validate_required_inputs(family: str, args) -> None:
     of which one must be given (["--prompt", "--turns"]: a single prompt, or a
     session of turns). The argparse Namespace `args` is checked: dest is
     derived from the flag (--input-image → args.input_image), and the value
-    must be non-None and non-empty.
+    must be non-None and non-empty. An entry naming a flag of `waived` is not
+    asked (a prompt-less --explain-plan plans a language model at its context
+    window: the prompt's words are not needed to plan it).
 
     Raises:
         RuntimeError: required flag missing
@@ -140,6 +142,8 @@ def validate_required_inputs(family: str, args) -> None:
     _turns_gate(family, cfg.get("inputs", {}), args)
     for entry in required:
         flags = list(entry) if isinstance(entry, (list, tuple)) else [entry]
+        if any(f in waived for f in flags):
+            continue
         if not any(getattr(args, _flag_to_dest(f), None) not in (None, "") for f in flags):
             raise RuntimeError(
                 f"ZERO FALLBACK: family '{family}' requires {' or '.join(flags)}. "
@@ -263,7 +267,7 @@ def save_text(
     executor,
 ) -> str:
     """Save text output (LLM, VLM, multimodal-text, audio_llm, stt)."""
-    text = _extract_text(outputs, executor)
+    text = extract_text(outputs, executor)
     if text is None:
         raise RuntimeError(
             f"ZERO FALLBACK: no text output to save (no global.transcription, "
@@ -279,49 +283,7 @@ def save_text(
     return output_path
 
 
-def save_audio(
-    outputs: Dict[str, Any],
-    output_path: str,
-    pkg,
-) -> str:
-    """Save audio waveform (TTS) or transcription text (STT — falls back to save_text).
-
-    Precedence: a produced WAVEFORM wins. Omni speech requests carry BOTH
-    a text transcription (the thinker's answer) and global.output_audio —
-    the STT text fallthrough only applies when no waveform exists."""
-    waveform = outputs.get("global.output_audio")
-    if waveform is None:
-        transcription = outputs.get("global.transcription")
-        if transcription:
-            return save_text(outputs, output_path, executor=None)
-    if waveform is None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: no audio output to save (no global.output_audio). "
-            f"Available keys: {list(outputs.keys())}"
-        )
-
-    from neurobrix.core.module.audio.output_processor import AudioOutputProcessor
-
-    audio_cfg = get_output_processing("tts")
-    _flow = pkg.topology.get("flow", {})
-    flow_sr = (
-        _flow.get("audio", {}).get("sample_rate")
-        # Generative-speech contract (omni lineage): the vocoder's rate
-        # is declared in topology.flow.speech.vocoder — same data-driven
-        # source, different flow block.
-        or _flow.get("speech", {}).get("vocoder", {}).get("sample_rate")
-    )
-    sample_rate = (
-        flow_sr
-        or pkg.defaults.get("sample_rate")
-        or audio_cfg.get("sample_rate")
-        or 24000
-    )
-    AudioOutputProcessor.save_waveform(waveform, output_path, sample_rate)
-    return output_path
-
-
-def _container_upscale_factor(pkg):
+def container_upscale_factor(pkg):
     """The container's declared scale factor: topology extracted values
     first (the pth route emits it), then the manifest. None when the
     container declares neither — the caller then saves uncropped."""
@@ -334,104 +296,6 @@ def _container_upscale_factor(pkg):
         if isinstance(_v, int) and _v > 0:
             return _v
     return None
-
-
-def final_as_array(final, batch_axis: Optional[int]):
-    """The engine's final tensor as a float32 array with the batch axis
-    selected (None: the whole batch kept) — the output boundary's container:
-    a torch tensor (ATen branch) through .cpu(), an NBXTensor (Triton branch)
-    through its own numpy(), an array as is. Never imports torch on the Triton
-    branch (R33)."""
-    import numpy as np
-    from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-    if is_torch_tensor(final):
-        import torch
-        t = (final if batch_axis is None else torch.select(final, batch_axis, 0)).detach().cpu()
-        if t.dtype == torch.bfloat16:
-            t = t.float()
-        return np.ascontiguousarray(t.numpy(), dtype=np.float32)
-    if hasattr(final, "nbx_dtype"):
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        arr = final.to(NBXDtype.float32).numpy() if final.nbx_dtype != NBXDtype.float32 else final.numpy()
-    else:
-        arr = np.asarray(final)
-    return np.ascontiguousarray(arr if batch_axis is None else np.take(arr, 0, axis=batch_axis), dtype=np.float32)
-
-
-def save_image(
-    outputs: Dict[str, Any],
-    output_path: str,
-    family: str,
-    executor,
-    pkg,
-    orig_hw=None,
-) -> str:
-    """Save image tensor (image, multimodal-image, upscaler, vlm-with-image-out).
-
-    ``orig_hw=(H, W)``: the ORIGINAL input size, before window padding.
-    The upscaler contract is input x scale exactly; the input processor
-    reflect-pads to the model's window alignment, and without the crop
-    the pad's mirrored rows shipped in the user's image whenever the
-    input was not window-aligned (invisible at the 448 gate size where
-    the pad is zero — 2026-08-29 odd-size smoke: 300x200 through HAT
-    returned 1216x832, not 1200x800). The scale lookup and the crop
-    live HERE, the single point both entry points share
-    (D-UPSCALE-SERVING-CROP: the first cut put the scale lookup in the
-    CLI, and the warm path shipped padded output while cold cropped).
-    Callers pass the orig size they already own; None saves untouched.
-    """
-    import numpy as np
-    from PIL import Image
-
-    from neurobrix.core.module.output_processor import OutputProcessor
-
-    final = executor.get_final_output(outputs)
-    if final is None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: no image tensor output. Available: "
-            f"{[k for k, v in outputs.items() if hasattr(v, 'shape')]}"
-        )
-
-    output_cfg = get_output_processing(family)
-    output_range = pkg.defaults.get("output_range", output_cfg.get("output_range", [-1.0, 1.0]))
-    batch_axis = output_cfg.get("batch_axis", 0)
-    channel_axis = output_cfg.get("channel_axis", 1)
-    valid_channels = output_cfg.get("valid_channels", [1, 3, 4])
-    bit_depth = output_cfg.get("bit_depth", 8)
-    layout = output_cfg.get("layout", "CHW")
-
-    processor = OutputProcessor.from_package(pkg)
-    tensor = final_as_array(final, batch_axis)
-    if orig_hw is not None and tensor.ndim == 3:
-        _scale = _container_upscale_factor(pkg)
-        if _scale:
-            _ch, _cw = int(orig_hw[0]) * _scale, int(orig_hw[1]) * _scale
-            if tensor.shape[-2] >= _ch and tensor.shape[-1] >= _cw:
-                tensor = tensor[..., :_ch, :_cw]
-    tensor = processor.process_array(tensor, output_range)
-    tensor = np.clip(tensor, 0, 1)
-
-    # save_image only fires when we've already picked image as the output
-    # modality, so a "mode_dependent" layout means CHW here.
-    if layout in ("CHW", "mode_dependent") and tensor.ndim == 3:
-        actual_channel_axis = channel_axis - 1 if batch_axis < channel_axis else channel_axis
-        if tensor.shape[actual_channel_axis] in valid_channels:
-            tensor = tensor.transpose(1, 2, 0)
-
-    if bit_depth == 16:
-        img_np = (tensor * np.float32(65535)).astype(np.uint16)
-    else:
-        img_np = (tensor * np.float32(255)).astype(np.uint8)
-
-    if img_np.shape[-1] == 1:
-        img_np = img_np.squeeze(-1)
-
-    # PNG is lossless at every level; the level trades encoder time for file
-    # size (1024² RGB on this host: level 6 = 379 ms / 1.36 MB, level 1 =
-    # 99 ms / 1.49 MB, 2026-09-05). Read from the family config — a product
-    # default, never a constant here.
-    Image.fromarray(img_np).save(output_path, **png_save_kwargs(family, output_path))
-    return output_path
 
 
 def png_save_kwargs(family: str, output_path: str) -> Dict[str, Any]:
@@ -471,159 +335,6 @@ def say_frames_delivered(pkg, executor, delivered: int) -> None:
                    f"exactly what you asked for.")
 
 
-def save_video(
-    outputs: Dict[str, Any],
-    output_path: str,
-    family: str,
-    executor,
-    pkg,
-) -> str:
-    """Save video tensor as H.264/mp4."""
-    import numpy as np
-
-    from neurobrix.core.module.output_processor import OutputProcessor
-
-    final = executor.get_final_output(outputs)
-    if final is None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: no video tensor output. Available: "
-            f"{[k for k, v in outputs.items() if hasattr(v, 'shape')]}"
-        )
-
-    output_cfg = get_output_processing(family)
-    output_range = pkg.defaults.get("output_range", output_cfg.get("output_range", [-1.0, 1.0]))
-    batch_axis = output_cfg.get("batch_axis", 0)
-    layout = output_cfg.get("layout", "CTHW")
-    # The frame rate is the model's: the request's (`--fps`), else the container's; the family file holds none, and a
-    # container that declares none is refused by name here, where the file is written.
-    from neurobrix.core.runtime_values import resolve as _resolve_runtime
-    _asked_fps = (executor.variable_resolver.resolved.get("global.fps")
-                  if getattr(executor, "variable_resolver", None) is not None else None)
-    fps = _resolve_runtime(
-        "fps", container=pkg.defaults,
-        extra=[("request --fps", _asked_fps)],
-        why=f"It sets the frame rate of the {family} video written for container "
-            f"{pkg.manifest.get('model_name') or '?'!r}.")
-
-    processor = OutputProcessor.from_package(pkg)
-    tensor = final_as_array(final, batch_axis)
-    tensor = processor.process_array(tensor, output_range)
-    tensor = np.clip(tensor, 0, 1)
-
-    if layout == "CTHW":
-        frames = tensor.transpose(1, 2, 3, 0)
-    elif layout == "TCHW":
-        frames = tensor.transpose(0, 2, 3, 1)
-    else:
-        frames = tensor.transpose(1, 2, 3, 0)
-
-    frames_uint8 = (frames * np.float32(255)).astype(np.uint8)
-    say_frames_delivered(pkg, executor, int(frames_uint8.shape[0]))
-    _dump_decoded_frames(frames_uint8, output_path)
-    _write_video_h264(output_path, frames_uint8, fps)
-    return output_path
-
-
-def save_output(
-    outputs: Dict[str, Any],
-    output_path: str,
-    family: str,
-    executor,
-    pkg,
-    mode: Optional[str] = None,
-    orig_hw=None,
-) -> str:
-    """
-    Universal save entry point. Dispatches based on family output_format.
-
-    Used by both CLI cold path and serving warm path.
-    """
-    fmt = get_output_format(family)
-    if fmt == "mode_dependent":
-        ext = default_extension_for_mode(family, mode)
-        fmt = ext.lstrip(".")
-
-    if fmt == "json":
-        return save_embeddings(outputs, output_path, executor)
-    if fmt == "txt":
-        return save_text(outputs, output_path, executor)
-    if fmt == "wav":
-        return save_audio(outputs, output_path, pkg)
-    if fmt in ("png", "jpg", "jpeg"):
-        return save_image(outputs, output_path, family, executor, pkg,
-                          orig_hw=orig_hw)
-    if fmt == "mp4":
-        return save_video(outputs, output_path, family, executor, pkg)
-
-    raise RuntimeError(
-        f"ZERO FALLBACK: unknown output_format '{fmt}' for family '{family}'."
-    )
-
-
-# ---------------------------------------------------------------------------
-# Result extraction — for serving JSON-RPC response
-# ---------------------------------------------------------------------------
-
-
-def extract_result(
-    outputs: Dict[str, Any],
-    family: str,
-    executor,
-    mode: Optional[str] = None,
-) -> Dict[str, Any]:
-    """
-    Build serialization-friendly result dict from raw executor outputs.
-
-    For text-output families (llm, vlm, multimodal-text, audio_llm, stt):
-    returns {text, tokens}. For wav-output families (tts): returns
-    {waveform_present: True} (caller then calls save_output to file).
-    For image/video: returns {outputs} (caller saves to file).
-
-    `mode`: the request's generation mode for mode_dependent
-    (multimodal) families — the serving path threads it (same value as
-    global.mode). A text-mode multimodal answer goes through the txt
-    extraction like any vlm; without it the serving result carried no
-    text at all (raw passthrough), which left multimodal-family VLM
-    answers invisible to warm clients (Qwen3-VL class, found by the
-    2026-08-10 R29 answer-artifact export).
-    """
-    fmt = get_output_format(family)
-    if fmt == "mode_dependent":
-        if mode == "text":
-            text = _extract_text(outputs, executor)
-            tokens = _extract_token_count(outputs)
-            return {"text": text or "", "tokens": tokens}
-        if mode is None:
-            # No explicit mode (bench/legacy warm clients — the
-            # multimodal family declares default: null by design): if
-            # the run produced a text surface it WAS a text-mode run;
-            # extract it. Media-mode runs have no text surface, so
-            # this stays a strict no-op for them.
-            text = _extract_text(outputs, executor)
-            if text:
-                return {"text": text,
-                        "tokens": _extract_token_count(outputs)}
-        # Media modes: raw passthrough — save_output handles them.
-        return {"outputs": outputs}
-
-    if fmt == "txt":
-        text = _extract_text(outputs, executor)
-        tokens = _extract_token_count(outputs)
-        return {"text": text or "", "tokens": tokens}
-    if fmt == "json":
-        return extract_embeddings(outputs, executor)
-    if fmt == "wav":
-        transcription = outputs.get("global.transcription")
-        if transcription:
-            return {"transcription": transcription}
-        waveform = outputs.get("global.output_audio")
-        if waveform is not None:
-            return {"outputs": outputs, "waveform_present": True}
-        return {"outputs": outputs}
-    # image, video, etc. — raw passthrough, caller saves
-    return {"outputs": outputs}
-
-
 EMBEDDING_KEYS = ("output", "pooling", "normalize", "dimension")
 
 
@@ -636,35 +347,6 @@ def embedding_declaration(executor) -> Dict[str, Any]:
         raise RuntimeError(f"ZERO FALLBACK: this embedding container declares no {', '.join(missing)} in "
                            f"runtime/defaults.json `embedding` — its pooling is the model's, never the engine's")
     return decl
-
-
-def extract_embeddings(outputs: Dict[str, Any], executor) -> Dict[str, Any]:
-    """{embeddings: [[float] per input], dimension, tokens}: the flow's hidden states pooled as the container declares
-    (nbxtensor ops/embedding_pool, host math, both engines hand their tensor to the host the same way)."""
-    import numpy as np
-    from nbxtensor.ops.embedding_pool import l2_normalize, pool_hidden
-    decl = embedding_declaration(executor)
-    if decl["output"] not in outputs:
-        raise RuntimeError(f"ZERO FALLBACK: the flow left no {decl['output']!r} (the container's embedding output); "
-                           f"it left {sorted(outputs)[:12]}")
-    hidden = final_as_array(outputs[decl["output"]], None)
-    if hidden.ndim != 3 or hidden.shape[-1] != int(decl["dimension"]):
-        raise RuntimeError(f"ZERO FALLBACK: {decl['output']} is {list(hidden.shape)}, not [B, T, "
-                           f"{decl['dimension']}] (the container's dimension)")
-    mask = (final_as_array(outputs[decl["mask"]], None) if decl.get("mask") else np.ones(hidden.shape[:2], dtype=np.float32))
-    vectors = pool_hidden(hidden, mask, decl["pooling"])
-    if decl["normalize"]:
-        vectors = l2_normalize(vectors)
-    return {"embeddings": vectors.tolist(), "dimension": int(decl["dimension"]),
-            "tokens": int(np.asarray(mask).astype(bool).sum())}
-
-
-def save_embeddings(outputs: Dict[str, Any], output_path: str, executor) -> str:
-    import json
-    result = extract_embeddings(outputs, executor)
-    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(output_path).write_text(json.dumps(result))
-    return output_path
 
 
 # ---------------------------------------------------------------------------
@@ -680,7 +362,7 @@ def _get_tokens(outputs: Dict[str, Any]):
     return tokens
 
 
-def _extract_text(outputs: Dict[str, Any], executor) -> Optional[str]:
+def extract_text(outputs: Dict[str, Any], executor) -> Optional[str]:
     """Decode tokens to text via executor.modules['tokenizer'], or pass through transcription."""
     transcription = outputs.get("global.transcription")
     if transcription:
@@ -708,7 +390,7 @@ def _extract_text(outputs: Dict[str, Any], executor) -> Optional[str]:
     return str(tokens if isinstance(tokens, list) else tokens.flatten().tolist())
 
 
-def _extract_token_count(outputs: Dict[str, Any]) -> int:
+def extract_token_count(outputs: Dict[str, Any]) -> int:
     tokens = _get_tokens(outputs)
     if tokens is None:
         return 0
@@ -717,7 +399,7 @@ def _extract_token_count(outputs: Dict[str, Any]) -> int:
     return int(tokens.shape[-1])
 
 
-def _dump_decoded_frames(frames_uint8, output_path: str) -> None:
+def dump_decoded_frames(frames_uint8, output_path: str) -> None:
     """Write the decoded frames to `NBX_DUMP_DECODED_FRAMES=<dir>`, if armed.
 
     The last gap between "our compute" and "our output path". A video family's
@@ -754,7 +436,7 @@ def _dump_decoded_frames(frames_uint8, output_path: str) -> None:
                f"({len(written)} file(s))")
 
 
-def _write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
+def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
     """Write video as H.264/mp4 using ffmpeg."""
     import os
     import subprocess
@@ -798,3 +480,10 @@ def _write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
                 f"ZERO FALLBACK: ffmpeg exited rc=0 but wrote an empty file {output_path!r} "
                 f"({T} frames, {W}x{H}, fps={fps})"
             )
+
+
+# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.output_dispatch, neurobrix.triton.core.runtime.output_dispatch),
+# read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__)

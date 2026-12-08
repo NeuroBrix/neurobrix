@@ -5,10 +5,13 @@ YAML Reader for Hardware Profiles with Multi-Interconnect Support
 ZERO HARDCODE: All values from hardware profile YAML
 """
 
-import os
 import yaml
+from neurobrix.core.config import engine_facts
+from neurobrix.pytorch.prism import hardware_facts
+from neurobrix.pytorch.prism.kept_launch_facts import OWN_ENGINE
+from neurobrix.core.config.loader import declare_facts   # the facts in force, declared to this twin
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from neurobrix.pytorch.prism.structure import (
     PrismProfile,
@@ -32,6 +35,14 @@ HARDWARE_DIR = PROJECT_ROOT / "config" / "hardware"
 #: never inside a source tree, where each tree kept its own copy (the team's review, 2026-11-02).
 from neurobrix.core.paths import engine_home as _engine_home
 GENERATED_DIR = _engine_home() / "hardware"
+
+
+#: how a profile comes to state its cards' runtime context, the remedy the solver's `ProfileFactMissing` names: a
+#: generated profile kept from before the figures were keyed per engine has the unkeyed one dropped at its read
+#: (`load_profile`), and one launch on its machine measures this engine's (`autodetect.ensure_measured_facts`)
+CONTEXT_REMEDY = ("a profile generated on the machine (`default-*`) gets them measured and written by one launch there, "
+                  "`neurobrix run --model <model> --prompt \"Hello\" --compiled --hardware <that profile>`; a "
+                  "committed profile states them in its device entry")
 
 
 def is_generated(hardware_id: str) -> bool:
@@ -257,25 +268,6 @@ def _over(under, over):
     return {**under, **{k: _over(under.get(k), v) for k, v in over.items()}}
 
 
-def _refuse_unified_without_largest_allocation(spec: DeviceSpec, path) -> None:
-    """A unified device's profile carries `max_allocation_mb` (the largest single allocation its backend grants, asked
-    of the device at generation: Metal's MTLDevice.maxBufferLength, Level Zero's maxMemAllocSize), or the profile is
-    refused by name. Silence would read as "no limit below memory_mb" — true of a CUDA card, false of the unified
-    devices this engine drives, whose single buffer is capped below their working set (13 639 of 18 186 MB on an
-    M4 Pro). Apple silicon, 2026-11-08: a profile regenerated without the key let a 13 912.6 MiB arena through to
-    Open-Sora-v2's Triton cell, which failed at weight loading. Keyed on the device's own answer
-    (`DeviceSpec.has_unified_memory`: its `unified_memory` fact, else its architecture's), never a brand — a profile
-    unified only through its architecture (an older hand-written `apple_silicon` one) is asked the same."""
-    if not spec.has_unified_memory or spec.max_allocation_mb:
-        return
-    raise ValueError(
-        f"ZERO FALLBACK: {path} describes the unified GPU '{spec.name}' without max_allocation_mb (its largest single "
-        f"allocation: Metal's MTLDevice.maxBufferLength, Level Zero's maxMemAllocSize): Prism would plan arenas the "
-        f"device refuses. Remove this generated profile and run again: it is regenerated from the device, which is "
-        f"asked for the fact (on a Mac, `python -m nbxtensor install-metal` first if pyobjc-framework-Metal is "
-        f"missing).")
-
-
 def launch_profile(hardware_id: str, mode: str, container_dir=None) -> PrismProfile:
     """The profile a launch that loads a model on a device plans with: THE one path of every such entry point (`run`,
     the serve daemon's engine, `upscale`). This launch's profile named for the loaders' own rates
@@ -290,11 +282,38 @@ def launch_profile(hardware_id: str, mode: str, container_dir=None) -> PrismProf
     return load_profile(hardware_id)
 
 
+def _device_spec(d_data: dict, position: int, path) -> DeviceSpec:
+    """The device entry `d_data` (the `position`-th of the profile at `path`) as this Prism plans with it: each fact
+    its engine measures for itself (`engine_facts`) its own engine's figure, never the other's."""
+    where = f"{path}: device {d_data.get('index', position)}"
+    own = engine_facts.of_engine(d_data, engine_facts.CARD_KEYED, OWN_ENGINE, where)
+    return DeviceSpec(
+        index=d_data.get("index", position),
+        name=d_data.get("model", d_data.get("name", "Unknown GPU")),
+        memory_mb=d_data["memory_mb"],
+        compute_capability=d_data.get("compute_capability", "0.0"),
+        supports_dtypes=d_data.get("supports_dtypes", ["float32"]),
+        architecture=d_data.get("architecture", "unknown"),
+        brand=_parse_brand(d_data.get("brand", "nvidia")),
+        # None when the profile is silent, so DeviceSpec falls back to
+        # the architecture mapping rather than assuming "discrete".
+        unified_memory=d_data.get("unified_memory"),
+        # None when the profile is silent: no single-allocation limit below the device's memory.
+        max_allocation_mb=d_data.get("max_allocation_mb"),
+        runtime_total_mb=d_data.get("runtime_total_mb"),
+        runtime_context_mb=own.get("runtime_context_mb"),
+        measured=engine_facts.of_engine(d_data.get("measured") or vendor_block(d_data, "measured"),
+                                        engine_facts.DEVICE_KEYED, OWN_ENGINE, f"{where} measured"),
+    )
+
+
 def load_profile(hardware_id: str) -> PrismProfile:
     """
     Load hardware profile from YAML file.
 
-    ZERO HARDCODE: All values from YAML.
+    ZERO HARDCODE: All values from YAML. A generated profile's figure kept with no engine (written before the facts
+    were keyed per engine) is dropped as the launch drops it (`engine_facts.drop_unkeyed`), in what is read only: the
+    file is rewritten by the next launch, which measures each engine's own. A committed profile is read as written.
     """
     path = profile_path(hardware_id)
 
@@ -315,30 +334,16 @@ def load_profile(hardware_id: str) -> PrismProfile:
             )
         raise FileNotFoundError(msg)
 
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         data = yaml.safe_load(f)
+    if is_generated(hardware_id):
+        engine_facts.drop_unkeyed(data)
+    data = declare_facts(hardware_facts, data)    # the facts in force
 
     # Parse Devices
     devices = []
     for d_data in data.get("devices", []):
-        devices.append(DeviceSpec(
-            index=d_data.get("index", len(devices)),
-            name=d_data.get("model", d_data.get("name", "Unknown GPU")),
-            memory_mb=d_data["memory_mb"],
-            compute_capability=d_data.get("compute_capability", "0.0"),
-            supports_dtypes=d_data.get("supports_dtypes", ["float32"]),
-            architecture=d_data.get("architecture", "unknown"),
-            brand=_parse_brand(d_data.get("brand", "nvidia")),
-            # None when the profile is silent, so DeviceSpec falls back to
-            # the architecture mapping rather than assuming "discrete".
-            unified_memory=d_data.get("unified_memory"),
-            # None when the profile is silent: no single-allocation limit below the device's memory.
-            max_allocation_mb=d_data.get("max_allocation_mb"),
-            runtime_total_mb=d_data.get("runtime_total_mb"),
-            runtime_context_mb=d_data.get("runtime_context_mb"),
-            measured=d_data.get("measured") or vendor_block(d_data, "measured"),
-        ))
-        _refuse_unified_without_largest_allocation(devices[-1], path)
+        devices.append(_device_spec(d_data, len(devices), path))
 
     # Parse Interconnect Topology
     topology = _parse_interconnect(data)
@@ -367,8 +372,9 @@ def load_profile(hardware_id: str) -> PrismProfile:
         preferred_dtype=data.get("preferred_dtype", None),
         # the vendor's block (the architecture's facts) under the profile's (this machine's, measured by the engine), key by
         # key, into its tables (weight_reload_gbps: {engine: {stored}}) — the reference GPU host's 1.12 rule, 2026-11-03 22:54
-        host_measured=_over(next((vendor_block(d, "host_measured") for d in data.get("devices", [])
-                                  if vendor_block(d, "host_measured")), None), data.get("host_measured")) or None,
+        host_measured=engine_facts.of_engine(
+            _over(next((vendor_block(d, "host_measured") for d in data.get("devices", []) if vendor_block(d, "host_measured")),
+                       None), data.get("host_measured")), engine_facts.HOST_KEYED, OWN_ENGINE, f"{path}: host_measured") or None,
         nodes=nodes,
         node_links=node_links,
         refused_devices=list(data.get("refused_devices") or []),

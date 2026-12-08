@@ -146,7 +146,6 @@ def ladder_profile(v, _dim="M"):
     that will run, so a candidate is only adopted once it has been evaluated under this name
     too. Two spellings of one ladder is how a tool comes to measure something the engine does
     not do."""
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
     from nbxtensor.ops.autotune_bucket import bucket_of
     return int(bucket_of(_dim, int(v)))
 
@@ -187,8 +186,6 @@ def _cfg_repr(cfg) -> str:
 
 def sweep_matmul(M, N, K, dtype, dev):
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.ops.matmul import matmul_kernel
     from nbxtensor.ops import autotune_cache as atc
@@ -222,8 +219,6 @@ def sweep_bmm(B, M, N, K, dtype):
     replay census (302 baddbmm keys on this machine) has M > 1 in 301 of them — the prefill
     scores at the request's length — with N the key length and K the head dim."""
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.ops.baddbmm_op import baddbmm_kernel
     from nbxtensor.ops import autotune_cache as atc
@@ -257,8 +252,6 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     `kh=1` the 1-D convolutions a vocoder runs over a sequence, whose width is the request's.
     Request-dependent: B (frames as batch), H, W (resolution, tile extent, sequence length)."""
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.ops import wrappers as Wr
     from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.ops.conv2d import conv2d_forward_kernel
     from nbxtensor.ops import autotune_cache as atc
@@ -292,7 +285,7 @@ def measure(a):
     # promotion, the store dtype): without it the tool sweeps a kernel variant no model
     # meets — the first run keyed (M, N, K, False, False, fp16, fp16, fp16) where
     # TinyLlama's live keys read (M, N, K, True, True, fp16, fp16, fp32).
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     print(f"[bucket_loss] hardware profile bound: {_bind_hardware_profile()}", flush=True)
     fixed = dict(kv.split("=") for kv in a.fixed.split(",")) if a.fixed else {}
     fixed = {k: int(v) for k, v in fixed.items()}
@@ -360,7 +353,7 @@ def evaluate(a):
     # vendor profile is bound — an evaluation run behind a door would then report every
     # ladder as costless and mean nothing. Bind first and say which profile the numbers
     # belong to (`feedback_a_shadow_behind_a_door_must_be_told_who_it_is`).
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     print(f"[bucket_loss] evaluating under hardware profile: {_bind_hardware_profile()}")
     doc = json.loads(Path(a.evaluate).read_text())
     rows = {r["size"]: r for r in doc["rows"] if r.get("timings_ms")}
@@ -430,6 +423,8 @@ def main():
     ap.add_argument("--ladder", action="append", default=[])
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
+    from neurobrix import branch_door
+    branch_door.choose("triton")     # the bucket sweep measures the Triton kernels: their vendor files read whole
     if a.evaluate:
         return evaluate(a)
     if not a.out:

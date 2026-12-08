@@ -17,8 +17,6 @@ import json
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List, TYPE_CHECKING
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from dataclasses import dataclass
 
 if TYPE_CHECKING:
@@ -80,7 +78,7 @@ class OutputProcessor:
         vae_profile_path = pkg.cache_path / "components" / "vae" / "profile.json"
         if vae_profile_path.exists():
             try:
-                with open(vae_profile_path) as f:
+                with open(vae_profile_path, encoding="utf-8") as f:
                     vae_profile = json.load(f)
             except (OSError, ValueError) as e:
                 raise RuntimeError(
@@ -120,9 +118,9 @@ class OutputProcessor:
 
     def process(
         self,
-        tensor: torch.Tensor,
+        tensor: Any,
         output_range: Tuple[float, float]
-    ) -> torch.Tensor:
+    ) -> Any:
         """
         Apply all configured processing steps to the tensor.
 

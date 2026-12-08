@@ -95,9 +95,23 @@ def _turn(tier, session, cache, ids):
     return restored, start
 
 
+def _nbxt_tier_backend():
+    from types import SimpleNamespace
+    from nbxtensor.memory import host_spill, kv_host_pages, kv_host_tier
+    return SimpleNamespace(
+        HostPagePool=kv_host_tier.HostPagePool,
+        PrefixIndex=kv_host_tier.PrefixIndex,
+        host_tier_pages=kv_host_tier.host_tier_pages,
+        sequence_pages=kv_host_tier.sequence_pages,
+        HostPages=kv_host_pages.HostPages,
+        HostSpill=host_spill.HostSpill,
+        spill_bytes_per_position=host_spill.spill_bytes_per_position,
+    )
+
+
 def test_a_conversation_comes_back_from_the_host_with_the_same_bytes():
     cache, s = FakeCache(), Session()
-    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP)
+    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())
     a = list(range(1, 42))                      # 41 ids: 5 whole pages + 1
     b = list(range(500, 530))
     _turn(tier, s, cache, a)
@@ -114,7 +128,7 @@ def test_a_conversation_comes_back_from_the_host_with_the_same_bytes():
 
 def test_the_last_position_is_always_prefilled():
     cache, s = FakeCache(), Session()
-    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP)
+    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())
     a = list(range(1, 17))                       # exactly 2 whole pages
     _turn(tier, s, cache, a)
     _turn(tier, s, cache, list(range(900, 910)))
@@ -125,7 +139,7 @@ def test_the_last_position_is_always_prefilled():
 def test_a_full_tier_drops_the_least_recently_used_conversation():
     cache, s = FakeCache(pages=64), Session()
     page_bytes = LAYERS * 2 * H * TPP * D * 2
-    tier = KVTier(budget_mb=4 * page_bytes / 2 ** 20, pinned=False, source="test", slice_positions=2 * TPP)   # 4 host pages
+    tier = KVTier(budget_mb=4 * page_bytes / 2 ** 20, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())   # 4 host pages
     a, b, c = [list(range(k * 100, k * 100 + 17)) for k in (1, 2, 3)]
     for ids in (a, b, c):                         # A parked (2 pages), B parked (2): full; C parks by dropping A
         _turn(tier, s, cache, ids)
@@ -136,7 +150,7 @@ def test_a_full_tier_drops_the_least_recently_used_conversation():
 
 def test_a_budget_below_one_page_leaves_the_tier_off():
     cache, s = FakeCache(), Session()
-    tier = KVTier(budget_mb=1 / 2 ** 20, pinned=False, source="test", slice_positions=2 * TPP)
+    tier = KVTier(budget_mb=1 / 2 ** 20, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())
     _turn(tier, s, cache, list(range(1, 42)))
     assert _turn(tier, s, cache, list(range(500, 530))) == (0, 0)
     assert tier.status()["pages"] == 0 and tier.index is None
@@ -147,7 +161,7 @@ def test_parking_a_longer_turn_never_drops_its_own_parked_prefix():
     of the chain it extends (the extension waits), and A's prefix still comes back exact."""
     cache, s = FakeCache(pages=64), Session()
     page_bytes = LAYERS * 2 * H * TPP * D * 2
-    tier = KVTier(budget_mb=2 * page_bytes / 2 ** 20, pinned=False, source="test", slice_positions=2 * TPP)   # 2 host pages
+    tier = KVTier(budget_mb=2 * page_bytes / 2 ** 20, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())   # 2 host pages
     a = list(range(1, 18))                        # 2 whole pages + 1
     _turn(tier, s, cache, a)
     _turn(tier, s, cache, [900, 901, 902])        # A parked: the 2 host pages
@@ -186,27 +200,27 @@ def system_yml(tmp_path, monkeypatch):
 def test_the_budget_is_the_host_law_and_the_users_cap(system_yml):
     from neurobrix.core.state.kv_tier import kv_tier_for
     system_yml("null")
-    tier, note = kv_tier_for(_plan(3000), _profile(24576, 6994, unified=True))   # the M4 Pro: 17 582 MB pool
+    tier, note = kv_tier_for(_plan(3000), _profile(24576, 6994, unified=True), backend=_nbxt_tier_backend())   # the M4 Pro: 17 582 MB pool
     assert tier.budget_bytes == (24576 - 6994 - 3000) * 2 ** 20 and not tier.pinned and "pageable" in note
-    tier, _ = kv_tier_for(_plan(3000), _profile(65536, 0, unified=False))
+    tier, _ = kv_tier_for(_plan(3000), _profile(65536, 0, unified=False), backend=_nbxt_tier_backend())
     assert tier.pinned and tier.budget_bytes == (65536 - 3000) * 2 ** 20
     system_yml(2048)
-    assert kv_tier_for(_plan(3000), _profile(24576, 6994, True))[0].budget_bytes == 2048 * 2 ** 20
+    assert kv_tier_for(_plan(3000), _profile(24576, 6994, True), backend=_nbxt_tier_backend())[0].budget_bytes == 2048 * 2 ** 20
     system_yml(0)
-    assert kv_tier_for(_plan(3000), _profile(24576, 6994, True))[0] is None
+    assert kv_tier_for(_plan(3000), _profile(24576, 6994, True), backend=_nbxt_tier_backend())[0] is None
     system_yml("absent")
-    assert kv_tier_for(_plan(3000), _profile(24576, 6994, True))[0] is not None
+    assert kv_tier_for(_plan(3000), _profile(24576, 6994, True), backend=_nbxt_tier_backend())[0] is not None
     system_yml("-5")
     with pytest.raises(RuntimeError, match="kv_host_tier_mb"):
-        kv_tier_for(_plan(3000), _profile(24576, 6994, True))
-    assert kv_tier_for(_plan(3000, kv=False), _profile(24576, 6994, True))[0] is None
+        kv_tier_for(_plan(3000), _profile(24576, 6994, True), backend=_nbxt_tier_backend())
+    assert kv_tier_for(_plan(3000, kv=False), _profile(24576, 6994, True), backend=_nbxt_tier_backend())[0] is None
 
 
 def test_the_budget_is_a_ceiling_a_park_allocates_one_slice_not_the_budget():
     """The Dell's review (2026-11-09 21:19): the whole budget allocated at the first park was ~240 GB page-locked on the
     rack. A park of N pages takes one slice (a conversation of the plan), the rest of the budget stays unallocated."""
     cache, s = FakeCache(pages=64), Session()
-    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP)     # 1 MB: ~170 pages possible
+    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())     # 1 MB: ~170 pages possible
     _turn(tier, s, cache, list(range(1, 18)))                  # 2 whole pages
     _turn(tier, s, cache, [900, 901, 902])                     # parked
     assert tier.parked_pages == 2
@@ -222,7 +236,7 @@ def test_a_spilled_conversation_is_never_parked_and_the_spill_takes_what_the_par
     memory/host_spill.py): the spill's share is the budget less what the parked pages hold; a spilled sequence (its
     oldest positions are not in the card's pages) is neither parked nor replaced by a parked continuation."""
     cache, s = FakeCache(), Session()
-    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP)
+    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())
     assert tier.spill_budget() == tier.budget_bytes                     # nothing parked: the whole budget
     _turn(tier, s, cache, list(range(1, 42)))
     _turn(tier, s, cache, list(range(500, 530)))                       # the first conversation parked
@@ -238,7 +252,7 @@ def test_a_served_cache_spills_past_the_plan_s_cache_only_when_the_window_is_lon
     from types import SimpleNamespace
     from neurobrix.core.state.kv_tier import attach_spill
     plan = SimpleNamespace(max_cache_len=100, num_layers=LAYERS, num_kv_heads=H, k_head_dim=D, v_head_dim=D)
-    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP)
+    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())
     off = FakeCache()
     assert "off" in attach_spill(off, None, plan, 1000) and not hasattr(off, "host_spill")
     assert "off" in attach_spill(off, tier, plan, 100) and not hasattr(off, "host_spill")
@@ -258,7 +272,7 @@ def test_the_served_reach_is_the_card_then_the_host_spill_within_the_window():
     from neurobrix.core.state.kv_tier import served_reach
     plan = SimpleNamespace(max_cache_len=100, session_reach=90, num_layers=LAYERS, num_kv_heads=H, k_head_dim=D,
                            v_head_dim=D)
-    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP)
+    tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())
     host = tier.spill_budget() // spill_bytes_per_position(LAYERS, H, D, D)
     assert served_reach(plan, None, 10 ** 6)[0] == 90                    # no tier: the card's reach
     assert served_reach(plan, tier, 80)[0] == 90                          # the window within the card: no spill
@@ -280,7 +294,7 @@ def test_host_pages_are_page_locked_only_beside_a_discrete_card(system_yml):
     assert host_pages_page_locked(_profile_with([True])) is False              # unified memory: the host is the card's
     assert host_pages_page_locked(_profile_with([])) is False                  # no card at all (CPU-only host)
     assert host_pages_page_locked(_profile_with([True, False])) is True        # a discrete card beside an integrated one
-    tier, note = kv_tier_for(_plan(3000), _profile_with([]))
+    tier, note = kv_tier_for(_plan(3000), _profile_with([]), backend=_nbxt_tier_backend())
     assert tier is not None and not tier.pinned and "pageable" in note
 
 
@@ -295,7 +309,7 @@ def test_a_cpu_only_host_parks_a_conversation_without_asking_for_a_gpu_runtime(s
         raise rt.NoGpuRuntime("No GPU runtime found (tried CUDA, ROCm/HIP, Level Zero and Metal).")
     monkeypatch.setattr(rt, "gpu_backend", no_runtime)
     system_yml(1)                                                              # 1 MB of host tier
-    tier, _ = kv_tier_for(_plan(0), _profile_with([]))
+    tier, _ = kv_tier_for(_plan(0), _profile_with([]), backend=_nbxt_tier_backend())
     cache, s = FakeCache(), Session()
     a, b = list(range(1, 42)), list(range(500, 530))
     _turn(tier, s, cache, a)

@@ -3,7 +3,8 @@
 
 Pure arithmetic over the container's declaration (`topology.json` `state`, written by the build: the KV its decoder keeps,
 its layers, key-value heads, k and v head dims, window) and the request. Prism asks it; the engines size what they
-allocate from the plan it produced. Torch-free: Prism and both engines import it.
+allocate from the plan it produced. Torch-free and library-free: Prism and both engines import it, and each branch
+hands in its own width reader where a dtype is priced (`itemsize`: a dtype name -> bytes per element).
 
 A flow that decodes with a component the container declares no state for is refused by name: the state is the
 container's fact, never re-derived from a model's config at run time (the config said 1 500 positions for Whisper's
@@ -11,9 +12,7 @@ decoder; its graph reads a 448-row position table).
 """
 from __future__ import annotations
 
-from typing import List, Any, Dict, Mapping, Optional, Tuple
-
-from nbxtensor.dtype import itemsize as _itemsize
+from typing import List, Any, Callable, Dict, Mapping, Optional, Tuple
 
 
 class StateUndeclared(RuntimeError):
@@ -41,11 +40,11 @@ def kv_declaration(topology: Mapping[str, Any], component_names) -> Optional[Tup
     return decoder, entry
 
 
-def kv_token_bytes(entry: Mapping[str, Any], dtype: str, sequences: int) -> int:
+def kv_token_bytes(entry: Mapping[str, Any], dtype: str, sequences: int, itemsize: Callable[[str], int]) -> int:
     """Bytes one cached position costs across the `sequences` the cache holds at once:
-    layers x key-value heads x (k + v head dims) x the compute dtype's width x sequences."""
+    layers x key-value heads x (k + v head dims) x the compute dtype's width (the caller's `itemsize`) x sequences."""
     return (int(entry["layers"]) * int(entry["kv_heads"]) * (int(entry["k_dim"]) + int(entry["v_dim"]))
-            * _itemsize.itemsize(dtype) * int(sequences))
+            * itemsize(dtype) * int(sequences))
 
 
 #: the prompt positions a cache is sized for beside the generated tokens when the package declares no `prompt_margin`
@@ -155,9 +154,10 @@ def page_tokens(token_bytes_per_layer: int, tile_candidates, granule_bytes: int,
 
 
 def paged_cache_params(num_kv_heads: int, k_head_dim: int, v_head_dim: int, dtype: str, vendor_memory,
-                       cache_bytes: int, tile_candidates) -> Tuple[int, bool]:
+                       cache_bytes: int, tile_candidates, itemsize: Callable[[str], int]) -> Tuple[int, bool]:
     """(positions per page, whether a released page waits for a fence) of a paged KV cache — the one derivation both
-    engines take (step 2): one layer's position bytes from the declared geometry and the compute dtype, the paged read's
+    engines take (step 2): one layer's position bytes from the declared geometry and the compute dtype (its width
+    read by the caller's `itemsize`), the paged read's
     tile candidates, the card's page granule (vendor file memory.state_page_granule_bytes) and the cache's bytes as the
     bound; the release rule is the vendor file's memory.async_release. A key the vendor file does not state is refused
     by name."""
@@ -167,7 +167,7 @@ def paged_cache_params(num_kv_heads: int, k_head_dim: int, v_head_dim: int, dtyp
         raise StateUndeclared(f"ZERO FALLBACK: the executing card's vendor file states no memory."
                               f"{', memory.'.join(missing)} — the paged KV cache's page size and release rule are vendor "
                               f"facts, never assumed")
-    token_bytes = int(num_kv_heads) * (int(k_head_dim) + int(v_head_dim)) * _itemsize.itemsize(dtype)
+    token_bytes = int(num_kv_heads) * (int(k_head_dim) + int(v_head_dim)) * itemsize(dtype)
     tokens = page_tokens(token_bytes, tile_candidates, int(memory["state_page_granule_bytes"]), int(cache_bytes))
     return tokens, bool(memory["async_release"])
 
@@ -189,17 +189,19 @@ def session_prefill_rows(defaults: Mapping[str, Any]) -> int:
     return int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
 
 
-def session_chunk_attention_bytes(rows: int, keys: int, kv_dtype: str, engine: str) -> int:
+def session_chunk_attention_bytes(rows: int, keys: int, kv_dtype: str, engine: str,
+                                  itemsize: Callable[[str], int]) -> int:
     """The ONE reserve a serving session's prefill chunk has for its attention over the cached keys, read by Prism
     (which prices it into the decoder's activations, pytorch/prism/served_prefill.py) and by both engines' KV wrappers
     (which spend it): rows x keys at the item size of the chunk's dense additive mask — the cache's dtype on the
     compiled engine (`engine` "compiled"), float32 on the Triton engine. A plain chunk holds that mask; a chunk over
     positions spilled to host memory holds no such mask and cuts its query rows so its scores fit the same bytes.
-    `rows` and `keys` are the plan's own: `KVCachePlan.prefill_chunk` and `max_cache_len`.
+    `rows` and `keys` are the plan's own: `KVCachePlan.prefill_chunk` and `max_cache_len`; `itemsize` is the calling
+    branch's width reader.
 
     Unpriced, both ran a card out of memory once the plan stopped over-pricing the head (2026-11-10, Qwen3-Coder-30B-A3B
     on two V100-32GB, a 79 931-token turn): the 480 MiB mask of a 4 096-row chunk at 61 440 keys, then the 3.2 GB of
     scores a spilled chunk wrote at one page of rows."""
     if int(rows) <= 0 or int(keys) <= 0:
         raise ValueError(f"session_chunk_attention_bytes: rows {rows}, keys {keys}")
-    return int(rows) * int(keys) * _itemsize.itemsize("float32" if engine == "triton" else kv_dtype)
+    return int(rows) * int(keys) * itemsize("float32" if engine == "triton" else kv_dtype)

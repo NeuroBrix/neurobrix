@@ -1,6 +1,6 @@
 """The hardware facts Prism's time estimate reads, MEASURED (the device's speeds by nbxtensor's backend.device_measure) — ONE code for the
 measuring tool (`tools/profile_facts.py`, the full measurement a committed profile records) and for the first launch on
-a machine (`autodetect`, `ensure_loader_rates`: the quick measurement a generated profile records), so a machine whose
+a machine (`autodetect.ensure_measured_facts`: the quick measurement a generated profile records), so a machine whose
 profile and vendor file carry no measured facts is measured where it runs instead of planned without them (the
 maintainer's S2, 2026-10-27 22:20).
 
@@ -23,7 +23,8 @@ maintainer's S2, 2026-10-27 22:20).
                           per stored dtype, to the card ("device") and to host memory ("host": the host-held path),
                           cold (the shards' pages dropped first) and warm (the same load again)
 
-The Triton branch's Prism: the Triton engine's measures only; the compiled engine's are the PyTorch Prism's.
+The Triton branch's Prism: the Triton engine's measures only; the compiled engine's are the PyTorch Prism's. Each
+engine's are kept under its name in the profile both write (`neurobrix.core.config.engine_facts`).
 """
 from __future__ import annotations
 
@@ -172,7 +173,7 @@ def best_of_unconcluded(times) -> Tuple[int, dict]:
     spread = {"concluded": False, "off_median_s": round(med0, 3), "bound_s": round(med0 + max(off) - med0, 3),
                   "median_s": round(statistics.median(cands[best]), 3), "low_s": round(min(cands[best]), 3),
                   "high_s": round(max(cands[best]), 3), "replays": len(cands[best]),
-                  "measured": _time.strftime("%Y-%m-%d %H:%M:%S %Z")}
+                  "measured": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime())}
     return best, spread
 
 
@@ -212,8 +213,8 @@ def card_facts_in_a_child(index: int) -> dict:
     as its device 0 and opens no context on any other. Reading what the runtime takes on a card means initialising it,
     and a launch holds a context only on the cards its plan names — neither the launching process nor this child may
     open one on every card of the profile for having completed it. The facts are written to the generated profile
-    (`complete_runtime_card_facts`) and READ from it at every later launch. {} when the child cannot answer; a backend
-    that cannot show one card alone is refused by name (`one_device_env`)."""
+    (`engine_facts.complete_runtime_card_facts`, the context under its engine) and READ from it at every later launch.
+    {} when the child cannot answer; a backend that cannot show one card alone is refused by name (`one_device_env`)."""
     import json
     import subprocess
     import sys
@@ -246,27 +247,3 @@ def card_facts_readers(devices):
     copies it kept 564 MiB against 306); the child, which reads the profile's chunk, after it is written."""
     reader = card_facts_reader(devices)
     return (None, reader) if reader is card_facts_in_a_child else (reader, None)
-
-
-def complete_runtime_card_facts(devices, measure) -> dict:
-    """The runtime's total and its own context on each card of a GENERATED profile that states neither
-    (written at generation since 2026-10-27): measured now by `measure(index)` — `card_facts_in_a_child`: autodetect's own reading in its own process, {}
-    when the runtime cannot answer — and set on the device entry. A
-    profile generated before, or at a moment the runtime could not answer, stayed without them for ever and every
-    plan on it was refused by name, telling the user to delete the file (the two-card `default-*` profile of the rack,
-    2026-11-11). Identical cards (one `model`) are measured once: the first card of a model answers for the others
-    (the launch-time cure, 2026-11-19). Returns {"runtime_card_facts": [device indices completed]} or {}."""
-    done, of_model = [], {}
-    for device in devices if measure is not None else ():     # None: no reader at this point (card_facts_readers)
-        if device.get("unified_memory") or device.get("runtime_context_mb") is not None:
-            continue
-        model = device.get("model")
-        facts = of_model.get(model) if model is not None else None
-        if facts is None:
-            facts = measure(int(device.get("index", 0)))
-            if facts and model is not None:
-                of_model[model] = facts
-        if facts:
-            device.update(facts)
-            done.append(int(device.get("index", 0)))
-    return {"runtime_card_facts": done} if done else {}

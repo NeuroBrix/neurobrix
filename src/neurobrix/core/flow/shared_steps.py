@@ -5,12 +5,11 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from nbxtensor.tensor import NBXTensor
 from neurobrix import branch_door as _branch_door
-import logging
 
 
 class VLMSteps:
@@ -71,7 +70,7 @@ class VLMSteps:
             segments.append(("text", seq_len - cursor, None))
         return segments
 
-    def _get_embed_weight(self, comp_name: str) -> Optional[NBXTensor]:
+    def _get_embed_weight(self, comp_name: str) -> Optional[Any]:
         executor = self.ctx.executors.get(comp_name)
         if executor is None:
             return None
@@ -94,46 +93,6 @@ class VLMSteps:
                     and int(tensor.shape[0]) == int(vocab)):
                 return tensor
         return None
-
-
-class AudioSteps:
-    """The steps the compiled `AudioEngine` and the Triton `TritonAudioEngine` ran alike (core/flow/audio.py, triton/flow/audio.py)."""
-
-    def _preprocess_input(self, input_config: Dict, direction: str, stages: List) -> None:
-        """Preprocess input based on modality and preprocessing type."""
-        modality = input_config.get("modality", "audio" if direction == "stt" else "text")
-
-        if modality == "audio":
-            self._preprocess_audio_input(input_config, stages)
-        elif modality == "text":
-            self._preprocess_text_input(input_config)
-
-    def _postprocess_output(self, output_config: Dict, direction: str) -> None:
-        """Postprocess output based on modality."""
-        modality = output_config.get("modality", "text" if direction == "stt" else "audio")
-
-        if modality == "text":
-            self._postprocess_text_output(output_config)
-        elif modality == "audio":
-            self._postprocess_audio_output(output_config)
-
-    def _postprocess_text_output(self, output_config: Dict) -> None:
-        """Decode generated token IDs to text (STT)."""
-        generated_ids = self.ctx.variable_resolver.resolved.get("global.generated_token_ids")
-        if generated_ids is None:
-            return
-
-        tokenizer = self.ctx.modules.get("tokenizer")
-        if tokenizer is not None:
-            from neurobrix.core.module.audio.output_processor import AudioOutputProcessor
-            text = AudioOutputProcessor.decode_tokens(generated_ids, tokenizer)
-        else:
-            text = str(generated_ids)
-
-        variable = output_config.get("variable", "global.transcription")
-        self.ctx.variable_resolver.resolved[variable] = text
-        self.ctx.variable_resolver.resolved["global.transcription"] = text
-        logging.getLogger(__name__).debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")
 
 
 # The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).
@@ -370,7 +329,7 @@ def encode_nopad(tok, text: str, add_special: bool = False) -> List[int]:
 
 
 # encoder_decoder, both branches
-def _maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
+def maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
     """NBX_DECODE_TOPK=<jsonl>: per-step top-4 ids/values + top-2 margin
     of one logits row (numpy), `stage` = "raw" (model logits) or
     "rules" (after the vendor logit rules). Same record shape as the
@@ -387,25 +346,34 @@ def _maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
     rec = {"engine": engine, "stage": stage, "step": int(step),
            "ids": [int(i) for i in top], "vals": [round(v, 6) for v in vals],
            "margin12": round(vals[0] - vals[1], 6)}
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         _json.dump(rec, f)
         f.write("\n")
+
+
+def _nbx_tensor_cls():
+    """Return NBXTensor class if already loaded in this process, without importing nbxtensor."""
+    mod = sys.modules.get("nbxtensor.tensor")
+    return getattr(mod, "NBXTensor", None) if mod is not None else None
 
 
 # The Triton dual_ar and tts_llm handlers' tensor test (an NBXTensor, or anything shaped and typed).
 def _is_tensor(val) -> bool:
     """Check if val is any tensor type."""
-    return isinstance(val, NBXTensor) or (hasattr(val, 'shape') and hasattr(val, 'dtype'))
+    cls = _nbx_tensor_cls()
+    if cls is not None and isinstance(val, cls):
+        return True
+    return hasattr(val, "shape") and hasattr(val, "dtype")
 
 
-# The Triton dual_ar and tts_llm handlers' host read: an NBXTensor is read as float32 through the library.
+# The Triton dual_ar and tts_llm handlers' host read: an NBXTensor is read as float32 through its `.to()` method.
 def float32_host(value):
-    """`value` as a numpy array: an NBXTensor cast to float32 by the library then read with `numpy()`, a numpy array
-    as it is, an object with `detach` through `.detach().cpu().numpy()`, anything else through `np.array`."""
+    """`value` as a numpy array: an NBXTensor cast to float32 then read with `numpy()`, a numpy array as it is,
+    a torch Tensor via `.detach().cpu().numpy()`, or anything else via `np.array`."""
     import numpy as np
-    if isinstance(value, NBXTensor):
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        return value.to(NBXDtype.float32).numpy()
+    cls = _nbx_tensor_cls()
+    if cls is not None and isinstance(value, cls):
+        return value.to("float32").numpy()
     if isinstance(value, np.ndarray):
         return value
     return value.detach().cpu().numpy() if hasattr(value, "detach") else np.array(value)
@@ -517,3 +485,10 @@ def inject_tied_embed_weight(ctx: Any, dec_name: str, embed_weight: Any) -> None
     for tied_name in ("head.weight", "model.token_embed.weight"):
         if tied_name not in weights and f"param::{tied_name}" in tensors:
             weights[tied_name] = embed_weight
+
+
+# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.flow.shared_steps, neurobrix.triton.core.flow.shared_steps),
+# read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__)

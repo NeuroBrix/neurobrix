@@ -37,21 +37,28 @@ from tests.unit.prism.test_the_generation_head_is_priced_at_its_one_row import _
 
 
 def test_the_reserve_is_rows_by_keys_at_the_engines_mask_item_size():
+    from nbxtensor.dtype.itemsize import itemsize as triton_width
     from neurobrix.core.state.price import session_chunk_attention_bytes as reserve
-    assert reserve(4096, 61440, "float16", "compiled") == 503316480 == 480 * 2 ** 20      # the 480 MiB of the failure
-    assert reserve(4096, 61440, "float16", "triton") == 2 * 503316480                      # its mask is float32
-    assert reserve(128, 2048, "float32", "compiled") == 128 * 2048 * 4
+    from neurobrix.pytorch.torch_dtypes import itemsize as width     # each branch hands in its own width reader
+    assert reserve(4096, 61440, "float16", "compiled", width) == 503316480 == 480 * 2 ** 20      # the 480 MiB of the failure
+    assert reserve(4096, 61440, "float16", "triton", triton_width) == 2 * 503316480                # its mask is float32
+    assert reserve(128, 2048, "float32", "compiled", width) == 128 * 2048 * 4
     for bad in ((0, 8), (8, 0)):
         with pytest.raises(ValueError):
-            reserve(*bad, "float16", "compiled")
+            reserve(*bad, "float16", "compiled", width)
 
 
 @pytest.mark.parametrize("mode,itemsize", [("compiled", 2), ("triton", 4)])
 def test_the_decoder_is_priced_the_mask_more_when_the_keys_are_stated(monkeypatch, mode, itemsize):
     solver, c, cfg = _served(monkeypatch, mode)
+    if mode == "triton":
+        from neurobrix.triton.prism import loader as triton_loader
+        prof = profile(V100_16GB, loader=triton_loader)
+    else:
+        prof = profile(V100_16GB)
     at = dataclasses.replace(cfg, seq_len=512)
-    without = solver.solve_smart(c, profile(V100_16GB), at, serve_mode=True, mode=mode)
-    with_keys = solver.solve_smart(c, profile(V100_16GB),
+    without = solver.solve_smart(c, prof, at, serve_mode=True, mode=mode)
+    with_keys = solver.solve_smart(c, prof,
                                    dataclasses.replace(at, prefill_keys=2048, prefill_key_dtype="float16"), serve_mode=True,
                                    mode=mode)
     more = with_keys.component_memory["model"].activation_bytes - without.component_memory["model"].activation_bytes

@@ -21,18 +21,15 @@ Algorithm: Accumulate-and-divide (SwinIR/Swin2SR pattern)
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-from nbxtensor import device as _nbx_device, memory as _nbx_memory
-
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 import json
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from pathlib import Path
 
-from nbxtensor.ops import tiling_sizes as _tsz
+# The tiling sizes are the branch's own (`neurobrix.<side>.tiling_sizes`, asked through the branch door at each read):
+# this file serves both branches' plans and runs, and each branch cuts with its own sizes (red line R34).
+from neurobrix import branch_door as _branch_door
 
 logger = logging.getLogger(__name__)
 
@@ -195,9 +192,9 @@ class TilingEngine:
         """
         if not graph_path.exists() or not profile_path.exists():
             return None
-        with open(graph_path) as f:
+        with open(graph_path, encoding="utf-8") as f:
             graph = json.load(f)
-        with open(profile_path) as f:
+        with open(profile_path, encoding="utf-8") as f:
             profile = json.load(f)
         return cls.from_graph(graph, profile)
 
@@ -309,7 +306,7 @@ class TilingEngine:
         window_alignment = config.get("window_size", 1)
 
         # Overlap: the TilingEngine's proportional law (`tiling_sizes.spatial_overlap`)
-        overlap = _tsz.spatial_overlap(build_size)
+        overlap = _branch_door.module("tiling_sizes").spatial_overlap(build_size)
 
         # Align overlap to window_alignment
         if window_alignment > 1:
@@ -328,7 +325,7 @@ class TilingEngine:
             window_alignment=window_alignment,
         )
 
-    def should_tile(self, input_tensor: torch.Tensor) -> bool:
+    def should_tile(self, input_tensor: Any) -> bool:
         """
         Check if input requires tiling.
 
@@ -366,9 +363,9 @@ class TilingEngine:
 
     def tiled_execute(
         self,
-        input_tensor: torch.Tensor,
-        execute_fn: Callable[[torch.Tensor], torch.Tensor],
-    ) -> torch.Tensor:
+        input_tensor: Any,
+        execute_fn: Callable[[Any], Any],
+    ) -> Any:
         """
         Execute component on tiled input with accumulate-and-divide blending.
 
@@ -473,7 +470,7 @@ class TilingEngine:
         if temporal:     # tiled in time only for a LINEAR temporal map (Prism's gate): a causal decoder never is
             axes.append((self.t_axis_out if down else 2, [_out(p, self.t_scale) for p in t_positions],
                          _out(self.t_tile, self.t_scale)))
-        from nbxtensor.ops.tiles import TileBlend
+        TileBlend = _branch_door.library("nbxtensor.ops.tiles", "TileBlend")
         blend = TileBlend(first_result, out_shape, weight_shape, axes)
         tile_count = 0
         for it, t in enumerate(t_positions):
@@ -516,8 +513,8 @@ class TilingEngine:
         return positions
 
     def _extract_tile(
-        self, input_tensor: torch.Tensor, y: int, x: int, t: Optional[int] = None,
-    ) -> torch.Tensor:
+        self, input_tensor: Any, y: int, x: int, t: Optional[int] = None,
+    ) -> Any:
         """
         Extract a tile from input tensor, padding if at edge.
 
@@ -540,12 +537,12 @@ class TilingEngine:
         ts = self.tile_size
         starts, sizes = ((t, y, x), (self.t_tile, ts, ts)) if t is not None else ((y, x), (ts, ts))
         if _is_nbx_tensor(input_tensor):
-            from nbxtensor.ops.tiles import tile_window
+            tile_window = _branch_door.library("nbxtensor.ops.tiles", "tile_window")
             return tile_window(input_tensor, starts, sizes)
         # The PyTorch engine's own tile, the same window: sliced, edge-replicated on H, W (`replicate` takes one pad
         # pair per spatial dim of the rank: 6 values for a 5-D tile, time never padded), made contiguous (a slice
         # strides across its parent's rows; see `nbxtensor.ops.tiles.tile_window`).
-        import torch
+        torch = _branch_door.library("torch")
         lead = input_tensor.dim() - len(starts)
         tile = input_tensor[(slice(None),) * lead + tuple(slice(s, s + n) for s, n in zip(starts, sizes))]
         pad_h, pad_w = ts - tile.shape[-2], ts - tile.shape[-1]
@@ -598,11 +595,11 @@ def conv3d_chunked(input_tensor, weight, bias=None, stride=1, padding=0, dilatio
     receptive field reads. Chunks of `tiling_sizes.chunk_frames(frame bytes)` output frames."""
     if _is_nbx_tensor(input_tensor):
         # an import that fails here is an error, never a drop to the torch path below (it was `except ImportError: pass`)
-        from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
+        _nbx_conv_wrappers = _branch_door.library("nbxtensor.ops", "conv_wrappers")  # the family the moved names live in (M2 split)
         return _nbx_conv_wrappers.conv3d_chunked_wrapper(input_tensor, weight, bias, stride, padding, dilation,
                                                          transposed, output_padding, groups)
-    import torch
-    import torch.nn.functional as F
+    torch = _branch_door.library("torch")
+    F = _branch_door.library("torch.nn.functional")
 
     def _t(v):
         return tuple(v) if isinstance(v, (list, tuple)) else (v, v, v)
@@ -611,9 +608,10 @@ def conv3d_chunked(input_tensor, weight, bias=None, stride=1, padding=0, dilatio
     dt, dh, dw = _t(dilation)
     kt = weight.shape[2]
     es = input_tensor.element_size()
-    _need, frame = _tsz.conv3d_need(tuple(input_tensor.shape), tuple(weight.shape), (st, sh, sw),
+    tsz = _branch_door.module("tiling_sizes")
+    _need, frame = tsz.conv3d_need(tuple(input_tensor.shape), tuple(weight.shape), (st, sh, sw),
                                    (pt, ph, pw), (dt, dh, dw), es, es)
-    tc = _tsz.chunk_frames(frame)
+    tc = tsz.chunk_frames(frame)
     x = F.pad(input_tensor, (0, 0, 0, 0, pt, pt)) if pt > 0 else input_tensor
     t_out = (x.shape[2] - dt * (kt - 1) - 1) // st + 1
     outs = []
@@ -670,7 +668,7 @@ class OpLevelTilingPlan:
         # `_detect_inplace_unary_candidates`.
         self.inplace_unary: List[Tuple[str, str]] = []
         # Each entry: a rank-5 convolution's op_uid whose one-shot peak exceeds the op's planned
-        # budget (`nbxtensor.ops.tiling_sizes`): it streams its temporal output in chunks. A PLAN
+        # budget (the branch's `tiling_sizes.conv3d_need`): it streams its temporal output in chunks. A PLAN
         # decision — it read the driver's free bytes inside the wrapper (decision 2, 2026-09-29).
         self.conv3d_chunks: List[str] = []
 
@@ -685,9 +683,6 @@ class OpLevelTilingPlan:
         if self.inplace_adds is None:
             self.inplace_adds = []
         self.inplace_adds.append((op_uid, int(reuse_input_index)))
-
-    def add_inplace_unary(self, op_uid: str, op_type: str) -> None:
-        self.inplace_unary.append((op_uid, str(op_type)))
 
     def add_residual_chain(self, spec: Dict[str, Any]) -> None:
         """Register a long-residual-chain spec. See `residual_chains`
@@ -913,8 +908,8 @@ class OpLevelTilingEngine:
         contiguous, and otherwise the ordinary out-of-place op of the
         correct kind runs.
         """
-        from nbxtensor.ops import wrappers as _w
-        from nbxtensor.tensor import NBXTensor as _NBXT
+        _w = _branch_door.library("nbxtensor.ops", "wrappers")
+        _NBXT = _branch_door.library("nbxtensor.tensor", "NBXTensor")
 
         fn_name = OpLevelTilingEngine.INPLACE_SAFE_UNARY[op_type]
         fn = _w.function(fn_name)
@@ -940,7 +935,7 @@ class OpLevelTilingEngine:
                 return fn(x, *args, **kwargs)
 
             if is_torch_tensor(x):
-                import torch.nn.functional as _F
+                _F = _branch_door.library("torch.nn.functional")
                 _tfn = getattr(_F, fn_name, None)
                 if _tfn is not None:
                     if big and x.is_contiguous():
@@ -1090,7 +1085,7 @@ class OpLevelTilingEngine:
         the spatial test and the spec's `shape` / `bytes_fp32` (which set the
         band factor) are read from it. Without it, the DAG's built extents.
         """
-        threshold_bytes = _tsz.residual_chain_min_base_bytes_fp32()
+        threshold_bytes = _branch_door.module("tiling_sizes").residual_chain_min_base_bytes_fp32()
         dag = getattr(graph_executor, '_dag', None)
         if dag is None:
             return []
@@ -1198,7 +1193,6 @@ class OpLevelTilingEngine:
             halo_total = 0
             cur_uid = chain_start_uid
             spatial_h = int(fork_oshape[2]) if len(fork_oshape) >= 3 else 0
-            spatial_w = int(fork_oshape[3]) if len(fork_oshape) >= 4 else 0
             chain_ok = False
             for _ in range(32):  # Safety bound — chain length << 32
                 cur_op = ops_by_uid.get(cur_uid, {})
@@ -1274,7 +1268,7 @@ class OpLevelTilingEngine:
         is created, BEFORE the first execute() so interceptors are in
         place when CompiledSequence is compiled.
         """
-        from nbxtensor.ops.fused_upsample_conv import make_upsample_proxy_interceptor
+        make_upsample_proxy_interceptor = _branch_door.library("nbxtensor.ops.fused_upsample_conv", "make_upsample_proxy_interceptor")
         from neurobrix.kernels.ops.fused_upsample_conv_torch import fused_upsample_conv2d
 
         # The in-place residual adds are Prism's decision, taken at the
@@ -1401,14 +1395,14 @@ class OpLevelTilingEngine:
         # semantics — torch CachingAllocator already handles the alloc
         # pattern efficiently but in-place still saves a transient).
         if self.plan.inplace_adds:
-            from nbxtensor.tensor import NBXTensor
+            NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
 
             def make_inplace_add_interceptor(_reuse_index):
                 def _inplace_add(a, b, alpha=1.0, *args, **kwargs):
                     target = a if _reuse_index == 0 else b
                     other = b if _reuse_index == 0 else a
                     if isinstance(target, NBXTensor):       # its kernel's module needs triton: imported here only
-                        from nbxtensor.ops.elementwise_wrappers import add_inplace_nbx
+                        add_inplace_nbx = _branch_door.library("nbxtensor.ops.elementwise_wrappers", "add_inplace_nbx")
                         return add_inplace_nbx(target, other,
                                                alpha=float(alpha))
                     if not is_torch_tensor(target):
@@ -1420,7 +1414,7 @@ class OpLevelTilingEngine:
                     # Torch path (compiled / sequential modes): `other` cast to the target's dtype where the
                     # promotion keeps the target's (the NBX wrapper's rule); a wider result is the op's own
                     # `torch.add` in a new buffer, never written into the narrower target.
-                    import torch
+                    torch = _branch_door.library("torch")
                     if hasattr(other, 'dtype') and other.dtype != target.dtype:
                         if torch.promote_types(target.dtype, other.dtype) == target.dtype:
                             other = other.to(target.dtype)
@@ -1440,7 +1434,7 @@ class OpLevelTilingEngine:
             # `tiling_sizes.inplace_min_bytes()`, the same figure the in-place adds
             # use. Read at call time from the tensor, never from the DAG -- see the
             # detector's docstring for what happens when it is read from the DAG.
-            _MIN_INPLACE_BYTES = int(_tsz.inplace_min_bytes())
+            _MIN_INPLACE_BYTES = int(_branch_door.module("tiling_sizes").inplace_min_bytes())
 
             def make_inplace_unary_interceptor(_op_type):
                 return OpLevelTilingEngine.build_inplace_unary_interceptor(
@@ -1462,8 +1456,8 @@ class OpLevelTilingEngine:
         chain_specs = OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains(
             graph_executor)
         if chain_specs:
-            from nbxtensor.ops.fused_upsample_conv import BroadcastClonePyroxy
-            from nbxtensor.tensor import NBXTensor
+            BroadcastClonePyroxy = _branch_door.library("nbxtensor.ops.fused_upsample_conv", "BroadcastClonePyroxy")
+            NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
 
             def make_clone_proxy_interceptor(_bcast_dim, _bcast_factor,
                                              _post_clone_shape,
@@ -1480,7 +1474,7 @@ class OpLevelTilingEngine:
                     # semantic explicitly so the downstream view always sees
                     # a strictly contiguous tensor. torch CachingAllocator
                     # handles the materialization without leaking.
-                    import torch as _torch
+                    _torch = _branch_door.library("torch")
                     return input_tensor.clone(
                         memory_format=_torch.contiguous_format)
                 setattr(_clone_proxy, "self_manages_dtype", True)
@@ -1516,10 +1510,10 @@ class OpLevelTilingEngine:
                     # plain NBXTensor -> standard kernel. Its module needs
                     # triton: imported on this branch only.
                     if isinstance(input_tensor, (BroadcastClonePyroxy, NBXTensor)):
-                        from nbxtensor.ops.shape_wrappers import pixel_shuffle_wrapper as nbx_pixel_shuffle
+                        nbx_pixel_shuffle = _branch_door.library("nbxtensor.ops.shape_wrappers", "pixel_shuffle_wrapper")
                         return nbx_pixel_shuffle(input_tensor, int(upscale_factor))
                     # Torch path: native pixel_shuffle (compiled mode).
-                    import torch.nn.functional as F
+                    F = _branch_door.library("torch.nn.functional")
                     return F.pixel_shuffle(input_tensor, int(upscale_factor))
                 setattr(_pixel_shuffle_proxy, "self_manages_dtype", True)
                 return _pixel_shuffle_proxy
@@ -1581,7 +1575,7 @@ class OpLevelTilingEngine:
             and _mode in ("compiled", "sequential", "triton", "triton_sequential")
         )
         if _residual_chains_active:
-            from nbxtensor.ops.residual_chain import ChainSentinel, resolve_chain_weights, band_streamed_chain_nbx
+            ChainSentinel, resolve_chain_weights, band_streamed_chain_nbx = _branch_door.library("nbxtensor.ops.residual_chain", "ChainSentinel", "resolve_chain_weights", "band_streamed_chain_nbx")
             # Pick the chain wrapper for the runtime mode. The torch variant
             # lives in its own module and is imported ONLY on the compiled
             # branch: importing it here unconditionally would pull torch into
@@ -1589,11 +1583,10 @@ class OpLevelTilingEngine:
             # (R33 inventory, 2026-09-03).
             _is_triton_mode = _mode in ("triton", "triton_sequential")
             if _is_triton_mode:
+                _nbx_device, _nbx_memory = _branch_door.library("nbxtensor", "device", "memory")   # the Triton run's peak reading
                 _band_streamed_chain = band_streamed_chain_nbx
             else:
-                from neurobrix.kernels.ops.residual_chain_torch import (
-                    band_streamed_chain_torch,
-                )
+                band_streamed_chain_torch = _branch_door.library("neurobrix.pytorch.kernels.ops.residual_chain_torch", "band_streamed_chain_torch")
                 _band_streamed_chain = band_streamed_chain_torch
             # Per-engine chain registry: chain_id → precomputed merge tensor.
             if not hasattr(self, "_chain_registry"):
@@ -1729,12 +1722,9 @@ class OpLevelTilingEngine:
                                     # Read DeviceAllocator live_bytes
                                     # for triton modes.
                                     if _is_triton_mode:
-                                        _pre = (
-                                            _nbx_memory.memory_allocated(_nbx_device.current())
-                                            / 1024**2
-                                        )
+                                        _pre = _nbx_memory.memory_allocated(_nbx_device.current()) / 1024**2
                                     else:
-                                        import torch as _t_inst
+                                        _t_inst = _branch_door.library("torch")
                                         _pre = (
                                             _t_inst.cuda.memory_allocated()
                                             / 1024**2
@@ -1748,10 +1738,7 @@ class OpLevelTilingEngine:
                                         halo=int(spec_int["halo"]),
                                     )
                                     if _is_triton_mode:
-                                        _post = (
-                                            _nbx_memory.memory_allocated(_nbx_device.current())
-                                            / 1024**2
-                                        )
+                                        _post = _nbx_memory.memory_allocated(_nbx_device.current()) / 1024**2
                                     else:
                                         _post = (
                                             _t_inst.cuda.memory_allocated()
@@ -1815,14 +1802,14 @@ class OpLevelTilingEngine:
                                                   or float(alpha) == 1.0):
                             _target = args[0] if _ridx == 0 else args[1]
                             _other = args[1] if _ridx == 0 else args[0]
-                            from nbxtensor.tensor import NBXTensor as _NBXT_ia
+                            _NBXT_ia = _branch_door.library("nbxtensor.tensor", "NBXTensor")
                             if isinstance(_target, _NBXT_ia):
-                                from nbxtensor.ops.elementwise_wrappers import add_inplace_nbx
+                                add_inplace_nbx = _branch_door.library("nbxtensor.ops.elementwise_wrappers", "add_inplace_nbx")
                                 value = add_inplace_nbx(
                                     _target, _other, alpha=float(alpha))
                             elif (is_torch_tensor(_target)
                                   and is_torch_tensor(_other)):
-                                import torch
+                                torch = _branch_door.library("torch")
                                 if _other.dtype != _target.dtype:
                                     if (torch.promote_types(
                                             _target.dtype, _other.dtype)
@@ -1837,7 +1824,7 @@ class OpLevelTilingEngine:
                         if value is None:
                             if (is_torch_tensor(args[0])
                                     and is_torch_tensor(args[1])):
-                                import torch
+                                torch = _branch_door.library("torch")
                                 value = torch.add(args[0], args[1],
                                                   alpha=float(alpha))
                             else:
@@ -1851,7 +1838,7 @@ class OpLevelTilingEngine:
                     # skipped NBXTensor → triton chain forks never
                     # populated _pending → chain wrapper never fired on
                     # triton (P-TRITON-LIVE-WATERMARK-AUDIT L4b).
-                    from nbxtensor.tensor import NBXTensor as _NBXT
+                    _NBXT = _branch_door.library("nbxtensor.tensor", "NBXTensor")
                     for fork_spec in _node_roles["forks"]:
                         if not (is_torch_tensor(value) or isinstance(value, _NBXT)):
                             continue

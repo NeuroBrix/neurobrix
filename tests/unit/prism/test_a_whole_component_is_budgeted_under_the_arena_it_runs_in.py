@@ -27,6 +27,8 @@ from neurobrix.nbx.container import NBXContainer
 from tests.unit.prism._pinned_machine import (V100_16GB, container_root, impose_rung,
                                               pin_dedicated_card, profile)
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 V100_32GB = {**V100_16GB, "id": "scenario-v100-32gb",
              "devices": [{**V100_16GB["devices"][0], "model": "Tesla V100-SXM2-32GB", "memory_mb": 32768}]}
 def _request():

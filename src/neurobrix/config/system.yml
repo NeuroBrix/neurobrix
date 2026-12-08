@@ -33,7 +33,17 @@ prism:
     batch_size: 2   # CFG batching (positive + negative prompts)
     patch_size: 2   # Standard DiT/Sana patch size
 
-# Dtype widths: config/dtypes.yml (one table, read by core/dtype/itemsize.py and triton/itemsize.py).
+# The expert store (strategy `expert_store`): a routed expert NOT on the card is computed on the host, from its
+# host weights, when the call carries at most this many tokens (decode), so only the activations cross the link;
+# a larger call (prefill) uploads it to the card as before. 0 turns host computation off.
+# PROVENANCE: llama.cpp offloads an op on host-held weights to the GPU only from a batch of 32 tokens
+# (ggml-cuda GGML_OP_OFFLOAD_MIN_BATCH, default 32, https://github.com/ggml-org/llama.cpp/pull/11095); Fiddler
+# (ICLR 2025, https://arxiv.org/abs/2402.07033) computes an off-GPU expert on the CPU at small batch, since moving
+# the activations costs less than moving the weights. Host threads: the profile's cpu.compute_threads (physical cores).
+experts:
+  host_compute_max_tokens: 32
+
+# Dtype widths: each engine's own dtype reader (pytorch/torch_dtypes.py; the library's dtype table on the Triton engine).
 
 # Numerical Stability
 precision: {}

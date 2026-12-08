@@ -11,7 +11,7 @@ QUAL = "nbxtensor.ops.gemv_vec.gemv_vec_kernel"
 
 
 def test_a_lazily_imported_kernel_is_found():
-    code = ("import sys; from neurobrix.kernels import autotune_certify as A; "
+    code = ("import sys; from neurobrix.triton.kernels import autotune_certify as A; "
             f"t = A.census_tuners({{{QUAL!r}: []}}); print({QUAL!r} in t)")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
                        env={"PYTHONPATH": SRC, "PYTHONNOUSERSITE": "1", "CUDA_VISIBLE_DEVICES": "",

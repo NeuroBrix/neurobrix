@@ -148,6 +148,9 @@ tests/*
 # tests/ stay ignored via the `tests/*` rule above.
 !tests/unit/
 !tests/unit/**
+# The release gate (tests/release_gate): run by the release workflow, never by the unit suite.
+!tests/release_gate/
+!tests/release_gate/**
 # the device hooks tests/conftest.py registers (the library's own file, carried by the engine's suite)
 !tests/_no_device.py
 !tests/integration/
@@ -159,8 +162,10 @@ tests/*
 tests/unit/**/__pycache__/
 tests/integration/**/__pycache__/
 tests/nbxtensor_backend_conformance/**/__pycache__/
+tests/release_gate/**/__pycache__/
 tests/unit/**/*.pyc
 tests/integration/**/*.pyc
+tests/release_gate/**/*.pyc
 !tests/regression/test_upscale_offbuild.py
 !tests/regression/pytest.ini
 # Unit tests — tracked explicitly (same policy as the regression harness).

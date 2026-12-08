@@ -6,6 +6,8 @@ import logging
 import pytest
 import yaml
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 
 @pytest.fixture(autouse=True)
 def _a_gpu_machine(monkeypatch):
@@ -75,6 +77,7 @@ def test_pytorch_modes_never_touch_triton_only_profile_keys_on_bucketless_profil
     from neurobrix import branch_door
     from neurobrix.cli.engine_choice import choose_engine, declare_for
     from neurobrix.core.runtime import engines
+    from neurobrix.core.config import engine_facts
     from neurobrix.pytorch.prism import autodetect, facts_probe as P, host_footprint
 
     def _forbid_triton(*args, **kwargs):
@@ -129,9 +132,7 @@ def test_pytorch_modes_never_touch_triton_only_profile_keys_on_bucketless_profil
     monkeypatch.setattr(autodetect, "generated_profile", lambda hid: prof_path if hid == hw_id else None)
     monkeypatch.setattr(autodetect.other_card_models, "from_siblings", lambda path, data, devices: {})
     monkeypatch.setattr(P, "card_facts_readers", lambda devices: ({}, {}))
-    monkeypatch.setattr(P, "complete_runtime_card_facts", lambda devices, now: {})
-    monkeypatch.setattr(autodetect.kept, "chunk_owed", lambda dev, first, idx: False)
-    monkeypatch.setattr(autodetect.kept, "sweep_chunks", lambda devices, first, measured_of, q, replay: {})
+    monkeypatch.setattr(engine_facts, "complete_runtime_card_facts", lambda devices, now, engine: {})
     monkeypatch.setattr(P, "copies", lambda copy_bytes, copy_reps: {"h2d_gbps": 12.0, "d2h_gbps": 12.0})
     monkeypatch.setattr(P, "gemv_gbps", lambda t, eng, k, n, reps: 100.0)
     monkeypatch.setattr(
@@ -209,9 +210,9 @@ def test_triton_plan_on_ada_is_planned_not_refused_and_logs_uncertified_once(cap
         assert pt_mb.deferred_drain_policy_of(mem, profile_label=f"nvidia/{arch}") == (0, 0, 0, 1 << 30)
 
 
-def test_compiled_conv3d_on_ada_is_priced_not_refused_and_logs_uncertified_once(caplog):
-    """A2 E2E: a conv3d --compiled plan on ada.yml (no compiled_conv3d_workspace_*) returns 0 extra
-    workspace without refusal and logs the uncertified conv3d warning ONCE per profile."""
+def test_compiled_conv3d_on_ada_is_priced_by_the_cuda_policy_not_refused(caplog):
+    """A2 E2E: a conv3d --compiled plan on ada.yml (which states no compiled_conv3d_workspace_*) returns 0 extra
+    workspace without refusal: cuDNN's workspace is the CUDA policy (config/vendors/policies.yml), nothing uncertified."""
     from types import SimpleNamespace
     from neurobrix.pytorch.prism import PrismSolver, op_workspace as pt_ow
     from neurobrix.triton.prism import op_workspace as tr_ow
@@ -233,7 +234,26 @@ def test_compiled_conv3d_on_ada_is_priced_not_refused_and_logs_uncertified_once(
 
     assert ws1 == 0 and ws2 == 0
     conv3d_warnings = [r for r in caplog.records if "compiled_conv3d_workspace" in r.getMessage()]
-    assert len(conv3d_warnings) == 1, [r.getMessage() for r in conv3d_warnings]
+    assert not conv3d_warnings, [r.getMessage() for r in conv3d_warnings]
+
+    # the control: an Ada card that measured its conv3d workspace is priced by the same hook at max(floor, fraction x
+    # input), so a hook that always answered 0 is red
+    from neurobrix import branch_door
+    from neurobrix.core.config.loader import vendor_profile_for_device
+    from neurobrix.pytorch.prism import hardware_facts as pt_hf
+    chosen = branch_door._CHOSEN[0]
+    branch_door._CHOSEN[0] = "pytorch"
+    try:
+        pt_hf.declare([{"brand": "nvidia", "architecture": "ada", "compute_capability": "8.9", "memory_mb": 12288,
+                        "measured": {"memory": {"compiled_conv3d_workspace_floor_bytes": 4 << 20,
+                                                "compiled_conv3d_workspace_input_fraction": 0.5}}}],
+                      vendor_profile_for_device)
+        hook = solver._conv3d_workspace(prof)
+        assert hook((1, 96, 3, 64, 64), (96, 96, 3, 3, 3), {}, 2, 2) == 4 << 20                 # the floor
+        assert hook((1, 128, 8, 128, 128), (128, 128, 3, 3, 3), {}, 2, 2) == 128 * 8 * 128 * 128  # half its input
+    finally:
+        pt_hf.forget()
+        branch_door._CHOSEN[0] = chosen
 
     # Both twins agree on all uncertified NVIDIA profiles
     for arch in ("ada", "turing", "blackwell", "blackwell_consumer", "pascal", "maxwell"):
@@ -284,7 +304,7 @@ def _ada_12gb_profile_spec():
             "model": "NVIDIA GeForce RTX 4070",
             "memory_mb": 12288,
             "runtime_total_mb": 12000,
-            "runtime_context_mb": 306,
+            "runtime_context_mb": {"compiled": 306, "triton": 306},
             "compute_capability": "8.9",
             "supports_dtypes": ["float32", "float16", "bfloat16"],
             "architecture": "ada",
@@ -424,10 +444,10 @@ def _build_synthetic_conv3d_video_container(root):
 
 def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_path, monkeypatch, caplog):
     """C1a: card-less FULL PrismSolver.solve(--triton) for a realistic LLM on a synthetic 12 GB Ada
-    (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan with 0 drain cliff
-    and logs the uncertified drain warning (including 'slower until measured') strictly once."""
+    (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan. ada.yml states no drain cliff: the
+    policy's fraction of the card's memory holds it (config/vendors/policies.yml); the pressure floor, measured once on a
+    card and not yet measured, is the one uncertified key, logged strictly once."""
     import nbxtensor.backend.host_memory as hm
-    from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.core.config.loader import get_vendor_config
     import neurobrix.triton.prism.host_footprint as tr_hf
     import neurobrix.triton.prism.loader as tr_loader
@@ -455,7 +475,6 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
     monkeypatch.setattr(hm, "memory_state", lambda: st)
     monkeypatch.setattr(tr_hf, "process_footprint_now", lambda: 0)
     monkeypatch.setattr(tr_solver, "read_device_sharing", lambda _i: dr)
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _i: 11694))
 
     container = _build_synthetic_llm_container(tmp_path)
     with caplog.at_level(logging.WARNING, logger="neurobrix.triton.prism.memory_budget"):
@@ -468,21 +487,22 @@ def test_full_prism_solve_triton_llm_on_12gb_ada_succeeds_without_refusal(tmp_pa
 
     assert plan.strategy == "single_gpu", (plan.strategy, plan.selection_reason)
     assert plan.execution_door is None
-    assert plan.deferred_drain_cliffs == {"cuda:0": 0}
-    assert plan.components["model"].deferred_drain_cliff_bytes == 0
+    from neurobrix.triton.prism import hardware_facts
+    cliff = int(hardware_facts.policies()["memory.deferred_drain_cliff_bytes"]["fraction_of_device_memory"]
+                * (spec["devices"][0]["memory_mb"] << 20))
+    assert plan.deferred_drain_cliffs == {"cuda:0": cliff}
+    assert plan.components["model"].deferred_drain_cliff_bytes == cliff
     assert plan.component_memory["model"].weight_bytes > 0
     assert plan.component_memory["model"].activation_profiled is True
-    drain_warnings = [r.getMessage() for r in caplog.records if "deferred_drain_cliff_bytes" in r.getMessage()]
-    assert len(drain_warnings) == 1, drain_warnings
-    assert "slower until measured" in drain_warnings[0]
+    drain_warnings = [r.getMessage() for r in caplog.records if "deferred_drain_" in r.getMessage()]
+    assert len(drain_warnings) == 1 and "deferred_drain_floor_bytes" in drain_warnings[0], drain_warnings
 
 
 def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_refusal(tmp_path, monkeypatch, caplog):
     """C1b: card-less FULL PrismSolver.solve(--compiled) for a realistic conv3d video model on a
-    synthetic 12 GB Ada (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan
-    and logs the uncertified conv3d workspace warning strictly once."""
+    synthetic 12 GB Ada (sm_89) GPU backed by the real merged ada.yml profile returns a valid plan; ada.yml states no
+    conv3d workspace and the CUDA policy prices none (cuDNN), so nothing is logged uncertified."""
     import neurobrix.core.host_memory as hm
-    from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.core.config.loader import get_vendor_config
     import neurobrix.pytorch.prism.host_footprint as pt_hf
     import neurobrix.pytorch.prism.loader as pt_loader
@@ -490,8 +510,8 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     import neurobrix.pytorch.prism.solver as pt_solver
 
     ada_mem = get_vendor_config("nvidia", "ada")["memory"]
-    assert ada_mem.get("compiled_conv3d_workspace_floor_bytes") is None
-    assert ada_mem.get("compiled_conv3d_workspace_input_fraction") is None
+    assert ada_mem.get("compiled_conv3d_workspace_floor_bytes") == 0          # the CUDA policy
+    assert ada_mem.get("compiled_conv3d_workspace_input_fraction") == 0.0
 
     pt_ow._UNCERTIFIED_CONV3D_LOGGED.clear()
     monkeypatch.delenv("NBX_PRISM_BUDGET_MB", raising=False)
@@ -510,7 +530,6 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     monkeypatch.setattr(hm, "memory_state", lambda: st)
     monkeypatch.setattr(pt_hf, "process_footprint_now", lambda: 0)
     monkeypatch.setattr(pt_solver, "read_device_sharing", lambda _i: dr)
-    monkeypatch.setattr(DeviceAllocator, "free_memory_mb", staticmethod(lambda _i: 11694))
 
     container = _build_synthetic_conv3d_video_container(tmp_path)
     with caplog.at_level(logging.WARNING, logger="neurobrix.pytorch.prism.op_workspace"):
@@ -526,7 +545,7 @@ def test_full_prism_solve_compiled_conv3d_video_on_12gb_ada_succeeds_without_ref
     assert plan.component_memory["vae_decoder"].activation_profiled is True
     assert plan.component_memory["vae_decoder"].peak_op_uid in ("conv_in", "conv_mid")
     conv3d_warnings = [r.getMessage() for r in caplog.records if "compiled_conv3d_workspace" in r.getMessage()]
-    assert len(conv3d_warnings) == 1, conv3d_warnings
+    assert not conv3d_warnings, conv3d_warnings
 
 
 def test_conv3d_workspace_half_stated_profile_is_still_refused():
@@ -574,7 +593,9 @@ def test_uncertified_warnings_are_emitted_at_default_cli_verbosity(quiet_default
     try:
         tr_mb._UNCERTIFIED_DRAIN_LOGGED.clear()
         pt_ow._UNCERTIFIED_CONV3D_LOGGED.clear()
-        ada_mem = get_vendor_config("nvidia", "ada")["memory"]
+        # a memory section that states neither (ada's file, without the CUDA policy's conv3d workspace)
+        ada_mem = {k: v for k, v in get_vendor_config("nvidia", "ada")["memory"].items()
+                   if not k.startswith("compiled_conv3d_workspace")}
         tr_mb.deferred_drain_policy_of(ada_mem, profile_label="nvidia/ada")
         pt_ow.conv3d_workspace_bytes(ada_mem, 1024 * 1024, profile_label="nvidia/ada")
     finally:

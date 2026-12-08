@@ -304,7 +304,7 @@ class ExecutorFactory:
                 f"Re-import the model with: neurobrix import ..."
             )
 
-        with open(manifest_path) as f:
+        with open(manifest_path, encoding="utf-8") as f:
             manifest = json.load(f)
 
         family = manifest.get("family")
@@ -447,6 +447,11 @@ class ExecutorFactory:
         # An expert store on a unified device maps its routed experts from the container's files
         # (Prism `ComponentAllocation.expert_files`, `core/runtime/expert_files.py`).
         executor._expert_files = bool(getattr(allocation, "expert_files", False))
+        # ... and an expert store on a discrete card pins its experts up to this many MB, the rest read from the files
+        # (Prism `ComponentAllocation.expert_host_pinned_mb`; None: every routed expert loaded and pinned)
+        executor.expert_host_pinned_mb = getattr(allocation, "expert_host_pinned_mb", None)
+        executor.expert_host_homes = getattr(allocation, "expert_host_homes", None)
+        executor.expert_frequency = getattr(allocation, "expert_frequency", None)
 
         # LAZY LOADING: Only load weights if skip_weights=False
         if not skip_weights:

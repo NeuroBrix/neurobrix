@@ -48,7 +48,7 @@ def test_the_recorded_shape_is_swapped_once(which):
     if which == "triton":
         from neurobrix.triton.sequence import TritonSequence as cls
     else:
-        from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence as cls
+        from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence as cls
     shapes, tensors = _compile_twice(cls)
     assert shapes == [[4096, 10240], [4096, 10240]], (
         f"{which}: the recorded shape went {shapes} over two compiles — it flipped back on the second")
@@ -56,7 +56,7 @@ def test_the_recorded_shape_is_swapped_once(which):
 
 
 def test_the_shadow_shapes_a_stamped_weight_as_its_file():
-    from neurobrix.kernels import census
+    from neurobrix.triton import census
     tensors, _, _ = _dag()
     tensors["param::w"].update({"shape": [4096, 10240], "pretransposed": True})   # after a compile
     captured = {}

@@ -54,16 +54,11 @@ memory:
   # and norms run in one kernel pass with no full-size intermediate: none observed in the per-op live probes of the Wan
   # and mochi causal-VAE chunks on V100 (2026-10-17, nbx/tmp/stream_tri_mem.py). An empty table: nothing beyond the price.
   compiled_op_workspace: {}
-  # The compiled engine's allocator retention (core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): null — CUDA's caching
+  # The compiled engine's allocator retention (pytorch/core/runtime/graph/compiled_sequence.py `_release_from`, `_kill`): null — CUDA's caching
   # allocator splits its segments and reuses a freed block for any request that fits a free range; the V100 per-op
   # measured from Open-Sora-v2's VAE (native, 2026-10-23) held the
   # live set within 0.38 GB at every op, nothing retained beyond it.
   compiled_allocator_retention: null
-  # The state engine's pages (docs/design/state-engine.md §4.3, core/state/price.page_tokens): a page of one layer is
-  # raised to at least this many bytes. Each layer's pool is one contiguous allocation, so the granule that matters is
-  # the global-memory transaction a page row is read in: 128-byte lines (NVIDIA CUDA C++ Best Practices Guide,
-  # "Coalesced Access to Global Memory": a warp's accesses are served by 32-byte segments of 128-byte cache lines).
-  state_page_granule_bytes: 128
   # A released page returns to the pool at once: kernels on one stream run in issue order, so a page granted again is
   # written only after the reads already issued against it (CUDA Programming Guide, "Streams": operations in a stream
   # execute in order). core/state/pages.PagePool(async_release=...).
@@ -73,19 +68,11 @@ memory:
   # Exact-size hits only, as measured on Volta (volta.yml, 2026-10-22).
   alloc_pool_fit_slack_fraction: 0.0
 
-  # Triton deferred-free queue policy (audit #2 F1, P-TRITON-LIVE-SET).
-  # PRESSURE-SENSITIVE: always drain at `cliff` (throughput ceiling — no
-  # runtime regression when the device has headroom), drain EARLY (queue >=
-  # floor) only when a throttled driver-free probe shows the device within
-  # `pressure_reserve` of capacity (avoids OOM; a slower run that fits beats
-  # an OOM). reserve <= 0 or keys absent -> cliff-only (prior behavior).
-  deferred_drain_cliff_bytes: 2000000000          # 2 GB — throughput ceiling
-  deferred_drain_floor_bytes: 268435456           # 256 MiB — pressure floor
-  deferred_drain_pressure_reserve_bytes: 6442450944  # 6 GiB free -> under pressure
-  deferred_drain_freecheck_interval: 8            # min ops between free probes
-
-# SMEM budget safety factor — see volta.yml comment.
-sdpa_smem_safety: 0.7
+  # Triton deferred-free queue policy (memory.deferred_drain_*): not stated. The figures once here were Volta's
+  # (cliff 2 GB, floor 256 MiB, reserve 6 GiB, interval 8, copied byte for byte), never measured on this family. The
+  # cliff and the pressure reserve resolve from config/vendors/policies.yml (fractions of the device's memory); the
+  # floor and the free-check interval are measured once on a card of the family, until then absent by name
+  # (triton/prism/memory_budget.deferred_drain_policy_of).
 
 # Hopper has full precision support
 precision:

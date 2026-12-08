@@ -19,6 +19,7 @@ Torch-free (Prism imports it).
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 _MIB = 1024 * 1024
 
@@ -69,7 +70,7 @@ def chunk_plan(memory: Dict[str, Any], budget: int, batch: int, heads: int, tq: 
     """(slices per chunk, query rows per chunk), or None when the whole attention's scores fit the budget
     (`tiling_sizes.sdpa_chunk_plan`). A chunk is sized at the budget shared by the chunks in flight. Refused by name
     when one slice of one row block exceeds that share."""
-    from nbxtensor.ops.tiling_sizes import sdpa_chunk_plan, sdpa_scores_bytes
+    from neurobrix.pytorch.tiling_sizes import sdpa_chunk_plan, sdpa_scores_bytes
     if sdpa_scores_bytes(batch, heads, tq, tk) <= budget:
         return None
     block = int(memory["sdpa_math_min_chunk_rows"])
@@ -85,7 +86,7 @@ def chunk_plan(memory: Dict[str, Any], budget: int, batch: int, heads: int, tq: 
 def scratch_bytes(memory: Dict[str, Any], budget: Optional[int], batch: int, heads: int, tq: int, tk: int) -> int:
     """The scores the compiled attention holds while it runs: none where the device writes none; the whole scores
     where they fit the budget; one chunk's otherwise."""
-    from nbxtensor.ops.tiling_sizes import sdpa_scores_bytes
+    from neurobrix.pytorch.tiling_sizes import sdpa_scores_bytes
     if budget is None:
         return 0
     plan = chunk_plan(memory, budget, batch, heads, tq, tk)
@@ -97,7 +98,7 @@ def scratch_bytes(memory: Dict[str, Any], budget: Optional[int], batch: int, hea
 
 def keys_met(tk: int, keys_upto: Optional[int]) -> range:
     """The key lengths an attention meets: its own `tk` alone, or — a serving session's prefill chunk, which attends over
-    the cache's keys gathered as whole pages (`nbxtensor.memory.paged_kv.chunk_attention`) — every length from its own
+    the cache's keys gathered as whole pages — every length from its own
     rows up to the cache's reach `keys_upto` as the session grows. Prism prices the dearest of them: priced at its own
     rows, Qwen3-Coder-30B-A3B's 1 024-row chunk wrote 256 MB of scores over 2 048 cached keys on a V100-32GB where the
     plan held room for those of 1 024."""
@@ -113,15 +114,13 @@ def compiled_scratch(memory: Optional[Dict[str, Any]], budget: Optional[int]):
     and the stacked ones are held together, twice the gathered keys and values; once stacked, the attention runs beside
     them. Priced at the dearest key length the chunk meets (`keys_met`). The chunk's dense mask is its own reserve
     (`served_prefill.chunk_mask_bytes`), never here; the Triton engines price their own gather (`triton_scratch`)."""
-    from nbxtensor.dtype import itemsize as _itemsize
-
     def scratch(b, h, tq, tk, D=None, Dv=None, Hk=None, keys_upto=None, key_dtype=None, **_):
         if not keys_upto:
             return scratch_bytes(memory, budget, b, h, tq, tk)
         if key_dtype is None:
             raise ValueError("ZERO FALLBACK: a served prefill chunk over the cached keys states no cache dtype "
                              "(InputConfig.prefill_key_dtype): the keys and values it gathers are priced at it")
-        per_key = int(b) * int(Hk or h) * (int(D) + int(Dv)) * _itemsize.itemsize(key_dtype)
+        per_key = int(b) * int(Hk or h) * (int(D) + int(Dv)) * _dtypes().itemsize(key_dtype)
         lengths = keys_met(tk, keys_upto)
         # beside the scores at each key length it meets; a device that writes none holds the gathered keys alone
         beside = (max(per_key * n + scratch_bytes(memory, budget, b, h, tq, n) for n in lengths)

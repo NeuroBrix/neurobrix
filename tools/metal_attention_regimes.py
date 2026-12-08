@@ -149,7 +149,7 @@ def main() -> int:
     dtypes = [np.dtype(d.strip()) for d in args.dtype.split(",") if d.strip()]
     cleared = clear_caches()
 
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/_nbxtensor_host.py)
+    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
 
     from nbxtensor.backend import launcher
     launcher.install()

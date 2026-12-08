@@ -2,98 +2,33 @@
 measured fact is kept once measured and never paid twice; a measure that cannot conclude keeps its best figure with its
 spread, and is replaced by one that concludes).
 
-Four facts, each measured by a primitive of the library and kept by the engine on the machine's generated profile:
-the expandable pool's chunk of each card model (`set_chunk`, `sweep_chunks`), the weight reader's width after a load
-(`note_read_width`, `kept_read_width`), and the reload rate of a stored dtype with its spread when its draws did not
-agree (`reload_may_be_written`, `put_reload`). The profile's file, its directory and the active hardware id are
-`autodetect`'s: read there at each call, never copied here.
+The compiled engine's facts, measured on its own runtime (torch) and kept on the machine's generated profile: the
+weight reader's width after a load (`note_read_width`, `kept_read_width`), and the reload rate of a stored dtype with
+its spread when its draws did not agree (`reload_may_be_written`, `put_reload`). Each is kept under the torch release
+that measured it (`library_key`); the Triton engine's facts in the same profile are kept, keyed and judged by the
+Triton Prism, never here (the expandable pool's chunk is one of them: a compiled launch reads none). The profile's
+file, its directory and the active hardware id are `autodetect`'s: read there at each call, never copied here.
 """
 from __future__ import annotations
 
 import functools
 import os
 import platform
-import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 import yaml
 
-
-def set_chunk(block: dict, measured) -> None:
-    """A sweep's answer, (chunk, spread) as `facts_probe.sweep_chunk` gives it, into a device's measured block: an
-    unconcluded sweep's best candidate with its spread beside it (`vmm_chunk_spread`), never a 0 written as if measured
-    (row 167); 0 only for a device with no VMM."""
-    chunk, spread = measured
-    block["vmm_chunk_bytes"] = int(chunk or 0)
-    block["vmm_chunk_under"] = card_key()          # what it was measured under: another driver or library measures again
-    if spread is not None:
-        block["vmm_chunk_spread"] = dict(spread)
-    else:
-        block.pop("vmm_chunk_spread", None)
-
-
-def chunk_owed(device: dict, own: dict, position: int) -> bool:
-    """Whether the card at `position` of the profile's devices owes a chunk sweep: its block states no chunk AND the
-    library's rule answers none for its memory class (`facts_probe.ruled_chunk`, the card's own index, card 0 for the
-    first). A class the rule answers is READ by the allocator and never swept (first-launch fact page line 1)."""
-    from neurobrix.pytorch.prism import facts_probe as P
-    if "vmm_chunk_bytes" in own:
-        return False
-    return P.ruled_chunk(0 if position == 0 else int(device.get("index", position)), device.get("memory_mb")) is None
-
-
-def _models_to_sweep(devices, first, measured_of) -> Dict[Any, int]:
-    """{card model: the index of the card to sweep it on} for every model of the profile whose block states no chunk:
-    card 0 for card 0's model, else the model's first card (by its `index`)."""
-    todo: Dict[Any, int] = {}
-    for i, d in enumerate(devices):
-        own = first if d.get("model") == devices[0].get("model") else measured_of(d)
-        if "vmm_chunk_bytes" in own or d.get("model") in todo or not chunk_owed(d, own, i):
-            continue
-        if i and "index" not in d:
-            raise ValueError(f"profile {d.get('model')!r}: a device of this card model has no 'index' fact, so its "
-                             f"expandable-pool chunk cannot be measured on its own card; add 'index' to every device "
-                             f"of the profile's devices list")
-        todo[d.get("model")] = 0 if i == 0 else int(d["index"])
-    return todo
-
-
-def sweep_chunks(devices, first, measured_of, q, replay) -> Dict[Any, Any]:
-    """{card model: its chunk sweep's (chunk, spread)} for every model of the profile whose block states no chunk: each
-    swept on ITS OWN first card (every replay child sees that card alone), the models SIDE BY SIDE, a thread each;
-    identical cards answer once. The rack's fresh 4-card home ran its 48 replay children one after another: 1024 s of
-    its 1236 s to ready (py-spy, 2026-11-19)."""
-    from concurrent.futures import ThreadPoolExecutor
-    from neurobrix.pytorch.prism import facts_probe as P
-    todo = _models_to_sweep(devices, first, measured_of)
-    if not todo:
-        return {}
-
-    def sweep(item):
-        model, index = item
-        ahead = replay[0] if replay and model == devices[0].get("model") else None
-        return model, P.sweep_chunk(index, q["vmm_reps"], q["vmm_ks"], off_first=ahead)
-    with ThreadPoolExecutor(max_workers=len(todo)) as pool:
-        return dict(pool.map(sweep, todo.items()))
+from neurobrix.core.config import engine_facts
 
 
 @functools.lru_cache(maxsize=None)
 def library_key() -> str:
-    """The nbxtensor a fact was measured with: its version, and its commit when it is imported from a source tree (a
-    dev install, whose version string does not move between commits: the reader's growth rule changed five times in
-    one week under 0.1.11). A source tree whose commit cannot be read keys this process only: nothing kept under it is
-    reused by another process."""
-    import nbxtensor
-    version = str(nbxtensor.__version__)
-    here = Path(nbxtensor.__file__).resolve().parent
-    for up in (here, *here.parents):
-        if (up / ".git").exists():
-            r = subprocess.run(["git", "-C", str(up), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
-            return f"{version}+{r.stdout.strip()}" if r.returncode == 0 and r.stdout.strip() else \
-                f"{version}+unread commit, process {os.getpid()}"
-    return version
+    """The runtime a compiled fact was measured with: torch and its release (`torch.__version__`, which carries the
+    build's commit for a source build). The Triton engine's facts are keyed by its own library, in the Triton Prism."""
+    import torch
+    return f"torch {torch.__version__}"
 
 
 @functools.lru_cache(maxsize=None)
@@ -106,19 +41,19 @@ def driver_key() -> str:
     if root.is_dir():
         for dev in root.iterdir():
             try:
-                if not (dev / "class").read_text().strip().startswith("0x03") or not (dev / "driver").exists():
+                if not (dev / "class").read_text(encoding="utf-8").strip().startswith("0x03") or not (dev / "driver").exists():
                     continue
                 module = (dev / "driver" / "module").resolve().name
                 stated = Path("/sys/module") / module / "version"
-                found.add(f"{module} {stated.read_text().strip() if stated.exists() else '(no version stated)'}")
+                found.add(f"{module} {stated.read_text(encoding='utf-8').strip() if stated.exists() else '(no version stated)'}")
             except OSError:
                 continue
     return ", ".join(sorted(found)) if found else f"{platform.system()} {platform.release()} {platform.version()}"
 
 
 def card_key() -> Dict[str, str]:
-    """What a card fact (the expandable pool's chunk) and a reload rate were measured under: the driver and the
-    library. A fact kept under another is measured again (`drop_stale`)."""
+    """What a compiled reload rate was measured under: the driver and the runtime (`library_key`). A fact kept under
+    another is measured again (`drop_stale`)."""
     return {"driver": driver_key(), "library": library_key()}
 
 
@@ -131,7 +66,7 @@ def storage_key(source) -> str:
     major, minor = os.major(st.st_dev), os.minor(st.st_dev)
     where = f"device {major}:{minor}"
     try:
-        with open("/proc/self/mountinfo") as f:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
             for line in f:
                 fields = line.split()
                 if len(fields) > 2 and fields[2] == f"{major}:{minor}" and "-" in fields:
@@ -144,7 +79,7 @@ def storage_key(source) -> str:
     if block.exists():
         for model in (block.resolve() / "device" / "model", block.resolve().parent / "device" / "model"):
             if model.exists():
-                where += f", {model.read_text().strip()}"
+                where += f", {model.read_text(encoding='utf-8').strip()}"
                 break
     return where
 
@@ -157,30 +92,24 @@ def read_key(source) -> str:
             f"kernel {platform.system()} {platform.release()}")
 
 
-#: the facts `drop_stale` drops with a stale key, per block
-_CHUNK_FACTS = ("vmm_chunk_bytes", "vmm_chunk_spread", "vmm_chunk_under")
-_RELOAD_FACTS = ("weight_reload_gbps", "weight_reload_spread", "weight_reload_source", "weight_reload_under")
+#: the engine whose facts this Prism measures, keeps and judges in the profile both Prisms write (the Triton engine's:
+#: the Triton Prism's; `neurobrix.core.config.engine_facts`)
+OWN_ENGINE = "compiled"
 
 
 def drop_stale(data: dict) -> list:
-    """Drops from a generated profile's content `data` the kept facts measured under another driver or library than
-    this process's (`card_key`), so the launch measures them again (qa on 1215, the coordinator's decision: the chunk
-    and the reload rates were kept by card model alone and copied into every sibling profile): each device's chunk
-    (`vmm_chunk_bytes` with its spread, keyed by `vmm_chunk_under`), the host's reload rates (keyed by
-    `weight_reload_under`), and a reader width kept with no key. A fact with no key is stale. Returns what was dropped,
-    worded for the launch's account."""
+    """Drops from a generated profile's content `data` the kept facts measured under another driver or runtime than
+    this process's (`card_key`), so the launch measures them again (qa on 1215, the coordinator's decision: the reload
+    rates were kept by card model alone and copied into every sibling profile): the compiled engine's reload rates
+    (keyed by `weight_reload_under.<engine>`), and a reader width kept with no key. A fact with no key is stale. Each
+    engine's rates carry their own key, and this Prism judges its own engine's only (`OWN_ENGINE`): the Triton
+    Prism's cleanup and this one never drop each other's facts in the profile both write. A fact each engine measures
+    for itself kept with no engine is no engine's, dropped too (`engine_facts.drop_unkeyed`). Returns what was
+    dropped, worded for the launch's account."""
     key, dropped = card_key(), []
-    for i, d in enumerate(data.get("devices") or []):
-        m = d.get("measured") or {}
-        if "vmm_chunk_bytes" in m and m.get("vmm_chunk_under") != key:
-            dropped.append(f"card {d.get('index', i)}: vmm_chunk_bytes measured under {m.get('vmm_chunk_under') or 'no key'}")
-            for k in _CHUNK_FACTS:
-                m.pop(k, None)
     host = data.get("host_measured") or {}
-    if host.get("weight_reload_gbps") and host.get("weight_reload_under") != key:
-        dropped.append(f"host: weight_reload_gbps measured under {host.get('weight_reload_under') or 'no key'}")
-        for k in _RELOAD_FACTS:
-            host.pop(k, None)
+    dropped += engine_facts.drop_stale_reloads(host, OWN_ENGINE, key)
+    dropped += engine_facts.drop_unkeyed(data)
     if isinstance(host.get("weight_read"), dict) and "workers" in host["weight_read"]:
         dropped.append("host: weight_read kept with no key")
         host.pop("weight_read")
@@ -212,12 +141,12 @@ def kept_read_width(hardware_id: Optional[str], source=None) -> Optional[int]:
     path = _profile_path(hardware_id)
     if path is None or source is None:
         return None
-    kept = _kept_widths(yaml.safe_load(path.read_text()) or {}).get(read_key(source)) or {}
+    kept = _kept_widths(yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(read_key(source)) or {}
     return int(kept["workers"]) if kept.get("workers") else None
 
 
 def note_read_width(hardware_id: Optional[str], measured: Optional[dict], source=None) -> bool:
-    """What the weight reader measured on this process's loads (`nbxtensor.io.reader.Reader.measured()`), KEPT on a
+    """What the weight reader measured on this process's loads (`core.workspace.weight_reader_measured()`), KEPT on a
     generated profile as `host_measured.weight_read`: the width, the low and high rate of its rounds at that width and
     their count, whether its growth settled, the date. The library measures; the engine keeps and reuses (row 167). A
     growth that did not settle gives its best width so far (`measured["workers"]`, None when no width was measured:
@@ -231,14 +160,14 @@ def note_read_width(hardware_id: Optional[str], measured: Optional[dict], source
     from neurobrix.pytorch.prism import autodetect as A
     width = int(measured["workers"])
     at = (measured.get("draws") or {}).get(width) or []
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     key, widths = read_key(source), _kept_widths(data)
     kept = widths.get(key)
     if not at or (kept and (kept.get("settled") or not measured.get("settled") or measured.get("start") is not None)):
         return False
     widths[key] = {
         "workers": width, "low_gbps": round(min(at) / 1e9, 3), "high_gbps": round(max(at) / 1e9, 3),
-        "rounds": len(at), "settled": bool(measured.get("settled")), "measured": time.strftime("%Y-%m-%d %H:%M:%S %Z")}
+        "rounds": len(at), "settled": bool(measured.get("settled")), "measured": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     data.setdefault("host_measured", {})["weight_read"] = widths
     A.write_profile_atomically(path, data)
     return True
@@ -275,7 +204,7 @@ def put_reload(host: dict, engine: str, stored: str, gbps: float, spread, stamp:
     `weight_reload_spread` when its draws were unsteady (`spread`: (low, high) GB/s), the spread dropped when they were
     steady. Returns how the rate came, worded for `weight_reload_source`."""
     host.setdefault("weight_reload_gbps", {}).setdefault(engine, {})[stored] = gbps
-    host["weight_reload_under"] = card_key()       # every rate kept is of this driver and library (`drop_stale`)
+    engine_facts.key_reload(host, engine, card_key())     # each engine's rates under their own key (`drop_stale`)
     spreads = host.setdefault("weight_reload_spread", {})
     if spread is None:
         (spreads.get(engine) or {}).pop(stored, None)

@@ -15,6 +15,7 @@ non-block distinction is driven by the same BLOCK_RE regex
 partitioning is consistent across native and triton modes.
 """
 
+import mmap
 from pathlib import Path
 from typing import Dict, Optional, Set
 
@@ -34,6 +35,8 @@ from neurobrix.nbx.weight_presence import (   # noqa: F401 — re-exported for t
 )
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
+from nbxtensor.memory import pin_host_buffer
+from nbxtensor.memory.layout import arena_layout
 _log = logging.getLogger(__name__)
 
 
@@ -85,7 +88,7 @@ def load_component_weights(
     compute_dtype: NBXDtype = NBXDtype.float16,
     shard_map: Optional[Dict[str, str]] = None,
     only: Optional[Set[str]] = None,
-    krsc: Optional[Set[str]] = None,
+    krsc: Optional[Set[str]] = None, keep: Optional[Dict[str, tuple]] = None,
 ) -> Dict[str, NBXTensor]:
     """Load weights for a component as NBXTensor. Zero torch.
 
@@ -114,6 +117,9 @@ def load_component_weights(
         krsc: loader keys of the convolution weights stored KRSC (`host_weight_layout`), from
             the hardware profile's `conv.weight_layout` and the graph's readers
             (`launch_keys.krsc_conv_weights`). None stores every weight in its file order.
+        keep: a streamed piece Prism holds in host RAM (`GraphExecutor._load_weights_triton`): filled with each weight's
+            host bytes in the form its placement reads (the library's `held_form`), for its `place_held` at every
+            later load.
     """
     # The host read and cast buffers: given back to the OS when freed, and never a huge-page request that a
     # fragmented host answers by compacting memory (config/system.yml `io`; the compiled loader does the same).
@@ -243,7 +249,7 @@ def load_component_weights(
             shard_path, header, data_offset,
             weights, device_idx, compute_dtype,
             weight_device, memory, cpu_weights,
-            only=only, krsc=krsc)
+            only=only, krsc=krsc, keep=keep)
     memory.pin_host()        # every host weight written: page-locked in one call, before any transfer reads one
 
     # Store arenas on the dict so they stay alive (prevent GC of GPU memory)
@@ -299,8 +305,9 @@ def _load_shard_into_arenas(
     cpu_weights: set,
     only: Optional[Set[str]] = None,
     krsc: Optional[Set[str]] = None,
+    keep: Optional[Dict[str, tuple]] = None,
 ) -> None:
-    """Load tensors from one shard, sub-allocating from arenas.
+    """Load tensors from one shard, sub-allocating from arenas (`keep`: `load_component_weights`).
 
     Weights listed in cpu_weights skip the GPU arena and land on pinned
     host memory as CPU-backed NBXTensors (zero3 offload), stored in their
@@ -343,12 +350,55 @@ def _load_shard_into_arenas(
                     raw, shape, nbx_dtype, target_dtype, reader.io, memory.host)
                 continue
 
+            if keep is not None:        # a piece held in host RAM: its bytes kept in the form its placement reads
+                raw, nbx_dtype, np_dtype = _sf.held_form(raw, shape, nbx_dtype, np_dtype, target_dtype, reader.io)
+                keep[key] = (raw, shape, nbx_dtype)
             target_dev = _weight_target_dev(key, shard_dev, weight_device, device_idx)
             arena = memory.devices[target_dev]
             _nbx_device.select(target_dev)
 
             weights[key] = _sf.place_in_arena(raw, shape, nbx_dtype, np_dtype, target_dtype,
                                               bool(krsc) and key in krsc, arena, target_dev, reader.io)
+
+def held_component_weights(piece, cache_path: str, component: str, device_idx: int, compute_dtype: NBXDtype,
+                           only: Optional[Set[str]], krsc: Optional[Set[str]]) -> Dict[str, NBXTensor]:
+    """A streamed piece Prism holds in host RAM (`piece`: `core/runtime/host_held.HeldPiece`) on `device_idx`: its first
+    load reads it through `load_component_weights`, which keeps each weight's host bytes in the form its placement reads
+    (`keep`, the library's `held_form`); every later load places them from host memory (the library's `place_held`, each
+    weight at its target dtype by this engine's rule, `stored_dtype_in_compute`), the container untouched. A piece the
+    plan meant page-locked is page-locked by `page_lock_held` (`HostHeldPieces.page_lock` judges the cap and the
+    refusal)."""
+    if piece.host is not None:
+        targets = {key: stored_dtype_in_compute(dtype, compute_dtype) for key, (_, _, dtype) in piece.host.items()}
+        return _sf.place_held(piece.host, device_idx, targets, krsc)
+    keep: Dict[str, tuple] = {}
+    loaded = load_component_weights(cache_path, component, device_idx, compute_dtype, only=only, krsc=krsc, keep=keep)
+    piece.keep(keep, sum(memoryview(raw).nbytes for raw, _, _ in keep.values()), page_lock_held)
+    return loaded
+
+
+def page_lock_held(held: Dict[str, tuple]):
+    """Page-lock a held piece (`held`: {key: (bytes, shape, dtype)}) through the library (`nbxtensor.memory.
+    pin_host_buffer`) and return its named answer: `pinned`, the live pin that keeps the page-locking until the piece
+    drops it, or its `reason` (refused, unsupported, unified memory, no backend), which `HostHeldPieces.page_lock` turns
+    into the pageable path, said once.
+
+    The piece's bytes are gathered into ONE host buffer, laid out as the library lays out an arena (`arena_layout`),
+    and `held` is pointed at its slices (the same bytes; `place_held` reads them as it read the weights' own buffers),
+    so the piece costs one page-locking call, not one per weight — and a weight's own small buffer, sharing its pages
+    with its neighbour's, would be refused as already registered. The buffer is anonymous memory whose pages exist once
+    written (`mmap`, page-aligned); each weight is written into it and its own buffer dropped at once, so the host
+    holds the piece once plus one weight, never twice. Refused, the buffer serves the piece pageable."""
+    sizes = [memoryview(raw).nbytes for raw, _, _ in held.values()]
+    layout = arena_layout(sizes)
+    block = memoryview(mmap.mmap(-1, layout.total_bytes) if layout.total_bytes else bytearray())  # pages zero on use
+    for n, at, key in zip(sizes, layout.offsets, list(held)):
+        raw, shape, dtype = held[key]
+        block[at:at + n] = raw                                # its held form: bytes, one byte per element
+        held[key] = (block[at:at + n], shape, dtype)         # the weight's own buffer goes with its old entry
+        del raw
+    return pin_host_buffer(block)
+
 
 def stored_dtype_in_compute(nbx_dtype, compute_dtype):
     """The dtype a stored weight takes in memory under a compute dtype — THE rule, in one place.
@@ -357,7 +407,7 @@ def stored_dtype_in_compute(nbx_dtype, compute_dtype):
     round); fp32 on disk under a half compute is downcast at load (mirrors the ATen branch's
     WeightLoader(torch_dtype=fp16); T5 text encoders ship fp32 and run fp16); anything else
     keeps its stored dtype. The loader applies it to every weight of a shard, param or buffer
-    alike; the certification census (kernels/census.py) applies the same rule to shape its
+    alike; the certification census (triton/census.py) applies the same rule to shape its
     shadow weights, so the keys it records are the keys the loaded weights form — a second
     copy of this rule drifted once (2026-09-21: the shadow kept fp32 weights fp32 and recorded
     addmm keys the live launcher never forms).

@@ -72,8 +72,8 @@ def test_several_traces_are_named_never_picked(monkeypatch, tmp_path):
         T.chunk_by_replay(0, 2 * MB, (1,), 1)
 
 
-def test_the_first_launch_probe_measures_on_the_trace(monkeypatch):
-    from neurobrix.pytorch.prism import facts_probe as P
+def test_the_triton_first_launch_probe_measures_on_the_trace(monkeypatch):
+    from neurobrix.triton.prism import facts_probe as P     # the chunk is the Triton pool's fact: only its twin sweeps it
     from nbxtensor.memory import vmm as V
     monkeypatch.setattr(V.Vmm, "load", staticmethod(lambda libs: object()))
     monkeypatch.setattr(V.Vmm, "_reachable_from", lambda self: None)   # the peer grant needs a driver: not asked here

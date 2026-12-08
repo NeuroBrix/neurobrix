@@ -70,7 +70,10 @@ def test_the_profiler_binds_the_heads_sequence_to_one_row():
 
 
 def _served(monkeypatch, mode):
-    from neurobrix.pytorch.prism import InputConfig, PrismSolver
+    if mode == "triton":
+        from neurobrix.triton.prism import InputConfig, PrismSolver
+    else:
+        from neurobrix.pytorch.prism import InputConfig, PrismSolver
     from neurobrix.nbx import NBXContainer
     pin_no_calibration(monkeypatch)
     fb, root = _flow()
@@ -111,7 +114,7 @@ def test_a_size_no_plan_fits_ends_the_raise(monkeypatch):
 
     def refusing(self, container, prof, input_config=None, **kw):
         if (getattr(input_config, "seq_len", None) or 0) >= 512:
-            raise RuntimeError("This model cannot run on this machine")
+            raise RuntimeError("No plan fits the memory free")
         return real(self, container, prof, input_config, **kw)
     monkeypatch.setattr(PrismSolver, "solve_smart", refusing)
     plan, used = SP_solve_served(c, profile(V100_16GB), cfg, mode="compiled")
@@ -128,9 +131,12 @@ def test_the_solver_says_untimed_with_the_modules_own_phrase(monkeypatch):
 
 
 def test_an_engine_with_certified_times_keeps_its_own_choice(monkeypatch):
+    from neurobrix.triton.prism import loader as triton_loader
+    from neurobrix.triton.prism.served_prefill import solve_served as triton_solve_served
     solver, c, cfg = _served(monkeypatch, "triton")
-    base = solver.solve_smart(c, profile(V100_16GB), cfg, serve_mode=True, mode="triton")
-    plan, used = SP_solve_served(c, profile(V100_16GB), cfg, mode="triton")
+    prof = profile(V100_16GB, loader=triton_loader)
+    base = solver.solve_smart(c, prof, cfg, serve_mode=True, mode="triton")
+    plan, used = triton_solve_served(c, prof, cfg, mode="triton")
     assert used is cfg
     assert (plan.kv_cache_plan.prefill_chunk, plan.kv_cache_plan.prefill_chunk_reason) == (
         base.kv_cache_plan.prefill_chunk, base.kv_cache_plan.prefill_chunk_reason)

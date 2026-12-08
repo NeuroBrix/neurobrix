@@ -12,7 +12,7 @@ feeding input ``g`` (index 3) of ``custom.gated_delta_rule::0``:
   - ``aten.softplus::0``  (AMP_FP32_OPS, in=[float32], out=[float32])
   - ``aten.mul::4``       (in=[float32, float32], out=[float32]) -> ``g``
 
-Both engines (PyTorch referee ``core.dtype.engine.DtypeEngine`` and
+Both engines (PyTorch referee ``pytorch.core.dtype.engine.DtypeEngine`` and
 ``TritonDtypeEngine``) and both Prism width predictors
 (``triton.prism.runtime_widths`` and ``pytorch.prism.runtime_widths``) delegate
 to the single library rule ``nbxtensor.dtype.outputs.amp_fp32_output_dtype``,
@@ -254,7 +254,7 @@ def _run_triton_g_chain(compute: NBXDtype, safe: bool = False) -> dict[str, NBXD
 
 def _run_referee_g_chain(compute_name: str, mode: str, safe: bool = False) -> dict[str, object]:
     import torch
-    from neurobrix.core.dtype.engine import DtypeEngine
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 
     compute = getattr(torch, compute_name)
     eng = DtypeEngine(

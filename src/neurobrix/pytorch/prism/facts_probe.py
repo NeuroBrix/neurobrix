@@ -1,40 +1,51 @@
-"""The hardware facts Prism's time estimate reads, MEASURED (the device's speeds by nbxtensor's backend.device_measure) — ONE code for the
-measuring tool (`tools/profile_facts.py`, the full measurement a committed profile records) and for the first launch on
-a machine (`autodetect`, `ensure_loader_rates`: the quick measurement a generated profile records), so a machine whose
-profile and vendor file carry no measured facts is measured where it runs instead of planned without them (the
-maintainer's S2, 2026-10-27 22:20).
+"""The hardware facts Prism's time estimate reads, MEASURED on the compiled engine's own runtime (torch) — ONE code for
+the measuring tool's compiled-engine facts (`tools/profile_facts.py`, the full measurement a committed profile records)
+and for the first launch on a machine (`autodetect.ensure_measured_facts`: the quick measurement a generated profile
+records), so a machine whose profile and vendor file carry no measured facts is measured where it runs instead of
+planned without them (the maintainer's S2, 2026-10-27 22:20). The Triton engine's own measures are the Triton Prism's;
+each engine's are kept under its name in the profile both write (`neurobrix.core.config.engine_facts`).
 
-  matmul_tflops.<dtype>   a square GEMM through the Triton matmul wrapper, 2*M*N*K / time, the best of the sizes
-  memory_gbps             a device-to-device copy, (read + write) bytes / time
+  matmul_tflops.<dtype>   a square GEMM through torch.mm, 2*M*N*K / time, the best of the sizes
+  memory_gbps             a device-to-device copy, (read + write) bytes / time (`copies`)
   h2d_gbps / d2h_gbps     a copy from page-locked host memory to the card and back
   h2d_pageable_gbps       the same from ordinary host memory
-  host_matmul_gflops      a float32 GEMM on the host, host_memory_gbps a host-memory copy: the LIBRARY's measures
-                          (`nbxtensor.backend.host_measure`), read by owed_facts.measure_host_facts
-  storage_read_gbps       a sequential read of a named file, its pages dropped first
-  gemv_gbps               a decode step's matrix-vector product on each engine, the weight bytes it streams / time
-  vmm_chunk_bytes         the expandable pool's chunk (R16): the LIBRARY's rule for the card's memory class
-                          (`nbxtensor.memory.chunk_rule`, `ruled_chunk`) is READ; a class it does not answer is swept
-                          once (`sweep_chunk`) and kept: the device's allocation granularity x k, k the smallest whose
-                          map + unmap costs no more than an ordinary allocation of the same bytes (its median plus its
-                          spread) — the maintainer's criterion of 2026-11-02 06:40; absent when the device has no VMM
-  expert_copy             the expert store's miss copy, measured by the library next to its kernel
-                          (`nbxtensor.ops.moe_device_residency.measure_miss_copy`, autodetect's first launch)
-  weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per engine,
-                          per stored dtype, to the card ("device") and to host memory ("host": the host-held path),
-                          cold (the shards' pages dropped first) and warm (the same load again)
+  host_matmul_gflops      a float32 GEMM on the host through torch's CPU mm, host_memory_gbps a host-memory copy
+                          (`host_matmul_gflops`, `host_memory_gbps`), read by owed_facts.measure_host_facts
+  gemv_gbps               a decode step's matrix-vector product on the compiled engine, the weight bytes it streams / time
+  weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per stored
+                          dtype, to the card ("device") and to host memory ("host": the host-held path), cold (the
+                          shards' pages dropped first) and warm (the same load again)
+  compiled memory         at the first --compiled launch, what the device's compiled ops hold beyond the tensors a
+                          plan prices, where its vendor file does not state it (`measure_compiled_memory`, design 1815
+                          §5, RL15: once, announced, kept in `measured.memory`): the op workspace and the conv3d
+                          workspace (peak allocated beyond input, weight and output; CUDA, ROCm, XPU) and, on MPS, the
+                          private reserve (the driver's memory beyond torch's own at a small graph's peak)
 
-R33: torch is imported by the compiled engine's loader measurement only; a Triton process never imports it here.
+The expandable pool's chunk (`vmm_chunk_bytes`) is the Triton engine's fact: a compiled launch reads none, so this
+Prism neither reads the library's rule nor sweeps it. The storage's read rate (`storage_read_gbps`) is no engine's: the
+tool reads it through the Triton Prism.
+
+R33: torch is imported by the compiled engine's measures only; a Triton process never imports this module.
 """
 from __future__ import annotations
 
 import os
 import time
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-# The device's speeds are measured by the library (its kernels, its copies); the page cache is evicted by it too.
-from nbxtensor.backend.device_measure import copies, matmul_tflops  # noqa: E402,F401  (read here as P.copies, ...)
 from neurobrix.core.runtime.io_rate import evict  # noqa: E402
+
+
+def _torch_device() -> Tuple[str, Callable[[], None]]:
+    """(device, synchronize) of the compiled engine on this machine as torch names it: a CUDA card, the Apple GPU, else
+    the host."""
+    import torch
+    if torch.cuda.is_available():
+        return "cuda", torch.cuda.synchronize
+    if getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
+        return "mps", torch.mps.synchronize
+    return "cpu", (lambda: None)
 
 
 def matmul_tflops_for_engine(
@@ -44,21 +55,13 @@ def matmul_tflops_for_engine(
     rep: int,
     engine: Optional[str] = None,
 ) -> Dict[str, float]:
-    """Measure square GEMM TFLOP/s on the requested engine.
-
-    When engine == 'compiled' (--compiled / --sequential, from host_footprint.engine_of), measures via
-    torch.mm directly so the PyTorch branch never depends on Triton's autotune.buckets ladder. Otherwise
-    delegates to nbxtensor's Triton measure.
-    """
-    if engine != "compiled":
-        return matmul_tflops(dtype, sizes, warmup, rep)
+    """Square GEMM TFLOP/s on the compiled engine (--compiled / --sequential, `host_footprint.engine_of`): torch.mm on
+    the engine's device, per size and the best of them. The Triton engine's GEMM is measured by the Triton Prism."""
+    if engine == "triton":
+        raise ValueError("matmul_tflops_for_engine: the PyTorch Prism measures the compiled engine's GEMM only "
+                         "(the Triton engine's: neurobrix.triton.prism.facts_probe)")
     import torch
-    if torch.cuda.is_available():
-        dev, sync = "cuda", torch.cuda.synchronize
-    elif getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
-        dev, sync = "mps", torch.mps.synchronize
-    else:
-        dev, sync = "cpu", (lambda: None)
+    dev, sync = _torch_device()
     td = {"float16": torch.float16, "float32": torch.float32, "bfloat16": torch.bfloat16}[dtype]
     best = 0.0
     out: Dict[str, float] = {}
@@ -80,6 +83,67 @@ def matmul_tflops_for_engine(
             best = tflops
     out["best"] = best
     return out
+
+
+def copies(nbytes: int, reps: int) -> Dict[str, float]:
+    """{"memory_gbps", "h2d_gbps", "d2h_gbps", "h2d_pageable_gbps"}: torch's copies of `nbytes` on the compiled engine's
+    device, as its runtime moves weights and activations — device to device ((read + write) bytes / time), page-locked
+    host to device and back, and ordinary (pageable) host memory to device. Each copy is made once untimed, then timed
+    over `reps` (the device-to-device one over 2 x `reps`, the pageable one over half)."""
+    import torch
+    dev, sync = _torch_device()
+    n = int(nbytes)
+    d0 = torch.empty(n, dtype=torch.uint8, device=dev)
+    d1 = torch.empty_like(d0)
+    pinned = torch.empty(n, dtype=torch.uint8, pin_memory=dev == "cuda")
+    pageable = torch.ones(n, dtype=torch.uint8)
+
+    def timed(dst, src, times: int) -> float:
+        dst.copy_(src)
+        sync()
+        t0 = time.perf_counter()
+        for _ in range(times):
+            dst.copy_(src)
+        sync()
+        return max(time.perf_counter() - t0, 1e-9) / times
+
+    t_dd = timed(d1, d0, 2 * reps)
+    t_hd = timed(d0, pinned, reps)
+    t_dh = timed(pinned, d0, reps)
+    t_pd = timed(d0, pageable, max(1, reps // 2))
+    return {"memory_gbps": 2 * n / t_dd / 1e9, "h2d_gbps": n / t_hd / 1e9, "d2h_gbps": n / t_dh / 1e9,
+            "h2d_pageable_gbps": n / t_pd / 1e9}
+
+
+def host_matmul_gflops(n: int) -> float:
+    """GFLOP/s of an n x n float32 GEMM on the host through torch's CPU mm (what the compiled engine's host path runs):
+    2*n^3 / the best of 3 timed runs after one warm run. The operands are drawn from a generator seeded 0."""
+    import torch
+    g = torch.Generator().manual_seed(0)
+    a = torch.randn((n, n), generator=g, dtype=torch.float32)
+    b = torch.randn((n, n), generator=g, dtype=torch.float32)
+    torch.mm(a, b)
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        torch.mm(a, b)
+        best = min(best, time.perf_counter() - t0)
+    return 2.0 * n ** 3 / max(best, 1e-9) / 1e9
+
+
+def host_memory_gbps(nbytes: int) -> float:
+    """GB/s of one host-memory copy of `nbytes` through torch ((read + write) bytes / the best of 3 timed runs after one
+    warm run)."""
+    import torch
+    src = torch.ones(int(nbytes), dtype=torch.uint8)
+    dst = torch.empty_like(src)
+    dst.copy_(src)
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        dst.copy_(src)
+        best = min(best, time.perf_counter() - t0)
+    return 2.0 * int(nbytes) / max(best, 1e-9) / 1e9
 
 
 def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
@@ -209,75 +273,21 @@ def weight_load_gbps(root: Path, comp: str, gb: float) -> dict:
     return out
 
 
-def vmm_first_replay(device: int):
-    """(replay s, child s) of the chunk probe's first replay, made ahead; None where the device has no VMM."""
-    from nbxtensor.memory import trace_replay as T
-    return None if T.vmm_granularity(device) is None else T.first_replay(device)
-
-
-def best_of_unconcluded(times) -> Tuple[int, dict]:
-    """The best candidate of a sweep with no chunk (`chunk_by_replay`'s times; 0 is the driver segments): the lowest
-    median replay, the larger chunk on a tie (fewer mappings, the cost the sweep measures), and its spread: plain data,
-    kept beside the chunk and replaced by a sweep that concludes (the maintainer, row 167: the rack's busy 4-card fresh
-    home wrote 0 on its four cards, kept for ever)."""
-    import statistics
-    import time as _time
-    off = times[0]
-    med0 = statistics.median(off)
-    cands = {c: v for c, v in times.items() if c and v}
-    best = min(cands, key=lambda c: (statistics.median(cands[c]), -c))
-    spread = {"concluded": False, "off_median_s": round(med0, 3), "bound_s": round(med0 + max(off) - med0, 3),
-                  "median_s": round(statistics.median(cands[best]), 3), "low_s": round(min(cands[best]), 3),
-                  "high_s": round(max(cands[best]), 3), "replays": len(cands[best]),
-                  "measured": _time.strftime("%Y-%m-%d %H:%M:%S %Z")}
-    return best, spread
-
-
-def ruled_chunk(device: int, memory_mb) -> Optional[int]:
-    """The expandable pool's chunk the LIBRARY's rule gives `device` for its memory class (`nbxtensor.memory.chunk_rule`,
-    read from the profile's `memory_mb` exactly as the library's allocator reads it): READ, never swept (OWNER RESET
-    22/11 point 1; the allocator takes it before any measured chunk, so a sweep of a class the rule answers was run and
-    then ignored: 40-48 s of the reference GPU host's 61.7 s first launch). None: no VMM, no card size, or no entry for the class."""
-    if not memory_mb:
-        return None
-    from nbxtensor.memory import chunk_rule
-    return chunk_rule.vmm_chunk_bytes(int(device), int(memory_mb) * chunk_rule.MiB)
-
-
-def sweep_chunk(device: int, reps: int, ks: Sequence[int],
-                off_first: Optional[float] = None) -> Tuple[Optional[int], Optional[dict]]:
-    """The expandable pool's chunk on `device` for a class the library's rule does not answer (`ruled_chunk` None),
-    measured ONCE on a REAL run's allocations (R16; the maintainer 2026-11-02
-    17:15): the library's recorded allocation trace (`nbxtensor.memory.trace_replay`) replayed through the allocator on
-    this device alone, under the card size it was recorded on, with the range off (the driver segments) and then at
-    each chunk = granularity x k, `ks` ascending; the chunk is the first whose median replay is within R16 OFF's median
-    plus its spread. Returns (chunk, spread): (None, None) when the device has no VMM; (chunk, None) for a sweep that
-    concluded; (its best candidate, its spread) for a sweep where no chunk keeps up with the segments (a busy machine,
-    `best_of_unconcluded`, row 167), never a 0 as if measured. On the
-    V100 16 GB, quiet: OFF 2.16-2.29 s, 16 MiB 2.7 s, 32 MiB 2.0 s -> 32 MiB (vmm_v100.md)."""
-    from nbxtensor.memory import trace_replay as T
-    gran = T.vmm_granularity(device)
-    if gran is None:
-        return None, None
-    chunk, times = T.chunk_by_replay(device, gran, ks, reps, off_first=off_first)
-    return (chunk, None) if chunk is not None else best_of_unconcluded(times)
-
-
 def card_facts_in_a_child(index: int) -> dict:
-    """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the backend's
-    `visible_env`, `nbxtensor.backend.install_help.one_device_env`, as the chunk probe's replay child): it reads the card
+    """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the variables torch's
+    runtime reads to hide cards, `neurobrix.pytorch.one_card_env.one_device_env`): it reads the card
     as its device 0 and opens no context on any other. Reading what the runtime takes on a card means initialising it,
     and a launch holds a context only on the cards its plan names — neither the launching process nor this child may
     open one on every card of the profile for having completed it. The facts are written to the generated profile
-    (`complete_runtime_card_facts`) and READ from it at every later launch. {} when the child cannot answer; a backend
-    that cannot show one card alone is refused by name (`one_device_env`)."""
+    (`engine_facts.complete_runtime_card_facts`, the context under its engine) and READ from it at every later launch.
+    {} when the child cannot answer; a backend that cannot show one card alone is refused by name (`one_device_env`)."""
     import json
     import subprocess
     import sys
-    from nbxtensor.backend.install_help import one_device_env
+    from neurobrix.pytorch.one_card_env import one_device_env, torch_runtime
     code = ("import json; from neurobrix.pytorch.prism import autodetect as A; "
             "print('CARD_FACTS ' + json.dumps(A.runtime_card_facts(0)))")
-    env = dict(one_device_env(int(index)), PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    env = dict(one_device_env(int(index), os.environ, torch_runtime()), PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300, env=env)
     said = [line[len("CARD_FACTS "):] for line in out.stdout.splitlines() if line.startswith("CARD_FACTS ")]
     return json.loads(said[-1]) if out.returncode == 0 and said else {}
@@ -287,43 +297,135 @@ def card_facts_reader(devices):
     """The reader of the runtime's card facts at a first launch (reset 22/11 point 1: a read, never a measure): THIS
     process's own reading (`autodetect.runtime_card_facts`) when it sees ONE card and the profile names one — its launch
     opens its context there whatever the plan names, so the read costs no child and no second context — else `card_facts_in_a_child`, one short
-    process per card model that sees that card alone (no context on a card the plan may not name)."""
-    from nbxtensor import device as _dev
+    process per card model that sees that card alone (no context on a card the plan may not name). The cards seen are
+    the compiled engine's runtime's (`torch.cuda.device_count`, 0 where it has no runtime: the child answers {}, the
+    shadow refuses by name)."""
+    import torch
     from neurobrix.pytorch.prism import autodetect as A
-    try:
-        one = _dev.count() == 1 and len(devices) == 1
-    except _dev.NoGpuRuntime:   # no runtime here: the child answers {} as before, the shadow refuses by name
-        one = False
+    one = torch.cuda.device_count() == 1 and len(devices) == 1
     return A.runtime_card_facts if one else card_facts_in_a_child
 
 
 def card_facts_readers(devices):
-    """(read now, read after the chunk is written) — one of them None: `card_facts_reader`'s in-process reading is
-    taken FIRST, before any measure of this process holds memory on the card (review finding-1: read after torch's GEMM and
-    copies it kept 564 MiB against 306); the child, which reads the profile's chunk, after it is written."""
+    """(read now, read after the measures) — one of them None: `card_facts_reader`'s in-process reading is taken FIRST,
+    before any measure of this process holds memory on the card (review finding-1: read after torch's GEMM and copies
+    it kept 564 MiB against 306); the child, which holds nothing of this process, after the measures."""
     reader = card_facts_reader(devices)
     return (None, reader) if reader is card_facts_in_a_child else (reader, None)
 
 
-def complete_runtime_card_facts(devices, measure) -> dict:
-    """The runtime's total and its own context on each card of a GENERATED profile that states neither
-    (written at generation since 2026-10-27): measured now by `measure(index)` — `card_facts_in_a_child`: autodetect's own reading in its own process, {}
-    when the runtime cannot answer — and set on the device entry. A
-    profile generated before, or at a moment the runtime could not answer, stayed without them for ever and every
-    plan on it was refused by name, telling the user to delete the file (the two-card `default-*` profile of the rack,
-    2026-11-11). Identical cards (one `model`) are measured once: the first card of a model answers for the others
-    (the launch-time cure, 2026-11-19). Returns {"runtime_card_facts": [device indices completed]} or {}."""
-    done, of_model = [], {}
-    for device in devices if measure is not None else ():     # None: no reader at this point (card_facts_readers)
-        if device.get("unified_memory") or device.get("runtime_context_mb") is not None:
+# ---------------------------------------------------------------------------------------------------------------------
+# The compiled engine's memory beyond its tensors, measured once at the first --compiled launch (design 1815 §5)
+# ---------------------------------------------------------------------------------------------------------------------
+#: the torch device kind each platform's compiled engine runs on (ROCm's torch answers on `torch.cuda`)
+TORCH_KIND = {"cuda": "cuda", "rocm": "cuda", "xpu": "xpu", "mps": "mps"}
+#: The probing child: the PyTorch branch's hardware facts file loaded alone, by its path, isolated (`-I`): torch's
+#: measures run with no module of the engine or of the library loaded (red line 34), as its reading child does.
+_PROBE_CHILD = ("import importlib.util, json, sys\n"
+                "spec = importlib.util.spec_from_file_location('_nbx_torch_facts', sys.argv[1])\n"
+                "h = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(h)\n"
+                "print(h.MEMORY_MARK + json.dumps(h.compiled_memory_here(sys.argv[2], int(sys.argv[3]), "
+                "json.loads(sys.argv[4]))))\n")
+
+
+def compiled_memory_in_a_child(kind: str, index: int, probes: Sequence[str]) -> Dict[str, dict]:
+    """`hardware_facts.compiled_memory_here` in its own short process (what it allocates and the context it opens stay
+    there; `_PROBE_CHILD`); a child that does not answer refuses every probe by name."""
+    import json
+    import subprocess
+    import sys
+    from neurobrix.pytorch.prism import hardware_facts
+    try:
+        r = subprocess.run([sys.executable, "-I", "-c", _PROBE_CHILD, str(Path(hardware_facts.__file__).resolve()),
+                            kind, str(int(index)), json.dumps(list(probes))],
+                           capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {name: {"refused": f"the probing child did not run ({exc})"} for name in probes}
+    mark = hardware_facts.MEMORY_MARK
+    said = [line[len(mark):] for line in r.stdout.splitlines() if line.startswith(mark)]
+    if r.returncode != 0 or not said:
+        why = f"the probing child failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[-300:]}"
+        return {name: {"refused": why} for name in probes}
+    return json.loads(said[-1])
+
+
+def _owed(device: dict, measured: Optional[dict]) -> list:
+    """The probes a device of a generated profile (its YAML entry) still owes (`hardware_facts.measurements_owed`) over
+    its vendor file as the loader hands it out; [] for a device no vendor file describes (refused elsewhere, by its own
+    reader). A vendor file that cannot be resolved is refused by name here, never read as nothing owed."""
+    from neurobrix.core.config.loader import UnsupportedArchitectureError, vendor_config_for_device
+    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+    from neurobrix.pytorch.prism import hardware_facts
+    vendor = str(getattr(device.get("brand"), "value", device.get("brand")) or "")
+    try:
+        cfg = vendor_config_for_device(vendor, device.get("architecture"), device.get("compute_capability"),
+                                       model=device.get("model") or device.get("name"))
+    except UnsupportedArchitectureError:
+        return []
+    return hardware_facts.measurements_owed(PLATFORM_OF_VENDOR.get(vendor), cfg, measured)
+
+
+def _first_card_of_each_model(devices, first: dict, measured_of):
+    """(card, its model's measured block) for the first card of each card model of a generated profile: card 0 with
+    `first`; another model's first card with its own block, set on that card (`measured_of`: the one `other_card_models.
+    measured_of_others` reads), which needs the card's `index` (refused by name without it)."""
+    yield devices[0], first
+    seen = {devices[0].get("model")}
+    for d in devices[1:]:
+        if d.get("model") in seen:
             continue
-        model = device.get("model")
-        facts = of_model.get(model) if model is not None else None
-        if facts is None:
-            facts = measure(int(device.get("index", 0)))
-            if facts and model is not None:
-                of_model[model] = facts
-        if facts:
-            device.update(facts)
-            done.append(int(device.get("index", 0)))
-    return {"runtime_card_facts": done} if done else {}
+        seen.add(d.get("model"))
+        if "index" not in d:
+            raise ValueError(f"profile {d.get('model')!r}: a device of this card model has no 'index' fact, so what its "
+                             f"compiled ops hold cannot be measured on its own card; add 'index' to every device of "
+                             f"the profile's devices list")
+        d["measured"] = measured_of(d)
+        yield d, d["measured"]
+
+
+def _measure_on(card: dict, block: dict, owed: list) -> list:
+    """The probes `owed` run once in a child on `card`, each value logged and kept in `block` (its model's measured
+    block: `memory.<leaf>` and `memory_source.<leaf>`); a refused probe is said by name and writes nothing. The keys
+    kept."""
+    import logging
+    from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
+    from neurobrix.pytorch.prism import hardware_facts, launch_lines
+    log = logging.getLogger(__name__)
+    kind = TORCH_KIND[PLATFORM_OF_VENDOR[str(getattr(card.get("brand"), "value", card.get("brand")))]]
+    index = int(card.get("index", 0))
+    launch_lines.say("compiled_memory", f" ({', '.join(owed)})")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    kept = []
+    for name, answer in compiled_memory_in_a_child(kind, index, owed).items():
+        if "values" not in answer:
+            log.warning(f"[hardware facts] device {index}: {name} not measured, refused by name: "
+                        f"{answer.get('refused')}; {', '.join(hardware_facts.MEASURED_ONCE[name]['keys'])} stay absent")
+            continue
+        for leaf, value in answer["values"].items():
+            block.setdefault("memory", {})[leaf] = value
+            block.setdefault("memory_source", {})[leaf] = \
+                f"measured {stamp} at the first --compiled launch on this machine ({name} probe, {kind})"
+            log.info(f"[hardware facts] device {index}: memory.{leaf} = {value}  <- measured once ({name} probe, {kind})")
+            kept.append(f"memory.{leaf}")
+    return kept
+
+
+def measure_compiled_memory(devices, first: dict, engine: Optional[str], measured_of) -> dict:
+    """At a --compiled launch on a generated profile: on the first card of each card model, the probes its vendor file
+    owes (`_owed`, over the facts of THIS profile, declared first: a profile loaded before in the process states none of
+    them) run once in a child (`_measure_on`) and kept in that model's measured block (card 0's: `first`; another
+    model's: `_first_card_of_each_model`); a refused probe writes nothing (its keys stay absent: their readers refuse
+    or run uncertified, as before, and the next --compiled launch measures again). Returns {"compiled_memory": [keys
+    kept]} or {}."""
+    from neurobrix.core.config.loader import declare_facts
+    from neurobrix.pytorch.prism import hardware_facts
+    if engine != "compiled" or not devices:
+        return {}
+    declare_facts(hardware_facts, {"devices": devices})
+    kept = []
+    for card, block in _first_card_of_each_model(devices, first, measured_of):
+        owed = _owed(card, block)
+        if owed:
+            kept += _measure_on(card, block, owed)
+    return {"compiled_memory": kept} if kept else {}

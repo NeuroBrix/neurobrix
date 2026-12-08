@@ -16,11 +16,14 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-from neurobrix.pytorch.prism import autodetect as A
-from neurobrix.pytorch.prism import facts_probe as P
-from neurobrix.pytorch.prism import kept_launch_facts as K
+from neurobrix.triton.prism import autodetect as A
+from neurobrix.triton.prism import facts_probe as P
+from neurobrix.triton.prism import kept_launch_facts as K
 from tests.unit.prism.test_class_facts_are_measured_once_per_card_model import (  # noqa: F401 — the fixture
     C16, C32, CALLS, _read, _write, hw)
+import pytest
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 
 def test_an_unconcluded_sweep_keeps_its_best_candidate_with_its_spread(monkeypatch):
@@ -58,6 +61,11 @@ def test_the_classes_sweep_side_by_side_and_a_busy_sweep_keeps_its_spread(hw, mo
 
 
 def test_the_reader_s_width_is_kept_and_the_next_launch_starts_there(hw, monkeypatch):
+    from neurobrix import branch_door
+    K = branch_door.module("prism", "kept_launch_facts")   # the Prism of the branch that runs keeps and reads it
+    for side in ("pytorch", "triton"):
+        monkeypatch.setattr(f"neurobrix.{side}.prism.autodetect.ACTIVE_HARDWARE_ID", "default-one")
+        monkeypatch.setattr(f"neurobrix.{side}.prism.autodetect.HARDWARE_DIR", hw)
     _write(hw, "default-one", [dict(C16, index=0)])
     m = {"workers": 8, "settled": True, "start": None, "rates": {1: 1e9, 2: 2e9, 4: 3e9, 8: 3.5e9, 16: 3.4e9},
          "draws": {8: [3.5e9, 3.3e9]}, "spread": (3.3e9, 3.5e9)}
@@ -70,9 +78,6 @@ def test_the_reader_s_width_is_kept_and_the_next_launch_starts_there(hw, monkeyp
     from neurobrix.core import workspace as W
     monkeypatch.setattr(W, "_READER", None)
     monkeypatch.setattr(W, "_LOAD_CEILING", 32)
-    for side in ("pytorch", "triton"):                  # the reader asks the Prism of the branch that runs
-        monkeypatch.setattr(f"neurobrix.{side}.prism.autodetect.ACTIVE_HARDWARE_ID", "default-one")
-        monkeypatch.setattr(f"neurobrix.{side}.prism.autodetect.HARDWARE_DIR", hw)
     r = W.weight_reader(hw)
     assert r.width == 8 and r.measured()["start"] == 8
     src = (Path(A.__file__).parents[2] / "core" / "runtime" / "graph_executor.py").read_text()

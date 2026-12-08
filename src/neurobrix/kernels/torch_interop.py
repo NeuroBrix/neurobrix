@@ -6,21 +6,18 @@ another tensor library goes through DLPack. Moved here from kernels/nbx_tensor.p
 """
 from __future__ import annotations
 
-from nbxtensor import tensor as _nt
-import nbxtensor.backend.runtime as _nbx_runtime
-from nbxtensor.memory.allocator import DeviceAllocator  # noqa: F401
-from nbxtensor.dtype.nbx_dtype import NBXDtype, dtype_size
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.interop import copy_to_address, host_bytes
+from neurobrix import branch_door
+from typing import Any
 
 
 # ============================================================================
 # TORCH DTYPE BOUNDARY — converts NBXDtype ↔ torch.dtype at system edges
 # ============================================================================
 
-def nbx_dtype_to_torch(d: NBXDtype):
+def nbx_dtype_to_torch(d: Any):
     """Convert NBXDtype to torch.dtype. Used at NBXTensor↔torch boundaries."""
-    import torch
+    NBXDtype = branch_door.library("nbxtensor.dtype.nbx_dtype", "NBXDtype")
+    torch = branch_door.library("torch")
     _MAP = {
         NBXDtype.float16: torch.float16, NBXDtype.bfloat16: torch.bfloat16,
         NBXDtype.float32: torch.float32, NBXDtype.float64: torch.float64,
@@ -62,6 +59,7 @@ def torch_device_str(device_idx: int) -> str:
     every oracle test in tests/unit/kernels (161 of them, 13 files) failed
     here without ever comparing a number.
     """
+    _nbx_runtime = branch_door.library("nbxtensor.backend.runtime")
     backend = _nbx_runtime.gpu_backend()
     name = _TORCH_DEVICE_BY_BACKEND.get(backend)
     if name is None:
@@ -72,69 +70,28 @@ def torch_device_str(device_idx: int) -> str:
     return f"{name}:{device_idx}"
 
 
-#: Whether torch offers a device-SELECTION call for this backend. CUDA and
-#: ROCm number their devices and require one to be current before a launch.
-#: Apple's torch build exposes no `torch.mps.set_device` at all, because MPS is
-#: a single device (`torch.mps.device_count()` is 1) — so there is nothing to
-#: select and nothing to be current.
-#:
-#: This is a capability, not a vendor test — adding a backend is adding a row.
-_TORCH_HAS_DEVICE_SELECTION = {"cuda": True, "hip": True, "metal": False}
-
-
-def set_torch_device(device) -> None:
-    """Make `device` current for torch, where that means anything.
-
-    Takes an index or a torch device, as `torch.cuda.set_device` does.
-
-    Was `torch.cuda.set_device(idx)`, written on the compiled engine's
-    multi-device path. On Apple that raises
-    `AttributeError: module 'torch._C' has no attribute '_cuda_setDevice'` —
-    the same shape as the `f"cuda:{idx}"` that `torch_device_str` replaced: the
-    engine's internal token for device memory handed to torch, which resolves
-    it against the build it was compiled with.
-
-    Measured 2026-09-11 on `CogVideoX-2b`: the compiled arm died in 14.7 s at
-    `compiled_sequence.py:4136`, and no model measured before it had ever taken
-    the multi-device path, so the line had never been reached on this machine.
-
-    Doing nothing on a single-device backend is not a fallback: there is no
-    selection to make, and a backend that HAS one and is missing from the table
-    is refused rather than guessed.
-    """
-    backend = _nbx_runtime.gpu_backend()
-    selects = _TORCH_HAS_DEVICE_SELECTION.get(backend)
-    if selects is None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: backend {backend!r} does not say whether torch "
-            f"selects a device on it "
-            f"({sorted(_TORCH_HAS_DEVICE_SELECTION)}). Adding a backend is "
-            f"adding a row, not guessing.")
-    if not selects:
-        return
-    import torch
-    torch.cuda.set_device(device)
-
-
 def torch_to_nbx(tensor, device=None):
     """A torch tensor (or a numpy array) as an NBXTensor, through DLPack (`nbxtensor.interop.from_dlpack`: strides,
     bfloat16 and the producer's lifetime handled there). The engine's part is torch's names: an MPS tensor's buffer
     is torch's on Metal, never this runtime's, so it travels as a host copy; a tensor needing grad is detached. An
     NBXTensor, None or a non-tensor value passes through unchanged."""
+    NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
     if tensor is None or isinstance(tensor, NBXTensor) or not hasattr(tensor, "__dlpack__"):
         return tensor
-    from nbxtensor.interop import from_dlpack
+    from_dlpack = branch_door.library("nbxtensor.interop", "from_dlpack")
     if getattr(getattr(tensor, "device", None), "type", "cpu") == "mps":
         tensor = tensor.cpu()
     return from_dlpack(tensor.detach() if hasattr(tensor, "detach") else tensor, device=device)
 
 
-def nbx_to_torch(tensor: 'NBXTensor'):
+def nbx_to_torch(tensor: 'Any'):
     """Convert NBXTensor to torch.Tensor via D2D copy.
 
     Used at the boundary between triton execution and torch-based pipeline.
     """
-    import torch
+    _nbx_runtime = branch_door.library("nbxtensor.backend.runtime")
+    copy_to_address, host_bytes = branch_door.library("nbxtensor.interop", "copy_to_address", "host_bytes")
+    torch = branch_door.library("torch")
     backend = _nbx_runtime.gpu_backend()
     device = torch_device_str(tensor._device_idx)
     shares_heap = _TORCH_SHARES_DEVICE_HEAP.get(backend)

@@ -43,6 +43,7 @@ inert:
   - .coderabbit.yaml
   - .gitignore
   - CHANGELOG.md
+  - CITATION.cff
   - CODE_OF_CONDUCT.md
   - CONTRIBUTING.md
   - LICENSE

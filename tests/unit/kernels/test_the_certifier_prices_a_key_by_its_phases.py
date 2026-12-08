@@ -29,9 +29,11 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.ops import autotune_cache as atc
+
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 FLOOR_MIB = 457
 MM = "nbxtensor.ops.matmul.matmul_kernel"

@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import os
 import sys
+from neurobrix import branch_door
 
 #: the modes of the PyTorch branch (torch.Tensor, ATen); the others are the Triton branch's
 PYTORCH_MODES = ("compiled", "sequential")
@@ -36,11 +38,34 @@ class TritonBranchNotInstalledError(RuntimeError):
         super().__init__(said or triton_missing_message(what))
 
 
+class CensusShadowNotCoveredError(RuntimeError):
+    """A PyTorch-branch mode was asked for in a census shadow (`NBX_CENSUS=1`, kernels/census.py), which covers the
+    Triton modes only."""
+
+
 def require_engine(mode: str) -> None:
-    """Refuse, by name, a mode no engine answers, or a mode whose branch (torch, triton) is not installed."""
+    """Refuse, by name, a mode no engine answers, a mode whose branch (torch, triton) is not installed, or a PyTorch
+    mode in a census shadow — before any profile is read, any plan solved or any weight loaded.
+
+    The census shadow (2026-09-24): a shadow enumerates the keys a plan demands and EXECUTES NOTHING. The Triton
+    branch is held to that by `metal_device.py`, which refuses to open the Metal runtime under NBX_CENSUS=1. The ATen
+    path has no pure key-formation walk: run on, it measured the device into the generated profile and planned on live
+    free memory, and `_prepare_devices` skipped the host-availability clamp, so a plan the real run refuses was
+    ACCEPTED and the engine went on to load mmap'd weights — on NFS a SIGBUS with no traceback and no output
+    (PixArt-XL-1024, 2026-09-24). Every command that runs a model asks this (`run`, `upscale` and `calibrate` through
+    `cli/engine_choice.choose_engine`, `serve`, the executor), so the door stands before all of them."""
+    if mode in PYTORCH_MODES and os.environ.get("NBX_CENSUS") == "1":
+        raise CensusShadowNotCoveredError(
+            f"ZERO FALLBACK: the census shadow does not cover --{mode}.\n"
+            "  A shadow forms keys from the graph and executes nothing, and the ATen path has no pure walk: it would "
+            "measure the device, plan on live memory and load weights, which under a shadow means a plan accepted "
+            "above the real budget and, on an mmap'd container, a SIGBUS with no traceback and no output.\n"
+            "  Census the Triton modes (`--triton`, `--triton-sequential`), which are held to purity by the Metal "
+            "device door, and run --compiled / --sequential WITHOUT NBX_CENSUS to get a real plan and a real refusal.\n"
+            "  Giving mode 1 its own key-formation walk is owed (docs/reference/owed-proofs.md, 2026-09-24).")
     if mode in TRITON_MODES:
         if importlib.util.find_spec("triton") is None:
-            from nbxtensor.backend.metal_backend import TritonMetalNotInstalledError, ensure_triton_metal_or_raise
+            TritonMetalNotInstalledError, ensure_triton_metal_or_raise = branch_door.library("nbxtensor.backend.metal_backend", "TritonMetalNotInstalledError", "ensure_triton_metal_or_raise")
             try:
                 ensure_triton_metal_or_raise()      # an Apple GPU: the library's refusal names its Metal triton
             except TritonMetalNotInstalledError as exc:

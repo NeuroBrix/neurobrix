@@ -10,6 +10,7 @@ raises), or the sizing process maps the CUDA driver (red at the second, on a Lin
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -26,8 +27,8 @@ PROFILE = "v100-32g"
 
 
 def test_the_workers_cores_come_from_the_given_profile_never_from_detection(monkeypatch):
-    from neurobrix.pytorch.prism import autodetect as AD
-    from neurobrix.pytorch.prism.loader import load_profile
+    from neurobrix.triton.prism import autodetect as AD
+    from neurobrix.triton.prism.loader import load_profile
 
     def detection(*_a, **_k):
         raise AssertionError("the census ran the machine's detection")
@@ -43,6 +44,8 @@ def test_sizing_the_workers_maps_no_cuda_driver(workshop_configuration):
             f"DC._workers_memory_holds(4, 1 << 20, {PROFILE!r})\n"
             "print(any('libcuda.so' in l for l in open('/proc/self/maps')))\n")
     out = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, timeout=300,
-                         env={**__import__("os").environ, "PYTHONPATH": str(REPO / "src")})
+                         env={**os.environ,         # the parent's PYTHONPATH follows: the child finds the library
+                              "PYTHONPATH": os.pathsep.join([str(REPO / "src"),   # where this process found it
+                                                             *filter(None, [os.environ.get("PYTHONPATH")])])})
     assert out.returncode == 0, out.stderr[-2000:]
     assert out.stdout.strip().splitlines()[-1] == "False", "sizing the census workers loaded the CUDA driver"

@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from neurobrix.kernels import autotune_certify as AC
+from neurobrix.triton.kernels import autotune_certify as AC
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import rig_clock as RC

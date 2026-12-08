@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, List, Any, Optional, Union
 from dataclasses import dataclass
 
-from nbxtensor.dtype import itemsize as _itemsize
+from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
@@ -516,7 +516,7 @@ class ActivationProfile:
     #: estimate prices the run's output boundary from the largest of them.
     output_elements: int = 0
     #: What the device allocator holds at its peak for this walk (`estimate_peak_memory(pool=)`: the walk's
-    #: allocations replayed through its pool, `nbxtensor.memory.pool.simulate`) — the live set and the free blocks
+    #: allocations replayed through its pool's rules) — the live set and the free blocks
     #: its segments keep pinned; None when no pool was given (the compiled engine)
     held_peak_bytes: Optional[int] = None
     #: the same walk with every dead tensor freed at once: what the pool alone holds over the live set (the deferred
@@ -587,7 +587,7 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
 
     NOT applied to the compiled engine, by measurement owed and not by symmetry: there the view is
     free too, but on fp16 hardware a contraction outside an fp16-safe contract runs under
-    `DtypeEngine._make_fp32_wrapper` (core/dtype/engine.py), which copies EVERY float operand to
+    `DtypeEngine._make_fp32_wrapper` (pytorch/core/dtype/engine.py), which copies EVERY float operand to
     fp32 — the weight included, twice its fp16 bytes, per call. The transpose's bytes were the only
     price near that copy, so the compiled estimate keeps them until the copy is measured and priced
     as what it is.
@@ -687,7 +687,7 @@ class ActivationProfiler:
         if not graph_path.exists():
             raise FileNotFoundError(f"Graph not found: {graph_path}")
 
-        with open(graph_path, 'r') as f:
+        with open(graph_path, 'r', encoding="utf-8") as f:
             dag = json.load(f)
 
         return cls(dag)
@@ -941,7 +941,7 @@ class ActivationProfiler:
         (`tiling_sizes.tiled_conv2d_band_bytes`), at the request's shapes: the band's input copied at the conv's output
         width (the wrappers cast the band to the output's dtype) and the band's output at that width. One rule for the
         activation walk and the layer partitioner (`LayerPartitioner(op_extra=...)`)."""
-        from nbxtensor.ops.tiling_sizes import tiled_conv2d_band_bytes
+        from neurobrix.pytorch.tiling_sizes import tiled_conv2d_band_bytes
         x_tid, w_tid = op["input_tensor_ids"][0], op["input_tensor_ids"][1]
         out_tid = op["output_tensor_ids"][0]
         x_shape = self._resolve_shape(self.tensors.get(x_tid, {}), symbol_map)
@@ -988,8 +988,8 @@ class ActivationProfiler:
         """
         Simulate execution to find peak activation memory.
 
-        `pool`: the device allocator's rules the plan's engine runs under — the pool's (the keywords of
-        `nbxtensor.memory.pool.simulate`) and the hot loop's deferred queue (`drain_cliff` bytes, `drain_count`
+        `pool`: the device allocator's rules the plan's engine runs under — the pool's (its
+        simulation's keywords) and the hot loop's deferred queue (`drain_cliff` bytes, `drain_count`
         tensors: a dead graph tensor is freed only when the queue reaches either, after the op that killed it) — or
         None where it has none (the compiled engine): the walk's allocations and frees are replayed through them, and
         `held_peak_bytes` is what the allocator holds at its peak — the live set, the queued dead, and the free blocks
@@ -1070,7 +1070,7 @@ class ActivationProfiler:
 
         if dtype_bytes is None:
             # a request that names no dtype plans at the widest, float32: over-estimating is the safe direction
-            dtype_bytes = _itemsize.itemsize(input_config.dtype or "float32")
+            dtype_bytes = _dtypes().itemsize(input_config.dtype or "float32")
 
         if binding == "build":
             symbol_map = self.sample_symbol_map()
@@ -1449,7 +1449,7 @@ class ActivationProfiler:
             _name = str(self.dag.get("component_name") or "component")
             _path = os.path.join(_curve_dir, f"{_name}.{mode}.{os.getpid()}.{id(_curve_dump)}.jsonl")
             os.makedirs(_curve_dir, exist_ok=True)
-            with open(_path, "w") as _fh:
+            with open(_path, "w", encoding="utf-8") as _fh:
                 _fh.write(_json.dumps({"component": _name, "mode": mode, "binding": binding,
                                        "symbols": {k: (v if isinstance(v, (int, float)) else str(v)) for k, v in symbol_map.items()},
                                        "widths": widths is not None, "peak_bytes": peak_bytes, "peak_op": peak_op_uid,
@@ -1481,7 +1481,7 @@ class ActivationProfiler:
             # 20-45 GB against the same line and clears it with or without the
             # resident term.
             if safety is None:
-                from nbxtensor.ops.tiling_sizes import op_budget_fraction
+                from neurobrix.pytorch.tiling_sizes import op_budget_fraction
                 safety = op_budget_fraction()
             threshold = int(vram_per_gpu_bytes * safety) - max(0, int(resident_bytes))
             for op_uid in self.execution_order:
@@ -1731,7 +1731,7 @@ class ActivationProfiler:
         numel = 1
         for dim in shape:
             numel *= dim
-        return numel * _itemsize.itemsize(dtype)
+        return numel * _dtypes().itemsize(dtype)
 
 
 def profile_component(

@@ -77,12 +77,15 @@ def test_an_unknown_key_is_refused_by_name():
 @pytest.fixture
 def cache(tmp_path, monkeypatch):
     """A cache holding one video container built at 720x1280; returns a writer of its topology."""
+    from neurobrix.nbx.spec import REQUIRED_NBX_CONTAINER_VERSION
     from neurobrix.pytorch.neurotax import NEUROTAX_VERSION
     d = tmp_path / "cache" / MODEL
     (d / "runtime").mkdir(parents=True)
     (d / "components" / "transformer").mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({
-        "model_name": MODEL, "family": "video", "vae_scale_factor": 8, "neurotax_version": NEUROTAX_VERSION}))
+        "model_name": MODEL, "family": "video", "vae_scale_factor": 8,
+        "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
+        "neurotax_version": NEUROTAX_VERSION}))
     (d / "runtime" / "variables.json").write_text("{}")
     (d / "runtime" / "defaults.json").write_text("{}")
     (d / "components" / "transformer" / "graph.json").write_text("{}")

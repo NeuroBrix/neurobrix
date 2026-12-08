@@ -28,6 +28,8 @@ from nbxtensor.ops.autotune_bucket import bucket_of, ladder_for
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 _LADDER = {"autotune": {"buckets": {"default": [{"up_to": 64, "step": 1},
                                                 {"up_to": 256, "step": 16}]}}}
 _EXACT = {"autotune": {"buckets": {"default": [{"up_to": None, "step": 1}]}}}

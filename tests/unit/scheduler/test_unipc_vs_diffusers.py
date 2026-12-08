@@ -5,7 +5,7 @@ to max|diff| < 1e-4, both for the FLOW config (Wan2.1-T2V: use_flow_sigmas=True,
 flow_shift=3.0, prediction_type='flow_prediction') and a STANDARD diffusion config
 (epsilon, scaled_linear, linspace spacing).
 
-The scheduler under test (`neurobrix.core.module.scheduler.diffusion.unipc_multistep`)
+The scheduler under test (`neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep`)
 imports NO diffusers — that is the R34 contract. This DEV TEST imports diffusers
 (the [adapter] extra) purely as the algorithm oracle.
 
@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import torch
 
-from neurobrix.core.module.scheduler.diffusion.unipc_multistep import (
+from neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep import (
     UniPCMultistepScheduler as NBXUniPC,
 )
 
@@ -276,7 +276,7 @@ def test_unipc_standard_matches_diffusers(shape):
 # ---------------------------------------------------------------------------
 
 def test_factory_registration():
-    from neurobrix.core.module.scheduler.factory import SchedulerFactory
+    from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
 
     for key in ("UniPCMultistepScheduler", "unipc", "unipc_multistep"):
         cfg = _nbx_config_from(FLOW_DIFFUSERS_KWARGS)

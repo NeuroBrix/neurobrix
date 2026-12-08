@@ -11,6 +11,8 @@ from nbxtensor.ops import _configs
 from nbxtensor.ops import matrix_units as _matrix_units
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 VOLTA = Path(__file__).resolve().parents[3] / "src/neurobrix/config/vendors/nvidia/volta.yml"
 
 

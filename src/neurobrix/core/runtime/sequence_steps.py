@@ -1,4 +1,4 @@
-"""The steps the compiled sequence (core/runtime/graph/compiled_sequence.CompiledSequence) and the Triton one
+"""The steps the compiled sequence (pytorch/core/runtime/graph/compiled_sequence.CompiledSequence) and the Triton one
 (triton/sequence.TritonSequence) ran alike, body for body — written once. Torch-free at import: the Triton sequence
 inherits it (R33); the arguments each compiles are its own types (`_compile_arg`).
 """

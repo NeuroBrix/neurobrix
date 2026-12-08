@@ -52,7 +52,7 @@ dependencies = [
     # between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and, in a release, by a FLOOR on the published version: the oldest release
     # the engine is proven with, so pip pulls the latest library (owner 03/12) (tools/library_pin.py reads both forms).
-    "nbxtensor>=0.1.17",
+    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@ef8261ffdfaf1eccf52c52b709f9a7319f152118",
     # The grammar engine of constrained decoding (its own package, github.com/NeuroBrix/nbxgrammar): a floor on the
     # latest release (the ecosystem's dependency floors follow its latest releases), and only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
     # constrained request answers 501 constrained_decoding_not_installed, by name.
@@ -64,10 +64,11 @@ dependencies = [
     # The version mirrors the PyTorch branch's torch (pytorch/torch_version.py, VALIDATED_TORCH_TRITON; a test reads
     # both): below Python 3.15 the triton it pins, so both engines share one triton, installing torch never replaces it,
     # and it is the version the certified kernel settings shipped with the engine were measured on. From Python 3.15
-    # triton 3.8 publishes no wheel and torch asks for none: the first triton with a 3.15 wheel (its kernels are tuned
-    # at runtime, no certified setting being recorded for it).
+    # triton 3.8 publishes no wheel and torch asks for none: the first triton with a 3.15 wheel, pinned exactly, since
+    # the certified kernel settings shipped for that line were measured on it (a newer triton comes with its own
+    # certified settings and a new pin, never through an open floor).
     "triton~=3.8.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64') and python_version < '3.15'",
-    "triton>=3.9.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64') and python_version >= '3.15'",
+    "triton==3.9.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64') and python_version >= '3.15'",
     "numpy>=1.24.0",
     # .nbx container + config + schema
     "safetensors>=0.4.0",
@@ -127,6 +128,11 @@ Changelog = "https://github.com/NeuroBrix/neurobrix/blob/main/CHANGELOG.md"
 
 [project.scripts]
 neurobrix = "neurobrix.cli:main"
+
+[tool.hatch.metadata]
+# the library pinned by commit between releases (the dependency above): hatch builds a direct reference only when told;
+# at a release the pin is the published version again and this line goes with it (docs/reference/RELEASING.md)
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/neurobrix"]

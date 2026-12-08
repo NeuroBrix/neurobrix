@@ -132,7 +132,7 @@ def test_help_lists_the_user_commands_only():
         assert not re.search(rf"\b{dev}\b", text), f"--help lists the developer command {dev}"
     assert "c4140-v100x4-nvlink" not in text and "Flex.1-alpha/model.nbx" not in text
     assert "NBX_LOG=debug" in text and "-v, --verbose" in text
-    assert len(out) <= 41, len(out)                    # one line per user command: 41 with `config`
+    assert len(out) <= 43, len(out)                    # one line per user command: 43 with `config` and `plan`
     _, out_v, _ = _neurobrix("--help", "-v", env=_env(CUDA_VISIBLE_DEVICES=""))
     assert all(re.search(rf"\b{dev}\b", "\n".join(out_v)) for dev in ("calibrate", "autotune", "drift", "coverage"))
 

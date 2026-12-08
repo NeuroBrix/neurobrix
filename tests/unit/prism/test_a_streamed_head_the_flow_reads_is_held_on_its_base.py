@@ -112,7 +112,7 @@ def _engine(weights):
                            _ensure_weights_loaded=lambda name: None)
 
 
-@pytest.mark.parametrize("module,cls", [("neurobrix.core.flow.vlm", "VLMEngine"),
+@pytest.mark.parametrize("module,cls", [("neurobrix.pytorch.core.flow.vlm", "VLMEngine"),
                                         ("neurobrix.triton.flow.vlm", "TritonVLMEngine")])
 def test_a_head_that_holds_no_weight_is_refused_not_replaced_by_the_embedding(module, cls):
     import importlib

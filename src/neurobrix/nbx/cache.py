@@ -27,6 +27,37 @@ import logging
 _log = logging.getLogger(__name__)
 
 
+
+def _recorded_source(cache_path: Path) -> str:
+    """Return the `.cache_meta.json` source path recorded in `cache_path`, or empty string."""
+    meta_path = cache_path / ".cache_meta.json"
+    if not meta_path.exists():
+        return ""
+    try:
+        return str((json.loads(meta_path.read_text(encoding="utf-8")) or {}).get("source") or "")
+    except Exception:                               # noqa: BLE001 — unreadable == unknown
+        return ""
+
+
+def cache_matches_archive(cache_path: Path, nbx_path: Path) -> bool:
+    """True when `cache_path` holds a valid, up-to-date extraction of `nbx_path`."""
+    manifest_path = cache_path / "manifest.json"
+    if not manifest_path.exists():
+        return False
+    recorded = _recorded_source(cache_path)
+    if not recorded:
+        return False
+    try:
+        if Path(recorded).resolve() != Path(nbx_path).resolve():
+            return False
+    except OSError:
+        return False
+    nbx_path = Path(nbx_path)
+    if nbx_path.exists():
+        return manifest_path.stat().st_mtime >= nbx_path.stat().st_mtime
+    return True
+
+
 class NBXCache:
     """
     Manages extracted NBX cache for fast loading.
@@ -57,25 +88,8 @@ class NBXCache:
         return self.cache_dir / model_name
 
     def is_cached(self, nbx_path: Path) -> bool:
-        """Check if NBX is already extracted and valid."""
-        cache_path = self.get_cache_path(nbx_path)
-        manifest_path = cache_path / "manifest.json"
-        meta_path = cache_path / ".cache_meta.json"
-
-        if not manifest_path.exists():
-            return False
-
-        if not meta_path.exists():
-            return False
-
-        # Verify cache is newer than NBX file
-        nbx_path = Path(nbx_path)
-        if nbx_path.exists():
-            nbx_mtime = nbx_path.stat().st_mtime
-            cache_mtime = manifest_path.stat().st_mtime
-            return cache_mtime >= nbx_mtime
-
-        return True
+        """Check if NBX is already extracted, from the same archive, and up to date."""
+        return cache_matches_archive(self.get_cache_path(nbx_path), Path(nbx_path))
 
     def get_cache_info(self, nbx_path: Path) -> Optional[Dict[str, Any]]:
         """Get cache metadata if exists."""
@@ -83,7 +97,7 @@ class NBXCache:
         meta_path = cache_path / ".cache_meta.json"
 
         if meta_path.exists():
-            with open(meta_path) as f:
+            with open(meta_path, encoding="utf-8") as f:
                 return json.load(f)
         return None
 
@@ -127,13 +141,7 @@ class NBXCache:
         if not (cache_path / "manifest.json").exists():
             return                                  # fresh install, nothing to lose
 
-        recorded = ""
-        meta_path = cache_path / ".cache_meta.json"
-        if meta_path.exists():
-            try:
-                recorded = str((json.loads(meta_path.read_text()) or {}).get("source") or "")
-            except Exception:                       # noqa: BLE001 — unreadable == unknown
-                recorded = ""
+        recorded = _recorded_source(cache_path)
         if recorded:
             try:
                 if Path(recorded).resolve() == Path(nbx_path).resolve():
@@ -196,7 +204,7 @@ class NBXCache:
         # instead of a door (the guardian, 2026-09-26).
         refuse_misnamed(cache_path, _manifest_of_archive(nbx_path))
         if self.is_cached(nbx_path) and not force:
-            with open(cache_path / "manifest.json") as f:
+            with open(cache_path / "manifest.json", encoding="utf-8") as f:
                 refuse_misnamed(cache_path, json.load(f))
             _log.debug(f"[Cache] Using cached: {cache_path}")
             return cache_path
@@ -333,7 +341,7 @@ class NBXCache:
             "total_bytes": total_bytes,
             "total_gb": round(total_bytes / 1e9, 2),
         }
-        with open(cache_path / ".cache_meta.json", 'w') as f:
+        with open(cache_path / ".cache_meta.json", 'w', encoding="utf-8") as f:
             json.dump(cache_meta, f, indent=2)
 
         _log.debug(f"[Cache] Done: {total} files, {total_bytes/1e9:.2f}GB extracted")
@@ -352,7 +360,7 @@ class NBXCache:
             if d.is_dir() and not is_install_artifact(d.name):
                 meta_path = d / ".cache_meta.json"
                 if meta_path.exists():
-                    with open(meta_path) as f:
+                    with open(meta_path, encoding="utf-8") as f:
                         meta = json.load(f)
                     cached.append({
                         "name": d.name,
@@ -442,7 +450,7 @@ def ensure_extracted(nbx_path: Path) -> Path:
     if nbx_path.is_dir():
         manifest_path = nbx_path / "manifest.json"
         if manifest_path.exists():
-            refuse_misnamed(nbx_path, json.loads(manifest_path.read_text()))
+            refuse_misnamed(nbx_path, json.loads(manifest_path.read_text(encoding="utf-8")))
             return nbx_path
         else:
             raise FileNotFoundError(

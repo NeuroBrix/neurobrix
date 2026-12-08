@@ -102,7 +102,7 @@ def test_a_page_a_running_kernel_reads_is_rewritten_only_after_it():
 
 def test_the_compiled_branch_frees_a_page_past_its_mps_event():
     import torch
-    from neurobrix.core.state.mps_fence import MpsStateFence
+    from neurobrix.pytorch.core.state.mps_fence import MpsStateFence
     if not torch.backends.mps.is_available():
         pytest.skip("no MPS")
     fence = MpsStateFence(torch)

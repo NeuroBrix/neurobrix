@@ -39,7 +39,8 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
                      f"positional arange, table slice or count the cache could offset — recompute path "
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
-    from neurobrix.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig
+    from neurobrix import branch_door
+    KVCacheAttentionWrapper, KVCacheConfig = branch_door.names("core.runtime.graph.kv_cache_wrapper", "", "KVCacheAttentionWrapper", "KVCacheConfig", mode="compiled")
     wrapper = getattr(executor, "_decoder_kv_wrapper", None)
     if wrapper is None:
         dtype = getattr(executor, "dtype", None) or "float16"
@@ -82,7 +83,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     return wrapper
 
 
-def _session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
+def session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
     """The DAG a session reads its input contract from: the executor's
     parsed DAG when the executor exists (warm serve, every request after
     the first), the graph.json file only when the executor has yet to be
@@ -101,7 +102,7 @@ def _session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
             f"ZERO FALLBACK: graph.json not found for '{lm_name}'.\n"
             f"Expected at: {graph_path}"
         )
-    with open(graph_path, 'r') as f:
+    with open(graph_path, 'r', encoding="utf-8") as f:
         return json.load(f)
 
 

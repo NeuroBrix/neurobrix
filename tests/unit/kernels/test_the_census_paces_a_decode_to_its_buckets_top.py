@@ -29,10 +29,11 @@ REPO = Path(__file__).resolve().parents[3]
 
 PROBE = textwrap.dedent("""
     import json
-    from neurobrix.kernels import census
+    from neurobrix.kernels import census as census_state
+    from neurobrix.triton import census
     census.install(hardware="v100-16g")      # a committed V100 profile (Tesla V100-SXM2-16GB, 7.0), as the run names it
     paced = {n: census.pace(n) for n in (64, 65, 255, 256, 1024)}
-    census._ACTIVE["census"] = False
+    census_state._ACTIVE["census"] = False
     live = {n: census.pace(n) for n in (64, 1024)}
     from neurobrix.triton import kv_cache as kvc
     # the interceptor asks its cache to skip (the cache protocol, triton/kv_cache.py): the paged cache's length moves
@@ -49,7 +50,7 @@ PROBE = textwrap.dedent("""
 
 def _probe() -> dict:
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "NBX_CENSUS": "1", "NBX_CENSUS_DEVICES": "1",
-           "PYTHONPATH": str(REPO / "src")}
+           "PYTHONPATH": os.pathsep.join([str(REPO / "src")] + [p for p in [os.environ.get("PYTHONPATH")] if p])}
     out = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True, timeout=300)
     assert out.returncode == 0, out.stderr[-2000:]
     return json.loads(out.stdout.strip().splitlines()[-1])

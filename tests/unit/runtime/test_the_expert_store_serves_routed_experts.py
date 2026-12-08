@@ -111,7 +111,7 @@ def _problem(tokens, seed):
 def _run(h, logits, g, u, d, store=None, key=""):
     from nbxtensor.tensor import NBXTensor
     from neurobrix.triton.moe import execute_moe_fused
-    from neurobrix.kernels.autotune_certify import _bind_hardware_profile
+    from neurobrix.triton.kernels.autotune_certify import _bind_hardware_profile
     _bind_hardware_profile()      # the card's profile, as a run binds it: the kernels' bounds are its facts
     mk = _host if store is not None else NBXTensor.from_numpy
     out = execute_moe_fused(NBXTensor.from_numpy(logits), NBXTensor.from_numpy(h),
@@ -186,11 +186,11 @@ def test_the_compiled_store_hands_out_the_host_bytes_after_evictions():
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("no card")
-    from neurobrix.core.runtime.graph.expert_store import TorchExpertStore
+    from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
     gen = torch.Generator().manual_seed(5)
     host = {e: tuple(torch.randn(s, generator=gen).half().pin_memory() for s in ((F, H), (F, H), (H, F)))
             for e in range(E)}
-    store = TorchExpertStore(ExpertResidency(3), torch.device("cuda:0"), host[0])
+    store = TorchExpertStore(ExpertResidency(3), torch.device("cuda:0"), host[0], host_compute_max_tokens=0)
     try:
         for routed in ([0, 1, 2], [2, 5], [6, 7, 1], [0, 3], [5, 6, 7]):
             on_card, events = store.acquire("L", routed, host.__getitem__)

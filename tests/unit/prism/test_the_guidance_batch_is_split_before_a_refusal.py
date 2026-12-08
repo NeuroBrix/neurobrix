@@ -42,6 +42,7 @@ import pytest
 import torch
 
 from neurobrix.pytorch.prism import PrismSolver
+from neurobrix.triton.prism import PrismSolver as TritonPrismSolver
 from neurobrix.pytorch.prism.flow_bindings import FlowBindings
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.nbx import NBXContainer
@@ -79,7 +80,8 @@ def _plan(monkeypatch, model, mode):
     man = c.get_manifest() or {}
     args = create_parser().parse_args(["run", "--model", model, *TR.derived_request(model), FLAG[mode]])
     ic = request_input_config(args, man, man.get("family"), c.cache_path)
-    return PrismSolver().solve_smart(c, profile(V100_16GB), ic, mode=mode)
+    solver = TritonPrismSolver() if mode in ("triton", "triton_sequential") else PrismSolver()   # each mode its branch's Prism
+    return solver.solve_smart(c, profile(V100_16GB), ic, mode=mode)
 
 
 def _off_the_card(plan):
@@ -150,7 +152,7 @@ class _Resolver:
 
 
 def _cfg_run(split: bool):
-    from neurobrix.core.cfg.engine import CFGEngine
+    from neurobrix.pytorch.core.cfg.engine import CFGEngine
     g = torch.Generator().manual_seed(0)
     state = torch.randn(1, 4, 6, generator=g)
     pos, neg = torch.randn(1, 5, 6, generator=g), torch.randn(1, 5, 6, generator=g)
@@ -167,7 +169,7 @@ def _cfg_run(split: bool):
                           plan=SimpleNamespace(cfg_split_components=["transformer"] if split else []))
     passes = []
 
-    def execute(comp, label):
+    def execute(comp, label, still=None):    # the executor's call (`still`: its restaging test)
         # a per-sample nonlinear denoiser: every op reads its own sample only, as a denoiser's do
         x = res.get("global.latents")
         txt = res.get("text_encoder.hidden_state")

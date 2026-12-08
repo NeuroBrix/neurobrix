@@ -41,6 +41,8 @@ import pytest
 from neurobrix.nbx import weight_presence as P      # the rule, one place
 from neurobrix.triton import weight_loader as W     # the triton loader that applies it
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
+
 COMP = "vae"
 ARRAYS = {   # two shards, so a missing one leaves the other loadable
     "post_quant_conv.weight": (np.arange(16, dtype=np.float32).reshape(4, 4, 1, 1), "shard_000.safetensors"),
@@ -204,7 +206,7 @@ def _torch():
 
 def _compiled_load(root, only=None, shard_map=None):
     torch = _torch()
-    from neurobrix.core.io.weight_loader import WeightLoader
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
     with WeightLoader(str(root)) as loader:
         if shard_map is not None:
             return loader.load_component_with_shard_map(COMP, shard_map, torch.float32, only=only)
@@ -268,7 +270,7 @@ def test_compiled_a_key_asked_for_that_the_index_lacks_is_refused(tmp_path):
 def test_compiled_a_key_the_load_did_not_deliver_is_refused(tmp_path, monkeypatch):
     # The post-load door: the pre-flight read the headers, the load reads the files again — a
     # file replaced in between delivers less than the index says (the Allegro race).
-    from neurobrix.core.io.weight_loader import WeightLoader
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
     root = _container(tmp_path)
     _compiled_complete(root)
     real = WeightLoader._load_weight_file
@@ -323,7 +325,7 @@ def test_the_consumers_are_the_container_weights_an_op_reads():
 
 def test_compiled_bind_refuses_a_weight_the_graph_binds_and_nothing_fills():
     torch = _torch()
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     full = {"param::post_quant_conv.weight": torch.ones(4, 4, 1, 1),
             "param::post_quant_conv.bias": torch.zeros(4)}
     seq = CompiledSequence(_dag(), torch.device("cpu"), torch.float32)
@@ -366,7 +368,7 @@ def test_compiled_bind_refuses_before_its_defaults_fill_a_missing_norm():
     # The compiled bind fills an empty `.norm.` slot with ones/zeros. A norm weight the container
     # lacks must be refused BEFORE that, as --triton refuses it (it has no such default) — R30.
     torch = _torch()
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     dag = _dag()
     for old, new in (("post_quant_conv.weight", "block.0.norm.weight"),
                      ("post_quant_conv.bias", "block.0.norm.bias")):
