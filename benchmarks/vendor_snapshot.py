@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Mapping
 
 import yaml
 
@@ -29,9 +30,10 @@ class SnapshotNotPresent(Exception):
     """A vendor snapshot is not in the snapshots root, and we do not fetch it here."""
 
 
-def snapshots_root() -> Path:
-    """The configured snapshots root. `NEUROBRIX_HF_SNAPSHOTS` overrides explicitly."""
-    env = os.environ.get("NEUROBRIX_HF_SNAPSHOTS")
+def snapshots_root(environ: Mapping[str, str] | None = None) -> Path:
+    """The configured snapshots root. `NEUROBRIX_HF_SNAPSHOTS` overrides explicitly, read from `environ` (this
+    process's environment by default; a harness passes the environment it gives a child)."""
+    env = (os.environ if environ is None else environ).get("NEUROBRIX_HF_SNAPSHOTS")
     if env:
         return Path(env)
     cfg = yaml.safe_load(SYSTEM_YML.read_text()) or {}

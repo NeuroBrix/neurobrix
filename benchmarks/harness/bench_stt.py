@@ -300,7 +300,7 @@ def run_once_fwhisper(args, arm_env, tag, outdir) -> dict:
     return _run_venv_script(
         args, arm_env, tag, outdir, py, _FW_SCRIPT,
         [model, arm_env.get("FW_COMPUTE", "float16"),
-         arm_env.get("FW_LANG", "en"), args.audio, str(snapshots_root())])
+         arm_env.get("FW_LANG", "en"), args.audio, str(snapshots_root({**os.environ, **arm_env}))])
 
 
 def run_once_transformers(args, arm_env, tag, outdir) -> dict:
@@ -312,7 +312,7 @@ def run_once_transformers(args, arm_env, tag, outdir) -> dict:
     model = arm_env.get("TF_MODEL") or sys.exit("transformers arm needs TF_MODEL")
     return _run_venv_script(
         args, arm_env, tag, outdir, py, _TF_SCRIPT,
-        [model, arm_env.get("TF_LANG", "en"), args.audio, str(snapshots_root())])
+        [model, arm_env.get("TF_LANG", "en"), args.audio, str(snapshots_root({**os.environ, **arm_env}))])
 
 
 def run_once_oaiwhisper(args, arm_env, tag, outdir) -> dict:
