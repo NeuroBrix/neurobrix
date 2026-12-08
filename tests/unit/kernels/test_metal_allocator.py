@@ -144,7 +144,7 @@ def test_a_device_without_unified_memory_is_refused():
     original = Metal.MTLCreateSystemDefaultDevice
     Metal.MTLCreateSystemDefaultDevice = lambda: _Discrete()
     try:
-        with pytest.raises(metal_device.MetalUnavailableError,
+        with pytest.raises(metal_device.BackendUnavailable,
                            match="unified memory"):
             metal_device.MetalRuntime()
     finally:
@@ -182,7 +182,7 @@ def test_an_allocation_past_the_device_budget_refuses():
     rc, cap = MetalMemory(runtime).budget()
     assert rc == 0 and cap == runtime.budget_bytes() > 0
     with pytest.raises(DeviceOOMError):
-        DeviceAllocator.malloc_cuda(cap + (1 << 20))
+        DeviceAllocator.alloc_device(cap + (1 << 20))
 
 
 # --- allocation, the ordinary path -----------------------------------------
@@ -191,10 +191,10 @@ def test_an_allocation_past_the_device_budget_refuses():
 def test_alloc_and_free_return_the_live_count_to_zero():
     """The account's live bytes come back to where they were (`DeviceAllocator`, the one account)."""
     start = DeviceAllocator._cuda_live_bytes.get(0, 0)
-    ptr = DeviceAllocator.malloc_cuda(4096, pooled=False)
+    ptr = DeviceAllocator.alloc_device(4096, pooled=False)
     assert ptr
     assert DeviceAllocator._cuda_live_bytes.get(0, 0) == start + 4096
-    DeviceAllocator.free_cuda(ptr)
+    DeviceAllocator.free_device(ptr)
     assert DeviceAllocator._cuda_live_bytes.get(0, 0) == start
 
 
@@ -254,10 +254,10 @@ def test_live_bytes_survive_repeated_cycles():
     checked against the account and not against the device's."""
     start = DeviceAllocator._cuda_live_bytes.get(0, 0)
     for _ in range(4):
-        pointers = [DeviceAllocator.malloc_cuda(1 << 20, pooled=False) for _ in range(8)]
+        pointers = [DeviceAllocator.alloc_device(1 << 20, pooled=False) for _ in range(8)]
         assert DeviceAllocator._cuda_live_bytes.get(0, 0) == start + 8 * (1 << 20)
         for pointer in pointers:
-            DeviceAllocator.free_cuda(pointer)
+            DeviceAllocator.free_device(pointer)
         assert DeviceAllocator._cuda_live_bytes.get(0, 0) == start
 
 
@@ -290,8 +290,8 @@ def test_memcpy_is_one_operation_for_every_kind():
     be invisible until a specific transfer path ran."""
     payload = np.arange(64, dtype=np.float32)
     host = (ctypes.c_char * payload.nbytes).from_buffer_copy(payload.tobytes())
-    device = DeviceAllocator.malloc_cuda(payload.nbytes)
-    other = DeviceAllocator.malloc_cuda(payload.nbytes)
+    device = DeviceAllocator.alloc_device(payload.nbytes)
+    other = DeviceAllocator.alloc_device(payload.nbytes)
     readback = (ctypes.c_char * payload.nbytes)()
     try:
         DeviceAllocator.memcpy(device, ctypes.addressof(host),
@@ -302,21 +302,21 @@ def test_memcpy_is_one_operation_for_every_kind():
         got = np.frombuffer(bytes(readback), dtype=np.float32)
         assert np.array_equal(got, payload)
     finally:
-        DeviceAllocator.free_cuda(device)
-        DeviceAllocator.free_cuda(other)
+        DeviceAllocator.free_device(device)
+        DeviceAllocator.free_device(other)
 
 
 @metal_only
 def test_memset_writes_the_low_byte():
     size = 32
-    pointer = DeviceAllocator.malloc_cuda(size)
+    pointer = DeviceAllocator.alloc_device(size)
     try:
-        DeviceAllocator.memset_cuda(pointer, 0xAB, size)
+        DeviceAllocator.fill_device_bytes(pointer, 0xAB, size)
         buffer = (ctypes.c_char * size)()
         DeviceAllocator.memcpy(ctypes.addressof(buffer), pointer, size, kind=2)
         assert bytes(buffer) == b"\xab" * size
     finally:
-        DeviceAllocator.free_cuda(pointer)
+        DeviceAllocator.free_device(pointer)
 
 
 # --- device queries ---------------------------------------------------------
@@ -338,12 +338,12 @@ def test_memory_info_is_headroom_against_the_device_budget():
     free = DeviceAllocator.device_free_bytes()
     assert total == runtime.budget_bytes() > 0
     assert 0 <= free <= total
-    pointer = DeviceAllocator.malloc_cuda(64 * 1024 * 1024)
+    pointer = DeviceAllocator.alloc_device(64 * 1024 * 1024)
     try:
         assert DeviceAllocator.device_free_bytes() <= free - 64 * 1024 * 1024
     finally:
-        DeviceAllocator.free_cuda(pointer)
-        DeviceAllocator.empty_cache_pool()
+        DeviceAllocator.free_device(pointer)
+        DeviceAllocator.release_cached()
 
 
 # --- ordering ---------------------------------------------------------------

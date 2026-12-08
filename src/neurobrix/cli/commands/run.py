@@ -633,7 +633,7 @@ def run_device_peak(execution_mode, sampled_peak):
     if execution_mode in ("compiled", "sequential"):
         return _branch_door.module("cli", "commands.run", mode=execution_mode).device_peak(sampled_peak)
     _nbx_memory = _branch_door.library("nbxtensor", "memory")
-    return _nbx_memory.peak_device_bytes()
+    return _nbx_memory.driver_bytes_peak()
 
 
 def compiled_sampler(execution_mode):

@@ -214,11 +214,11 @@ def test_a_handed_state_is_freed_at_its_last_use(mode, device):
     if mode.startswith("triton"):
         from nbxtensor.memory.allocator import DeviceAllocator as DA
         state_bytes = sum(int(v.numel()) * int(v.element_size()) for k, v in inputs.items() if k != "z")
-        DA.empty_cache_pool()
-        before = DA.memory_allocated()
+        DA.release_cached()
+        before = DA.bytes_in_use()
         result = pieces["next"].run(inputs)
-        DA.empty_cache_pool()
-        kept = DA.memory_allocated() - before
+        DA.release_cached()
+        kept = DA.bytes_in_use() - before
         out_bytes = sum(int(v.numel()) * int(v.element_size()) for v in result.values())
         assert not inputs, f"the run left {sorted(inputs)} in its caller's dict"
         assert kept <= out_bytes, (f"{mode}: the device holds {kept} B after the run, its outputs are {out_bytes} B: "
@@ -228,8 +228,8 @@ def test_a_handed_state_is_freed_at_its_last_use(mode, device):
         kept_out = {k: v for k, v in result.items()}
         del result
         pieces["next"].release_run_tensors()
-        DA.empty_cache_pool()
-        left = DA.memory_allocated() - before - sum(int(v.numel()) * int(v.element_size()) for v in kept_out.values())
+        DA.release_cached()
+        left = DA.bytes_in_use() - before - sum(int(v.numel()) * int(v.element_size()) for v in kept_out.values())
         assert left <= 0, f"{mode}: {left} B of the pass still held after its release, beyond the outputs the caller keeps"
         return
     import weakref

@@ -364,7 +364,7 @@ class TritonLMSession:
 
         # cat launches are ASYNC (raw kernel launch outside the dispatcher's
         # synchronous-dispatch contract) and rebinding the accumulator drops
-        # the old buffer's last ref → free_cuda. Under the allocator pool the
+        # the old buffer's last ref → free_device. Under the allocator pool the
         # block is handed back stream-ordered (the doctrine stated at the
         # deferred drain in sequence.py: a later op on the same legacy
         # stream cannot overtake the cat kernel), so this sync is

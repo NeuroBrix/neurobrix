@@ -419,7 +419,7 @@ class TritonStrategy(ExecutionStrategy):
         return result
 
     def _release_device_cache(self, device: str) -> None:
-        _nbx_memory.empty_cache_pool()
+        _nbx_memory.release_cached()
 
     # wait for `device` (the current one when it names no accelerator), the current device restored after
     synchronize_device = staticmethod(synchronize_named)

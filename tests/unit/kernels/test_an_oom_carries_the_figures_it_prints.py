@@ -1,6 +1,6 @@
 """The allocator's refusal carries its numbers, not only a sentence about them.
 
-`DeviceAllocator.malloc_cuda` already computes the requested size, the live set,
+`DeviceAllocator.alloc_device` already computes the requested size, the live set,
 the pool's cached bytes and the driver's free figure — it needs all four to write
 its message. They were then discarded into an f-string, so a caller that wanted to
 RESHAPE the work rather than give up had to parse them back out of English.
@@ -17,7 +17,7 @@ are present, AND they agree with the text. A carried number that drifts from the
 printed one is worse than no carried number, because both look authoritative.
 
 Injection that turns this red: drop the keyword arguments from the `raise
-DeviceOOMError(...)` in `malloc_cuda` and keep the message.
+DeviceOOMError(...)` in `alloc_device` and keep the message.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def test_the_refusal_carries_requested_live_cached_and_driver_free():
     # allocates nothing and puts no pressure on anything else using the card.
     want = _TOTAL * 4
     with pytest.raises(DeviceOOMError) as e:
-        DeviceAllocator.malloc_cuda(want)
+        DeviceAllocator.alloc_device(want)
     oom = e.value
 
     assert oom.requested == want
@@ -105,11 +105,11 @@ def test_an_unanswerable_driver_reads_as_none_and_never_as_zero():
     checked `driver_total > 0` would assert the branch that is trivially true and
     never once execute the branch it is named after — green whatever the code did.
     So `cudaMemGetInfo` is hidden from the runtime handle for the duration, which
-    is exactly the condition the `except`/`hasattr` fallback in `malloc_cuda`
+    is exactly the condition the `except`/`hasattr` fallback in `alloc_device`
     exists for.
 
     Injection that turns it red: pass `driver_total=driver_total` instead of
-    `driver_total or None` in `malloc_cuda`, so an unanswerable query arrives as 0.
+    `driver_total or None` in `alloc_device`, so an unanswerable query arrives as 0.
     Measured in that state: `driver_total=0 driver_free=0 shortfall=70368744177664`
     — a controller reading it would believe the card had nothing free and say so.
     """
@@ -132,7 +132,7 @@ def test_an_unanswerable_driver_reads_as_none_and_never_as_zero():
     _nbx_runtime.gpu_runtime = lambda *a, **k: _NoMemInfo(real_runtime())
     try:
         with pytest.raises(DeviceOOMError) as e:
-            DeviceAllocator.malloc_cuda(_TOTAL * 4)
+            DeviceAllocator.alloc_device(_TOTAL * 4)
     finally:
         _nbx_runtime.gpu_runtime = real_runtime
 

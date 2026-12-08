@@ -2,7 +2,7 @@
 
 pyobjc up to 12.2.2 over-retains the result of instance `new*` methods (ronaldoussoren/pyobjc#690),
 so every MTLBuffer the Metal runtime made outlived its free. Measured 2026-09-26 on an M4 Pro: after
-`del` + gc + `empty_cache_pool()` of a written 2 GiB NBXTensor the allocator reported live 0 and
+`del` + gc + `release_cached()` of a written 2 GiB NBXTensor the allocator reported live 0 and
 pool 0 while the process footprint stayed 2.4 GB; `MTLDevice.currentAllocatedSize()` never came
 down. The gauge here is Metal's own allocated size, which counts objects that exist — not the
 footprint, whose pages a purgeable or compressed buffer can hide.
@@ -49,7 +49,7 @@ def test_freed_device_memory_leaves_metal_including_after_gpu_work():
     dev = Metal.MTLCreateSystemDefaultDevice()
     mib = lambda: dev.currentAllocatedSize() / 2 ** 20
     src = NBXTensor.from_numpy(np.random.default_rng(26).standard_normal(1 << 20, dtype=np.float32))
-    DeviceAllocator.empty_cache_pool(); gc.collect()
+    DeviceAllocator.release_cached(); gc.collect()
     before = mib()
     for _ in range(3):                                         # a blit makes the GPU hold the buffer
         t = NBXTensor.empty((64 << 20,), dtype=NBXDtype.float32)   # 256 MiB
@@ -58,7 +58,7 @@ def test_freed_device_memory_leaves_metal_including_after_gpu_work():
         DeviceAllocator.stream_synchronize(0)
         del t
         gc.collect()
-        DeviceAllocator.empty_cache_pool()
+        DeviceAllocator.release_cached()
     after = mib()
     assert after - before < 32, (
         f"three 256 MiB tensors written by the GPU and freed left Metal's allocated size at "

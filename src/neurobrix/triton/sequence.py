@@ -24,7 +24,7 @@ from neurobrix.triton.range_census import observe as _observe_census
 # goes through the multi-device path — printing no advice at all (2026-09-18).
 import numpy as np
 
-from nbxtensor import DType, Tensor, device as _nbx_device, inspect as _inspection, memory as _nbx_memory
+from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspection, memory as _nbx_memory
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
 _oom_annotate = _oom_advice.annotate
@@ -179,7 +179,7 @@ def _watermark_sample(path: str, op_idx: int, op, arena, deferred_bytes) -> None
                "deferred_mb": None if deferred_bytes is None else deferred_bytes / mb,
                "driver_free_mb": drv_free / mb, "driver_used_mb": (drv_total - drv_free) / mb,
                "driver_total_mb": drv_total / mb,
-               # the allocator counts its pooled blocks as live (malloc_cuda: "pool blocks stay
+               # the allocator counts its pooled blocks as live (alloc_device: "pool blocks stay
                # counted as live"), so what no allocator holds is used minus live — subtracting the
                # pool again read 6-7 GB below zero in Wan2.1-I2V's tiled encoder (2026-10-03)
                "untracked_mb": (drv_total - drv_free - live) / mb}
@@ -3073,7 +3073,7 @@ class TritonSequence(SequenceSteps):
                 path; single-device skips (zero3 is always multi-device-
                 classified because CPU weights differ from the exec GPU).
         """
-        # C2: drop the ensure_triton_device fast-path cache at run
+        # C2: drop the ensure_launch_device fast-path cache at run
         # entry so the line below performs the FULL runtime + Triton
         # sync exactly as it always did — this neutralises any device
         # change made outside NeuroBrix control between forward passes.
@@ -3804,7 +3804,7 @@ class TritonSequence(SequenceSteps):
                     # _current_dev only gates WHEN this pair fires; the
                     # C2 device cache in nbx_tensor stays coherent by
                     # construction (set_device invalidates on switch,
-                    # ensure_triton_device re-syncs + recaches), so the
+                    # ensure_launch_device re-syncs + recaches), so the
                     # two trackers cannot desynchronize.
                     _nbx_device.select(op.device_idx)
                     _nbx_device.select_for_launch(op.device_idx)

@@ -53,7 +53,7 @@ def test_a_biased_conv_allocates_one_output_not_two():
     _nbx_conv_wrappers.conv2d_wrapper(x, wt, b, stride=(1, 1), padding=(1, 1), dilation=(1, 1), groups=1)
 
     big = []
-    orig = DeviceAllocator.malloc_cuda
+    orig = DeviceAllocator.alloc_device
 
     def counting(cls_or_size, *a, **k):
         # classmethod signature tolerance: first arg may be size
@@ -62,11 +62,11 @@ def test_a_biased_conv_allocates_one_output_not_two():
             big.append(size)
         return orig(cls_or_size, *a, **k)
 
-    DeviceAllocator.malloc_cuda = counting          # type: ignore[assignment]
+    DeviceAllocator.alloc_device = counting          # type: ignore[assignment]
     try:
         out = _nbx_conv_wrappers.conv2d_wrapper(x, wt, b, stride=(1, 1), padding=(1, 1), dilation=(1, 1), groups=1)
     finally:
-        DeviceAllocator.malloc_cuda = orig          # type: ignore[assignment]
+        DeviceAllocator.alloc_device = orig          # type: ignore[assignment]
 
     assert len(big) == 1, (
         f"a biased conv allocated {len(big)} output-sized blocks "

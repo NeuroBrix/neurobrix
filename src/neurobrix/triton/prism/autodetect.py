@@ -51,7 +51,7 @@ from neurobrix.core.config import engine_facts
 from neurobrix.triton.prism import kept_launch_facts as kept, launch_lines, other_card_models
 import logging
 from neurobrix.triton.prism import hardware_facts
-from nbxtensor import device as _nbx_device
+from nbxtensor import device as _nbx_device, errors as _nbx_errors
 _log = logging.getLogger(__name__)
 DEFAULT_PROFILE_PATH = HARDWARE_DIR / "default.yml"
 
@@ -2231,8 +2231,8 @@ def _detect_apple_max_allocation_mb() -> int:
     """
     from nbxtensor import device as _nbx_device
     try:
-        return _nbx_device.apple_gpu_limit("max_buffer_bytes") // (1024 * 1024)      # asked of the device, by the library
-    except _nbx_device.MetalUnavailableError as exc:                # said, never swallowed
+        return _nbx_device.unified_memory_limit("max_buffer_bytes") // (1024 * 1024)  # asked of the device, by the library
+    except _nbx_errors.BackendUnavailable as exc:                # said, never swallowed
         why = str(exc)
     raise RuntimeError(
         f"ZERO FALLBACK: the Apple GPU's largest single allocation (MTLDevice.maxBufferLength) cannot be read ({why}). "
@@ -2389,7 +2389,7 @@ def runtime_card_facts(index: int) -> dict:
         if total <= 0 or not own or own <= 0:
             return {}
         return {"runtime_total_mb": int(total // (1024 * 1024)), "runtime_context_mb": int(round(own / (1024 * 1024)))}
-    except _nbx_device.NoGpuRuntime:  # no runtime here: the facts are absent, said by the shadow's refusal
+    except _nbx_errors.NoGpuRuntime:  # no runtime here: the facts are absent, said by the shadow's refusal
         return {}
 
 

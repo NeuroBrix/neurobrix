@@ -144,9 +144,9 @@ def test_free_list_accounting_tracks_bytes_hits_and_splits(monkeypatch):
         dev = 0
         DeviceAllocator._pool_cap_bytes[dev] = 1 << 40
         # three large-class blocks (a 1 MiB request would carve a 2 MiB small segment of its own, 2026-11-01)
-        ptrs = [DeviceAllocator.malloc_cuda(n) for n in (3 * MiB, 4 * MiB, 6 * MiB)]
+        ptrs = [DeviceAllocator.alloc_device(n) for n in (3 * MiB, 4 * MiB, 6 * MiB)]
         for p in ptrs:
-            DeviceAllocator.free_cuda(p)
+            DeviceAllocator.free_device(p)
         assert DeviceAllocator._POOL.cached[dev] == 13 * MiB
         assert DeviceAllocator._POOL.cached_peak[dev] == 13 * MiB
         st = DeviceAllocator._POOL.stats
@@ -171,10 +171,10 @@ def test_autotune_headroom_guard_retries_once_then_gives_up():
     from nbxtensor.ops import wrappers
 
     calls = {"launch": 0, "flush": 0, "hook": 0}
-    saved = (DeviceAllocator.empty_cache_pool, DeviceAllocator.get_device,
+    saved = (DeviceAllocator.release_cached, DeviceAllocator.get_device,
              getattr(DeviceAllocator, "_oom_reclaim_hooks", None))
     try:
-        DeviceAllocator.empty_cache_pool = staticmethod(lambda: calls.__setitem__("flush", calls["flush"] + 1) or 0)  # type: ignore
+        DeviceAllocator.release_cached = staticmethod(lambda: calls.__setitem__("flush", calls["flush"] + 1) or 0)  # type: ignore
         DeviceAllocator.get_device = staticmethod(lambda: 0)  # type: ignore
         DeviceAllocator._oom_reclaim_hooks = [lambda dev, n: calls.__setitem__("hook", calls["hook"] + 1) or 0]
 
@@ -198,7 +198,7 @@ def test_autotune_headroom_guard_retries_once_then_gives_up():
             wrappers._autotune_headroom_guard(launch_oom_always)()
         assert calls["flush"] == 2  # one flush, one retry, then the raise
     finally:
-        DeviceAllocator.empty_cache_pool, DeviceAllocator.get_device = saved[0], saved[1]  # type: ignore
+        DeviceAllocator.release_cached, DeviceAllocator.get_device = saved[0], saved[1]  # type: ignore
         if saved[2] is None:
             delattr(DeviceAllocator, "_oom_reclaim_hooks")
         else:
@@ -211,13 +211,13 @@ def test_parked_cap_evicts_whole_segments_largest_first_and_never_parks_an_over_
         drv = _with_driver(monkeypatch)
         dev = 0
         DeviceAllocator._pool_cap_bytes[dev] = 10 * MiB
-        a, b, c = (DeviceAllocator.malloc_cuda(6 * MiB), DeviceAllocator.malloc_cuda(3 * MiB),
-                   DeviceAllocator.malloc_cuda(2 * MiB))
-        DeviceAllocator.free_cuda(a)
-        DeviceAllocator.free_cuda(b)
+        a, b, c = (DeviceAllocator.alloc_device(6 * MiB), DeviceAllocator.alloc_device(3 * MiB),
+                   DeviceAllocator.alloc_device(2 * MiB))
+        DeviceAllocator.free_device(a)
+        DeviceAllocator.free_device(b)
         assert DeviceAllocator._POOL.cached[dev] == 9 * MiB and drv.freed == []
         # The 2 MiB segment freed would park 11 MiB > cap: the largest wholly free segment (6 MiB) leaves first.
-        DeviceAllocator.free_cuda(c)
+        DeviceAllocator.free_device(c)
         assert drv.freed == [6 * MiB]
         assert DeviceAllocator._POOL.cached[dev] == 5 * MiB
         assert DeviceAllocator._POOL.stats["evictions"] == 1
@@ -225,7 +225,7 @@ def test_parked_cap_evicts_whole_segments_largest_first_and_never_parks_an_over_
         assert DeviceAllocator._cuda_live_bytes[dev] == 5 * MiB     # the evicted segment left the driver
         # A segment larger than the whole cap is never parked: straight back to the driver, the parked 3 + 2 MiB
         # untouched (a parked segment survives a device growth, 2026-11-01: it is the next request of its size's block).
-        DeviceAllocator.free_cuda(DeviceAllocator.malloc_cuda(20 * MiB))
+        DeviceAllocator.free_device(DeviceAllocator.alloc_device(20 * MiB))
         assert drv.freed == [6 * MiB, 20 * MiB]
         assert DeviceAllocator._POOL.cached[dev] == 5 * MiB
 
@@ -239,15 +239,15 @@ def test_a_parked_segment_survives_a_growth_and_leaves_at_a_refusal(monkeypatch)
         drv = _with_driver(monkeypatch)
         dev = 0
         DeviceAllocator._pool_cap_bytes[dev] = 1 << 40
-        a = DeviceAllocator.malloc_cuda(4 * MiB)
-        DeviceAllocator.free_cuda(a)
+        a = DeviceAllocator.alloc_device(4 * MiB)
+        DeviceAllocator.free_device(a)
         assert DeviceAllocator._POOL.cached[dev] == 4 * MiB and drv.freed == []
-        DeviceAllocator.malloc_cuda(8 * MiB)                  # the pool cannot serve it: the device grows
+        DeviceAllocator.alloc_device(8 * MiB)                  # the pool cannot serve it: the device grows
         assert drv.freed == [] and DeviceAllocator._POOL.cached[dev] == 4 * MiB
-        assert DeviceAllocator.malloc_cuda(4 * MiB) == a      # the parked segment is this request's block
-        DeviceAllocator.free_cuda(a)
+        assert DeviceAllocator.alloc_device(4 * MiB) == a      # the parked segment is this request's block
+        DeviceAllocator.free_device(a)
         drv.refuse_once = True                                # the card is full: the refusal flushes the parked 4 MiB
-        DeviceAllocator.malloc_cuda(12 * MiB)
+        DeviceAllocator.alloc_device(12 * MiB)
         assert drv.freed == [4 * MiB] and DeviceAllocator._POOL.cached[dev] == 0
 
 
@@ -260,13 +260,13 @@ def test_a_fit_hands_out_less_than_the_split_threshold_of_slack(monkeypatch):
         _with_driver(monkeypatch)
         dev = 0
         DeviceAllocator._pool_cap_bytes[dev] = 1 << 40
-        big = DeviceAllocator.malloc_cuda(4 * MiB)
-        DeviceAllocator.free_cuda(big)
+        big = DeviceAllocator.alloc_device(4 * MiB)
+        DeviceAllocator.free_device(big)
         got = DeviceAllocator._POOL.take(dev, 2304 * 1024)               # 2.25 MiB of 4: 1.75 MiB split off
         assert got == big and DeviceAllocator._POOL.alloc_size[got] == 2304 * 1024
         assert DeviceAllocator._POOL.cached[dev] == 4 * MiB - 2304 * 1024
-        small = DeviceAllocator.malloc_cuda(2560 * 1024)
-        DeviceAllocator.free_cuda(small)
+        small = DeviceAllocator.alloc_device(2560 * 1024)
+        DeviceAllocator.free_device(small)
         got = DeviceAllocator._POOL.take(dev, 2 * MiB)                   # 0.5 MiB left: under the threshold
         assert DeviceAllocator._POOL.stats["slack_max"] < DeviceAllocator._POOL.split_min, DeviceAllocator._POOL.stats
 
@@ -288,9 +288,9 @@ def test_a_refused_growth_is_retried_at_the_size_the_pool_records(monkeypatch):
         drv = _with_driver(monkeypatch)
         dev = 0
         DeviceAllocator._pool_cap_bytes[dev] = 1 << 40
-        a = DeviceAllocator.malloc_cuda(8 * MiB)
-        DeviceAllocator.free_cuda(a)                         # a wholly free segment the refusal can flush
+        a = DeviceAllocator.alloc_device(8 * MiB)
+        DeviceAllocator.free_device(a)                         # a wholly free segment the refusal can flush
         drv.refuse_once = True
-        p = DeviceAllocator.malloc_cuda(1024)                # small: a 2 MiB segment, refused once, retried
+        p = DeviceAllocator.alloc_device(1024)                # small: a 2 MiB segment, refused once, retried
         size_in_driver = drv.live[p]
         assert size_in_driver == DeviceAllocator._POOL.grow_size(1024), (size_in_driver, DeviceAllocator._POOL.grow_size(1024))

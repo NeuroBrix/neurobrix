@@ -1450,7 +1450,7 @@ def _alloc_state() -> str:
     no probe."""
     try:
         from nbxtensor import memory as A
-        parts = [f"live {A.memory_allocated() / 2**20:.0f}MB", f"pool {A.pool_cached_bytes() / 2**20:.0f}MB"]
+        parts = [f"live {A.bytes_in_use() / 2**20:.0f}MB", f"pool {A.pool_cached_bytes() / 2**20:.0f}MB"]
         if not A.pool_enabled():
             parts.append("pool OFF")
         st = A.pool_stats()

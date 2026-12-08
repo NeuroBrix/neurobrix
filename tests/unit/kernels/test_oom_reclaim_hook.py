@@ -1,7 +1,7 @@
 """Unit tests — DeviceAllocator deferred-queue reclaim hooks (P-TRITON-LIVE-SET).
 
 The triton hot loops register their deferred dead-tensor queues here. Since
-2026-10-11 `DeviceAllocator.malloc_cuda` never calls them — Prism prices the
+2026-10-11 `DeviceAllocator.alloc_device` never calls them — Prism prices the
 queue and a refused malloc is raised
 (`test_a_refused_malloc_is_raised_not_rescued.py`); the one reader left is the
 autotune headroom guard (`test_alloc_pool_gate.py`). These tests cover the

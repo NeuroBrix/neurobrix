@@ -133,7 +133,7 @@ def measure(container_dir: str, component: str, hardware_id: str, scale: int = 1
     executor = ExecutorFactory.create(component, alloc, str(container_dir), dag, mode="triton")
     executor.load_weights(str(container_dir), component)
     executor.run(_inputs(dag, scale))
-    _nbx_memory.give_back_cached(0)
+    _nbx_memory.return_to_driver(0)
     inputs = _inputs(dag, scale)
     token = _nbx_memory.open_window(0)
     executor.run(inputs)

@@ -12,7 +12,7 @@ import pytest
 from nbxtensor.dtype.nbx_dtype import NBXDtype
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.host_spill import HostSpill
-from nbxtensor.memory.paged_kv import PagedTritonKVCache
+from nbxtensor.memory.paged_kv import PagedKVCache
 from nbxtensor.tensor import NBXTensor
 
 LAYERS, HK, H, D, PT, HID, POSITIONS = 2, 2, 8, 64, 64, 16, 512
@@ -79,7 +79,7 @@ class _Graph:
 def _session(card_pages: int, seed: int, h: int = H, hk: int = HK, d: int = D):
     from neurobrix.triton.kv_cache import TritonAttentionInterceptor
     from neurobrix.triton.session import TritonLMSession
-    cache = PagedTritonKVCache(LAYERS, hk, d, d, max_cache_len=100000, dtype=NBXDtype.float16, page_tokens=PT,
+    cache = PagedKVCache(LAYERS, hk, d, d, max_cache_len=100000, dtype=NBXDtype.float16, page_tokens=PT,
                                async_release=False, initial_cache_len=PT, card_pages=card_pages,
                                host_spill=HostSpill(LAYERS, hk, d, d, 1 << 30))
     w = TritonAttentionInterceptor(cache, h)

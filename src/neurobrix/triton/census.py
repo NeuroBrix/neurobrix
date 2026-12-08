@@ -208,12 +208,12 @@ def install(hardware: Optional[str] = None) -> None:
     """
     if _census.active():
         return
-    from nbxtensor import device as _device
+    from nbxtensor import device as _device, inspect as _nbx_inspect
     # THE DOOR: the library's shadow refuses while a device is visible (a path it does not cover would succeed on real
     # hardware in silence). `--allow-visible-devices` does not exist: the census has no honest use for a card.
     try:
-        _device.install_shadow(int(os.environ.get("NBX_CENSUS_DEVICES", "1") or 1))
-    except _device.DevicesVisible as e:
+        _nbx_inspect.enable_shadow_devices(int(os.environ.get("NBX_CENSUS_DEVICES", "1") or 1))
+    except _nbx_inspect.DevicesVisible as e:
         raise RuntimeError(
             f"census shadow refused: {e}. Run it with no card in sight — CUDA_VISIBLE_DEVICES= NBX_CENSUS=1 "
             "NBX_CENSUS_DEVICES=<the profile's count> neurobrix run ... --hardware <profile>") from None

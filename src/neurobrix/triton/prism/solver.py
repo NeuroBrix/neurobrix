@@ -1923,7 +1923,7 @@ class PrismSolver:
 
         What it bounds is an ARENA: the weights the Triton engine loads for one component, or for one
         streamed piece, or for a streamed component's base, are ONE buffer per device
-        (`triton/weight_loader.py`: `ComponentArena(total, dev)`, one `malloc_cuda(total)`). The
+        (`triton/weight_loader.py`: `ComponentArena(total, dev)`, one `alloc_device(total)`). The
         activations are separate allocations and are not in it. At 17.1 GB free Prism cut
         deepseek-moe-16b-chat in 3 segments against the usable 15 073 MB; the first piece's arena asked
         14 661 558 272 bytes in one allocation and the device refused it by SIZE with 17 785 MB free
