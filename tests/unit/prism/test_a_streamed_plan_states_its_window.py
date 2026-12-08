@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import pytest
+
 from tests.conftest import installed_container
 
 REPO = Path(__file__).resolve().parents[3]
@@ -24,6 +26,7 @@ from one_name import cli_name  # noqa: E402  (the one name a command line passes
 from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
 
 
+@pytest.mark.usefixtures("branch_side")     # the plan is a Triton one: its vendor file is read on the Triton side
 def test_a_streamed_plan_states_a_window_inside_its_rung():
     installed_container(MODEL)
     # `v100-16g` is the committed profile of the card the scenario was measured on; the rack's

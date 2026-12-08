@@ -1505,7 +1505,8 @@ class PrismSolver:
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
             component_dtypes=getattr(self, "_component_dtypes", None), target_dtype=getattr(self, "_target_dtype_str", None),
             exclude=exclude, holding=holding, single_component_only=single_component_only,
-            layer_stream_host_held=layer_stream_host_held, stream_partitions=getattr(self, "_layer_stream_partitions", None))
+            layer_stream_host_held=layer_stream_host_held, stream_partitions=getattr(self, "_layer_stream_partitions", None),
+            stream_graphs=getattr(self, "_layer_stream_cut_graphs", None))
 
     def _place_discrete_experts(self, container, plan, name: str, alloc, devices, mult: float, profile) -> None:
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
@@ -7584,7 +7585,7 @@ class PrismSolver:
         "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
         "_tiling_declined_by_rung", "_arena_declined", "_tiling_rung_figure", "_input_config",
         "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
-        "_layer_stream_partitions", "_layer_stream_graphs", "_layer_stream_moe",
+        "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
         "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes",
         "_layer_stream_constant_bytes", "_lifecycle_transient", "_request_sizing",
         "_unified_rung_cap_mb", "_layer_stream_orders", "_layer_stream_cost",
@@ -9105,6 +9106,9 @@ class PrismSolver:
         # What each streamed component actually holds, recorded so the
         # accounting sees the same number the executor will.
         self._layer_stream_partitions = partitions
+        # the graphs the pieces were cut on (the branch's normalized graph: its fused ops are the ones they name), which
+        # the host ledger prices their decoded constants on
+        self._layer_stream_cut_graphs = {name: _normalized[name] for name in partitions}
         self._layer_stream_graphs = fingerprints
         self._layer_stream_orders = orders
         self._layer_stream_moe = {k: v for k, v in moe_declared.items() if k in partitions}
