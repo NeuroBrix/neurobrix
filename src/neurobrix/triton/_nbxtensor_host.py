@@ -1,4 +1,4 @@
-"""The engine provides nbxtensor with what the library does not own (`nbxtensor.host`): `vendors_dir`, plus its
+"""The engine provides nbxtensor with what the library does not own: its
 certified autotune store (`ops.autotune_settings.set_store`), launch census observer (`ops.launch_observer.set_launch_observer`),
 miss explainer (`ops.autotune_settings.set_miss_explainer`), and, when `NBX_PRISM_BUDGET_MB` is set, the imposed
 memory limit (`nbxtensor.memory.set_limit` via `triton.prism.memory_budget.apply_imposed_rung`).
@@ -70,8 +70,6 @@ def install() -> None:
         # (`neurobrix/triton/census.install`), then shadows the run.
         importlib.import_module("neurobrix.triton.census").install(census.requested_hardware())
         return
-    from nbxtensor.host import provide
-    provide("vendors_dir", _config_dir("vendors"))
     from nbxtensor.tuning import autotune_settings, launch_observer
     _ats = autotune_settings()
     _ats.set_store(_config_dir("autotune"))          # the engine's committed certified directory, resolved when asked

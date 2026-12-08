@@ -157,9 +157,10 @@ assert "nbxtensor" in sys.modules
 import neurobrix.triton._nbxtensor_host as host
 assert host._INSTALLED is True
 calls = []
-import nbxtensor.host
-orig_provide = nbxtensor.host.provide
-nbxtensor.host.provide = lambda *a, **kw: (calls.append(a), orig_provide(*a, **kw))[-1]
+from nbxtensor.tuning import autotune_settings
+_ats = autotune_settings()
+orig_set_store = _ats.set_store
+_ats.set_store = lambda *a, **kw: (calls.append(a), orig_set_store(*a, **kw))[-1]
 host.install()
 assert calls == []
 host._INSTALLED = False
