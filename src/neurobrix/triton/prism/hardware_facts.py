@@ -1,9 +1,9 @@
 """THE TRITON BRANCH's hardware facts: read from the machine's driver once at first launch through the library, and
-the Triton branch's resolution of a vendor-file key, which is the library's (`nbxtensor.backend.device_files.merged`).
+the Triton branch's resolution of a vendor-file key, which is the library's (`nbxtensor.device.device_files().merged`).
 Its twin, `neurobrix/pytorch/prism/hardware_facts.py`, reads the same facts with torch's own calls and resolves them by
 its own twin of the rule, for the PyTorch branch, which never reaches the library (red line 34).
 
-ONE READER. The library owns the driver ABI: `nbxtensor.backend.device_facts.read(device_index)` answers, for the device
+ONE READER. The library owns the driver ABI: `nbxtensor.device.device_facts().read(device_index)` answers, for the device
 at that index, three maps of `{fact: entry}`: `facts`, each `{"value": int|bool, "source": the driver call}`;
 `documented`, a backend value no driver call answers (`source`: `documented:<vendor URL>`, logged UNVERIFIED);
 `refused`, a fact the backend offers whose call failed here, `{"why", "source"}`, refused per fact (the others are
@@ -43,7 +43,7 @@ _log = logging.getLogger(__name__)
 FACT_KEYS = ("state_page_granule_bytes", "unified_memory", "shared_memory_per_block_bytes", "compute_units",
              "vmm_granularity_bytes", "device_memory_budget_bytes", "max_buffer_bytes")
 
-#: The library backend a platform's devices run on (`nbxtensor.backend.backend_constants`' keys, and a `per_backend`
+#: The library backend a platform's devices run on (`nbxtensor.device`' keys, and a `per_backend`
 #: policy's). The host CPU has none: it reads nothing from a driver.
 BACKEND_OF_PLATFORM = {"cuda": "cuda", "rocm": "hip", "xpu": "xpu", "mps": "metal"}
 

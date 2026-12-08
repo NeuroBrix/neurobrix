@@ -37,7 +37,7 @@ def path(model: str) -> Path:
 
 
 #: the measuring method a record states, and the only one `load` reads. v3 (2026-11-02): what the driver attributes to
-#: THIS process (`nbxtensor.backend.process_memory`), less the allocator's live bytes — the card's free/total counted every
+#: THIS process (`nbxtensor.device.process_memory()`), less the allocator's live bytes — the card's free/total counted every
 #: other process as ours (Allegro-TI2V read 7 430 MB with a second run on its card, 654 MB alone; the maintainer 09:50).
 #: A v2 record (the card's reading) is no longer read: re-measured at the next run.
 METHOD = "triton-process-held-less-allocator-live, run end less before the executor, on real devices (v3, 2026-11-02)"

@@ -2374,7 +2374,7 @@ def _board_of(index: int, rows: Dict[int, Dict[str, Any]]) -> "Optional[int]":
 
 def runtime_card_facts(index: int) -> dict:
     """{runtime_total_mb, runtime_context_mb} of a dedicated card as the engine's runtime sees it, READ through the
-    library (`nbxtensor.backend.process_memory.measure_runtime_context`): the total its allocator reports
+    library (`nbxtensor.device.process_memory().measure_runtime_context`): the total its allocator reports
     (cudaMemGetInfo) and this process's own context on it (exact per-process NVML on Linux/TCC, or device-level NVML
     used-memory delta around context creation on Windows WDDM where per-process usedGpuMemory is N/A) — or {} when the
     runtime cannot answer (the census shadow then refuses the card by name). Never torch, never the engine's own query

@@ -1,6 +1,6 @@
 """The Triton engine's fused mixture-of-experts call: the engine's switches and diagnostics over the library's op.
 
-The op is nbxtensor's (`nbxtensor.ops.moe_fused.fused_moe`): the routing, the experts' pointer tables, the host experts
+The op is nbxtensor's (`nbxtensor.nn.functional.fused_moe`): the routing, the experts' pointer tables, the host experts
 promoted for a call, the one-token SIMT bands, the grouped GEMMs, an expert store's slots and the layer split over
 several cards. What stays here is the engine's own choice:
 
@@ -229,7 +229,7 @@ def execute_moe_fused(
     choice_routing=None,
     choice_bias=None,
 ):
-    """One fused MoE op of the Triton engine (`nbxtensor.ops.moe_fused.fused_moe`, whose arguments these are), with
+    """One fused MoE op of the Triton engine (`nbxtensor.nn.functional.fused_moe`, whose arguments these are), with
     the engine's switches read and its diagnostics attached. `cache_key` names the call in the diagnostics;
     `expert_store` is the component's `NBXExpertStore`, `expert_layer` the layer it serves (the first gate weight id);
     `topk_indices` / `topk_weights` the multi-gate routing the graph blended (mirror of the compiled engine, R30);

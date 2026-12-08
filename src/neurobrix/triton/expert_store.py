@@ -8,7 +8,7 @@ and its clock, the kernels' launches — are nbxtensor's (`nbxtensor.memory.expe
 another card holds whole: `HeldExperts`). The engine keeps what is a decision: WHICH expert sits in WHICH slot (the
 residency handed to the store), how many slots and on which card (Prism's plan, `triton/strategies/expert_store.py`),
 whether the next layer's predicted experts are copied ahead (`on_enqueued`, opt-in), and the recording of the
-decode's routing for Prism's reuse curve (`trace`). The library's fused op (`nbxtensor.ops.moe_fused`) asks and tells
+decode's routing for Prism's reuse curve (`trace`). The library's fused op (`nbxtensor.nn.functional.fused_moe`) asks and tells
 the store through `decodes_on_card`, `on_routed` and `on_enqueued`, which this store answers with those decisions.
 """
 from __future__ import annotations

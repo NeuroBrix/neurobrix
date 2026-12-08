@@ -1651,7 +1651,7 @@ class PrismSolver:
         """(x_shape, w_shape, attrs, x_width, out_width) -> the bytes a 3-D convolution holds beside its input and
         output while it runs, by the engine this plan is for: the compiled engine's cuDNN workspace as the vendor file
         states it (triton/prism/op_workspace.py, read at the first conv3d priced); the Triton engines' declared cost
-        (`nbxtensor.ops.conv_wrappers.conv3d_cost`, the wrapper's own path: the temporal pad, each tap and its conv2d on
+        (`nbxtensor.tuning.conv3d_cost`, the wrapper's own path: the temporal pad, each tap and its conv2d on
         each card's matrix unit, the bias), its peak less the result the walk already counts, at the dearest card the
         plan may run on. `dtype`: the component's run dtype, the name a 2-byte width stands for. None with no device.
         It replaced `tiling_sizes.conv3d_one_shot_peak`, a formula of the wrapper written beside it that had drifted

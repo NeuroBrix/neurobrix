@@ -9,7 +9,7 @@ maintainer's S2, 2026-10-27 22:20).
   h2d_gbps / d2h_gbps     a copy from page-locked host memory to the card and back
   h2d_pageable_gbps       the same from ordinary host memory
   host_matmul_gflops      a float32 GEMM on the host, host_memory_gbps a host-memory copy: the LIBRARY's measures
-                          (`nbxtensor.backend.host_measure`), read by owed_facts.measure_host_facts
+                          (`nbxtensor.device.host_measure()`), read by owed_facts.measure_host_facts
   storage_read_gbps       a sequential read of a named file, its pages dropped first
   gemv_gbps               a decode step's matrix-vector product on each engine, the weight bytes it streams / time
   vmm_chunk_bytes         the expandable pool's chunk (R16): the LIBRARY's rule for the card's memory class
@@ -18,7 +18,7 @@ maintainer's S2, 2026-10-27 22:20).
                           map + unmap costs no more than an ordinary allocation of the same bytes (its median plus its
                           spread) — the maintainer's criterion of 2026-11-02 06:40; absent when the device has no VMM
   expert_copy             the expert store's miss copy, measured by the library next to its kernel
-                          (`nbxtensor.ops.moe_device_residency.measure_miss_copy`, autodetect's first launch)
+                          (`nbxtensor.inspect.measure_miss_copy`, autodetect's first launch)
   weight_load_gbps        the ENGINE'S OWN LOADER on a component's first block weights: bytes landed / time, per engine,
                           per stored dtype, to the card ("device") and to host memory ("host": the host-held path),
                           cold (the shards' pages dropped first) and warm (the same load again)
@@ -219,7 +219,7 @@ def sweep_chunk(device: int, reps: int, ks: Sequence[int],
 
 def card_facts_in_a_child(index: int) -> dict:
     """`autodetect.runtime_card_facts` taken in its OWN short process that sees the card ALONE (the backend's
-    `visible_env`, `nbxtensor.backend.install_help.one_device_env`, as the chunk probe's replay child): it reads the card
+    `visible_env`, `nbxtensor.device.install_help().one_device_env`, as the chunk probe's replay child): it reads the card
     as its device 0 and opens no context on any other. Reading what the runtime takes on a card means initialising it,
     and a launch holds a context only on the cards its plan names — neither the launching process nor this child may
     open one on every card of the profile for having completed it. The facts are written to the generated profile

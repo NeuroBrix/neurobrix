@@ -92,7 +92,7 @@ def _triton_engine() -> tuple[bool, str]:
     try:
         _nbx_device = _branch_door.library("nbxtensor", "device")
         backend, visible = _nbx_device.gpu_backend(), _nbx_device.count()   # a runtime that refuses to count: said, never 0
-    except RuntimeError as exc:    # what to install (nbxtensor.backend.install_help), or the runtime's own refusal
+    except RuntimeError as exc:    # what to install (nbxtensor.device.install_help()), or the runtime's own refusal
         return False, f"GPU runtime not usable: {exc}"
     if visible > 0:
         return True, f"ready on {backend} (nbxtensor {nbxtensor.__version__}, Triton {triton.__version__})"

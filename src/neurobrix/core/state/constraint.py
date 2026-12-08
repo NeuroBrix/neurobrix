@@ -4,7 +4,7 @@ grammar engine and the generators, the same for every grammar engine.
 A constraint is made by the serving layer from the request (a JSON schema, a tool-call envelope) and handed to the
 flow (`FlowContext.constraint`); both generators ask it, before each step, for the tokens allowed next and tell it the
 token chosen after. A request without one pays nothing. The mask is int32 words, ceil(vocab / 32), bit v % 32 of word
-v // 32 set when token v is allowed (the layout nbxtensor.ops.token_bitmask applies); a constraint allows the end of
+v // 32 set when token v is allowed (the layout nbxtensor.apply_token_bitmask applies); a constraint allows the end of
 sequence only where its output may end."""
 from __future__ import annotations
 

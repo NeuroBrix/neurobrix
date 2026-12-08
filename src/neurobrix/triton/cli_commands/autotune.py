@@ -102,7 +102,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
             else:
                 _files.append({"path": str(path), "ok": True, "shapes": len(doc.get("entries") or {})})
                 if not _json: print(f"ok      {path} ({len(doc.get('entries') or {})} shape(s))")
-        # each profile directory's generator alias file (nbxtensor.ops.autotune_certified.GENERATOR_ALIASES), its own gate
+        # each profile directory's generator alias file (nbxtensor.tuning.certified().GENERATOR_ALIASES), its own gate
         for apath in sorted(root.glob(f"*/*/{C.GENERATOR_ALIASES}")):
             n += 1
             try:

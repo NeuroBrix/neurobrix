@@ -1,4 +1,4 @@
-"""The Triton branch's tiling sizes: the library's own (`nbxtensor.ops.tiling_sizes`, the one place for them on this
+"""The Triton branch's tiling sizes: the library's own (`nbxtensor.tuning.tiling_sizes()`, the one place for them on this
 branch), named for the files both branches share (core/module/tiling_engine.py asks the branch door for
 `tiling_sizes`; the PyTorch branch's twin is `neurobrix/pytorch/tiling_sizes.py`)."""
 from __future__ import annotations

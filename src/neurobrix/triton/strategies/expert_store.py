@@ -59,7 +59,7 @@ def card_residency_applies(is_triton: bool, store: Any, like) -> bool:
     engine, half-precision experts COPIED into slots (not bound in place) with every host expert pinned (never
     file-backed: `_host_tables_for` requires page-locked tensors), the routing's reuse curve already recorded
     (the trace reads the routing back) — and a backend whose kernels read a tensor's `data_ptr()` as their address,
-    which the residency's launches stand on (`nbxtensor.backend.capabilities.backend_kernels_read_data_ptr`; armed
+    which the residency's launches stand on (`nbxtensor.device.backend_kernels_read_data_ptr`; armed
     on "Triton, not in place" alone until 2026-11-11, whatever the backend). It decides; it builds nothing."""
     from nbxtensor.device import backend_kernels_read_data_ptr
     from nbxtensor import DType as _D

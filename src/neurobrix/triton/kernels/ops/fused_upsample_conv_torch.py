@@ -1,5 +1,5 @@
 """Fused upsample_nearest2d + convolution and the spatially tiled convolution — the PyTorch branch's versions, and the
-dispatchers both engines call, which pick a branch by tensor type (NBXTensor -> nbxtensor.ops.fused_upsample_conv).
+dispatchers both engines call, which pick a branch by tensor type (Tensor -> nbxtensor.nn.functional.tiled_upsample_conv2d).
 
 Mode-agnostic: used by the op-level tiling engine (core/module/tiling_engine.py), which wires these as op_uid
 interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::M was tagged for fusion by Prism.
@@ -32,7 +32,7 @@ def fused_upsample_conv2d(
     materializing the full upsampled tensor. The conv output IS materialized
     in full because downstream consumers in the DAG read it as a whole.
     """
-    # Detect backend by tensor type. Testing for NBXTensor rather than for
+    # Detect backend by tensor type. Testing for Tensor rather than for
     # torch.Tensor is what keeps torch out of this dispatcher entirely — the
     # `import torch` that used to sit here was already unused.
     use_nbx = False
@@ -250,7 +250,7 @@ def tiled_conv2d_spatial(
         cudnn_ws    ~ workspace_full / tile_factor   (linear in band_h)
         conv_band   = output_bytes / tile_factor
 
-    Mode-agnostic: torch.Tensor → F.conv2d, NBXTensor → conv2d_wrapper.
+    Mode-agnostic: torch.Tensor → F.conv2d, Tensor → conv2d_wrapper.
     """
     sh_st, sw_st = pair(stride)
     pad_h, pad_w = pair(padding)
@@ -401,11 +401,11 @@ def tiled_rms_norm_spatial(
     # Test for OUR type, not torch's. This entry is registered as an
     # interceptor in BOTH modes, so testing `isinstance(x, torch.Tensor)`
     # imported torch on the triton path just to discover it was not needed
-    # (R33 inventory, 2026-09-03). Asking whether it is an NBXTensor answers
+    # (R33 inventory, 2026-09-03). Asking whether it is an Tensor answers
     # the same question and imports nothing.
     from nbxtensor import Tensor as _Tensor
     if isinstance(input_tensor, _Tensor):
-        # NBXTensor path — defer to the standard wrapper, no tiling
+        # Tensor path — defer to the standard wrapper, no tiling
         # (single rms_norm rarely overflows alone in triton mode where
         # kernels stream). Function is named `rms_norm` (no `_wrapper`
         # suffix) in wrappers.py.

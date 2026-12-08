@@ -8,7 +8,7 @@ Architecture:
 - classification.py: Op classification (TRITON vs METADATA)
 
 Usage:
-    from nbxtensor.ops.dispatch import dispatch
+    from nbxtensor.tuning import resolve_op
     kernel = dispatch("aten::relu")  # Returns Triton wrapper or None
 """
 

@@ -7,9 +7,9 @@ the op in float64), the configs that diverge beyond the profile's tolerance
 excluded with their deviation, the rest timed, and the winner written with its
 proof into ``config/autotune/<vendor>/<profile>/<kernel>.<dtype>.json``.
 
-The kernel-level harness is nbxtensor's (`nbxtensor.ops.autotune_harness`: the
+The kernel-level harness is nbxtensor's (`nbxtensor.tuning.autotune_harness()`: the
 operands drawn, the launch, the candidates run on a poisoned output, measured
-and timed; `nbxtensor.ops.oracles.fp64`: the references and the deviation).
+and timed; `nbxtensor.tuning.oracles()`: the references and the deviation).
 This module keeps the campaign: which keys, at which tolerance, under which
 witness protocol, priced against which card and budget, written where.
 
@@ -483,7 +483,7 @@ def price_key(qual: str, tuner, key: tuple) -> Optional[Dict[str, int]]:
 def synthesize(qual: str, tuner, key: tuple, rng, card_bytes: Optional[int] = None, unified: bool = False,
                budget_bytes: Optional[int] = None,
                floor_bytes: int = 0) -> Optional[Tuple[Callable[[], Any], Optional[Callable[[], Any]], str]]:
-    """(call, oracle_fn, output_arg_name) for `key` — the library's synthesis (`nbxtensor.ops.autotune_harness.
+    """(call, oracle_fn, output_arg_name) for `key` — the library's synthesis (`nbxtensor.tuning.autotune_harness().
     synthesize`: the wrapper run on operands of the key's shape and dtypes, and its LAZY fp64 oracle) behind the
     campaign's doors, all before any draw:
 

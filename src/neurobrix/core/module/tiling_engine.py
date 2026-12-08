@@ -541,7 +541,7 @@ class TilingEngine:
             return tile_window(input_tensor, starts, sizes)
         # The PyTorch engine's own tile, the same window: sliced, edge-replicated on H, W (`replicate` takes one pad
         # pair per spatial dim of the rank: 6 values for a 5-D tile, time never padded), made contiguous (a slice
-        # strides across its parent's rows; see `nbxtensor.ops.tiles.tile_window`).
+        # strides across its parent's rows; see `nbxtensor.nn.functional.tile_window`).
         torch = _branch_door.library("torch")
         lead = input_tensor.dim() - len(starts)
         tile = input_tensor[(slice(None),) * lead + tuple(slice(s, s + n) for s, n in zip(starts, sizes))]

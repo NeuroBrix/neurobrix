@@ -161,7 +161,7 @@ def _store_slab_size(seq, sig: tuple, nbytes: int) -> None:
     except OSError:
         pass  # cache is an optimization, never a failure source
 
-# The replay MECHANISM is the library's (`nbxtensor.backend.frozen_plan`, moved 2026-11-12: the owner's red line): the
+# The replay MECHANISM is the library's (`nbxtensor.device.frozen_plan()`, moved 2026-11-12: the owner's red line): the
 # recording interceptor, the launch recorder and its seams, the frozen plan and its copies. What stays here is the
 # engine's policy: when a sequence measures, records, verifies and replays, its signature, its plans' lifetimes.
 from nbxtensor import device as _nbx_device  # noqa: E402

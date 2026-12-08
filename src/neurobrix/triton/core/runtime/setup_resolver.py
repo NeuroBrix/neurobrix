@@ -15,7 +15,7 @@ from neurobrix.core.runtime.setup_resolver import accelerators, DetectedDevice, 
 def _metal_python_refusal(probe: HardwareProbe, default_branch: str, hw_summary: str) -> Optional[SetupPlan]:
     """The plan's refusal when the probe's Python has no PUBLISHED Metal wheels, the refusal `install-metal` itself
     gives; None when it is covered. The covered tags are read through the library
-    (`nbxtensor.backend.install_metal.published_tags`: its table AND each wheel's download address, asked live),
+    (`nbxtensor.device.install_metal().published_tags`: its table AND each wheel's download address, asked live),
     never written here. A publication the library cannot read is a machine-scope refusal: no Python can be judged,
     so none is provisioned."""
     from nbxtensor.device import install_metal as _install_metal

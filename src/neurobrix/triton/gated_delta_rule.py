@@ -1,6 +1,6 @@
 """Triton-branch execution for ``custom::gated_delta_rule`` (zero torch, zero fallback).
 
-Delegates directly to ``nbxtensor.ops.gated_delta_rule.gated_delta_rule_op``
+Delegates directly to ``nbxtensor.nn.functional.gated_delta_rule``
 with float32 compute precision. CPU operands (CPU ``NBXTensor`` or NumPy
 ``ndarray``) are explicitly refused (ZERO FALLBACK).
 """
@@ -26,7 +26,7 @@ def execute_gated_delta_rule(
     scale: Optional[float] = None,
     return_state: bool = False,
 ) -> Union[Any, Tuple[Any, Any]]:
-    """Execute ``custom::gated_delta_rule`` on GPU via ``nbxtensor.ops.gated_delta_rule.gated_delta_rule_op``."""
+    """Execute ``custom::gated_delta_rule`` on GPU via ``nbxtensor.nn.functional.gated_delta_rule``."""
     operands = (q, k, v, g, beta) if state is None else (q, k, v, g, beta, state)
     for operand in operands:
         if (

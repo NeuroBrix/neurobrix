@@ -195,7 +195,7 @@ _ARCHITECTURE_IS_UNIFIED = {
 # ---------------------------------------------------------------------------
 def memory_class_gb(memory_mb) -> Optional[int]:
     """Memory in MB → its class in GB, `round(mb / 1024)`; None when unknown — the library's one rounding
-    (`nbxtensor.backend.device_facts.memory_gb`), which its certified store keys proofs by: one figure for one card."""
+    (`nbxtensor.device.device_facts().memory_gb`), which its certified store keys proofs by: one figure for one card."""
     from nbxtensor import device as _nbx_device
     return _nbx_device.device_facts().memory_gb(memory_mb)
 
