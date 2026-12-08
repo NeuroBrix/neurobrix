@@ -35,6 +35,7 @@ import ast
 import functools
 import json
 import os
+import re
 import subprocess
 import sys
 from importlib.util import find_spec
@@ -131,6 +132,10 @@ def _common_files() -> list:
     return [str(p.relative_to(PKG)) for p in sorted(PKG.rglob("*.py")) if RULES["common"][0](p.relative_to(PKG))]
 
 
+def _common_non_door_files() -> list:
+    return [p for p in _common_files() if p != "branch_door.py"]
+
+
 def _common_modules() -> list:
     """Every module of the common code, found on disk (no package walk imports a branch's package to list it);
     `__main__` modules are left out (importing one runs the command line)."""
@@ -148,6 +153,86 @@ def test_each_file_of_the_common_code_imports_only_its_own_libraries(path):
     found = [f for f in _violations_of(rule) if f.split(":", 1)[0] == f"neurobrix/{path}"]
     shown = "\n".join(found[:400])
     assert not found, f"rule '{rule}': {len(found)} forbidden import(s)\n{shown}"
+
+
+_HIDDEN_HELPERS = {"aten", "is_torch_tensor", "is_nbx_tensor", "is_tensor"}
+_MODULE_LOOKUP_FUNCS = {"import_module", "__import__", "find_spec"}
+_EMBEDDED_IMPORT_RE = re.compile(
+    r"(?:^|[\n;])\s*(?:from\s+(nbxtensor(?:\.[\w.]+)?|torch(?:\.[\w.]+)?)\s+import\b|"
+    r"import\s+(nbxtensor(?:\.[\w.]+)?|torch(?:\.[\w.]+)?)\b)"
+)
+
+
+def hidden_routes_of(path: Path):
+    """(line, description) for hidden library routes in a common file: `branch_door.library` reads, `aten()`/`is_*_tensor`
+    helpers, `sys.modules` lookups, module-name strings in `import_module`/`find_spec`, and string-embedded imports."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    seen = set()
+    for node in ast.walk(tree):
+        lineno = getattr(node, "lineno", 0)
+        hit = None
+        if isinstance(node, ast.Call):
+            func = node.func
+            fname = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+            if isinstance(func, ast.Attribute) and func.attr == "library" \
+                    and isinstance(func.value, ast.Name) and func.value.id.endswith("branch_door") and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    if _hits(arg0.value, ("torch", "nbxtensor")):
+                        hit = f"{func.value.id}.library({arg0.value!r})"
+                else:
+                    hit = f"{func.value.id}.library({ast.unparse(arg0)})"
+            elif fname in _HIDDEN_HELPERS:
+                hit = f"helper:{fname}"
+            elif isinstance(func, ast.Attribute) and func.attr == "get" \
+                    and isinstance(func.value, ast.Attribute) and func.value.attr == "modules":
+                arg0 = node.args[0] if node.args else None
+                hit = f"sys.modules.get({ast.unparse(arg0) if arg0 else ''})"
+            elif fname in _MODULE_LOOKUP_FUNCS and node.args and isinstance(node.args[0], ast.Constant) \
+                    and isinstance(node.args[0].value, str) and _hits(node.args[0].value, ("torch", "nbxtensor")):
+                hit = f"{fname}({node.args[0].value!r})"
+        elif isinstance(node, ast.Compare) \
+                and isinstance(node.left, ast.Constant) and isinstance(node.left.value, str) \
+                and _hits(node.left.value, ("torch", "nbxtensor")) \
+                and any("modules" in ast.unparse(c) for c in node.comparators):
+            hit = f"in-sys.modules:{ast.unparse(node)[:60]}"
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for m in _EMBEDDED_IMPORT_RE.finditer(node.value):
+                mod = m.group(1) or m.group(2)
+                key = (lineno, f"embedded:{mod}")
+                if key not in seen:
+                    seen.add(key)
+                    yield key
+        if hit is not None:
+            key = (lineno, hit)
+            if key not in seen:
+                seen.add(key)
+                yield key
+
+
+@pytest.mark.parametrize("path", sepc_copy_marks.params("rule_common_hidden_routes", _common_non_door_files()))
+def test_each_file_of_the_common_code_uses_no_hidden_library_route(path):
+    found = [f"neurobrix/{path}:{line} {desc}" for line, desc in hidden_routes_of(PKG / path)]
+    shown = "\n".join(found[:400])
+    assert not found, f"rule 'common_hidden_routes': {len(found)} hidden library route(s)\n{shown}"
+
+
+@pytest.mark.parametrize("source, should_hit", [
+    ("from neurobrix import branch_door\nx = branch_door.library('nbxtensor.random')", True),
+    ("x = _branch_door.library(mod_name, 'f')", True),
+    ("x = aten()", True),
+    ("x = is_torch_tensor(v)", True),
+    ("x = sys.modules.get('torch')", True),
+    ("ok = 'nbxtensor.tensor' in sys.modules", True),
+    ("import importlib.util\ns = importlib.util.find_spec('nbxtensor')", True),
+    ("code = 'from nbxtensor import device'", True),
+    ("dtype_name = 'torch.float16'", False),
+])
+def test_the_hidden_route_scanner_sees_every_kind_of_hidden_route(tmp_path, source, should_hit):
+    probe = tmp_path / "probe.py"
+    probe.write_text(source + "\n", encoding="utf-8")
+    hits = list(hidden_routes_of(probe))
+    assert bool(hits) is should_hit, hits
 
 
 @pytest.mark.parametrize("path", sepc_copy_marks.params("rule_pytorch", _branch_files("pytorch")))
