@@ -5100,7 +5100,7 @@ class GraphExecutor:
             _dump_n("blend_indices", indices)
             _dump_n("blend_scores", scores)
         elif choice_routing is not None:
-            from .graph.moe_choice_routing import route_choice_on_device
+            route_choice_on_device, = _branch_door.names("core.runtime.graph", "moe_choice_routing", "route_choice_on_device", mode="compiled")
             scores, indices = route_choice_on_device(gate_scores, store.get(cb_tid) if cb_tid else None, _compute_dev, top_k, norm_topk_prob, choice_routing, to_card, _dump_n)
         else:
             gate_scores = routing_upcast_fp32(gate_scores)

@@ -33,7 +33,7 @@ from tests.unit.separation import sepc_copy_marks
 
 from nbxtensor.memory.kv_session import KVSession, forgetting_on_failure
 from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
-from neurobrix.core.runtime.graph.gated_delta_rule_torch import execute_gated_delta_rule_torch
+from neurobrix.pytorch.core.runtime.graph.gated_delta_rule_torch import execute_gated_delta_rule_torch
 from neurobrix.core.runtime.graph.recurrent_state import (
     CausalConvSpec,
     GdrOpSpec,

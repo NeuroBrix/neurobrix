@@ -9,7 +9,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from neurobrix.core.runtime.graph import attention_mask as am
+from neurobrix.pytorch.core.runtime.graph import attention_mask as am
 
 
 def _additive(n, dtype=torch.float16):

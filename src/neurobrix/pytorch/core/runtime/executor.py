@@ -803,7 +803,7 @@ class RuntimeExecutor:
                                               _flag, default=None)
                     if _val is not None:
                         config = dict(config, **{_flag: _val})
-                from neurobrix.core.module.scheduler.factory import SchedulerFactory
+                from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
                 self.modules[mod_name] = SchedulerFactory.create(config)
             elif mod_type == "tokenizer":
                 self._setup_tokenizer(mod_name, mod_data)

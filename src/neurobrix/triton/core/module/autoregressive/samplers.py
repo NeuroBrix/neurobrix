@@ -46,12 +46,6 @@ class SamplerBase(ABC):
         """Process/filter logits before sampling."""
         pass
 
-    @classmethod
-    @abstractmethod
-    def from_config(cls, config: Dict[str, Any]) -> "SamplerBase":
-        """Create sampler from config dict."""
-        pass
-
 
 # =============================================================================
 # Sampler Implementations
@@ -75,11 +69,6 @@ class GreedySampler(SamplerBase):
     def __call__(self, logits: torch.Tensor, **kwargs) -> torch.Tensor:
         """Select highest probability token."""
         return torch.argmax(logits, dim=-1, keepdim=True)
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "GreedySampler":
-        """Create sampler from config."""
-        return cls(config)
 
 
 class TemperatureSampler(SamplerBase):
@@ -106,11 +95,6 @@ class TemperatureSampler(SamplerBase):
         processed = self.process_logits(logits, **kwargs)
         probs = torch.softmax(processed, dim=-1)
         return device_multinomial(probs, num_samples=1)
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "TemperatureSampler":
-        """Create sampler from config."""
-        return cls(config)
 
 
 class TopKSampler(SamplerBase):
@@ -151,11 +135,6 @@ class TopKSampler(SamplerBase):
         processed = self.process_logits(logits, **kwargs)
         probs = torch.softmax(processed, dim=-1)
         return device_multinomial(probs, num_samples=1)
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "TopKSampler":
-        """Create sampler from config."""
-        return cls(config)
 
 
 class TopPSampler(SamplerBase):
@@ -219,11 +198,6 @@ class TopPSampler(SamplerBase):
         probs = torch.softmax(processed, dim=-1)
         return device_multinomial(probs, num_samples=1)
 
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "TopPSampler":
-        """Create sampler from config."""
-        return cls(config)
-
 
 class RepetitionPenaltySampler(SamplerBase):
     """
@@ -272,11 +246,6 @@ class RepetitionPenaltySampler(SamplerBase):
         processed = self.process_logits(logits, input_ids=input_ids, **kwargs)
         probs = torch.softmax(processed, dim=-1)
         return device_multinomial(probs, num_samples=1)
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "RepetitionPenaltySampler":
-        """Create sampler from config."""
-        return cls(config)
 
 
 class CombinedSampler(SamplerBase):
@@ -365,11 +334,6 @@ class CombinedSampler(SamplerBase):
         else:
             result = device_multinomial(probs, num_samples=1)
         return result
-
-    @classmethod
-    def from_config(cls, config: Dict[str, Any]) -> "CombinedSampler":
-        """Create sampler from config."""
-        return cls(config)
 
 
 # =============================================================================
