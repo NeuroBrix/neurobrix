@@ -43,7 +43,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine   # library tensors: the Triton branch's engine
 
 pytestmark = pytest.mark.parametrize(
     "op_type,fn_name", sorted(OpLevelTilingEngine.INPLACE_SAFE_UNARY.items()))

@@ -18,7 +18,7 @@ import pytest
 
 def test_a_failing_triton_import_is_raised_not_answered_by_torch(monkeypatch):
     from nbxtensor.tensor import NBXTensor
-    from neurobrix.core.module import tiling_engine as TE
+    from neurobrix.triton.core.module import tiling_engine as TE
     x = NBXTensor.from_numpy(np.zeros((1, 2, 3, 4, 4), dtype=np.float32))
     w = NBXTensor.from_numpy(np.zeros((2, 2, 1, 1, 1), dtype=np.float32))
     import nbxtensor.ops

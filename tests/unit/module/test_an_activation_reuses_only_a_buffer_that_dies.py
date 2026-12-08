@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine   # library tensors: the Triton branch's engine
 
 BIG = [1, 64, 8192, 8192]      # 8,589,934,592 bytes at fp16 -- the real shape
 SMALL = [1, 8, 16, 16]         # under any sane threshold

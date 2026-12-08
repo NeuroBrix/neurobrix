@@ -71,27 +71,27 @@
     21,
     5
    ],
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains": [
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains": [
     98,
     4
    ],
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine._detect_residual_chains": [
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine._detect_residual_chains": [
     139,
     4
    ],
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor": [
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor": [
     350,
     3
    ],
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor": [
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor": [
     130,
     0
    ],
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node": [
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node": [
     112,
     5
    ],
-   "src/neurobrix/core/module/tiling_engine.py::TilingEngine.tiled_execute": [
+   "src/neurobrix/triton/core/module/tiling_engine.py::TilingEngine.tiled_execute": [
     68,
     3
    ],
@@ -1322,6 +1322,7 @@
    "src/neurobrix/triton/core/module/audio/output_processor.py": "src/neurobrix/pytorch/core/module/audio/output_processor.py",
    "src/neurobrix/triton/core/module/text/__init__.py": "src/neurobrix/pytorch/core/module/text/__init__.py",
    "src/neurobrix/triton/core/module/text/processor.py": "src/neurobrix/pytorch/core/module/text/processor.py",
+   "src/neurobrix/triton/core/module/tiling_engine.py": "src/neurobrix/pytorch/core/module/tiling_engine.py",
    "src/neurobrix/triton/core/module/vendor_tiling.py": "src/neurobrix/pytorch/core/module/vendor_tiling.py",
    "src/neurobrix/triton/core/optim/__init__.py": "src/neurobrix/pytorch/core/optim/__init__.py",
    "src/neurobrix/triton/core/optim/passes/__init__.py": "src/neurobrix/pytorch/core/optim/passes/__init__.py",

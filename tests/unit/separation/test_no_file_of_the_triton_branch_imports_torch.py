@@ -37,3 +37,13 @@ def test_the_triton_audio_output_runs_no_torch_codec():
     assert "decode_snac_tokens" not in text and "import snac" not in text
     flow = (TRITON / "core" / "flow" / "audio_utils.py").read_text(encoding="utf-8")
     assert "decode_snac_tokens" not in flow and "carries no `codec.decoder` component" in flow
+
+
+def test_the_triton_branch_tiles_with_its_own_tiling_engine():
+    """The common tiling module holds only the plan both branches read; the Triton callers import the Triton engine."""
+    common = ast.parse((TRITON.parent / "core" / "module" / "tiling_engine.py").read_text(encoding="utf-8"))
+    assert [n.name for n in common.body if isinstance(n, (ast.ClassDef, ast.FunctionDef))] == ["OpLevelTilingPlan"]
+    for rel in ("core/runtime/executor.py", "prism/solver.py"):
+        text = (TRITON / rel).read_text(encoding="utf-8")
+        assert "from neurobrix.core.module.tiling_engine import" not in text, rel
+        assert "from neurobrix.triton.core.module.tiling_engine import" in text, rel

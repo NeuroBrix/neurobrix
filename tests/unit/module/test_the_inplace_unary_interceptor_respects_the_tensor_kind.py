@@ -73,7 +73,7 @@ def test_the_nbx_path_is_unchanged_below_and_above():
     if DeviceAllocator.device_count() <= 0:
         pytest.skip("the NBX branch needs a device the wrapper can launch on")
     import numpy as np
-    from neurobrix.core.module.tiling_engine import OpLevelTilingEngine as SharedEngine
+    from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine as SharedEngine
     x = NBXTensor.from_numpy(np.random.randn(8, 16).astype(np.float32))
     fn_small = _interceptor(min_bytes=GB, engine=SharedEngine)
     out = fn_small(x, 0.01)                       # below threshold: out-of-place
