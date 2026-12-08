@@ -242,16 +242,9 @@ class AudioEngine(AudioSteps, ComponentFlowHandler):
             # padding=True up to model_max_length; for an LM that left the seq
             # symbolic, padding to max_position_embeddings inflates the causal
             # mask to max_len² (VibeVoice: 131072² bool = 16 GiB tril OOM).
-            try:
-                input_ids = tokenizer.encode(prompt, return_tensors="pt",
-                                             add_special_tokens=add_special)
-            except TypeError:
-                ids = tokenizer.encode(prompt, add_special_tokens=add_special,
-                                       padding=False)
-                input_ids = torch.tensor([ids], dtype=torch.long)
-            if isinstance(input_ids, list):
-                input_ids = torch.tensor([input_ids], dtype=torch.long)
-            input_ids = input_ids.to(device)
+            # The tokenizer answers token ids (a list); this branch builds its tensor.
+            ids = tokenizer.encode(prompt, add_special_tokens=add_special, padding=False)
+            input_ids = torch.tensor([ids], dtype=torch.long).to(device)
             attention_mask = torch.ones_like(input_ids)
         else:
             # Diffusion-style: TextProcessor handles padding/truncation
