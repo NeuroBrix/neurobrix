@@ -1543,9 +1543,8 @@ class PrismSolver:
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
             component_dtypes=getattr(self, "_component_dtypes", None), target_dtype=getattr(self, "_target_dtype_str", None),
-            exclude=exclude, holding=holding, single_component_only=single_component_only,
-            layer_stream_host_held=layer_stream_host_held, stream_partitions=getattr(self, "_layer_stream_partitions", None),
-            stream_graphs=getattr(self, "_layer_stream_cut_graphs", None))
+            exclude=exclude, holding=holding, single_component_only=single_component_only, layer_stream_host_held=layer_stream_host_held,
+            stream_partitions=getattr(self, "_layer_stream_partitions", None), stream_graphs=getattr(self, "_layer_stream_cut_graphs", None))
 
     def _place_discrete_experts(self, container, plan, name: str, alloc, devices, mult: float, profile) -> None:
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
@@ -9300,10 +9299,9 @@ class PrismSolver:
 
         # What each streamed component actually holds, recorded so the
         # accounting sees the same number the executor will.
-        self._layer_stream_partitions = partitions
-        # the graphs the pieces were cut on (the branch's normalized graph: its fused ops are the ones they name), which
-        # the host ledger prices their decoded constants on
-        self._layer_stream_cut_graphs = {name: _normalized[name] for name in partitions}
+        # with the graphs the pieces were cut on (the branch's normalized graph: its fused ops are the ones they name),
+        # which the host ledger prices their decoded constants on
+        self._layer_stream_partitions, self._layer_stream_cut_graphs = partitions, {n: _normalized[n] for n in partitions}
         self._layer_stream_graphs = fingerprints
         self._layer_stream_orders = orders
         self._layer_stream_moe = {k: v for k, v in moe_declared.items() if k in partitions}
