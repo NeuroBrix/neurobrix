@@ -60,7 +60,7 @@ def test_the_torch_chunked_path_equals_one_shot_conv3d(monkeypatch):
     torch = pytest.importorskip("torch")
     import torch.nn.functional as F
     from neurobrix import branch_door
-    from neurobrix.core.module.tiling_engine import conv3d_chunked
+    from neurobrix.pytorch.core.module.tiling_engine import conv3d_chunked
     monkeypatch.setattr(branch_door, "_CHOSEN", ["pytorch"])        # a torch tensor runs on the PyTorch branch
     monkeypatch.setattr(C3, "conv3d_chunk_bytes", lambda: 1)          # one output frame per chunk: every seam tested
     g = torch.Generator().manual_seed(0)

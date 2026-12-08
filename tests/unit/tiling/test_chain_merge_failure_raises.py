@@ -23,17 +23,12 @@ import pytest
 import torch
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-# The compiled half of the band-streamed chain was split out of
-# residual_chain.py on 2026-09-03 so the NBX half imports no torch (R33), so
-# the two symbols this file patches now live in DIFFERENT modules:
-#   resolve_chain_weights      -> residual_chain      (shared, torch-free)
-#   band_streamed_chain_torch  -> residual_chain_torch (compiled branch only)
-# tiling_engine imports the second DEFERRED, inside the call, so patching its
-# source module is what intercepts it — patching the old one would silently
-# patch nothing, which is the failure mode this file exists to prevent.
-import nbxtensor.ops.residual_chain as _rc
+# The PyTorch engine's tiling (pytorch/core/module/tiling_engine.py) reads both names it is patched on from their
+# module at each call (`residual_chain_torch.resolve_chain_weights`, `.band_streamed_chain_torch`), so patching that
+# module is what intercepts them — patching another one would silently patch nothing, which is the failure mode this
+# file exists to prevent.
 import neurobrix.pytorch.kernels.ops.residual_chain_torch as _rc_torch
-from neurobrix.core.module.tiling_engine import (
+from neurobrix.pytorch.core.module.tiling_engine import (
     OpLevelTilingEngine,
     OpLevelTilingPlan,
 )
@@ -78,7 +73,7 @@ def test_failed_chain_merge_raises_and_does_not_substitute(monkeypatch):
     # path; the merge itself fails — the recurring failure class the
     # audit names (e.g. "Pointer argument cannot be accessed from
     # Triton (cpu tensor?)").
-    monkeypatch.setattr(_rc, "resolve_chain_weights",
+    monkeypatch.setattr(_rc_torch, "resolve_chain_weights",
                         lambda spec, dag, weights: {"w0": object()})
 
     def _boom(*args, **kwargs):
@@ -120,7 +115,7 @@ def test_failed_weight_resolution_raises_and_does_not_substitute(monkeypatch):
     chain intermediates are intercepted (never execute natively), so the
     old `_registry[cid] = t_base_pending` silently DROPPED the whole
     residual branch."""
-    monkeypatch.setattr(_rc, "resolve_chain_weights",
+    monkeypatch.setattr(_rc_torch, "resolve_chain_weights",
                         lambda spec, dag, weights: {})
 
     engine = _make_engine_with_chain()
@@ -141,7 +136,7 @@ def test_failed_weight_resolution_raises_and_does_not_substitute(monkeypatch):
 
 def test_successful_chain_merge_still_registers_result(monkeypatch):
     """Control: the fix must not break the healthy merge path."""
-    monkeypatch.setattr(_rc, "resolve_chain_weights",
+    monkeypatch.setattr(_rc_torch, "resolve_chain_weights",
                         lambda spec, dag, weights: {"w0": object()})
     merged = torch.full((1, 3, 8, 8), 7.0)
     monkeypatch.setattr(_rc_torch, "band_streamed_chain_torch",

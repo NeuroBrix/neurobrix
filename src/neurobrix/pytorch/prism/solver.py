@@ -3404,7 +3404,7 @@ class PrismSolver:
         Returns: Dict[comp_name, OpLevelTilingPlan]. Empty dict if no
         component needs op-level tiling.
         """
-        from neurobrix.core.module.tiling_engine import OpLevelTilingPlan
+        from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingPlan
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
         from neurobrix.pytorch.prism.memory_estimator import (
             estimate_op_workspace_bytes,
@@ -3679,7 +3679,7 @@ class PrismSolver:
         `OpLevelTilingEngine._detect_residual_chains` that accepts a raw
         graph dict so the solver does not depend on a live GraphExecutor.
         S5 2026-05-13. Sized at `input_config` (`_request_shape_of`)."""
-        from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine
 
         class _DagWrap:
             def __init__(self, d):
@@ -3898,7 +3898,7 @@ class PrismSolver:
         stays in one place (avoids the drift risk noted above for
         `_identify_pixel_shuffle_chain_proxy_uids`).
         """
-        from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine
 
         class _DagWrap:
             def __init__(self, d):
@@ -3917,7 +3917,7 @@ class PrismSolver:
         intercepts (`OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains`, the detector the runtime wires its
         proxies from), never a replica of it."""
         from types import SimpleNamespace
-        from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine
         out = set()
         for spec in OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains(SimpleNamespace(_dag=graph)) or []:
             out.update(spec[k] for k in ("expand_uid", "clone_uid", "view_uid") if spec.get(k))
@@ -3938,7 +3938,7 @@ class PrismSolver:
         pixel_shuffle uid is NOT in the returned set.
 
         Replicates the detection pattern from
-        `tiling_engine.py:_detect_pixel_shuffle_broadcast_chains:469`
+        `pytorch/core/module/tiling_engine.py:_detect_pixel_shuffle_broadcast_chains`
         exactly: same chain structure (single-consumer adjacency
         expand→clone→view→pixel_shuffle), same broadcast-dim detection
         (in_shape[d]==1 → out_shape[d]>1, exactly one such d). Mismatch
@@ -4279,8 +4279,8 @@ class PrismSolver:
                             dtype_bytes, smallest_gpu_bytes,
                         )
                         # On a torch tensor (compiled, sequential) a pixel_shuffle broadcast chain's
-                        # clone is a real `clone(contiguous)` (tiling_engine `_clone_proxy`), not a
-                        # BroadcastClonePyroxy sentinel. Priced at zero for compiled/sequential, Sana 4K's
+                        # clone is a real `clone(contiguous)` (tiling_engine `_clone_proxy_interceptor`), never a
+                        # sentinel. Priced at zero for compiled/sequential, Sana 4K's
                         # VAE peaked IN aten.clone::5 at 24 928 MB on the sequential engine for an in-op
                         # figure of 13 066 (2026-10-22). So the PyTorch Prism leaves f2a_uids empty.
                         f2a_uids = set()
@@ -9943,8 +9943,8 @@ class PrismSolver:
             f"GPUs:\n{dev_info}\n\n"
             f"Total GPU available: {total_avail:.0f}MB\n"
             + (f"Host RAM available to the last rung: {host_mb:.0f}MB\n\n" if host_mb is not None else "\n") +
-            f"What would make it run:\n"
-            + (f"  1. More memory — the streaming path above says what it lacked\n" if (_unified or _triton) else
+            "What would make it run:\n"
+            + ("  1. More memory — the streaming path above says what it lacked\n" if (_unified or _triton) else
                f"  1. More host RAM — the streaming path needs {peak_mb:.0f}MB for that one component\n") +
             f"  2. A GPU with more memory\n"
             f"  3. A smaller input (resolution, batch, context)\n"

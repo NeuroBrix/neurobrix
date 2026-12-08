@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
+from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
 
 SHAPE = [1, 8, 16, 16]
 

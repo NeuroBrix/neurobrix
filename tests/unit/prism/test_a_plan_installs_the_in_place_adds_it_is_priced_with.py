@@ -140,7 +140,7 @@ def test_a_plan_from_the_chain_branch_carries_the_request_sized_adds(monkeypatch
 
 def test_the_runtime_refuses_a_plan_without_the_in_place_decision_by_name():
     import pytest
-    from neurobrix.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
+    from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
     g = _graph(4096, 4096)                 # an add the build extents alone would put in place
 
     class _Exec:

@@ -40,15 +40,12 @@
   "reason": "SEP-c pytorch cleanup",
   "why": "pytorch copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
-   "pytorch/kernels/ops/fused_upsample_conv_torch.py"
   ]
  },
  "import_smoke_pytorch": {
   "reason": "SEP-c pytorch cleanup",
   "why": "pytorch copies step b keeps verbatim, and the dead other-mode path of a moved file",
-  "items": [
-   "neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch"
-  ]
+  "items": []
  },
  "rule_triton": {
   "reason": "SEP-c triton cleanup",
