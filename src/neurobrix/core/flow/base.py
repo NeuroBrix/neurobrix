@@ -148,8 +148,9 @@ class FlowHandler(ABC):
 class ComponentFlowHandler(FlowHandler):
     """A flow handler that runs components through the executor's callables: execute one, resolve its
     inputs, load and unload its weights. The forward-pass, audio, encoder-decoder, audio-LLM, VLM, DualAR,
-    TTS-LLM, next-token-diffusion and RNNT handlers of BOTH branches are built this way (torch-free at load:
-    the Triton handlers inherit it, R33)."""
+    TTS-LLM, next-token-diffusion and RNNT handlers of BOTH branches are built this way (torch-free: the Triton
+    handlers inherit it, R33). A handler that reads its components' outputs defines `_get_component_output` in its
+    own branch (the PyTorch ones through `neurobrix.pytorch.core.flow.base.TorchComponentFlowHandler`)."""
 
     def __init__(
         self,
@@ -164,16 +165,6 @@ class ComponentFlowHandler(FlowHandler):
         self._resolve_component_inputs = resolve_inputs_fn
         self._ensure_weights_loaded = ensure_weights_fn
         self._unload_component_weights = unload_weights_fn
-
-    def _get_component_output(self, comp_name: str) -> Optional["Any"]:
-        """A component's primary output tensor — the compiled handlers' lookup (torch is imported here, not at load). The
-        Triton handlers that read outputs (audio_llm, vlm, rnnt) define their own, on NBXTensor."""
-        torch = branch_door.library("torch")
-        resolved = self.ctx.variable_resolver.resolved
-        for key in [f"{comp_name}.output_0", f"{comp_name}.last_hidden_state", f"{comp_name}.output"]:
-            if key in resolved and isinstance(resolved[key], torch.Tensor):
-                return resolved[key]
-        return None
 
 
 class FlowLeg:

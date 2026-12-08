@@ -631,10 +631,7 @@ def run_device_peak(execution_mode, sampled_peak):
     """The run's device peak in bytes, each engine through its own allocator: the PyTorch branch through torch (CUDA's
     reserved peak over every card, else the MPS sampler), the Triton branch through its allocator; None unread."""
     if execution_mode in ("compiled", "sequential"):
-        torch = _branch_door.library("torch")
-        from neurobrix.core.runtime.graph_executor import process_peak_reserved
-        return (max(process_peak_reserved(d) for d in range(torch.cuda.device_count()))
-                if torch.cuda.is_available() else (sampled_peak.stop() if sampled_peak is not None else None))
+        return _branch_door.module("cli", "commands.run", mode=execution_mode).device_peak(sampled_peak)
     _nbx_memory = _branch_door.library("nbxtensor", "memory")
     return _nbx_memory.peak_device_bytes()
 
@@ -664,14 +661,9 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
     and `consent`: the user's consent to a slow plan (`Replan.consented`, the descent below a plan that failed) and the
     gate a re-planned plan passes (`Replan.consent`)."""
     PrismSolver = _branch_door.names("prism", "", "PrismSolver")[0]
-    from neurobrix.core.runtime.replan import Replan, UNTYPED_OOM_KEY, in_chain
+    from neurobrix.core.runtime.replan import Replan, in_chain
     if execution_mode in ("compiled", "sequential"):
-        torch = _branch_door.library("torch")
-        from neurobrix.core.config.loader import get_vendor_config
-        marks = {m for d in (getattr(hw_profile, "devices", None) or []) if not str(d.get_device_string()).startswith("cpu")
-                 for m in [(get_vendor_config(getattr(d.brand, "value", d.brand), d.architecture).get("memory") or {})
-                           .get(UNTYPED_OOM_KEY)] if m}
-        is_oom = lambda x: isinstance(x, torch.OutOfMemoryError) or any(m in str(x) for m in marks)
+        is_oom = _branch_door.module("cli", "commands.run", mode=execution_mode).device_oom_test(hw_profile)
         record = lambda: _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
     else:
         OutOfDeviceMemory = _branch_door.library("nbxtensor.errors", "OutOfDeviceMemory")
@@ -1164,12 +1156,9 @@ def cmd_run(args):
     if args.seed is not None:
         inputs["global.seed"] = args.seed
         if execution_mode in ("compiled", "sequential"):
-            # The ATen branch's RNG. The Triton flows seed their own
+            # The PyTorch branch's RNG. The Triton flows seed their own
             # streams from global.seed (R33: a --triton run never loads torch).
-            torch = _branch_door.library("torch")
-            torch.manual_seed(args.seed)
-            if torch.cuda.is_available():
-                torch.cuda.manual_seed_all(args.seed)
+            _branch_door.module("cli", "commands.run", mode=execution_mode).seed_run(args.seed)
         log.debug(f"   global.seed = {args.seed}")
 
     # Universal --set injection

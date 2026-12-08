@@ -7,9 +7,9 @@ _log = logging.getLogger(__name__)
 
 def to_engine_container(value: Any, mode: str) -> Any:
     """Arrays (the tokenizer engine's output, the media processors' output)
-    become the executing engine's tensors: torch.from_numpy on the ATen
-    branch, NBXTensor.from_numpy on the Triton branch (R33: that branch
-    never imports torch). Nested dicts are walked; anything else passes."""
+    become the executing engine's tensors: torch's on the PyTorch branch
+    (its own module), NBXTensor.from_numpy on the Triton branch (R33: that
+    branch never imports torch). Nested dicts are walked; anything else passes."""
     import numpy as np
     if isinstance(value, dict):
         return {k: to_engine_container(v, mode) for k, v in value.items()}
@@ -18,12 +18,12 @@ def to_engine_container(value: Any, mode: str) -> Any:
     if mode in ("triton", "triton_sequential"):
         Tensor = branch_door.library("nbxtensor", "Tensor")
         return Tensor.from_numpy(np.ascontiguousarray(value))
-    torch = branch_door.library("torch")
-    return torch.from_numpy(np.ascontiguousarray(value))
+    return branch_door.module("core", "runtime.resolution.variable_resolver", mode=mode).from_numpy(
+        np.ascontiguousarray(value))
 
 
 
-def _dump_init_latent(name, tensor_to_numpy):
+def dump_init_latent(name, tensor_to_numpy):
     """Write a synthesized `randn` variable to `NBX_DUMP_INIT_LATENT=<dir>`, if armed.
 
     The vendor-correctness cell's PRIMARY gate for a diffusion family needs both
@@ -106,14 +106,19 @@ class VariableResolver:
         independent noise (Allegro 20-step degeneracy / 100-step saturation
         root cause). One lazily-created, run-scoped generator restores the
         vendor stream exactly: init = draw 1, step-k ancestral = draw k+2.
+        The generator is the PyTorch branch's; the Triton branch draws from
+        its own run stream (`nbxtensor.random`) and is refused here by name.
         """
         if self._sampling_generator is None:
             seed = self.defaults.get("seed")
             if seed is None:
                 return None
-            torch = branch_door.library("torch")
-            self._sampling_generator = torch.Generator(
-                device=self.device).manual_seed(int(seed))
+            if self.mode in branch_door.TRITON_MODES:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: the sampling generator is the PyTorch branch's torch.Generator; a {self.mode} "
+                    "run draws from its own run stream (nbxtensor.random)")
+            self._sampling_generator = branch_door.module(
+                "core", "runtime.resolution.variable_resolver", mode=self.mode).seeded_generator(self.device, int(seed))
         return self._sampling_generator
 
     def to_engine_container(self, value: Any) -> Any:
@@ -166,7 +171,7 @@ class VariableResolver:
                     "variable resolves (one draw for both engines).")
             else:
                 _t = nt.randn(list(shape), dtype=dt, device=dev)
-            _dump_init_latent(name, _t.numpy)
+            dump_init_latent(name, _t.numpy)
             return _t
         if init_type == "uniform":
             return nt.rand(list(shape), dtype=dt, device=dev)
@@ -366,74 +371,8 @@ class VariableResolver:
             if self.mode in ("triton", "triton_sequential"):
                 return self._allocate_nbx(name, init_type, shape_tuple, dtype_str, resolver_node)
 
-            torch = branch_door.library("torch")  # the ATen branch's allocation and generator
-            if not hasattr(torch, dtype_str):
-                raise RuntimeError(f"Invalid torch dtype: {dtype_str}")
-            dtype = getattr(torch, dtype_str)
-
-            if init_type == "empty":
-                return torch.empty(shape_tuple, dtype=dtype, device=self.device)
-
-            elif init_type == "zeros":
-                return torch.zeros(shape_tuple, dtype=dtype, device=self.device)
-
-            elif init_type == "ones":
-                return torch.ones(shape_tuple, dtype=dtype, device=self.device)
-
-            elif init_type == "randn":
-                # Diagnostic, read-only (default off): NBX_FIXED_LATENT=<path>
-                # loads the initial noise latent from a file (matching shape) so
-                # NeuroBrix and a vendor pipeline can be run on a BIT-IDENTICAL
-                # initial latent for a same-input op-by-op divergence diff.
-                import os as _os_fl
-                _fl = _os_fl.environ.get("NBX_FIXED_LATENT")
-                if _fl and _os_fl.path.exists(_fl):
-                    # `.npy` so ONE file drives both engines: the triton branch
-                    # reads numpy (it may not import torch, R33), so a torch-only
-                    # format here would make this seam mode-asymmetric (R30).
-                    if _fl.endswith(".npy"):
-                        import numpy as _np_fl
-                        _ft = torch.from_numpy(
-                            _np_fl.ascontiguousarray(_np_fl.load(_fl))).to(self.device)
-                    else:
-                        _ft = torch.load(_fl, map_location=self.device, weights_only=True)
-                    if tuple(_ft.shape) == tuple(shape_tuple):
-                        return _ft.to(dtype=dtype, device=self.device)
-                # THE ONE DRAW (owner 2026-10-13): a seeded run draws its initial noise from the branch's run
-                # stream (`neurobrix.pytorch.run_stream`, the vendor's CPU generator for the seed); a seedless run
-                # keeps torch's unseeded draw.
-                if (_rng := branch_door.module("run_stream", mode=self.mode)).active():
-                    _t = _rng.next_normal(shape_tuple).to(device=self.device, dtype=dtype)
-                elif self.defaults.get("seed") is not None:
-                    raise RuntimeError(
-                        f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed "
-                        f"{self.defaults.get('seed')}) and the run stream is not armed — the executor arms "
-                        "it for every mode before any variable resolves (one draw for both engines).")
-                else:
-                    _t = torch.randn(shape_tuple, dtype=dtype, device=self.device)
-                _dump_init_latent(
-                    name, lambda: _t.detach().to(
-                        torch.float32 if _t.dtype == torch.bfloat16 else _t.dtype).cpu().numpy())
-                return _t
-
-            elif init_type == "uniform":
-                # Uniform [0, 1) from the run-scoped sampling stream
-                generator = self.sampling_generator()
-                if generator is not None:
-                    return torch.rand(shape_tuple, dtype=dtype, device=self.device, generator=generator)
-                return torch.rand(shape_tuple, dtype=dtype, device=self.device)
-
-            elif init_type == "full":
-                fill_value = resolver_node.get("fill_value")
-                if fill_value is None:
-                    raise RuntimeError(f"Variable '{name}' uses init='full' but no 'fill_value' specified")
-                return torch.full(shape_tuple, fill_value, dtype=dtype, device=self.device)
-
-            else:
-                raise RuntimeError(
-                    f"Variable '{name}' has unknown init type '{init_type}'.\n"
-                    f"Supported: empty, zeros, ones, randn, uniform, full"
-                )
+            return branch_door.module("core", "runtime.resolution.variable_resolver", mode=self.mode).allocate(
+                self, name, init_type, shape_tuple, dtype_str, resolver_node)
 
         if method == "module_output":
             # NBX v0.1: module and output_key are at resolver level
