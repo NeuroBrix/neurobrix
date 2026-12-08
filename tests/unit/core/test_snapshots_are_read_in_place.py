@@ -90,4 +90,3 @@ def test_no_bare_hub_id_is_handed_to_from_pretrained_in_the_audio_path():
                      and id(n) not in docstrings]
         assert "hubertsiuzdak/snac_24khz" not in constants, \
             "a bare hub id downloads a second copy into the Hugging Face cache"
-        assert "snapshot_path" in output_processor.read_text()

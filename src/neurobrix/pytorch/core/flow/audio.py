@@ -338,7 +338,6 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
     def _postprocess_audio_output(self, output_config: Dict) -> None:
         """Process TTS output: decode audio tokens or store raw waveform."""
         variable = output_config.get("variable", "global.output_audio")
-        device = self.ctx.primary_device
 
         # Read-and-clear the per-request content fraction. A stage that feeds a
         # fixed-window decoder a partially-filled input (e.g. the Kokoro
@@ -368,28 +367,17 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
                     "ZERO FALLBACK: vocab_size missing from defaults.json.\n"
                     "Required for SNAC token decoding."
                 )
-            audio_count = sum(1 for t in generated_ids if t >= audio_token_start)
-            _log.debug(f"   [TTS] Tokens: {len(generated_ids)}, audio: {audio_count}")
-
-            from neurobrix.pytorch.core.module.audio.output_processor import AudioOutputProcessor
-            waveform = AudioOutputProcessor.decode_snac_tokens(
-                generated_ids, vocab_size=vocab_size, device=device,
-            )
-            if waveform.numel() > 1:
-                # Output saving is the CLI's responsibility via
-                # `output_dispatch.save_audio` (reads `global.output_audio`
-                # from outputs and writes to args.output / family-aware
-                # default). The flow handler must NOT write directly —
-                # that produced a stray `output_<model>.wav` in cwd
-                # regardless of --output (the actual save then ran twice
-                # for harness/--output users). Store the waveform in the
-                # resolver and let the CLI handle the file.
-                self.ctx.variable_resolver.resolved[variable] = waveform
-                return
+            # SNAC is a neural network: only the container's traced codec (`codec.decoder`, run as a stage) decodes
+            # the tokens, never a vendor package; its waveform is read below with the raw outputs.
+            if "codec.decoder" not in self.ctx.executors:
+                raise RuntimeError(
+                    "ZERO FALLBACK: this container declares SNAC audio tokens but carries no `codec.decoder` component; "
+                    "the PyTorch branch decodes audio tokens only with the codec built into the container. Remedy: the "
+                    "corrected container with its codec built in.")
 
         # Raw waveform: find output tensor from last stage (Kokoro, VibeVoice, etc.)
         waveform = None
-        for key in ["decoder.output_0", "global.output_audio"]:
+        for key in ["codec.decoder.output_0", "decoder.output_0", "global.output_audio"]:
             val = self.ctx.variable_resolver.resolved.get(key)
             if isinstance(val, torch.Tensor) and val.dim() >= 2 and val.shape[-1] > 1000:
                 waveform = val
