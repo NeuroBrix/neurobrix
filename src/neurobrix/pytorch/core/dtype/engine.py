@@ -20,6 +20,10 @@ import os
 import torch
 
 from neurobrix.core.dtype.built_island import is_built_fp32_island
+from neurobrix.core.dtype.op_classes import (
+    fp16_gemm_ops as _fp16_gemm_ops,
+    fp16_need_fp32_ops as _fp16_need_fp32_ops,
+)
 from typing import Callable, Optional, Dict, Any, FrozenSet
 
 from neurobrix.core.dtype.config import device_supports_fp64, parse_dtype, strip_aten_prefix
@@ -162,7 +166,7 @@ configure_fp16_matmul_precision()
 #     bf16 has fp32 exponent range (±3.4e38). Overflow impossible.
 #     All wrappers are pure input-cast only — zero Python overhead.
 #   - fp16 hardware (V100): TARGETED fp32 upcast on _FP16_NEED_FP32
-#     only (mm, bmm, addmm, div). All other ops get clean input-cast wrappers.
+#     (from core/dtype/op_classes). All other ops get clean input-cast wrappers.
 #     fp32 preserves tiny epsilons and prevents the fp16 STORE overflow.
 #   - The matmul part of that upcast is a conservative DEFAULT, not a law
 #     of the arithmetic: cuBLAS accumulates fp16 products in fp32 whatever
@@ -381,15 +385,14 @@ AMP_FP32_OPS: FrozenSet[str] = _OP_CLASSES["float32"]   # config/autocast_op_cla
 # On bf16 hardware (A100/H100), bf16 exponent range = fp32, so they stay bf16.
 # The conditional logic is: if compute_dtype==fp16 AND op in FP16_NEED_FP32 → fp32.
 #
-# FP16_NEED_FP32 = {mm, bmm, div, addmm} because:
-#   mm/bmm/addmm: inner dim accumulation exceeds fp16 max (65504) → inf → NaN cascade
-#   div: epsilon 1e-15 rounds to 0 in fp16 (min ~6e-8) → division by zero
+# _FP16_NEED_FP32 (from core/dtype/op_classes):
+#   fp16_gemm_fp32_out: inner dim accumulation / store overflow on fp16-only hardware
+#   fp16_need_fp32_always (div): epsilon 1e-15 rounds to 0 in fp16 (min ~6e-8)
 #
 # What the class holds, and why (kept from the list it was):
 # Convolutions (PyTorch 100% match)
 # Matrix multiply (PyTorch 100% match)
-# [FP16→FP32]: mm, bmm, addmm need fp32 on V100
-# [FP16→FP32]: div needs fp32 on V100 (epsilon underflow)
+# [FP16→FP32]: fp16_gemm_fp32_out & fp16_need_fp32_always (core/dtype/op_classes)
 # RNN cells (PyTorch 100% match)
 # High-level RNN ops. PyTorch hides these behind cuDNN's own fp16 path;
 # the RNN-reassembly pass emits a clean aten::lstm/gru, so the engine must
@@ -406,13 +409,13 @@ AMP_FP16_OPS: FrozenSet[str] = _OP_CLASSES["lower"]   # config/autocast_op_class
 # Subset of AMP_FP16_OPS that need fp32 on fp16-only hardware (V100).
 # On bf16 hardware, these stay in bf16 (bf16 exponent = fp32 exponent → no overflow).
 # NOT a separate concept — this is a conditional refinement of AMP_FP16_OPS.
-_FP16_NEED_FP32: FrozenSet[str] = frozenset({"mm", "bmm", "div", "addmm"})
+_FP16_NEED_FP32: FrozenSet[str] = _fp16_need_fp32_ops()
 
-# The matmul members of _FP16_NEED_FP32. Their fp32 upcast is lifted per
+# The matmul/linear members of _FP16_NEED_FP32. Their fp32 upcast is lifted per
 # component when the vendor's precision contract says the activations fit
 # fp16 (DtypeEngine.activations_fp16_safe); `div` keeps its fp32 compute
 # always and only stores fp16 under the contract.
-_FP16_GEMM_OPS: FrozenSet[str] = frozenset({"mm", "bmm", "addmm"})
+_FP16_GEMM_OPS: FrozenSet[str] = _fp16_gemm_ops()
 
 # FP32-class ops whose fp16 CUDA kernels accumulate in fp32 internally
 # (vectorized_layer_norm_kernel<Half, float>, RowwiseMoments<Half>,
@@ -1171,7 +1174,7 @@ class DtypeEngine:
             return new_args
 
         if op_name in AMP_FP16_OPS:
-            # fp16 hardware: _FP16_NEED_FP32 (mm, bmm, div, addmm) need fp32
+            # fp16 hardware: _FP16_NEED_FP32 (core/dtype/op_classes) need fp32
             # to prevent the fp16 store overflow. bf16 is safe (same exponent as fp32).
             # Same two exceptions as compile_op: the vendor's per-op fp32 pin,
             # and the declared-safe matmul contract.

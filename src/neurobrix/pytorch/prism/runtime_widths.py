@@ -116,9 +116,10 @@ ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "prelu",
     "div",
 })
-# pytorch/core/dtype/engine.py:519 _FP16_NEED_FP32, :525 _FP16_GEMM_OPS, :531-534 _FP32_OPS_HALF_IO.
-ATEN_FP16_NEED_FP32: FrozenSet[str] = frozenset({"mm", "bmm", "div", "addmm"})
-ATEN_FP16_GEMM_OPS: FrozenSet[str] = frozenset({"mm", "bmm", "addmm"})
+from neurobrix.core.dtype.op_classes import fp16_gemm_ops, fp16_need_fp32_ops
+# Read from core/dtype/op_classes (single brick shared with DtypeEngine).
+ATEN_FP16_NEED_FP32: FrozenSet[str] = fp16_need_fp32_ops()
+ATEN_FP16_GEMM_OPS: FrozenSet[str] = fp16_gemm_ops()
 ATEN_FP32_OPS_HALF_IO: FrozenSet[str] = frozenset({
     "native_layer_norm", "layer_norm", "native_group_norm", "group_norm",
     "_softmax", "softmax", "_log_softmax", "log_softmax",
