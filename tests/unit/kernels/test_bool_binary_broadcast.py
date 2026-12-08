@@ -37,7 +37,7 @@ import torch
 from nbxtensor.ops import wrappers as w
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.tensor import NBXTensor
-from neurobrix.kernels.torch_interop import nbx_to_torch
+from tools.nbx_torch_bridge import nbx_to_torch
 def _nbx(arr):
     return NBXTensor.from_numpy(np.ascontiguousarray(arr))
 

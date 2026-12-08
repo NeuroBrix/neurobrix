@@ -43,7 +43,7 @@ from nbxtensor.ops import wrappers
 from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import NBXTensor
-from neurobrix.kernels.torch_interop import nbx_to_torch
+from tools.nbx_torch_bridge import nbx_to_torch
 
 
 def _nbx(arr):

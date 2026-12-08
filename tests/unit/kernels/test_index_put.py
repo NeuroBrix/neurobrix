@@ -41,7 +41,7 @@ import torch
 
 from nbxtensor.ops.dispatch import dispatch
 from nbxtensor.tensor import NBXTensor
-from neurobrix.kernels.torch_interop import nbx_to_torch
+from tools.nbx_torch_bridge import nbx_to_torch
 _NP = {"float32": np.float32, "float16": np.float16}
 _TT = {"float32": torch.float32, "float16": torch.float16}
 

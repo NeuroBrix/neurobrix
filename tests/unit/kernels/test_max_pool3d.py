@@ -37,7 +37,7 @@ import torch
 
 from nbxtensor.ops.dispatch import dispatch
 from nbxtensor.tensor import NBXTensor
-from neurobrix.kernels.torch_interop import nbx_to_torch
+from tools.nbx_torch_bridge import nbx_to_torch
 def _nbx(arr):
     return NBXTensor.from_numpy(np.ascontiguousarray(arr))
 

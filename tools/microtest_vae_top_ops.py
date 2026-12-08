@@ -95,7 +95,7 @@ def to_nbx(x):
 
 
 def from_nbx(x):
-    from neurobrix.kernels.torch_interop import nbx_to_torch
+    from nbx_torch_bridge import nbx_to_torch
     return nbx_to_torch(x)
 
 
