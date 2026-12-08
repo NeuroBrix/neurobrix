@@ -1,4 +1,6 @@
-"""Every draw of a seeded run is the vendor's CPU stream, continued, in both engines (nbxtensor/random/rng_stream).
+"""Every draw of a seeded run is the vendor's CPU stream, continued, in each branch: the PyTorch branch's run stream
+(`neurobrix.pytorch.run_stream`, torch's CPU generator) and the Triton branch's (`nbxtensor/random/rng_stream`, the
+library's reproduction of it, within 4 ulp).
 
 The vendor threads one generator through every draw of a run: the image encoder's posterior sample, the initial
 noise, each ancestral step's noise. Measured 2026-10-14: Allegro-TI2V at its gate request rendered the same clip in
@@ -6,12 +8,12 @@ both engines at one step (mean |a - b| under 1 of 255 per frame) and different c
 step noise was the only difference (torch's device generator vs Philox); CogVideoX-5b-I2V's first op departing
 between the kernel oracle and the Triton branch was the posterior sample `vae_encoder/aten.randn_like::0`.
 
-What this test does if the code is wrong: the stream cell fails if next_normal / next_uniform do not continue the
-generator the initial draw started (torch's CPU randn / rand for the seed); the compiled graph-op cell fails if
+What this test does if the code is wrong: the stream cells fail if a branch's next_normal / next_uniform do not
+continue the generator the initial draw started (torch's CPU randn / rand for the seed); the compiled graph-op cell fails if
 `run_generator.draw` does not take the stream (red before this change: the run's torch generator); the compiled
 ancestral cell fails if the step's noise is not the stream's next draw (red before: torch.randn on the generator);
 the seedless cell fails if an unseeded run stops drawing; the Triton cells (a card) fail if the Triton randn_like /
-the Triton ancestral step do not take the same values as the compiled branch (red before: Philox).
+the Triton ancestral step part from the compiled branch's values by more than the library's 4 ulp (red before: Philox).
 
 Run: python -m pytest tests/unit/runtime/test_every_draw_of_a_seeded_run_is_the_vendors_stream.py
 """
@@ -23,6 +25,7 @@ import numpy as np
 import pytest
 import torch
 
+from neurobrix.pytorch import run_stream
 from nbxtensor.random import rng_stream
 from nbxtensor.random.mt_randn import MT19937
 
@@ -37,9 +40,18 @@ card = pytest.mark.skipif(os.environ.get("CUDA_VISIBLE_DEVICES", None) == "" or 
 def _disarm():
     yield
     rng_stream.set_run_seed(None)
+    run_stream.set_run_seed(None)
 
 
-def test_the_stream_continues_the_initial_draws_generator():
+def test_the_pytorch_stream_continues_the_vendors_generator():
+    run_stream.set_run_seed(42)
+    a, b, u = run_stream.next_normal((2, 16)), run_stream.next_normal((3, 16)), run_stream.next_uniform((32,))
+    g = torch.Generator("cpu").manual_seed(42)
+    assert torch.equal(a, torch.randn(2, 16, generator=g)) and torch.equal(b, torch.randn(3, 16, generator=g))
+    assert torch.equal(u, torch.rand(32, generator=g))
+
+
+def test_the_triton_stream_continues_the_initial_draws_generator():
     rng_stream.set_run_seed(42)
     a = rng_stream.init_draw((2, 16))
     b = rng_stream.next_normal((3, 16))
@@ -50,24 +62,24 @@ def test_the_stream_continues_the_initial_draws_generator():
 
 
 def test_a_compiled_graph_random_op_draws_from_the_stream():
-    from neurobrix.core.runtime.graph import run_generator
-    rng_stream.set_run_seed(7)
+    from neurobrix.pytorch.core.runtime.graph import run_generator
+    run_stream.set_run_seed(7)
     run_generator.arm(lambda: torch.Generator("cpu").manual_seed(999))
     try:
         x = run_generator.draw("randn_like", (2, 16), torch.float32, "cpu")
         r = run_generator.draw("rand", (16,), torch.float32, "cpu")
     finally:
         run_generator.arm(None)
-    m = MT19937(7)
-    assert np.array_equal(x.numpy().ravel(), m.randn(32)), "the graph's randn is the stream's next normals"
-    assert np.array_equal(r.numpy(), m.uniform_f32(16))
+    g = torch.Generator("cpu").manual_seed(7)
+    assert torch.equal(x, torch.randn(2, 16, generator=g)), "the graph's randn is the stream's next normals"
+    assert torch.equal(r, torch.rand(16, generator=g))
 
 
 def _compiled_step(seed, sample, eps):
     from neurobrix.pytorch.core.module.scheduler.diffusion.euler import EulerAncestralDiscreteScheduler
     s = EulerAncestralDiscreteScheduler(dict(CFG))
     s.set_timesteps(10, device="cpu")
-    rng_stream.set_run_seed(seed)
+    run_stream.set_run_seed(seed)
     out = s.step(torch.from_numpy(eps), s.timesteps[0], torch.from_numpy(sample),
                  generator=torch.Generator("cpu").manual_seed(999))
     return (out["prev_sample"] if isinstance(out, dict) else out).numpy(), s
@@ -81,13 +93,13 @@ def test_the_compiled_ancestral_noise_is_the_streams_next_draw():
     up = (sig_n ** 2 * (sig ** 2 - sig_n ** 2) / sig ** 2) ** 0.5
     down = (sig_n ** 2 - up ** 2) ** 0.5
     denoised = sample - sig * eps
-    want = sample + (sample - denoised) / sig * (down - sig) + up * MT19937(42).randn(sample.size).reshape(SHAPE)
+    want = sample + (sample - denoised) / sig * (down - sig) + up * torch.randn(SHAPE, generator=torch.Generator("cpu").manual_seed(42)).numpy()
     assert np.allclose(got, want, atol=1e-5), float(np.abs(got - want).max())
 
 
 def test_a_seedless_run_still_draws():
-    from neurobrix.core.runtime.graph import run_generator
-    rng_stream.set_run_seed(None)
+    from neurobrix.pytorch.core.runtime.graph import run_generator
+    run_stream.set_run_seed(None)
     run_generator.arm(lambda: torch.Generator("cpu").manual_seed(3))
     try:
         x = run_generator.draw("randn", (4, 16), torch.float32, "cpu")
@@ -98,19 +110,18 @@ def test_a_seedless_run_still_draws():
 
 @card
 def test_the_triton_randn_like_takes_the_compiled_branchs_values():
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
     from nbxtensor.tensor import NBXTensor
     from nbxtensor.ops.random_wrappers import randn_like_wrapper
-    from neurobrix.core.runtime.graph import run_generator
+    from neurobrix.pytorch.core.runtime.graph import run_generator
     rng_stream.set_run_seed(11)
     t = randn_like_wrapper(NBXTensor.from_numpy(np.zeros((2, 16), np.float32))).numpy()
-    rng_stream.set_run_seed(11)
+    run_stream.set_run_seed(11)
     run_generator.arm(lambda: None)
     try:
         c = run_generator.draw("randn_like", (2, 16), torch.float32, "cpu").numpy()
     finally:
         run_generator.arm(None)
-    assert np.array_equal(t, c)
+    np.testing.assert_array_max_ulp(t, c, maxulp=4)
 
 
 @card

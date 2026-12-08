@@ -1,13 +1,14 @@
 """Slow-plan detection and honest duration/rate estimation for Prism plans (PyTorch twin).
 
-A plan requires explicit user consent (`requires_slow_consent = True`) when Prism
-selects a last-resort offload strategy (`cpu_offload`, `zero3`, `layer_streaming`),
-when a machine with an accelerator falls back to CPU execution (`cpu_execution`,
-`full_cpu`, `cpu_only`, `cpu_streaming`, or a component placed on `"cpu"`), or when
-Prism's estimated wall-clock duration reaches at least 3600 seconds (1 hour).
-On a CPU-only machine (no accelerator devices), only the 1-hour threshold triggers
-consent. Estimates come strictly from Prism's own `plan.estimated_s` and report
-no estimate (`None`, said as "no estimate") whenever Prism has none.
+A plan requires explicit user consent (`requires_slow_consent = True`) only when it falls to
+the host: Prism selects a last-resort offload strategy (`OFFLOAD_STRATEGIES`), or a machine with
+an accelerator falls back to CPU execution (`CPU_STRATEGIES`, or a component placed on `"cpu"`).
+A plan that computes on the cards never asks, whatever its estimate; on a CPU-only machine (no
+accelerator devices) CPU execution is the plan, not a fall, and asks nothing either. Estimates
+come strictly from Prism's own `plan.estimated_s` for the work count the caller states (`tokens`
+or `steps`), said with their rate; without that count the figure is not a request's cost (a
+daemon's plan is priced at its session's reach) and the assessment holds no estimate (`None`,
+said as "no estimate").
 """
 from __future__ import annotations
 
@@ -18,20 +19,10 @@ from typing import Any, Dict, Optional
 
 _log = logging.getLogger(__name__)
 
-SLOW_ESTIMATE_THRESHOLD_S: float = 3600.0
-
-SLOW_STRATEGIES = frozenset({
-    "cpu_offload",
-    "zero3",
-    "layer_streaming",
-    "full_cpu",
-    "cpu_only",
-    "cpu_execution",
-    "cpu_streaming",
-})
-
 OFFLOAD_STRATEGIES = frozenset({"cpu_offload", "zero3", "layer_streaming"})
 CPU_STRATEGIES = frozenset({"full_cpu", "cpu_only", "cpu_execution", "cpu_streaming"})
+#: the strategies that fall to the host: the only ones the slow-plan consent is asked for
+SLOW_STRATEGIES = OFFLOAD_STRATEGIES | CPU_STRATEGIES
 
 STRATEGY_LABELS: Dict[str, str] = {
     "cpu_offload": "CPU offload (weights streamed from system RAM)",
@@ -168,18 +159,17 @@ def assess_slow_plan(
     tokens: Optional[int] = None,
     steps: Optional[int] = None,
 ) -> SlowPlanAssessment:
-    """Assess whether `plan` requires explicit slow-plan consent and compute honest timing."""
+    """Assess whether `plan` requires explicit slow-plan consent and compute honest timing. The consent keys on the
+    strategy alone: a plan on the cards never asks, however long its estimate. The estimate is kept only with the
+    rate of the request's work count (`tokens`, `steps`): without one Prism's figure is not a request's cost, and a
+    null rate never reads as hours."""
     strat = str(getattr(plan, "strategy", "") or "")
     effective = strat if strat in SLOW_STRATEGIES else (_slow_component_strategy(plan) or strat)
-    estimate_s = _plan_estimated_seconds(plan)
-    rate = estimate_rate_from_duration(estimate_s, tokens=tokens, steps=steps)
+    priced = _plan_estimated_seconds(plan)
+    rate = estimate_rate_from_duration(priced, tokens=tokens, steps=steps)
+    estimate_s = priced if rate is not None else None
     display = format_estimate_display(estimate_s, rate)
-    strategy_is_slow = (effective in OFFLOAD_STRATEGIES) or (
-        effective in CPU_STRATEGIES and _has_accelerator(hw_profile)
-    )
-    requires = strategy_is_slow or (
-        estimate_s is not None and estimate_s >= SLOW_ESTIMATE_THRESHOLD_S
-    )
+    requires = (effective in OFFLOAD_STRATEGIES) or (effective in CPU_STRATEGIES and _has_accelerator(hw_profile))
     return SlowPlanAssessment(
         requires_slow_consent=bool(requires),
         strategy=effective,

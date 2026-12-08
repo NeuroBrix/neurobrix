@@ -34,7 +34,7 @@ def _load(tmp_path, monkeypatch, defaults):
     import neurobrix.pytorch.prism.served_prefill as SP
     monkeypatch.setattr(U, "find_model", lambda name: tmp_path)
     monkeypatch.setattr(N.NBXContainer, "load", staticmethod(lambda p: NS(
-        _cache_path=tmp_path, get_manifest=lambda: {"family": "video", "model_name": "a video model"},
+        _cache_path=tmp_path, cache_path=tmp_path, has_preloaded_plan_metadata=False, get_manifest=lambda: {"family": "video", "model_name": "a video model"},
         get_neural_components=lambda: [])))
     monkeypatch.setattr(L, "launch_profile", lambda *a, **k: NS())
     monkeypatch.setattr(PR, "open_declared", lambda *a, **k: None)
@@ -65,5 +65,5 @@ def test_a_container_without_a_frame_count_is_refused_by_name_not_given_one(tmp_
     assert ic.num_frames is None
     profiler = object.__new__(ActivationProfiler)
     profiler.dag = {"symbolic_context": {"symbols": {"s1": {"name": "time", "trace_value": 10}}}}
-    with pytest.raises(MissingRuntimeValue, match="no frame count"):
+    with pytest.raises(MissingRuntimeValue, match="--num-frames"):
         profiler.build_symbol_map(ic)

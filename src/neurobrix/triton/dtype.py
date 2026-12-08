@@ -77,7 +77,7 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
 #     contract — the per-component `activations_fp16_safe` flag (the
 #     component's calibration record, resolved by
 #     core/runtime/precision_contract.resolve, read at call time via
-#     _w._NBX_ACTIVATIONS_FP16_SAFE) or the op's membership of the record's
+#     nbxtensor.dtype.policy.compute().activations_fp16_safe) or the op's membership of the record's
 #     narrow set. Otherwise (default, conservative — no record, or a record
 #     whose islands this engine cannot pin per op) the output stays fp32.
 # A contract island (`_wrap_fp32`) is decided BEFORE this rule and keeps its
@@ -313,14 +313,14 @@ from neurobrix.core.flow.base import resolve_compute_dtype  # noqa: E402,F401  (
 # - conv2d/_convolution: VRAM-preserving doctrine (Phase 1). Skip Step 1
 #   upcast (kernel already accumulates fp32 internally), narrow input/
 #   weight to common dtype on mismatch, set output = compute_dtype from
-#   _NBX_COMPUTE_DTYPE. Wrap by DtypeEngine would shadow that policy.
+#   the library's compute record (nbxtensor.dtype.policy.Compute.dtype). Wrap by DtypeEngine would shadow that policy.
 #
 # - upsample_nearest{1,2,3}d: pure index lookup. Wrapper is dtype-
 #   passthrough trivially. Listed here so DtypeEngine doesn't apply
 #   AMP_PROMOTE_OPS or any other transform that would inflate dtype.
 #
 # Universal hardware: each wrapper internally gates on
-# _NBX_HAS_NATIVE_BF16 so the policy is no-op on Ampere+ for the
+# the library's Compute.native_bf16 so the policy is no-op on Ampere+ for the
 # matmul family, and the conv/upsample doctrines operate on dtype tags
 # only (no hardware gate). The Phase 1 cleanup removed the
 # `not self.has_native_bf16` gate that previously restricted self-
@@ -567,7 +567,7 @@ class TritonDtypeEngine:
                 return self._wrap_fp32_internal_compute_dtype_output(func, force_cast_back=True,
                                                                      built=built)
         # Self-managed wrappers are NEVER wrapped — universal hardware
-        # (mm/bmm/addmm self-gate on _NBX_HAS_NATIVE_BF16 internally;
+        # (mm/bmm/addmm self-gate on the library's Compute.native_bf16;
         # conv2d/upsample_nearest are dtype-tag-driven). See _SELF_MANAGED_OPS
         # docstring for the per-op doctrine.
         # Scalars and one-element constants narrowed into a half dtype saturate
@@ -752,7 +752,7 @@ class TritonDtypeEngine:
             `native_*_norm` tuple included (the compiled engine's `_to_compute_dtype`);
             on a graph of another dtype coerced to bf16 compute: never (fp32 kept);
           * compute dtype fp16: only under the precision contract — the per-component
-            `_NBX_ACTIVATIONS_FP16_SAFE` flag (read at call time, so an engine compiled
+            `activations_fp16_safe` of the library's dtype policy (read at call time, so an engine compiled
             before the flag was applied still sees it) or `force_cast_back` (the op is in
             the record's narrow set). Every floating tensor of the result is cast, a tuple included (the single-tensor cast of
             2026-09-28 kept a half graph's norm tuples fp32 on this branch; aligned 2026-10-25).
@@ -766,8 +766,8 @@ class TritonDtypeEngine:
         widens = bool(getattr(func, "_nbx_widens_on_load", False))
 
         def cast_back(result):
-            from nbxtensor.ops import wrappers as _w
-            if amp_fp32_output_dtype(cname, gname, _w._NBX_ACTIVATIONS_FP16_SAFE,
+            from nbxtensor.dtype import policy as _policy
+            if amp_fp32_output_dtype(cname, gname, _policy.compute().activations_fp16_safe,
                                      force_cast_back, built) != cname:
                 return result          # fp16 without the contract, non-bf16 graph, or built-fp32 output: fp32
             # every floating tensor of the result, a `native_*_norm` tuple included — the compiled engine's

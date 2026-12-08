@@ -373,7 +373,7 @@ prints nothing under `--json`.
 
 ## Slow-plan consent (`--accept-slow`, exit code `75`)
 
-NeuroBrix never refuses a model on a supported device for lack of memory — when VRAM cannot hold a fast GPU plan, Prism falls back to CPU offload, layer streaming, or full CPU execution. Because these last-resort paths (or any plan estimated at 1 hour or more) can take a very long time, NeuroBrix never starts them silently:
+NeuroBrix never refuses a model on a supported device for lack of memory — when VRAM cannot hold a fast GPU plan, Prism falls back to CPU offload, layer streaming, or full CPU execution. Because these last-resort paths can take a very long time, NeuroBrix never starts them silently:
 
 - **With `--accept-slow`** (`neurobrix run`, `neurobrix chat`, `neurobrix serve`): logs the slow-plan warning (model, plain-English strategy, and honest time/speed estimate, or "no estimate" when hardware facts are unavailable) and proceeds immediately.
 - **Interactive terminal (TTY) without `--accept-slow`**: prints the warning and prompts `Continue? [y/N]: ` (default No). Answering `y` or `yes` proceeds; any other input or EOF exits cleanly with exit code **`75`** (`EXIT_SLOW_PLAN_CONSENT_REQUIRED`).

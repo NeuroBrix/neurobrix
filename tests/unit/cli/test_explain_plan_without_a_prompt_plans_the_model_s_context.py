@@ -32,8 +32,10 @@ WINDOW = 8192
 
 
 class _Container:
+    has_preloaded_plan_metadata = False
+
     def __init__(self, root):
-        self._cache_path = root
+        self._cache_path = self.cache_path = root
 
     def get_manifest(self):
         return {"family": "llm", "model_name": "stand-in", "dtype": "float16", "modules": {}}

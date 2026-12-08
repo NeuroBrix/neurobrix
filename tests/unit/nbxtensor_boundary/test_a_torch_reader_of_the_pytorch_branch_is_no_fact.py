@@ -31,7 +31,8 @@ def _facts(tmp_path: Path) -> set:
     lib, repo = tmp_path / "lib" / "nbxtensor", tmp_path / "repo"
     _write(lib, "__init__.py", "__version__ = '0'\n")
     _write(lib, "dtype/__init__.py", "")
-    _write(lib, "dtype/itemsize.py", "def itemsize(dtype):\n    return 2\n")
+    # the engine's body (ruling 07/12: a fact finding is the same name AND the same body)
+    _write(lib, "dtype/itemsize.py", _DEF)
     for rel, head in (("pytorch/torch_dtypes.py", "import torch\n"),
                       ("pytorch/mixed.py", "import torch\nimport nbxtensor.dtype\n"),
                       ("pytorch/plain.py", "import json\n"),

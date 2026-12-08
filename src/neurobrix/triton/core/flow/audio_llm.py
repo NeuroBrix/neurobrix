@@ -76,7 +76,7 @@ class AudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             )
 
         # ── Step 1: Preprocess audio input ──
-        from neurobrix.triton.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output, get_compute_dtype
+        from neurobrix.triton.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output
         preprocess_audio_input(self.ctx, audio_config, stages)
 
         # ── Step 2: Forward stages (encoder, projector) ──
@@ -134,7 +134,7 @@ class AudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         # ── Step 3: Autoregressive LLM decode with audio embeddings ──
         lm_name = ar_stage["component"]
         logits_source = ar_stage.get("logits_source", "lm_head")
-        dtype = get_compute_dtype(self.ctx)
+        dtype = self.ctx.compute_dtype()
         device = self.ctx.primary_device
 
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
