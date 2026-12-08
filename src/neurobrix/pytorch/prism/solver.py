@@ -68,7 +68,7 @@ class PlanNotComputable(RuntimeError):
 
 from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor
 from neurobrix.pytorch import dtype_rules as _dtypes
-from neurobrix.core.config import get_prism_defaults
+from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
@@ -5212,9 +5212,9 @@ class PrismSolver:
                 over = r.capacity_mb - float(total)
                 r = dataclasses.replace(r, capacity_mb=float(total), free_mb=max(0.0, r.free_mb - over))
             return r
-        except NoTorchDevice:             # a plan for a target profile on a host where torch has no device: its card, unmeasured
-            return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(capacity),
-                                 measured=False, source="no GPU runtime on this host: the profile's capacity, unmeasured")
+        except NoTorchDevice:              # a plan for a target profile on a host with no GPU runtime: the card as its profile
+            # declares a run reads it (its runtime total and context), else its capacity, unmeasured
+            return DeviceReading(kind="device", **engine_facts.declared_card_reading(dev, capacity, "no GPU runtime on this host"))
 
     @staticmethod
     def _less_the_system_share(profile, installed: float) -> float:

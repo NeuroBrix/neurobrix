@@ -117,6 +117,30 @@ def complete_runtime_card_facts(devices, measure: Optional[Callable[[int], dict]
     return {"runtime_card_facts": done} if done else {}
 
 
+def declared_card_reading(device: Any, capacity: float, where: str) -> dict:
+    """The reading of a card that cannot be read, as its profile declares a run reads it: the fields of each Prism's
+    `memory_budget.DeviceReading` for a discrete card, with `where` saying why the card itself was not read (a host
+    with no GPU runtime: a plan for a target profile, the machine elsewhere; the census shadow, which plans the machine
+    and not the room).
+
+    The profile's `runtime_total_mb` is the card's capacity and its runtime context (`runtime_context_mb`, this
+    engine's, as its loader read it) the runtime's own share of it, each when the profile states it: a stated fact is
+    the source, and the card's `memory_mb` overstates what a run gets (16384 against 16151 usable less 306 of context
+    on a V100-16GB). Planned by those facts, as the card a run on it reads. A profile that states neither keeps the
+    card's `memory_mb`, unmeasured, its free figure the solver's `capacity` for it, said in the reading's source."""
+    total = getattr(device, "runtime_total_mb", None)
+    context = getattr(device, "runtime_context_mb", None)
+    if total is None and context is None:
+        return dict(capacity_mb=float(device.memory_mb), free_mb=float(capacity), measured=False,
+                    source=f"{where}: the profile's capacity, unmeasured")
+    capacity = float(total) if total is not None else float(device.memory_mb)
+    own = float(context) if context is not None else 0.0
+    stated = " and ".join(name for name, figure in (("runtime total", total), ("runtime context", context))
+                          if figure is not None)
+    return dict(capacity_mb=capacity, free_mb=capacity - own, own_context_mb=own, measured=True,
+                source=f"{where}: the profile's declared {stated}")
+
+
 def _take_keyed(mine: dict, theirs: Mapping, keys: Iterable[str]) -> List[str]:
     """Into `mine` each engine's figure of the keyed facts `keys` that `theirs` states and `mine` lacks; the names
     taken (`<key>.<engine>`)."""
