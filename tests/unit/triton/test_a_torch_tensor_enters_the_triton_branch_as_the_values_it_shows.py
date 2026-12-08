@@ -81,7 +81,7 @@ def test_no_flow_carries_a_conversion_of_its_own():
 def test_a_strided_view_leaves_for_torch_as_the_values_it_shows():
     """The reverse crossing (`nbx_to_torch`): a transposed NBXTensor view arrives in torch in the order it shows. On a
     backend whose torch shares the device heap it was copied from its buffer as-is (the audit, row 93)."""
-    from neurobrix.kernels.torch_interop import nbx_to_torch
+    from tools.nbx_torch_bridge import nbx_to_torch
     from nbxtensor.tensor import NBXTensor
     _device()
     a = np.arange(12, dtype=np.float32).reshape(3, 4)

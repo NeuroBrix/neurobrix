@@ -82,7 +82,7 @@ if _IMPORTED:
     # Imported OUTSIDE the guard: if one of these names is gone, that is a
     # failure about this repository and must read as one.
     from nbxtensor.tensor import NBXTensor
-    from neurobrix.kernels.torch_interop import nbx_to_torch
+    from tools.nbx_torch_bridge import nbx_to_torch
 def _rig_reason() -> str:
     """Delegates to the shared door in `_rig.py`.
 
