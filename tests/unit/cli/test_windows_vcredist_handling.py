@@ -595,3 +595,30 @@ def test_doctor_vc_check_without_the_pytorch_branch_searches_system32_alone(monk
     monkeypatch.setattr(win_vc_runtime, "_default_system_dirs", lambda: [system32])
     monkeypatch.setattr("platform.machine", lambda: "AMD64")
     assert doctor._missing_windows_vc_dlls() == absent
+
+
+def test_doctor_reports_the_system32_check_when_the_torch_lib_search_fails(monkeypatch, tmp_path, capsys):
+    """torch failed to load with WinError 126: doctor names the Microsoft C++ runtime DLLs missing from System32 even
+    when the search for torch/lib itself raises OSError (a path it cannot read), instead of failing in the middle of
+    the report of the load error."""
+    from neurobrix.core.runtime import win_vc_runtime
+
+    def _unreadable():
+        raise OSError(13, "Access is denied", "C:/env/Lib/site-packages/torch/lib")
+
+    system32 = tmp_path / "System32"
+    system32.mkdir()
+    spec = win_vc_runtime.vc_runtime_spec(load_runtime_matrix(), "windows_x86_64")
+    present, *absent = [str(d) for d in spec["dlls"]]
+    (system32 / present).write_bytes(b"")
+    monkeypatch.setattr(doctor._branch_door, "module",
+                        lambda brick, sub="", *, mode=None: types.SimpleNamespace(find_torch_lib_dir=_unreadable))
+    monkeypatch.setattr(win_vc_runtime, "_default_system_dirs", lambda: [system32])
+    monkeypatch.setattr("platform.machine", lambda: "AMD64")
+    monkeypatch.setattr(sys, "platform", "win32")
+    load_error = OSError("[WinError 126] The specified module could not be found. Error loading c10.dll")
+    load_error.winerror = 126
+    assert doctor._handle_torch_load_error(load_error, triton_ready=True, triton_says="ready") == []
+    said = capsys.readouterr().out
+    assert all(dll in said for dll in absent), said
+    assert present not in said.split("missing:", 1)[-1], said
