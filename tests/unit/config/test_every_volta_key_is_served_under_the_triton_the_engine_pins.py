@@ -21,12 +21,7 @@ VOLTA = ROOT / "src" / "neurobrix" / "config" / "autotune" / "nvidia" / "volta"
 CLASSES = (16, 32)
 
 
-PYTHON_LINES = (
-    "3.12",
-    pytest.param("3.15", marks=pytest.mark.xfail(strict=True, reason=(
-        "4744 Volta entries outside the model catalogue (9488 class cases) hold Triton 3.8.0 proofs only; their "
-        "stored settings are being re-proven under Triton 3.9.0, and the data that brings them removes this mark"))),
-)
+PYTHON_LINES = ("3.12", "3.15")
 
 
 def _pinned_triton(python: str) -> str:
