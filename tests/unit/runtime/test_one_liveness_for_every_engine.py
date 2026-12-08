@@ -55,7 +55,7 @@ def test_prism_prices_by_the_rule_the_runtime_frees_by(monkeypatch):
 def test_every_engine_frees_by_the_one_rule():
     """A door, not a census: each engine's liveness method calls the shared rule and keeps no loop
     of its own over the outputs (the dead-output rule written a fifth time is the defect)."""
-    from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     from neurobrix.triton.sequence import TritonSequence
     for fn in (CompiledSequence._compute_liveness, TritonSequence._compute_liveness):

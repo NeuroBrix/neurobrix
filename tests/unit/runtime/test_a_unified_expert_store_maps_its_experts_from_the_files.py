@@ -19,7 +19,7 @@ from neurobrix.pytorch.mapped_pages import ShardMaps
 from neurobrix.core.runtime.expert_files import (
     bind_views, expert_graph_names, expert_loader_keys, locate)
 from neurobrix.core.runtime.expert_residency import FUSED_OP, ExpertResidency
-from neurobrix.core.runtime.graph.expert_store import TorchExpertStore
+from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
 from neurobrix.pytorch.strategies.expert_store import holds_expert_files
 from neurobrix.nbx.weight_presence import AbsentWeightError
 

@@ -1,10 +1,9 @@
 # The PyTorch branch's tiling sizes — every engine-wide value a compiled or sequential run's memory split is cut by.
 #
 # Read by `neurobrix/pytorch/tiling_sizes.py` and nowhere else (the compiled planner, pytorch/prism, and the compiled
-# runtime: the TilingEngine, the attention chunks, the paged KV cache). The PyTorch branch never reaches the library
-# (red line R34), so it keeps its own table: the values are the library's `nbxtensor/ops/tiling.yml` ones, and
-# `tests/unit/tiling/test_the_pytorch_tiling_sizes_equal_the_librarys.py` holds every one of them equal. A missing key
-# is refused by name. Values that belong to an ARCHITECTURE stay in its hardware profile
+# runtime: the TilingEngine, the attention chunks, the paged KV cache). The PyTorch branch keeps its own table (red
+# line R34): `tests/unit/tiling/test_the_pytorch_tiling_sizes_equal_the_librarys.py` holds every value equal to the
+# Triton branch's. A missing key is refused by name. Values that belong to an ARCHITECTURE stay in its hardware profile
 # (config/vendors/<vendor>/<arch>.yml): memory.sdpa_math_min_chunk_rows, memory.compiled_sdpa_*.
 #
 # Each value carries its SOURCE: the reasoning, measurement or workstream that set it.

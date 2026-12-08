@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 
 from nbxtensor.ops import autotune_certified as C
-from neurobrix.kernels import autotune_certify as CF
+from neurobrix.triton.kernels import autotune_certify as CF
 
 
 def _cert(memory_mb: int, block_m: int) -> dict:

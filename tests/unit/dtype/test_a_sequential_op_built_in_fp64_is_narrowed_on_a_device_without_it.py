@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import torch
 
-from neurobrix.core.dtype.engine import DtypeEngine
-from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+from neurobrix.pytorch.core.dtype.engine import DtypeEngine
+from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
 import pytest
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)

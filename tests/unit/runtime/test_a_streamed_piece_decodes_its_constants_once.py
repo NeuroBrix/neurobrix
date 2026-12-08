@@ -79,13 +79,25 @@ def decodes(monkeypatch):
     return calls
 
 
+class _Placed(SimpleNamespace):
+    """A constant as the Triton placement stand-in holds it: its bytes, the numpy dtype they came as, the dtype its
+    bits are (`nbx_dtype`, which the branch's dtype engine reads) and its device. `to` converts on the card in the
+    engine; here it records the dtype asked, the arithmetic is not what these tests check."""
+    def to(self, dtype):
+        from nbxtensor.dtype import itemsize
+        return _Placed(data=self.data, np_dtype=itemsize.canonical_name(dtype), bits=dtype, device=self.device,
+                       nbx_dtype=dtype)
+
+
 @pytest.fixture
 def placed(monkeypatch):
     """The Triton placement, a stand-in: what it is handed, copied as `from_numpy` copies it to the card."""
+    from nbxtensor.dtype.nbx_dtype import parse_dtype
     from nbxtensor.tensor import NBXTensor
     monkeypatch.setattr(NBXTensor, "from_numpy", staticmethod(
-        lambda arr, dtype=None, device=None: SimpleNamespace(
-            data=np.ascontiguousarray(arr).tobytes(), np_dtype=str(arr.dtype), bits=dtype, device=device)))
+        lambda arr, dtype=None, device=None: _Placed(
+            data=np.ascontiguousarray(arr).tobytes(), np_dtype=str(arr.dtype), bits=dtype, device=device,
+            nbx_dtype=parse_dtype(dtype if dtype is not None else str(arr.dtype)))))
 
 
 def _form(ex: GraphExecutor) -> dict:

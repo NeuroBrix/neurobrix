@@ -8,7 +8,7 @@ import types
 
 import pytest
 
-import neurobrix.core.runtime.resolution.vace_control_conditioning as CV
+import neurobrix.pytorch.core.runtime.resolution.vace_control_conditioning as CV
 import neurobrix.core.runtime.resolution.vace_spec as SPEC
 import neurobrix.triton.vace_control_conditioning as TV
 

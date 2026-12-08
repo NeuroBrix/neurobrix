@@ -29,9 +29,9 @@ from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderC
 from neurobrix.core.runtime.resolution.negative_text_mask import finalized_mask, negative_mask_for
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-FLOWS = ("neurobrix.core.flow.iterative_process:IterativeProcessHandler",
+FLOWS = ("neurobrix.pytorch.core.flow.iterative_process:IterativeProcessHandler",
          "neurobrix.triton.flow.iterative_process:TritonIterativeProcessHandler")
-CFG_ENGINES = ("core/cfg/engine.py", "triton/cfg/engine.py")
+CFG_ENGINES = ("pytorch/core/cfg/engine.py", "triton/cfg/engine.py")
 
 
 # ---------------------------------------------------------------- the rule
@@ -93,7 +93,8 @@ def _run_negative_encoding(monkeypatch, module_name, tokenizer_cfg, encoded_len,
         def tokenize_negative(self, device, encoder_name="text_encoder", negative_prompt=""):
             return ids, mask
 
-    monkeypatch.setattr("neurobrix.core.module.text.processor.TextProcessor", _TextProcessor)
+    side = module_name.split(".")[1]                  # the branch of the flow this parameter runs
+    monkeypatch.setattr(f"neurobrix.{side}.core.module.text.processor.TextProcessor", _TextProcessor)
     if hasattr(flow, "_torch_interop"):                # the Triton flow converts at its boundary; the stand-ins pass through
         monkeypatch.setattr(flow._torch_interop, "torch_to_nbx", lambda t, *a, **k: t)
 

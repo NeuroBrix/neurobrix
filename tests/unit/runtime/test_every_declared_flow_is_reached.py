@@ -62,23 +62,36 @@ def _executions(flow_type):
     return out
 
 
-def _dispatch_src():
+def _dispatch_src(branch):
     """The dispatcher's own source (`_create_flow_handler`), not the whole module: a `flow_type ==` test elsewhere in
     the executor (the generation-type mapping) is no dispatch branch."""
-    src = (ROOT / "core" / "runtime" / "executor.py").read_text()
+    src = (ROOT / branch / "core" / "runtime" / "executor.py").read_text()   # the executor's code, one copy per branch
     return src[src.index("def _create_flow_handler"):]
 
 
+#: the flow modules each branch's dispatcher imports: its own engine's (a branch never dispatches to the other's)
+FLOW_PACKAGE = {"pytorch": r"neurobrix\.pytorch\.core\.flow", "triton": r"neurobrix\.triton\.flow"}
+
+
+def _dispatched(flow_type, branch):
+    """The flow module the `branch` executor's dispatch branch for `flow_type` imports, as a path."""
+    found = re.search(rf'flow_type == "{re.escape(flow_type)}":(.*?)(?:\n        elif |\n\n        raise |\n        else:)',
+                      _dispatch_src(branch), re.S)
+    assert found, f"no dispatch branch for flow '{flow_type}' in the {branch} executor"
+    module = re.search(rf"from ({FLOW_PACKAGE[branch]}\.\w+) import", found.group(1))
+    assert module, f"the {branch} dispatch branch of '{flow_type}' imports no {branch} flow module"
+    return ROOT.parent / (module.group(1).replace(".", "/") + ".py")
+
+
 def _modules(flow_type):
+    """(the compiled module that registers `flow_type`, the Triton module): the PyTorch executor dispatches to the
+    first, the Triton executor to the second."""
     from neurobrix.core.flow.base import COMPILED_FLOW_MODULES
-    core = COMPILED_FLOW_MODULES[flow_type]
-    branch = re.search(rf'flow_type == "{re.escape(flow_type)}":(.*?)(?:\n        elif |\n        else:)',
-                       _dispatch_src(), re.S)
-    assert branch, f"no dispatch branch for flow '{flow_type}'"
-    triton = re.search(r"from (neurobrix\.triton\.flow\.\w+) import", branch.group(1))
-    assert triton, f"the dispatch branch of '{flow_type}' imports no Triton flow module"
-    path = lambda dotted: ROOT.parent / (dotted.replace(".", "/") + ".py")  # noqa: E731
-    return path(core), path(triton.group(1))
+    core = ROOT.parent / (COMPILED_FLOW_MODULES[flow_type].replace(".", "/") + ".py")
+    copy = ROOT / "pytorch" / core.relative_to(ROOT)          # a split compiled flow: its code is its pytorch copy
+    core = copy if copy.exists() else core
+    assert _dispatched(flow_type, "pytorch") == core, (flow_type, _dispatched(flow_type, "pytorch"), core)
+    return core, _dispatched(flow_type, "triton")
 
 
 def test_the_catalogue_is_the_49_and_the_families_declare_flows():
@@ -94,7 +107,7 @@ def test_every_declared_flow_type_is_dispatched_in_both_engines():
 
 
 def test_the_audio_flow_runs_every_execution_its_containers_declare():
-    from neurobrix.core.flow import audio as core_audio
+    from neurobrix.pytorch.core.flow import audio as core_audio
     from neurobrix.triton.flow import audio as triton_audio
     assert core_audio.STAGE_EXECUTIONS == triton_audio.STAGE_EXECUTIONS
     assert _executions("audio") <= set(core_audio.STAGE_EXECUTIONS)

@@ -12,7 +12,7 @@ from neurobrix.pytorch.prism.solver import PrismSolver
 def test_the_served_solver_keeps_its_fused_graphs_across_the_raise(monkeypatch):
     seen = []
 
-    def fake_solve_smart(self, container, profile, cfg, serve_mode=False, mode="compiled"):
+    def fake_solve_smart(self, container, profile, cfg, serve_mode=False, mode="compiled", replan=False):
         memo = self.__dict__.setdefault("_declared_fusions", {})
         seen.append((self, len(memo)))
         memo[len(memo)] = object()          # what a solve's fusion would add

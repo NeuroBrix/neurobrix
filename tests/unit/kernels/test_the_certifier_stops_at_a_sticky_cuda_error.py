@@ -7,7 +7,7 @@ run now stops at the first sticky error, names the key, and exits 1.
 Injection: `sticky_cuda_error` forced to False made the first test RED;
 restored, green.
 """
-from neurobrix.kernels.autotune_certify import after_key_failure, sticky_cuda_error
+from neurobrix.triton.kernels.autotune_certify import after_key_failure, sticky_cuda_error
 
 
 def test_a_sticky_error_stops_the_run_and_names_the_key():

@@ -81,7 +81,7 @@ def _load_vendor():
 
 
 def test_cogvideox_ddim_matches_vendor():
-    from neurobrix.core.module.scheduler.diffusion.ddim import DDIMScheduler as NBXDDIM
+    from neurobrix.pytorch.core.module.scheduler.diffusion.ddim import DDIMScheduler as NBXDDIM
     from neurobrix.triton.scheduler.ddim import TritonDDIMScheduler
 
     Vendor = _load_vendor()
@@ -151,7 +151,7 @@ def test_cogvideox_ddim_matches_vendor():
     plain = {k: v for k, v in COG_CONFIG.items()
              if k not in ("snr_shift_scale", "rescale_betas_zero_snr")}
     nbx_plain = NBXDDIM(dict(plain))
-    from neurobrix.core.module.scheduler.utils.noise_schedules import (
+    from neurobrix.pytorch.core.module.scheduler.utils.noise_schedules import (
         get_beta_schedule, betas_to_alphas)
     betas = get_beta_schedule(plain["beta_schedule"], plain["num_train_timesteps"],
                               plain["beta_start"], plain["beta_end"])

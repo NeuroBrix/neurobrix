@@ -8,7 +8,7 @@ profile's size. The PyTorch Prism reads the card through torch (R34): the refusa
 device torch's `NoTorchDevice` (neurobrix.pytorch.torch_device_memory).
 
 What this test does if the code is wrong: a refusing driver yields a reading (red), or a host with no GPU runtime is
-refused, or its reading does not say it is the profile's capacity unmeasured (red). No card."""
+refused, or its reading does not say it is the profile's declared card (red). No card."""
 from __future__ import annotations
 
 import pytest
@@ -42,5 +42,7 @@ def test_a_host_with_no_gpu_runtime_plans_the_profiles_card_and_says_so(monkeypa
     monkeypatch.setattr(solver_mod, "read_device_sharing", absent)
     prof, dev = _card()
     r = solver_mod.PrismSolver()._device_reading(dev, float(dev.memory_mb), None, prof)
-    assert r.capacity_mb == float(dev.memory_mb) and not r.measured
-    assert r.source == "no GPU runtime on this host: the profile's capacity, unmeasured"
+    # the profile declares the card's runtime total and context: the card as a run reads it (an offline plan's reading,
+    # test_an_offline_plan_reads_the_cards_declared_runtime_facts.py)
+    assert (r.capacity_mb, r.own_context_mb) == (float(dev.runtime_total_mb), float(dev.runtime_context_mb))
+    assert r.source == "no GPU runtime on this host: the profile's declared runtime total and runtime context"

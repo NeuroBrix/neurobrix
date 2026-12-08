@@ -284,12 +284,12 @@ def test_a_census_process_starts_nothing_and_says_nothing(home, monkeypatch, cap
     assert capsys.readouterr() == ("", "") and uc.read_cache() == stale
 
 
-def test_the_check_comes_after_the_census_shadow_is_installed(home, monkeypatch):
+def test_the_check_comes_after_the_census_shadow_is_requested(home, monkeypatch):
     from neurobrix import cli
     from neurobrix.kernels import census
     order = []
     monkeypatch.setenv("NBX_CENSUS", "1")
-    monkeypatch.setattr(census, "install", lambda **kw: order.append("census"))
+    monkeypatch.setattr(census, "request", lambda **kw: order.append("census"))
     monkeypatch.setattr(uc, "warn", lambda args: order.append("check") or [])
     monkeypatch.setattr(sys, "argv", ["neurobrix", "list"])
     try:

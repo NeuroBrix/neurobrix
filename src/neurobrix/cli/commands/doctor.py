@@ -69,7 +69,7 @@ _MAC_TRITON = "Triton for Metal not installed — run: python -m nbxtensor insta
 
 
 def _apple_silicon() -> bool:
-    from nbxtensor.backend.metal_backend import is_apple_silicon
+    is_apple_silicon = _branch_door.library("nbxtensor.backend.metal_backend", "is_apple_silicon")
     return is_apple_silicon()
 
 
@@ -77,21 +77,21 @@ def _triton_engine() -> tuple[bool, str]:
     """(ready, what to say) for the Triton engine (`--triton`): nbxtensor and Triton import, and nbxtensor finds a GPU
     runtime. Torch-free: PyTorch is not this engine's dependency, and its absence is not this engine's fault."""
     try:
-        import nbxtensor  # noqa: F401
-        import triton
+        nbxtensor = _branch_door.library("nbxtensor")  # noqa: F401
+        triton = _branch_door.library("triton")
     except ImportError as exc:
         if _apple_silicon():
             return False, f"not installed ({exc}): {_MAC_TRITON}"
         return False, f"not installed ({exc}): pip install neurobrix"
-    from nbxtensor.backend import triton_floor
+    triton_floor = _branch_door.library("nbxtensor.backend", "triton_floor")
     try:
         triton_floor.ensure(getattr(triton, "__version__", ""))
     except (triton_floor.TritonBelowFloor, ValueError) as exc:
         return False, str(exc)
-    from nbxtensor.backend.cpu_backend import triton_cpu_installed
+    triton_cpu_installed = _branch_door.library("nbxtensor.backend.cpu_backend", "triton_cpu_installed")
     try:
-        from nbxtensor import device as _nbx_device
-        from nbxtensor.backend.runtime import gpu_backend
+        _nbx_device = _branch_door.library("nbxtensor", "device")
+        gpu_backend = _branch_door.library("nbxtensor.backend.runtime", "gpu_backend")
         backend, visible = gpu_backend(), _nbx_device.count()   # a runtime that refuses to count: said, never 0
     except RuntimeError as exc:    # what to install (nbxtensor.backend.install_help), or the runtime's own refusal
         return False, f"GPU runtime not usable: {exc}"
@@ -104,7 +104,7 @@ def _triton_engine() -> tuple[bool, str]:
 
 def _hidden_said() -> str:
     """`: GPUs hidden by <variable>='<value>' (the driver sees N)` when the environment hides the devices, else ''."""
-    from nbxtensor.backend.install_help import hidden_gpus
+    hidden_gpus = _branch_door.library("nbxtensor.backend.install_help", "hidden_gpus")
     hidden = hidden_gpus()
     return f": GPUs hidden by {hidden[0]}={hidden[1]!r} (the driver sees {hidden[2]})" if hidden else ""
 
@@ -135,8 +135,12 @@ def _missing_windows_vc_dlls() -> list[str]:
     import platform
     mach = platform.machine().lower()
     os_arch = "windows_arm64" if mach in ("arm64", "aarch64") else "windows_x86_64"
+    try:                                   # no PyTorch branch, or a torch/lib that cannot be searched: System32 alone
+        lib_dir = _branch_door.module("torch_version", mode="compiled").find_torch_lib_dir()
+    except (_branch_door.BranchNotInstalled, OSError):
+        lib_dir = None
     try:
-        return missing_vc_runtime_dlls(load_runtime_matrix(), os_arch=os_arch)
+        return missing_vc_runtime_dlls(load_runtime_matrix(), os_arch=os_arch, lib_dir=lib_dir)
     except (WinVCRuntimeError, OSError):
         return []
 
@@ -160,11 +164,11 @@ def _report_gpu_drivers() -> None:
     if _apple_silicon():
         # an Apple GPU sits on no PCI bus nbxtensor reads: said as what it is, never "no GPU found"
         print("  GPU drivers:    Apple GPU (Metal), part of macOS")
-        from nbxtensor.backend.cpu import blas         # macOS 14's Accelerate: its threads are not controlled, said
+        blas = _branch_door.library("nbxtensor.backend.cpu", "blas")         # macOS 14's Accelerate: its threads are not controlled, said
         if blas.blas()[0] == blas.ACCELERATE_UNCONTROLLED:
             print("  " + blas.uncontrolled_note().replace("BLAS: ", "BLAS:           ", 1))
         return
-    from nbxtensor.backend.install_help import report
+    report = _branch_door.library("nbxtensor.backend.install_help", "report")
     log.debug("  GPU drivers:    " + report().replace("\n", "\n                  "))
 
 
@@ -190,7 +194,7 @@ def check_compute_environment() -> list[str]:
             problems.append(f"Neither engine can run: the Triton engine is {triton_says}; PyTorch is not installed")
         return problems
     try:
-        import torch
+        torch = _branch_door.library("torch")
     except OSError as exc:
         return _handle_torch_load_error(exc, triton_ready, triton_says)
 

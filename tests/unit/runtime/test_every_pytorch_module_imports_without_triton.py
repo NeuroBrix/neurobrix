@@ -6,6 +6,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from tools.rl4_import_without_triton import discover_modules, run_stripped_copy
 
 REPO = Path(__file__).resolve().parents[3]
@@ -66,3 +68,25 @@ def test_the_reverse_walk_is_seen_failing_on_an_nbxtensor_importer(tmp_path):
     assert proc.returncode == 1, proc.stdout
     assert "FAIL rl4probe.bad_nbx" in proc.stdout, proc.stdout
     assert "1/2 imported without nbxtensor/triton/kernels" in proc.stdout, proc.stdout
+
+
+def test_a_probe_is_a_reach_from_an_engine_file_and_none_from_torch(tmp_path):
+    """torch 2.14 asks `importlib.util.find_spec("triton")` at its own start-up (an availability question that imports
+    nothing): the walk reads that as the module not installed, never as a reach. The same question asked by a file of
+    the walked tree is a reach, and named."""
+    pkg = tmp_path / "rl4probe"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "asks.py").write_text("import importlib.util\nFOUND = importlib.util.find_spec('triton')\n", encoding="utf-8")
+    (pkg / "torch_user.py").write_text("import torch\n", encoding="utf-8")
+    env = {"PYTHONPATH": str(tmp_path), "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "CUDA_VISIBLE_DEVICES": ""}
+
+    def run(*names):
+        return subprocess.run([sys.executable, str(TOOL), "--in-place", "--src", str(tmp_path), *names],
+                              capture_output=True, text=True, env=env, check=False)
+    asks = run("rl4probe.asks")
+    assert asks.returncode == 1 and "LEAKED blocked modules in sys.modules: ['triton']" in asks.stdout, asks.stdout
+    pytest.importorskip("torch")
+    torch_user = run("rl4probe.torch_user")
+    assert torch_user.returncode == 0 and "1/1 imported without nbxtensor/triton/kernels; leaked=0" in torch_user.stdout, \
+        torch_user.stdout + torch_user.stderr[-2000:]

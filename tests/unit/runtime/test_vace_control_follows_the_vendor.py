@@ -55,7 +55,7 @@ def test_the_pair_is_inactive_and_reactive():
 
 
 def test_the_brick_splits_the_pair_into_the_two_halves(monkeypatch):
-    from neurobrix.core.runtime.resolution import vace_control_conditioning as B
+    from neurobrix.pytorch.core.runtime.resolution import vace_control_conditioning as B
     lat = torch.stack([torch.full((16, 9, 4, 4), 1.0), torch.full((16, 9, 4, 4), 2.0)])  # [2,16,9,4,4]
     _pair, m = vace_control_pair_np(np.zeros((1, 3, 33, 32, 32), np.float32), 1, 33, 32, 32)
     resolved = {"vae_encoder.output_0": lat, "global.vace_pixel_mask": torch.from_numpy(m)}

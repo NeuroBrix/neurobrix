@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
-from neurobrix.kernels.classification import kernel_for as _kernel_for
+from neurobrix.triton.kernels.classification import kernel_for as _kernel_for
 from neurobrix.triton.range_census import observe as _observe_census
 # When the cause is the allocator refusing, say what would have made it fit.
 # "Out of memory" alone costs the reader the whole diagnosis, and the numbers
@@ -138,7 +138,7 @@ def _resolve_drain_policy(planned_cliff: Optional[int] = None):
     return cliff, floor, reserve, interval, count_limit
 
 
-# Same pattern as core/runtime/graph/compiled_sequence.BLOCK_RE and
+# Same pattern as pytorch/core/runtime/graph/compiled_sequence.BLOCK_RE and
 # triton/weight_loader.BLOCK_RE (single definition in nbx.weight_presence).
 # Used by TritonSequence.get_op_blocks to partition ops by transformer layer.
 from neurobrix.nbx.weight_presence import BLOCK_RE
@@ -239,7 +239,7 @@ class ExprArg:
 # NOP-propagation accumulator ops (deactivated-MoE-expert path: when
 # args[0] is None the op passes the base accumulator through instead of
 # nulling the output slot). R30: must mirror the semantics of
-# core/runtime/graph/compiled_sequence.py:_ACCUMULATOR_OPS (the
+# pytorch/core/runtime/graph/compiled_sequence.py:_ACCUMULATOR_OPS (the
 # reference oracle), which lists the aten:: MoE-aggregation ops
 # {scatter_reduce, scatter_add, index_add, scatter, index_put}. The
 # triton NOP check compares the BARE op name (op_type.split("::")[-1]),
@@ -3984,10 +3984,6 @@ class TritonSequence(SequenceSteps):
             if slot is not None and self._arena[slot] is not None:
                 outputs[tid] = self._arena[slot]
         return outputs
-
-    @property
-    def num_ops(self) -> int:
-        return len(self._ops)
 
     slot_store = property(lambda self: self._arena, doc="the library's slot store the executor ends and releases")
 

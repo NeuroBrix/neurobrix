@@ -32,7 +32,7 @@ def test_a_request_without_image_video_or_audio_is_the_text_only_form():
     assert not VLMSteps._text_only_request(False, "speech.wav")
 
 
-@pytest.mark.parametrize("branch", ["core/flow/vlm.py", "triton/flow/vlm.py"])
+@pytest.mark.parametrize("branch", ["pytorch/core/flow/vlm.py", "triton/flow/vlm.py"])
 def test_both_branches_read_the_shared_decision(branch):
     text = (SRC / branch).read_text()
     assert "self._text_only_request(has_visual, audio_path)" in text

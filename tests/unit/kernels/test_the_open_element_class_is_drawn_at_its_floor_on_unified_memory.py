@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.kernels import autotune_certify as A
+from neurobrix.triton.kernels import autotune_certify as A
 from nbxtensor.ops.oracles import fp64 as F
 from nbxtensor.ops.autotune_bucket import class_floor
 

@@ -6,7 +6,9 @@ back. Prism prices them from the graph (`layer_partition.piece_constant_bytes`) 
 (`host_ram_ledger.decoded_constants_mb`, its `extra_mb` slot): once per streamed component, at that figure, and only
 for a plan that streams. Admission reads them: a candidate whose host RAM fits only without them is declined by the
 ledger's own rule (`settle_candidate_host_budget`), and the pieces held in host RAM (`layer_partition.hold_on_host`)
-are chosen within the budget less them.
+are chosen within the budget less them. The pieces are priced on the graph their rung cut them on (the branch's
+normalized graph, whose fused ops they name), never on the container's raw graph, which has none of those ops: priced
+there, a streamed plan of a model with a fused op stopped on a KeyError (`custom.swiglu_fused::3`, TinyLlama).
 
 Unit scope: a synthetic streamed component on a stubbed card and host, no container, no card.
 """
@@ -29,21 +31,21 @@ def _mods(branch):
     return mod("solver"), mod("layer_partition"), mod("host_ram_ledger")
 
 
-def _graph():
-    """A chain of `PIECES` ops, one per piece, each reading its weight and its own 1 MB rotary table."""
+def _graph(op="op"):
+    """A chain of `PIECES` ops (`<op><i>`), one per piece, each reading its weight and its own 1 MB rotary table."""
     t = {f"x{i}": {"shape": [1], "dtype": "float32"} for i in range(PIECES + 1)}
     for i in range(PIECES):
         t[f"param::w{i}"] = {"is_parameter": True, "weight_name": f"model.layers.{i}.w", "shape": [1],
                              "dtype": "float32"}
         t[f"param::rope{i}"] = {"is_parameter": True, "constant": True, "constant_data": "eA==",
                                 "weight_name": f"model.layers.{i}.rope", "shape": [ROPE], "dtype": "float32"}
-    ops = {f"op{i}": {"op_type": "aten::add", "input_tensor_ids": [f"x{i}", f"param::w{i}", f"param::rope{i}"],
+    ops = {f"{op}{i}": {"op_type": "aten::add", "input_tensor_ids": [f"x{i}", f"param::w{i}", f"param::rope{i}"],
                       "output_tensor_ids": [f"x{i + 1}"], "attributes": {}} for i in range(PIECES)}
     return {"tensors": t, "ops": ops, "execution_order": list(ops), "output_tensor_ids": [f"x{PIECES}"]}
 
 
-def _partition(lp):
-    segs = [lp.Segment(index=i, first_op=f"op{i}", last_op=f"op{i}", op_count=1,
+def _partition(lp, op="op"):
+    segs = [lp.Segment(index=i, first_op=f"{op}{i}", last_op=f"{op}{i}", op_count=1,
                        weight_names={f"model.layers.{i}.w", f"model.layers.{i}.rope"}) for i in range(PIECES)]
     return lp.Partition(segments=segs, total_weight_bytes=0, peak_resident_bytes=0, peak_live_bytes=0)
 
@@ -58,6 +60,7 @@ def _solver(branch, host_mb, streamed=True):
     s._run_dtype = lambda name: "float32"
     s._layer_stream_partitions = {"lm": _partition(lp)} if streamed else {}
     graph = _graph()
+    s._layer_stream_cut_graphs = {"lm": graph} if streamed else {}
     container = NS(get_neural_components=lambda: [NS(name="lm", graph=graph)])
     profile = NS(devices=[NS(index=0, has_unified_memory=False)], cpu=NS(ram_mb=64_000))
     dev = NS(device_string="cuda:0")
@@ -144,3 +147,28 @@ def test_the_pieces_held_in_host_ram_are_chosen_within_the_budget_less_them(bran
               component_memory={"lm": _mem(sv)})
     s._price_host_footprint(plan, profile, container, devs)
     assert seen["budget"] == 1_000 - _decoded_mb(branch, graph)
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_pieces_are_priced_on_the_graph_they_were_cut_on(branch):
+    """A rung cuts its pieces on the branch's normalized graph, so they name its fused ops (`custom.swiglu_fused::3`);
+    the container's raw graph has none of them. The ledger prices them on the graph they were cut on."""
+    sv, lp, _led = _mods(branch)
+    s, container, profile, devs, raw = _solver(branch, host_mb=64_000)
+    fused = "custom.swiglu_fused::"
+    s._layer_stream_partitions = {"lm": _partition(lp, fused)}
+    s._layer_stream_cut_graphs = {"lm": _graph(fused)}
+    assert not set(raw["ops"]) & set(s._layer_stream_cut_graphs["lm"]["ops"])
+    led = s._host_ram_ledger({"lm": ("cuda:0", {})}, {"lm": _mem(sv)}, devs, profile, container,
+                             strategy="layer_streaming")
+    assert led.extra_mb == {"decoded_constants:lm": float(PIECES)}
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_partition_without_the_graph_it_was_cut_on_is_refused(branch):
+    sv, _lp, _led = _mods(branch)
+    s, container, profile, devs, _g = _solver(branch, host_mb=64_000)
+    s._layer_stream_cut_graphs = {}
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*not the graph it was cut on"):
+        s._host_ram_ledger({"lm": ("cuda:0", {})}, {"lm": _mem(sv)}, devs, profile, container,
+                           strategy="layer_streaming")

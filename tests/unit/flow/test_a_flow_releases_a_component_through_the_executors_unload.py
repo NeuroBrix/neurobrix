@@ -32,9 +32,9 @@ def _ctx(name, executor):
 
 
 @pytest.mark.parametrize("module_name, cls_name, kwargs", [
-    ("neurobrix.core.flow.iterative_process", "IterativeProcessHandler", dict(extract_primary_output_fn=None)),
+    ("neurobrix.pytorch.core.flow.iterative_process", "IterativeProcessHandler", dict(extract_primary_output_fn=None)),
     ("neurobrix.triton.flow.iterative_process", "TritonIterativeProcessHandler", dict(extract_primary_output_fn=None)),
-    ("neurobrix.core.flow.static_graph", "StaticGraphHandler", {}),
+    ("neurobrix.pytorch.core.flow.static_graph", "StaticGraphHandler", {}),
     ("neurobrix.triton.flow.static_graph", "TritonStaticGraphHandler", {}),
 ])
 def test_a_handler_releases_a_component_through_the_brick_it_is_given(monkeypatch, module_name, cls_name, kwargs):

@@ -22,7 +22,7 @@ import sys
 import pytest
 
 SCRIPT = r'''
-from neurobrix.kernels import census; census.install()
+from neurobrix.triton import census; census.install()
 from nbxtensor.tensor import NBXTensor
 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
 E, F, H = 3, 4, 5
@@ -83,7 +83,8 @@ except RuntimeError as exc:
 def test_the_halves_are_the_views_the_graph_named():
     env = dict(os.environ)
     env.update({"CUDA_VISIBLE_DEVICES": "", "NBX_CENSUS": "1", "NBX_CENSUS_DEVICES": "1",
-                "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")})
+                "PYTHONPATH": os.pathsep.join([os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")]
+                                              + [p for p in [os.environ.get("PYTHONPATH")] if p])})
     r = subprocess.run([sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-2500:]
     for line in ("GRANITE OK", "QWEN3VL OK", "REFUSED OK"):

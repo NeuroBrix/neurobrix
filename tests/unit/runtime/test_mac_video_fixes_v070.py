@@ -80,7 +80,7 @@ def test_write_video_h264_raises_on_ffmpeg_nonzero_rc(tmp_path, monkeypatch):
 
     frames = np.zeros((2, 1, 832, 3), dtype=np.uint8)
     with pytest.raises(RuntimeError, match=r"ffmpeg failed \(rc=1\).*height not divisible by 2"):
-        output_dispatch._write_video_h264(str(out), frames, 16)
+        output_dispatch.write_video_h264(str(out), frames, 16)
 
 
 def test_write_video_h264_raises_on_empty_output_even_if_rc_zero(tmp_path, monkeypatch):
@@ -102,7 +102,7 @@ def test_write_video_h264_raises_on_empty_output_even_if_rc_zero(tmp_path, monke
 
     frames = np.zeros((2, 16, 16, 3), dtype=np.uint8)
     with pytest.raises(RuntimeError, match="wrote an empty file"):
-        output_dispatch._write_video_h264(str(out), frames, 16)
+        output_dispatch.write_video_h264(str(out), frames, 16)
 
 
 def test_write_video_h264_succeeds_when_nonempty(tmp_path, monkeypatch):
@@ -124,11 +124,11 @@ def test_write_video_h264_succeeds_when_nonempty(tmp_path, monkeypatch):
     monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: _FakeProc())
 
     frames = np.zeros((2, 16, 16, 3), dtype=np.uint8)
-    output_dispatch._write_video_h264(str(out), frames, 16)
+    output_dispatch.write_video_h264(str(out), frames, 16)
     assert out.stat().st_size > 0
 
 
 def test_write_video_h264_rejects_zero_frames(tmp_path):
     frames = np.zeros((0, 480, 832, 3), dtype=np.uint8)
     with pytest.raises(RuntimeError, match="empty video"):
-        output_dispatch._write_video_h264(str(tmp_path / "zero.mp4"), frames, 16)
+        output_dispatch.write_video_h264(str(tmp_path / "zero.mp4"), frames, 16)

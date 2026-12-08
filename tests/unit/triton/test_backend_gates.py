@@ -37,6 +37,7 @@ def test_run_command_imports_both_gates():
     from neurobrix.cli.commands import upscale as upscale_cmd
 
     # run and upscale choose their engine through the one rule (cli/engine_choice.py), which holds the gates
+    # (upscale chooses in its common entry, before the chosen branch's own upscale runs)
     for cmd in (run_cmd, upscale_cmd):
         assert "choose_engine(" in inspect.getsource(cmd), cmd.__name__
     source = inspect.getsource(engine_choice)

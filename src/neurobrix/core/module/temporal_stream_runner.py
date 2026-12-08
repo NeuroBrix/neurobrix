@@ -19,9 +19,10 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List
 
 from neurobrix.core.runtime import symexpr as _symexpr
+from neurobrix import branch_door
 
 
-def _is_nbx(t: Any) -> bool:
+def is_nbx(t: Any) -> bool:
     return hasattr(t, "to_cuda") and hasattr(t, "_device")
 
 
@@ -37,17 +38,17 @@ def _out_frames(dag: Dict[str, Any], out_tid: str, axis: int, symbol: str, frame
     return int(_symexpr.evaluate(node, sym, _symexpr.SHAPE))
 
 
-def _empty_like_shape(ref: Any, shape: List[int]) -> Any:
-    if _is_nbx(ref):
-        from nbxtensor.tensor import NBXTensor
+def empty_like_shape(ref: Any, shape: List[int]) -> Any:
+    if is_nbx(ref):
+        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
         dev = f"cuda:{getattr(ref, '_device_idx', 0)}" if ref._device == "cuda" else ref._device
         return NBXTensor.empty(shape, dtype=ref.dtype, device=dev)
-    import torch
+    torch = branch_door.library("torch")
     return torch.empty(*shape, dtype=ref.dtype, device=ref.device)
 
 
 def _copy(t: Any) -> Any:
-    buf = _empty_like_shape(t, list(t.shape))
+    buf = empty_like_shape(t, list(t.shape))
     buf.copy_(t)
     return buf
 
@@ -90,11 +91,11 @@ class ParkedTensor:
         return self._nbytes
 
     def __init__(self, t: Any):
-        if _is_nbx(t):
+        if is_nbx(t):
             self._host = t.to_cpu(pinned=t._device == "cuda")
             self._device = getattr(t, "_device_idx", 0) if t._device == "cuda" else None
         else:
-            import torch
+            torch = branch_door.library("torch")
             self._host = torch.empty(tuple(t.shape), dtype=t.dtype, pin_memory=t.is_cuda)
             self._host.copy_(t)
             self._device = t.device
@@ -105,7 +106,7 @@ class ParkedTensor:
         h, self._host = self._host, None
         if h is None:
             raise RuntimeError("ZERO FALLBACK: a parked tensor is uploaded once; this one already was")
-        if _is_nbx(h):
+        if is_nbx(h):
             return h if self._device is None else h.to_cuda(self._device)
         return h.to(self._device)
 
@@ -181,7 +182,7 @@ def run_stream(decl: Dict[str, Any], schedule: List[int], x: Any, input_name: st
         if out is None:
             shape = list(y.shape)
             shape[axis] = sum(widths)
-            out = _empty_like_shape(y, shape)
+            out = empty_like_shape(y, shape)
         osl = [slice(None)] * len(y.shape)
         osl[axis] = slice(place, place + widths[i])
         out[tuple(osl)] = y

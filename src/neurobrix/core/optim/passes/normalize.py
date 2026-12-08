@@ -62,30 +62,10 @@ perform must not be performed here either, or the two disagree in the other dire
 from __future__ import annotations
 
 import hashlib
-import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 
-def _triton_pure_passes():
-    """The triton branch's graph-pure rewrites, in the order `sequence.py` applies them.
-
-    Imported lazily: `normalize.py` is shared across branches (`pytorch/prism` plans for PyTorch
-    modes, `triton/prism` plans for Triton modes), and a module-level import of `neurobrix.triton`
-    here would pull the Triton branch onto the compiled path's import graph for no reason.
-    """
-    from neurobrix.triton.sequence import TritonSequence as _TS
-    return [
-        # Phase -0.4 — the flash kernel handles causality itself, so the mask chain is dead.
-        ("dead_causal_mask", _TS._eliminate_dead_causal_mask_ops, None),
-        # Phase -0.3 — silu + mul -> custom::swiglu_fused. THIS is the one that takes the
-        # boundaries in every case measured so far.
-        ("swiglu", _TS._fuse_swiglu_ops, "NBX_DISABLE_SWIGLU_FUSION"),
-        # Phase -0.2 — the rotate_half chain -> custom::rope_fused.
-        ("rope", _TS._fuse_rope_ops, "NBX_DISABLE_ROPE_FUSION"),
-    ]
-
-
-def _sequence_rewrites_graph(mode: str) -> bool:
+def sequence_rewrites_graph(mode: str) -> bool:
     """The mode whose sequence performs the rewrites of `_triton_pure_passes` (`TritonSequence.
     compile`). `triton_sequential` runs the loaded graph op by op and performs none of them."""
     return str(mode or "").lower() == "triton"
@@ -124,81 +104,6 @@ def graph_copy(graph: Dict[str, Any]) -> Dict[str, Any]:
     return cp(graph)
 
 
-def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
-                         declared_moe: Optional[bool] = None) -> Dict[str, Any]:
-    """A COPY of `graph` rewritten the way `mode`'s sequence will rewrite it.
-
-    Never mutates the caller's graph: the container's graph is read by other components and
-    by the census, and a plan-time rewrite leaking into it would be a far worse defect than
-    the one this exists to fix.
-
-    `family` enables the MoE fusion, which is shared by both modes; without it that rewrite
-    is skipped and a MoE model's boundaries will still move. `declared_moe` is the declaration
-    a flow makes for a MoE LM packaged under another family (`GraphExecutor.set_moe_config`):
-    None when there is none, else the `norm_topk_prob` the fused op carries. The runtime fuses
-    such an LM, so a plan for it must cut the fused graph too — and the pieces must be cut from
-    it, whatever order the flow declares in (the vlm flows declare AFTER the pieces exist).
-
-    Any mode but `triton` (compiled, sequential, triton_sequential) returns a copy with the MoE fusion applied and nothing else — the compiled branch's two
-    transforms both need weights or a built sequence, so there is nothing pure to apply.
-    """
-    out = graph_copy(graph)
-
-    # FIRST, and in every mode: the MoE fusion. It is not a branch rewrite — the doctrine is
-    # that it runs in all modes — and it is by far the largest: measured on
-    # DeepSeek-Coder-V2-Lite, 11 722 ops -> 2 678, folding the expert matmuls into 26
-    # `custom::moe_fused` ops. `aten.mm::2648`, the boundary the executor could not find once
-    # the swiglu fusion was accounted for, is among what it removes. The `Plan` dataclass has
-    # named this rewrite as the reason boundaries move since before this pass existed.
-    if family:
-        try:
-            from neurobrix import branch_door as _branch_door
-            from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe
-            tokens = _branch_door.names("neurotax", "", "moe_tokens")[0]()
-            if declared_moe is None:
-                detect_and_fuse_moe(out, family, tokens=tokens)
-            else:
-                detect_and_fuse_moe(out, family, norm_topk_prob=bool(declared_moe), declared=True, tokens=tokens)
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(
-                f"normalize_for_branch: the MoE fusion failed on this graph "
-                f"({type(exc).__name__}: {str(exc)[:160]}).\n"
-                f"  Planning on the un-fused graph would hand the executor boundaries it "
-                f"cannot find — a refusal rather than a silent fallback."
-            ) from exc
-
-    # Gated Delta Rule fusion runs in ALL modes (GraphExecutor.__init__),
-    # and is 100% pure over the graph — apply it here so Prism layer cuts
-    # and runtime execution see the exact same fused graph.
-    from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
-    detect_and_fuse_gated_delta_rule(out)
-
-    if not _sequence_rewrites_graph(mode):
-        return out
-
-    tensors = out.get("tensors")
-    ops = out.get("ops")
-    order = out.get("execution_order")
-    if not isinstance(tensors, dict) or not isinstance(ops, dict) or not isinstance(order, list):
-        return out                      # not a shape we can normalize; the caller plans as before
-
-    for name, fn, gate in _triton_pure_passes():
-        if gate and os.environ.get(gate) == "1":
-            continue                    # the run will not do it, so neither does the plan
-        try:
-            fn(None, tensors, ops, order)      # unbound: these take no `self`
-        except Exception as exc:               # noqa: BLE001
-            raise RuntimeError(
-                f"normalize_for_branch({mode!r}): the {name!r} rewrite failed on this graph "
-                f"({type(exc).__name__}: {str(exc)[:160]}).\n"
-                f"  Planning on an un-normalized graph would hand the executor boundaries it "
-                f"cannot find, which is the defect this pass exists to remove — so this is a "
-                f"refusal rather than a silent fallback to the raw graph."
-            ) from exc
-    out["execution_order"] = order
-    return out
-
-
 def boundaries_present(graph: Dict[str, Any], bounds) -> list:
     """The boundary op ids in `bounds` that the graph's execution order does NOT contain.
 
@@ -219,3 +124,10 @@ def graph_fingerprint(graph: Dict[str, Any]) -> str:
     boundaries of a 2-piece plan on untouched ops, and the presence check passed)."""
     order = list(graph.get("execution_order") or [])
     return f"{len(order)}:" + hashlib.sha256("\n".join(order).encode()).hexdigest()[:16]
+
+
+# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.optim.passes.normalize, neurobrix.triton.core.optim.passes.normalize),
+# read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__)

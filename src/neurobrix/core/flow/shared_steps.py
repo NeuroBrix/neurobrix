@@ -5,7 +5,6 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 """
 from __future__ import annotations
 
-import logging
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -94,46 +93,6 @@ class VLMSteps:
                     and int(tensor.shape[0]) == int(vocab)):
                 return tensor
         return None
-
-
-class AudioSteps:
-    """The steps the compiled `AudioEngine` and the Triton `TritonAudioEngine` ran alike (core/flow/audio.py, triton/flow/audio.py)."""
-
-    def _preprocess_input(self, input_config: Dict, direction: str, stages: List) -> None:
-        """Preprocess input based on modality and preprocessing type."""
-        modality = input_config.get("modality", "audio" if direction == "stt" else "text")
-
-        if modality == "audio":
-            self._preprocess_audio_input(input_config, stages)
-        elif modality == "text":
-            self._preprocess_text_input(input_config)
-
-    def _postprocess_output(self, output_config: Dict, direction: str) -> None:
-        """Postprocess output based on modality."""
-        modality = output_config.get("modality", "text" if direction == "stt" else "audio")
-
-        if modality == "text":
-            self._postprocess_text_output(output_config)
-        elif modality == "audio":
-            self._postprocess_audio_output(output_config)
-
-    def _postprocess_text_output(self, output_config: Dict) -> None:
-        """Decode generated token IDs to text (STT)."""
-        generated_ids = self.ctx.variable_resolver.resolved.get("global.generated_token_ids")
-        if generated_ids is None:
-            return
-
-        tokenizer = self.ctx.modules.get("tokenizer")
-        if tokenizer is not None:
-            from neurobrix.core.module.audio.output_processor import AudioOutputProcessor
-            text = AudioOutputProcessor.decode_tokens(generated_ids, tokenizer)
-        else:
-            text = str(generated_ids)
-
-        variable = output_config.get("variable", "global.transcription")
-        self.ctx.variable_resolver.resolved[variable] = text
-        self.ctx.variable_resolver.resolved["global.transcription"] = text
-        logging.getLogger(__name__).debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")
 
 
 # The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).
@@ -370,7 +329,7 @@ def encode_nopad(tok, text: str, add_special: bool = False) -> List[int]:
 
 
 # encoder_decoder, both branches
-def _maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
+def maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
     """NBX_DECODE_TOPK=<jsonl>: per-step top-4 ids/values + top-2 margin
     of one logits row (numpy), `stage` = "raw" (model logits) or
     "rules" (after the vendor logit rules). Same record shape as the
@@ -526,3 +485,10 @@ def inject_tied_embed_weight(ctx: Any, dec_name: str, embed_weight: Any) -> None
     for tied_name in ("head.weight", "model.token_embed.weight"):
         if tied_name not in weights and f"param::{tied_name}" in tensors:
             weights[tied_name] = embed_weight
+
+
+# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.flow.shared_steps, neurobrix.triton.core.flow.shared_steps),
+# read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__)

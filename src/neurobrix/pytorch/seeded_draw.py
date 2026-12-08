@@ -1,6 +1,6 @@
 """PyTorch-branch seeded CPU fp64 draw frontier (R30/R34).
 
-Mirror of `nbxtensor.random.seeded_draw` for the compiled/PyTorch engine without importing `nbxtensor`.
+The compiled/PyTorch engine's own seeded draw, the same draws as the Triton engine's.
 Logits cross the boundary as fp64 CPU arrays (accepting both `torch.Tensor` and `np.ndarray`), run the same
 vendor-faithful filter chain (repetition penalty -> temperature -> top-k -> top-p / min-p) and consume the same
 CPU PCG64 (`np.random.default_rng`) / `np.random.RandomState` draw stream so compiled and Triton engines stay
@@ -155,7 +155,7 @@ def _refuse_unusable(z: np.ndarray, where: str) -> None:
 
 
 class SeededDrawStream:
-    """Seeded uniform draw stream matching `nbxtensor.random.seeded_draw.SeededDrawStream` (R30)."""
+    """Seeded uniform draw stream, the Triton engine's same draws (R30)."""
 
     def __init__(self, seed: int):
         self._rng = np.random.default_rng(int(seed) & 0xFFFFFFFFFFFFFFFF)
@@ -265,7 +265,7 @@ class SeededDrawStream:
 
 
 def seeded_gaussian(seed: int, shape) -> np.ndarray:
-    """Seeded fp32 standard-normal draw matching `nbxtensor.random.seeded_draw.seeded_gaussian` (PCG64)."""
+    """Seeded fp32 standard-normal draw (PCG64), the Triton engine's same draw."""
     return np.random.default_rng(int(seed)).standard_normal(
         size=tuple(int(d) for d in shape), dtype=np.float32
     )

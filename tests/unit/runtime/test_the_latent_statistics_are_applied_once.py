@@ -13,7 +13,7 @@ import pytest
 import torch
 
 from neurobrix.core.components.base import ComponentConfig
-from neurobrix.core.components.handlers.vae_handler import VAEComponentHandler
+from neurobrix.pytorch.core.components.handlers.vae_handler import VAEComponentHandler
 
 MEAN = [-0.75, 0.1, 0.3]
 STD = [2.8, 1.4, 0.9]

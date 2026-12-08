@@ -64,7 +64,7 @@ def test_a_compiled_graph_random_op_draws_from_the_stream():
 
 
 def _compiled_step(seed, sample, eps):
-    from neurobrix.core.module.scheduler.diffusion.euler import EulerAncestralDiscreteScheduler
+    from neurobrix.pytorch.core.module.scheduler.diffusion.euler import EulerAncestralDiscreteScheduler
     s = EulerAncestralDiscreteScheduler(dict(CFG))
     s.set_timesteps(10, device="cpu")
     rng_stream.set_run_seed(seed)

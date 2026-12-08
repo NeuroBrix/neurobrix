@@ -23,7 +23,7 @@ No model name, no module name and no hand-written list take part: the
 retired by the 2026-09-05 census (validation_outputs/precision_census_2026_09_05).
 
 Consumers:
-  * compiled / sequential (``core/dtype/engine.DtypeEngine``): the flag AND
+  * compiled / sequential (``pytorch/core/dtype/engine.DtypeEngine``): the flag AND
     the per-op islands (``fp32_op_uids``) AND the structural narrowing set.
   * triton / triton_sequential (``TritonDtypeEngine``): the flag only — that
     engine has no per-op island yet (D-PRECISION-CONTRACT-TRITON-PARITY), so
@@ -41,6 +41,7 @@ from typing import Any, Dict, FrozenSet, Optional, Tuple
 from neurobrix.core.config.loader import get_precision_calibration_policy
 from neurobrix.core.dtype import calibration as _cal
 import logging
+from neurobrix import branch_door
 _log = logging.getLogger(__name__)
 
 FLAG = "activations_fp16_safe"
@@ -248,7 +249,7 @@ def resolve(cache_path: Optional[str], component_name: str,
     # slower (the record only adds casts on this model) — the conservative
     # triple is the faster identical one (D-PRECISION-LEVER-NOOP-COST).
     try:
-        from nbxtensor.ops.autotune_cache import _arch_fingerprint as _arch
+        _arch = branch_door.library("nbxtensor.ops.autotune_cache", "arch_fingerprint")
         arch = _arch()
     except Exception:
         arch = None

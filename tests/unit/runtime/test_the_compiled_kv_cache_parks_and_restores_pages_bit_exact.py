@@ -8,7 +8,7 @@ import torch
 
 from nbxtensor.memory.kv_host_pages import HostPages
 from nbxtensor.memory.kv_host_tier import sequence_pages
-from neurobrix.core.runtime.graph.paged_kv_cache import PagedKVCache
+from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
 
 LAYERS, H, D, TPP = 3, 2, 4, 8
 

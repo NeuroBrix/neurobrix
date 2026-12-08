@@ -9,8 +9,7 @@ attention operand alignment, the MPS attention's row block), a chip file is matc
 string gives it, and the package imports the library where a plan prices a width or a tile, never at its import.
 
 The proof runs in a child process with nbxtensor and `neurobrix.triton` refused (the test process loads nbxtensor
-through tests/conftest.py). `import neurobrix` still installs the library host (`_nbxtensor_host.install`, a separate
-row): the child stubs that one hook and nothing else.
+through tests/conftest.py).
 """
 from __future__ import annotations
 
@@ -29,7 +28,7 @@ SRC = Path(__file__).resolve().parents[3] / "src"
 VOLTA = str(loader.CONFIG_ROOT / "vendors" / "nvidia" / "volta.yml")
 
 _CHILD = textwrap.dedent("""
-    import sys, types
+    import sys
     from pathlib import Path
 
     class Refuse:
@@ -38,9 +37,6 @@ _CHILD = textwrap.dedent("""
                 raise ImportError("refused R34: " + name)
 
     sys.meta_path.insert(0, Refuse())
-    host = types.ModuleType("neurobrix._nbxtensor_host")
-    host.install = lambda: None            # the library host install is a separate row
-    sys.modules["neurobrix._nbxtensor_host"] = host
 
     import neurobrix.pytorch.prism  # noqa: F401  the package
     from neurobrix import branch_door

@@ -223,7 +223,7 @@ def _time(call, sync, warmup: int, reps: int):
 def reference(inst, arrays, attrs_resolver):
     """float64 on the host through the compiled engine's own ATen call."""
     import torch
-    from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+    from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
     disp = NativeATenDispatcher(device="cpu", compute_dtype=torch.float64)
     store = {}
     for (tid, _s, d), a in zip(feeds(inst), arrays):
@@ -278,7 +278,7 @@ class _NativeAttrs:
 
 def run_torch(inst, arrays, dev, res, warmup, reps, compile_mode=None):
     import torch
-    from neurobrix.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+    from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
     disp = NativeATenDispatcher(device=dev.name)
     # torch's kernels take one floating dtype per call: inputs the Triton engine reads at mixed widths (an fp32
     # island beside half weights) are given to torch at the widest of them, as a torch user would write it

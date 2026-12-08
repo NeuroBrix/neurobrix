@@ -10,10 +10,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, List, Optional
 
 # Primary-output surface names, in preference order — the SINGLE source of
 # truth for "which named output is a component's principal output". Consumed
@@ -208,7 +206,7 @@ class OutputExtractor:
     # ========================================================================
 
 
-    def extract_logits(self, output: Dict[str, Any]) -> torch.Tensor:
+    def extract_logits(self, output: Dict[str, Any]) -> Any:
         """
         Extract logits from head output.
 
@@ -231,7 +229,7 @@ class OutputExtractor:
             f"Keys: {list(output.keys())}"
         )
 
-    def extract_embedding(self, output: Dict[str, Any]) -> torch.Tensor:
+    def extract_embedding(self, output: Dict[str, Any]) -> Any:
         """
         Extract embedding from embed/aligner output.
 
@@ -254,7 +252,7 @@ class OutputExtractor:
             f"Keys: {list(output.keys())}"
         )
 
-    def extract_image(self, output: Dict[str, Any]) -> torch.Tensor:
+    def extract_image(self, output: Dict[str, Any]) -> Any:
         """
         Extract image tensor from decoder output.
 

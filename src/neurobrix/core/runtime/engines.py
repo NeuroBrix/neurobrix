@@ -18,6 +18,7 @@ import functools
 import importlib.util
 import os
 import sys
+from neurobrix import branch_door
 
 #: the modes of the PyTorch branch (torch.Tensor, ATen); the others are the Triton branch's
 PYTORCH_MODES = ("compiled", "sequential")
@@ -64,7 +65,7 @@ def require_engine(mode: str) -> None:
             "  Giving mode 1 its own key-formation walk is owed (docs/reference/owed-proofs.md, 2026-09-24).")
     if mode in TRITON_MODES:
         if importlib.util.find_spec("triton") is None:
-            from nbxtensor.backend.metal_backend import TritonMetalNotInstalledError, ensure_triton_metal_or_raise
+            TritonMetalNotInstalledError, ensure_triton_metal_or_raise = branch_door.library("nbxtensor.backend.metal_backend", "TritonMetalNotInstalledError", "ensure_triton_metal_or_raise")
             try:
                 ensure_triton_metal_or_raise()      # an Apple GPU: the library's refusal names its Metal triton
             except TritonMetalNotInstalledError as exc:

@@ -17,6 +17,6 @@ Flow handlers (ported from core/flow/):
     TritonStaticGraphHandler — single forward pass
 """
 
-import neurobrix._nbxtensor_host as _nbxtensor_host
+import neurobrix.triton._nbxtensor_host as _nbxtensor_host
 
 _nbxtensor_host.install()

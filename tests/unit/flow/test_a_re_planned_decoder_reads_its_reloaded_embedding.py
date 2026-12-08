@@ -102,11 +102,11 @@ def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
 
 def test_the_compiled_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
     import torch
-    import neurobrix.core.flow.audio_llm as flow
-    import neurobrix.core.flow.audio_utils as utils
-    import neurobrix.core.module.autoregressive.samplers as samplers
+    import neurobrix.pytorch.core.flow.audio_llm as flow
+    import neurobrix.pytorch.core.flow.audio_utils as utils
+    import neurobrix.pytorch.core.module.autoregressive.samplers as samplers
     import neurobrix.core.flow.decoder_cache as cache
-    import neurobrix.core.flow.decode_topk as topk
+    import neurobrix.pytorch.core.flow.decode_topk as topk
     monkeypatch.setattr(utils, "preprocess_audio_input", lambda *a: None)
     monkeypatch.setattr(utils, "postprocess_text_output", lambda *a: None)
     monkeypatch.setattr(utils, "get_compute_dtype", lambda ctx: torch.float32)
@@ -153,7 +153,7 @@ def test_the_encoder_decoder_decoder_reads_the_reloaded_embedding(branch, monkey
         engine._decoder_kv_interceptor = lambda name, n: None
     else:
         import torch
-        import neurobrix.core.flow.encoder_decoder as flow
+        import neurobrix.pytorch.core.flow.encoder_decoder as flow    # the copy of this parameter's branch
         run = Run(ctx, "dec", "embed", old, new, torch.zeros(1, 1, 4))
         engine = flow.EncoderDecoderEngine(ctx, run.execute, None, lambda n: None, lambda n: None)
         engine._decoder_kv_wrapper = lambda name, n: None

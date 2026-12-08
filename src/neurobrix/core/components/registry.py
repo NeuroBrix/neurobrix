@@ -40,6 +40,32 @@ def register_handler(handler_type: str):
     return decorator
 
 
+def register_door_handler(handler_type: str, sub: str, name: str, mode: str) -> None:
+    """Register a handler whose module lives in one engine branch, by name: the entry is read through the branch
+    door (`neurobrix.<side>.core.components.<sub>`, side of `mode`) at lookup time, so registering imports no
+    branch (SEP-b); the class's own `register_handler` replaces the entry in place once its module is imported."""
+    HANDLER_REGISTRY.setdefault(handler_type, _DoorHandler(sub, name, mode))
+
+
+class _DoorHandler:
+    """A registry entry resolved through the branch door at lookup time."""
+
+    def __init__(self, sub: str, name: str, mode: str):
+        self.sub, self.name, self.mode = sub, name, mode
+
+    def resolve(self) -> Type[ComponentHandler]:
+        from neurobrix import branch_door
+        return getattr(branch_door.module("core.components", self.sub, mode=self.mode), self.name)
+
+
+def _handler(handler_type: str) -> Type[ComponentHandler]:
+    entry = HANDLER_REGISTRY[handler_type]
+    if isinstance(entry, _DoorHandler):
+        entry = entry.resolve()
+        HANDLER_REGISTRY[handler_type] = entry
+    return entry
+
+
 def get_component_handler(
     component_name: str,
     component_type: str,
@@ -69,18 +95,19 @@ def get_component_handler(
     config = load_component_config(cache_path, component_name)
 
     # Strategy 1: Check can_handle() for each registered handler
-    for handler_class in HANDLER_REGISTRY.values():
+    for handler_type in list(HANDLER_REGISTRY):
+        handler_class = _handler(handler_type)
         if handler_class.can_handle(config.class_name, config.component_type):
             return handler_class(config, cache_path)
 
     # Strategy 2: Direct match by component_type
     if component_type in HANDLER_REGISTRY:
-        handler_class = HANDLER_REGISTRY[component_type]
+        handler_class = _handler(component_type)
         return handler_class(config, cache_path)
 
     # Strategy 3: Match by inferred component_type from config
     if config.component_type in HANDLER_REGISTRY:
-        handler_class = HANDLER_REGISTRY[config.component_type]
+        handler_class = _handler(config.component_type)
         return handler_class(config, cache_path)
 
     # Strategy 4: Fall back to DefaultComponentHandler

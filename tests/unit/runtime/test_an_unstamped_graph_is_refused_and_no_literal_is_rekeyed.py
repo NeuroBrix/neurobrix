@@ -29,7 +29,7 @@ import json
 import pytest
 import torch
 
-from neurobrix.core.runtime.graph.compiled_sequence import CompiledSequence
+from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 from neurobrix.core.runtime.loader import NBXRuntimeLoader
 from neurobrix.nbx.fixed_point import FIXED_POINT_FLAG, unstamped_components
 from neurobrix.pytorch.neurotax import NEUROTAX_VERSION

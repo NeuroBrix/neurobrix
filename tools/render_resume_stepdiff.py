@@ -42,7 +42,7 @@ OUT = _atelier.root("campaigns") / "render_resume_stepdiff"
 
 def _install(tag: str):
     """Hash the loop state after every step, keyed by step index."""
-    import neurobrix.core.flow.iterative_process as ip
+    import neurobrix.pytorch.core.flow.iterative_process as ip
 
     records: list[tuple[int, str, str]] = []
     original = ip.IterativeProcessHandler._checkpoint_save

@@ -75,7 +75,7 @@ _NVIDIA_ARCH_MAP = {
 # the doctrine: guessing a block size produces a wrong result, not an error.
 _NVIDIA_ARCH_REFINE = {
     "7.5": "turing",            # RTX 2080, T4 — 64 KB smem vs volta's 96 KB
-    # A10, A40, RTX 30: ampere.yml (nbxtensor backend/devices/nvidia/ampere.yml) declares 8.6 through its
+    # A10, A40, RTX 30: the ampere device file declares 8.6 through its
     # memory.by_capability "8.6" (99 KB smem per block, not 8.0's 164 KB), the profile the shipped 8.6 hardware
     # files (architecture: ampere) plan and launch on.
     "8.6": "ampere",
@@ -498,7 +498,7 @@ def detect_hardware() -> Dict[str, Any]:
     # its own child (`ensure_measured_facts`, `_measure_runtime_base_mb`) — never here for both
     cpu["runtime_base_mb"] = other_card_models.base_from_siblings(HARDWARE_DIR)
     # No parallel-read count is measured here or kept: the weight reader measures itself on each load (core.workspace.
-    # weight_reader, nbxtensor.io.reader) — a count measured ahead cost 130 s on a quiet store, and a busy one gave none
+    # weight_reader) — a count measured ahead cost 130 s on a quiet store, and a busy one gave none
     # and owed it again at every launch (the launch-time cure, 2026-11-19).
 
     # --- GPUs (OS-specific cascade): the driven ones, and the ones no backend drives, refused by name ---
@@ -2393,7 +2393,7 @@ def runtime_card_facts(index: int) -> dict:
     the card's used-memory rise around torch opening its context in a fresh child) — or {} when no figure can be read
     (the census shadow then refuses the card by name); an NVML that cannot start rises with its status
     (`nvidia_nvml.NvidiaProbeFailed`). Before 0.7.11 the context was the library's bare runtime context
-    (the Triton twin's reading, nbxtensor's), not torch's: a profile generated since carries torch's. Never the
+    (the Triton twin's reading), not torch's: a profile generated since carries torch's. Never the
     engine's own query of the driver's tool."""
     from neurobrix.pytorch.torch_device_memory import NoTorchDevice, runtime_context
     try:

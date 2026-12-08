@@ -59,22 +59,6 @@ def load(model: Optional[str], engine: str, architecture: str) -> Optional[float
     return float(value["mb"])
 
 
-def untracked_mb(devices) -> Optional[Dict[int, float]]:
-    """{device index: MB the driver attributes to THIS process that the Triton allocator does not hold} for `devices`;
-    None when the backend gives no per-process accounting — the growth is then not measured (said by `record`), never
-    read from the card's free/total, which counts every other process."""
-    from nbxtensor import device as _nbx_device, memory as _nbx_memory
-    from nbxtensor.backend.process_memory import process_device_bytes
-    out = {}
-    for d in devices:
-        _nbx_device.mem_info(d)        # the context exists before it is read (the before-reading held it in v2 as well)
-        held = process_device_bytes(int(d))
-        if held is None:
-            return None
-        out[int(d)] = (int(held) - _nbx_memory.memory_allocated(int(d))) / (1024 * 1024)
-    return out
-
-
 def record(model: Optional[str], engine: str, architecture: str, before: Dict[int, float],
            after: Dict[int, float]) -> Optional[float]:
     """Writes max(recorded by this method, the largest growth of any device this run) and returns the run's growth in
@@ -106,3 +90,10 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
         tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
         tmp.replace(p)
     return grown
+
+
+# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.runtime_growth, neurobrix.triton.core.runtime.runtime_growth),
+# read through the branch door on first use
+from neurobrix.branch_door import forward  # noqa: E402
+
+__getattr__ = forward(__name__)

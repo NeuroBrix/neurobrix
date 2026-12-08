@@ -48,6 +48,6 @@ def test_both_audio_llm_loops_record_their_trajectory():
     """R30: the same event at the same site on both engines."""
     from pathlib import Path
     src = Path(decode_progress.__file__).parent
-    for mod in ("core/flow/audio_llm.py", "triton/flow/audio_llm.py"):
+    for mod in ("pytorch/core/flow/audio_llm.py", "triton/flow/audio_llm.py"):
         text = (src / mod).read_text()
         assert "decode_progress.record(" in text, f"{mod} emits no decode trajectory"
