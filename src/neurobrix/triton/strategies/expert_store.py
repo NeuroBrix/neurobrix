@@ -62,14 +62,14 @@ def card_residency_applies(is_triton: bool, store: Any, like) -> bool:
     which the residency's launches stand on (`nbxtensor.backend.capabilities.backend_kernels_read_data_ptr`; armed
     on "Triton, not in place" alone until 2026-11-11, whatever the backend). It decides; it builds nothing."""
     from nbxtensor.backend.capabilities import backend_kernels_read_data_ptr
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as _D
+    from nbxtensor import DType as _D
     has_file_experts = any(
         h == FILE
         for homes in (getattr(store, "host_homes", None) or {}).values()
         for h in homes.values()
     )
     return bool(is_triton and not store.in_place and not has_file_experts and store.trace is None
-                and getattr(like[0], "_dtype", None) in (_D.float16, _D.bfloat16)
+                and getattr(like[0], "dtype", None) in (_D.float16, _D.bfloat16)
                 and backend_kernels_read_data_ptr())
 
 
@@ -148,8 +148,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
                     f"ZERO FALLBACK: expert {e} of {key!r} has {len(trip)} of its 3 weights in the "
                     f"executor's weights — the store copies host experts")
             t3 = (trip[g[e]], trip[u[e]], trip[d[e]])
-            geo = tuple((tuple(t.shape), str(getattr(t, 'dtype', None) if not hasattr(t, '_dtype')
-                                             else t._dtype)) for t in t3)
+            geo = tuple((tuple(t.shape), str(getattr(t, 'dtype', None))) for t in t3)
             if geometry is None:
                 geometry, like = geo, t3
             elif geo != geometry:
@@ -284,7 +283,7 @@ def release_expert_store(state: Dict[str, Any]) -> None:
 
 def expert_dtype_reader():
     """Return the Triton branch's `DtypeReader` for `expert_files` (zero torch)."""
-    from nbxtensor.dtype.nbx_dtype import dtype_size, parse_dtype
+    from nbxtensor.dtype import dtype_size, parse_dtype
     from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO
     from neurobrix.core.runtime.expert_files import DtypeReader
     from neurobrix.triton.weight_loader import stored_dtype_in_compute
@@ -307,7 +306,7 @@ def expert_file_view_builder(compute_dtype):
     import mmap
 
     def _builder():
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        from nbxtensor.dtype import parse_dtype
         from nbxtensor.io.mapped_shards import ShardMaps
         from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO, mapped_view
         from neurobrix.triton.weight_loader import stored_dtype_in_compute

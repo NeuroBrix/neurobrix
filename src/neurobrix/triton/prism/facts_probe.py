@@ -110,13 +110,13 @@ def stored_dtype(shards: Iterable[Path], keys: Iterable[str]) -> str:
 
 
 def _triton_loader(root: Path, comp: str, used: List[Path]):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from neurobrix.triton.weight_loader import load_component_weights
     rel = {f"components/{comp}/weights/{sh.name}": "cpu" for sh in used}
 
     def make(host: bool, only: set):
         def load() -> int:
-            w = load_component_weights(str(root), comp, 0, NBXDtype.float16, only=only,
+            w = load_component_weights(str(root), comp, 0, DType.float16, only=only,
                                        shard_map=rel if host else None)
             _nbx_device.synchronize()
             n = sum(t.nbytes() for k, t in w.items() if k != "_arenas")

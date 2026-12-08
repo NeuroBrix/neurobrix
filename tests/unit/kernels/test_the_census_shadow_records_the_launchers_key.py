@@ -52,7 +52,7 @@ def test_the_shadow_records_the_key_the_live_launcher_forms(tmp_path):
     assert "OUT (19, 2048) fp16" in r.stdout, r.stdout
     lines = rec.read_text().splitlines() if rec.exists() else []
     assert lines, "the shadow formed no key: the record seam is gone"
-    assert lines[0].startswith("nbxtensor.ops.matmul.matmul_kernel::(19, 2048, 2048,"), lines
+    assert lines[0].startswith("matmul::(19, 2048, 2048,"), lines
 
 
 @pytest.mark.cardless

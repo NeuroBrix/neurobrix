@@ -27,11 +27,11 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 REPO = Path(__file__).resolve().parents[3]
 MODEL = "TinyLlama-1.1B-Chat-v1.0"
 HW = "default-ff6008b7"
-TURN2 = ("nbxtensor.ops.baddbmm_op.baddbmm_kernel", "(32, 192, 64, True, False, False, 'fp32', 'fp32', 'fp32', 'fp32')")
+TURN2 = ("baddbmm", "(32, 192, 64, True, False, False, 'fp32', 'fp32', 'fp32', 'fp32')")
 # at 128 rows the scores product takes the matrix unit (no autotune key); its softmax over 192 keys (a next power of
 # two of 256 columns, 32 heads x 128 rows) is the keyed launch
-AT128 = ("nbxtensor.ops.softmax.softmax_forward_kernel", "(4096, 256, False, 'fp32', 'fp32')")
-AT64 = ("nbxtensor.ops.softmax.softmax_forward_kernel", "(2048, 256, False, 'fp32', 'fp32')")
+AT128 = ("softmax.forward", "(4096, 256, False, 'fp32', 'fp32')")
+AT64 = ("softmax.forward", "(2048, 256, False, 'fp32', 'fp32')")
 
 
 _UNPLANNED = object()

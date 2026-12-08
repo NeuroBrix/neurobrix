@@ -39,7 +39,7 @@ def _the_loop_s_handling(monkeypatch, chained: bool):
     except Exception as exc:
         failed = exc
     stop = A._after_failed_key(failed, {"started": 0}, lambda *a: None, lambda *a: None, None, "k", 0.0,
-                               "nbxtensor.ops.matmul.matmul_kernel", "fp32", None, (1,), None, 0)
+                               "matmul", "fp32", None, (1,), None, 0)
     return stop, alive
 
 

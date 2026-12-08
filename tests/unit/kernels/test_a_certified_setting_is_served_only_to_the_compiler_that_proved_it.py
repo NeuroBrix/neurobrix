@@ -203,14 +203,14 @@ def test_lookup_itself_refuses_the_mismatched_entry(monkeypatch, caplog, tmp_pat
     C.reset()
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "a"))
     monkeypatch.setattr(C, "_load", lambda *a, **k: _entries(ver))
-    assert C.lookup("matmul_kernel", _Tuner(), key, memory_gb=16) is not None
+    assert C.lookup("matmul", _Tuner(), key, memory_gb=16) is not None
 
     # (b) the mismatched one is NOT, and the engine says so
     C.reset()
     C._GEN_REFUSED.clear()
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "b"))
     monkeypatch.setattr(C, "_load", lambda *a, **k: _entries(other))
-    assert C.lookup("matmul_kernel", _Tuner(), key, memory_gb=16) is None, (
+    assert C.lookup("matmul", _Tuner(), key, memory_gb=16) is None, (
         "lookup served a setting proven under another compiler")
     # the library logs, it does not print (the clean-terminal lot): the refusal is a WARNING record, read from the log
     said = caplog.text
@@ -220,9 +220,9 @@ def test_lookup_itself_refuses_the_mismatched_entry(monkeypatch, caplog, tmp_pat
 
     # (c) it is said ONCE per kernel, not once per shape: 9,655 entries would
     #     otherwise print 9,655 lines.
-    C.lookup("matmul_kernel", _Tuner(), key, memory_gb=16)
+    C.lookup("matmul", _Tuner(), key, memory_gb=16)
     assert "certified under" not in caplog.text, "the refusal repeated for the same kernel"
 
     # (d) the named opening serves it anyway
     monkeypatch.setenv("NBX_AUTOTUNE_ANY_GENERATOR", "1")
-    assert C.lookup("matmul_kernel", _Tuner(), key, memory_gb=16) is not None
+    assert C.lookup("matmul", _Tuner(), key, memory_gb=16) is not None

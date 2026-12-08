@@ -30,7 +30,7 @@ def _write(path, fresh, cache):
 
 
 def test_a_key_both_classes_hold_keeps_both_classes(tmp_path):
-    path = tmp_path / "baddbmm_kernel.fp32.json"
+    path = tmp_path / "baddbmm.fp32.json"
     a, b = {}, {}                                   # each writer's view, as the certify loop keeps it
     _write(path, {"k": _cert(16384, 32)}, a)        # the 16 GB card proves k
     stale_a = json.loads(json.dumps(a))             # the 16 GB pass goes on with this view
@@ -47,7 +47,7 @@ def test_a_key_both_classes_hold_keeps_both_classes(tmp_path):
 
 
 def test_interleaved_writers_leave_every_entry_in_the_file(tmp_path):
-    path = tmp_path / "matmul_kernel.fp32.json"
+    path = tmp_path / "matmul.fp32.json"
     a, b = {}, {}
     _write(path, {"k1": _cert(16384, 32)}, a)
     _write(path, {"k2": _cert(32768, 32)}, b)       # b never saw a

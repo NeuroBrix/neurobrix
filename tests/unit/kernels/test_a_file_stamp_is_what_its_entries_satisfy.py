@@ -11,7 +11,7 @@ import json
 
 from nbxtensor.ops import autotune_certified as C
 
-KERNEL = "nbxtensor.ops.matmul.matmul_kernel"
+KERNEL = "matmul"
 KEY = "(10, 1536, 1536, True, True, 'fp32', 'fp16', 'fp32')"
 
 
@@ -34,7 +34,7 @@ def test_a_mix_of_eras_is_stamped_by_its_oldest_entry():
 
 def test_the_old_stamp_made_the_gate_refuse_and_restamp_repairs_it(tmp_path):
     root = tmp_path / "nvidia" / "volta"; root.mkdir(parents=True)
-    path = root / "matmul_kernel.fp32.json"
+    path = root / "matmul.fp32.json"
     entries = {KEY: _cert(False), KEY.replace("10,", "11,"): _cert(True, m=11)}
     doc = {"format": C.FORMAT, "vendor": "nvidia", "profile": "volta", "kernel": KERNEL, "dtype": "fp32", "entries": entries}
     path.write_text(json.dumps(doc))

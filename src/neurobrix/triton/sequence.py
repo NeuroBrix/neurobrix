@@ -172,7 +172,7 @@ def _watermark_sample(path: str, op_idx: int, op, arena, deferred_bytes) -> None
     try:
         import json as _json
         dev = _nbx_device.current()
-        live, pool = _nbx_memory.memory_allocated(dev), _nbx_memory.pool_cached_bytes(dev)
+        live, pool = _nbx_memory.bytes_in_use(dev), _nbx_memory.pool_cached_bytes(dev)
         drv_free, drv_total = _nbx_device.mem_info(dev)
         held = _nbx_memory.store_held_bytes(arena, dev)
         mb = 1 << 20
@@ -2063,10 +2063,10 @@ class TritonSequence(SequenceSteps):
                 _hs = arena[_hs_slot]
                 if _hs is None:
                     raise RuntimeError(f"MoE fused: hidden_states is None ({op_uid})")
-                _home = _hs._device_idx
+                _home = _hs.device.index
 
                 def _to_card(t):
-                    if t is None or t._device_idx == _card:
+                    if t is None or (t.device.kind != "cpu" and t.device.index == _card):
                         return t
                     return _xfer_card(t, _card)
                 _hg, _hu, _hd = _held[1]
@@ -2082,7 +2082,7 @@ class TritonSequence(SequenceSteps):
                     choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else _to_card(arena[_cb_slot]),
                 )
                 _nbx_device.select(_home)
-                return _out if _out._device_idx == _home else _xfer_card(_out, _home)
+                return _out if (_out.device.kind != "cpu" and _out.device.index == _home) else _xfer_card(_out, _home)
             if _stacked_attrs is not None:
                 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists as _ewl
                 _st = _stacked_attrs["stacked_experts"]
@@ -2092,7 +2092,7 @@ class TritonSequence(SequenceSteps):
                 if _hs is None:
                     raise RuntimeError(f"MoE fused: hidden_states is None ({op_uid})")
                 from nbxtensor.memory import StackedSlabPromotion as _Promote
-                _promo = _Promote(_lut.get, _hs._device_idx)
+                _promo = _Promote(_lut.get, _hs.device.index)
                 _g, _u, _d = _ewl(_stacked_attrs, _promo)
                 _per_call = _promo.per_call
             else:
@@ -2225,16 +2225,14 @@ class TritonSequence(SequenceSteps):
             best_numel = -1
             for ws in op.weight_input_slots:
                 tensor = arena[ws]
-                if tensor is not None and hasattr(tensor, '_device_idx'):
-                    devices_seen.add(tensor._device_idx)
-                    if getattr(tensor, '_device', 'cuda') == 'cpu':
+                if tensor is not None and hasattr(tensor, 'device') and hasattr(tensor.device, 'index'):
+                    devices_seen.add(tensor.device.index)
+                    if tensor.device.kind == 'cpu':
                         has_cpu_weight = True
-                    _numel = getattr(tensor, '_numel', None)
-                    if _numel is None:
-                        _numel = tensor.numel() if hasattr(tensor, 'numel') else 0
+                    _numel = tensor.numel() if hasattr(tensor, 'numel') else 0
                     if _numel > best_numel:
                         best_numel = _numel
-                        best_dev = tensor._device_idx
+                        best_dev = tensor.device.index
             if best_dev is not None:
                 op.device_idx = best_dev
 
@@ -2253,8 +2251,8 @@ class TritonSequence(SequenceSteps):
         slot_device: Dict[int, int] = {}
         for ws in range(self._num_weights):
             tensor = arena[ws]
-            if tensor is not None and hasattr(tensor, '_device_idx'):
-                slot_device[ws] = tensor._device_idx
+            if tensor is not None and hasattr(tensor, 'device') and hasattr(tensor.device, 'index'):
+                slot_device[ws] = tensor.device.index
 
         # Runtime-bound INPUT slots (flow globals) occupy the contiguous range
         # [num_weights, num_weights + num_inputs). Their device is unknowable
@@ -2371,11 +2369,11 @@ class TritonSequence(SequenceSteps):
             is_cpu = False
             for ws in op.weight_input_slots:
                 tensor = arena[ws]
-                if tensor is not None and hasattr(tensor, '_device_idx'):
-                    new_dev = tensor._device_idx
-                    # Tensor has explicit _device; we must not treat
-                    # a CPU tensor with _device_idx=0 as "on cuda:0".
-                    is_cpu = getattr(tensor, '_device', 'cuda') == 'cpu'
+                if tensor is not None and hasattr(tensor, 'device') and hasattr(tensor.device, 'index'):
+                    new_dev = tensor.device.index
+                    # Tensor has explicit device; we must not treat
+                    # a CPU tensor with device.index=0 as "on cuda:0".
+                    is_cpu = tensor.device.kind == 'cpu'
                     break
             if new_dev is not None:
                 if is_cpu:
@@ -3094,12 +3092,15 @@ class TritonSequence(SequenceSteps):
         # for rms_norm/div). Restore prior values after to keep nested or
         # multi-component runs correct. Single-threaded NeuroBrix runtime,
         # safe to use module-level state.
-        from nbxtensor.ops import wrappers as _w
+        from nbxtensor.dtype import (
+            get_activations_fp16_safe, get_compute_dtype,
+            set_activations_fp16_safe, set_compute_dtype,
+        )
         from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-        _prev_dt = _w.get_compute_dtype()
-        _prev_safe = _w.get_activations_fp16_safe()
-        _w.set_compute_dtype(self._compute_dtype)
-        _w.set_activations_fp16_safe(self._activations_fp16_safe)
+        _prev_dt = get_compute_dtype()
+        _prev_safe = get_activations_fp16_safe()
+        set_compute_dtype(self._compute_dtype)
+        set_activations_fp16_safe(self._activations_fp16_safe)
         _nbx_elementwise_wrappers.begin_run()                      # the per-run caches empty (the step's rotary tables widened once)
         # RETENTION INSTRUMENT (NBX_RUN_LIVE_DIAG=1, 2026-09-21): what this device holds at the
         # entry and the exit of every invocation — live NBX bytes and bytes parked in the pool —
@@ -3174,8 +3175,8 @@ class TritonSequence(SequenceSteps):
             if _census_pass is not None:
                 _census_pass.pass_done()
         finally:
-            _w.set_compute_dtype(_prev_dt)
-            _w.set_activations_fp16_safe(_prev_safe)
+            set_compute_dtype(_prev_dt)
+            set_activations_fp16_safe(_prev_safe)
             if _live_diag:
                 _log.debug(f"[NBX_RUN_LIVE] {self.dag.get('component_name')} run#{self._run_live_n} exit  "
                            f"live={_nbx_memory.bytes_in_use(self.device_idx) / 2**20:.0f}MB "
@@ -3316,7 +3317,7 @@ class TritonSequence(SequenceSteps):
         top half of an fp32) because numpy's 2-byte void carrier cannot be
         read as numbers.
         """
-        from nbxtensor.dtype.convert import bf16_bits_to_f32
+        from nbxtensor.dtype import bf16_bits_to_f32
         import numpy as _np_r
         raw_dir, _, raw_csv = spec.partition(":")
         filters = [f for f in raw_csv.split(",") if f]
@@ -3335,7 +3336,7 @@ class TritonSequence(SequenceSteps):
                 continue
             try:
                 _host = tensor.numpy()
-                _np_r.save(fn, bf16_bits_to_f32(_host) if tensor.nbx_dtype == DType.bfloat16 else _host)
+                _np_r.save(fn, bf16_bits_to_f32(_host) if tensor.dtype == DType.bfloat16 else _host)
                 _log.debug(f"[NBX_DUMP_RAW triton] {tid} {list(tensor.shape)} "
                            f"-> {fn}")
             except Exception as e:
@@ -3519,7 +3520,7 @@ class TritonSequence(SequenceSteps):
                 # find when leakage begins. Cheap: just a counter read.
                 # Gate hoisted to run start (C1).
                 if _live_dump_n > 0 and op_idx % _live_dump_n == 0:
-                    _live = _nbx_memory.memory_allocated(_nbx_device.current())
+                    _live = _nbx_memory.bytes_in_use(_nbx_device.current())
                     _log.debug(f"[LIVE_TRACK op_idx={op_idx} {op.op_uid}] live={_live/1024/1024:.0f}MB")
                 # P-TRITON-LIVE-WATERMARK-AUDIT 2026-05-14 L1: extended
                 # periodic build. NBX_LIVE_WATERMARK_TRACE=path/to/file.jsonl
@@ -3917,12 +3918,12 @@ class TritonSequence(SequenceSteps):
         mechanism documented in LEAK_PINPOINT_REPORT.md).
         """
         for a in args:
-            if isinstance(a, Tensor) and getattr(a, '_device', 'cuda') == 'cuda':
-                return a._device_idx
+            if isinstance(a, Tensor) and a.device.kind != 'cpu':
+                return a.device.index
             if isinstance(a, (list, tuple)):
                 for item in a:
-                    if isinstance(item, Tensor) and getattr(item, '_device', 'cuda') == 'cuda':
-                        return item._device_idx
+                    if isinstance(item, Tensor) and item.device.kind != 'cpu':
+                        return item.device.index
         return None
 
     def _transfer_args(self, args, target_dev: int):

@@ -11,8 +11,7 @@ import time
 import numpy as np
 from typing import Any, Dict, List, Optional
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
 from nbxtensor.memory.device_transfer import parse_device_idx
 from nbxtensor.random.seeded_draw import draw_from_probabilities as _sample_token_np   # a census shadow replaces it
@@ -116,7 +115,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # Full DualAR generation (slow backbone + fast/depth transformer) — R30
         # mirror of core/flow/dual_ar.py (replaces the slow-AR-only + numpy
         # embedding shortcut). Coordination in numpy, COMPUTE via executor.run on
-        # NBXTensors (R33 — the flow handler may use numpy, never torch).
+        # Tensors (R33 — the flow handler may use numpy, never torch).
         import json as _json
         from pathlib import Path as _Path
         n_rows = n_codebooks                 # grid rows: 1 semantic + N acoustic
@@ -172,7 +171,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 feed = _steps.feed(inp, np.ascontiguousarray(inp[:, :, -1:]))
                 pos = feed.shape[2] - 1
                 _steps.before_run()
-                out = executor.run({"inp": NBXTensor.from_numpy(feed)})
+                out = executor.run({"inp": Tensor.from_numpy(feed)})
                 _steps.after_run()
                 logits = out.get("logits") if isinstance(out, dict) else None
                 hidden = out.get("hidden_states") if isinstance(out, dict) else None
@@ -206,8 +205,8 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                     ctx_arr = np.zeros((1, num_codebooks - 1), dtype=np.int64)
                     for j, v in enumerate(ctx):
                         ctx_arr[0, j] = v
-                    fout = fast_exec.run({"hidden": NBXTensor.from_numpy(hidden_pos),
-                                          "codebook_context": NBXTensor.from_numpy(ctx_arr)})
+                    fout = fast_exec.run({"hidden": Tensor.from_numpy(hidden_pos),
+                                          "codebook_context": Tensor.from_numpy(ctx_arr)})
                     flogits = fout.get("output") if isinstance(fout, dict) else fout
                     flogits_np = float32_host(flogits)
                     read_pos = len(ctx)
@@ -279,7 +278,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         def _decode(codes: np.ndarray) -> None:
             self._ensure_weights_loaded(codec_q)
-            q_out = self.ctx.executors[codec_q].run({"indices": NBXTensor.from_numpy(codes)})
+            q_out = self.ctx.executors[codec_q].run({"indices": Tensor.from_numpy(codes)})
             z = q_out.get("output") if isinstance(q_out, dict) else q_out
             if z is None:
                 raise RuntimeError("ZERO FALLBACK: codec.quantizer.decode produced no features.")
@@ -399,7 +398,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 pad_width = ((0, 0), (0, 0), (0, graph_seq_len - chunk.shape[2]))
                 chunk = np.pad(chunk, pad_width, mode='constant')
 
-            chunk_nbx = NBXTensor.from_numpy(chunk.astype(np.float32))
+            chunk_nbx = Tensor.from_numpy(chunk.astype(np.float32))
             output = executor.run({graph_input_name: chunk_nbx})
 
             if isinstance(output, dict):
@@ -419,7 +418,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         if waveform_chunks:
             full_output_np = np.concatenate(waveform_chunks, axis=-1)
-            full_output = NBXTensor.from_numpy(full_output_np.astype(np.float32))
+            full_output = Tensor.from_numpy(full_output_np.astype(np.float32))
             self.ctx.variable_resolver.resolved[f"{comp_name}.output_0"] = full_output
             self.ctx.variable_resolver.resolved["global.output_audio"] = full_output
             _log.debug(f"   [{comp_name}] Waveform: {list(full_output.shape)}")

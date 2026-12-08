@@ -2,7 +2,7 @@
 engines (R33-pure).
 
 Mirror of core/flow/speech_cfm.py over the SAME flow.speech contract and
-the SAME component graphs — NBXTensor end-to-end, zero torch (R33). The
+the SAME component graphs — Tensor end-to-end, zero torch (R33). The
 engines share BOTH seeded frontiers (nbxtensor/random/seeded_draw.py): the codec
 draws (draw_chattts) and the CFM initial noise (seeded_gaussian) come
 from one CPU fp64/np source, so codes and latents are byte-coupled
@@ -14,7 +14,7 @@ Structure is the compiled leg's, section for section:
 
   1. tts span over full_ids (python ints — engine-agnostic)
   2. condition: additive merge emb_text(ids) + L2norm(projector(hidden))
-     — wrappers + NBXTensor operators, no torch
+     — wrappers + Tensor operators, no torch
   3. codec AR, full-context re-run per step (the validated omni brick:
      component forwards hold no KV session between calls)
   4. token2wav: per-speaker constants (package safetensors, numpy
@@ -33,11 +33,8 @@ from typing import Any, Dict, List
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.ops import wrappers as w
-from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
+import nbxtensor
+from nbxtensor import DType, Tensor
 from nbxtensor.random.seeded_draw import SeededDrawStream, seeded_gaussian
 from nbxtensor.memory.device_transfer import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
@@ -68,7 +65,7 @@ class SpeechCFMLeg(FlowLeg):
         # OutputExtractor stores output_1..N aliases alongside output_0.
         extras = []
         i = 1
-        while isinstance(self.resolved.get(f"{comp}.output_{i}"), NBXTensor):
+        while isinstance(self.resolved.get(f"{comp}.output_{i}"), Tensor):
             e = self.resolved[f"{comp}.output_{i}"]
             if needs_move(e, self._dev):
                 e = transfer_tensor(e, self._dev)
@@ -103,9 +100,9 @@ class SpeechCFMLeg(FlowLeg):
                 "topology.flow.speech.")
         t0 = time.perf_counter()
         full_ids: List[int] = state["full_ids"]
-        lm_hidden: NBXTensor = state["lm_hidden"]      # [1, S, H_llm]
+        lm_hidden: Tensor = state["lm_hidden"]      # [1, S, H_llm]
         dtype = lm_hidden.dtype
-        self._dev = int(lm_hidden._device_idx)
+        self._dev = int(lm_hidden.device.index)
 
         comps = _require(sp, "components", "functional component slots")
         c_bb = _require(comps, "backbone", "speech components")
@@ -170,7 +167,7 @@ class SpeechCFMLeg(FlowLeg):
                    f"{len(span_ids)} tokens, seed={seed}")
 
         # ── 2. condition: additive merge + prefix ────────────────────
-        _ids_t = NBXTensor.from_numpy(
+        _ids_t = Tensor.from_numpy(
             np.asarray([span_ids], dtype=np.int64), device=self._dev)
         text_emb = self._run(c_temb, input=_ids_t)          # [1, T, H]
         proj = self._run(c_hproj,
@@ -179,17 +176,16 @@ class SpeechCFMLeg(FlowLeg):
             proj = proj.reshape((1,) + tuple(proj.shape))   # [1, T, H]
         if norm_proj:
             # F.normalize(p=2, dim=-1) mirror: x / max(||x||2, eps).
-            pf = proj.to(NBXDtype.float32)
-            nrm = _nbx_elementwise_wrappers.sqrt_wrapper(
-                _nbx_reduction_wrappers.sum_wrapper(pf * pf, dim=-1, keepdim=True))
-            nrm = _nbx_elementwise_wrappers.clamp_min_wrapper(nrm, 1e-12)
+            pf = proj.to(DType.float32)
+            nrm = nbxtensor.sqrt(nbxtensor.sum(pf * pf, dim=-1, keepdim=True))
+            nrm = nbxtensor.clamp(nrm, min=1e-12)
             proj = pf / nrm
-        merged = text_emb.to(NBXDtype.float32) \
-            + proj.to(NBXDtype.float32)                     # [1, T, H]
-        _fix_t = NBXTensor.from_numpy(
+        merged = text_emb.to(DType.float32) \
+            + proj.to(DType.float32)                     # [1, T, H]
+        _fix_t = Tensor.from_numpy(
             np.asarray([[text_eos, audio_bos]], dtype=np.int64), device=self._dev)
         fix_emb = self._run(c_temb, input=_fix_t)           # [1, 2, H]
-        prefix = NBXTensor.cat(
+        prefix = Tensor.cat(
             [merged.to(dtype), fix_emb.to(dtype)], dim=1)
 
         # ── 3. codec AR loop (shared seeded frontier) ────────────────
@@ -209,14 +205,14 @@ class SpeechCFMLeg(FlowLeg):
                    f"max {max_new})...")
         for t in range(max_new):
             S = int(context.shape[1])
-            _pos = NBXTensor.from_numpy(
+            _pos = Tensor.from_numpy(
                 np.arange(S, dtype=np.int64).reshape(1, -1), device=self._dev)
             hidden = self._run(c_bb, inputs_embeds=context,
                                position_ids=_pos)
             last = hidden[:, -1:].contiguous().to(dtype)
             logits = self._run(c_head, input=last)
             # bf16-safe boundary: exact into fp64 via fp32 (omni idiom).
-            z = logits.to(NBXDtype.float32).numpy() \
+            z = logits.to(DType.float32).numpy() \
                 .reshape(-1).astype(np.float64)
             code = stream.draw_chattts(
                 z, _temp, _top_p, _top_k, min_tokens_to_keep=_min_keep,
@@ -226,9 +222,9 @@ class SpeechCFMLeg(FlowLeg):
             if code == codec_eos:
                 break
             codes.append(code)
-            _c_t = NBXTensor.from_numpy(
+            _c_t = Tensor.from_numpy(
                 np.asarray([[code]], dtype=np.int64), device=self._dev)
-            context = NBXTensor.cat(
+            context = Tensor.cat(
                 [context, self._run(c_cemb, input=_c_t).to(dtype)], dim=1)
         if not codes:
             raise RuntimeError(
@@ -249,7 +245,7 @@ class SpeechCFMLeg(FlowLeg):
                 f"ZERO FALLBACK: unknown speaker '{req_spk}' — declared "
                 f"speakers: {declared}.")
         _kb = f"{spk_prefix}.{req_spk}"
-        xvec = NBXTensor.from_numpy(
+        xvec = Tensor.from_numpy(
             consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev) \
             .to(dtype)
         ptoks_np = consts[f"{_kb}.prompt_tokens"].astype(np.int64)
@@ -259,7 +255,7 @@ class SpeechCFMLeg(FlowLeg):
         mel_bins = int(_require(voc, "mel_bins", "vocoder geometry"))
         sample_rate = int(_require(voc, "sample_rate", "vocoder output"))
 
-        all_tok = NBXTensor.from_numpy(
+        all_tok = Tensor.from_numpy(
             np.concatenate(
                 [ptoks_np, np.asarray([codes], dtype=np.int64)], axis=1),
             device=self._dev)                                      # [1, Tp+Tg]
@@ -270,7 +266,7 @@ class SpeechCFMLeg(FlowLeg):
             raise RuntimeError(
                 "ZERO FALLBACK: flow_encoder must return (h, spk) — "
                 "rebuild the container's flow_encoder component.")
-        h = h.to(NBXDtype.float32)                          # [1, Tm, 80]
+        h = h.to(DType.float32)                          # [1, Tm, 80]
         mel_len1 = int(pmel_np.shape[0])
         mel_len2 = int(h.shape[1]) - mel_len1
         if mel_len2 <= 0:
@@ -282,33 +278,33 @@ class SpeechCFMLeg(FlowLeg):
         _Tm = int(h.shape[1])
         conds_np = np.zeros((1, _Tm, int(h.shape[2])), dtype=np.float32)
         conds_np[:, :mel_len1] = pmel_np
-        conds = NBXTensor.from_numpy(
+        conds = Tensor.from_numpy(
             np.ascontiguousarray(conds_np.transpose(0, 2, 1)), device=self._dev)
         mu = h.transpose(1, 2).contiguous()                 # [1, 80, Tm]
-        mask = NBXTensor.from_numpy(
+        mask = Tensor.from_numpy(
             np.ones((1, 1, _Tm), dtype=np.float32), device=self._dev)
         # CFM Euler on the cosine grid; initial noise from the SHARED
         # frontier; CFG batch-2 with zeroed uncond mu/spks/cond
         # (vendor solve_euler verbatim, combine (1+r)*c − r*u).
-        x = NBXTensor.from_numpy(
+        x = Tensor.from_numpy(
             seeded_gaussian(seed, (1, mel_bins, _Tm)).astype(np.float32),
             device=self._dev)
         ts = [1.0 - math.cos(v * 0.5 * math.pi)
               for v in np.linspace(0.0, 1.0, n_steps + 1)]
-        spk_f = spk_p.to(NBXDtype.float32)
-        mu_in = NBXTensor.cat(
-            [mu, NBXTensor.zeros(tuple(mu.shape), dtype=mu.dtype)], dim=0)
-        spks_in = NBXTensor.cat(
-            [spk_f, NBXTensor.zeros(tuple(spk_f.shape),
+        spk_f = spk_p.to(DType.float32)
+        mu_in = Tensor.cat(
+            [mu, Tensor.zeros(tuple(mu.shape), dtype=mu.dtype)], dim=0)
+        spks_in = Tensor.cat(
+            [spk_f, Tensor.zeros(tuple(spk_f.shape),
                                     dtype=spk_f.dtype)], dim=0)
-        cond_in = NBXTensor.cat(
-            [conds, NBXTensor.zeros(tuple(conds.shape),
+        cond_in = Tensor.cat(
+            [conds, Tensor.zeros(tuple(conds.shape),
                                     dtype=conds.dtype)], dim=0)
-        mask_in = NBXTensor.cat([mask, mask], dim=0)
+        mask_in = Tensor.cat([mask, mask], dim=0)
         t_cur, dt = ts[0], ts[1] - ts[0]
         for stp in range(1, n_steps + 1):
-            x_in = NBXTensor.cat([x, x], dim=0)
-            t_in = NBXTensor.from_numpy(
+            x_in = Tensor.cat([x, x], dim=0)
+            t_in = Tensor.from_numpy(
                 np.full((2,), float(t_cur), dtype=np.float32), device=self._dev)
             dphi = self._run(
                 c_fdec, x=x_in.to(dtype), mask=mask_in.to(dtype),
@@ -316,7 +312,7 @@ class SpeechCFMLeg(FlowLeg):
                 spks=spks_in.to(dtype), cond=cond_in.to(dtype))
             if isinstance(dphi, (tuple, list)):
                 dphi = dphi[0]
-            dphi = dphi.to(NBXDtype.float32)
+            dphi = dphi.to(DType.float32)
             d_c = dphi[0:1].contiguous()
             d_u = dphi[1:2].contiguous()
             guided = (1.0 + cfg_rate) * d_c - cfg_rate * d_u
@@ -331,7 +327,7 @@ class SpeechCFMLeg(FlowLeg):
         wav = self._run(c_voc, speech_feat=mel.to(dtype))
         if isinstance(wav, (tuple, list)):
             wav = wav[0]
-        waveform = wav.reshape((-1,)).to(NBXDtype.float32)
+        waveform = wav.reshape((-1,)).to(DType.float32)
         # §8 diagnostic (default-off): NBX_SPEECH_DUMP=<dir> — the same
         # bisection dump as the compiled leg (vendor-replay adjudication).
         import os as _os_sd
@@ -343,7 +339,7 @@ class SpeechCFMLeg(FlowLeg):
                 str(_P_sd(_dump_dir) / "speech_leg_dump.npz"),
                 span_ids=np.asarray(span_ids, dtype=np.int64),
                 codes=np.asarray(codes, dtype=np.int64),
-                mel=mel.to(NBXDtype.float32).numpy(),
+                mel=mel.to(DType.float32).numpy(),
                 wav=waveform.numpy(),
                 speaker=np.asarray([req_spk]),
             )

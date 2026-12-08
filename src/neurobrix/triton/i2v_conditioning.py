@@ -150,7 +150,7 @@ def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[Tensor]:
         return None
     _, _, latent_channels = vae_latent_stats(ctx)
     img = _to_channels_first(img, latent_channels).float()  # [B, C, F, H, W]
-    dev_idx = img._device_idx
+    dev_idx = img.device.index
     b, c, f, h, w = img.shape
     t_target = _target_latent_frames(ctx)
     if t_target and t_target > f:
@@ -195,7 +195,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
 
     _, _, latent_channels = vae_latent_stats(ctx)
     latent = _to_channels_first(latent, latent_channels)  # [B, C, T, lh, lw]
-    dev_idx = latent._device_idx
+    dev_idx = latent.device.index
     b, _c, latent_t, lh, lw = latent.shape
 
     # Pixel frames folded per latent frame; profile-driven, with the flag's
@@ -221,8 +221,8 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
             f"{mask_np.shape[2]} (num_frames={num_frames}, ratio={ratio})")
 
     mask_t = Tensor.from_numpy(mask_np, device=dev_idx)
-    if mask_t._dtype != latent._dtype:
-        mask_t = mask_t.to(latent._dtype)
+    if mask_t.dtype != latent.dtype:
+        mask_t = mask_t.to(latent.dtype)
     return nt.cat([latent, mask_t], dim=1)  # [B, C + ratio, T, lh, lw]
 
 
@@ -242,7 +242,7 @@ def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[Tens
 
     mean, std, latent_channels = vae_latent_stats(ctx)
     latent = _to_channels_first(latent, latent_channels).float()
-    dev_idx = latent._device_idx
+    dev_idx = latent.device.index
     b, _c, latent_t, lh, lw = latent.shape
 
     # Normalize exactly as the vendor pipeline: (x - mean) * (1/std). Pre-
@@ -275,10 +275,10 @@ def apply(state: Tensor, condition: Tensor,
     """
     if condition.shape[0] != state.shape[0] and state.shape[0] % condition.shape[0] == 0:
         condition = condition.repeat(state.shape[0] // condition.shape[0], 1, 1, 1, 1)
-    if condition._device_idx != state._device_idx:
+    if condition.device.index != state.device.index:
         condition = condition.to_device(state.device)
-    if condition._dtype != state._dtype:
-        condition = condition.to(state._dtype)
+    if condition.dtype != state.dtype:
+        condition = condition.to(state.dtype)
     # Extent guard: the condition must span every non-batch, non-channel dim of
     # the state so the channel-concat is well-formed. CogVideoX-I2V builds a
     # single-frame image condition (frame 0 = image latent); it must be zero-
@@ -297,7 +297,7 @@ def apply(state: Tensor, condition: Tensor,
         if condition.shape[d] < state.shape[d]:
             pad_shape = list(condition.shape)
             pad_shape[d] = state.shape[d] - condition.shape[d]
-            pad = nt.zeros(tuple(pad_shape), dtype=condition.nbx_dtype,
-                                  device=f"cuda:{condition._device_idx}")
+            pad = nt.zeros(tuple(pad_shape), dtype=condition.dtype,
+                                  device=condition.device)
             condition = nt.cat([condition, pad], dim=d)
     return nt.cat([state, condition], dim=channel_dim)

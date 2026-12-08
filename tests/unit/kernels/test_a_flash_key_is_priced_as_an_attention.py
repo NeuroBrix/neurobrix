@@ -5,7 +5,7 @@ launch (Mac, 2026-10-23). What this test would do if the code were wrong: KeyErr
 from neurobrix.triton.kernels import autotune_certify as C
 from nbxtensor.ops import attention_wrappers as AW
 
-Q = "nbxtensor.ops.flash_attention.flash_attention_certified_kernel"
+Q = "attention.flash.forward"
 
 
 def test_a_flash_key_is_priced(monkeypatch):

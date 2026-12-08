@@ -36,11 +36,11 @@ from nbxtensor.ops import autotune_cache as atc
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
 FLOOR_MIB = 457
-MM = "nbxtensor.ops.matmul.matmul_kernel"
-ADDMM = "nbxtensor.ops.matmul.addmm_kernel"
-BADD = "nbxtensor.ops.baddbmm_op.baddbmm_kernel"
-CONV = "nbxtensor.ops.conv2d.conv2d_forward_kernel"
-DW = "nbxtensor.ops.depthwise_conv2d.depthwise_conv2d_kernel"
+MM = "matmul"
+ADDMM = "matmul.addmm"
+BADD = "baddbmm"
+CONV = "conv2d.forward"
+DW = "depthwise_conv2d"
 MEASURED = [
     (DW, (4096, 256, 320, 256, 320, 3, 3, 1, 1, 1, 1, False, 'bf16', 'bf16', 'bf16'), 6193),
     (DW, (4096, 384, 512, 384, 512, 3, 3, 1, 1, 1, 1, False, 'bf16', 'bf16', 'bf16'), 8886),
@@ -73,7 +73,7 @@ def _check(tuners, lo=0.85, hi=1.65):
         assert pr is not None, qual
         ratio = (FLOOR_MIB + pr["peak"] / 2 ** 20) / measured
         if not lo <= ratio <= hi:
-            off.append(f"{AC.C.kernel_short(qual)} {key[:4]}: predicted {FLOOR_MIB + pr['peak'] / 2**20:.0f} MiB "
+            off.append(f"{qual} {key[:4]}: predicted {FLOOR_MIB + pr['peak'] / 2**20:.0f} MiB "
                        f"vs measured {measured} ({ratio:.2f}x)")
     return off
 

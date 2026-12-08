@@ -1,7 +1,7 @@
 """Triton Flow Handler — zero torch iterative process (diffusion).
 
 Ported from core/flow/iterative_process.py. Complete separation:
-native mode uses torch tensors, triton mode uses NBXTensor throughout.
+native mode uses torch tensors, triton mode uses Tensor throughout.
 
 No torch imports in this file.
 
@@ -14,8 +14,8 @@ Handles diffusion models with denoising loop:
 import os
 from typing import Any, Callable, Dict, List, Optional
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
+import nbxtensor
+from nbxtensor import DType, Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.flow.base import FlowContext
@@ -32,22 +32,19 @@ import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)
 
-_FLOAT_NBX_DTYPES = (NBXDtype.float16, NBXDtype.bfloat16,
-                     NBXDtype.float32, NBXDtype.float64)
+_FLOAT_NBX_DTYPES = (DType.float16, DType.bfloat16,
+                     DType.float32, DType.float64)
 
 
 def _gate_component_outputs_finite(resolved: Any, comp_name: str) -> None:
     """R30 mirror of core/flow/iterative_process._gate_component_outputs_finite
-    (R33: NBXTensor + the isfinite/all Triton wrappers, no torch)."""
-    from nbxtensor.ops.reduction_wrappers import all_wrapper
-    from nbxtensor.ops.elementwise_wrappers import isfinite_wrapper
-    from nbxtensor.tensor import NBXTensor
+    (R33: Tensor + nbxtensor.isfinite/all, no torch)."""
     for key, val in list(resolved.items()):
         if not str(key).startswith(f"{comp_name}.output"):
             continue
-        if not isinstance(val, NBXTensor) or not val.is_floating_point():
+        if not isinstance(val, Tensor) or not val.is_floating_point():
             continue
-        if bool(all_wrapper(isfinite_wrapper(val)).item()):
+        if bool(nbxtensor.all(nbxtensor.isfinite(val)).item()):
             continue
         raise RuntimeError(
             f"ZERO FALLBACK: non-finite output of post-loop component "
@@ -64,13 +61,13 @@ def _gate_loop_state_finite(state: Any, step_idx: int, timestep: Any,
     """Always-on NaN/Inf gate on the diffusion loop state.
 
     R30 mirror of core/flow/iterative_process._gate_loop_state_finite,
-    NBXTensor + Triton kernels only (R33): one `isfinite` elementwise
+    Tensor + Triton kernels only (R33): one `isfinite` elementwise
     kernel + `all` reduction per step boundary (catches NaN, +inf AND
     -inf), never per-op. A non-finite latent can only decode to garbage;
     crash with op/step context instead of continuing to a silently
     corrupt output (engine audit #2 2026-07-05, P-ZERO-FALLBACK-SWEEP).
     """
-    if _LOOP_STATE_DIAG and isinstance(state, NBXTensor):
+    if _LOOP_STATE_DIAG and isinstance(state, Tensor):
         # R30 mirror: NBX_LOOP_STATE_DIAG=1, the state's statistics after every step
         # (a device-to-host copy through numpy — diagnostic only, R33-pure).
         import numpy as _np
@@ -81,11 +78,9 @@ def _gate_loop_state_finite(state: Any, step_idx: int, timestep: Any,
                    f"absmax {_np.abs(_f).max():.3f} ch-mean[:4] {_np.round(_f.mean(axis=_ax)[:4], 3).tolist()} "
                    f"ch-std[:4] {_np.round(_f.std(axis=_ax)[:4], 3).tolist()}")
 
-    if not isinstance(state, NBXTensor) or state.nbx_dtype not in _FLOAT_NBX_DTYPES:
+    if not isinstance(state, Tensor) or state.dtype not in _FLOAT_NBX_DTYPES:
         return
-    from nbxtensor.ops.reduction_wrappers import all_wrapper
-    from nbxtensor.ops.elementwise_wrappers import isfinite_wrapper
-    if bool(all_wrapper(isfinite_wrapper(state)).item()):
+    if bool(nbxtensor.all(nbxtensor.isfinite(state)).item()):
         return
     ts = timestep.item() if hasattr(timestep, "item") else timestep
     raise RuntimeError(
@@ -104,7 +99,7 @@ def _vram_probe(tag: str) -> None:
     try:
         free_b, total_b = _nbx_device.mem_info()
         _log.debug(f"[VRAM_PROBE {tag}] used={(total_b - free_b) / 1e9:.2f}GB free={free_b / 1e9:.2f}GB "
-                   f"total={total_b / 1e9:.2f}GB nbx_alloc={_nbx_memory.memory_allocated() / 1e9:.2f}GB")
+                   f"total={total_b / 1e9:.2f}GB nbx_alloc={_nbx_memory.bytes_in_use() / 1e9:.2f}GB")
     except Exception as _e:
         _log.debug(f"[VRAM_PROBE {tag}] failed: {_e}")
 
@@ -120,7 +115,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
     ZERO SEMANTIC: No knowledge of "image", "latent", "vae".
     ZERO HARDCODE: All configuration from topology.
-    ZERO TORCH: All tensor ops via NBXTensor.
+    ZERO TORCH: All tensor ops via Tensor.
     """
 
     # Instance attribute for packing info (Flux-style models)
@@ -129,7 +124,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
     def __init__(
         self,
         ctx: FlowContext,
-        execute_component_fn: Callable[[str, str, Optional[NBXTensor]], Any],
+        execute_component_fn: Callable[[str, str, Optional[Tensor]], Any],
         extract_primary_output_fn: Callable[[str, Any], Any],
         cfg_engine: Optional[TritonCFGEngine] = None,
         output_extractor: Optional[Any] = None,
@@ -157,7 +152,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         self._flux_family = False
 
     def _resolve_as_nbx(self, key: str):
-        """Get value from variable_resolver, converting torch.Tensor → NBXTensor."""
+        """Get value from variable_resolver, converting torch.Tensor → Tensor."""
         val = self.ctx.variable_resolver.get(key)
         return _torch_interop.torch_to_nbx(val) if val is not None else None
 
@@ -306,7 +301,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     key = f"{comp_name}.{suffix}"
                     if key in self.ctx.variable_resolver.resolved:
                         t = self.ctx.variable_resolver.resolved[key]
-                        if isinstance(t, NBXTensor):
+                        if isinstance(t, Tensor):
                             _min = t.float().reshape(-1)[0].item()  # approximate
                             _max = t.float().reshape(-1)[-1].item()
                             _log.debug(f"[AUDIT] {key}: shape={list(t.shape)} dtype={t.dtype}")
@@ -561,7 +556,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
         encoder_dtype = self._get_encoder_dtype()
 
-        # I2V latent channel-concat conditioning (triton brick, NBXTensor): build
+        # I2V latent channel-concat conditioning (triton brick, Tensor): build
         # the per-step-invariant 20ch condition once (VAE-encoded first frame +
         # frame mask) and store it; applied each step below on the non-CFG path
         # and inside the triton CFG engine (batched/sequential) via
@@ -581,7 +576,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 self.ctx.variable_resolver.set(
                     i2v_conditioning.CONDITION_VAR, self._i2v_condition)
 
-        # VACE control conditioning (triton brick, NBXTensor): build the denoiser's
+        # VACE control conditioning (triton brick, Tensor): build the denoiser's
         # two extra step-invariant inputs once — control_hidden_states (96ch latent
         # control from the vae_encoder pass) and control_hidden_states_scale
         # (ones(vace_layers)) — and store them as the globals the InputResolver binds
@@ -594,7 +589,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             _ctrl = vace_control_conditioning.build_control(self.ctx, _vace_spec)
             if _ctrl is not None:
                 _scale = vace_control_conditioning.build_scale(
-                    _vace_spec, _ctrl._device_idx)
+                    _vace_spec, _ctrl.device.index)
                 self.ctx.variable_resolver.set(
                     vace_control_conditioning.CONTROL_VAR, _ctrl)
                 self.ctx.variable_resolver.set(
@@ -630,12 +625,12 @@ class TritonIterativeProcessHandler(IterativeSteps):
             if step_idx < _resume_from:
                 continue          # already done in the interrupted run
             if DEBUG:
-                # timestep may be NBXTensor or Python scalar
-                ts_val = timestep.item() if isinstance(timestep, NBXTensor) else timestep
+                # timestep may be Tensor or Python scalar
+                ts_val = timestep.item() if isinstance(timestep, Tensor) else timestep
                 _log.debug(f"[Loop] Step {step_idx + 1}/{num_steps} (t={ts_val:.1f})")
 
             # Store timestep in loop state
-            if isinstance(timestep, NBXTensor) and timestep.dim() == 0:
+            if isinstance(timestep, Tensor) and timestep.dim() == 0:
                 timestep = timestep.unsqueeze(0)
             self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = timestep
 
@@ -644,7 +639,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             # components (if any) always run. Single-denoiser models: unchanged.
             step_components = components
             if dual is not None:
-                _t = (timestep.item() if isinstance(timestep, NBXTensor)
+                _t = (timestep.item() if isinstance(timestep, Tensor)
                       else float(timestep))
                 _active = dual["high"] if _t >= dual["boundary"] else dual["low"]
                 # Expert lifecycle (R30 mirror of core): the boundary
@@ -679,7 +674,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     self.ctx.variable_resolver.set(state_key, current_state)
                     continue
 
-                # Scale model input — triton scheduler is NBXTensor-native (zero torch).
+                # Scale model input — triton scheduler is Tensor-native (zero torch).
                 scaled_state = _torch_interop.torch_to_nbx(driver.scale_model_input(current_state, timestep))
                 self.ctx.variable_resolver.set(state_key, scaled_state)
 
@@ -687,7 +682,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     comp_name, timestep, driver, do_cfg)
                 output = self._run_loop_step_component(
                     comp_name, state_key, scaled_state, scaled_timestep, do_cfg, guidance_scale,
-                    encoder_dtype, _list_spec, _flow_conv, i2v_conditioning.apply, NBXTensor)
+                    encoder_dtype, _list_spec, _flow_conv, i2v_conditioning.apply, Tensor)
 
                 # Update state via driver step
                 if output is not None:
@@ -777,7 +772,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     if _sc is not None and self._is_loop_component(comp_name):
                         _sc.observe(model_output)
 
-                    # Driver step — triton scheduler is NBXTensor-native (zero torch).
+                    # Driver step — triton scheduler is Tensor-native (zero torch).
                     step_result = driver.step(model_output, timestep, current_state)
                     prev = step_result["prev_sample"] if isinstance(step_result, dict) else step_result.prev_sample
                     current_state = _torch_interop.torch_to_nbx(prev)
@@ -795,7 +790,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     if _dsl:
                         import numpy as _np_sl
                         os.makedirs(_dsl, exist_ok=True)
-                        _tv = float(timestep.item() if isinstance(timestep, NBXTensor) else timestep)
+                        _tv = float(timestep.item() if isinstance(timestep, Tensor) else timestep)
                         _np_sl.savez(os.path.join(_dsl, f"step_{step_idx:03d}.npz"),
                                      latent=current_state.float().numpy(), velocity=model_output.float().numpy(),
                                      timestep=_np_sl.asarray([_tv]))
@@ -884,10 +879,9 @@ class TritonIterativeProcessHandler(IterativeSteps):
         step, latent, sched = resumed
         try:
             cur = self.ctx.variable_resolver.get(state_key)
-            from nbxtensor.tensor import NBXTensor
-            tensor = NBXTensor.from_numpy(latent)
-            idx = getattr(cur, "_device_idx", 0) or 0
-            tensor = tensor.to_cuda(idx)
+            tensor = Tensor.from_numpy(latent)
+            idx = (cur.device.index if hasattr(cur, "device") and cur.device is not None else 0) or 0
+            tensor = tensor.to_device(idx)
             self.ctx.variable_resolver.set(state_key, tensor)
             if sched and hasattr(driver, "restore_state"):
                 # The scheduler expects NUMPY — it does its own conversion, so
@@ -956,23 +950,22 @@ class TritonIterativeProcessHandler(IterativeSteps):
     def _apply_latent_affine(self, state_key: str, decoder_name: str) -> None:
         import numpy as np
         from neurobrix.core.runtime.resolution.latent_statistics import latent_affine, decoder_profile
-        from nbxtensor.ops.elementwise_wrappers import add as _add, mul as _mul
         affine = latent_affine(decoder_profile(self.ctx.pkg, decoder_name))
         if affine is None:
             return
         std, mean = affine
         state = self._resolve_as_nbx(state_key)
-        if not isinstance(state, NBXTensor) or state.dim() < 2:
+        if not isinstance(state, Tensor) or state.dim() < 2:
             return
         if state.shape[1] != len(std):
             raise RuntimeError(
                 f"ZERO FALLBACK: the latent has {state.shape[1]} channels and the decoder "
                 f"declares statistics for {len(std)}: the affine cannot be applied.")
         view = [1, len(std)] + [1] * (state.dim() - 2)
-        np_dtype = np.float16 if state.nbx_dtype == NBXDtype.float16 else np.float32
-        std_t = NBXTensor.from_numpy(np.asarray(std, dtype=np_dtype).reshape(view))
-        mean_t = NBXTensor.from_numpy(np.asarray(mean, dtype=np_dtype).reshape(view))
-        self.ctx.variable_resolver.set(state_key, _add(_mul(state, std_t), mean_t))
+        np_dtype = np.float16 if state.dtype == DType.float16 else np.float32
+        std_t = Tensor.from_numpy(np.asarray(std, dtype=np_dtype).reshape(view))
+        mean_t = Tensor.from_numpy(np.asarray(mean, dtype=np_dtype).reshape(view))
+        self.ctx.variable_resolver.set(state_key, nbxtensor.add(nbxtensor.mul(state, std_t), mean_t))
 
     def _execute_post_loop(self, post_loop: List[str], loop_components: List[str]) -> None:
         """
@@ -992,9 +985,9 @@ class TritonIterativeProcessHandler(IterativeSteps):
         for comp_name in list(loop_components) + pre_loop:
             import os as _os_dbg
             if _os_dbg.environ.get("NBX_LIVE_DUMP_ON_OOM") == "1":
-                pre_live = _nbx_memory.memory_allocated()
+                pre_live = _nbx_memory.bytes_in_use()
                 self._unload_component(comp_name, force=True)
-                post_live = _nbx_memory.memory_allocated()
+                post_live = _nbx_memory.bytes_in_use()
                 _log.debug(f"[UNLOAD] {comp_name}: live {pre_live/1024/1024:.0f}MB → {post_live/1024/1024:.0f}MB "
                            f"(freed {(pre_live-post_live)/1024/1024:.0f}MB)")
             else:
@@ -1007,7 +1000,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # Unpack latents if packing was used (Flux-style)
         if state_key and self._packing_info is not None:
             current_state = self._resolve_as_nbx(state_key)
-            if current_state is not None and isinstance(current_state, NBXTensor) and current_state.dim() == 3:
+            if current_state is not None and isinstance(current_state, Tensor) and current_state.dim() == 3:
                 pi = self._packing_info
                 assert pi is not None  # Type guard for pyright
                 if pi.get('ndim') == 5:
@@ -1026,7 +1019,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # flow: video models do not share one latent layout (Wan [B,C,T,H,W]
         # end-to-end; CogVideoX denoises [B,T,C,H,W], decodes [B,C,T,H,W]).
         # The permutation derives from existing contract data; identical
-        # layouts derive None and nothing changes (R23). NBXTensor.permute +
+        # layouts derive None and nothing changes (R23). Tensor.permute +
         # contiguous are R33-pure.
         if state_key and post_loop:
             from neurobrix.core.runtime.resolution.axis_alignment import (
@@ -1037,7 +1030,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 perm = latent_permutation_for(self.ctx.pkg.variables, dag)
                 if perm is not None:
                     current_state = self._resolve_as_nbx(state_key)
-                    if (isinstance(current_state, NBXTensor)
+                    if (isinstance(current_state, Tensor)
                             and current_state.dim() == len(perm)):
                         self.ctx.variable_resolver.set(
                             state_key,
@@ -1046,7 +1039,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # ZERO FALLBACK: Validate latent shape before VAE
         if state_key:
             current_state = self._resolve_as_nbx(state_key)
-            if current_state is not None and isinstance(current_state, NBXTensor):
+            if current_state is not None and isinstance(current_state, Tensor):
                 # Image: 4D [B, C, H, W], Video: 5D [B, C, T, H, W]
                 expected = 5 if current_state.dim() == 5 else 4
                 ndim = current_state.dim()
@@ -1058,7 +1051,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     )
 
         # Execute post-loop components
-        # The decoder's input space (R30 mirror of the torch flow, R33: NBXTensor +
+        # The decoder's input space (R30 mirror of the torch flow, R33: Tensor +
         # the mul/add wrappers): latent * std + mean per channel when the decoder's
         # profile declares its statistics — the vendor's own step before decoding.
         if state_key and post_loop:
@@ -1090,14 +1083,13 @@ class TritonIterativeProcessHandler(IterativeSteps):
         br = self.ctx.binned_request
         if br is None or not post_loop:
             return
-        from nbxtensor.ops.linalg_wrappers import upsample_bilinear2d_wrapper
         from neurobrix.core.runtime.resolution.resolution_binning import restore_fold, restore_plan
         comp = post_loop[-1]
         resolved = self.ctx.variable_resolver.resolved
         restored: Dict[int, Any] = {}
         for key in [k for k in resolved if k.startswith(f"{comp}.")]:
             v = resolved[key]
-            fold = restore_fold(tuple(v.shape), br.binned) if isinstance(v, NBXTensor) else None
+            fold = restore_fold(tuple(v.shape), br.binned) if isinstance(v, Tensor) else None
             if fold is None:
                 continue
             if id(v) not in restored:
@@ -1105,9 +1097,13 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 out = v
                 if plan is not None:
                     # R33: the house bilinear kernel (same source mapping as torch's align_corners=False,
-                    # clamped at 0 and at the last row/column) and NBXTensor views, no torch.
-                    out = upsample_bilinear2d_wrapper(v.contiguous().reshape(*fold), (plan.resized_h, plan.resized_w),
-                                                      align_corners=plan.align_corners)
+                    # clamped at 0 and at the last row/column) and Tensor views, no torch.
+                    out = nbxtensor.nn.functional.interpolate(
+                        v.contiguous().reshape(*fold),
+                        size=(plan.resized_h, plan.resized_w),
+                        mode="bilinear",
+                        align_corners=plan.align_corners,
+                    )
                     out = out.narrow(2, plan.top, plan.bottom - plan.top).narrow(
                         3, plan.left, plan.right - plan.left).contiguous()
                     out = out.reshape(*(tuple(v.shape[:-2]) + tuple(out.shape[-2:])))
@@ -1156,7 +1152,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             for prefix in (f"{comp_name}.", "global."):
                 key = f"{prefix}{inp_name}"
                 val = self.ctx.variable_resolver.resolved.get(key)
-                if isinstance(val, NBXTensor):
+                if isinstance(val, Tensor):
                     _log.debug(f"[AUDIT] {comp_name} input '{inp_name}' ({key}): "
                                f"shape={list(val.shape)} dtype={val.dtype}")
                     break
@@ -1168,15 +1164,15 @@ class TritonIterativeProcessHandler(IterativeSteps):
         self,
         step_idx: int,
         timestep: Any,
-        model_output: NBXTensor,
-        current_state: NBXTensor,
+        model_output: Tensor,
+        current_state: Tensor,
     ) -> None:
         """Print per-step diagnostic stats (DEBUG only).
 
         NOTE: In triton mode, .item()/.float() calls involve cudaMemcpy D2H
         so diagnostics are limited to avoid excessive sync overhead.
         """
-        _t_val = timestep.item() if isinstance(timestep, NBXTensor) else timestep
+        _t_val = timestep.item() if isinstance(timestep, Tensor) else timestep
         _log.debug(f"[STEP {step_idx+1:2d}] t={_t_val:.4f} | "
                    f"output shape={list(model_output.shape)} | "
                    f"state shape={list(current_state.shape)}")
@@ -1195,12 +1191,12 @@ class TritonIterativeProcessHandler(IterativeSteps):
         return declared_packing(self.ctx.pkg.topology, loop_components)
 
     @staticmethod
-    def _pack_latents_5d(latents: NBXTensor) -> NBXTensor:
+    def _pack_latents_5d(latents: Tensor) -> Tensor:
         """Pack a 5D video latent to 3D for FLUX-style video transformers.
 
         [B, C, T, H, W] -> [B, T*(H/2)*(W/2), C*4]
 
-        NBXTensor mirror of the compiled `_pack_latents_5d` (Open-Sora-v2 vendor
+        Tensor mirror of the compiled `_pack_latents_5d` (Open-Sora-v2 vendor
         `pack`: rearrange b c t (h ph) (w pw) -> b (t h w) (c ph pw), ph=pw=2).
         Token order (t h w) matches the FLUX img_ids grid. H,W = latent dims.
         """
@@ -1211,8 +1207,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
         return latents
 
     @staticmethod
-    def _unpack_latents_5d(latents: NBXTensor, frames: int, height: int,
-                           width: int, channels: int) -> NBXTensor:
+    def _unpack_latents_5d(latents: Tensor, frames: int, height: int,
+                           width: int, channels: int) -> Tensor:
         """Unpack 3D back to 5D video latent (inverse of _pack_latents_5d).
 
         [B, T*(H/2)*(W/2), C*4] -> [B, C, T, H, W]   (H, W = latent spatial)
@@ -1326,10 +1322,10 @@ class TritonIterativeProcessHandler(IterativeSteps):
 def _place_scheduler_state(driver, ref) -> None:
     """Move a restored scheduler's tensors onto the latent's device.
 
-    Triton side: NBXTensor carries its own device and `to_cuda` is the move,
+    Triton side: Tensor carries its own device and `to_device` is the move,
     so there is no torch here (R33).
     """
-    idx = getattr(ref, "_device_idx", 0) or 0
+    idx = (ref.device.index if hasattr(ref, "device") and ref.device is not None else 0) or 0
     # NOT `sigmas`: an uninterrupted run leaves them exactly where the
     # scheduler built them (on the host), so moving them here would make the
     # resumed run compute somewhere the reference run did not — the resume
@@ -1338,9 +1334,9 @@ def _place_scheduler_state(driver, ref) -> None:
         if not hasattr(driver, attr):
             continue
         value = getattr(driver, attr)
-        if hasattr(value, "to_cuda"):
-            setattr(driver, attr, value.to_cuda(idx))
+        if hasattr(value, "to_device"):
+            setattr(driver, attr, value.to_device(idx))
         elif isinstance(value, list):
             setattr(driver, attr,
-                    [v.to_cuda(idx) if hasattr(v, "to_cuda") else v
+                    [v.to_device(idx) if hasattr(v, "to_device") else v
                      for v in value])

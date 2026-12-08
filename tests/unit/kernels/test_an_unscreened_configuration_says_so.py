@@ -33,15 +33,15 @@ def _clean():
 def test_seating_without_an_oracle_still_returns_the_configs():
     """The engine runs. A provenance is not a refusal."""
     configs = ["a", "b", "c"]
-    got = launcher._seat_unscreened("matmul_kernel", (1, 2), configs, 3, "no oracle")
+    got = launcher._seat_unscreened("matmul", (1, 2), configs, 3, "no oracle")
     assert got is configs
 
 
 def test_the_provenance_is_recorded_with_its_reason():
-    launcher._seat_unscreened("conv2d_forward_kernel", (64, 64), ["a"], 7,
+    launcher._seat_unscreened("conv2d.forward", (64, 64), ["a"], 7,
                               "the provider covers no oracle for this kernel")
     (entry,) = launcher.unscreened()
-    assert entry.kernel == "conv2d_forward_kernel"
+    assert entry.kernel == "conv2d.forward"
     assert entry.key == (64, 64)
     assert entry.candidates == 7
     assert "covers no oracle" in entry.reason
@@ -50,7 +50,7 @@ def test_the_provenance_is_recorded_with_its_reason():
 def test_the_announcement_does_not_read_as_a_validation(engine_log):
     """The words are the point: this line is read by someone deciding whether a
     number can be quoted."""
-    launcher._seat_unscreened("matmul_kernel", (8,), ["a"], 4, "no oracle provider")
+    launcher._seat_unscreened("matmul", (8,), ["a"], 4, "no oracle provider")
     out = engine_log()
     assert "UNSCREENED" in out
     assert "not a validated setting" in out.lower()
@@ -62,7 +62,7 @@ def test_the_announcement_does_not_read_as_a_validation(engine_log):
 
 
 def test_clearing_forgets_both_registers():
-    launcher._seat_unscreened("matmul_kernel", (8,), ["a"], 4, "no oracle")
+    launcher._seat_unscreened("matmul", (8,), ["a"], 4, "no oracle")
     assert launcher.unscreened()
     launcher.clear_screened()
     assert launcher.unscreened() == []
@@ -141,15 +141,15 @@ def test_the_provider_sees_the_launch_kwargs_not_only_the_positional_arguments()
     # through meta reaches the reference (which then refuses on the fake
     # operands — the point is that it got past the KeyError)
     calls = []
-    orig = S.ORACLES["conv2d_forward_kernel"]
-    S.ORACLES["conv2d_forward_kernel"] = ((lambda named: calls.append(sorted(named)) or None), orig[1])
+    orig = S.ORACLES["conv2d.forward"]
+    S.ORACLES["conv2d.forward"] = ((lambda named: calls.append(sorted(named)) or None), orig[1])
     try:
-        tuner = types.SimpleNamespace(base_fn=types.SimpleNamespace(__name__="conv2d_forward_kernel"),
+        tuner = types.SimpleNamespace(base_fn=types.SimpleNamespace(__name__="conv2d.forward"),
                                       nargs={"input_pointer": types.SimpleNamespace(data_ptr=lambda: 1),
                                              "output_pointer": types.SimpleNamespace(data_ptr=lambda: 2)})
         S.provider(tuner, ("k",), [], {"kernel_height": 3, "groups": 1})
     finally:
-        S.ORACLES["conv2d_forward_kernel"] = orig
+        S.ORACLES["conv2d.forward"] = orig
     assert calls and "kernel_height" in calls[0] and "input_pointer" in calls[0]
 
 
@@ -160,8 +160,8 @@ def test_a_screened_seat_is_recorded_as_screened_with_its_adjudicator(tmp_path, 
     from nbxtensor.backend import launcher
     from nbxtensor.ops import autotune_cache as atc
     launcher._ADJUDICATED.clear()
-    launcher._ADJUDICATED[("matmul_kernel", repr((64, 64, 32)))] = "fp64 oracle"
-    assert launcher.adjudicated() == {("matmul_kernel", "(64, 64, 32)"): "fp64 oracle"}
+    launcher._ADJUDICATED[("matmul", repr((64, 64, 32)))] = "fp64 oracle"
+    assert launcher.adjudicated() == {("matmul", "(64, 64, 32)"): "fp64 oracle"}
     launcher._ADJUDICATED.clear()
 
 

@@ -89,7 +89,7 @@ def test_the_replay_cache_is_neither_read_nor_written(tmp_path):
 
 
 def _key():
-    return ("nbxtensor.ops.matmul.matmul_kernel", (19, 2048, 2048, True, True, "fp16", "fp16", "fp16"))
+    return ("matmul", (19, 2048, 2048, True, True, "fp16", "fp16", "fp16"))
 
 
 def _table(tmp_path, monkeypatch, rows):

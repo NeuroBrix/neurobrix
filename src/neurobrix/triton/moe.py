@@ -18,7 +18,7 @@ import numpy as np
 
 import nbxtensor as nt
 from nbxtensor import DType, Tensor
-from nbxtensor.inspection import host_values
+from nbxtensor.inspect import host_values
 from nbxtensor.nn.functional import fused_moe
 
 _log = logging.getLogger(__name__)

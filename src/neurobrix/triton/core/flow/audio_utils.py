@@ -191,8 +191,8 @@ def preprocess_text_input(ctx: FlowContext) -> None:
             return t.to(device)
         if isinstance(device, str) and ":" in device:
             idx = int(device.split(":")[1])
-            if idx != t._device_idx:
-                t = t.to_cuda(idx)
+            if t.device.kind == "cpu" or idx != t.device.index:
+                t = t.to_device(idx)
         return t
     ids_arr = np.asarray([ids], dtype=np.int64)
     input_ids = _place(ids_arr)

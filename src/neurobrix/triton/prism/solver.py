@@ -1600,9 +1600,9 @@ class PrismSolver:
     def _triton_attention_scratch(self, profile, dtype: str):
         if profile is None or not profile.devices:
             return None
+        from nbxtensor import DType
         from neurobrix.triton.prism.attention_scratch import vendor_memory
         from nbxtensor.ops import tiling_sizes as _ts
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
         # the route the wrappers take on EACH card the plan may run on (`wrappers._sdpa_math_scores_budget_bytes_for`:
         # the executing device's budget, `tiling_sizes.sdpa_math_scores_budget`), priced at the dearest of them: on a
         # rack of 16 and 32 GB cards an attention between the two budgets runs the math route on the larger one
@@ -1624,7 +1624,7 @@ class PrismSolver:
         # `dtype`: the dtype the component runs at (`_run_dtype`, the DtypeEngine's resolution the executor receives); the
         # run's bf16 flag is the profile's (`set_hardware_profile`)
         from neurobrix.triton.prism.attention_scratch import triton_scratch
-        return triton_scratch(routes, NBXDtype[dtype], [bool(profile.has_native_bf16)] * len(profile.devices), dtype)
+        return triton_scratch(routes, DType[dtype], [bool(profile.has_native_bf16)] * len(profile.devices), dtype)
 
     def _op_workspace(self, profile):
         """(op_type, x_shape, x_width, out_width) -> the bytes the compiled engine's implementation of an op holds beside
@@ -1659,9 +1659,9 @@ class PrismSolver:
         if profile is None or not profile.devices:
             return None
         if engine_of(getattr(self, "_mode", "compiled")) == "triton":
-            from nbxtensor.ops import conv_wrappers as _cw
             from nbxtensor.ops.operand import Spec
             from nbxtensor.ops.matrix_units import matrix_unit
+            from nbxtensor.tuning import conv3d_cost
             from neurobrix.core.config.loader import vendor_config_for_device
             units = []
             for device in profile.devices:
@@ -1677,7 +1677,7 @@ class PrismSolver:
                 w = Spec.contiguous(tuple(int(d) for d in w_shape), names[int(x_width)])
                 worst = 0
                 for unit in units:
-                    cost = _cw.conv3d_cost(x, w, attrs.get("stride", 1), attrs.get("padding", 0),
+                    cost = conv3d_cost(x, w, attrs.get("stride", 1), attrs.get("padding", 0),
                                            attrs.get("dilation", 1), int(attrs.get("groups", 1) or 1),
                                            bool(attrs.get("has_bias")), names[int(out_width)], unit)
                     worst = max(worst, cost.peak_bytes - sum(b.nbytes for b in cost.outputs))

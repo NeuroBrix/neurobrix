@@ -29,9 +29,8 @@ from neurobrix.core.module.vendor_tiling import at, ramp  # this file's pure nam
 
 def _zeros(ref: Any, shape: Sequence[int]) -> Any:
     if _is_nbx(ref):
-        from nbxtensor.tensor import NBXTensor
-        dev = f"cuda:{getattr(ref, '_device_idx', 0)}" if ref._device == "cuda" else ref._device
-        return NBXTensor.zeros(list(shape), dtype=ref.dtype, device=dev)
+        import nbxtensor
+        return nbxtensor.zeros(list(shape), dtype=ref.dtype, device=ref.device)
     import torch
     return torch.zeros(*shape, dtype=ref.dtype, device=ref.device)
 

@@ -22,8 +22,8 @@ import numpy as np
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+import nbxtensor
+from nbxtensor import DType, Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
 from nbxtensor.memory.device_transfer import parse_device_idx
 from neurobrix.core.flow.shared_steps import RNNTSteps, joint_role   # the steps both branches share
@@ -117,7 +117,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         """Load and preprocess audio to NeMo-compatible mel features.
 
         This is a BOUNDARY operation. Uses torch/torchaudio for mel spectrogram
-        computation, then converts to NBXTensor.
+        computation, then converts to Tensor.
         """
         audio_path = self.ctx.variable_resolver.resolved.get("global.audio_path")
         if audio_path is None:
@@ -188,8 +188,8 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
                 if _valid < expected_frames:
                     f = np.concatenate(
                         [f, np.zeros((1, f.shape[1], expected_frames - _valid), np.float32)], axis=2)
-                wins.append((NBXTensor.from_numpy(np.ascontiguousarray(f)),
-                             NBXTensor.from_numpy(np.array([_valid], dtype=np.int64))))
+                wins.append((Tensor.from_numpy(np.ascontiguousarray(f)),
+                             Tensor.from_numpy(np.array([_valid], dtype=np.int64))))
             self._stt_windows = wins
             features_nbx, length_nbx = wins[0]
         else:
@@ -199,8 +199,8 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
                                             expected_frames - actual_frames), np.float32)], axis=2)
             elif actual_frames > expected_frames:
                 features_np = features_np[:, :, :expected_frames]
-            features_nbx = NBXTensor.from_numpy(np.ascontiguousarray(features_np))
-            length_nbx = NBXTensor.from_numpy(
+            features_nbx = Tensor.from_numpy(np.ascontiguousarray(features_np))
+            length_nbx = Tensor.from_numpy(
                 np.array([min(actual_frames, expected_frames)], dtype=np.int64))
 
         self._bind_window(features_nbx, length_nbx)
@@ -309,34 +309,30 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
 
     def _run_lstm_np(self, input_seq, hx, weight_ih, weight_hh, bias_ih, bias_hh, num_layers):
         """Run the RNNT decoder LSTM through the triton-pure `lstm_wrapper`
-        (NBXTensor + @triton.jit) instead of a hand-rolled NumPy cell — removing
+        (Tensor + @triton.jit) instead of a hand-rolled NumPy cell — removing
         the NumPy compute debt (the prior `_lstm_cell_np`). The greedy loop stays
         in Python (data-dependent control flow); only the single-step input and
-        h/c cross the NBXTensor boundary per call, and the weights are converted
+        h/c cross the Tensor boundary per call, and the weights are converted
         once and cached. Unidirectional, multi-layer, batch_first=False — the same
         kernel validated bit-exact for the Kokoro BiLSTMs.
 
         input_seq: [T, 1, D] numpy (T == 1 per RNNT step); hx = (h, c) numpy
         [num_layers, 1, H]. Returns (output [T,1,H] numpy, (h_n, c_n) numpy).
         """
-        from nbxtensor.ops import wrappers as _w
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-        from nbxtensor.tensor import NBXTensor
-
         params = getattr(self, "_dec_lstm_params_nbx", None)
         if params is None:
             params = []
             for layer in range(num_layers):
-                params.append(NBXTensor.from_numpy(np.ascontiguousarray(weight_ih[layer], dtype=np.float32)))
-                params.append(NBXTensor.from_numpy(np.ascontiguousarray(weight_hh[layer], dtype=np.float32)))
-                params.append(NBXTensor.from_numpy(np.ascontiguousarray(bias_ih[layer], dtype=np.float32)))
-                params.append(NBXTensor.from_numpy(np.ascontiguousarray(bias_hh[layer], dtype=np.float32)))
+                params.append(Tensor.from_numpy(np.ascontiguousarray(weight_ih[layer], dtype=np.float32)))
+                params.append(Tensor.from_numpy(np.ascontiguousarray(weight_hh[layer], dtype=np.float32)))
+                params.append(Tensor.from_numpy(np.ascontiguousarray(bias_ih[layer], dtype=np.float32)))
+                params.append(Tensor.from_numpy(np.ascontiguousarray(bias_hh[layer], dtype=np.float32)))
             self._dec_lstm_params_nbx = params
 
-        x = NBXTensor.from_numpy(np.ascontiguousarray(input_seq, dtype=np.float32))
-        h0 = NBXTensor.from_numpy(np.ascontiguousarray(hx[0], dtype=np.float32))
-        c0 = NBXTensor.from_numpy(np.ascontiguousarray(hx[1], dtype=np.float32))
-        out, h_n, c_n = _nbx_elementwise_wrappers.lstm_wrapper(
+        x = Tensor.from_numpy(np.ascontiguousarray(input_seq, dtype=np.float32))
+        h0 = Tensor.from_numpy(np.ascontiguousarray(hx[0], dtype=np.float32))
+        c0 = Tensor.from_numpy(np.ascontiguousarray(hx[1], dtype=np.float32))
+        out, h_n, c_n = nbxtensor.nn.functional.lstm(
             x, [h0, c0], params, has_biases=True, num_layers=num_layers,
             bidirectional=False, batch_first=False,
         )
@@ -345,17 +341,19 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
     def _run_joint(self, enc_frame, dec_frame, jw):
         """The joint network on the device through nbxtensor: enc and dec projected (linear), added, relu, the output
         linear; the logits row read back. The weights are uploaded once."""
-        from nbxtensor.ops import elementwise_wrappers as E, linalg_wrappers as LW
-        from nbxtensor.tensor import NBXTensor
         on = getattr(self, "_joint_nbx", None)
         if on is None:
-            on = self._joint_nbx = {k: NBXTensor.from_numpy(np.ascontiguousarray(v, dtype=np.float32))
+            on = self._joint_nbx = {k: Tensor.from_numpy(np.ascontiguousarray(v, dtype=np.float32))
                                     for k, v in jw.items()}
-        enc = LW.linear_wrapper(NBXTensor.from_numpy(np.ascontiguousarray(enc_frame, dtype=np.float32)),
-                                on["enc_weight"], on["enc_bias"])
-        dec = LW.linear_wrapper(NBXTensor.from_numpy(np.ascontiguousarray(dec_frame, dtype=np.float32)),
-                                on["dec_weight"], on["dec_bias"])
-        return LW.linear_wrapper(E.relu(E.add(enc, dec)), on["out_weight"], on["out_bias"]).numpy()[0]
+        enc = nbxtensor.nn.functional.linear(
+            Tensor.from_numpy(np.ascontiguousarray(enc_frame, dtype=np.float32)),
+            on["enc_weight"], on["enc_bias"])
+        dec = nbxtensor.nn.functional.linear(
+            Tensor.from_numpy(np.ascontiguousarray(dec_frame, dtype=np.float32)),
+            on["dec_weight"], on["dec_bias"])
+        return nbxtensor.nn.functional.linear(
+            nbxtensor.nn.functional.relu(nbxtensor.add(enc, dec)),
+            on["out_weight"], on["out_bias"]).numpy()[0]
 
     # -----------------------------------------------------------------
     # Weight extraction
@@ -491,13 +489,13 @@ def _to_numpy(tensor) -> np.ndarray:
     """
     if isinstance(tensor, np.ndarray):
         return tensor
-    if isinstance(tensor, NBXTensor):
+    if isinstance(tensor, Tensor):
         return tensor.numpy()
     if hasattr(tensor, 'detach'):
         return tensor.detach().cpu().numpy()
     raise TypeError(
         f"ZERO FALLBACK: {type(tensor).__name__} is not a tensor this flow can "
-        f"read (expected numpy.ndarray, NBXTensor, or something with .detach). "
+        f"read (expected numpy.ndarray, Tensor, or something with .detach). "
         f"It used to be coerced with np.array(), which turns a dict into a 0-d "
         f"object array and calls it weights.")
 
@@ -518,9 +516,9 @@ def _to_numpy_f32(tensor) -> np.ndarray:
     sixteen bits of an fp32 — and lives in `nbx_tensor`, beside the table that
     creates the carrier.
     """
-    from nbxtensor.dtype.convert import bf16_bits_to_f32
+    from nbxtensor.dtype import bf16_bits_to_f32
     arr = _to_numpy(tensor)
-    if isinstance(tensor, NBXTensor) and tensor.nbx_dtype == NBXDtype.bfloat16:
+    if isinstance(tensor, Tensor) and tensor.dtype == DType.bfloat16:
         arr = bf16_bits_to_f32(arr)
     if arr.dtype in (np.float16, np.float64):
         arr = arr.astype(np.float32)

@@ -133,7 +133,7 @@ class TritonGenerator:
                 _tf.write("\n")
 
         if self.constraint is not None:      # the tokens the constraint disallows at -inf before the sampler reads them
-            from nbxtensor.ops.token_bitmask import apply_token_bitmask
+            from nbxtensor import apply_token_bitmask
             from neurobrix.core.state.constraint import step_mask
             logits = logits.contiguous()
             words = step_mask(self.constraint, int(logits.shape[-1]))

@@ -159,9 +159,9 @@ def _shadow_params_for(executor, nbx_path, component) -> Dict[str, Any]:
     and buffer shapes, each in the dtype the loader would give it under the component's
     compute dtype (`weight_loader.stored_dtype_in_compute`, the loader's own rule).
     Nothing is opened."""
+    from nbxtensor import Tensor
+    from nbxtensor.dtype import parse_dtype
     from nbxtensor.ops import launch_keys as _lk
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
     from neurobrix.triton.weight_loader import stored_dtype_in_compute
     tensors = (executor._dag or {}).get("tensors", {})
     # The convolution weights the loader stores KRSC on this arch (`conv.weight_layout`): the
@@ -190,9 +190,9 @@ def _shadow_params_for(executor, nbx_path, component) -> Dict[str, Any]:
         dt = stored_dtype_in_compute(parse_dtype(spec["dtype"]), compute)
         if tid in krsc:
             K, Cg, R, S = shape
-            out[name] = NBXTensor.empty((K, R, S, Cg), dtype=dt, device=f"cuda:{dev}").permute(0, 3, 1, 2)
+            out[name] = Tensor.empty((K, R, S, Cg), dtype=dt, device=f"cuda:{dev}").permute(0, 3, 1, 2)
         else:
-            out[name] = NBXTensor.empty(shape, dtype=dt, device=f"cuda:{dev}")
+            out[name] = Tensor.empty(shape, dtype=dt, device=f"cuda:{dev}")
     return out
 
 

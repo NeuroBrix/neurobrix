@@ -54,22 +54,24 @@ class TritonSequentialDispatcher:
     # fp32 convolution of the process under an fp16 compute dtype (2026-10-18: 27 conv kernels red in the unit
     # suite, each green alone; the leak was a test that merely constructed one).
     def __enter__(self):
-        from nbxtensor.ops import wrappers as _w
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
+        from nbxtensor.dtype import (
+            get_activations_fp16_safe, get_compute_dtype,
+            set_activations_fp16_safe, set_compute_dtype,
+        )
         if self._saved_context is not None:
             raise RuntimeError("TritonSequentialDispatcher: a run is already open on this dispatcher")
-        self._saved_context = (_w.get_compute_dtype(), _w.get_activations_fp16_safe())
-        _w.set_compute_dtype(self.compute_dtype)
-        _w.set_activations_fp16_safe(self.activations_fp16_safe)
-        _nbx_elementwise_wrappers.begin_run()                      # the per-run caches empty (the step's rotary tables widened once)
+        self._saved_context = (get_compute_dtype(), get_activations_fp16_safe())
+        set_compute_dtype(self.compute_dtype)
+        set_activations_fp16_safe(self.activations_fp16_safe)
+        nt.tuning.reset_run_caches()                      # the per-run caches empty (the step's rotary tables widened once)
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        from nbxtensor.ops import wrappers as _w
+        from nbxtensor.dtype import set_activations_fp16_safe, set_compute_dtype
         prev_dt, prev_safe = self._saved_context
         self._saved_context = None
-        _w.set_compute_dtype(prev_dt)
-        _w.set_activations_fp16_safe(prev_safe)
+        set_compute_dtype(prev_dt)
+        set_activations_fp16_safe(prev_safe)
         return False
 
     def bind_inputs(self, input_map, graph_tensors):

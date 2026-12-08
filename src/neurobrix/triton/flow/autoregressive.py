@@ -1,7 +1,7 @@
 """Triton Flow Handler — zero torch autoregressive generation.
 
 Ported from core/flow/autoregressive.py. Complete separation:
-native mode uses torch tensors, triton mode uses NBXTensor throughout.
+native mode uses torch tensors, triton mode uses Tensor throughout.
 
 No torch imports in this file.
 """
@@ -10,10 +10,10 @@ import numpy as np
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
+import nbxtensor
+from nbxtensor import DType, Tensor
+from nbxtensor.dtype import parse_dtype
 from nbxtensor.memory.device_transfer import parse_device_idx, transfer_tensor
-from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers
 
 from neurobrix.triton.generator import TritonGenerator
 from neurobrix.triton.session import TritonLMSession
@@ -68,7 +68,7 @@ def _phase_mem_note() -> str:
     """
     import os as _os
     d = _nbx_device.current()
-    live = _nbx_memory.memory_allocated(d) / 2**20
+    live = _nbx_memory.bytes_in_use(d) / 2**20
     pooled = _nbx_memory.pool_cached_bytes(d) / 2**20
     free = _nbx_memory.device_free_bytes() / 2**20
     note = f"live={live:.0f}MB pool={pooled:.0f}MB free={free:.0f}MB"
@@ -128,12 +128,12 @@ def paged_kv_cache(kv_params: Dict[str, Any], kv_plan):
     from nbxtensor.dtype.itemsize import itemsize
     from nbxtensor.backend.device_files import in_force
     from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
-    from nbxtensor.memory.paged_kv import PagedTritonKVCache
+    from nbxtensor.memory import PagedKVCache
     tokens, async_release = paged_cache_params(
         kv_params["num_kv_heads"], kv_params["k_head_dim"], kv_params["v_head_dim"], kv_params["dtype"].name,
         (in_force() or {}).get("memory"), int(getattr(kv_plan, "memory_bytes", 0) or 0),
         PAGED_DECODE_TILE_CANDIDATES, itemsize)
-    cache = PagedTritonKVCache(page_tokens=tokens, async_release=async_release, **kv_params)
+    cache = PagedKVCache(page_tokens=tokens, async_release=async_release, **kv_params)
     cache.on_reallocate = retire_replay_plans
     return cache
 
@@ -163,7 +163,7 @@ class TritonAutoregressiveHandler:
     """Zero-torch autoregressive generation handler.
 
     Coordinates: tokenize → prefill → decode loop → output.
-    All tensors are NBXTensor. Sampling uses Triton kernels.
+    All tensors are Tensor. Sampling uses Triton kernels.
     """
 
     def __init__(self, ctx, execute_component_fn: Callable,
@@ -278,9 +278,9 @@ class TritonAutoregressiveHandler:
                         flat = arr
                         while flat.ndim > 1:
                             flat = flat[0]
-                        vals = flat.to(NBXDtype.float32).numpy().reshape(-1).tolist()
+                        vals = flat.to(DType.float32).numpy().reshape(-1).tolist()
                     else:
-                        # Triton logits are always NBXTensor (the branch above). A
+                        # Triton logits are always Tensor (the branch above). A
                         # non-NBX tensor here would mean a wiring bug, not a torch
                         # path — skip the diagnostic rather than import torch (R33).
                         vals = []
@@ -345,7 +345,7 @@ class TritonAutoregressiveHandler:
         strategy.process_output(generated_tokens, self.ctx)
 
         # Zero Outsider (ZO-0): SNAC codec built into the .nbx → run it as a
-        # stage with NBXTensor codes (R30 mirror of the compiled path; no `snac`).
+        # stage with Tensor codes (R30 mirror of the compiled path; no `snac`).
         self._run_snac_codec_decoder(generated_tokens, generator.max_tokens)
 
         if not is_image:
@@ -364,19 +364,19 @@ class TritonAutoregressiveHandler:
                               len(prompt_ids), session.prefilled_rows, session.padded_rows)
         return self._resolved_with_the_prefilled_ids(input_ids)
 
-    def _resolved_with_the_prefilled_ids(self, input_ids: NBXTensor) -> Dict[str, Any]:
+    def _resolved_with_the_prefilled_ids(self, input_ids: Tensor) -> Dict[str, Any]:
         """The flow's outputs (`resolve_all`), the contract's `global.input_ids` / `global.attention_mask` stated first as
         the ids this flow prefilled and their all-ones mask. Left unresolved, `resolve_all` called the tokenizer module
         on the container's default prompt padded to the tokenizer's max length: granite's vendor value (2**63 - 1)
         raised a MemoryError after the answer."""
         resolved = self.ctx.variable_resolver.resolved
         resolved["global.input_ids"] = input_ids
-        resolved["global.attention_mask"] = NBXTensor.from_numpy(np.ones(tuple(input_ids.shape), dtype=np.int64))
+        resolved["global.attention_mask"] = Tensor.from_numpy(np.ones(tuple(input_ids.shape), dtype=np.int64))
         return self.ctx.variable_resolver.resolve_all()
 
     def _run_snac_codec_decoder(self, generated_tokens, max_tokens: int) -> None:
         """ZO-0 (triton): decode orpheus SNAC tokens through the BUILT
-        codec.decoder, NBXTensor end-to-end. Redistributes the 7-tokens/frame
+        codec.decoder, Tensor end-to-end. Redistributes the 7-tokens/frame
         stream into the 3 SNAC codebooks (pure python) and runs the codec as a
         stage via _execute_component. No `snac` import."""
         defaults = self.ctx.pkg.defaults
@@ -394,7 +394,7 @@ class TritonAutoregressiveHandler:
             if codes is None:
                 return False
             for key, vals in (("c0", codes[0]), ("c1", codes[1]), ("c2", codes[2])):
-                t = NBXTensor.from_numpy(np.array([vals], dtype=np.int64))
+                t = Tensor.from_numpy(np.array([vals], dtype=np.int64))
                 rv[f"codec.decoder.{key}"] = t
                 rv[key] = t
             # triton loads component weights on demand — load codec.decoder before
@@ -418,8 +418,8 @@ class TritonAutoregressiveHandler:
 
     # ─── SETUP ────────────────────────────────────────────────────────
 
-    def _tokenize(self, gen_info: Dict, device_idx: int) -> NBXTensor:
-        """Tokenize prompt → NBXTensor of token IDs.
+    def _tokenize(self, gen_info: Dict, device_idx: int) -> Tensor:
+        """Tokenize prompt → Tensor of token IDs.
 
         Priority cascade mirrors native TextProcessor.tokenize:
           1. SFT format (Janus-style image AR)   — defaults.sft_format set
@@ -448,7 +448,7 @@ class TritonAutoregressiveHandler:
                     "a zero-length prefill is never valid.")
             ids_np = np.array([token_ids], dtype=np.int64)
             _nbx_device.select(device_idx)
-            return NBXTensor.from_numpy(ids_np)
+            return Tensor.from_numpy(ids_np)
 
         if "tokenizer" not in self.ctx.modules:
             raise RuntimeError("autoregressive_generation requires 'tokenizer' module.")
@@ -505,7 +505,7 @@ class TritonAutoregressiveHandler:
             ids_np = ids_np_cond
 
         _nbx_device.select(device_idx)
-        return NBXTensor.from_numpy(ids_np)
+        return Tensor.from_numpy(ids_np)
 
     def _execute_score(self, strategy, hidden, input_ids) -> None:
         """Teacher-forced scoring (quant-ppl-scoring): head over ALL
@@ -536,7 +536,7 @@ class TritonAutoregressiveHandler:
         rv["global.output_tokens"] = []
         rv["output_tokens"] = []
 
-    def _read_ids_to_list(self, input_ids: NBXTensor) -> List[int]:
+    def _read_ids_to_list(self, input_ids: Tensor) -> List[int]:
         """Read token IDs from GPU to Python list (small transfer)."""
         return list(input_ids.numpy().reshape(-1))
 
@@ -563,7 +563,7 @@ class TritonAutoregressiveHandler:
 
         # Load weights via lifecycle (same as native mode).
         # In triton mode, load_weights() routes to _load_weights_triton
-        # which loads as NBXTensor directly. Same lifecycle, different format.
+        # which loads as Tensor directly. Same lifecycle, different format.
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
 
         # Get executor from context
@@ -883,7 +883,7 @@ class TritonTextStrategy:
         config = _build_generator_config(defaults, resolver)
         return TritonGenerator(config)
 
-    def get_logits_all(self, hidden: NBXTensor) -> NBXTensor:
+    def get_logits_all(self, hidden: Tensor) -> Tensor:
         """Run lm_head over ALL positions ([B, T, H] -> [B, T, V]) —
         the teacher-forced scoring entry (quant-ppl-scoring). Same
         device dance as get_logits, no last-position select."""
@@ -896,7 +896,7 @@ class TritonTextStrategy:
             return val
         raise RuntimeError("lm_head produced no output.")
 
-    def get_logits(self, hidden: NBXTensor, step_idx: int) -> NBXTensor:
+    def get_logits(self, hidden: Tensor, step_idx: int) -> Tensor:
         """Run lm_head to get logits from last hidden state."""
         last_hidden = hidden.select(1, hidden.shape[1] - 1).unsqueeze(1)
 
@@ -912,13 +912,13 @@ class TritonTextStrategy:
             return val
         raise RuntimeError("lm_head produced no output.")
 
-    def embed_token(self, next_token: NBXTensor, step_idx: int) -> None:
+    def embed_token(self, next_token: Tensor, step_idx: int) -> None:
         """Text path: graph embeds token_ids internally → no separate embed step."""
         return None
 
-    def prepare_decode_input(self, next_token: NBXTensor,
+    def prepare_decode_input(self, next_token: Tensor,
                              token_embed,
-                             batch_size: int) -> Tuple[NBXTensor, None]:
+                             batch_size: int) -> Tuple[Tensor, None]:
         """Prepare input_ids for decode step (text: no embeds).
 
         Returns (decode_ids, None) — the None signals the session to
@@ -995,7 +995,7 @@ class TritonImageStrategy:
         config.update(resolve_sampling(resolver, defaults, "autoregressive_image (triton)"))
         return TritonGenerator(config)
 
-    def get_logits(self, hidden: NBXTensor, step_idx: int) -> NBXTensor:
+    def get_logits(self, hidden: Tensor, step_idx: int) -> Tensor:
         """Run gen_head on last hidden position, CFG-combine if enabled.
 
         Head was built with batch=2 (CFG) but runs correctly at batch=1
@@ -1015,7 +1015,7 @@ class TritonImageStrategy:
                 l_cond, l_uncond, self._cfg_weight)
         return self._run_head(last)
 
-    def _run_head(self, hidden: NBXTensor) -> NBXTensor:
+    def _run_head(self, hidden: Tensor) -> Tensor:
         outputs = self._head.run({self._head_in: hidden})
         for val in outputs.values():
             logits = val
@@ -1024,7 +1024,7 @@ class TritonImageStrategy:
             return logits
         raise RuntimeError("gen_head produced no output.")
 
-    def embed_token(self, next_token: NBXTensor, step_idx: int) -> NBXTensor:
+    def embed_token(self, next_token: Tensor, step_idx: int) -> Tensor:
         """Look up VQ codebook embedding via gen_embed.
 
         gen_embed graph is one op (aten::embedding) built with input shape
@@ -1046,9 +1046,9 @@ class TritonImageStrategy:
             return emb
         raise RuntimeError("gen_embed produced no output.")
 
-    def prepare_decode_input(self, next_token: NBXTensor,
-                             token_embed: NBXTensor,
-                             batch_size: int) -> Tuple[NBXTensor, NBXTensor]:
+    def prepare_decode_input(self, next_token: Tensor,
+                             token_embed: Tensor,
+                             batch_size: int) -> Tuple[Tensor, Tensor]:
         """Align VQ embedding to LM hidden dim, shift token to LM vocab range.
 
         Returns (decode_token_ids, aligned_embeds).  The session feeds
@@ -1066,7 +1066,7 @@ class TritonImageStrategy:
             aligned = aligned.narrow(1, 0, 1)
 
         # Shift token into LM vocab range (VQ index → LM token id).
-        decode_token = _nbx_elementwise_wrappers.add(next_token, self._vq_token_offset)
+        decode_token = nbxtensor.add(next_token, self._vq_token_offset)
         if decode_token.ndim == 1:
             decode_token = decode_token.unsqueeze(0)  # → (1, S)
         if decode_token.ndim == 2 and decode_token.shape[1] != 1:
@@ -1094,7 +1094,7 @@ class TritonImageStrategy:
         num_tokens = len(generated_tokens)
         ids_np = np.array(generated_tokens, dtype=np.int64)
         _nbx_device.select(self._device_idx)
-        code_b = NBXTensor.from_numpy(ids_np)
+        code_b = Tensor.from_numpy(ids_np)
 
         decoder_in = _graph_input_name(decoder, "code_b")
         decoder_output = decoder.run({decoder_in: code_b})

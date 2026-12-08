@@ -1,6 +1,6 @@
 """Triton NextTokenDiffusion Flow — zero-torch VibeVoice TTS.
 
-Port of core/flow/next_token_diffusion.py to the NBXTensor + Triton substrate
+Port of core/flow/next_token_diffusion.py to the Tensor + Triton substrate
 (R33). Same algorithm: an autoregressive LM emits a control token per step
 (speech_start / speech_end / speech_diffusion / eos); on every speech_diffusion
 token a small DPM-Solver++ v-prediction head samples one acoustic latent
@@ -10,10 +10,10 @@ acoustic+semantic connectors fuse the two into the embedding fed back to the LM.
 The final 24 kHz waveform is the concatenation of the per-step chunks.
 
 Zero torch: the heavy compute (LM forward, diffusion head, acoustic/semantic
-tokenizers, connectors) runs through the component graphs as NBXTensor; the
+tokenizers, connectors) runs through the component graphs as Tensor; the
 diffusion sampler is the zero-torch `TritonDPMSolverPPScheduler` + the
 `TritonCFGEngine` guidance formula; init noise comes from a seeded numpy RNG
-uploaded as an NBXTensor. numpy is used only for CPU coordination glue
+uploaded as an Tensor. numpy is used only for CPU coordination glue
 (prompt assembly, embedding-table lookups, scalar latent scaling) exactly as the
 sibling triton/flow/tts_llm.py does — numpy is not torch and never touches the
 GPU compute path.
@@ -28,8 +28,8 @@ import time
 import numpy as np
 from typing import Any, Dict, List, Optional
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+import nbxtensor
+from nbxtensor import DType, Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
 from nbxtensor.memory.device_transfer import parse_device_idx
 from neurobrix.triton.scheduler.dpm_solver_pp import TritonDPMSolverPPScheduler
@@ -48,8 +48,8 @@ _log = logging.getLogger(__name__)
 
 
 def _to_numpy(t) -> np.ndarray:
-    if isinstance(t, NBXTensor):
-        return t.to(NBXDtype.float32).numpy() if t.nbx_dtype != NBXDtype.float32 else t.numpy()
+    if isinstance(t, Tensor):
+        return t.to(DType.float32).numpy() if t.dtype != DType.float32 else t.numpy()
     if hasattr(t, "numpy"):
         return t.numpy()
     return np.asarray(t)
@@ -118,7 +118,7 @@ def speaker_prompt_ids(tok, prompt: str, speech_start_id: int) -> List[int]:
 
 
 class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
-    """Triton-mode VibeVoice next-token-diffusion TTS (NBXTensor end-to-end)."""
+    """Triton-mode VibeVoice next-token-diffusion TTS (Tensor end-to-end)."""
 
     LM = "model.language_model"
     HEAD = "model.prediction_head"
@@ -196,7 +196,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 "ZERO FALLBACK: next_token_diffusion produced no audio "
                 f"(emitted {len(emitted_tokens)} tokens, {n_diffusion} diffusion).")
 
-        waveform = audio_chunks[0] if len(audio_chunks) == 1 else NBXTensor.cat(audio_chunks, -1)  # [1,1,T]
+        waveform = audio_chunks[0] if len(audio_chunks) == 1 else Tensor.cat(audio_chunks, -1)  # [1,1,T]
         sr = float(defaults.get("sample_rate", 24000))
         _log.debug(f"   [Output] waveform {list(waveform.shape)} ({waveform.shape[-1] / sr:.2f}s)")
         self.ctx.variable_resolver.resolved["global.output_audio"] = waveform
@@ -231,7 +231,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         start = time.perf_counter()
 
         emitted_tokens: List[int] = []
-        audio_chunks: List[NBXTensor] = []
+        audio_chunks: List[Tensor] = []
         n_diffusion = 0
         step = -1
         import os as _os_vv
@@ -285,7 +285,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 else:
                     neg_cond_np = pos_cond_np
                 speech_latent = self._sample_speech_tokens(
-                    pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim, defaults)  # NBXTensor [1,vae]
+                    pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim, defaults)  # Tensor [1,vae]
 
                 latent_np = _to_numpy(speech_latent)                          # [1,vae]
                 # Cross-engine validation dump (mirror of the pytorch handler):
@@ -293,7 +293,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 if _vv_dump_path and n_diffusion <= _vv_dump_k:
                     _vv_latents.append(latent_np.astype(np.float32).reshape(-1))
                 scaled_np = (latent_np / scaling - bias)[:, np.newaxis, :]    # [1,1,vae]
-                chunk = self._acoustic_decode(scaled_np)                      # NBXTensor [1,1,3200]
+                chunk = self._acoustic_decode(scaled_np)                      # Tensor [1,1,3200]
                 if chunk is None:
                     raise RuntimeError(f"ZERO FALLBACK: acoustic_tokenizer returned no audio at step {step}.")
                 audio_chunks.append(chunk)
@@ -341,11 +341,6 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         Measured before (VibeVoice-1.5B, --triton, quiet card): 92 full
         re-prefills = 35 s of a 48 s request, 743 autotune shapes, the
         table's 900 MB exported to numpy once (7 s)."""
-        from nbxtensor.ops import wrappers as w
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-        from nbxtensor.ops import index_wrappers as _nbx_index_wrappers  # the family the moved names live in (M2 split)
-        from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
-        from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
         from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
         import os as _os_vv
         _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
@@ -359,8 +354,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         if embed_w is None:
             raise RuntimeError("ZERO FALLBACK: could not locate tied embed weight in language_model.")
         _nbx_device.select(parse_device_idx(self.ctx.primary_device))
-        valid_rows = _nbx_index_wrappers.embedding(embed_w, NBXTensor.from_numpy(np.asarray(valid_arr, dtype=np.int64)))  # [n_valid, H]
-        valid_rows_t = valid_rows.to(NBXDtype.float32).transpose(0, 1).contiguous()                     # [H, n_valid]
+        valid_rows = nbxtensor.nn.functional.embedding(Tensor.from_numpy(np.asarray(valid_arr, dtype=np.int64)), embed_w)  # [n_valid, H]
+        valid_rows_t = valid_rows.to(DType.float32).transpose(0, 1).contiguous()                     # [H, n_valid]
         use_cfg = cfg_scale != 1.0
         pos_branch = session.branch_state()
         neg_branch = session.new_branch() if use_cfg else None
@@ -369,10 +364,10 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                    f"{' with a negative branch' if use_cfg else ''}...")
         start = time.perf_counter()
         emitted_tokens: List[int] = []
-        audio_chunks: List[NBXTensor] = []
+        audio_chunks: List[Tensor] = []
         n_diffusion = 0
         step = -1
-        ids = lambda xs: NBXTensor.from_numpy(np.asarray([xs], dtype=np.int64))      # [1, len(xs)]
+        ids = lambda xs: Tensor.from_numpy(np.asarray([xs], dtype=np.int64))      # [1, len(xs)]
         neg_last = None
         if use_cfg:
             session.use_branch(neg_branch)
@@ -382,8 +377,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         seq = len(prompt_ids)
         dummy = ids([0])
         for step in range(max_steps):
-            logits = _nbx_linalg_wrappers.matmul_wrapper(last_hidden.to(NBXDtype.float32), valid_rows_t)         # [1, n_valid]
-            next_token = int(valid_arr[int(_nbx_reduction_wrappers.argmax_wrapper(logits, dim=-1).item())])
+            logits = nbxtensor.matmul(last_hidden.to(DType.float32), valid_rows_t)         # [1, n_valid]
+            next_token = int(valid_arr[int(nbxtensor.argmax(logits, dim=-1).item())])
             from neurobrix.kernels import census as _census
             if _census.active():
                 # See the re-prefill path: a shadow's constrained argmax picks one control
@@ -401,18 +396,18 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                            f"(diff_so_far={n_diffusion}, seq={seq})")
             if next_token == eos_token_id:
                 break
-            next_embed = _nbx_index_wrappers.embedding(embed_w, ids([next_token]))                              # [1,1,H]
+            next_embed = nbxtensor.nn.functional.embedding(ids([next_token]), embed_w)                              # [1,1,H]
             if next_token == speech_diffusion_id:
                 n_diffusion += 1
                 pos_cond = last_hidden
                 neg_cond = neg_last if use_cfg else pos_cond
                 speech_latent = self._sample_speech_tokens(
-                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, defaults)         # NBXTensor [1,vae]
+                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, defaults)         # Tensor [1,vae]
                 latent_np = _to_numpy(speech_latent)                                          # [1,vae]
                 if _vv_dump_path and n_diffusion <= _vv_dump_k:
                     _vv_latents.append(latent_np.astype(np.float32).reshape(-1))
                 scaled_np = (latent_np / scaling - bias)[:, np.newaxis, :]                    # [1,1,vae]
-                chunk = self._acoustic_decode(scaled_np)                                      # NBXTensor [1,1,3200]
+                chunk = self._acoustic_decode(scaled_np)                                      # Tensor [1,1,3200]
                 if chunk is None:
                     raise RuntimeError(f"ZERO FALLBACK: acoustic_tokenizer returned no audio at step {step}.")
                 audio_chunks.append(chunk)
@@ -421,7 +416,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 if semantic_features_np.ndim == 3:
                     semantic_features_np = semantic_features_np.mean(axis=1)                  # [1,128]
                 semantic_embed = self._connector(self.SEMANTIC_CONN, semantic_features_np)    # NBX [1,H]
-                summed = _nbx_elementwise_wrappers.add(acoustic_embed, semantic_embed)                                # [1,H]
+                summed = nbxtensor.add(acoustic_embed, semantic_embed)                                # [1,H]
                 next_embed = summed.view((1, 1, summed.shape[-1]))                            # [1,1,H]
             # Both contexts ingest the same embedding (the re-prefill path grew both sequences with it).
             last_hidden = self._last_hidden(session.decode_step(dummy, inputs_embeds=next_embed))
@@ -446,14 +441,14 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         return emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start
 
     @staticmethod
-    def _last_hidden(hidden: NBXTensor) -> NBXTensor:
+    def _last_hidden(hidden: Tensor) -> Tensor:
         """[B,S,H] -> the last position [B,H], contiguous, on the device."""
         if hidden.ndim == 3:
             return hidden.select(1, hidden.shape[1] - 1).contiguous()
         return hidden.contiguous()
 
-    # ─── diffusion sampling (NBXTensor + zero-torch scheduler/CFG) ─────────────
-    def _sample_speech_tokens(self, pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim, defaults) -> NBXTensor:
+    # ─── diffusion sampling (Tensor + zero-torch scheduler/CFG) ─────────────
+    def _sample_speech_tokens(self, pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim, defaults) -> Tensor:
         sched = TritonDPMSolverPPScheduler({
             "num_train_timesteps": int(_require_default(defaults, "ddpm_num_steps")),
             "beta_start": 0.0001,
@@ -468,57 +463,57 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         })
         sched.set_timesteps(ddpm_steps)
 
-        if isinstance(pos_cond_np, NBXTensor):                               # the KV path: conditions on the device
-            cond_nbx = NBXTensor.cat([pos_cond_np.to(NBXDtype.float32).contiguous(),
-                                      neg_cond_np.to(NBXDtype.float32).contiguous()], 0)  # [2,H]
+        if isinstance(pos_cond_np, Tensor):                               # the KV path: conditions on the device
+            cond_nbx = Tensor.cat([pos_cond_np.to(DType.float32).contiguous(),
+                                      neg_cond_np.to(DType.float32).contiguous()], 0)  # [2,H]
         else:
-            cond_nbx = NBXTensor.from_numpy(np.concatenate([pos_cond_np, neg_cond_np], axis=0).astype(np.float32))  # [2,H]
-        speech = NBXTensor.from_numpy(self._rng.standard_normal((2, vae_dim)).astype(np.float32))               # [2,vae]
+            cond_nbx = Tensor.from_numpy(np.concatenate([pos_cond_np, neg_cond_np], axis=0).astype(np.float32))  # [2,H]
+        speech = Tensor.from_numpy(self._rng.standard_normal((2, vae_dim)).astype(np.float32))               # [2,vae]
 
         for i, t in enumerate(sched.timesteps):
             half = speech[:1]                                                # [1,vae]
-            combined = NBXTensor.cat([half, half], 0)                        # [2,vae]
+            combined = Tensor.cat([half, half], 0)                        # [2,vae]
             t_val = float(sched._ts_np[i])
-            t_batch = NBXTensor.from_numpy(np.array([t_val, t_val], dtype=np.float32))  # [2]
+            t_batch = Tensor.from_numpy(np.array([t_val, t_val], dtype=np.float32))  # [2]
             eps = self._head_forward(combined, t_batch, cond_nbx)            # [2,vae]
             cond_eps = eps[:1]
             uncond_eps = eps[1:2]
             half_eps = TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale)
-            eps_full = NBXTensor.cat([half_eps, half_eps], 0)                # [2,vae]
+            eps_full = Tensor.cat([half_eps, half_eps], 0)                # [2,vae]
             out = sched.step(eps_full, t, speech)
             speech = out["prev_sample"] if isinstance(out, dict) else out
         return speech[:1]                                                    # [1,vae]
 
-    # ─── component invocations (executor.run, NBXTensor in/out) ────────────────
+    # ─── component invocations (executor.run, Tensor in/out) ────────────────
     def _lm_forward_np(self, inputs_embeds_np) -> Optional[np.ndarray]:
         seq = inputs_embeds_np.shape[1]
-        embeds = NBXTensor.from_numpy(inputs_embeds_np.astype(np.float32))
-        pos = NBXTensor.from_numpy(np.arange(seq, dtype=np.int64)[np.newaxis, :])
+        embeds = Tensor.from_numpy(inputs_embeds_np.astype(np.float32))
+        pos = Tensor.from_numpy(np.arange(seq, dtype=np.int64)[np.newaxis, :])
         out = self.ctx.executors[self.LM].run({"inputs_embeds": embeds, "position_ids": pos})
         t = self._primary(out)
         return _to_numpy(t) if t is not None else None
 
-    def _head_forward(self, noisy_images, timesteps, condition) -> NBXTensor:
+    def _head_forward(self, noisy_images, timesteps, condition) -> Tensor:
         out = self.ctx.executors[self.HEAD].run(
             {"noisy_images": noisy_images, "timesteps": timesteps, "condition": condition})
         return self._require(out, self.HEAD)
 
-    def _acoustic_decode(self, scaled_np) -> Optional[NBXTensor]:
-        latents = NBXTensor.from_numpy(scaled_np.astype(np.float32))
+    def _acoustic_decode(self, scaled_np) -> Optional[Tensor]:
+        latents = Tensor.from_numpy(scaled_np.astype(np.float32))
         out = self.ctx.executors[self.ACOUSTIC_TOK].run({"latents": latents})
         return self._primary(out)
 
-    def _semantic_encode(self, waveform_chunk) -> NBXTensor:
+    def _semantic_encode(self, waveform_chunk) -> Tensor:
         out = self.ctx.executors[self.SEMANTIC_TOK].run({"input_values": waveform_chunk})
         return self._require(out, self.SEMANTIC_TOK)
 
-    def _connector(self, comp_name, x_2d_np) -> NBXTensor:
-        x = NBXTensor.from_numpy(np.asarray(x_2d_np).astype(np.float32))
+    def _connector(self, comp_name, x_2d_np) -> Tensor:
+        x = Tensor.from_numpy(np.asarray(x_2d_np).astype(np.float32))
         out = self.ctx.executors[comp_name].run({"x": x})
         return self._require(out, comp_name)
 
     # ─── helpers ───────────────────────────────────────────────────────────────
-    def _require(self, out, comp_name: str) -> NBXTensor:
+    def _require(self, out, comp_name: str) -> Tensor:
         t = self._primary(out)
         if t is None:
             raise RuntimeError(f"ZERO FALLBACK: {comp_name} produced no tensor output.")
@@ -526,14 +521,14 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
     @staticmethod
     def _primary(out):
-        if isinstance(out, NBXTensor):
+        if isinstance(out, Tensor):
             return out
         if isinstance(out, dict):
             for k in ("last_hidden_state", "output", "output_0"):
-                if k in out and isinstance(out[k], NBXTensor):
+                if k in out and isinstance(out[k], Tensor):
                     return out[k]
             for v in out.values():
-                if isinstance(v, NBXTensor):
+                if isinstance(v, Tensor):
                     return v
             return None
         return out

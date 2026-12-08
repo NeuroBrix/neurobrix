@@ -19,6 +19,8 @@ import pytest
 from neurobrix.pytorch.prism import expert_topology as pt_topo, solver as pt_solver
 from neurobrix.triton.prism import expert_topology as tr_topo, solver as tr_solver
 
+pytestmark = pytest.mark.usefixtures("branch_side")   # the streamed plan prices its pieces' constants from vendor files (tests/conftest.py)
+
 MB = 1024 * 1024
 LAYERS, EXPERTS, TOP_K, EXPERT_MB = 24, 64, 6, 8          # 12 288 MB of routed experts
 WEIGHT_MB, HOST_MB = 14_000, 8_000                         # every weight over the host budget
@@ -449,10 +451,11 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
             def _stream(*a, **kw):
                 s._layer_stream_window_bytes = int(4_000 * MB)
                 s._layer_stream_partitions = {
-                    "aux": SimpleNamespace(segments=[SimpleNamespace(first_op="0", last_op="1", weight_bytes=6_000 * MB, weight_names=["w"])], chunks=[], swapped=False, resident=[], total_weight_bytes=6_000 * MB),
-                    "lm": SimpleNamespace(segments=[SimpleNamespace(first_op="0", last_op="1", weight_bytes=WEIGHT_MB * MB, weight_names=["w"])], chunks=[], swapped=False, resident=[], total_weight_bytes=WEIGHT_MB * MB),
+                    "aux": SimpleNamespace(segments=[SimpleNamespace(index=0, first_op="0", last_op="1", op_count=2, weight_bytes=6_000 * MB, weight_names=["w"])], chunks=[], swapped=False, resident=[], total_weight_bytes=6_000 * MB),
+                    "lm": SimpleNamespace(segments=[SimpleNamespace(index=0, first_op="0", last_op="1", op_count=2, weight_bytes=WEIGHT_MB * MB, weight_names=["w"])], chunks=[], swapped=False, resident=[], total_weight_bytes=WEIGHT_MB * MB),
                 }
                 s._layer_stream_graphs = {}
+                s._layer_stream_cut_graphs = {"aux": {"tensors": {}, "execution_order": ["0", "1"], "ops": {op: {"op_type": "aten::add", "input_tensor_ids": [], "output_tensor_ids": [], "attributes": {}} for op in ("0", "1",)}}, "lm": {"tensors": {}, "execution_order": ["0", "1"], "ops": {op: {"op_type": "aten::add", "input_tensor_ids": [], "output_tensor_ids": [], "attributes": {}} for op in ("0", "1",)}}}
                 s._layer_stream_moe = {}
                 s._layer_stream_tilings = {}
                 return {"aux": ("cuda:0", {}), "lm": ("cuda:0", {})}, s._prepare_devices(profile)

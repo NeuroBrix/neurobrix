@@ -28,11 +28,11 @@ CARD = 16 * 2**30
 
 def test_the_door_prices_in_and_out_against_the_capacity_prism_plans_against():
     with pytest.raises(H.KeyTooLargeForClass) as e:
-        AC._room(CARD).refuse([((KEY[0], KEY[1]), "fp32"), ((KEY[0], KEY[1]), "fp32")], "rms_norm_forward_kernel")
+        AC._room(CARD).refuse([((KEY[0], KEY[1]), "fp32"), ((KEY[0], KEY[1]), "fp32")], "rmsnorm.forward")
     assert e.value.asked == 2 * KEY[0] * KEY[1] * 4 and e.value.asked < CARD   # under the whole card ...
     assert e.value.usable < e.value.asked and e.value.card == CARD             # ... over what a plan holds
     assert AC.oversize_for_class(e.value) == (e.value.asked, CARD)
-    AC._room(CARD).refuse([((1024, 128), "fp32"), ((1024, 128), "fp32")], "rms_norm_forward_kernel")   # fits
+    AC._room(CARD).refuse([((1024, 128), "fp32"), ((1024, 128), "fp32")], "rmsnorm.forward")   # fits
 
 
 def test_the_register_round_trips_and_refuses_a_line_it_cannot_read(tmp_path):
