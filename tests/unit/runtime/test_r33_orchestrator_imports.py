@@ -45,7 +45,7 @@ ORCHESTRATOR_MODULES = [
     "neurobrix.pytorch.prism",
     "neurobrix.pytorch.prism.solver",
     "neurobrix.pytorch.strategies.zero3",
-    "neurobrix.core.runtime.graph.tensor_resolver",
+    "neurobrix.pytorch.core.runtime.graph.tensor_resolver",
     "neurobrix.core.runtime.graph.execution_context",
     "neurobrix.core.components",
     "neurobrix.core.components.base",

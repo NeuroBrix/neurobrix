@@ -12,7 +12,7 @@ ZERO FALLBACK: Uses safe defaults for LLM sampling since they're user preference
 """
 import torch
 from abc import ABC, abstractmethod
-from neurobrix.core.device_utils import device_multinomial
+from neurobrix.pytorch.core.device_utils import device_multinomial
 from typing import Dict, Any, Optional
 from neurobrix.core.module.autoregressive.samplers import SamplerConfig  # this file's pure names: one object, shared state
 

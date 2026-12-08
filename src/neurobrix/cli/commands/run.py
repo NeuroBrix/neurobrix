@@ -640,8 +640,7 @@ def compiled_sampler(execution_mode):
     """The compiled branch's device-peak sampler where its runtime keeps no peak (MPS), started; None elsewhere."""
     if execution_mode not in ("compiled", "sequential"):
         return None
-    from neurobrix.core.device_utils import sampled_device_peak
-    return sampled_device_peak()
+    return _branch_door.module("core", "device_utils", mode=execution_mode).sampled_device_peak()
 
 
 def _replan_consent(args, hw_profile) -> dict:

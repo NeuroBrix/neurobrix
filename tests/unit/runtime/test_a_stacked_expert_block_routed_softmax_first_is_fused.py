@@ -265,7 +265,8 @@ def native_engine(uid, op, env):
     ex = GraphExecutor.__new__(GraphExecutor)
     ex._ctx = SimpleNamespace(tensor_store=dict(env), tensors_metadata=_native_meta[0],
                               weights={})
-    return ex._execute_moe_fused_native(op)
+    from neurobrix.pytorch.core.runtime.graph_executor_torch import execute_moe_fused
+    return execute_moe_fused(ex, op)
 
 
 _native_meta = [None]

@@ -26,7 +26,7 @@ import pytest
 import torch
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-from neurobrix.core.runtime.graph_executor import GraphExecutor
+from neurobrix.pytorch.core.runtime.graph_executor_torch import check_nan_inf
 from neurobrix.kernels.classification import OpExecution
 
 
@@ -36,7 +36,7 @@ class _Ctx:
 
 
 class _Stub:
-    """Minimal surface _check_nan_inf reads (called unbound)."""
+    """Minimal surface check_nan_inf reads (the executor it takes as `self`)."""
 
     def __init__(self, op_outputs):
         self._ctx = _Ctx(op_outputs)
@@ -44,7 +44,7 @@ class _Stub:
 
 def _check(op_uid, op_type, out, exec_type=OpExecution.TRITON):
     stub = _Stub({op_uid: [out]})
-    GraphExecutor._check_nan_inf(stub, op_uid, op_type, exec_type)
+    check_nan_inf(stub, op_uid, op_type, exec_type)
 
 
 def test_clean_output_passes():

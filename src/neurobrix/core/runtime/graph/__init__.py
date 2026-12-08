@@ -5,8 +5,9 @@ Extracted from GraphExecutor for clarity and testability.
 
 Components:
 - ExecutionContext: Shared state dataclass for a single run()
-- TensorResolver: Tensor resolution from DAG to live tensors
 - CompiledSequence: Pre-compiled execution sequence (GraphVM Lite)
+
+The tensor resolver of the PyTorch run is the PyTorch branch's (pytorch/core/runtime/graph/tensor_resolver.py).
 
 Op dispatch:
 - kernels/dispatch.py: Triton kernel dispatch (--triton mode)
@@ -15,7 +16,6 @@ Op dispatch:
 """
 
 from .execution_context import ExecutionContext
-from .tensor_resolver import TensorResolver
 from neurobrix import branch_door
 # The compiled sequence is the ATen branch's hot loop; it resolves on
 # request so the shared executor imports this package without torch (R33).
@@ -30,7 +30,6 @@ def __getattr__(name):
 
 __all__ = [
     "ExecutionContext",
-    "TensorResolver",
     "CompiledSequence",
     "CompiledOp",
     "TensorSlot",

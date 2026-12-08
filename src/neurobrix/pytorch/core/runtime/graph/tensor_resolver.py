@@ -1,5 +1,6 @@
 """
-Tensor Resolver - Resolve tensor IDs to live torch.Tensors.
+Tensor Resolver - Resolve tensor IDs to live torch.Tensors (the PyTorch branch's: built by the executor's
+compiled / sequential run only, `pytorch/core/runtime/graph_executor_torch.py`).
 
 Extracted from GraphExecutor for clarity and testability.
 
@@ -14,31 +15,28 @@ ZERO FALLBACK: Missing tensors raise explicit errors.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-
-
-def to_card(*args, **kwargs):
-    """SEP-b: `neurobrix.pytorch.core.runtime.card_handoff.to_card`, read through the branch door at the call
-    (this common module imports no branch at its top)."""
-    from neurobrix import branch_door
-    return getattr(branch_door.library("neurobrix.pytorch.core.runtime.card_handoff"), "to_card")(*args, **kwargs)
-
-
-from typing import Dict, List, Any, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from neurobrix.core.runtime import symexpr as _symexpr
-from neurobrix import branch_door as _branch_door
 from neurobrix.core.dtype.entry_width import enters_at_built_width
+from neurobrix.pytorch.core.runtime.card_handoff import to_card
+from neurobrix.pytorch import dtype_rules as _dtypes
 
 if TYPE_CHECKING:
-    from .execution_context import ExecutionContext
+    from neurobrix.core.runtime.graph.execution_context import ExecutionContext
 
 
 def _parse_dtype(dtype_str, compute_dtype=None):
-    """The PyTorch branch's one parse of a graph dtype (`pytorch/core/dtype/config.parse_dtype`), read at the call."""
-    return _branch_door.names("core", "dtype.config", "parse_dtype", mode="compiled")[0](dtype_str, compute_dtype)
+    """This branch's one parse of a graph dtype (`pytorch/core/dtype/config.parse_dtype`), imported at the call: the
+    resolver imports without torch."""
+    from neurobrix.pytorch.core.dtype.config import parse_dtype
+    return parse_dtype(dtype_str, compute_dtype)
+
+
+def _is_seam_tensor(meta) -> bool:
+    """Whether `meta` names a seam tensor (a streamed piece's input, `pytorch/prism/layer_partition.is_seam_tensor`)."""
+    from neurobrix.pytorch.prism.layer_partition import is_seam_tensor
+    return is_seam_tensor(meta)
 
 
 class TensorResolver:
@@ -84,7 +82,7 @@ class TensorResolver:
         Raises:
             RuntimeError: If tensor cannot be resolved
         """
-        torch = _branch_door.library("torch")  # the ATen branch's path
+        import torch
         # 1. Check if already in store (op outputs, cached weights/inputs)
         if tensor_id in self._ctx.tensor_store:
             return self._ctx.tensor_store[tensor_id]
@@ -189,7 +187,7 @@ class TensorResolver:
         Returns:
             Normalized torch.Tensor
         """
-        torch = _branch_door.library("torch")  # the ATen branch's path
+        import torch
         tensor = self.resolve(tensor_id)
 
         if not isinstance(tensor, torch.Tensor):
@@ -229,8 +227,7 @@ class TensorResolver:
         _is_op_output = _meta_align.get("producer_op_uid") is not None
         # A SEAM tensor looks like a leaf (no producer inside the piece) but is an op output of the
         # previous piece: exactly the intermediate this guard exists to leave alone.
-        is_seam_tensor = _branch_door.names("prism", "layer_partition", "is_seam_tensor")[0]
-        if tensor.is_floating_point() and not _is_op_output and not is_seam_tensor(_meta_align):
+        if tensor.is_floating_point() and not _is_op_output and not _is_seam_tensor(_meta_align):
             prism_dtype = self._ctx.dtype
             if prism_dtype is not None:
                 # If tensor is in graph's half-precision but Prism wants different half,
@@ -335,9 +332,10 @@ class TensorResolver:
         Returns:
             List of normalized tensors
         """
+        import torch
         result = []
         for t in tensors:
-            if not is_torch_tensor(t):
+            if not isinstance(t, torch.Tensor):
                 result.append(t)
                 continue
 
@@ -379,8 +377,7 @@ class TensorResolver:
                 # A seam tensor (a streamed piece's input) arrives in the dtype its producing op
                 # gave it, as inside the whole graph; casting it to the compute dtype narrowed an
                 # fp32 island (R30 mirror of TritonDtypeEngine._target_dtype_for_input).
-                is_seam_tensor = _branch_door.names("prism", "layer_partition", "is_seam_tensor")[0]
-                if is_seam_tensor(tensor_info):
+                if _is_seam_tensor(tensor_info):
                     return None
                 dtype_str = tensor_info.get("dtype")
                 if dtype_str:
@@ -396,7 +393,6 @@ class TensorResolver:
                         if graph_dtype.is_floating_point:
                             # Wider than the graph's OWN parameters (core/dtype/entry_width): a model built
                             # float32 throughout is at its width, not wider (orpheus-3b, 2026-10-18).
-                            _dtypes = _branch_door.library("neurobrix.pytorch", "dtype_rules")   # the ATen branch's path
                             if not enters_at_built_width(graph_dtype.itemsize, self._ctx.dtype.itemsize, tensors, _dtypes().itemsize):
                                 return self._ctx.dtype  # Prism dtype
                             return graph_dtype
@@ -423,7 +419,7 @@ class TensorResolver:
         Returns:
             Resolved argument value
         """
-        torch = _branch_door.library("torch")  # the ATen branch's path
+        import torch
         if not isinstance(arg_info, dict):
             return arg_info
 
@@ -686,11 +682,7 @@ class TensorResolver:
 
         elif arg_type == "layout":
             val = arg_info.get("value", "torch.strided")
-            if "strided" in val:
-                return torch.strided
-            elif "sparse_coo" in val:
-                return torch.sparse_coo
-            return torch.strided
+            return torch.sparse_coo if "sparse_coo" in val and "strided" not in val else torch.strided
 
         elif arg_type == "unknown":
             # Some builds serialize standard torch enum/format singletons with
@@ -700,7 +692,7 @@ class TensorResolver:
             # it directly. This unblocks ops like `aten::clone(memory_format=
             # torch.contiguous_format)` whose kwarg lands in this branch when
             # an op_uid interceptor forces kwargs resolution in sequential
-            # mode (see graph_executor._execute_native_op). The strict raise
+            # mode (see graph_executor_torch.execute_native_op). The strict raise
             # is preserved for genuinely unknown values.
             val = arg_info.get("value")
             if isinstance(val, str) and val.startswith("torch."):

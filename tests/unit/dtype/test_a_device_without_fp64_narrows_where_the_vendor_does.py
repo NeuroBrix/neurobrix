@@ -21,7 +21,6 @@ import io
 
 import pytest
 import torch
-import yaml
 
 from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
@@ -99,7 +98,7 @@ def test_a_float64_to_copy_target_lands_in_the_device_s_widest(stores_fp64, expe
 def test_a_float64_constant_loads_onto_mps():
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     ex = GraphExecutor.__new__(GraphExecutor)
-    ex.device, ex._weights = "mps", {}
+    ex.device, ex._weights, ex.mode = "mps", {}, "compiled"
     ex._dtype_engine = DtypeEngine(torch.float32, graph_dtype=torch.float32,
                                    hardware=("apple", "apple_m4_pro"), device="mps")
     ex._placement_torch_dtype = lambda: torch.float32

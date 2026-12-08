@@ -76,7 +76,8 @@ def _executor_run(hardware, device):
     record = {"op_type": "aten::arange", "output_tensor_ids": ["aten.arange::25::out_0"],
               "attributes": {k: v for k, v in _ARANGE.items() if k != "output_dtypes"},
               "output_dtypes": _ARANGE["output_dtypes"]}
-    ex._execute_native_op("aten.arange::25", record, "aten::arange")
+    from neurobrix.pytorch.core.runtime.graph_executor_torch import execute_native_op
+    execute_native_op(ex, "aten.arange::25", record, "aten::arange")
     return stored["aten.arange::25"]
 
 

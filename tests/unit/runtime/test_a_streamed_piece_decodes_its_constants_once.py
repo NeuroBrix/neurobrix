@@ -122,7 +122,7 @@ def _release(ex: GraphExecutor, mode: str) -> None:
     st.release_host_tier(COMP)
 
 
-@pytest.mark.parametrize("mode", ["triton", "native"])
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
 def test_a_piece_decodes_its_constants_once_over_n_passes(mode, decodes, placed):
     ex = _executor(mode)
     for _ in range(N_PASSES):
@@ -132,7 +132,7 @@ def test_a_piece_decodes_its_constants_once_over_n_passes(mode, decodes, placed)
     assert set(ex._weights) == set(CONSTS)
 
 
-@pytest.mark.parametrize("mode", ["triton", "native"])
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
 def test_the_placed_constants_are_byte_equal_pass_after_pass_and_to_a_fresh_decode(mode, decodes, placed):
     ex = _executor(mode)
     ex._load_constants_from_graph()
@@ -146,13 +146,13 @@ def test_the_placed_constants_are_byte_equal_pass_after_pass_and_to_a_fresh_deco
 
 
 def test_a_host_placement_never_hands_out_the_kept_host_form(decodes):
-    ex = _executor("native")
+    ex = _executor("compiled")
     ex._load_constants_from_graph()
     kept = {id(v) for v in ex.decoded_constants.values()}
     assert not kept & {id(w) for w in ex._weights.values()}
 
 
-@pytest.mark.parametrize("mode", ["triton", "native"])
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
 def test_the_release_of_the_host_tier_gives_thedecoded_constants_back(mode, decodes, placed):
     ex = _executor(mode)
     ex._load_constants_from_graph()
@@ -164,7 +164,7 @@ def test_the_release_of_the_host_tier_gives_thedecoded_constants_back(mode, deco
     assert len(decodes) == 2 * len(CONSTS)      # the next pass decodes again
 
 
-@pytest.mark.parametrize("mode", ["triton", "native"])
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
 def test_an_executor_that_is_not_a_piece_keeps_nothing(mode, decodes, placed):
     ex = _executor(mode, piece=False)
     ex._load_constants_from_graph()
@@ -201,7 +201,7 @@ def _chunked(mode: str):
     return piece, [holder, *passes]
 
 
-@pytest.mark.parametrize("mode", ["triton", "native"])
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
 def test_a_sliced_stretch_decodes_once_and_keeps_one_copy_for_its_passes(mode, decodes, placed):
     """Every pass of a sliced stretch loads at every run of it, over the same constants as its holder: they are the
     holder's to keep, one decoded copy for the stretch, not one per pass."""
@@ -218,7 +218,7 @@ def test_a_sliced_stretch_decodes_once_and_keeps_one_copy_for_its_passes(mode, d
     assert all(_form(ex) == _form(fresh) for ex in executors)
 
 
-@pytest.mark.parametrize("mode", ["triton", "native"])
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
 def test_the_release_of_the_host_tier_reaches_every_executor_of_a_sliced_stretch(mode, decodes, placed):
     piece, executors = _chunked(mode)
     for ex in executors:
