@@ -672,7 +672,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: --mode audio on a build without "
                     "topology.flow.speech (P-OMNI-GEN speech leg).")
-            _tap = _joined_tap(_tap_rows, Tensor.cat)
+            _tap = _joined_tap(_tap_rows, nbxtensor.cat)
             from neurobrix.triton.flow.speech import SpeechLeg
             SpeechLeg(self).run({
                 "input_ids": (list(prefix_ids)
@@ -725,7 +725,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         from neurobrix.triton.flow.speech_cfm import SpeechCFMLeg
         SpeechCFMLeg(self).run({
             "full_ids": list(ids) + list(generated_ids),
-            "lm_hidden": kept_rows.joined(Tensor.cat),
+            "lm_hidden": kept_rows.joined(nbxtensor.cat),
             **extra,
         })
 
