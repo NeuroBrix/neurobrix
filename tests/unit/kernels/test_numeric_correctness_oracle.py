@@ -72,15 +72,15 @@ except ModuleNotFoundError:  # script-mode under a pytest-less GPU venv
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 # Declared bound for fp16-in / fp32-accumulate attention. See the
 # derivation in the module docstring. Widening this is a change to the
 # contract and needs its own justification, not a passing test.
 ATTENTION_FP16_REL_BOUND = 2e-03
 
-_NP = {NBXDtype.float32: (np.float32, 4), NBXDtype.float16: (np.float16, 2)}
+_NP = {DType.float32: (np.float32, 4), DType.float16: (np.float16, 2)}
 
 
 def _has_gpu() -> bool:
@@ -122,7 +122,7 @@ def _relative_error(B, H, T, D, causal=True, seed=0):
     qn = rng.standard_normal((B, H, T, D)).astype(np.float16)
     kn = rng.standard_normal((B, H, T, D)).astype(np.float16)
     vn = rng.standard_normal((B, H, T, D)).astype(np.float16)
-    q, k, v = (NBXTensor.from_numpy(x) for x in (qn, kn, vn))
+    q, k, v = (Tensor.from_numpy(x) for x in (qn, kn, vn))
     # This helper BUILT kn as (B, H, T, D), so K is in standard layout and
     # the caller is the one who knows it. The wrapper refuses to infer the
     # layout when T == D, because both layouts have the same shape there and

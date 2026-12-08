@@ -7,7 +7,7 @@ import pytest
 
 
 class _HostNBXTensor:
-    """Host stand-in for NBXTensor supporting select, unsqueeze, contiguous, to, and numpy."""
+    """Host stand-in for Tensor supporting select, unsqueeze, contiguous, to, and numpy."""
 
     def __init__(self, arr, device_idx: int = 0):
         self._arr = np.asarray(arr)
@@ -125,7 +125,7 @@ def test_triton_encoder_decoder_runs_head_component_proj_out_and_transfers_devic
     monkeypatch.setattr(rules, "sampler_config", lambda *a, **k: {})
     monkeypatch.setattr(rules, "enforce_sampling_support", lambda *a, **k: None)
     monkeypatch.setattr(flow, "_effective_sampling", lambda ctx, d: ({}, set()))
-    monkeypatch.setattr(flow, "NBXTensor", _HostNBXTensor)
+    monkeypatch.setattr(flow, "Tensor", _HostNBXTensor)
     monkeypatch.setattr(flow._nbx_device, "select", lambda idx: None)
     transfers = []
     monkeypatch.setattr(

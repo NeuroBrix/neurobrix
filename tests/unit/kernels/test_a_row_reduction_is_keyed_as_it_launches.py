@@ -16,11 +16,11 @@ if not torch.cuda.is_available():
 
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
 from nbxtensor.ops import wrappers as W  # noqa: E402
-from nbxtensor.tensor import NBXTensor  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor  # noqa: E402
+from nbxtensor import DType
 from nbxtensor.ops.autotune_cache import key_of  # noqa: E402
 
-F32, F16 = NBXDtype.float32, NBXDtype.float16
+F32, F16 = DType.float32, DType.float16
 _FN = {"mean": "mean_wrapper", "sum": "sum_wrapper", "amax": "amax_wrapper"}
 
 
@@ -29,7 +29,7 @@ class _Launched(Exception):
 
 
 def _t(a, dt):
-    x = NBXTensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32)).to("cuda")
     return x if dt == F32 else x.to(dt)
 
 

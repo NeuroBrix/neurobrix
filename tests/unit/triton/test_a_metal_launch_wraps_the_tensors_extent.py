@@ -35,10 +35,10 @@ N = K = 3072
 
 
 def _bf16(rng, shape):
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     a = rng.standard_normal(shape, dtype=np.float32) * 0.1
-    return NBXTensor.from_numpy((a.view(np.uint32) >> 16).astype(np.uint16), dtype=NBXDtype.bfloat16)
+    return Tensor.from_numpy((a.view(np.uint32) >> 16).astype(np.uint16), dtype=DType.bfloat16)
 
 
 def _ms_per_launch(fn, n=60):
@@ -56,11 +56,11 @@ def _ms_per_launch(fn, n=60):
 @pytest.fixture(scope="module")
 def placed():
     _metal_or_skip()
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     rng = np.random.default_rng(0)
     own, vec = _bf16(rng, (N, K)), _bf16(rng, (K,))
-    block = NBXTensor.empty((1 << 30) // 2, device=own.device, dtype=NBXDtype.bfloat16)   # 1 GiB
+    block = Tensor.empty((1 << 30) // 2, device=own.device, dtype=DType.bfloat16)   # 1 GiB
     view = block.narrow(0, 0, N * K).view(N, K)                                           # at the block's START
     view.copy_(own)
     yield own, view, vec, block

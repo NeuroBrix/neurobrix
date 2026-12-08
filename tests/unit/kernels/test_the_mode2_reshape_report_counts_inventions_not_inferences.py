@@ -11,7 +11,7 @@ set never created the report file).
 This is the same instrument at the site mode 2 actually reaches, with the same record and the
 same two-way check: it fires on an invention (a target with no -1 whose element count does
 not match its input) and stays silent on an inference, on an exact match, and when the
-variable is unset. A 1-D target is NOT exempt here: `NBXTensor.view` does not validate numel,
+variable is unset. A 1-D target is NOT exempt here: `Tensor.view` does not validate numel,
 so a wrong 1-D length is an invention too.
 
 Runnable: PYTHONPATH=src python3 -m pytest \

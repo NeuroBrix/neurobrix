@@ -12,7 +12,7 @@ import pytest
 
 torch = pytest.importorskip("torch")                       # the oracle only: torch.nn.functional.pad
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.ops import wrappers as W  # noqa: E402
 from nbxtensor.ops import shape_wrappers as _nbx_shape_wrappers  # the family the moved names live in (M2 split)
@@ -35,7 +35,7 @@ CASES = [
 def test_the_pad_is_torch_s_and_allocates_its_output_only(shape, pad, value):
     x = torch.randn(*shape, dtype=torch.float32)
     want = torch.nn.functional.pad(x, pad, value=value)
-    nx = NBXTensor.from_numpy(x.numpy()).to_cuda()
+    nx = Tensor.from_numpy(x.numpy()).to_cuda()
     DA.release_cached()
     DA.reset_bytes_peak(0)
     before = DA.bytes_in_use(0)

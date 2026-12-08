@@ -12,9 +12,9 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from nbxtensor.ops.oracles.fp64 import delta_rule_oracle
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from neurobrix.core.runtime.graph.gated_delta_rule_fusion import (
     FUSED_OP,
     detect_and_fuse_gated_delta_rule,
@@ -187,12 +187,12 @@ def test_recurrent_state_continuity_prefill_plus_decode():
 
 
 def test_triton_refuses_cpu_nbxtensor_and_numpy_zero_fallback():
-    """Triton branch must explicitly refuse CPU NBXTensor and NumPy ndarray (ZERO FALLBACK)."""
-    q_cpu = NBXTensor.empty_cpu((1, 4, 2, 16))
-    k_cpu = NBXTensor.empty_cpu((1, 4, 2, 16))
-    v_cpu = NBXTensor.empty_cpu((1, 4, 4, 16))
-    g_cpu = NBXTensor.empty_cpu((1, 4, 4))
-    b_cpu = NBXTensor.empty_cpu((1, 4, 4))
+    """Triton branch must explicitly refuse CPU Tensor and NumPy ndarray (ZERO FALLBACK)."""
+    q_cpu = Tensor.empty_cpu((1, 4, 2, 16))
+    k_cpu = Tensor.empty_cpu((1, 4, 2, 16))
+    v_cpu = Tensor.empty_cpu((1, 4, 4, 16))
+    g_cpu = Tensor.empty_cpu((1, 4, 4))
+    b_cpu = Tensor.empty_cpu((1, 4, 4))
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         execute_gated_delta_rule(q_cpu, k_cpu, v_cpu, g_cpu, b_cpu)
@@ -201,13 +201,13 @@ def test_triton_refuses_cpu_nbxtensor_and_numpy_zero_fallback():
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         execute_gated_delta_rule(q_np, k_np, v_np, g_np, b_np)
 
-    # Also refuse CPU state even when primary operands look like GPU NBXTensors
+    # Also refuse CPU state even when primary operands look like GPU Tensors
     gpu_q = SimpleNamespace(shape=(1, 4, 2, 16), is_cpu=False, _device="cuda")
     gpu_k = SimpleNamespace(shape=(1, 4, 2, 16), is_cpu=False, _device="cuda")
     gpu_v = SimpleNamespace(shape=(1, 4, 4, 16), is_cpu=False, _device="cuda")
     gpu_g = SimpleNamespace(shape=(1, 4, 4), is_cpu=False, _device="cuda")
     gpu_b = SimpleNamespace(shape=(1, 4, 4), is_cpu=False, _device="cuda")
-    s_cpu = NBXTensor.empty_cpu((1, 4, 16, 16))
+    s_cpu = Tensor.empty_cpu((1, 4, 16, 16))
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         execute_gated_delta_rule(gpu_q, gpu_k, gpu_v, gpu_g, gpu_b, s_cpu)
 
@@ -240,7 +240,7 @@ def test_triton_delegates_to_nbxtensor_gated_delta_rule_op(monkeypatch):
         "qk_l2norm": True,
         "eps": 1e-6,
         "scale": pytest.approx(16 ** -0.5),
-        "compute_dtype": NBXDtype.float32,
+        "compute_dtype": DType.float32,
     }
 
     out, state_out = execute_gated_delta_rule(
@@ -256,7 +256,7 @@ def test_triton_delegates_to_nbxtensor_gated_delta_rule_op(monkeypatch):
         "qk_l2norm": False,
         "eps": 1e-5,
         "scale": 0.25,
-        "compute_dtype": NBXDtype.float32,
+        "compute_dtype": DType.float32,
     }
 
 

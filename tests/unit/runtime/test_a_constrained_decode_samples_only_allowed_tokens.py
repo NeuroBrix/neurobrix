@@ -47,16 +47,16 @@ def test_the_compiled_generator_samples_only_allowed_tokens():
 
 
 def test_the_triton_generator_samples_only_allowed_tokens():
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import DType
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     if DeviceAllocator.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
         pytest.skip("no accelerator on this machine")
-    NBXTensor.zeros((1,), dtype=NBXDtype.float32, device="cuda:0")
+    Tensor.zeros((1,), dtype=DType.float32, device="cuda:0")
     from neurobrix.triton.generator import TritonGenerator
     g = TritonGenerator(_config())
     g.set_generation_params(device_idx=0)
     g.constraint = Fake()
     rng = np.random.default_rng(1)
-    toks = [int(g.step(NBXTensor.from_numpy(_logits(rng)), i)[0].item()) for i in range(20)]
+    toks = [int(g.step(Tensor.from_numpy(_logits(rng)), i)[0].item()) for i in range(20)]
     assert set(toks) <= set(ALLOWED) and g.constraint.seen == toks

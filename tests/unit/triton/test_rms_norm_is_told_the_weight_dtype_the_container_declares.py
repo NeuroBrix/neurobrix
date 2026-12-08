@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from neurobrix.triton.dtype import TritonDtypeEngine, declared_input_dtype, with_declared_weight_dtype
 
 
@@ -32,8 +32,8 @@ def _recorder():
 RECORD = {"op_type": "custom::rms_norm", "input_dtypes": ["float32", "bfloat16"], "output_dtypes": ["bfloat16"]}
 
 
-@pytest.mark.parametrize("declared,want", [("bfloat16", NBXDtype.bfloat16), ("torch.float16", NBXDtype.float16),
-                                           ("float32", NBXDtype.float32)])
+@pytest.mark.parametrize("declared,want", [("bfloat16", DType.bfloat16), ("torch.float16", DType.float16),
+                                           ("float32", DType.float32)])
 def test_the_declared_weight_dtype_is_read_from_the_op_record(declared, want):
     assert declared_input_dtype({"input_dtypes": ["float32", declared]}, 1) == want
 
@@ -49,35 +49,35 @@ def test_nothing_declared_passes_nothing(record):
 
 def test_wrap_op_passes_the_declared_weight_dtype_to_rms_norm():
     func, seen = _recorder()
-    eng = TritonDtypeEngine(NBXDtype.float32, stores_fp64=False)   # no AMP wrap: the binding alone is observed
+    eng = TritonDtypeEngine(DType.float32, stores_fp64=False)   # no AMP wrap: the binding alone is observed
     wrapped = eng.wrap_op("rms_norm", func, op_uid="rms_norm::0", op_record=RECORD)
     wrapped("x", "w", eps=1e-5)
-    assert seen["weight_dtype"] == NBXDtype.bfloat16
+    assert seen["weight_dtype"] == DType.bfloat16
 
 
 def test_the_binding_keeps_the_wrappers_markers_and_an_explicit_value_wins():
     func, seen = _recorder()
     bound = with_declared_weight_dtype(func, RECORD)
     assert bound._nbx_widens_on_load is False and bound.__name__ == "rms_norm"
-    bound("x", "w", weight_dtype=NBXDtype.float16)
-    assert seen["weight_dtype"] == NBXDtype.float16
+    bound("x", "w", weight_dtype=DType.float16)
+    assert seen["weight_dtype"] == DType.float16
 
 
 def test_another_op_is_not_told_a_weight_dtype():
     func, seen = _recorder()
-    eng = TritonDtypeEngine(NBXDtype.float32, stores_fp64=False)
+    eng = TritonDtypeEngine(DType.float32, stores_fp64=False)
     eng.wrap_op("layer_norm", func, op_uid="layer_norm::0", op_record=RECORD)("x", "w")
     assert "weight_dtype" not in seen
 
 
 def test_the_tiled_rms_norm_forwards_the_declared_weight_dtype(monkeypatch):
-    """The op-level tiling interceptor of rms_norm (Triton branch: an NBXTensor input) reaches the library's rms_norm
+    """The op-level tiling interceptor of rms_norm (Triton branch: a Tensor input) reaches the library's rms_norm
     with the declared dtype the wrap gave it."""
     import nbxtensor.ops.norm_wrappers as NW
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
     seen = {}
     monkeypatch.setattr(NW, "rms_norm", lambda x, w, eps, **kw: seen.update(kw) or x)
-    x = NBXTensor.__new__(NBXTensor)          # an NBXTensor instance, no device needed: the recorder never reads it
-    tiled_rms_norm_spatial(x, "w", 1e-5, tile_factor=2, weight_dtype=NBXDtype.bfloat16)
-    assert seen["weight_dtype"] == NBXDtype.bfloat16
+    x = Tensor.__new__(Tensor)          # a Tensor instance, no device needed: the recorder never reads it
+    tiled_rms_norm_spatial(x, "w", 1e-5, tile_factor=2, weight_dtype=DType.bfloat16)
+    assert seen["weight_dtype"] == DType.bfloat16

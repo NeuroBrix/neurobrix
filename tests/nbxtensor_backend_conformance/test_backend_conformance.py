@@ -10,8 +10,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 BACKENDS = ("cuda", "metal", "cpu")
 _NOT_HERE = {"cpu": "nbxtensor 0.0.1 has no CPU kernel backend (README, Hardware): host work runs with numpy"}
@@ -37,7 +37,7 @@ RNG = np.random.default_rng(20261029)
 
 
 def _t(a):
-    return NBXTensor.from_numpy(np.ascontiguousarray(a))
+    return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
 def _close(got, want, rtol, atol):
@@ -62,7 +62,7 @@ def test_a_device_copy_is_its_own_memory(backend):
 
 
 def test_zeros_are_zeros(backend):
-    z = NBXTensor.zeros((5, 7), NBXDtype.float32)          # the device in force
+    z = Tensor.zeros((5, 7), DType.float32)          # the device in force
     assert not z.numpy().any()
 
 

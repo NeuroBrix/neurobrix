@@ -44,23 +44,23 @@ import numpy as np
 import torch
 
 from nbxtensor.ops.dispatch import dispatch
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 from tools.nbx_torch_bridge import nbx_to_torch
 _TT = {"float32": torch.float32, "float16": torch.float16,
        "bfloat16": torch.bfloat16}
-_ND = {"float32": NBXDtype.float32, "float16": NBXDtype.float16,
-       "bfloat16": NBXDtype.bfloat16}
+_ND = {"float32": DType.float32, "float16": DType.float16,
+       "bfloat16": DType.bfloat16}
 # 1 ULP relative step: 2^-mantissa_bits  (fp16=10, bf16=7).
 _ULP_REL = {"float16": 2.0 ** -10, "bfloat16": 2.0 ** -7}
 
 
 def _nbx(arr):
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 def _nbx_dt(arr_f32, dt):
-    """fp32 numpy -> NBXTensor in the requested dtype (bf16 via Triton cast,
+    """fp32 numpy -> Tensor in the requested dtype (bf16 via Triton cast,
     no numpy bf16 dtype exists)."""
     t = _nbx(arr_f32.astype(np.float32))
     return t if dt == "float32" else t.to(_ND[dt])

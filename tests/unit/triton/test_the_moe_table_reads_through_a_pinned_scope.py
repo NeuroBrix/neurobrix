@@ -22,8 +22,8 @@ import pytest
 triton = pytest.importorskip("triton")
 import triton.language as tl  # noqa: E402
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType  # noqa: E402
+from nbxtensor import Tensor
 from nbxtensor.dtype.convert import bf16_bits_to_f32 as bf16_carrier_to_float32  # noqa: E402
 from nbxtensor.backend.launcher import launch  # noqa: E402
 from nbxtensor.ops.fused_moe import fused_moe_kernel  # noqa: E402
@@ -62,12 +62,12 @@ def test_the_grouped_moe_kernel_matches_fp64_through_a_pinned_table():
     rng = np.random.default_rng(7)
 
     a_bits = _bf16(rng.standard_normal((1, K)) * 0.05)
-    a = NBXTensor.from_numpy(a_bits, dtype=NBXDtype.bfloat16)
+    a = Tensor.from_numpy(a_bits, dtype=DType.bfloat16)
     experts, experts64 = [], []
     for _ in range(E):
         w = _bf16(rng.standard_normal((K, N)) * 0.05)
         experts64.append(_val(w))
-        experts.append(NBXTensor.from_numpy(w, dtype=NBXDtype.bfloat16))
+        experts.append(Tensor.from_numpy(w, dtype=DType.bfloat16))
 
     chosen = np.array([3, 17, 4, 29, 11, 0, 25, 8], dtype=np.int32)
     weights = rng.random(TOP_K).astype(np.float32)
@@ -78,21 +78,21 @@ def test_the_grouped_moe_kernel_matches_fp64_through_a_pinned_table():
     for s in range(TOP_K):
         sorted_ids[s * BM] = s
 
-    t_w = NBXTensor.from_numpy(weights)
-    t_sid = NBXTensor.from_numpy(sorted_ids)
-    t_eid = NBXTensor.from_numpy(chosen)
-    t_np = NBXTensor.from_numpy(np.array([EM], dtype=np.int32))
+    t_w = Tensor.from_numpy(weights)
+    t_sid = Tensor.from_numpy(sorted_ids)
+    t_eid = Tensor.from_numpy(chosen)
+    t_np = Tensor.from_numpy(np.array([EM], dtype=np.int32))
 
     a64 = _val(a_bits)
     oracle = np.stack([weights[s] * (a64[0] @ experts64[chosen[s]])
                        for s in range(TOP_K)])
 
     with drv.pinned_addresses(*experts):
-        tab = NBXTensor.from_numpy(np.zeros(E, dtype=np.int64))
+        tab = Tensor.from_numpy(np.zeros(E, dtype=np.int64))
         for e in range(E):
             launch(_capture, (1,), experts[e], tab, e)
-        c = NBXTensor.from_numpy(_bf16(np.zeros((TOP_K, N))),
-                                 dtype=NBXDtype.bfloat16)
+        c = Tensor.from_numpy(_bf16(np.zeros((TOP_K, N))),
+                                 dtype=DType.bfloat16)
         grid = (triton.cdiv(EM, BM) * triton.cdiv(N, BN),)
         launch(fused_moe_kernel.fn, grid, a, tab, c, t_w, t_sid, t_eid, t_np,
                N, K, EM, TOP_K, TOP_K, E, K, 1, N, 1, N, 1,

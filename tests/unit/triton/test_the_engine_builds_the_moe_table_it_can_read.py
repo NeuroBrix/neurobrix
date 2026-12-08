@@ -18,8 +18,8 @@ import pytest
 
 triton = pytest.importorskip("triton")
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType  # noqa: E402
+from nbxtensor import Tensor
 from nbxtensor.dtype.convert import bf16_bits_to_f32 as bf16_carrier_to_float32  # noqa: E402
 
 E, TOP_K, K, N = 32, 8, 1024, 512
@@ -55,7 +55,7 @@ def test_the_engine_table_matches_fp64_through_the_wrapper():
     rng = np.random.default_rng(11)
 
     a_bits = _bf16(rng.standard_normal((1, K)) * 0.05)
-    a = NBXTensor.from_numpy(a_bits, dtype=NBXDtype.bfloat16)
+    a = Tensor.from_numpy(a_bits, dtype=DType.bfloat16)
 
     # Engine convention: experts carry torch Linear layout [N, K] (out, in);
     # build_ptr_tables hands the kernel stride_bk=stride(1)=1,
@@ -65,7 +65,7 @@ def test_the_engine_table_matches_fp64_through_the_wrapper():
         for _ in range(E):
             wm = _bf16(rng.standard_normal((N, K)) * 0.05)
             f64.append(_val(wm))
-            nbx.append(NBXTensor.from_numpy(wm, dtype=NBXDtype.bfloat16))
+            nbx.append(Tensor.from_numpy(wm, dtype=DType.bfloat16))
         return nbx, f64
 
     gate_w, gate64 = _experts()
@@ -87,17 +87,17 @@ def test_the_engine_table_matches_fp64_through_the_wrapper():
     for s in range(TOP_K):
         sorted_ids[s * BM] = s
 
-    t_w = NBXTensor.from_numpy(weights)
-    t_sid = NBXTensor.from_numpy(sorted_ids)
-    t_eid = NBXTensor.from_numpy(chosen)
-    t_np = NBXTensor.from_numpy(np.array([EM], dtype=np.int32))
+    t_w = Tensor.from_numpy(weights)
+    t_sid = Tensor.from_numpy(sorted_ids)
+    t_eid = Tensor.from_numpy(chosen)
+    t_np = Tensor.from_numpy(np.array([EM], dtype=np.int32))
 
     a64 = _val(a_bits)
     oracle = np.stack([weights[s] * (a64[0] @ gate64[chosen[s]].T)
                        for s in range(TOP_K)])
 
-    out = NBXTensor.from_numpy(_bf16(np.zeros((TOP_K, N))),
-                               dtype=NBXDtype.bfloat16)
+    out = Tensor.from_numpy(_bf16(np.zeros((TOP_K, N))),
+                               dtype=DType.bfloat16)
     dev = 0
     _nbx_moe_wrappers.invoke_fused_moe(
         a, tables.gate_ptrs[dev], out, t_w, t_sid, t_eid, t_np,
@@ -131,7 +131,7 @@ def test_the_capability_answers_from_the_selected_driver():
 
 def test_an_address_without_a_pin_is_refused_not_guessed():
     drv = _metal_or_skip()
-    t = NBXTensor.from_numpy(np.zeros(16, dtype=np.float32))
+    t = Tensor.from_numpy(np.zeros(16, dtype=np.float32))
     with pytest.raises(RuntimeError, match="not under any pinned_addresses"):
         drv.pinned_gpu_address(t.data_ptr())
 
@@ -156,15 +156,15 @@ def test_the_pinned_authority_reads_across_command_buffers():
     vals = np.zeros((8, 64, 32), dtype=np.float32)
     for e in range(8):
         vals[e, 0, 0] = 100.0 + e
-    W = NBXTensor.from_numpy(vals)
+    W = Tensor.from_numpy(vals)
     views = [W.select(0, e) for e in range(8)]
     with drv.pinned_addresses(*views):
-        tab = NBXTensor.from_numpy(np.array(
+        tab = Tensor.from_numpy(np.array(
             [drv.pinned_gpu_address(v.data_ptr()) for v in views],
             dtype=np.int64))
         # force a command-buffer boundary between build and read
         _ = tab.numpy()
-        out = NBXTensor.from_numpy(np.zeros(8, dtype=np.float32))
+        out = Tensor.from_numpy(np.zeros(8, dtype=np.float32))
         launch(_read_first, (1,), tab, out, E=8)
         got = out.numpy()
     assert list(got) == [100.0 + e for e in range(8)], got
@@ -176,9 +176,9 @@ def test_the_resolver_slices_stacked_experts_by_the_built_law():
     the mm output's last dim)."""
     from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
     E, F, H = 4, 3, 5
-    w_in = NBXTensor.from_numpy(
+    w_in = Tensor.from_numpy(
         np.arange(E * 2 * F * H, dtype=np.float32).reshape(E, 2 * F, H))
-    w_out = NBXTensor.from_numpy(
+    w_out = Tensor.from_numpy(
         np.arange(E * H * F, dtype=np.float32).reshape(E, H, F) * -1.0)
     attrs = {"stacked_experts": {"input_linear_tid": "in", "output_linear_tid": "out",
                                  "ffn_dim": F, "input_linear_in_axis": 1,

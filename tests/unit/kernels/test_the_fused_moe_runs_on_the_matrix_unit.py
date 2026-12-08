@@ -36,8 +36,8 @@ pytestmark = pytest.mark.skipif(not _card_with_unit(), reason="needs a device wh
 @pytest.mark.parametrize("tile", [0, -1])     # the profile's first and last mm rows
 def test_parity_with_the_oracle(T, top_k, E, K, N, mul, divide, tile):
     import triton
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from nbxtensor.ops.matrix_units import matrix_unit
     from nbxtensor.ops.matmul_m8n8k4 import mm_layouts
     from nbxtensor.ops.fused_moe_m8n8k4 import fused_moe_m8n8k4_kernel
@@ -51,15 +51,15 @@ def test_parity_with_the_oracle(T, top_k, E, K, N, mul, divide, tile):
     ws = [(rng.standard_normal((N, K)) * 0.05).astype(np.float16) for _ in range(E)]
     route = rng.integers(0, E, size=nv).astype(np.int64)
     score = rng.random(nv).astype(np.float16)
-    wt = [NBXTensor.from_numpy(w) for w in ws]
-    ptrs = NBXTensor.from_numpy(np.array([t.data_ptr() for t in wt], dtype=np.int64))
-    sids, eids, npad = moe_align_block_size(NBXTensor.from_numpy(route), BM, E, DeviceAllocator.get_device())
+    wt = [Tensor.from_numpy(w) for w in ws]
+    ptrs = Tensor.from_numpy(np.array([t.data_ptr() for t in wt], dtype=np.int64))
+    sids, eids, npad = moe_align_block_size(Tensor.from_numpy(route), BM, E, DeviceAllocator.get_device())
     EM = int(sids.shape[0])
-    out = NBXTensor.from_numpy(np.full((nv + 7, N), np.nan, dtype=np.float16))       # 7 rows no pair may write
+    out = Tensor.from_numpy(np.full((nv + 7, N), np.nan, dtype=np.float16))       # 7 rows no pair may write
     lay = mm_layouts(BM // 16, BN // 16, WM, WN, BK, True)
     grid = (triton.cdiv(EM, BM) * triton.cdiv(N, BN),)
-    a = NBXTensor.from_numpy(x)
-    fused_moe_m8n8k4_kernel[grid](a, ptrs, out, NBXTensor.from_numpy(score), sids, eids, npad, N, K, EM, nv,
+    a = Tensor.from_numpy(x)
+    fused_moe_m8n8k4_kernel[grid](a, ptrs, out, Tensor.from_numpy(score), sids, eids, npad, N, K, EM, nv,
                                   a.stride(0), a.stride(1), 1, K, out.stride(0), out.stride(1),
                                   MUL_ROUTED_WEIGHT=mul, TOP_K=top_k, TOPK_DIVIDE=divide, B_K_CONTIG=True,
                                   MB=BM // 16, NB=BN // 16, BK=BK, GROUP_M=int(row["group_m"]),
@@ -78,7 +78,7 @@ def test_the_layer_takes_the_unit_where_its_certificate_names_it(monkeypatch):
     """`_fused_moe_pass` runs a projection on the unit, the routing aligned again at the tile's rows, when the
     certificate names the unit (`fused_moe_unit_tile`, stubbed here) — the layer's output agrees with the FMA layer's.
     Red if the route ignores the choice (the unit never launched) or launches at the wrong alignment (parity)."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops import moe_wrappers as MW
     from nbxtensor.ops.matrix_units import matrix_unit
     from neurobrix.triton.moe import execute_moe_fused
@@ -91,9 +91,9 @@ def test_the_layer_takes_the_unit_where_its_certificate_names_it(monkeypatch):
     d = [(rng.standard_normal((H, F)) * 0.1).astype(np.float16) for _ in range(E)]
 
     def run(key):
-        return execute_moe_fused(NBXTensor.from_numpy(logits), NBXTensor.from_numpy(h),
-                                 [NBXTensor.from_numpy(x) for x in g], [NBXTensor.from_numpy(x) for x in u],
-                                 [NBXTensor.from_numpy(x) for x in d], top_k=top_k, num_experts=E,
+        return execute_moe_fused(Tensor.from_numpy(logits), Tensor.from_numpy(h),
+                                 [Tensor.from_numpy(x) for x in g], [Tensor.from_numpy(x) for x in u],
+                                 [Tensor.from_numpy(x) for x in d], top_k=top_k, num_experts=E,
                                  norm_topk_prob=False, cache_key=key).numpy().astype(np.float64)
     monkeypatch.setattr(MW, "fused_moe_unit_tile", lambda *a, **k: None)
     fma = run("fma")

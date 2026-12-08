@@ -48,8 +48,8 @@ import torch
 
 from nbxtensor.ops import wrappers as w
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
+from nbxtensor import DType
 from tools.nbx_torch_bridge import nbx_to_torch
 class _MockProfile:
     def __init__(self, has_native_bf16: bool):
@@ -75,25 +75,25 @@ def _hw(has_native_bf16: bool):
         _nbx_capabilities._BACKEND_HAS_FP64 = saved_fp64
 
 
-_NBX_DT = {"fp16": NBXDtype.float16, "bf16": NBXDtype.bfloat16,
-           "fp32": NBXDtype.float32}
+_NBX_DT = {"fp16": DType.float16, "bf16": DType.bfloat16,
+           "fp32": DType.float32}
 
 
-def _int_valued(shape, dtype: str, rng) -> NBXTensor:
+def _int_valued(shape, dtype: str, rng) -> Tensor:
     """Random integer-valued tensor in [-8, 8) — exactly representable in
     fp16/bf16/fp32; products/sums stay exact in the fp32 accumulator."""
     arr = rng.integers(-8, 8, size=shape).astype(np.float32)
-    t = NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    t = Tensor.from_numpy(np.ascontiguousarray(arr))
     return t if dtype == "fp32" else t.to(_NBX_DT[dtype])
 
 
-def _real_valued(shape, dtype: str, rng) -> NBXTensor:
+def _real_valued(shape, dtype: str, rng) -> Tensor:
     arr = rng.standard_normal(shape).astype(np.float32)
-    t = NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    t = Tensor.from_numpy(np.ascontiguousarray(arr))
     return t if dtype == "fp32" else t.to(_NBX_DT[dtype])
 
 
-def _torch_of(t: NBXTensor) -> torch.Tensor:
+def _torch_of(t: Tensor) -> torch.Tensor:
     return nbx_to_torch(t).cpu()
 
 
@@ -234,8 +234,8 @@ def test_baddbmm_bias_and_scaling(bias_kind, alpha, beta):
 
     def _small(shape):
         arr = rng.integers(-4, 4, size=shape).astype(np.float32)
-        return NBXTensor.from_numpy(
-            np.ascontiguousarray(arr)).to(NBXDtype.float16)
+        return Tensor.from_numpy(
+            np.ascontiguousarray(arr)).to(DType.float16)
 
     b1 = _small((B, M, K))
     b2 = _small((B, K, N))

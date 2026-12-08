@@ -28,13 +28,13 @@ def _patterns():
 @pytest.mark.parametrize("in_place", [False, True])
 def test_every_finite_pattern_is_the_host_rule(in_place):
     from nbxtensor.ops.elementwise_wrappers import bf16_to_fp16_gpu
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import DType
+    from nbxtensor import Tensor
     bits = _patterns()
-    src = NBXTensor.from_numpy(bits.view(np.int16).copy())
+    src = Tensor.from_numpy(bits.view(np.int16).copy())
     out = None
     if in_place:
-        out = NBXTensor(src.data_ptr(), tuple(src.shape), tuple(src.stride()), NBXDtype.float16, "cuda",
+        out = Tensor(src.data_ptr(), tuple(src.shape), tuple(src.stride()), DType.float16, "cuda",
                         owns_data=False, device_idx=src._device_idx, base=src)
     got = bf16_to_fp16_gpu(src, out=out).numpy().view(np.uint16)
     want = bf16_bits_to_f16(bits).view(np.uint16)

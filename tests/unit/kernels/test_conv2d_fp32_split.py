@@ -25,7 +25,7 @@ import pytest
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import conv_wrappers as CW
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from tests.unit.kernels.test_conv2d_m8n8k4 import _ref
 
 
@@ -57,7 +57,7 @@ def _profile():
 
 
 def _nb(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
 
 
 def _per_position(got, ref):
@@ -114,8 +114,8 @@ def test_census_shapes(N, C, H, Wd, O, KH, KW, s, p, d, g, wdt, monkeypatch):
     b = rng.standard_normal(O).astype(np.float32)
     run = lambda: CW.conv2d_wrapper(_nb(x), _nb(w), _nb(b), stride=list(s), padding=list(p), dilation=list(d), groups=g)
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    xd, wd = LK.conv_dtypes(NBXDtype.float32, NBXDtype.float16 if wdt == np.float16 else NBXDtype.float32)
+    from nbxtensor import DType
+    xd, wd = LK.conv_dtypes(DType.float32, DType.float16 if wdt == np.float16 else DType.float32)
     ref = _ref(x, w, b, s, p, d, g)
     reps = LK.matrix_unit_operands(xd, wd, ref.shape[0] * ref.shape[2] * ref.shape[3])   # the launcher's own operand rule
     split, flags, fma = _both(run, monkeypatch)
@@ -160,8 +160,8 @@ def test_the_census_derives_no_key_where_the_split_runs():
     """The derived census forms the launcher's own decision (`launch_keys.conv2d_launches`): no autotune key where the
     unit takes an fp32 convolution through the split; a key where the profile declares no split."""
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    f = NBXDtype.float32
+    from nbxtensor import DType
+    f = DType.float32
     one = (1, 128, 32, 32, 128, 1, 1, 1, 1, 0, 0, 1, 1, 1)
     three = (1, 128, 32, 32, 128, 3, 3, 1, 1, 1, 1, 1, 1, 1)
     assert LK.conv2d_launches(*one, f, f, None, 1 << 32) == []

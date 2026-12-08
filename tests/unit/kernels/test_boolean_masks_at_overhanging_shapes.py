@@ -81,7 +81,7 @@ except Exception:
 if _IMPORTED:
     # Imported OUTSIDE the guard: if one of these names is gone, that is a
     # failure about this repository and must read as one.
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from tools.nbx_torch_bridge import nbx_to_torch
 def _rig_reason() -> str:
     """Delegates to the shared door in `_rig.py`.
@@ -183,7 +183,7 @@ def test_the_chosen_shapes_still_overhang_their_blocks():
 # ---------------------------------------------------------------------------
 
 def _nbx(arr):
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 def _rows(seed: int = 7):

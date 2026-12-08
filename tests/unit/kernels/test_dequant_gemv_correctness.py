@@ -90,8 +90,8 @@ def _has_gpu() -> bool:
 
 
 def _nbx(arr):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    from nbxtensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 def _dl(t, np_dtype):
@@ -140,15 +140,15 @@ def _dequant_float64(packed, scales, mins) -> np.ndarray:
 def _run_fused(x_np, packed, scales, mins, K, N):
     """Launch ONLY the fused kernel — the thing under test."""
     import triton
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops.dequant_gemv import (
         BLOCK_K, BLOCK_N, NUM_WARPS, dequant_gemv_int4_kernel)
     x = _nbx(x_np)
     wq, sc, mn = _nbx(packed), _nbx(scales), _nbx(mins)
     DeviceAllocator.set_device(x._device_idx)
-    out = NBXTensor.empty((N,), dtype=NBXDtype.float32, device="cuda")
+    out = Tensor.empty((N,), dtype=DType.float32, device="cuda")
     dequant_gemv_int4_kernel[(triton.cdiv(N, BLOCK_N),)](
         x, wq, sc, mn, out, K, N,
         wq.stride(0), wq.stride(1), sc.stride(0), sc.stride(1),
@@ -204,8 +204,8 @@ def test_dequant_weights_match_float64(K, N) -> None:
     if not _has_gpu():
         pytest.skip("no GPU")
     import triton
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops.dequant_gemv import (
         BLOCK_K, BLOCK_N, NUM_WARPS, dequant_int4_kernel)
@@ -214,7 +214,7 @@ def test_dequant_weights_match_float64(K, N) -> None:
     packed, scales, mins = _pack_int4_g128(w)
     wq, sc, mn = _nbx(packed), _nbx(scales), _nbx(mins)
     DeviceAllocator.set_device(wq._device_idx)
-    dense = NBXTensor.empty((K, N), dtype=NBXDtype.float32, device="cuda")
+    dense = Tensor.empty((K, N), dtype=DType.float32, device="cuda")
     dequant_int4_kernel[(triton.cdiv(K, BLOCK_K), triton.cdiv(N, BLOCK_N))](
         wq, sc, mn, dense, K, N,
         wq.stride(0), wq.stride(1), sc.stride(0), sc.stride(1),

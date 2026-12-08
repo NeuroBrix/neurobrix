@@ -20,7 +20,7 @@ sys.path.insert(0, str(REPO / "tools"))
 import derived_census as D  # noqa: E402
 from neurobrix.triton import census as _census  # noqa: E402
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
+from nbxtensor import DType  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -40,12 +40,12 @@ def test_the_combine_reads_the_weights_dtype_not_the_islands():
          "attributes": {"hidden_states_tid": "h", "gate_scores_tid": "g", "top_k": 6, "norm_topk_prob": False,
                         "expert_gate_weight_ids": ["wg0"], "expert_up_weight_ids": ["wu0"],
                         "expert_down_weight_ids": ["wd0"]}}
-    island = lambda t: NBXDtype.float32                                        # noqa: E731 — every operand widened
-    loaded = lambda t: NBXDtype.float16                                        # noqa: E731 — as the loader holds it
+    island = lambda t: DType.float32                                        # noqa: E731 — every operand widened
+    loaded = lambda t: DType.float16                                        # noqa: E731 — as the loader holds it
     out = D._op_launches("custom::moe_fused", "moe_fused::block.1", o, ["h", "g"],
                          lambda t: [1, 7168, 2048] if t == "h" else [1, 7168, 64], island, LK, None, "float16",
                          False, 0, 128, 0, 1 << 30, collections.Counter(), None, None, loaded_dt=loaded)
     sums = [k for q, k in out if q.endswith("sum.forward")]
     assert sums and all(k[2] == "fp16" for k in sums), sums
-    want = [k for _q, k in LK.row_reduce_launches("sum", 7168 * 2048, 6, NBXDtype.float16)]
+    want = [k for _q, k in LK.row_reduce_launches("sum", 7168 * 2048, 6, DType.float16)]
     assert sums == want, (sums, want)

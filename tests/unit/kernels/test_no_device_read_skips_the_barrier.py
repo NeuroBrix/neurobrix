@@ -47,9 +47,9 @@ def _owns_its_cache(tmp_path, monkeypatch):
 def _dtypes():
     """Every dtype the oracle may be handed, named from the enum and not
     listed here, so a dtype added to the engine cannot stay untested."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     wanted = ("float32", "float16", "bfloat16")
-    return [getattr(NBXDtype, n) for n in wanted if hasattr(NBXDtype, n)]
+    return [getattr(DType, n) for n in wanted if hasattr(DType, n)]
 
 
 def _copy_path(t):
@@ -61,11 +61,11 @@ def _copy_path(t):
     of this did and what made the bf16 case fail inside the test rather than
     inside the property.
     """
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from nbxtensor.dtype.convert import bf16_bits_to_f32
 
     host = t.to_cpu()
-    if t.nbx_dtype == NBXDtype.bfloat16:
+    if t.nbx_dtype == DType.bfloat16:
         return bf16_bits_to_f32(host.numpy().view(np.uint16)).astype(np.float64)
     return np.asarray(host.numpy(), dtype=np.float64)
 
@@ -78,10 +78,10 @@ def _kernel_written(dtype, n=4096):
     situation the oracle actually meets when a model's bias was converted
     earlier in the graph.
     """
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(20260912)
-    host = NBXTensor.from_numpy(rng.standard_normal(n, dtype=np.float32))
+    host = Tensor.from_numpy(rng.standard_normal(n, dtype=np.float32))
     return host.to(dtype)
 
 

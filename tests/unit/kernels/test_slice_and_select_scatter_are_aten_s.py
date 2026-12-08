@@ -15,7 +15,7 @@ import torch
 
 from nbxtensor.ops.dispatch import _meta_select_scatter, _meta_slice_scatter
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 OPEN = 2 ** 63 - 1
 
@@ -32,7 +32,7 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 
 
 def _nbx(a):
-    return NBXTensor.from_numpy(np.ascontiguousarray(a)).to_cuda()
+    return Tensor.from_numpy(np.ascontiguousarray(a)).to_cuda()
 
 
 @pytest.mark.parametrize("dim,start,end,step", [

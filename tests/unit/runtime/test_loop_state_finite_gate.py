@@ -5,7 +5,7 @@ check on the diffusion loop state was DEBUG-gated and never raised
 (print-and-continue). The fix is an always-on `isfinite` gate at the
 step boundary — one scan per step on the state tensor, never per-op —
 that RAISES with op/step context, mirrored separately in both engines
-(R30; the triton mirror is NBXTensor + Triton kernels only, R33).
+(R30; the triton mirror is Tensor + Triton kernels only, R33).
 
 The gate must catch NaN, +inf AND -inf (the -inf blind spot of the
 historical guards), and must NOT fire on finite, integer, or non-tensor
@@ -32,8 +32,8 @@ from neurobrix.pytorch.core.flow.iterative_process import (
 from neurobrix.triton.flow.iterative_process import (
     _gate_loop_state_finite as _gate_triton,
 )
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 
 # ── compiled engine gate (full CPU coverage) ─────────────────────────
@@ -74,11 +74,11 @@ def test_compiled_gate_counts_offenders_in_message():
 
 # ── triton engine gate (kernel wrappers monkeypatched) ───────────────
 
-def _nbx_stub(dtype: NBXDtype, shape=(2, 4)) -> NBXTensor:
-    """Real-type NBXTensor stub without GPU allocation: bypass __init__
+def _nbx_stub(dtype: DType, shape=(2, 4)) -> Tensor:
+    """Real-type Tensor stub without GPU allocation: bypass __init__
     and set only the attributes the gate reads (isinstance check stays
     honest; __del__ is disarmed via owns_data=False)."""
-    t = NBXTensor.__new__(NBXTensor)
+    t = Tensor.__new__(Tensor)
     t._dtype = dtype
     t._shape = tuple(shape)
     t._owns_data = False
@@ -101,7 +101,7 @@ def test_triton_finite_state_passes(monkeypatch):
     from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
     monkeypatch.setattr(_nbx_elementwise_wrappers, "isfinite_wrapper", lambda x: x)
     monkeypatch.setattr(_nbx_reduction_wrappers, "all_wrapper", lambda x: _ScalarBool(True))
-    _gate_triton(_nbx_stub(NBXDtype.float32), 0, 999.0, "model.transformer")
+    _gate_triton(_nbx_stub(DType.float32), 0, 999.0, "model.transformer")
 
 
 def test_triton_nonfinite_state_raises_with_context(monkeypatch):
@@ -111,7 +111,7 @@ def test_triton_nonfinite_state_raises_with_context(monkeypatch):
     monkeypatch.setattr(_nbx_elementwise_wrappers, "isfinite_wrapper", lambda x: x)
     monkeypatch.setattr(_nbx_reduction_wrappers, "all_wrapper", lambda x: _ScalarBool(False))
     with pytest.raises(RuntimeError) as excinfo:
-        _gate_triton(_nbx_stub(NBXDtype.float16), 5, 981.0,
+        _gate_triton(_nbx_stub(DType.float16), 5, 981.0,
                      "model.transformer")
     msg = str(excinfo.value)
     assert "step 6" in msg
@@ -130,6 +130,6 @@ def test_triton_gate_skips_non_float_and_non_nbx(monkeypatch):
 
     monkeypatch.setattr(_nbx_elementwise_wrappers, "isfinite_wrapper", _must_not_run)
     monkeypatch.setattr(_nbx_reduction_wrappers, "all_wrapper", _must_not_run)
-    _gate_triton(_nbx_stub(NBXDtype.int64), 0, 0.0, "c")
+    _gate_triton(_nbx_stub(DType.int64), 0, 0.0, "c")
     _gate_triton(None, 0, 0.0, "c")
     _gate_triton(math.pi, 0, 0.0, "c")

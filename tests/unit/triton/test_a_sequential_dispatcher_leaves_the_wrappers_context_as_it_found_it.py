@@ -17,28 +17,28 @@ import pytest
 
 from nbxtensor.ops import wrappers as W
 from tests.unit._compute_kept import set_for_test
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 
 pytest.importorskip("triton")
 
 
 def test_construction_leaves_the_context_and_the_run_restores_it(monkeypatch):
     from neurobrix.triton.sequential import TritonSequentialDispatcher
-    set_for_test(monkeypatch, dtype=NBXDtype.float32, activations_fp16_safe=False)
-    disp = TritonSequentialDispatcher(0, NBXDtype.float16, activations_fp16_safe=True, stores_fp64=True)
-    assert W.get_compute_dtype() is NBXDtype.float32, "constructing a dispatcher changed the wrappers' compute dtype"
+    set_for_test(monkeypatch, dtype=DType.float32, activations_fp16_safe=False)
+    disp = TritonSequentialDispatcher(0, DType.float16, activations_fp16_safe=True, stores_fp64=True)
+    assert W.get_compute_dtype() is DType.float32, "constructing a dispatcher changed the wrappers' compute dtype"
     assert W.get_activations_fp16_safe() is False
     with disp:
-        assert W.get_compute_dtype() is NBXDtype.float16
+        assert W.get_compute_dtype() is DType.float16
         assert W.get_activations_fp16_safe() is True
-    assert W.get_compute_dtype() is NBXDtype.float32, "the run did not restore the compute dtype it found"
+    assert W.get_compute_dtype() is DType.float32, "the run did not restore the compute dtype it found"
     assert W.get_activations_fp16_safe() is False
 
 
 def test_the_context_is_restored_when_the_run_raises(monkeypatch):
     from neurobrix.triton.sequential import TritonSequentialDispatcher
     set_for_test(monkeypatch, dtype=None, activations_fp16_safe=False)
-    disp = TritonSequentialDispatcher(0, NBXDtype.float16, stores_fp64=True)
+    disp = TritonSequentialDispatcher(0, DType.float16, stores_fp64=True)
     with pytest.raises(RuntimeError, match="op failed"):
         with disp:
             raise RuntimeError("op failed")

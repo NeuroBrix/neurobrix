@@ -43,7 +43,7 @@ pytestmark = pytest.mark.skipif(not _has_metal(), reason="no Apple GPU here")
 def test_a_launch_still_works_after_the_runtime_is_reset():
     """Allocate, launch, reset, allocate, launch. Both must compute."""
     from nbxtensor.backend import metal_device
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.backend import launcher
     from nbxtensor.ops.elementwise_wrappers import add
 
@@ -53,8 +53,8 @@ def test_a_launch_still_works_after_the_runtime_is_reset():
     launcher.install()
 
     def one_round():
-        x = NBXTensor.from_numpy(np.arange(512, dtype=np.float32))
-        y = NBXTensor.from_numpy(np.ones(512, dtype=np.float32))
+        x = Tensor.from_numpy(np.arange(512, dtype=np.float32))
+        y = Tensor.from_numpy(np.ones(512, dtype=np.float32))
         return add(x, y).numpy()
 
     expected = np.arange(512, dtype=np.float32) + 1.0
@@ -75,7 +75,7 @@ def test_resetting_the_runtime_clears_every_cache_that_holds_it():
     import nbxtensor.backend.runtime as _nbx_runtime
 
     # Populate all three.
-    x = nbx_tensor.NBXTensor.from_numpy(np.ones(64, dtype=np.float32))
+    x = nbx_tensor.Tensor.from_numpy(np.ones(64, dtype=np.float32))
     from nbxtensor.backend import launcher
     from nbxtensor.ops.elementwise_wrappers import add
 
@@ -119,14 +119,14 @@ def test_a_tensor_alive_across_the_reset_does_not_poison_the_free_list():
     """
     from nbxtensor.backend import metal_device
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.backend import launcher
     from nbxtensor.ops.elementwise_wrappers import add
 
     launcher.install()
 
     # Alive across the reset, and big enough that the pool will want it back.
-    survivor = NBXTensor.from_numpy(np.ones(4096, dtype=np.float32))
+    survivor = Tensor.from_numpy(np.ones(4096, dtype=np.float32))
     doomed_address = survivor.data_ptr()
 
     metal_device.reset_runtime_for_tests()
@@ -138,8 +138,8 @@ def test_a_tensor_alive_across_the_reset_does_not_poison_the_free_list():
     # launch must compute.
     expected = np.arange(4096, dtype=np.float32) + 1.0
     for _ in range(4):
-        x = NBXTensor.from_numpy(np.arange(4096, dtype=np.float32))
-        y = NBXTensor.from_numpy(np.ones(4096, dtype=np.float32))
+        x = Tensor.from_numpy(np.arange(4096, dtype=np.float32))
+        y = Tensor.from_numpy(np.ones(4096, dtype=np.float32))
         assert x.data_ptr() != doomed_address, (
             "an address issued by the dropped runtime came back out of the "
             "free list")

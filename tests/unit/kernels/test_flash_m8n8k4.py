@@ -18,7 +18,7 @@ import pytest
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _unit_declared() -> bool:
@@ -68,7 +68,7 @@ def test_m8n8k4_flash_matches_fp64(B, H, Hk, Tq, Tk, D, mask, monkeypatch):
     k = (rng.standard_normal((B, Hk, Tk, D)) * 0.5).astype(np.float16)
     v = (rng.standard_normal((B, Hk, Tk, D)) * 0.5).astype(np.float16)
     bias = np.zeros((B, H, Tq, Tk))
-    nb = lambda a: NBXTensor.from_numpy(a).to("cuda:0")
+    nb = lambda a: Tensor.from_numpy(a).to("cuda:0")
     kw = {}
     if mask == "causal":
         bias = np.where(np.tril(np.ones((Tq, Tk), bool)), 0.0, -np.inf)[None, None].repeat(B, 0).repeat(H, 1)
@@ -95,9 +95,9 @@ def test_over_the_scores_budget_the_route_is_the_units_flash_and_deterministic(m
     a fixed reduction order), the property the math route exists for on this arch: three runs, byte-identical.
     The budget is set small so a test-sized call is over it (the data the route reads, not the route)."""
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    h = NBXDtype.float16
-    assert LK.unit_flash_takes(96, h, h, h) and not LK.unit_flash_takes(96, NBXDtype.float32, h, h)
+    from nbxtensor import DType
+    h = DType.float16
+    assert LK.unit_flash_takes(96, h, h, h) and not LK.unit_flash_takes(96, DType.float32, h, h)
     calls = []
     real = _nbx_attention_wrappers._flash_m8n8k4
     monkeypatch.setattr(_nbx_attention_wrappers, "_flash_m8n8k4", lambda *a, **kw: (calls.append(a[0].shape), real(*a, **kw))[1])
@@ -105,7 +105,7 @@ def test_over_the_scores_budget_the_route_is_the_units_flash_and_deterministic(m
     rng = np.random.default_rng(5)
     B, H, T, D = 1, 2, 1024, 96
     q, k, v = ((rng.standard_normal((B, H, T, D)) * 0.5).astype(np.float16) for _ in range(3))
-    nb = lambda x: NBXTensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
+    nb = lambda x: Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
     outs = [_nbx_attention_wrappers.scaled_dot_product_attention_wrapper(nb(q), nb(k), nb(v)).numpy() for _ in range(3)]
     assert len(calls) == 3, f"the unit's flash ran {len(calls)} of 3 times"
     assert all(np.array_equal(o.view(np.uint8), outs[0].view(np.uint8)) for o in outs[1:])

@@ -15,22 +15,22 @@ import os
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 pytestmark = pytest.mark.skipif(os.environ.get("CUDA_VISIBLE_DEVICES", None) == "", reason="needs a device")
 
 
 def _bf16(a):
-    return NBXTensor.from_numpy(a.astype(np.float32)).to(NBXDtype.bfloat16)
+    return Tensor.from_numpy(a.astype(np.float32)).to(DType.bfloat16)
 
 
-@pytest.mark.parametrize("dtype", [{"type": "dtype", "value": "torch.float32"}, "torch.float32", NBXDtype.float32])
+@pytest.mark.parametrize("dtype", [{"type": "dtype", "value": "torch.float32"}, "torch.float32", DType.float32])
 def test_sum_takes_its_dtype(dtype):
     from nbxtensor.ops.reduction_wrappers import sum_wrapper
     a = np.array([[0.25, 0.5, 0.125], [1.0, 2.0, 4.0]], dtype=np.float32)
     out = sum_wrapper(_bf16(a), [-1], True, dtype=dtype)
-    assert out.nbx_dtype == NBXDtype.float32 and tuple(out.shape) == (2, 1)
+    assert out.nbx_dtype == DType.float32 and tuple(out.shape) == (2, 1)
     assert np.allclose(out.numpy().ravel(), a.sum(-1))
 
 
@@ -38,11 +38,11 @@ def test_mean_takes_its_dtype():
     from nbxtensor.ops.reduction_wrappers import mean_wrapper
     a = np.array([[0.25, 0.5, 0.125, 1.0]], dtype=np.float32)
     out = mean_wrapper(_bf16(a), [-1], False, dtype="torch.float32")
-    assert out.nbx_dtype == NBXDtype.float32
+    assert out.nbx_dtype == DType.float32
     assert np.allclose(out.numpy().ravel(), a.mean(-1))
 
 
 def test_an_unknown_dtype_is_refused():
     from nbxtensor.ops.reduction_wrappers import sum_wrapper
-    with pytest.raises(RuntimeError, match="not a known NBXDtype"):
+    with pytest.raises(RuntimeError, match="not a known DType"):
         sum_wrapper(_bf16(np.ones((2, 2), np.float32)), [-1], False, dtype="torch.float8_e9m9")

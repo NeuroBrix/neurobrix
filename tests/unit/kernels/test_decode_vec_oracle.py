@@ -49,8 +49,8 @@ except ModuleNotFoundError:  # script-mode under the pytest-less GPU venv
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
+from nbxtensor import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
@@ -61,7 +61,7 @@ from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the f
 # the D=128 defect it exists to catch.
 BOUND = 2e-03
 
-_NP = {NBXDtype.float16: (np.float16, 2), NBXDtype.float32: (np.float32, 4)}
+_NP = {DType.float16: (np.float16, 2), DType.float32: (np.float32, 4)}
 
 
 def _has_gpu() -> bool:
@@ -81,7 +81,7 @@ def _d2h(t):
 
 
 def _t(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x))
+    return Tensor.from_numpy(np.ascontiguousarray(x))
 
 
 def _ref_float64(qn, kn, vn, bias, scale):

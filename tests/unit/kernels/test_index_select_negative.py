@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
+from nbxtensor import DType
 from nbxtensor.ops import wrappers as w
 from nbxtensor.ops import index_wrappers as _nbx_index_wrappers  # the family the moved names live in (M2 split)
 
@@ -27,8 +27,8 @@ def test_negative_indices_wrap_and_every_output_element_is_written():
     table = rng.standard_normal((1521, 6)).astype(np.float32)
     idx = rng.integers(-1521, 1521, size=147456).astype(np.int64)
     ref = table[idx]                                   # numpy wraps negatives like torch
-    x = NBXTensor.from_numpy(table)
-    i = NBXTensor.from_numpy(idx)
+    x = Tensor.from_numpy(table)
+    i = Tensor.from_numpy(idx)
     out = _nbx_index_wrappers.index_select_wrapper(x, 0, i)
     got = out.numpy()
     assert got.shape == ref.shape
@@ -42,7 +42,7 @@ def test_meta_index_single_negative_index_matches_reference():
     table = rng.standard_normal((64, 8)).astype(np.float32)
     idx = rng.integers(-64, 64, size=(16, 32)).astype(np.int64)
     ref = table[idx]
-    got = _meta_index(NBXTensor.from_numpy(table), [NBXTensor.from_numpy(idx)]).numpy()
+    got = _meta_index(Tensor.from_numpy(table), [Tensor.from_numpy(idx)]).numpy()
     assert np.array_equal(got, ref)
 
 
@@ -53,5 +53,5 @@ def test_meta_index_joint_negative_indices_match_reference():
     i0 = rng.integers(-5, 5, size=40).astype(np.int64)
     i1 = rng.integers(-7, 7, size=40).astype(np.int64)
     ref = x[i0, i1]
-    got = _meta_index(NBXTensor.from_numpy(x), [NBXTensor.from_numpy(i0), NBXTensor.from_numpy(i1)]).numpy()
+    got = _meta_index(Tensor.from_numpy(x), [Tensor.from_numpy(i0), Tensor.from_numpy(i1)]).numpy()
     assert np.array_equal(got, ref)

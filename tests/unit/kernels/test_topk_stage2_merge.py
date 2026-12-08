@@ -84,14 +84,14 @@ import triton
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 _NP = {
-    NBXDtype.float32: (np.float32, 4),
-    NBXDtype.float16: (np.float16, 2),
-    NBXDtype.int64: (np.int64, 8),
-    NBXDtype.int32: (np.int32, 4),
+    DType.float32: (np.float32, 4),
+    DType.float16: (np.float16, 2),
+    DType.int64: (np.int64, 8),
+    DType.int32: (np.int32, 4),
 }
 
 # Real vocabularies from the zoo, plus the shapes that bracket the
@@ -157,7 +157,7 @@ def _chunking(V: int, k: int):
 
 def _run(x16: np.ndarray, k: int):
     """Return (values, indices, fp32 view of the fp16 input row)."""
-    v, i = _nbx_elementwise_wrappers.topk_wrapper(NBXTensor.from_numpy(x16), k, dim=-1)
+    v, i = _nbx_elementwise_wrappers.topk_wrapper(Tensor.from_numpy(x16), k, dim=-1)
     return _d2h(v).astype(np.float32), _d2h(i), x16[0].astype(np.float32)
 
 
@@ -214,7 +214,7 @@ def test_topk_fp32_input(V: int, k: int) -> None:
     if not _has_gpu():
         pytest.skip("no GPU")
     a32 = np.random.default_rng(3).standard_normal((1, V)).astype(np.float32)
-    v, i = _nbx_elementwise_wrappers.topk_wrapper(NBXTensor.from_numpy(a32), k, dim=-1)
+    v, i = _nbx_elementwise_wrappers.topk_wrapper(Tensor.from_numpy(a32), k, dim=-1)
     got_v, got_i = _d2h(v).astype(np.float32), _d2h(i)
     ref = a32[0]
     want = np.sort(ref)[::-1][:k]

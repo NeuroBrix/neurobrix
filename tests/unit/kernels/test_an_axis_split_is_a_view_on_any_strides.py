@@ -1,4 +1,4 @@
-"""`NBXTensor.unflatten` splits one dim as a VIEW on any strides (torch's `unflatten`), and a sliced stretch's
+"""`Tensor.unflatten` splits one dim as a VIEW on any strides (torch's `unflatten`), and a sliced stretch's
 `take_slice` therefore copies its SLICE of a strided input, never the whole input. HAT-S at 2048 px on 16 GB
 (2026-10-22): the stretch read q, k, v as views of the 6 912 MB qkv, and the `reshape` the slicing did made each whole
 input contiguous first — 3 x 2 304 MB beside the qkv on every pass, unpriced. Needs a CUDA device.
@@ -13,7 +13,7 @@ torch = pytest.importorskip("torch")
 if not torch.cuda.is_available():
     pytest.skip("needs a CUDA device", allow_module_level=True)
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from tools.nbx_torch_bridge import nbx_to_torch  # noqa: E402
 from nbxtensor.ops.axis_slices import take_slice  # noqa: E402
@@ -21,7 +21,7 @@ from nbxtensor.ops.axis_slices import take_slice  # noqa: E402
 
 def _strided():
     a = np.arange(4 * 6 * 24 * 8, dtype=np.float32).reshape(4, 6 * 24, 8)
-    x = NBXTensor.from_numpy(a).to("cuda").transpose(1, 2)        # (4, 8, 144), non-contiguous
+    x = Tensor.from_numpy(a).to("cuda").transpose(1, 2)        # (4, 8, 144), non-contiguous
     return a, x
 
 
@@ -35,7 +35,7 @@ def test_unflatten_is_a_view_equal_to_torchs():
 
 
 def test_a_slice_of_a_strided_input_copies_the_slice_only():
-    big = NBXTensor.from_numpy(np.random.default_rng(0).standard_normal((64, 512, 96)).astype(np.float32)).to("cuda")
+    big = Tensor.from_numpy(np.random.default_rng(0).standard_normal((64, 512, 96)).astype(np.float32)).to("cuda")
     x = big.transpose(1, 2)                                      # (64, 96, 512): the token axis 2, strided
     total, inner, start, length = 512, 1, 128, 64
     take_slice(x, 2, total, inner, start, length)           # warm

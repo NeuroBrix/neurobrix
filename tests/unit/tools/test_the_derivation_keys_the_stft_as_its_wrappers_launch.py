@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO / "tools"))
 import derived_census as D  # noqa: E402
 from neurobrix.triton import census as _census  # noqa: E402
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
+from nbxtensor import DType  # noqa: E402
 
 S = lambda v: {"type": "scalar", "value": v}       # noqa: E731
 T = lambda t: {"type": "tensor", "tensor_id": t}   # noqa: E731
@@ -47,7 +47,7 @@ def _launches(kind, args, x_shape):
     o = {"op_type": kind, "attributes": {"args": args}, "input_tensor_ids": ["x", "w"]}
     unhandled = collections.Counter()
     out = D._op_launches(kind, f"{kind.replace('::', '.')}::0", o, ["x", "w"],
-                         lambda t: x_shape if t == "x" else [16], lambda t: NBXDtype.float32, LK,
+                         lambda t: x_shape if t == "x" else [16], lambda t: DType.float32, LK,
                          None, "float16", False, 0, 128, 0, 1 << 30, unhandled)
     return out, unhandled
 

@@ -58,14 +58,14 @@ except ModuleNotFoundError:  # script-mode under a pytest-less GPU venv
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
 _NP = {
-    NBXDtype.float32: (np.float32, 4),
-    NBXDtype.float16: (np.float16, 2),
-    NBXDtype.int64: (np.int64, 8),
-    NBXDtype.int32: (np.int32, 4),
+    DType.float32: (np.float32, 4),
+    DType.float16: (np.float16, 2),
+    DType.int64: (np.int64, 8),
+    DType.int32: (np.int32, 4),
 }
 
 
@@ -86,7 +86,7 @@ def _d2h(t):
 
 
 def _check(x: np.ndarray, descending: bool, label: str) -> None:
-    v, i = _nbx_elementwise_wrappers.sort_wrapper(NBXTensor.from_numpy(x), dim=-1, descending=descending)
+    v, i = _nbx_elementwise_wrappers.sort_wrapper(Tensor.from_numpy(x), dim=-1, descending=descending)
     got_v = _d2h(v).astype(np.float32)
     got_i = _d2h(i)
     ref = x.astype(np.float32)

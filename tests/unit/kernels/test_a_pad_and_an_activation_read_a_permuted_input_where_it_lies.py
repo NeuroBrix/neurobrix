@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _has_gpu() -> bool:
@@ -37,7 +37,7 @@ def test_the_replication_pad_repeats_the_edge_in_one_pass(monkeypatch, n_axes, p
     from nbxtensor.ops import wrappers as W
     rng = np.random.default_rng(n_axes)
     host = rng.standard_normal((2, 3, 4, 5, 6)).astype(np.float32)
-    x = NBXTensor.from_numpy(host).to_cuda(0)
+    x = Tensor.from_numpy(host).to_cuda(0)
     ref_in = host
     if permuted:
         x = x.permute(0, 2, 1, 3, 4)
@@ -56,7 +56,7 @@ def test_an_activation_of_a_permuted_input_keeps_its_layout_and_copies_nothing(m
     from nbxtensor.ops import wrappers as W
     rng = np.random.default_rng(1)
     host = rng.standard_normal((2, 3, 4, 5)).astype(np.float32)
-    x = NBXTensor.from_numpy(host).to_cuda(0).permute(0, 2, 3, 1)
+    x = Tensor.from_numpy(host).to_cuda(0).permute(0, 2, 3, 1)
     assert not x.is_contiguous()
     W.function(name)(x)                                             # a process's first launch allocates once beside
     sizes = _counting(monkeypatch)
@@ -74,8 +74,8 @@ def test_a_conv3d_adds_each_tap_into_its_sum(monkeypatch):
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
     rng = np.random.default_rng(2)
-    x = NBXTensor.from_numpy(rng.standard_normal((1, 4, 5, 8, 8)).astype(np.float32)).to_cuda(0)
-    w = NBXTensor.from_numpy(rng.standard_normal((6, 4, 3, 3, 3)).astype(np.float32)).to_cuda(0)
+    x = Tensor.from_numpy(rng.standard_normal((1, 4, 5, 8, 8)).astype(np.float32)).to_cuda(0)
+    w = Tensor.from_numpy(rng.standard_normal((6, 4, 3, 3, 3)).astype(np.float32)).to_cuda(0)
     _nbx_conv_wrappers._conv3d_via_conv2d(x, w, None, 1, (0, 1, 1), 1, 1)        # a process's first launch allocates once beside
     sizes = _counting(monkeypatch)
     out = _nbx_conv_wrappers._conv3d_via_conv2d(x, w, None, 1, (0, 1, 1), 1, 1)

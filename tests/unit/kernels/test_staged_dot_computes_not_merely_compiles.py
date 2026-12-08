@@ -175,8 +175,8 @@ def _run_pinned(x32, w32, blocks=None):
     Returns (output_as_float64, warnings_raised).
     """
     import triton
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from nbxtensor.ops.conv2d import conv2d_forward_kernel
     from nbxtensor.dtype.convert import f32_to_bf16_bits, bf16_bits_to_f32
 
@@ -186,12 +186,12 @@ def _run_pinned(x32, w32, blocks=None):
         # Letting the element size be guessed from the carrier is what made
         # every bf16 shape uncertifiable before.
         bits = f32_to_bf16_bits(np.ascontiguousarray(arr))
-        return NBXTensor.from_numpy(bits, dtype=NBXDtype.bfloat16)
+        return Tensor.from_numpy(bits, dtype=DType.bfloat16)
 
     bhw, outf, inf = blocks or (BLOCK_BHW, BLOCK_OUTF, BLOCK_INF)
     x, w = _bf16(x32), _bf16(w32)
-    out = NBXTensor.empty((N, OUT_C, OUT_H, OUT_W), device=x.device,
-                          dtype=NBXDtype.bfloat16)
+    out = Tensor.empty((N, OUT_C, OUT_H, OUT_W), device=x.device,
+                          dtype=DType.bfloat16)
     grid = (triton.cdiv(N * OUT_H * OUT_W, bhw), triton.cdiv(OUT_C, outf), 1)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

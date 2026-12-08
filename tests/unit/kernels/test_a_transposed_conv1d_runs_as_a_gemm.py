@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.ops import conv_wrappers as CW
 
 
@@ -57,7 +57,7 @@ def test_parity_and_the_route(N, Cin, L, Cout, K, s, p, bias, monkeypatch):
     x = (rng.standard_normal((N, Cin, L)) * 0.5).astype(np.float16)
     w = (rng.standard_normal((Cin, Cout, K)) / np.sqrt(Cin)).astype(np.float16)
     b = rng.standard_normal(Cout).astype(np.float16) if bias else None
-    to = lambda a: NBXTensor.from_numpy(np.ascontiguousarray(a)).to("cuda:0")   # noqa: E731
+    to = lambda a: Tensor.from_numpy(np.ascontiguousarray(a)).to("cuda:0")   # noqa: E731
     got = CW.conv_transpose_wrapper(to(x), to(w), None if b is None else to(b), stride=[s], padding=[p]).numpy()
     assert calls, "the GEMM route was not taken"
     r = _ref(x, w, b, s, p)
@@ -71,15 +71,15 @@ def test_a_grouped_transposed_conv_keeps_the_scatter_kernel(monkeypatch):
     rng = np.random.default_rng(1)
     x = rng.standard_normal((1, 8, 12)).astype(np.float16)
     w = rng.standard_normal((8, 1, 4)).astype(np.float16)        # depthwise (groups 8): Kokoro's F0/N pool
-    to = lambda a: NBXTensor.from_numpy(np.ascontiguousarray(a)).to("cuda:0")   # noqa: E731
+    to = lambda a: Tensor.from_numpy(np.ascontiguousarray(a)).to("cuda:0")   # noqa: E731
     CW.conv_transpose_wrapper(to(x), to(w), None, stride=[2], padding=[1], groups=8)
     assert not calls
 
 
 def test_the_census_derives_the_gemm_s_key():
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    h = NBXDtype.float16
+    from nbxtensor import DType
+    h = DType.float16
     got = LK.conv_launches([1, 32, 50], [32, 1, 3], [4], [2], [1], True, 1, h, h, None, 1 << 32, native_bf16=False)
     assert got == LK.mm_launches(50, 32, 3, h, h, False)          # the length on M (classed), N = C_out * K
     # the key classes the length: two lengths of one bucket form one key (on N each length was its own key)

@@ -21,8 +21,8 @@ import ctypes
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
+from nbxtensor import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
@@ -32,7 +32,7 @@ from nbxtensor.ops.paged_decode_attn import PAGED_DECODE_TILE_CANDIDATES
 # contiguous vector decode kernel's oracle bound, tests/unit/kernels/test_decode_vec_oracle.py).
 BOUND = 2e-03
 
-_NP = {NBXDtype.float16: (np.float16, 2), NBXDtype.float32: (np.float32, 4), NBXDtype.int32: (np.int32, 4)}
+_NP = {DType.float16: (np.float16, 2), DType.float32: (np.float32, 4), DType.int32: (np.int32, 4)}
 
 
 def _has_gpu() -> bool:
@@ -55,7 +55,7 @@ def _d2h(t):
 
 
 def _t(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x))
+    return Tensor.from_numpy(np.ascontiguousarray(x))
 
 
 def _ref(q, ks, vs, scale):
