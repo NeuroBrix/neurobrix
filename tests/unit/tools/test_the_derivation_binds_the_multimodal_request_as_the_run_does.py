@@ -48,7 +48,6 @@ def census_hardware(monkeypatch):
     from neurobrix.triton.prism.loader import load_profile
     from neurobrix.triton import census as _census
     from nbxtensor.backend import launcher as _launcher
-    from nbxtensor import tensor as T
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import _configs
     for mod, name in ((W, "_NBX_HW_PROFILE"), (W, "_NBX_HAS_NATIVE_BF16"), (_nbx_capabilities, "_BACKEND_HAS_FP64"),
@@ -112,12 +111,19 @@ def test_the_vlm_request_is_bound_by_its_contract(census_hardware, model, contra
         assert steps[0][1]["hidden_states"] == vis_rows    # the processor's grid, not the build's
 
 
-def test_a_vlm_request_runs_its_contracts_components_only():
+#: The fields the contract detection and the component set read, committed: each container's `flow.vlm` component
+#: names and its vision and LM graphs' declared inputs (`tensors`, the names only), copied from the containers'
+#: topology.json and graph.json (MiniCPM-o-4_5) and from the masked-splice contract's six LM inputs and the vision
+#: tower's two (Ming-Lite-Omni-1.5, `TritonVLMEngine._execute_mrope_masked_splice`).
+VLM_CATALOGUE = Path(__file__).resolve().parent / "data" / "vlm_catalogue"
+
+
+def test_a_vlm_request_runs_its_contracts_components_only(monkeypatch):
     import json
+    monkeypatch.setattr(D, "CACHE", VLM_CATALOGUE)
+    monkeypatch.setattr(D, "_RAW_GRAPHS", {})       # no graph parsed from another catalogue, none left behind
     for model, want in (("Ming-Lite-Omni-1.5", {"vision", "linear_proj", "model.model"}),
                         ("MiniCPM-o-4_5", {"vpm", "resampler", "llm.model"})):
-        if not (D.CACHE / model / "topology.json").exists():
-            off_the_workshop(f"{model}'s container in the catalogue {D.CACHE} (`neurobrix import`)")
         topo = json.loads((D.CACHE / model / "topology.json").read_text())
         assert D.vlm_runs(model, topo) == want
 
@@ -126,7 +132,6 @@ def test_baddbmm_is_keyed_as_its_wrapper_launches(tl_dot_gemms):
     """`baddbmm_wrapper` launches IEEE_PRECISION True, PROMOTE_B False, HAS_BIAS True, its output
     batch1's dtype; the walk's key (64, 1024, 128, True, False, True, fp16, fp16, fp16, <bias>)."""
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor.dtype.nbx_dtype import NBXDtype
     F16 = NBXDtype.float16

@@ -1,0 +1,10 @@
+{
+  "tensors": {
+    "input::inputs_embeds": {},
+    "input::position_ids": {},
+    "input::visual_pos_masks": {},
+    "input::audio_pos_masks": {},
+    "input::vision_hidden_states": {},
+    "input::audio_hidden_states": {}
+  }
+}
