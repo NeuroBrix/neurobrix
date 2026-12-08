@@ -1,9 +1,10 @@
 """Every key of the Volta certified directory is served, on a 16 GB and on a 32 GB card, to the triton the engine pins
-for the Python line a Linux user installs below 3.15 (the triton torch 2.14 shares, pinned to one release line).
+for each Python line a Linux user installs (below 3.15: the one torch 2.14 shares; 3.15: the first with a 3.15 wheel).
 A key certified only under another triton is swept at the user's first launch instead, which is minutes of start-up on
 a large model. The rule served is the library's own: the class heads in serving order and the certification each
 holds for that generator, with the class's size-refusal register passed as the runtime passes it: a key no card of
-the class can hold is listed as refused by size, not as unserved."""
+the class can hold is listed as refused by size, not as unserved. Each Python line is its own case, so the line still
+owed certificates is named alone."""
 from __future__ import annotations
 
 import json
@@ -20,7 +21,12 @@ VOLTA = ROOT / "src" / "neurobrix" / "config" / "autotune" / "nvidia" / "volta"
 CLASSES = (16, 32)
 
 
-PYTHON_LINES = ("3.12",)
+PYTHON_LINES = (
+    "3.12",
+    pytest.param("3.15", marks=pytest.mark.xfail(strict=True, reason=(
+        "4744 Volta entries outside the model catalogue (9488 class cases) hold Triton 3.8.0 proofs only; their "
+        "stored settings are being re-proven under Triton 3.9.0, and the data that brings them removes this mark"))),
+)
 
 
 def _pinned_triton(python: str) -> str:
