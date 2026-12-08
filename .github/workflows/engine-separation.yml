@@ -44,3 +44,8 @@ jobs:
           PYTHONPATH: src
           CUDA_VISIBLE_DEVICES: ""
         run: python -m pytest -q --noconftest -p no:cacheprovider tests/unit/separation/test_the_engine_branches_import_apart.py
+      - name: Run the library contract test (every library name the engine reads is public and documented)
+        env:
+          PYTHONPATH: src
+          CUDA_VISIBLE_DEVICES: ""
+        run: python -m pytest -q --noconftest -p no:cacheprovider tests/unit/separation/test_every_library_name_the_engine_reads_is_public_and_documented.py
