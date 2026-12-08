@@ -433,7 +433,7 @@ class CompiledOpResolver:
         aten_fn = getattr(torch.ops.aten, op_name)
 
         def pinned_rand(*args, **kwargs):
-            from neurobrix.core.runtime.graph import run_generator
+            from neurobrix.pytorch.core.runtime.graph import run_generator
             if is_like and args and isinstance(args[0], torch.Tensor):
                 ref = args[0]
                 shp = list(ref.shape)
