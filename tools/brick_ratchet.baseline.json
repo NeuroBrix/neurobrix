@@ -204,11 +204,11 @@
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_all_ops": [
-    79,
+    68,
     5
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_compiled_graph": [
-    83,
+    74,
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native": [
@@ -236,11 +236,11 @@
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton": [
-    87,
+    83,
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._run_triton_sequential_ops": [
-    307,
+    304,
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._store_op_outputs": [
@@ -1121,13 +1121,13 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 3169,
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2484,
+   "src/neurobrix/core/runtime/graph_executor.py": 3125,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1774,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1807,
    "src/neurobrix/triton/prism/solver.py": 6093,
-   "src/neurobrix/triton/sequence.py": 2451
+   "src/neurobrix/triton/sequence.py": 2448
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",
@@ -1180,7 +1180,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 503,
+  "reach": 502,
   "sep_c_copy": {
    "direction": [
     "src/neurobrix/pytorch/core/module/audio/output_processor.py -> nbxtensor.dtype.nbx_dtype",

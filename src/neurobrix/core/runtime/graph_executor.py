@@ -95,29 +95,6 @@ class GraphStructureError(Exception):
     pass
 
 
-class ExecutionStats:
-    """Statistics from graph execution."""
-
-    def __init__(
-        self,
-        total_ops: int = 0,
-        triton_ops: int = 0,
-        metadata_ops: int = 0,
-        total_time_ms: float = 0.0,
-    ):
-        self.total_ops = total_ops
-        self.triton_ops = triton_ops
-        self.metadata_ops = metadata_ops
-        self.total_time_ms = total_time_ms
-
-    def __str__(self) -> str:
-        return (
-            f"Executed {self.total_ops} ops: "
-            f"{self.triton_ops} triton, {self.metadata_ops} metadata "
-            f"in {self.total_time_ms:.2f}ms"
-        )
-
-
 def _call_named(op_uid, fn, args, kwargs):
     """An op the triton-sequential loop runs OUTSIDE the dispatcher — an op_uid or op_type
     interceptor (Prism's tiled convs, the KV cache's attention) — is named for every key it forms
@@ -394,7 +371,6 @@ class GraphExecutor:
         self._op_uid_followers: Dict[str, Callable] = {}
         self._op_followers: Dict[str, Callable] = {}
         self._triton_followers: Dict[str, Callable] = {}
-        self._last_stats = None
         self._last_symbols = {}  # For CFG batch inference
         self._component_name = "unknown"
         # POINT 2bis — cache_path of the .nbx archive this executor's
@@ -2829,9 +2805,8 @@ class GraphExecutor:
                 self._ctx = self._prepare_execution(inputs)
                 self._drop_handed_inputs()
                 self._resolver = TensorResolver(self._ctx)
-                stats = self._execute_all_ops()
+                self._execute_all_ops()
                 outputs = self._gather_outputs()
-                self._last_stats = stats
                 return outputs
         finally:
             self._handed = None
@@ -2915,7 +2890,6 @@ class GraphExecutor:
         _nbx_device = _branch_door.library("nbxtensor", "device")  # the Triton branch's device (R34: never a PyTorch run's)
         NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
 
-        start = time.perf_counter()
         device_idx = self._triton_device_index()
 
         _nbx_device.select(device_idx)
@@ -3032,10 +3006,10 @@ class GraphExecutor:
         self._parked_inputs = parked
 
         if self.mode == "triton_sequential":
-            raw_outputs, num_ops = self._run_triton_sequential(
+            raw_outputs = self._run_triton_sequential(
                 input_map, device_idx, skip_kills=skip_kills)
         else:
-            raw_outputs, num_ops = self._run_triton_compiled(
+            raw_outputs = self._run_triton_compiled(
                 input_map, device_idx, skip_kills=skip_kills)
 
         # Map tensor IDs to semantic output names
@@ -3057,9 +3031,6 @@ class GraphExecutor:
             # does not. One rule for every engine: `output_key`.
             outputs[output_key(info, tid)] = tensor
 
-        elapsed = (time.perf_counter() - start) * 1000
-        self._last_stats = ExecutionStats(
-            total_ops=num_ops, triton_ops=num_ops, total_time_ms=elapsed)
         return outputs
 
     def _run_triton_compiled(self, input_map: dict, device_idx: int,
@@ -3141,7 +3112,7 @@ class GraphExecutor:
 
         effective_skip_kills = bool(skip_kills) if skip_kills is not None else False
         self._triton_seq.run(skip_kills=effective_skip_kills, pre_op_callback=cb)
-        return self._triton_seq.gather_outputs(), self._triton_seq.num_ops
+        return self._triton_seq.gather_outputs()
 
     def _run_triton_sequential(self, input_map: dict, device_idx: int,
                                skip_kills: Optional[bool] = None):
@@ -3305,7 +3276,6 @@ class GraphExecutor:
         # needs to GPU. Without this the sequential path never fires the
         # hook and zero3-weighted ops run against CPU pointers.
         cb = self._pre_op_callback or self._persistent_pre_op_callback
-        num_ops = 0
 
         # Symmetric instrumentation parity with `_execute_native_graph`'s
         # NBX_NATIVE_LIVE_DUMP_EVERY. NBX_TRITONSEQ_LIVE_DUMP_EVERY=N logs
@@ -3357,7 +3327,6 @@ class GraphExecutor:
                     store[output_tids[0]] = result
                 for dead_tid in dead_at_op.get(op_idx, ()):
                     store.pop(dead_tid, None)
-                num_ops += 1
                 continue
 
             # Resolve args from store
@@ -3657,8 +3626,6 @@ class GraphExecutor:
                 except Exception:
                     pass
 
-            num_ops += 1
-
         # Gather outputs
         output_tids = self._dag.get("output_tensor_ids", [])
         outputs = {}
@@ -3680,7 +3647,7 @@ class GraphExecutor:
         # states, 3.6 GB, alive through the next chunk beside their copies; Wan2.1-T2V on 16 GB, 2026-10-17).
         _view[1].bind_store({})
 
-        return outputs, num_ops
+        return outputs
 
     def _resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher, slot=None):
         """Resolve a single arg for sequential mode. `slot` is the slot an expression is
@@ -4424,7 +4391,7 @@ class GraphExecutor:
             return f"ERR_nbx:{_e}"
         return f"unknown:{type(t).__name__}"
 
-    def _execute_all_ops(self) -> ExecutionStats:
+    def _execute_all_ops(self) -> None:
         """
         Execute all ops in execution order.
 
@@ -4434,9 +4401,6 @@ class GraphExecutor:
 
         Note: "triton" and "triton_sequential" modes are handled by
         run() → _run_triton() and never reach this method.
-
-        Returns:
-            ExecutionStats with timing and counts
         """
         # Precision calibration: the component's census, None outside a
         # calibration — one lookup per run, read per op in _store_op_outputs.
@@ -4444,7 +4408,8 @@ class GraphExecutor:
         self._range_census = _cal_seq.active_census(self._component_name)
         # COMPILED MODE (default): uses CompiledSequence with PyTorch ops
         if self.mode == "compiled":
-            return self._execute_compiled_graph()
+            self._execute_compiled_graph()
+            return
 
         # Compute last use of each tensor for memory management
         last_use_tid = self._compute_last_use()
@@ -4453,8 +4418,6 @@ class GraphExecutor:
         execution_order = self._ctx.execution_order
         ops = self._ctx.ops_metadata
 
-        triton_count = 0
-        metadata_count = 0
         total_ops = len(execution_order)
 
         # Sequential parity instrumentation — mirrors NBX_LIVE_DUMP_EVERY in
@@ -4477,12 +4440,6 @@ class GraphExecutor:
             try:
                 # Execute op on default stream
                 exec_type = self._dispatch_op(op_uid, op_data, op_type)
-
-                # Update counts
-                if exec_type == OpExecution.METADATA:
-                    metadata_count += 1
-                else:
-                    triton_count += 1
 
                 # NAN/INF guard for TRITON ops only
                 self._check_nan_inf(op_uid, op_type, exec_type)
@@ -4552,13 +4509,6 @@ class GraphExecutor:
         if _census is not None:
             _census.pass_done()
 
-        return ExecutionStats(
-            total_ops=total_ops,
-            triton_ops=triton_count,
-            metadata_ops=metadata_count,
-            total_time_ms=0,  # Computed in run()
-        )
-
     def _native_entry(self, input_name: str, value):
         """An input as the native engines take it at the component's entry: at the resolver's dtype
         (`tensor_resolver.get_input_dtype`), on the executor's device."""
@@ -4570,7 +4520,7 @@ class GraphExecutor:
         # Move input to executor's device (critical for FGP/multi-device)
         return to_card(value, self.device)      # a tensor already there is returned as it is
 
-    def _execute_compiled_graph(self) -> ExecutionStats:
+    def _execute_compiled_graph(self) -> None:
         """
         Execute via CompiledSequence (Zero-Overhead Mode).
 
@@ -4590,8 +4540,6 @@ class GraphExecutor:
         3. Run compiled closures (zero overhead)
         4. Gather outputs
         """
-        start_time = time.perf_counter()
-
         if self._compiled_seq is None or self._interceptors_dirty:
             self._compile_execution_sequence()
             self._interceptors_dirty = False
@@ -4709,11 +4657,8 @@ class GraphExecutor:
         # - func: direct function reference (no string dispatch)
         # - output_slots: tuple of integer indices
         assert self._compiled_seq is not None
-        num_ops = self._compiled_seq.num_ops
 
         self._compiled_seq.run(pre_op_callback=self._pre_op_callback)
-
-        elapsed_ms = (time.perf_counter() - start_time) * 1000
 
         self._compiled_exec_count += 1
 
@@ -4729,13 +4674,6 @@ class GraphExecutor:
             persistent_outputs = self._compiled_seq.gather_outputs(list(self._persistent_tensor_ids))
             for tid, tensor in persistent_outputs.items():
                 self._ctx.tensor_store[tid] = tensor
-
-        return ExecutionStats(
-            total_ops=num_ops,
-            triton_ops=0,
-            metadata_ops=num_ops,
-            total_time_ms=elapsed_ms,
-        )
 
     def _compute_last_use(self) -> Dict[str, int]:
         """
@@ -5694,11 +5632,6 @@ class GraphExecutor:
     # =========================================================================
     # Properties and Utilities
     # =========================================================================
-
-    @property
-    def stats(self) -> Optional[ExecutionStats]:
-        """Get stats from last execution."""
-        return self._last_stats
 
     @property
     def op_count(self) -> int:
