@@ -1,11 +1,11 @@
 """Triton AudioEngine — zero torch coordinator for audio flows.
 
 Ported from core/flow/audio.py. Dispatches stage execution to
-model-specific handlers. All tensor ops via NBXTensor + kernel wrappers.
+model-specific handlers. All tensor ops via Tensor + kernel wrappers.
 
 Audio preprocessing (mel spectrogram, FFT) is a boundary operation:
 it uses the AudioInputProcessor which internally uses torch/torchaudio.
-Output is converted to NBXTensor at the boundary.
+Output is converted to Tensor at the boundary.
 
 No torch imports in this file.
 """
@@ -15,9 +15,7 @@ import numpy as np
 from pathlib import Path
 from typing import Any, Dict, List
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor import Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
 from neurobrix.triton.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
@@ -126,7 +124,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         Delegates to the numpy/NBX front-end in ``triton.audio_frontend``: it
         loads the waveform, runs the family-specific extractor (whisper/nemo/
         conformer/raw), pads/truncates to the build dims and binds the result
-        as ``NBXTensor`` on the encoder device. No torch / torchaudio anywhere
+        as ``Tensor`` on the encoder device. No torch / torchaudio anywhere
         on the triton compute path.
         """
         from neurobrix.triton.audio_frontend import preprocess_audio_input_np
@@ -180,9 +178,9 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
             from neurobrix.core.flow.audio_utils import tts_llm_token_ids
             ids = tts_llm_token_ids(tokenizer, prompt, templated=tts_template is not None)
             input_ids_np = np.array([ids], dtype=np.int64)
-            input_ids = NBXTensor.from_numpy(input_ids_np)
+            input_ids = Tensor.from_numpy(input_ids_np)
             attention_mask_np = np.ones_like(input_ids_np)
-            attention_mask = NBXTensor.from_numpy(attention_mask_np)
+            attention_mask = Tensor.from_numpy(attention_mask_np)
         else:
             from neurobrix.triton.core.module.text.processor import TextProcessor
             tp = TextProcessor(
@@ -216,7 +214,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
             for _input_name, sources in comp_connections.items():
                 for src in sources:
                     val = self.ctx.variable_resolver.resolved.get(src)
-                    if isinstance(val, (NBXTensor,)) or _is_tensor(val):
+                    if isinstance(val, (Tensor,)) or _is_tensor(val):
                         has_tensor_input = True
                         break
                 if has_tensor_input:
@@ -230,7 +228,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
                     if iname:
                         for key in [iname, f"global.{iname}", f"{comp_name}.{iname}"]:
                             val = self.ctx.variable_resolver.resolved.get(key)
-                            if isinstance(val, (NBXTensor,)) or _is_tensor(val):
+                            if isinstance(val, (Tensor,)) or _is_tensor(val):
                                 has_tensor_input = True
                                 break
                     if has_tensor_input:
@@ -269,7 +267,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         frame input is chunked; frame-dependent aux inputs are chunked synchronously
         (detected by runtime dim != graph dim); static inputs (style) pass whole.
         Waveform chunks are concatenated. Returns True if chunking ran.
-        R33-pure: NBXTensor narrow/zeros/cat only.
+        R33-pure: Tensor narrow/zeros/cat only.
         """
         executor = self.ctx.executors.get(comp_name)
         dag = getattr(executor, '_dag', None) if executor else None
@@ -295,9 +293,9 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         connections_all = self.ctx.pkg.topology.get("connections", [])
 
         def _resolve(iname):
-            # Accept NBXTensor (frame inputs from upstream triton components) AND
+            # Accept Tensor (frame inputs from upstream triton components) AND
             # torch boundary tensors (e.g. the voicepack style vector) — convert
-            # the latter to NBXTensor so all chunking stays NBX-pure.
+            # the latter to Tensor so all chunking stays NBX-pure.
             for c in connections_all:
                 if c.get("to") == f"{comp_name}.{iname}":
                     v = resolved.get(c.get("from"))
@@ -342,8 +340,8 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
                 return t
             pad_shape = list(t.shape)
             pad_shape[dim] = length - t.shape[dim]
-            z = NBXTensor.zeros(tuple(pad_shape), dtype=t.dtype, device=t.device)
-            return NBXTensor.cat([t, z], dim=dim)
+            z = Tensor.zeros(tuple(pad_shape), dtype=t.dtype, device=t.device)
+            return Tensor.cat([t, z], dim=dim)
 
         _log.debug(f"   [{comp_name}] Chunked: {actual_seq} frames -> {graph_seq_len}-frame blocks")
         waveform_chunks = []
@@ -366,7 +364,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
             output = executor.run(comp_inputs)
             if isinstance(output, dict):
                 out_tensor = next(iter(output.values()), None)
-            elif isinstance(output, NBXTensor):
+            elif isinstance(output, Tensor):
                 out_tensor = output
             else:
                 out_tensor = None
@@ -384,7 +382,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
             return False
         last = waveform_chunks[0].ndim - 1
         full_output = (waveform_chunks[0] if len(waveform_chunks) == 1
-                       else NBXTensor.cat(waveform_chunks, dim=last).contiguous())
+                       else Tensor.cat(waveform_chunks, dim=last).contiguous())
         resolved[f"{comp_name}.output_0"] = full_output
         resolved["global.output_audio"] = full_output
         _log.debug(f"   [{comp_name}] Waveform: {list(full_output.shape)}")
@@ -396,7 +394,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 
     def _postprocess_audio_output(self, output_config: Dict) -> None:
         """Process TTS output: decode audio tokens or store raw waveform."""
-        # Delegate to shared audio_utils (these work with both torch and NBXTensor)
+        # Delegate to shared audio_utils (these work with both torch and Tensor)
         from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
         postprocess_audio_output(self.ctx)
 
@@ -406,8 +404,8 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 # -----------------------------------------------------------------
 
 def _is_tensor(val) -> bool:
-    """Check if val is any tensor type (NBXTensor or torch.Tensor)."""
-    if isinstance(val, NBXTensor):
+    """Check if val is any tensor type (Tensor or torch.Tensor)."""
+    if isinstance(val, Tensor):
         return True
     return hasattr(val, 'shape') and hasattr(val, 'dtype') and hasattr(val, 'device')
 

@@ -11,18 +11,18 @@ from typing import Any, Dict, List
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 class StatesThePrefilledIds:
-    """A flow handler's mixin: its outputs are resolved with the ids it prefilled stated first (NBXTensor, Triton)."""
+    """A flow handler's mixin: its outputs are resolved with the ids it prefilled stated first (Tensor, Triton)."""
 
     def _resolved_with_the_prefilled_ids(self, prompt_ids: List[int]) -> Dict[str, Any]:
         """The flow's outputs (`resolve_all`), `global.input_ids` / `global.attention_mask` stated first as the ids
-        this flow prefilled ([1, N] int64 NBXTensors: a record, read by no later compute) and their all-ones mask:
+        this flow prefilled ([1, N] int64 Tensors: a record, read by no later compute) and their all-ones mask:
         the tokenizer module is not called again on the default prompt padded to its max length."""
         ids = np.asarray([[int(i) for i in prompt_ids]], dtype=np.int64)
         resolved = self.ctx.variable_resolver.resolved
-        resolved["global.input_ids"] = NBXTensor.from_numpy(ids)
-        resolved["global.attention_mask"] = NBXTensor.from_numpy(np.ones_like(ids))
+        resolved["global.input_ids"] = Tensor.from_numpy(ids)
+        resolved["global.attention_mask"] = Tensor.from_numpy(np.ones_like(ids))
         return self.ctx.variable_resolver.resolve_all()

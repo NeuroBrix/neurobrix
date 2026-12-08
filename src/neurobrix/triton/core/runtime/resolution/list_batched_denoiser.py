@@ -23,13 +23,13 @@ from neurobrix.core.runtime.resolution.list_batched_denoiser import is_nbx_tenso
 
 
 def _nbx_from_numpy(arr: Any, reference_tensor: Any) -> Any:
-    """Construct an NBXTensor on `reference_tensor`'s device without importing torch."""
+    """Construct a Tensor on `reference_tensor`'s device without importing torch."""
     dev = nbx_device_arg(reference_tensor)
     cls = type(reference_tensor)
     if hasattr(cls, "from_numpy"):
         return cls.from_numpy(arr, device=dev)
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(arr, device=dev)
+    from nbxtensor import Tensor
+    return Tensor.from_numpy(arr, device=dev)
 
 
 def _repeat_timestep(timestep: Any, count: int, state: Any = None) -> Any:
