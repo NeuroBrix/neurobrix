@@ -37,6 +37,14 @@ from neurobrix.core.paths import engine_home as _engine_home
 GENERATED_DIR = _engine_home() / "hardware"
 
 
+#: how a profile comes to state its cards' runtime context, the remedy the solver's `ProfileFactMissing` names: a
+#: generated profile kept from before the figures were keyed per engine has the unkeyed one dropped at its read
+#: (`load_profile`), and one launch on its machine measures this engine's (`autodetect.ensure_measured_facts`)
+CONTEXT_REMEDY = ("a profile generated on the machine (`default-*`) gets them measured and written by one launch there, "
+                  "`neurobrix run --model <model> --prompt \"Hello\" --compiled --hardware <that profile>`; a "
+                  "committed profile states them in its device entry")
+
+
 def is_generated(hardware_id: str) -> bool:
     """A name the engine generates (`default`, `default-<tag>`): it lives in GENERATED_DIR, never in the package."""
     return hardware_id == "default" or str(hardware_id).startswith("default-")
@@ -303,7 +311,9 @@ def load_profile(hardware_id: str) -> PrismProfile:
     """
     Load hardware profile from YAML file.
 
-    ZERO HARDCODE: All values from YAML.
+    ZERO HARDCODE: All values from YAML. A generated profile's figure kept with no engine (written before the facts
+    were keyed per engine) is dropped as the launch drops it (`engine_facts.drop_unkeyed`), in what is read only: the
+    file is rewritten by the next launch, which measures each engine's own. A committed profile is read as written.
     """
     path = profile_path(hardware_id)
 
@@ -325,7 +335,10 @@ def load_profile(hardware_id: str) -> PrismProfile:
         raise FileNotFoundError(msg)
 
     with open(path, "r", encoding="utf-8") as f:
-        data = declare_facts(hardware_facts, yaml.safe_load(f))    # the facts in force
+        data = yaml.safe_load(f)
+    if is_generated(hardware_id):
+        engine_facts.drop_unkeyed(data)
+    data = declare_facts(hardware_facts, data)    # the facts in force
 
     # Parse Devices
     devices = []

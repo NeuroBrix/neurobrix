@@ -1,0 +1,9 @@
+{
+  "flow": {
+    "vlm": {
+      "vision_component": "vision",
+      "vision_projection_component": "linear_proj",
+      "lm_component": "model.model"
+    }
+  }
+}
