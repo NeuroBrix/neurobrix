@@ -12,9 +12,7 @@ from pathlib import Path
 
 TRITON = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "triton"
 
-STILL_IMPORTING = {
-    "kernels/ops/fused_upsample_conv_torch.py",
-}
+STILL_IMPORTING: set = set()   # paid off: no file of the Triton branch imports torch
 
 
 def _imports_torch(path: Path) -> bool:

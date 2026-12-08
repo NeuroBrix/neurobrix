@@ -123,7 +123,7 @@ def test_the_torch_tiled_conv_equals_the_whole_conv_at_any_stride(sh, kh):
     band was shifted by half an output row (the halo skipped as output rows). Injection: the
     halo left unrounded -> the stride-2 cases differ, RED."""
     torch = pytest.importorskip("torch")
-    from neurobrix.kernels.ops.fused_upsample_conv_torch import _tiled_conv2d_spatial_torch
+    from neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch import _tiled_conv2d_spatial_torch
     g = torch.Generator().manual_seed(1)
     x = torch.randn(1, 3, 41, 9, generator=g, dtype=torch.float64)
     w = torch.randn(4, 3, kh, 3, generator=g, dtype=torch.float64)
@@ -139,7 +139,7 @@ def test_the_torch_fused_upsample_conv_equals_upsample_then_conv(sh, kh):
     strides, 2026-09-29). Injection: the halo left unrounded -> the stride-2 case, RED."""
     torch = pytest.importorskip("torch")
     from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy
-    from neurobrix.kernels.ops.fused_upsample_conv_torch import _fused_upsample_conv2d_torch
+    from neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch import _fused_upsample_conv2d_torch
     g = torch.Generator().manual_seed(2)
     x = torch.randn(1, 3, 13, 7, generator=g, dtype=torch.float64)
     w = torch.randn(4, 3, kh, 3, generator=g, dtype=torch.float64)
