@@ -98,3 +98,10 @@ def route_choice_on_device(
         dump_fn("choice_scores", scores)
         dump_fn("choice_indices", indices)
     return scores, indices
+
+
+def resolve_choice_routing_slot(attrs: Dict[str, Any], tid_to_slot: Dict[str, int]):
+    """Return `(choice_routing, choice_bias_slot)` from fused MoE op attributes."""
+    choice_routing = attrs.get("choice_routing")
+    tid = choice_routing.get("choice_bias_tid") if isinstance(choice_routing, dict) else None
+    return choice_routing, (tid_to_slot[tid] if tid is not None else None)
