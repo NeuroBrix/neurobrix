@@ -22,7 +22,7 @@ def test_volta_shipped_ew_tile_proof_contains_catalogue_variants():
         vs = blk.get("variants") or {}
         total_variants += len(vs)
         for vid in vs:
-            if _short_id(vid) == "3a17dbc5b8a52c9e":
+            if _short_id(vid) == "76da2253bf3c471d":
                 has_sub_strided_3a = True
     assert total_variants >= 600, f"Expected full Volta catalogue proof (>=600), got {total_variants}"
-    assert has_sub_strided_3a, "Missing sub_strided_nd_kernel variant 3a17dbc5b8a52c9e"
+    assert has_sub_strided_3a, "Missing binary_strided.sub_strided_nd variant 76da2253bf3c471d"
