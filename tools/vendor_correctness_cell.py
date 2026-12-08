@@ -14,6 +14,14 @@ A cell whose vendor stack is absent reports NOT-RUN with the reason. NOT-RUN is
 a finding, not a pass — the summary counts it separately and never folds it into
 the green count.
 
+Vendor models of the `faster_whisper` kind are read from ONE directory, the
+configured snapshots root (`NEUROBRIX_HF_SNAPSHOTS`, else `paths.snapshots` in
+src/neurobrix/config/system.yml; read by benchmarks/vendor_snapshot.py): the
+cell's `vendor.ref` is the hub id, the root is handed to faster-whisper as its
+download_root with local files only, so the model is read there and never
+fetched into the Hugging Face hub cache. A model absent from the root reports
+NOT-RUN with the directory looked in.
+
 Usage:
     python3 tools/vendor_correctness_cell.py --cells benchmarks/harness/vendor_cells.yml \
         --out validation_outputs/vendor_cells_<date> [--family llm] [--id llm-dense-tinyllama]
@@ -29,6 +37,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import yaml
@@ -38,6 +47,24 @@ from harness_contract import require_key   # noqa: E402  (path set just above)
 from one_name import cli_name  # noqa: E402  (the one name a command line passes; tools/one_name.py)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "benchmarks"))
+from vendor_snapshot import snapshots_root  # noqa: E402  (path set just above)
+
+#: The --help note on where the vendor models are read (the module docstring says why).
+VENDOR_MODELS_HELP = ("vendor models (faster_whisper kind): vendor.ref is the hub id, read from the snapshots root "
+                      "($NEUROBRIX_HF_SNAPSHOTS, else paths.snapshots in src/neurobrix/config/system.yml), local files "
+                      "only — never from or into the Hugging Face hub cache")
+
+
+def _whisper_in_snapshots_root(ref: str) -> str:
+    """'' when the faster-whisper model `ref` (a hub id) is in the snapshots root, laid out as the hub client lays
+    out a cache (`models--<org>--<name>`); else why it is not."""
+    root = snapshots_root()
+    entry = "models--" + ref.replace("/", "--")
+    if (root / entry).is_dir():
+        return ""
+    return (f"vendor snapshot absent: {entry} is not in the snapshots root {root} — download it there once "
+            f"(hf download --cache-dir {root} {ref}), never into the Hugging Face hub cache")
 
 
 # ── comparison metrics ──────────────────────────────────────────────────────
@@ -155,12 +182,10 @@ def vendor_available(cell: Dict[str, Any]) -> str:
     if kind == "ollama":
         return ""
     if kind == "faster_whisper":
-        venv = cell["vendor"].get("venv", "")
+        venv = os.path.expanduser(cell["vendor"].get("venv", ""))
         if not os.path.isfile(os.path.join(venv, "bin", "python")):
             return f"vendor venv absent: {venv}"
-        if not os.path.isdir(cell["vendor"]["ref"]):
-            return f"vendor snapshot absent: {cell['vendor']['ref']}"
-        return ""
+        return _whisper_in_snapshots_root(cell["vendor"]["ref"])
     if kind in ("diffusers", "diffusers_video"):
         venv = cell["vendor"].get("venv", "")
         if not os.path.isfile(os.path.join(venv, "bin", "python")):
@@ -201,11 +226,11 @@ def vendor_diffusers(cell: Dict[str, Any], defaults: Dict[str, Any],
 
 
 FWHISPER_DRIVER = r"""
-import glob, json, os, sys
+import json, sys
 from faster_whisper import WhisperModel
-root, audio, beam = sys.argv[1], sys.argv[2], int(sys.argv[3])
-snaps = glob.glob(os.path.join(root, "snapshots", "*"))
-model = WhisperModel(snaps[0] if snaps else root, device="cuda", compute_type="float16")
+ref, root, audio, beam = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+model = WhisperModel(ref, device="cuda", compute_type="float16",
+                     download_root=root, local_files_only=True)
 segs, info = model.transcribe(audio, beam_size=beam, temperature=0)
 print(json.dumps({"text": "".join(s.text for s in segs).strip(),
                   "language": info.language}))
@@ -220,15 +245,16 @@ def vendor_faster_whisper(cell: Dict[str, Any], defaults: Dict[str, Any],
     computation, not of a decoder's search.
     """
     v, req = cell["vendor"], cell.get("request", {})
-    py = os.path.join(v.get("venv", ""), "bin", "python")
+    py = os.path.join(os.path.expanduser(v.get("venv", "")), "bin", "python")
     if not os.path.isfile(py):
         return {"output": None, "error": f"vendor venv absent: {v.get('venv')}"}
-    if not os.path.isdir(v["ref"]):
-        return {"output": None, "error": f"vendor snapshot absent: {v['ref']}"}
+    absent = _whisper_in_snapshots_root(v["ref"])
+    if absent:
+        return {"output": None, "error": absent}
     audio = req.get("audio", "")
     if not os.path.isfile(audio):
         return {"output": None, "error": f"cell audio absent: {audio}"}
-    p = subprocess.run([py, "-c", FWHISPER_DRIVER, v["ref"], audio, "1"],
+    p = subprocess.run([py, "-c", FWHISPER_DRIVER, v["ref"], str(snapshots_root()), audio, "1"],
                        capture_output=True, text=True, timeout=1800)
     if p.returncode != 0:
         return {"output": None, "error": f"faster-whisper failed: {p.stderr[-400:]}"}
@@ -387,7 +413,7 @@ def run_ours(cell: Dict[str, Any], defaults: Dict[str, Any], mode: str,
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(epilog=VENDOR_MODELS_HELP)
     ap.add_argument("--cells", default=os.path.join(REPO, "benchmarks", "harness",
                                                     "vendor_cells.yml"))
     ap.add_argument("--out", required=True)

@@ -31,6 +31,16 @@ min-max + transcript sha per cell, ambient-thermal clause (campaign
 time slot + starting temperature in the report), report.json as the
 only source annex cells may quote (verificateur lesson 2026-08-26).
 
+Vendor models: the faster-whisper and transformers arms load their model
+from ONE directory, the configured snapshots root (`NEUROBRIX_HF_SNAPSHOTS`,
+else `paths.snapshots` in src/neurobrix/config/system.yml; read by
+benchmarks/vendor_snapshot.py). FW_MODEL / TF_MODEL name the model as the
+vendor library does (a faster-whisper size or a hub id, a hub id or a path);
+the root is handed to the library as its download_root / cache_dir with
+local files only, so a model is read there and never fetched into the
+Hugging Face hub cache. A model absent from the root refuses: download it
+there once (`hf download --cache-dir <root> <hub id>`).
+
 Determinism cells: the transcript sha is byte-level PER ARM.
 Cross-ENGINE (nbx triton vs nbx compiled) byte-identity is the
 drift-gate cell; cross-TOOL shas differ trivially (whitespace,
@@ -59,13 +69,18 @@ import statistics
 import subprocess
 import sys
 import time
-import wave
 from pathlib import Path
 
 HARNESS_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HARNESS_DIR, "..", ".."))
 from benchmarks.harness.bench_row import (  # noqa: E402
     ClockWatch, check_exclusive, gpu_state, lock_clocks, unlock_clocks)
+from benchmarks.vendor_snapshot import snapshots_root  # noqa: E402
+
+#: The --help note on where the vendor arms read their models (the module docstring says why).
+VENDOR_MODELS_HELP = ("vendor models: the fwhisper and transformers arms read FW_MODEL / TF_MODEL from the snapshots "
+                      "root ($NEUROBRIX_HF_SNAPSHOTS, else paths.snapshots in src/neurobrix/config/system.yml), local "
+                      "files only — never from or into the Hugging Face hub cache")
 
 
 def clip_seconds(path: str) -> float:
@@ -184,8 +199,9 @@ def run_once_nbx(args, arm_env: dict, tag: str, outdir: Path) -> dict:
 _FW_SCRIPT = r'''
 import json, sys, time
 from faster_whisper import WhisperModel
-model_id, compute, lang, audio = sys.argv[1:5]
-m = WhisperModel(model_id, device="cuda", compute_type=compute)
+model_id, compute, lang, audio, root = sys.argv[1:6]
+m = WhisperModel(model_id, device="cuda", compute_type=compute,
+                 download_root=root, local_files_only=True)
 t0 = time.time()
 segs, info = m.transcribe(audio, beam_size=1, temperature=0,
                           language=(lang or None))
@@ -199,10 +215,12 @@ import json, sys, time
 import torch
 from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 import soundfile as sf
-model_id, lang, audio = sys.argv[1:4]
-proc = AutoProcessor.from_pretrained(model_id)
+model_id, lang, audio, root = sys.argv[1:5]
+proc = AutoProcessor.from_pretrained(model_id, cache_dir=root,
+                                     local_files_only=True)
 m = AutoModelForSpeechSeq2Seq.from_pretrained(
-    model_id, torch_dtype=torch.float16).to("cuda").eval()
+    model_id, torch_dtype=torch.float16, cache_dir=root,
+    local_files_only=True).to("cuda").eval()
 wav, sr = sf.read(audio)
 feats = proc(wav, sampling_rate=sr,
              return_tensors="pt").input_features.to("cuda", torch.float16)
@@ -282,7 +300,7 @@ def run_once_fwhisper(args, arm_env, tag, outdir) -> dict:
     return _run_venv_script(
         args, arm_env, tag, outdir, py, _FW_SCRIPT,
         [model, arm_env.get("FW_COMPUTE", "float16"),
-         arm_env.get("FW_LANG", "en"), args.audio])
+         arm_env.get("FW_LANG", "en"), args.audio, str(snapshots_root())])
 
 
 def run_once_transformers(args, arm_env, tag, outdir) -> dict:
@@ -294,7 +312,7 @@ def run_once_transformers(args, arm_env, tag, outdir) -> dict:
     model = arm_env.get("TF_MODEL") or sys.exit("transformers arm needs TF_MODEL")
     return _run_venv_script(
         args, arm_env, tag, outdir, py, _TF_SCRIPT,
-        [model, arm_env.get("TF_LANG", "en"), args.audio])
+        [model, arm_env.get("TF_LANG", "en"), args.audio, str(snapshots_root())])
 
 
 def run_once_oaiwhisper(args, arm_env, tag, outdir) -> dict:
@@ -357,7 +375,7 @@ RUNNERS = {"": run_once_nbx, "compiled": run_once_nbx,
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(epilog=VENDOR_MODELS_HELP)
     ap.add_argument("--model", required=True)
     ap.add_argument("--audio", required=True)
     ap.add_argument("--gpu", default="2")

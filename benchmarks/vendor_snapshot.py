@@ -17,10 +17,6 @@ with the directory it looked in, and there is no Hub branch to fall through to.
 """
 from __future__ import annotations
 
-import sys as _sys_atelier
-from pathlib import Path as _Path_atelier
-_sys_atelier.path.insert(0, str(_Path_atelier(__file__).resolve().parents[1] / "tools"))
-import atelier as _atelier  # the workshop's roots (docs/internal/_atelier.md v2 §4)
 import os
 from pathlib import Path
 
@@ -44,7 +40,7 @@ def snapshots_root() -> Path:
         raise SnapshotNotPresent(
             f"no snapshots root is configured: looked at $NEUROBRIX_HF_SNAPSHOTS and "
             f"{SYSTEM_YML} under `paths.snapshots`. There is deliberately no default.")
-    return Path(root)
+    return Path(root).expanduser()      # `~/...`: the shipped value names no machine's home
 
 
 def vendor_snapshot(*names: str) -> Path:
