@@ -15,7 +15,6 @@ TRITON = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "triton"
 STILL_IMPORTING = {
     "core/flow/audio_utils.py",
     "core/module/audio/output_processor.py",
-    "core/module/text/processor.py",
     "kernels/ops/fused_upsample_conv_torch.py",
 }
 

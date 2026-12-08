@@ -14,10 +14,9 @@ Usage:
     neg_ids = tp.tokenize_negative(device, encoder_name="text_encoder")
 """
 from __future__ import annotations
-from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, Optional, Tuple
 import numpy as np
-if TYPE_CHECKING:  # R33: the ATen branch imports it; this brick serves both engines
-    import torch
+import nbxtensor
 from neurobrix.core.module.text.processor import diffusion_max_length  # this file's pure names: one object, shared state
 
 
@@ -49,26 +48,18 @@ class TextProcessor:
 
         # Pre-compute extracted values
         self._tokenizer_vals = topology.get("extracted_values", {}).get(tokenizer_name, {})
-        # The executing engine's container for the token tensors this brick
-        # returns: torch on the ATen branch, NBXTensor on the Triton branch
-        # (R33: that branch never imports torch). Read from the resolver.
-        self._mode = getattr(variable_resolver, "mode", "compiled")
 
     def _place(self, ids, device: str):
-        """int64 [1, L] from a list/array of ids, in the engine's container on ``device``."""
+        """int64 [1, L] from a list/array of ids, a library tensor on ``device``."""
         arr = np.ascontiguousarray(np.asarray(ids, dtype=np.int64))
         if arr.ndim == 1:
             arr = arr[None, :]
-        if self._mode in ("triton", "triton_sequential"):
-            from nbxtensor import Tensor
-            t = Tensor.from_numpy(arr)
-            if isinstance(device, str) and ":" in device:
-                idx = int(device.split(":")[1])
-                if idx != t.device.index:
-                    t = t.to_device(idx)
-            return t
-        import torch
-        return torch.from_numpy(arr).to(device)
+        t = nbxtensor.Tensor.from_numpy(arr)
+        if isinstance(device, str) and ":" in device:
+            idx = int(device.split(":")[1])
+            if idx != t.device.index:
+                t = t.to_device(idx)
+        return t
 
     # =========================================================================
     # PUBLIC API
@@ -108,7 +99,7 @@ class TextProcessor:
         prompt: str,
         device: str,
         is_unconditional: bool = False,
-    ) -> torch.Tensor:
+    ) -> nbxtensor.Tensor:
         """
         Tokenize prompt using the data-driven priority cascade.
 
@@ -181,7 +172,7 @@ class TextProcessor:
         prompt: str,
         device: str,
         encoder_name: str = "text_encoder",
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    ) -> Tuple[nbxtensor.Tensor, Optional[nbxtensor.Tensor]]:
         """
         Tokenize prompt for diffusion models (iterative_process flow).
 
@@ -271,7 +262,7 @@ class TextProcessor:
         device: str,
         encoder_name: str = "text_encoder",
         negative_prompt: str = "",
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> Tuple[nbxtensor.Tensor, nbxtensor.Tensor]:
         """
         Tokenize negative/unconditional prompt for CFG.
 
