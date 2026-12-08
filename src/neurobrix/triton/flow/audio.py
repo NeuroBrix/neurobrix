@@ -9,6 +9,7 @@ Audio preprocessing (mel spectrogram, FFT) uses the pure-numpy
 No torch imports in this file.
 """
 
+import nbxtensor
 import time
 import numpy as np
 from pathlib import Path
@@ -339,8 +340,8 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
                 return t
             pad_shape = list(t.shape)
             pad_shape[dim] = length - t.shape[dim]
-            z = Tensor.zeros(tuple(pad_shape), dtype=t.dtype, device=t.device)
-            return Tensor.cat([t, z], dim=dim)
+            z = nbxtensor.zeros(tuple(pad_shape), dtype=t.dtype, device=t.device)
+            return nbxtensor.cat([t, z], dim=dim)
 
         _log.debug(f"   [{comp_name}] Chunked: {actual_seq} frames -> {graph_seq_len}-frame blocks")
         waveform_chunks = []
@@ -381,7 +382,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
             return False
         last = waveform_chunks[0].ndim - 1
         full_output = (waveform_chunks[0] if len(waveform_chunks) == 1
-                       else Tensor.cat(waveform_chunks, dim=last).contiguous())
+                       else nbxtensor.cat(waveform_chunks, dim=last).contiguous())
         resolved[f"{comp_name}.output_0"] = full_output
         resolved["global.output_audio"] = full_output
         _log.debug(f"   [{comp_name}] Waveform: {list(full_output.shape)}")

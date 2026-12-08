@@ -498,7 +498,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: vlm flow assembled an empty context "
                 "(no prompt tokens and no modality embeds).")
-        context_embeds = (Tensor.cat(parts, dim=1)
+        context_embeds = (nbxtensor.cat(parts, dim=1)
                           if len(parts) > 1 else parts[0])
 
         # Visual spans get the 3-D grid planes with a temporal scale;
@@ -639,7 +639,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = Tensor.cat([context_embeds, token_embed],
+            context_embeds = nbxtensor.cat([context_embeds, token_embed],
                                            dim=1)
             if os.environ.get("NBX_VLM_STEP_SYNC"):
                 # Binary race probe: force the flow's async tail (logits
@@ -1072,7 +1072,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = Tensor.cat([context_embeds, token_embed],
+            context_embeds = nbxtensor.cat([context_embeds, token_embed],
                                            dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
@@ -1577,7 +1577,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = Tensor.cat([context_embeds, token_embed],
+            context_embeds = nbxtensor.cat([context_embeds, token_embed],
                                            dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "

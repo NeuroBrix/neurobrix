@@ -115,7 +115,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                         "projector output.")
                 _window_outputs.append(_out)
         if _window_outputs:
-            _cat = Tensor.cat(_window_outputs, dim=1)
+            _cat = nbxtensor.cat(_window_outputs, dim=1)
             _last = forward_stages[-1]["component"]
             self.ctx.variable_resolver.resolved[f"{_last}.output_0"] = _cat
             _log.debug(f"   [Audio] {len(_window_outputs)} windows → audio embeddings "
@@ -202,7 +202,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         parts.append(audio_embeds)
         if suffix_ids:
             parts.append(self._embed_ids(suffix_ids, embed_weight, dtype))
-        context_embeds = (Tensor.cat(parts, dim=1)
+        context_embeds = (nbxtensor.cat(parts, dim=1)
                           if len(parts) > 1 else audio_embeds)
 
         _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
@@ -249,7 +249,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
             token_embed = self._embed_ids(
                 [next_token], embed_weight, dtype)
-            context_embeds = Tensor.cat(
+            context_embeds = nbxtensor.cat(
                 [context_embeds, token_embed], dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens "
