@@ -160,7 +160,8 @@ def test_r34_twin_clears_a_pytorch_fact_only_when_a_drift_test_imports_both(tmp_
     r = _repo(tmp_path)
     lib_kv = r / "site" / "nbxtensor" / "memory" / "kv_session.py"
     lib_kv.parent.mkdir(parents=True, exist_ok=True)
-    lib_kv.write_text("def chunk_rows(n):\n    return n\n")
+    # the library's body (ruling 07/12: a fact finding is the same name AND the same body)
+    lib_kv.write_text("def chunk_rows(n):\n    return n + 1\n")
     pt_kv = r / "src" / "neurobrix" / "pytorch" / "kv_session.py"
     pt_kv.write_text("def chunk_rows(n):\n    return n + 1\n")
     (r / "src" / "neurobrix" / "cli.py").write_text(

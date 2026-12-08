@@ -55,8 +55,8 @@ def synthetic(monkeypatch):
     _census._bind_target("c4140-4xv100-16GB-nvlink", None)     # a committed V100 profile: its ladders
     from neurobrix.triton.prism.loader import load_profile
     from neurobrix.triton.prism.runtime_widths import conservative_contract
-    from nbxtensor.ops import wrappers as W
-    monkeypatch.setattr(W, "_NBX_HW_PROFILE", load_profile("c4140-4xv100-16GB-nvlink"))  # as the census binds it
+    from tests.unit._compute_kept import set_for_test
+    set_for_test(monkeypatch, hardware_profile=load_profile("c4140-4xv100-16GB-nvlink"))  # as the census binds it
     monkeypatch.setattr(D, "_contract", lambda *a, **k: conservative_contract("the synthetic graph: no contract"))
     for cache in (D._RUNTIME_GRAPHS, D._VALUE_AXES, D._INERT_AXES):
         cache.pop((MODEL, COMP), None)

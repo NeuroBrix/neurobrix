@@ -146,7 +146,6 @@ def ladder_profile(v, _dim="M"):
     that will run, so a candidate is only adopted once it has been evaluated under this name
     too. Two spellings of one ladder is how a tool comes to measure something the engine does
     not do."""
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.ops.autotune_bucket import bucket_of
     return int(bucket_of(_dim, int(v)))
 

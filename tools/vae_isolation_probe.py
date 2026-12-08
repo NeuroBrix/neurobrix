@@ -221,7 +221,6 @@ def _vae_only_decode(model_name: str, dump_path: Path, output_png: Path,
         ]
         capture_dir = OUT_DIR / "vae_op_input_dumps"
         capture_dir.mkdir(exist_ok=True)
-        import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
         from nbxtensor.tensor import NBXTensor as _NBXT
         from neurobrix.kernels.torch_interop import nbx_to_torch
         if not hasattr(vae_exec, "_op_uid_interceptors"):

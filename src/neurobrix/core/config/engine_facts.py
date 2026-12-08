@@ -117,6 +117,35 @@ def complete_runtime_card_facts(devices, measure: Optional[Callable[[int], dict]
     return {"runtime_card_facts": done} if done else {}
 
 
+def declared_card_reading(device: Any, capacity: float, where: str, refused: type, remedy: str) -> dict:
+    """The reading of a card that cannot be read, as its profile declares a run reads it: the fields of each Prism's
+    `memory_budget.DeviceReading` for a discrete card, with `where` saying why the card itself was not read (a host
+    with no GPU runtime: a plan for a target profile, the machine elsewhere; the census shadow, which plans the machine
+    and not the room).
+
+    The profile's `runtime_total_mb` is the card's capacity and its runtime context (`runtime_context_mb`, this
+    engine's, as its loader read it) the runtime's own share of it, each when the profile states it: a stated fact is
+    the source, and the card's `memory_mb` overstates what a run gets (16384 against 16151 usable less 306 of context
+    on a V100-16GB). Planned by those facts, as the card a run on it reads. A profile that states neither keeps the
+    card's `memory_mb`, unmeasured, its free figure the solver's `capacity` for it, said in the reading's source. A
+    profile that states one and not the other is refused by name (`refused`, the Prism's `ProfileFactMissing`, with
+    `remedy`, its loader's `CONTEXT_REMEDY`), as a card that is read refuses a missing context: read alone, the total
+    would leave this engine's context unreserved, and the context alone would sit on the larger `memory_mb` (a
+    generated profile whose context named no engine is read so until its next launch measures this engine's)."""
+    total = getattr(device, "runtime_total_mb", None)
+    context = getattr(device, "runtime_context_mb", None)
+    if total is None and context is None:
+        return dict(capacity_mb=float(device.memory_mb), free_mb=float(capacity), measured=False,
+                    source=f"{where}: the profile's capacity, unmeasured")
+    if total is None or context is None:
+        stated, lacking = (("runtime_total_mb", "runtime_context_mb") if context is None
+                           else ("runtime_context_mb", "runtime_total_mb"))
+        raise refused(f"ZERO FALLBACK: the hardware profile declares {stated} but no {lacking} for "
+                      f"{device.get_device_string()} ({where}): the card a run reads is planned by both: {remedy}")
+    return dict(capacity_mb=float(total), free_mb=float(total) - float(context), own_context_mb=float(context),
+                measured=True, source=f"{where}: the profile's declared runtime total and runtime context")
+
+
 def _take_keyed(mine: dict, theirs: Mapping, keys: Iterable[str]) -> List[str]:
     """Into `mine` each engine's figure of the keyed facts `keys` that `theirs` states and `mine` lacks; the names
     taken (`<key>.<engine>`)."""

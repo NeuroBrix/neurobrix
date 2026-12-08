@@ -46,12 +46,15 @@ class _Profile:
 
 @pytest.fixture
 def restore_profile():
+    import dataclasses
     from nbxtensor import tensor as T
+    from nbxtensor.dtype import policy as P
     import nbxtensor.backend.capabilities as _nbx_capabilities
-    saved = wrappers.get_hardware_profile(), _nbx_capabilities._BACKEND_HAS_FP64
+    previous = P.compute()
+    saved_fp64 = _nbx_capabilities._BACKEND_HAS_FP64
     yield
-    setattr(wrappers, "_NBX_HW_PROFILE", saved[0])
-    _nbx_capabilities._BACKEND_HAS_FP64 = saved[1]
+    P.set_compute(**{f.name: getattr(previous, f.name) for f in dataclasses.fields(previous)})
+    _nbx_capabilities._BACKEND_HAS_FP64 = saved_fp64
 
 
 # --- the YAMLs carry the key at all, on every shipped architecture ----------
@@ -145,5 +148,6 @@ def test_unknown_architecture_falls_back_rather_than_crashing(restore_profile):
     fallback decides, and the run continues."""
     # Set as the active profile, not bound: binding reads the vendor profile (the kernels'
     # float64) and refuses an architecture with none — this cell is about `_arch_param`'s fallback.
-    wrappers._NBX_HW_PROFILE = _Profile("amd", "rdna9000")
+    from nbxtensor.dtype import policy as P
+    P.set_compute(hardware_profile=_Profile("amd", "rdna9000"))
     assert _configs._safe_num_stages(3) in (2, 3)

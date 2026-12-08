@@ -147,10 +147,9 @@ def test_the_engine_declares_the_profile_s_capability_to_nbx_tensor(monkeypatch,
     monkeypatch.setattr(pool, "_STATE", dict(pool._STATE))      # the declared CPU pool size, restored after the cell
     from nbxtensor import tensor as T
     import nbxtensor.backend.capabilities as _nbx_capabilities
-    from nbxtensor.ops import wrappers as W
+    from tests.unit._compute_kept import set_for_test
     monkeypatch.setattr(_nbx_capabilities, "_BACKEND_HAS_FP64", None)
-    monkeypatch.setattr(W, "_NBX_HW_PROFILE", None)
-    monkeypatch.setattr(W, "_NBX_HAS_NATIVE_BF16", True)
+    set_for_test(monkeypatch, hardware_profile=None, native_bf16=True)
     with pytest.raises(RuntimeError, match="never declared"):
         _nbx_capabilities.backend_has_fp64()
     from neurobrix.triton.dtype import declare_hardware_profile
