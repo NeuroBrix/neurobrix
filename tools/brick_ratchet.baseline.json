@@ -1200,15 +1200,12 @@
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.commands.upscale",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.engine_choice",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.utils",
-    "src/neurobrix/triton/core/audio_frontend.py -> torch",
     "src/neurobrix/triton/core/flow/audio_llm.py -> torch",
     "src/neurobrix/triton/core/flow/audio_utils.py -> torch",
     "src/neurobrix/triton/core/flow/autoregressive.py -> torch",
     "src/neurobrix/triton/core/flow/decode_topk.py -> torch",
     "src/neurobrix/triton/core/flow/dual_ar.py -> torch",
     "src/neurobrix/triton/core/flow/encoder_decoder.py -> torch",
-    "src/neurobrix/triton/core/flow/speech.py -> torch",
-    "src/neurobrix/triton/core/flow/speech_cfm.py -> torch",
     "src/neurobrix/triton/core/flow/table_gather.py -> torch",
     "src/neurobrix/triton/core/flow/tts_llm.py -> torch",
     "src/neurobrix/triton/core/module/audio/output_processor.py -> torch",
@@ -1218,8 +1215,6 @@
     "src/neurobrix/triton/core/module/vendor_tiling.py -> torch",
     "src/neurobrix/triton/core/runtime/executor.py -> torch",
     "src/neurobrix/triton/core/runtime/output_dispatch.py -> torch",
-    "src/neurobrix/triton/core/runtime/resolution/i2v_conditioning.py -> torch",
-    "src/neurobrix/triton/core/validators/tensor_validator.py -> torch",
     "src/neurobrix/triton/kernels/ops/fused_upsample_conv_torch.py -> torch",
     "src/neurobrix/triton/kernels/ops/fused_upsample_conv_torch.py -> torch.nn.functional"
    ],
@@ -1356,14 +1351,6 @@
      102,
      3
     ],
-    "src/neurobrix/triton/core/flow/speech.py::SpeechLeg.run": [
-     259,
-     3
-    ],
-    "src/neurobrix/triton/core/flow/speech_cfm.py::SpeechCFMLeg.run": [
-     214,
-     2
-    ],
     "src/neurobrix/triton/core/flow/tts_llm.py::TTSLLMEngine.execute": [
      305,
      6
@@ -1396,7 +1383,6 @@
    "src/neurobrix/triton/cli/commands/__init__.py": "src/neurobrix/pytorch/cli/commands/__init__.py",
    "src/neurobrix/triton/cli/commands/upscale.py": "src/neurobrix/pytorch/cli/commands/upscale.py",
    "src/neurobrix/triton/core/__init__.py": "src/neurobrix/pytorch/core/__init__.py",
-   "src/neurobrix/triton/core/audio_frontend.py": "src/neurobrix/pytorch/core/audio_frontend.py",
    "src/neurobrix/triton/core/flow/__init__.py": "src/neurobrix/pytorch/core/flow/__init__.py",
    "src/neurobrix/triton/core/flow/audio_llm.py": "src/neurobrix/pytorch/core/flow/audio_llm.py",
    "src/neurobrix/triton/core/flow/audio_utils.py": "src/neurobrix/pytorch/core/flow/audio_utils.py",
@@ -1405,8 +1391,6 @@
    "src/neurobrix/triton/core/flow/dual_ar.py": "src/neurobrix/pytorch/core/flow/dual_ar.py",
    "src/neurobrix/triton/core/flow/encoder_decoder.py": "src/neurobrix/pytorch/core/flow/encoder_decoder.py",
    "src/neurobrix/triton/core/flow/shared_steps.py": "src/neurobrix/pytorch/core/flow/shared_steps.py",
-   "src/neurobrix/triton/core/flow/speech.py": "src/neurobrix/pytorch/core/flow/speech.py",
-   "src/neurobrix/triton/core/flow/speech_cfm.py": "src/neurobrix/pytorch/core/flow/speech_cfm.py",
    "src/neurobrix/triton/core/flow/table_gather.py": "src/neurobrix/pytorch/core/flow/table_gather.py",
    "src/neurobrix/triton/core/flow/tts_llm.py": "src/neurobrix/pytorch/core/flow/tts_llm.py",
    "src/neurobrix/triton/core/module/__init__.py": "src/neurobrix/pytorch/core/module/__init__.py",
@@ -1427,12 +1411,9 @@
    "src/neurobrix/triton/core/runtime/graph/__init__.py": "src/neurobrix/pytorch/core/runtime/graph/__init__.py",
    "src/neurobrix/triton/core/runtime/output_dispatch.py": "src/neurobrix/pytorch/core/runtime/output_dispatch.py",
    "src/neurobrix/triton/core/runtime/resolution/__init__.py": "src/neurobrix/pytorch/core/runtime/resolution/__init__.py",
-   "src/neurobrix/triton/core/runtime/resolution/i2v_conditioning.py": "src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py",
    "src/neurobrix/triton/core/runtime/resolution/list_batched_denoiser.py": "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py",
    "src/neurobrix/triton/core/runtime/runtime_growth.py": "src/neurobrix/pytorch/core/runtime/runtime_growth.py",
    "src/neurobrix/triton/core/runtime/setup_resolver.py": "src/neurobrix/pytorch/core/runtime/setup_resolver.py",
-   "src/neurobrix/triton/core/validators/__init__.py": "src/neurobrix/pytorch/core/validators/__init__.py",
-   "src/neurobrix/triton/core/validators/tensor_validator.py": "src/neurobrix/pytorch/core/validators/tensor_validator.py",
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",
    "src/neurobrix/triton/flow/decoder_call.py": "src/neurobrix/pytorch/flow/decoder_call.py",
    "src/neurobrix/triton/kernels/__init__.py": "src/neurobrix/pytorch/kernels/__init__.py",
