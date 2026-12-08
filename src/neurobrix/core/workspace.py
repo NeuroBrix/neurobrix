@@ -74,7 +74,7 @@ def load_ceiling() -> int:
 
 
 def weight_reader(source=None):
-    """The process's weight reader (`nbxtensor.io.reader.Reader`): parallel reads that start at one and grow by their own
+    """The process's weight reader (`nbxtensor.io.Reader`): parallel reads that start at one and grow by their own
     measure up to `load_ceiling()`, or at the width the machine kept from an earlier load (`kept_launch_facts.kept_read_width`,
     written by `kept_launch_facts.note_read_width` after a load). No up-front trial (the launch-time cure, 2026-11-19). A new ceiling
     (another plan) starts a new reader, and the one it replaces is closed when this thread made
@@ -84,7 +84,7 @@ def weight_reader(source=None):
     global _READER
     ceiling = load_ceiling()
     if _READER is None or _READER[0] != os.getpid() or _READER[2].ceiling != ceiling:
-        Reader = _branch_door.library("nbxtensor.io.reader", "Reader")
+        Reader = _branch_door.library("nbxtensor.io", "Reader")
         _ad, _kept = _branch_door.names("prism", "", "autodetect", "kept_launch_facts")
         if _READER is not None and _READER[:2] == (os.getpid(), threading.get_ident()):
             # the reader a new ceiling replaces ends its threads when this thread made it: a load of another thread

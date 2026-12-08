@@ -909,7 +909,7 @@ class OpLevelTilingEngine:
         correct kind runs.
         """
         _w = _branch_door.library("nbxtensor.ops", "wrappers")
-        _NBXT = _branch_door.library("nbxtensor.tensor", "NBXTensor")
+        _NBXT = _branch_door.library("nbxtensor", "Tensor")
 
         fn_name = OpLevelTilingEngine.INPLACE_SAFE_UNARY[op_type]
         fn = _w.function(fn_name)
@@ -1395,7 +1395,7 @@ class OpLevelTilingEngine:
         # semantics — torch CachingAllocator already handles the alloc
         # pattern efficiently but in-place still saves a transient).
         if self.plan.inplace_adds:
-            NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
+            NBXTensor = _branch_door.library("nbxtensor", "Tensor")
 
             def make_inplace_add_interceptor(_reuse_index):
                 def _inplace_add(a, b, alpha=1.0, *args, **kwargs):
@@ -1457,7 +1457,7 @@ class OpLevelTilingEngine:
             graph_executor)
         if chain_specs:
             BroadcastClonePyroxy = _branch_door.library("nbxtensor.ops.fused_upsample_conv", "BroadcastClonePyroxy")
-            NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
+            NBXTensor = _branch_door.library("nbxtensor", "Tensor")
 
             def make_clone_proxy_interceptor(_bcast_dim, _bcast_factor,
                                              _post_clone_shape,
@@ -1510,7 +1510,7 @@ class OpLevelTilingEngine:
                     # plain NBXTensor -> standard kernel. Its module needs
                     # triton: imported on this branch only.
                     if isinstance(input_tensor, (BroadcastClonePyroxy, NBXTensor)):
-                        nbx_pixel_shuffle = _branch_door.library("nbxtensor.ops.shape_wrappers", "pixel_shuffle_wrapper")
+                        nbx_pixel_shuffle = _branch_door.library("nbxtensor", "pixel_shuffle")
                         return nbx_pixel_shuffle(input_tensor, int(upscale_factor))
                     # Torch path: native pixel_shuffle (compiled mode).
                     F = _branch_door.library("torch.nn.functional")
@@ -1802,7 +1802,7 @@ class OpLevelTilingEngine:
                                                   or float(alpha) == 1.0):
                             _target = args[0] if _ridx == 0 else args[1]
                             _other = args[1] if _ridx == 0 else args[0]
-                            _NBXT_ia = _branch_door.library("nbxtensor.tensor", "NBXTensor")
+                            _NBXT_ia = _branch_door.library("nbxtensor", "Tensor")
                             if isinstance(_target, _NBXT_ia):
                                 add_inplace_nbx = _branch_door.library("nbxtensor.ops.elementwise_wrappers", "add_inplace_nbx")
                                 value = add_inplace_nbx(
@@ -1838,7 +1838,7 @@ class OpLevelTilingEngine:
                     # skipped NBXTensor → triton chain forks never
                     # populated _pending → chain wrapper never fired on
                     # triton (P-TRITON-LIVE-WATERMARK-AUDIT L4b).
-                    _NBXT = _branch_door.library("nbxtensor.tensor", "NBXTensor")
+                    _NBXT = _branch_door.library("nbxtensor", "Tensor")
                     for fork_spec in _node_roles["forks"]:
                         if not (is_torch_tensor(value) or isinstance(value, _NBXT)):
                             continue

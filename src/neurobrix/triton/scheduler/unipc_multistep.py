@@ -5,19 +5,19 @@ Same predictor (UniP) / corrector (UniC) B(h) algorithm and the same flow-sigma
 schedule, but: the noise schedule + every per-step coefficient (sigma, alpha,
 lambda, h, h_phi, B_h, rks, rhos) is computed in numpy/Python float (CPU,
 init/step time), and the only tensor operands (sample, model_output, the
-multistep buffer) are NBXTensor — whose +,-,*,/ dispatch to triton kernels. No
+multistep buffer) are Tensor — whose +,-,*,/ dispatch to triton kernels. No
 torch anywhere (R33).
 
 Scope: solver_order <= 2 (the closed-form rhos: predictor 2nd-order uses
 rhos_p=[0.5], corrector 1st-order uses rhos_c=[0.5]), which is what Wan2.1 (and
 every diffusers UniPC default) uses. Order >= 3 needs a linear solve over a
-coefficient matrix (torch.linalg.solve in the PyTorch path); NBXTensor has no
+coefficient matrix (torch.linalg.solve in the PyTorch path); Tensor has no
 solver, so order >= 3 raises rather than silently degrade.
 """
 import math
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 from .noise_schedules import sigma_to_alpha_sigma_t
 
@@ -37,7 +37,7 @@ def _safelog(v: float) -> float:
 
 
 class TritonUniPCMultistepScheduler:
-    """Zero-torch UniPC multistep scheduler (NBXTensor latents), order <= 2."""
+    """Zero-torch UniPC multistep scheduler (Tensor latents), order <= 2."""
 
     def __init__(self, config: dict):
         self.config = config
@@ -63,7 +63,7 @@ class TritonUniPCMultistepScheduler:
         if self.solver_order > 2:
             raise RuntimeError(
                 f"ZERO FALLBACK: TritonUniPC supports solver_order <= 2 "
-                f"(NBXTensor has no linear solver for the order>=3 rhos); got "
+                f"(Tensor has no linear solver for the order>=3 rhos); got "
                 f"{self.solver_order}.")
 
         # Non-flow schedule support (alphas_cumprod) only if needed.
@@ -104,7 +104,7 @@ class TritonUniPCMultistepScheduler:
                           if self.final_sigmas_type == "sigma_min" else 0.0)
             self.sigmas = np.concatenate([sigmas, [sigma_last]]).astype(np.float64)
             self._ts_np = ts
-        self.timesteps = [NBXTensor.from_numpy(np.array([int(t)], dtype=np.int64))
+        self.timesteps = [Tensor.from_numpy(np.array([int(t)], dtype=np.int64))
                           for t in self._ts_np]
         self._step_index = None
         self.model_outputs = [None] * self.solver_order
@@ -113,15 +113,15 @@ class TritonUniPCMultistepScheduler:
         self.this_order = 0
 
     def _init_step_index(self, timestep):
-        ts = int(timestep.item()) if isinstance(timestep, NBXTensor) else int(timestep)
+        ts = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)
         self._step_index = int(np.abs(self._ts_np - ts).argmin())
 
     @property
     def step_index(self):
         return self._step_index
 
-    # ---- model-output conversion (NBXTensor) ----
-    def convert_model_output(self, model_output: NBXTensor, sample: NBXTensor) -> NBXTensor:
+    # ---- model-output conversion (Tensor) ----
+    def convert_model_output(self, model_output: Tensor, sample: Tensor) -> Tensor:
         sigma = float(self.sigmas[self._step_index])
         alpha_t, sigma_t = sigma_to_alpha_sigma_t(sigma, self.use_flow_sigmas)
         pt = self.prediction_type
@@ -152,8 +152,8 @@ class TritonUniPCMultistepScheduler:
         return hh, h_phi_1, B_h
 
     # ---- predictor (UniP, B(h)); order <= 2 closed form ----
-    def multistep_uni_p_bh_update(self, model_output: NBXTensor, sample: NBXTensor,
-                                  order: int) -> NBXTensor:
+    def multistep_uni_p_bh_update(self, model_output: Tensor, sample: Tensor,
+                                  order: int) -> Tensor:
         m0 = self.model_outputs[-1]
         x = sample
         s_t = float(self.sigmas[self._step_index + 1])
@@ -173,7 +173,7 @@ class TritonUniPCMultistepScheduler:
             alpha_si, sigma_si = sigma_to_alpha_sigma_t(float(self.sigmas[si]), self.use_flow_sigmas)
             lambda_si = _safelog(alpha_si) - _safelog(sigma_si)
             rk = (lambda_si - lambda_s0) / h
-            D1 = (mi - m0) * (1.0 / rk)         # NBXTensor
+            D1 = (mi - m0) * (1.0 / rk)         # Tensor
 
         if self.predict_x0:
             x_t = x * (sigma_t / sigma_s0) - m0 * (alpha_t * h_phi_1)
@@ -186,9 +186,9 @@ class TritonUniPCMultistepScheduler:
         return x_t
 
     # ---- corrector (UniC, B(h)); order <= 2 closed form ----
-    def multistep_uni_c_bh_update(self, this_model_output: NBXTensor,
-                                  last_sample: NBXTensor, this_sample: NBXTensor,
-                                  order: int) -> NBXTensor:
+    def multistep_uni_c_bh_update(self, this_model_output: Tensor,
+                                  last_sample: Tensor, this_sample: Tensor,
+                                  order: int) -> Tensor:
         m0 = self.model_outputs[-1]
         x = last_sample
         model_t = this_model_output
@@ -250,7 +250,7 @@ class TritonUniPCMultistepScheduler:
         r1 = (1.0 * b1 - rk * b0) / det
         return r0, r1
 
-    def step(self, model_output: NBXTensor, timestep, sample: NBXTensor,
+    def step(self, model_output: Tensor, timestep, sample: Tensor,
              return_dict: bool = True, **kwargs):
         if self.num_inference_steps is None:
             raise RuntimeError("ZERO FALLBACK: set_timesteps() before step()")
@@ -289,7 +289,7 @@ class TritonUniPCMultistepScheduler:
             return {"prev_sample": prev_sample}
         return prev_sample
 
-    def scale_model_input(self, sample: NBXTensor, timestep=None) -> NBXTensor:
+    def scale_model_input(self, sample: Tensor, timestep=None) -> Tensor:
         return sample
 
     @property

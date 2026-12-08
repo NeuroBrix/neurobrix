@@ -3,14 +3,15 @@ core/module/scheduler/diffusion/ddim.py.
 
 Denoising Diffusion Implicit Models (Song et al. 2020): deterministic at eta=0,
 stochastic at eta>0. The alpha_cumprod / timestep schedule is CPU numpy
-(init-time); every per-step op on the latent is NBXTensor × Python-float scalar
+(init-time); every per-step op on the latent is Tensor × Python-float scalar
 — no torch. Mirrors the core algorithm op-for-op (validated by a unit test vs the
-core scheduler). eta>0 noise is drawn via the NBXTensor randn wrapper (honours
+core scheduler). eta>0 noise is drawn via the Tensor randn wrapper (honours
 the `NBX_FORCE_RAND_SEED` pin).
 """
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
+import nbxtensor as nt
+from nbxtensor import Tensor
 from .noise_schedules import get_beta_schedule, betas_to_alphas_cumprod, get_timesteps_np
 
 
@@ -50,7 +51,7 @@ class TritonDDIMScheduler:
 
         self.num_inference_steps = None
         self._ts_np = None       # np.int64 [N]
-        self.timesteps = None    # list[NBXTensor [1]]
+        self.timesteps = None    # list[Tensor [1]]
         self._step_index = None
 
     def set_timesteps(self, num_inference_steps: int, device=None, **kwargs):
@@ -65,26 +66,26 @@ class TritonDDIMScheduler:
         else:
             self._ts_np = get_timesteps_np(self.timestep_spacing, num_inference_steps,
                                            self.num_train_timesteps).astype(np.int64)
-        self.timesteps = [NBXTensor.from_numpy(np.array([float(t)], dtype=np.float32))
+        self.timesteps = [Tensor.from_numpy(np.array([float(t)], dtype=np.float32))
                           for t in self._ts_np]
         self._step_index = None
 
     def _init_step_index(self, timestep):
-        t = int(timestep.item()) if isinstance(timestep, NBXTensor) else int(timestep)
+        t = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)
         self._step_index = int(np.abs(self._ts_np - t).argmin())
 
     @property
     def step_index(self):
         return self._step_index
 
-    def scale_model_input(self, sample: NBXTensor, timestep) -> NBXTensor:
+    def scale_model_input(self, sample: Tensor, timestep) -> Tensor:
         return sample  # DDIM does not scale the input
 
     @property
     def init_noise_sigma(self) -> float:
         return 1.0
 
-    def step(self, model_output: NBXTensor, timestep, sample: NBXTensor,
+    def step(self, model_output: Tensor, timestep, sample: Tensor,
              return_dict: bool = True, **kwargs):
         if self.num_inference_steps is None:
             raise RuntimeError("ZERO FALLBACK: set_timesteps() before step()")
@@ -100,7 +101,7 @@ class TritonDDIMScheduler:
         if self._step_index is None:
             self._init_step_index(timestep)
 
-        t = int(timestep.item()) if isinstance(timestep, NBXTensor) else int(timestep)
+        t = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)
         if self.timestep_spacing == "trailing":
             # Diffusers-DDIM convention (DDIM/CogVideoX): constant stride
             # prev = t - T // N (prev < 0 → final_alpha; prev == 0 → table[0]).
@@ -135,8 +136,7 @@ class TritonDDIMScheduler:
             pred_eps = (sample - pred_x0 * sqrt_a_t) * (1.0 / max(sqrt_1m_a_t, 1e-8))
 
         if self.clip_sample:
-            from nbxtensor.ops.elementwise_wrappers import clamp
-            pred_x0 = clamp(pred_x0, -self.clip_sample_range, self.clip_sample_range)
+            pred_x0 = nt.clamp(pred_x0, -self.clip_sample_range, self.clip_sample_range)
 
         variance = max((1.0 - a_prev) / max(1.0 - a_t, 1e-12)
                        * (1.0 - a_t / max(a_prev, 1e-12)), 0.0)

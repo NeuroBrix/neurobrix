@@ -2,13 +2,13 @@
 
 Flow-matching Euler: timesteps run 1 -> 0 (with optional time-shift), sigma == t,
 and each step is  prev = sample + (t_next - t) * model_output. numpy for the
-timestep schedule, Python float for the dt scalar, NBXTensor for the latent.
+timestep schedule, Python float for the dt scalar, Tensor for the latent.
 No torch. Used by Sana/Flex/SD3-class flow-matching diffusion in triton mode.
 """
 import math
 
 import numpy as np
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 class TritonFlowEulerScheduler:
@@ -37,7 +37,7 @@ class TritonFlowEulerScheduler:
         self.num_train_timesteps = int(config.get("num_train_timesteps", 1000))
         self.num_inference_steps = None
         self._ts_np = None          # np.float64 [N] — internal
-        self.timesteps = None       # list[NBXTensor [1]] — exposed to loop/CFG
+        self.timesteps = None       # list[Tensor [1]] — exposed to loop/CFG
         self.sigmas = None
         self._step_index = 0
 
@@ -58,8 +58,8 @@ class TritonFlowEulerScheduler:
             ts = 1.0 - ts
         self._ts_np = ts.copy()
         self.sigmas = ts.copy()
-        # Exposed as NBXTensor [1] floats (tensor-like timesteps for loop/CFG).
-        self.timesteps = [NBXTensor.from_numpy(np.array([float(t)], dtype=np.float32))
+        # Exposed as Tensor [1] floats (tensor-like timesteps for loop/CFG).
+        self.timesteps = [Tensor.from_numpy(np.array([float(t)], dtype=np.float32))
                           for t in self._ts_np]
         self._step_index = 0
 
@@ -67,11 +67,11 @@ class TritonFlowEulerScheduler:
     def step_index(self):
         return self._step_index
 
-    def step(self, model_output: NBXTensor, timestep, sample: NBXTensor,
+    def step(self, model_output: Tensor, timestep, sample: Tensor,
              return_dict: bool = True, **kwargs):
         if self.num_inference_steps is None:
             raise RuntimeError("ZERO FALLBACK: set_timesteps() before step()")
-        t = float(timestep.item()) if isinstance(timestep, NBXTensor) else float(timestep)
+        t = float(timestep.item()) if isinstance(timestep, Tensor) else float(timestep)
         if self._step_index < len(self._ts_np) - 1:
             t_next = float(self._ts_np[self._step_index + 1])
         else:
@@ -83,7 +83,7 @@ class TritonFlowEulerScheduler:
         self._step_index += 1
         return {"prev_sample": prev} if return_dict else prev
 
-    def scale_model_input(self, sample: NBXTensor, timestep) -> NBXTensor:
+    def scale_model_input(self, sample: Tensor, timestep) -> Tensor:
         return sample
 
     @property

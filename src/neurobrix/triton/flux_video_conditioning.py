@@ -13,7 +13,7 @@ rotates by the wrong positions.
 
 R34: the positional ids are deterministic index generation, not neural compute —
 built with numpy CPU glue (the same allowance used by ``i2v_conditioning.py``),
-then materialized as NBXTensor on the packed-state device. Zero torch, zero
+then materialized as Tensor on the packed-state device. Zero torch, zero
 vendor import.
 """
 
@@ -21,14 +21,14 @@ import numpy as np
 from typing import Any, Optional
 from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, is_flux_family  # noqa: F401
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 IMG_IDS_VAR = "global.img_ids"
 TXT_IDS_VAR = "global.txt_ids"
 COND_VAR = "global.cond"
 
 
-def _resolve_txt(ctx: Any) -> Optional[NBXTensor]:
+def _resolve_txt(ctx: Any) -> Optional[Tensor]:
     """The T5 text embedding (drives txt_ids length)."""
     res = ctx.variable_resolver.resolved
     for k in ("text_encoder.last_hidden_state", "text_encoder.output_0",
@@ -39,12 +39,12 @@ def _resolve_txt(ctx: Any) -> Optional[NBXTensor]:
                 v = ctx.variable_resolver.get(k)
             except Exception:
                 v = None
-        if isinstance(v, NBXTensor):
+        if isinstance(v, Tensor):
             return v
     return None
 
 
-def prepare(ctx: Any, packed_state: NBXTensor, packing_info: dict) -> None:
+def prepare(ctx: Any, packed_state: Tensor, packing_info: dict) -> None:
     """Synthesize img_ids / txt_ids / cond into the variable resolver (T2V).
 
     Args:
@@ -71,13 +71,13 @@ def prepare(ctx: Any, packed_state: NBXTensor, packing_info: dict) -> None:
     ids[..., 2] = np.arange(lw, dtype=np.float32)[None, None, :]
     ids = ids.reshape(1, t * lh * lw, 3)
     ids = np.broadcast_to(ids, (b, t * lh * lw, 3))
-    img_ids = NBXTensor.from_numpy(ids, device=dev_idx).to(dtype)
+    img_ids = Tensor.from_numpy(ids, device=dev_idx).to(dtype)
 
     # txt_ids: zeros [B, txt_seq, 3] — txt_seq from the T5 embedding.
-    txt_ids = NBXTensor.zeros(tuple(shp["txt_ids"]), dtype, f"cuda:{dev_idx}")
+    txt_ids = Tensor.zeros(tuple(shp["txt_ids"]), dtype, f"cuda:{dev_idx}")
 
     # cond: zeros [B, num_tokens, (C+1)*p^2] — T2V mask + masked-ref both empty.
-    cond = NBXTensor.zeros(tuple(shp["cond"]), dtype, f"cuda:{dev_idx}")
+    cond = Tensor.zeros(tuple(shp["cond"]), dtype, f"cuda:{dev_idx}")
 
     vr = ctx.variable_resolver
     for name, val in ((IMG_IDS_VAR, img_ids), (TXT_IDS_VAR, txt_ids), (COND_VAR, cond)):

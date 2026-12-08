@@ -16,9 +16,9 @@ import math
 import numpy as np
 from typing import Any, Callable, Dict, Optional, TYPE_CHECKING
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
-from nbxtensor.memory.allocator import DeviceAllocator
+import nbxtensor as nt
+from nbxtensor import DType, Tensor
+from nbxtensor.dtype import parse_dtype
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component   # shared CFG rules
 from neurobrix.core.runtime.replan import Restaged
@@ -125,7 +125,7 @@ class TritonCFGEngine(CFGSteps):
                 if "guidance" in comp_inputs:
                     # Model uses guidance embedding — inject as NBXTensor, skip batch-2 CFG
                     guidance_arr = np.array([guidance_scale], dtype=np.float32)
-                    guidance_tensor = NBXTensor.from_numpy(guidance_arr)
+                    guidance_tensor = Tensor.from_numpy(guidance_arr)
                     ctx.variable_resolver.set(
                         "global.guidance",
                         guidance_tensor
@@ -160,7 +160,7 @@ class TritonCFGEngine(CFGSteps):
         timestep,
         guidance_scale: float,
         encoder_dtype: Any,
-    ) -> Dict[str, NBXTensor]:
+    ) -> Dict[str, Tensor]:
         """Execute component with CFG: the [uncond, cond] batch, in one pass or — when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) — one pass per
         branch. R30 mirror of core/cfg/engine.py."""
@@ -199,7 +199,7 @@ class TritonCFGEngine(CFGSteps):
                 self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = _branch_half(batched_timestep, branch)
                 output = self._execute_component(comp_name, ("cfg_uncond", "cfg_cond")[branch])
                 halves.append(self._extract_primary_output(comp_name, output))
-            return NBXTensor.cat(halves, dim=0)
+            return nt.cat(halves, dim=0)
 
         if comp_name in self._split_components():
             return by_branch()
@@ -213,11 +213,11 @@ class TritonCFGEngine(CFGSteps):
     def _execute_batched_cfg(
         self,
         comp_name: str,
-        current_state: NBXTensor,
-        timestep: NBXTensor,
+        current_state: Tensor,
+        timestep: Tensor,
         guidance_scale: float,
         encoder_dtype: Any,
-    ) -> Dict[str, NBXTensor]:
+    ) -> Dict[str, Tensor]:
         """Batched CFG: [uncond, cond] in single batch=2 forward pass."""
         encoder_key = self._get_encoder_hidden_states_key()
         if encoder_key is None:
@@ -262,11 +262,11 @@ class TritonCFGEngine(CFGSteps):
         orig_timestep = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.loop_state.get(self._ctx.loop_id))
 
         # Batch inputs: [uncond, cond] — align dtypes before cat
-        if hasattr(neg_hidden, '_dtype') and hasattr(pos_hidden, '_dtype') and neg_hidden._dtype != pos_hidden._dtype:
-            neg_hidden = neg_hidden.to(pos_hidden._dtype)
-        batched_hidden = NBXTensor.cat([neg_hidden, pos_hidden], dim=0)
-        if hasattr(current_state, '_dtype'):
-            batched_state = NBXTensor.cat([current_state, current_state], dim=0)
+        if hasattr(neg_hidden, 'dtype') and hasattr(pos_hidden, 'dtype') and neg_hidden.dtype != pos_hidden.dtype:
+            neg_hidden = neg_hidden.to(pos_hidden.dtype)
+        batched_hidden = nt.cat([neg_hidden, pos_hidden], dim=0)
+        if hasattr(current_state, 'dtype'):
+            batched_state = nt.cat([current_state, current_state], dim=0)
         else:
             batched_state = current_state  # scalar fallback
 
@@ -277,24 +277,22 @@ class TritonCFGEngine(CFGSteps):
                 _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(f"{encoder_comp}.negative_attention_mask", None)),
                 neg_hidden, encoder_comp)
             if neg_mask is None:
-                # Create ones tensor via NBXTensor
+                # Create ones tensor via nbxtensor
                 ones_shape = (neg_hidden.shape[0], neg_hidden.shape[1])
-                from nbxtensor.ops.dispatch import dispatch       # aten::ones, the library's public handler
-                neg_mask = dispatch("ones")(ones_shape, dtype=pos_mask._dtype, device=pos_mask._device)
-            elif neg_mask._dtype != pos_mask._dtype:
-                neg_mask = neg_mask.to(pos_mask._dtype)
-            batched_mask = NBXTensor.cat([neg_mask, pos_mask], dim=0)
+                neg_mask = nt.ones(ones_shape, dtype=pos_mask.dtype, device=pos_mask.device)
+            elif neg_mask.dtype != pos_mask.dtype:
+                neg_mask = neg_mask.to(pos_mask.dtype)
+            batched_mask = nt.cat([neg_mask, pos_mask], dim=0)
 
         # Cast to encoder dtype
-        if isinstance(encoder_dtype, NBXDtype):
-            if batched_state._dtype != encoder_dtype:
+        if isinstance(encoder_dtype, DType):
+            if batched_state.dtype != encoder_dtype:
                 batched_state = batched_state.to(encoder_dtype)
         else:
             # encoder_dtype may be a torch dtype or string — convert via parse
             encoder_dtype_str = str(encoder_dtype).replace("torch.", "")
-            from nbxtensor.dtype.nbx_dtype import parse_dtype
             target_dt = parse_dtype(encoder_dtype_str)
-            if batched_state._dtype != target_dt:
+            if batched_state.dtype != target_dt:
                 batched_state = batched_state.to(target_dt)
 
         # I2V channel-concat conditioning on the batched (uncond+cond) state: the
@@ -302,7 +300,7 @@ class TritonCFGEngine(CFGSteps):
         # and channel-concats it (16->36ch for Wan-I2V) before the denoiser. R30
         # mirror of core/cfg/engine.py; inert when there is no condition (R23).
         _cond = self._ctx.variable_resolver.resolved.get(_i2v.CONDITION_VAR)
-        if isinstance(_cond, NBXTensor):
+        if isinstance(_cond, Tensor):
             batched_state = _i2v.apply(batched_state, _cond,
                                        _i2v.condition_channel_dim(self._ctx, comp_name))
 
@@ -314,7 +312,7 @@ class TritonCFGEngine(CFGSteps):
         # core/cfg/engine.py; inert when absent (R23).
         _vace_ctrl = self._ctx.variable_resolver.resolved.get(_vace.CONTROL_VAR)
         _vace_restore = None
-        if isinstance(_vace_ctrl, NBXTensor) and _vace_ctrl.shape[0] == 1:
+        if isinstance(_vace_ctrl, Tensor) and _vace_ctrl.shape[0] == 1:
             _vace_restore = _vace_ctrl
             self._ctx.variable_resolver.set(
                 _vace.CONTROL_VAR, _vace.batch_for_cfg(_vace_ctrl))
@@ -325,7 +323,7 @@ class TritonCFGEngine(CFGSteps):
         # so in batched mode it must be repeated [v, v] to match the batch=2
         # hidden_states (the denoiser concats image+text conditioning and would
         # mismatch the batch otherwise). Restored after. R30 mirror of core CFG.
-        extra_restore: Dict[str, NBXTensor] = {}
+        extra_restore: Dict[str, Tensor] = {}
         _handled_from = {encoder_key, state_key}
         # A text condition beside the hidden states (a pooled vector) has its own negative: [neg, pos],
         # never [pos, pos] (`resolution.negative_pooled_condition`). A shared one stays [v, v].
@@ -346,9 +344,9 @@ class TritonCFGEngine(CFGSteps):
             # conversion errors) propagate (ZERO FALLBACK).
             _raw = _resolve_optional_port(self._ctx.variable_resolver, from_port)
             _v = _torch_interop.torch_to_nbx(_raw)
-            if isinstance(_v, NBXTensor) and _v.dim() >= 1 and _v.shape[0] == 1:
+            if isinstance(_v, Tensor) and _v.dim() >= 1 and _v.shape[0] == 1:
                 extra_restore[from_port] = _v
-                self._ctx.variable_resolver.set(from_port, NBXTensor.cat([_torch_interop.torch_to_nbx(_negatives[from_port]) if from_port in _negatives else _v, _v], dim=0))
+                self._ctx.variable_resolver.set(from_port, nt.cat([_torch_interop.torch_to_nbx(_negatives[from_port]) if from_port in _negatives else _v, _v], dim=0))
 
         # Batch timestep
         if timestep.dim() == 0:
@@ -372,8 +370,8 @@ class TritonCFGEngine(CFGSteps):
                                                  [_vace.CONTROL_VAR] if _vace_restore is not None else [], list(extra_restore))
 
         # CFG in float32 for stability
-        if noise_pred_batched._dtype != NBXDtype.float32:
-            noise_pred_batched = noise_pred_batched.to(NBXDtype.float32)
+        if noise_pred_batched.dtype != DType.float32:
+            noise_pred_batched = noise_pred_batched.to(DType.float32)
 
         # Pre-combine batch=2 capture (NBX_DUMP_CFG_BATCH): raw transformer
         # output BEFORE the CFG combine, [2, ...] = [uncond; cond]. R30 mirror of
@@ -481,7 +479,7 @@ class TritonCFGEngine(CFGSteps):
 # MODULE-LEVEL HELPERS
 # =============================================================================
 
-def _branch_half(t: NBXTensor, branch: int) -> NBXTensor:
+def _branch_half(t: Tensor, branch: int) -> Tensor:
     """Branch `branch` (0 uncond, 1 cond) of a tensor holding [uncond, cond] on axis 0."""
     half = t.shape[0] // 2
     return t.narrow(0, branch * half, half)
@@ -510,7 +508,7 @@ def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes:
                 arr[0, :, -1] = np.arange(shape[1])
             else:
                 arr[:, -1] = np.arange(shape[0])
-        txt_ids = NBXTensor.from_numpy(arr)
+        txt_ids = Tensor.from_numpy(arr)
         ctx.variable_resolver.set("global.txt_ids", txt_ids)
 
     if "img_ids" in comp_inputs and "img_ids" in comp_shapes:
@@ -554,5 +552,5 @@ def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes:
         else:
             ids = ids.reshape(-1, n_dims)
 
-        img_ids = NBXTensor.from_numpy(ids)
+        img_ids = Tensor.from_numpy(ids)
         ctx.variable_resolver.set("global.img_ids", img_ids)
