@@ -1722,7 +1722,7 @@ class OpLevelTilingEngine:
                                     # Read DeviceAllocator live_bytes
                                     # for triton modes.
                                     if _is_triton_mode:
-                                        _pre = _nbx_memory.memory_allocated(_nbx_device.current()) / 1024**2
+                                        _pre = _nbx_memory.bytes_in_use(_nbx_device.current()) / 1024**2
                                     else:
                                         _t_inst = _branch_door.library("torch")
                                         _pre = (
@@ -1738,7 +1738,7 @@ class OpLevelTilingEngine:
                                         halo=int(spec_int["halo"]),
                                     )
                                     if _is_triton_mode:
-                                        _post = _nbx_memory.memory_allocated(_nbx_device.current()) / 1024**2
+                                        _post = _nbx_memory.bytes_in_use(_nbx_device.current()) / 1024**2
                                     else:
                                         _post = (
                                             _t_inst.cuda.memory_allocated()

@@ -1,7 +1,7 @@
 """Generative-speech leg (P-OMNI-GEN §1) — triton engines (R33-pure).
 
 Mirror of core/flow/speech.py over the SAME flow.speech contract and the
-SAME component graphs — NBXTensor end-to-end, zero torch (R33). The two
+SAME component graphs — Tensor end-to-end, zero torch (R33). The two
 engines share ONE seeded CPU fp64 draw frontier
 (nbxtensor/random/seeded_draw.py): identical seeds, identical draws, identical
 codec frames whenever probabilities agree (R30 by construction).
@@ -12,7 +12,7 @@ Structure is the compiled leg's, section for section:
   2. tts-special projections (embedding gather + text_projection run)
   3. chatml segmentation; the user-part modal/text splice is rebuilt
      as index_select over the mm/text position lists + position-order
-     reassembly (ONE NBXTensor.cat) — the compiled leg's boolean
+     reassembly (ONE Tensor.cat) — the compiled leg's boolean
      masked-scatter has no NBX form and needs none: the mask is python
      data derived from token ids.
   4. talker outer AR + mono-step MTP inner AR — component invocations
@@ -31,12 +31,8 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.ops import wrappers as w
-from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.ops import index_wrappers as _nbx_index_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
+import nbxtensor
+from nbxtensor import DType, Tensor
 from nbxtensor.random.seeded_draw import SeededDrawStream
 from nbxtensor.memory.device_transfer import needs_move, transfer_tensor
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
@@ -55,7 +51,7 @@ class SpeechLeg(FlowLeg):
 
     # ── component plumbing (dual-write + run, compiled-leg idiom) ──
 
-    def _run(self, comp: str, **inputs) -> NBXTensor:
+    def _run(self, comp: str, **inputs) -> Tensor:
         self.engine._ensure_weights_loaded(comp)
         for name, val in inputs.items():
             self.resolved[f"{comp}.{name}"] = val
@@ -71,17 +67,17 @@ class SpeechLeg(FlowLeg):
             out = transfer_tensor(out, self._dev)
         return out
 
-    def _ids(self, ids, shape=None) -> NBXTensor:
+    def _ids(self, ids, shape=None) -> Tensor:
         arr = np.asarray(ids, dtype=np.int64)
         if shape is not None:
             arr = arr.reshape(shape)
-        return NBXTensor.from_numpy(arr, device=self._dev)
+        return Tensor.from_numpy(arr, device=self._dev)
 
-    def _mrope_positions(self, seq_len: int) -> NBXTensor:
+    def _mrope_positions(self, seq_len: int) -> Tensor:
         # Text-style positions on all three M-RoPE planes (the talker
         # consumes projected hiddens — no spatial grid exists for TTS).
         base = np.arange(seq_len, dtype=np.int64)
-        return NBXTensor.from_numpy(
+        return Tensor.from_numpy(
             np.broadcast_to(base, (3, 1, seq_len)).copy(), device=self._dev)
 
     # ── the leg ──
@@ -148,8 +144,8 @@ class SpeechLeg(FlowLeg):
         input_ids: List[int] = list(state["input_ids"])
         generated_ids: List[int] = list(state["generated_ids"])
         sequences = input_ids + generated_ids
-        thinker_embed: NBXTensor = state["context_embeds"]  # [1, S0+n-1, 2048]
-        thinker_hidden: NBXTensor = state["hidden_tap"]     # [1, S0+n-1, 2048]
+        thinker_embed: Tensor = state["context_embeds"]  # [1, S0+n-1, 2048]
+        thinker_hidden: Tensor = state["hidden_tap"]     # [1, S0+n-1, 2048]
         if needs_move(thinker_embed, self._dev):
             thinker_embed = transfer_tensor(thinker_embed, self._dev)
         if needs_move(thinker_hidden, self._dev):
@@ -171,10 +167,10 @@ class SpeechLeg(FlowLeg):
         thinker_embed_w = self.engine._get_embed_weight(state["lm_name"])
         if thinker_embed_w is None:
             raise RuntimeError("ZERO FALLBACK: thinker embed weight not found.")
-        _w_dev = int(thinker_embed_w._device_idx)
-        tts_embeds = _nbx_index_wrappers.embedding(
-            thinker_embed_w,
-            NBXTensor.from_numpy(np.asarray([tts_ids], dtype=np.int64), device=_w_dev))
+        _w_dev = int(thinker_embed_w.device.index)
+        tts_embeds = nbxtensor.nn.functional.embedding(
+            Tensor.from_numpy(np.asarray([tts_ids], dtype=np.int64), device=_w_dev),
+            thinker_embed_w)
         if needs_move(tts_embeds, self._dev):
             tts_embeds = transfer_tensor(tts_embeds, self._dev)
         tts_embeds = tts_embeds.to(dtype)                    # [1, 3, 2048]
@@ -196,9 +192,9 @@ class SpeechLeg(FlowLeg):
         im_starts.append(len(sequences))
         S_avail = thinker_embed.shape[1]
 
-        talker_embeds: List[NBXTensor] = []
+        talker_embeds: List[Tensor] = []
         talker_ids: List[int] = []
-        trailing_text_hidden: Optional[NBXTensor] = None
+        trailing_text_hidden: Optional[Tensor] = None
         for i in range(len(im_starts) - 1):
             a, b = im_starts[i], im_starts[i + 1]
             role = sequences[a + 1]
@@ -213,20 +209,20 @@ class SpeechLeg(FlowLeg):
                 mm_pos = [p for p in range(a, b_c) if sequences[p] in mm_ids]
                 txt_pos = [p for p in range(a, b_c)
                            if sequences[p] not in mm_ids]
-                pieces: Dict[int, NBXTensor] = {}
+                pieces: Dict[int, Tensor] = {}
                 if mm_pos:
-                    seg_h = _nbx_index_wrappers.index_select_wrapper(
+                    seg_h = nbxtensor.index_select(
                         thinker_hidden, 1, self._ids(mm_pos))
                     mm_h = self._run(c_hproj, hidden_state=seg_h).to(dtype)
                     for k, p in enumerate(mm_pos):
                         pieces[p] = mm_h[:, k:k + 1]
                 if txt_pos:
-                    seg_e = _nbx_index_wrappers.index_select_wrapper(
+                    seg_e = nbxtensor.index_select(
                         thinker_embed, 1, self._ids(txt_pos))
                     txt_e = self._run(c_tproj, hidden_state=seg_e).to(dtype)
                     for k, p in enumerate(txt_pos):
                         pieces[p] = txt_e[:, k:k + 1]
-                part = NBXTensor.cat(
+                part = Tensor.cat(
                     [pieces[p] for p in range(a, b_c)], dim=1)
                 talker_embeds.append(part)
                 talker_ids.extend(sequences[a:b_c])
@@ -251,19 +247,19 @@ class SpeechLeg(FlowLeg):
                     input=self._ids(codec_specials,
                                     (1, len(codec_specials)))).to(dtype)       # [1, 6, 1024]
                 h = tts_pad_embed.shape[-1]
-                assistant_text_hidden = NBXTensor.cat(
+                assistant_text_hidden = Tensor.cat(
                     ([assistant_hidden[:, :_kp]]
                      + [tts_pad_embed] * _pc
                      + [tts_bos_embed,
                         assistant_hidden[:, _fti:_fti + 1]]), dim=1)
-                assistant_codec_hidden = NBXTensor.cat(
-                    [NBXTensor.zeros((1, _zp, h), dtype=dtype,
+                assistant_codec_hidden = Tensor.cat(
+                    [Tensor.zeros((1, _zp, h), dtype=dtype,
                                      device=f"cuda:{self._dev}"),
                      codec_emb], dim=1)
-                trailing_text_hidden = NBXTensor.cat(
+                trailing_text_hidden = Tensor.cat(
                     [assistant_hidden[:, _tf:], tts_eos_embed], dim=1)
                 talker_embeds.append(
-                    _nbx_elementwise_wrappers.add(assistant_text_hidden, assistant_codec_hidden))
+                    nbxtensor.add(assistant_text_hidden, assistant_codec_hidden))
                 talker_ids.extend([tts_ids[2]]
                                   * assistant_text_hidden.shape[1])
             # history assistant parts: vendor skips them
@@ -273,7 +269,7 @@ class SpeechLeg(FlowLeg):
                 "ZERO FALLBACK: no assistant segment found in the chatml "
                 "sequence — speech needs a chat-templated prompt "
                 "(global.chat_mode).")
-        talker_context = NBXTensor.cat(talker_embeds, dim=1).to(dtype)
+        talker_context = Tensor.cat(talker_embeds, dim=1).to(dtype)
 
         # ── 4. talker outer AR + predictor MTP inner AR ──────────────
         # MTP componentization (maintainer pattern): every codec embedding
@@ -314,7 +310,7 @@ class SpeechLeg(FlowLeg):
             # bf16 has no numpy dtype (raw void bytes) — cast to fp32
             # FIRST (exact into fp64: the shared-draw contract holds;
             # next_token_diffusion precedent). fp32 short-circuits.
-            z = logits.to(NBXDtype.float32).numpy() \
+            z = logits.to(DType.float32).numpy() \
                 .reshape(-1).astype(np.float64)
             c0 = stream.draw(z, temperature=t_temp, top_k=t_topk,
                              top_p=t_topp, seen_ids=seen_codes,
@@ -326,13 +322,13 @@ class SpeechLeg(FlowLeg):
             # predictor MTP: prefill [past_hidden, last_id_embed]
             last_id_embed = self._run(
                 c_cemb, input=self._ids([[c0]])).to(dtype)    # [1, 1, 1024]
-            pred_embeds = NBXTensor.cat(
+            pred_embeds = Tensor.cat(
                 [last_hidden.to(dtype), last_id_embed], dim=1)
             frame = [c0]
             group_embeds = [last_id_embed]
             for g in range(num_groups - 1):
                 P = pred_embeds.shape[1]
-                pos = NBXTensor.from_numpy(
+                pos = Tensor.from_numpy(
                     np.arange(P, dtype=np.int64)[None], device=self._dev)
                 # Mono-step predictor: backbone + in-graph head_index
                 # gather -> logits (vendor lm_head[g] on every position;
@@ -347,7 +343,7 @@ class SpeechLeg(FlowLeg):
                 # same stream — R30 by construction).
                 pl = pred_logits[:, -1, :]
                 # Same bf16-safe boundary as the talker draw above.
-                zg = pl.to(NBXDtype.float32).numpy() \
+                zg = pl.to(DType.float32).numpy() \
                     .reshape(-1).astype(np.float64)
                 cg = stream.draw(zg, temperature=p_temp, top_k=p_topk,
                                  top_p=p_topp)
@@ -357,19 +353,19 @@ class SpeechLeg(FlowLeg):
                     input=self._ids([[cg]]),
                     table_index=self._ids([g])).to(dtype)     # [1, 1, 1024]
                 group_embeds.append(step_embed)
-                pred_embeds = NBXTensor.cat([pred_embeds, step_embed], dim=1)
+                pred_embeds = Tensor.cat([pred_embeds, step_embed], dim=1)
             frames.append(frame)
 
             # next talker input: sum of the 16 group embeds (+ text inj)
-            next_embed = _nbx_reduction_wrappers.sum_wrapper(
-                NBXTensor.cat(group_embeds, dim=1), dim=1, keepdim=True)
+            next_embed = nbxtensor.sum(
+                nbxtensor.cat(group_embeds, dim=1), dim=1, keepdim=True)
             if gen_step < trailing_text_hidden.shape[1]:
-                next_embed = _nbx_elementwise_wrappers.add(
+                next_embed = nbxtensor.add(
                     next_embed,
                     trailing_text_hidden[:, gen_step:gen_step + 1])
             else:
-                next_embed = _nbx_elementwise_wrappers.add(next_embed, tts_pad_embed)
-            talker_context = NBXTensor.cat(
+                next_embed = nbxtensor.add(next_embed, tts_pad_embed)
+            talker_context = Tensor.cat(
                 [talker_context, next_embed.to(dtype)], dim=1)
             gen_step += 1
             if gen_step % 25 == 0:
@@ -392,10 +388,10 @@ class SpeechLeg(FlowLeg):
         for r in rates + ratios:
             total_upsample *= int(r)
 
-        codes = NBXTensor.from_numpy(
+        codes = Tensor.from_numpy(
             np.asarray(frames, dtype=np.int64).T[None].copy(),
             device=self._dev)                                   # [1, 16, T]
-        wavs: List[NBXTensor] = []
+        wavs: List[Tensor] = []
         start = 0
         T = codes.shape[-1]
         while start < T:
@@ -409,8 +405,8 @@ class SpeechLeg(FlowLeg):
             wav_chunk = self._run(c_voc, codes=piece)
             wavs.append(wav_chunk[:, :, ctx_sz * total_upsample:])
             start = end
-        waveform = (NBXTensor.cat(wavs, dim=2)
-                    if len(wavs) > 1 else wavs[0]).to(NBXDtype.float32)
+        waveform = (Tensor.cat(wavs, dim=2)
+                    if len(wavs) > 1 else wavs[0]).to(DType.float32)
 
         self.resolved["global.output_audio"] = waveform
         dt = time.perf_counter() - t0

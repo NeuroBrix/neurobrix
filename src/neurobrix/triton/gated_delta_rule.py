@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any, Optional, Tuple, Union
 
 import numpy as np
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 import nbxtensor.ops.gated_delta_rule as _nbx_gated_delta_rule
 
 
@@ -32,11 +32,11 @@ def execute_gated_delta_rule(
         if (
             isinstance(operand, np.ndarray)
             or getattr(operand, "is_cpu", False)
-            or getattr(operand, "_device", None) == "cpu"
+            or getattr(getattr(operand, "device", None), "kind", None) == "cpu"
         ):
             raise RuntimeError(
                 "ZERO FALLBACK: custom::gated_delta_rule on the Triton branch requires "
-                "GPU NBXTensor operands (CPU fallback is refused)"
+                "GPU Tensor operands (CPU fallback is refused)"
             )
 
     dk = int(q.shape[-1])
@@ -52,7 +52,7 @@ def execute_gated_delta_rule(
         qk_l2norm=bool(qk_l2norm),
         eps=float(eps),
         scale=eff_scale,
-        compute_dtype=NBXDtype.float32,
+        compute_dtype=DType.float32,
     )
     return (out, state_out) if return_state else out
 

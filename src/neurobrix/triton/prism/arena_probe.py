@@ -86,8 +86,8 @@ def smallest_container(cache: Path) -> Tuple[Path, str]:
 def _inputs(dag: Dict[str, Any], scale: int) -> Dict[str, Any]:
     """Every graph input at its built extent and dtype, zero (an index of any table), each dimension bound to a symbol
     of `scaled_names` x `scale` — the dimensions the request Prism prices scales, and no other."""
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
+    from nbxtensor import Tensor
+    from nbxtensor.dtype import parse_dtype
     syms = (dag.get("symbolic_context") or {}).get("symbols") or {}
     grow = set(scaled_names(dag))
     out = {}
@@ -98,7 +98,7 @@ def _inputs(dag: Dict[str, Any], scale: int) -> Dict[str, Any]:
         for i, sd in enumerate(sym_dims[:len(dims)]):
             if isinstance(sd, dict) and (syms.get(sd.get("id")) or {}).get("name") in grow:
                 dims[i] *= scale
-        out[str(tid).split("::", 1)[1]] = NBXTensor.zeros(tuple(dims), parse_dtype(meta["dtype"]), "cuda:0")
+        out[str(tid).split("::", 1)[1]] = Tensor.zeros(tuple(dims), parse_dtype(meta["dtype"]), "cuda:0")
     return out
 
 

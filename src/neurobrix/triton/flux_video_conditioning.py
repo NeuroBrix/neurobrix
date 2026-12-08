@@ -51,7 +51,7 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict) -> None:
       packed_state: [B, num_tokens, C*p^2] (after the 5D pack).
       packing_info: {channels, frames, height, width, ndim:5} from the 5D pack.
     """
-    dev_idx = packed_state._device_idx
+    dev_idx = packed_state.device.index
     dtype = packed_state.dtype
     b, num_tokens, packed_dim = packed_state.shape
     c = int(packing_info["channels"])

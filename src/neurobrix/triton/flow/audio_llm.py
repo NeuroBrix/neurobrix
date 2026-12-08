@@ -3,16 +3,16 @@
 R33-pure port of core/flow/audio_llm.py (AudioLLMEngine). Pattern:
 encoder(audio) → projector → LLM(inputs_embeds) → text.
 
-All compute is NBXTensor + kernel wrappers; ZERO torch on the compute
+All compute is Tensor + kernel wrappers; ZERO torch on the compute
 path. Two sanctioned BOUNDARY helpers are imported from
 core.flow.audio_utils — exactly as the other triton audio handlers do
 (triton/flow/encoder_decoder.py, dual_ar.py): `preprocess_audio_input`
-(mel/FFT, torch/torchaudio internally, output converted to NBXTensor
+(mel/FFT, torch/torchaudio internally, output converted to Tensor
 at the boundary) and `postprocess_text_output` (tokenizer decode of
 the generated ids — pure text, no compute tensor). These are the same
 torch-boundary subroutines the R33 doctrine explicitly allows for
 audio I/O; the model forward, embedding, concat, logits and sampling
-are all NBXTensor/Triton.
+are all Tensor/Triton.
 
 ZERO SEMANTIC: no model-specific knowledge. ZERO HARDCODE: all
 parameters from the NBX container / defaults.json.
@@ -26,21 +26,18 @@ from neurobrix.triton.flow.decoder_call import decoder_call   # the decoder call
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.flow.shared_steps import AudioLLMSteps   # the steps both branches share
-from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+import nbxtensor
+from nbxtensor import DType, Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
-from nbxtensor.ops import index_wrappers as _nbx_index_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 _log = logging.getLogger(__name__)
 
 
 _DTYPE_STR_TO_NBX = {
-    "float16": NBXDtype.float16, "fp16": NBXDtype.float16,
-    "bfloat16": NBXDtype.bfloat16, "bf16": NBXDtype.bfloat16,
-    "float32": NBXDtype.float32, "fp32": NBXDtype.float32,
+    "float16": DType.float16, "fp16": DType.float16,
+    "bfloat16": DType.bfloat16, "bf16": DType.bfloat16,
+    "float32": DType.float32, "fp32": DType.float32,
 }
 
 
@@ -49,11 +46,11 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
     autoregressive decode with audio embeddings. Mirror of
     core/flow/audio_llm.py AudioLLMEngine."""
 
-    def _compute_dtype(self) -> NBXDtype:
-        """Prism-plan resolved dtype (triton-side resolver), string → NBXDtype."""
+    def _compute_dtype(self) -> DType:
+        """Prism-plan resolved dtype (triton-side resolver), string → DType."""
         from neurobrix.triton.dtype import resolve_compute_dtype
         s = resolve_compute_dtype(self.ctx)
-        return _DTYPE_STR_TO_NBX.get(s, NBXDtype.float16)
+        return _DTYPE_STR_TO_NBX.get(s, DType.float16)
 
     def execute(self) -> Dict[str, Any]:
         flow = self.ctx.pkg.topology.get("flow", {})
@@ -86,7 +83,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         # Long-form (D-AUDIOLLM-LONGFORM) — R30 mirror of the compiled flow:
         # every fixed 30 s window on ctx._audio_windows runs the unchanged
         # single-window stages; the last stage's outputs are concatenated
-        # along the sequence axis (NBXTensor.cat, R33). One window = the
+        # along the sequence axis (Tensor.cat, R33). One window = the
         # classic path, byte for byte.
         _windows = getattr(self.ctx, "_audio_windows", None) or [None]
         _audio_variable = audio_config.get("input", {}).get(
@@ -122,7 +119,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                         "projector output.")
                 _window_outputs.append(_out)
         if _window_outputs:
-            _cat = NBXTensor.cat(_window_outputs, dim=1)
+            _cat = Tensor.cat(_window_outputs, dim=1)
             _last = forward_stages[-1]["component"]
             self.ctx.variable_resolver.resolved[f"{_last}.output_0"] = _cat
             _log.debug(f"   [Audio] {len(_window_outputs)} windows → audio embeddings "
@@ -203,13 +200,13 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         prefix_ids = defaults.get("stt_prefix_ids", [1])
         suffix_ids = defaults.get("stt_suffix_ids", [])
 
-        parts: List[NBXTensor] = []
+        parts: List[Tensor] = []
         if prefix_ids:
             parts.append(self._embed_ids(prefix_ids, embed_weight, dtype))
         parts.append(audio_embeds)
         if suffix_ids:
             parts.append(self._embed_ids(suffix_ids, embed_weight, dtype))
-        context_embeds = (NBXTensor.cat(parts, dim=1)
+        context_embeds = (Tensor.cat(parts, dim=1)
                           if len(parts) > 1 else audio_embeds)
 
         _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
@@ -223,7 +220,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             # A cached step hands the LM the one new token at its absolute position seq_len - 1;
             # the prefill (and the recompute oracle) the whole context (triton/flow/decoder_cache).
             feed_embeds = _steps.feed(context_embeds, context_embeds.narrow(1, seq_len - 1, 1))
-            position_ids = NBXTensor.from_numpy(
+            position_ids = Tensor.from_numpy(
                 np.arange(seq_len - int(feed_embeds.shape[1]), seq_len, dtype=np.int64).reshape(1, -1))
 
             res = self.ctx.variable_resolver.resolved
@@ -256,7 +253,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
             token_embed = self._embed_ids(
                 [next_token], embed_weight, dtype)
-            context_embeds = NBXTensor.cat(
+            context_embeds = Tensor.cat(
                 [context_embeds, token_embed], dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens "
@@ -274,38 +271,38 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
         return self.ctx.variable_resolver.resolve_all()
 
-    # ─── Helpers (NBXTensor mirrors of the core helpers) ──────────────
+    # ─── Helpers (Tensor mirrors of the core helpers) ──────────────
 
-    def _embed_ids(self, ids: List[int], embed_weight: NBXTensor,
-                   dtype: NBXDtype) -> NBXTensor:
-        """F.embedding(ids, embed_weight) → NBXTensor [1, len(ids), H]."""
-        idx = NBXTensor.from_numpy(
+    def _embed_ids(self, ids: List[int], embed_weight: Tensor,
+                   dtype: DType) -> Tensor:
+        """F.embedding(ids, embed_weight) → Tensor [1, len(ids), H]."""
+        idx = Tensor.from_numpy(
             np.array([ids], dtype=np.int64))
-        emb = _nbx_index_wrappers.embedding(embed_weight, idx)
+        emb = nbxtensor.nn.functional.embedding(idx, embed_weight)
         return emb.to(dtype)
 
-    def _get_component_output(self, comp_name: str) -> Optional[NBXTensor]:
+    def _get_component_output(self, comp_name: str) -> Optional[Tensor]:
         resolved = self.ctx.variable_resolver.resolved
         for key in (f"{comp_name}.output_0",
                     f"{comp_name}.last_hidden_state",
                     f"{comp_name}.output"):
             v = resolved.get(key)
-            if isinstance(v, NBXTensor):
+            if isinstance(v, Tensor):
                 return v
         return None
 
     def _compute_logits(
-            self, hidden_states: NBXTensor,
-            embed_weight: Optional[NBXTensor],
-            logits_source: str) -> NBXTensor:
+            self, hidden_states: Tensor,
+            embed_weight: Optional[Tensor],
+            logits_source: str) -> Tensor:
         last_hidden = hidden_states[:, -1:, :]  # [1, 1, H]
 
-        def _proj(weight: NBXTensor) -> NBXTensor:
+        def _proj(weight: Tensor) -> Tensor:
             wt = weight.to(last_hidden.dtype)
             B, S, H = last_hidden.shape
             a2 = last_hidden.reshape(B * S, H)         # [1, H]
             wtT = wt.transpose(0, 1)                   # [H, V]
-            out = _nbx_linalg_wrappers.matmul_wrapper(a2, wtT)            # [1, V]
+            out = nbxtensor.matmul(a2, wtT)            # [1, V]
             return out.reshape(B, S, out.shape[-1])    # [1, 1, V]
 
         if (logits_source == "lm_head"
@@ -330,7 +327,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                 return
 
     def _reshape_output_for_connections(self, comp_name: str) -> None:
-        """Multimodal frame pooling (DATA-DRIVEN), NBXTensor mirror of
+        """Multimodal frame pooling (DATA-DRIVEN), Tensor mirror of
         the core helper: audio_tower [B,T,D] → MMP-expected [B,T/p,D*p]."""
         connections = self.ctx.pkg.topology.get("connections", [])
         resolved = self.ctx.variable_resolver.resolved
@@ -339,7 +336,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             if not src_key.startswith(f"{comp_name}."):
                 continue
             src = resolved.get(src_key)
-            if not isinstance(src, NBXTensor) or src.ndim != 3:
+            if not isinstance(src, Tensor) or src.ndim != 3:
                 continue
             target_str = conn.get("to", "")
             parts = target_str.split(".")

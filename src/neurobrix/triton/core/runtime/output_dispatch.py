@@ -76,8 +76,8 @@ def final_as_array(final, batch_axis: Optional[int]):
             t = t.float()
         return np.ascontiguousarray(t.numpy(), dtype=np.float32)
     if hasattr(final, "nbx_dtype"):
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        arr = final.to(NBXDtype.float32).numpy() if final.nbx_dtype != NBXDtype.float32 else final.numpy()
+        from nbxtensor import DType
+        arr = final.to(DType.float32).numpy() if final.dtype != DType.float32 else final.numpy()
     else:
         arr = np.asarray(final)
     return np.ascontiguousarray(arr if batch_axis is None else np.take(arr, 0, axis=batch_axis), dtype=np.float32)

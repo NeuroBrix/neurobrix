@@ -1,8 +1,8 @@
-"""Triton-branch VACE control conditioning (NBXTensor, R33-pure).
+"""Triton-branch VACE control conditioning (Tensor, R33-pure).
 
 TRITON-side mirror of the compiled brick
 `core/runtime/resolution/vace_control_conditioning.py`. Same SEMANTICS, but it
-lives entirely in the triton branch and computes end-to-end with NBXTensor — no
+lives entirely in the triton branch and computes end-to-end with Tensor — no
 torch, no `F.*`, no reach into `core/` compute (Hocine Benkelaya's architecture invariant:
 the two branches are separate; this is the R30 mirror).
 
@@ -17,7 +17,7 @@ both 16-channel halves are equal. Built once (step-invariant); the triton flow
 stores them as globals the InputResolver binds; the triton CFG engine repeats the
 control to batch=2 (the scale is batch-invariant).
 
-Allowed imports: NBXTensor + triton device glue (R33), numpy for host-side
+Allowed imports: Tensor + triton device glue (R33), numpy for host-side
 per-channel stats / mask (R34 CPU glue), and the shared registry-flag / profile
 readers (data-driven config, not compute).
 """
@@ -26,8 +26,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType, Tensor
 from neurobrix.core.runtime.resolution.vace_spec import SPEC_KEYS, _vae_latent_stats, conditioning_spec  # noqa: F401
 from neurobrix.triton.i2v_conditioning import _to_channels_first
 import logging
@@ -38,7 +37,7 @@ SCALE_VAR = "global.control_hidden_states_scale"
 MASK_VAR = "global.vace_pixel_mask"
 
 
-def build_control(ctx: Any, spec: dict) -> Optional[NBXTensor]:
+def build_control(ctx: Any, spec: dict) -> Optional[Tensor]:
     """Build control_hidden_states = cat([inactive, reactive, mask], dim=1) as the vendor does.
 
     R30 mirror of the compiled brick: the vae_encoder encoded the CLI's pair (batch 0 =
@@ -54,7 +53,7 @@ def build_control(ctx: Any, spec: dict) -> Optional[NBXTensor]:
     latent = res.get(f"{cond_comp}.output_0")
     if latent is None:
         latent = res.get(f"{cond_comp}.output")
-    if not isinstance(latent, NBXTensor):
+    if not isinstance(latent, Tensor):
         return None
     pixel_mask = res.get(MASK_VAR)
     if pixel_mask is None:
@@ -66,11 +65,11 @@ def build_control(ctx: Any, spec: dict) -> Optional[NBXTensor]:
         raise RuntimeError(
             f"ZERO FALLBACK: the VACE control encoder must see the (inactive, reactive) pair on its "
             f"batch axis, got batch {latent.shape[0]}")
-    dev_idx = latent._device_idx
+    dev_idx = latent.device.index
     b, _c, lt, lh, lw = latent.shape
 
     # Normalize as the vendor: (x - mean) * (1/std). Pre-broadcast the per-channel
-    # stats to the full latent shape in numpy so the NBXTensor elementwise kernels
+    # stats to the full latent shape in numpy so the Tensor elementwise kernels
     # run same-shape (no broadcast dependency) — same discipline as the i2v brick.
     if mean is not None and std is not None:
         shape = (b, latent_channels, lt, lh, lw)
@@ -78,18 +77,18 @@ def build_control(ctx: Any, spec: dict) -> Optional[NBXTensor]:
             np.broadcast_to(np.asarray(mean, np.float32).reshape(1, -1, 1, 1, 1), shape))
         inv_std_full = np.ascontiguousarray(
             np.broadcast_to((1.0 / np.asarray(std, np.float32)).reshape(1, -1, 1, 1, 1), shape))
-        mean_t = NBXTensor.from_numpy(mean_full, device=dev_idx)
-        latent = (latent - mean_t) * NBXTensor.from_numpy(inv_std_full, device=dev_idx)
+        mean_t = Tensor.from_numpy(mean_full, device=dev_idx)
+        latent = (latent - mean_t) * Tensor.from_numpy(inv_std_full, device=dev_idx)
 
-    video_latents = NBXTensor.cat(
+    video_latents = Tensor.cat(
         [latent.narrow(0, 0, 1).contiguous(), latent.narrow(0, 1, 1).contiguous()], dim=1)
-    pm = pixel_mask.numpy() if isinstance(pixel_mask, NBXTensor) else np.asarray(pixel_mask)
-    mask_t = NBXTensor.from_numpy(vace_fold_mask_np(pm, lt, lh, lw, int(spec["mask_channels"])), device=dev_idx)
-    control = NBXTensor.cat([video_latents, mask_t], dim=1)  # [1, 2*z_dim+mask_ch, ...]
+    pm = pixel_mask.numpy() if isinstance(pixel_mask, Tensor) else np.asarray(pixel_mask)
+    mask_t = Tensor.from_numpy(vace_fold_mask_np(pm, lt, lh, lw, int(spec["mask_channels"])), device=dev_idx)
+    control = Tensor.cat([video_latents, mask_t], dim=1)  # [1, 2*z_dim+mask_ch, ...]
 
     import os as _os
     if _os.environ.get("NBX_DIAG_VACE") == "1":
-        _ln = latent.to(NBXDtype.float32) if latent.nbx_dtype != NBXDtype.float32 else latent
+        _ln = latent.to(DType.float32) if latent.dtype != DType.float32 else latent
         _ln_np = _ln.numpy()
         _log.debug(f"   [NBX-DIAG-VACE-TRITON] vae_latent shape={list(latent.shape)} "
                    f"norm mean={float(_ln_np.mean()):.3f} std={float(_ln_np.std()):.3f} | "
@@ -98,8 +97,8 @@ def build_control(ctx: Any, spec: dict) -> Optional[NBXTensor]:
     return control
 
 
-def build_scale(spec: dict, dev_idx: int) -> NBXTensor:
-    """control_hidden_states_scale = ones(len(vace_layers)) as NBXTensor."""
+def build_scale(spec: dict, dev_idx: int) -> Tensor:
+    """control_hidden_states_scale = ones(len(vace_layers)) as Tensor."""
     import os as _os
     # Diagnostic (default-off, zero impact when unset): NBX_VACE_SCALE_ZERO=1
     # forces the per-layer injection scale to zeros, so the vace-block "hints"
@@ -111,16 +110,16 @@ def build_scale(spec: dict, dev_idx: int) -> NBXTensor:
     if _os.environ.get("NBX_VACE_SCALE_ZERO") == "1":
         _log.debug("   [NBX-VACE-SCALE] forced to ZEROS (NBX_VACE_SCALE_ZERO=1) — "
                    "vace injection disabled (pure-T2V differential)")
-        return NBXTensor.from_numpy(np.zeros((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
-    return NBXTensor.from_numpy(np.ones((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
+        return Tensor.from_numpy(np.zeros((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
+    return Tensor.from_numpy(np.ones((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
 
 
-def batch_for_cfg(control: NBXTensor) -> NBXTensor:
+def batch_for_cfg(control: Tensor) -> Tensor:
     """Repeat the batch-1 control to batch=2 for the batched CFG forward.
 
     Shared across CFG cond/uncond (the vendor passes the SAME tensor to both), so
     in batched mode it is repeated [c, c] to match the batch=2 hidden_states.
     """
     if control.shape[0] == 1:
-        return NBXTensor.cat([control, control], dim=0)
+        return Tensor.cat([control, control], dim=0)
     return control
