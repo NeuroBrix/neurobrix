@@ -26,13 +26,6 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from nbxtensor.tuning import axis_slices as _axis_slices
-accumulate = _axis_slices.accumulate
-own = _axis_slices.own
-put_slice = _axis_slices.put_slice
-store = _axis_slices.store
-take_slice = _axis_slices.take_slice
-take_slice_cyclic = _axis_slices.take_slice_cyclic
-whole_shape = _axis_slices.whole_shape
 from neurobrix.triton.prism import chunked_region as _chunked_region, layer_partition as _layer_partition
 from neurobrix.triton.prism.chunked_region import TokenAxis
 
@@ -363,7 +356,7 @@ class ChunkedPiece:
                     raise RuntimeError(f"chunked piece: pass input {n!r} is neither fed nor made")
                 lay = plan.layouts.get(tid)
                 if cp.chunked and lay is not None and tid in sliced_in:
-                    v = (take_slice_cyclic if plan.cyclic else take_slice)(
+                    v = (_axis_slices.take_slice_cyclic if plan.cyclic else _axis_slices.take_slice)(
                         v, lay.axis, total, inner[tid], in_start, in_len)
                 # an input kept on the host (`sliced_input_names`) comes to the pass's device a slice at a time
                 sub_feed[n] = to_device(v, getattr(ex, "device", None))
@@ -383,18 +376,18 @@ class ChunkedPiece:
                         if pins:
                             ex.pin_fp32_ops(pins)
                             return True
-                    done[tid] = accumulate(done.get(tid), part, self._sums[tid][0])
+                    done[tid] = _axis_slices.accumulate(done.get(tid), part, self._sums[tid][0])
                 elif tid in plan.contractions:
-                    done[tid] = own(part)
+                    done[tid] = _axis_slices.own(part)
                 elif cp.chunked and lay is not None:
                     if m:      # keep the slice's own rows: the margin's rows read padding, not the image
-                        part = take_slice(part, lay.axis, in_len, inner[tid], start - in_start, length)
+                        part = _axis_slices.take_slice(part, lay.axis, in_len, inner[tid], start - in_start, length)
                     if start == 0:
-                        done[tid] = part.new_empty(whole_shape(part.shape, lay.axis, total, length))
-                    put_slice(done[tid], part, lay.axis, total, inner[tid], start, length)
+                        done[tid] = part.new_empty(_axis_slices.whole_shape(part.shape, lay.axis, total, length))
+                    _axis_slices.put_slice(done[tid], part, lay.axis, total, inner[tid], start, length)
                 else:
-                    done[tid] = own(part)
+                    done[tid] = _axis_slices.own(part)
         for tid in cp.targets:
             if tid in plan.contractions and cp.chunked:
-                done[tid] = store(done[tid], self._sums[tid][1])
+                done[tid] = _axis_slices.store(done[tid], self._sums[tid][1])
         return False

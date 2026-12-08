@@ -14,6 +14,9 @@ import pytest
 import yaml
 
 from neurobrix.triton.prism import autodetect as A
+from types import SimpleNamespace
+
+import nbxtensor.device as _nbx_device
 from neurobrix.triton.prism import facts_probe as P
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
@@ -28,9 +31,9 @@ C48 = dict(C16, model="Card-48", memory_mb=49152)
 def hw(tmp_path, monkeypatch):
     monkeypatch.setattr(A, "HARDWARE_DIR", tmp_path)
     CALLS.clear()
-    monkeypatch.setattr(P, "matmul_tflops", lambda t, *a, **k: {"best": 10.0})
-    monkeypatch.setattr(P, "copies", lambda *a, **k:
-                        {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0, "h2d_pageable_gbps": 5.0})
+    monkeypatch.setattr(_nbx_device, "device_measure", lambda: SimpleNamespace(   # the library measures the Triton engine
+        matmul_tflops=lambda t, *a, **k: {"best": 10.0},
+        copies=lambda *a, **k: {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0, "h2d_pageable_gbps": 5.0}))
     monkeypatch.setattr(P, "card_facts_in_a_child", lambda i: {"runtime_total_mb": 16000, "runtime_context_mb": 300})
     monkeypatch.setattr(P, "sweep_chunk", lambda d, *a, **k: CALLS.append(("sweep", d)) or (32 << 20, None))
     monkeypatch.setattr(P, "vmm_first_replay", lambda d: CALLS.append(("first_replay", d)) or (2.0, 3.0))

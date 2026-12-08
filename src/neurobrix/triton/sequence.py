@@ -27,7 +27,6 @@ import numpy as np
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspection, memory as _nbx_memory
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
-_oom_annotate = _oom_advice.annotate
 from nbxtensor.device import invalidate_device_cache
 from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_drain_policy
 from .symbols import SymbolResolver, impossible_extent_context
@@ -3557,7 +3556,7 @@ class TritonSequence(SequenceSteps):
                         f" shape={tuple(getattr(a, '_shape', ()))}"
                         for i, a in enumerate(args)
                         if isinstance(a, Tensor))
-                    _msg = _oom_annotate(
+                    _msg = _oom_advice.annotate(
                         f"Failed at {op.op_uid} ({op.op_type}): {e}{impossible_extent_context(e, args, self._symbol_resolver)}"
                         f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)} | None args at "
                         f"positions {_none_pos} of {len(args)} | NBX args: {_arg_diag}",
@@ -3813,7 +3812,7 @@ class TritonSequence(SequenceSteps):
                     result = op.func(*args, **kwargs)
                 except Exception as e:
                     _none_pos = [i for i, a in enumerate(args) if a is None]
-                    raise RuntimeError(_oom_annotate(
+                    raise RuntimeError(_oom_advice.annotate(
                         f"Failed at {op.op_uid} ({op.op_type}): {e}{impossible_extent_context(e, args, self._symbol_resolver)}"
                         f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)} | None args at "
                         f"positions {_none_pos} of {len(args)}", e,
@@ -3833,7 +3832,7 @@ class TritonSequence(SequenceSteps):
                 try:
                     result = op.func(*args, **kwargs)
                 except Exception as e:
-                    raise RuntimeError(_oom_annotate(
+                    raise RuntimeError(_oom_advice.annotate(
                         f"Failed at {op.op_uid} ({op.op_type}): {e}{impossible_extent_context(e, args, self._symbol_resolver)}"
                         f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)}", e,
                         next((tuple(getattr(a, "_shape", ())) for a in args

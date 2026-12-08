@@ -2538,7 +2538,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     if owed_speeds:
         added["measured"] = engine_facts.put_device_speeds(first, kept.OWN_ENGINE, {
             "matmul_tflops": {t: P.matmul_tflops_for_engine(t, q["gemm_sizes"], q["gemm_warmup"], q["gemm_rep"], engine=engine)["best"] for t in dtypes},
-            **{k: round(v, 1) for k, v in P.copies(q["copy_bytes"], q["copy_reps"]).items()}}, f"measured {stamp} at the first "
+            **{k: round(v, 1) for k, v in _nbx_device.device_measure().copies(q["copy_bytes"], q["copy_reps"]).items()}}, f"measured {stamp} at the first "
             f"launch on this machine (autodetect, quick: one GEMM size, {q['copy_bytes'] >> 20} MB copies; tools/profile_facts.py measures the full set)")
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}

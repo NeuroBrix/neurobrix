@@ -45,6 +45,7 @@ from atelier import writable  # noqa: E402
 # Each branch's own measuring primitives (triton/prism/facts_probe.py, pytorch/prism/facts_probe.py): one code for
 # this tool's full measurement and for a machine's first launch (the supervisor's S2, 2026-10-27).
 from neurobrix.triton.prism.facts_probe import storage_read_gbps  # noqa: E402
+from nbxtensor import device as _nbx_device  # noqa: E402
 from nbxtensor.backend import host_measure as _library_host  # noqa: E402  the Triton engine's host measures (qa 1231-4)
 from neurobrix.triton.prism import facts_probe as _triton_probe  # noqa: E402
 from neurobrix.pytorch.prism import facts_probe as _compiled_probe  # noqa: E402
@@ -54,6 +55,8 @@ ENGINES = ("triton", "compiled")
 _PROBES = {"triton": _triton_probe, "compiled": _compiled_probe}
 #: each engine's host GEMM and copy: the library's numpy BLAS for the Triton engine, torch's CPU mm for the compiled one
 _HOST = {"triton": _library_host, "compiled": _compiled_probe}
+#: each engine's device copies: the library's measure for the Triton engine, torch's for the compiled one
+_COPIES = {"triton": lambda *a: _nbx_device.device_measure().copies(*a), "compiled": _compiled_probe.copies}
 #: the full measurement's sizes (the first launch's quick ones: autodetect.FIRST_LAUNCH)
 FULL = {"gemm_sizes": (2048, 4096, 8192), "gemm_warmup": 50, "gemm_rep": 200, "copy_bytes": 1 << 30, "copy_reps": 10,
         "host_gemm_n": 4096, "host_copy_bytes": 1 << 30}
@@ -65,7 +68,7 @@ def engine_speeds(engine: str, dtypes) -> dict:
     probe, host = _PROBES[engine], _HOST[engine]
     return {"matmul_tflops": {d: probe.matmul_tflops_for_engine(d, FULL["gemm_sizes"], FULL["gemm_warmup"],
                                                                 FULL["gemm_rep"], engine=engine) for d in dtypes},
-            **probe.copies(FULL["copy_bytes"], FULL["copy_reps"]),
+            **_COPIES[engine](FULL["copy_bytes"], FULL["copy_reps"]),
             "host_matmul_gflops": host.host_matmul_gflops(FULL["host_gemm_n"]),
             "host_memory_gbps": host.host_memory_gbps(FULL["host_copy_bytes"])}
 
