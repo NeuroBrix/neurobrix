@@ -1,4 +1,4 @@
-# core/scheduler/diffusion/ddim.py
+# pytorch/core/module/scheduler/diffusion/ddim.py
 """
 DDIM Scheduler - Denoising Diffusion Implicit Models.
 

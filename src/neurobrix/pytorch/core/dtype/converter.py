@@ -1,10 +1,8 @@
-# core/dtype/converter.py
+# pytorch/core/dtype/converter.py
 """
 Dtype Converter - Safe Dtype Conversion
 
-Consolidates dtype conversion logic previously duplicated across:
-- core/runtime/weight_loader.py
-- core/io/loader.py
+The PyTorch branch's one dtype conversion of loaded weights.
 
 Prism is the master for dtype decisions. bf16→fp16 is allowed when Prism
 has verified all weight values fit within ±65504 (fp16 range).

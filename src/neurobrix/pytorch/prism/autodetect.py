@@ -2240,8 +2240,8 @@ def _detect_apple_max_allocation_mb() -> int:
         why = f"{type(exc).__name__}: {exc}"
     raise RuntimeError(
         f"ZERO FALLBACK: the Apple GPU's largest single allocation (MTLDevice.maxBufferLength) cannot be read ({why}). "
-        f"Without it Prism would plan arenas the device refuses. On a Mac, `python -m nbxtensor install-metal` installs "
-        f"pyobjc-framework-Metal, which this reading needs; then run again to generate the hardware profile.")
+        f"Without it Prism would plan arenas the device refuses. On a Mac, `pip install pyobjc-framework-Metal` installs "
+        f"the Metal binding this reading needs; then run again to generate the hardware profile.")
 
 
 def _shorten_gpu_name(name: str) -> str:

@@ -675,7 +675,7 @@ class _AtenRules(_Rules):
         c = self.c
         if name in _CONV and self.fused_input(uid) is not None:
             # `_fused_upsample_conv2d_torch` allocates at weight.dtype
-            # (kernels/ops/fused_upsample_conv.py:299-303): the weights are at C.
+            # (pytorch/kernels/ops/fused_upsample_conv_torch.py): the weights are at C.
             return c
         if name == "gated_delta_rule":
             # execute_gated_delta_rule_torch self-manages dtype: fp32 inside, output at v's dtype (3rd input).

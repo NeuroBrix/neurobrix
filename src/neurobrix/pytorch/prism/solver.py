@@ -4534,7 +4534,7 @@ class PrismSolver:
         # profile (Triton: `triton_stores_fp64`; compiled: `device_supports_fp64`), which refuses
         # no profile. A profile with no device places every component on the host
         # (`cpu_execution`) and Triton has no host compute backend
-        # (`strategies/triton/cpu_execution.py`): the host's own answer is priced, on either branch.
+        # (`triton/strategies/cpu_execution.py`): the host's own answer is priced, on either branch.
         from neurobrix.core.dtype.config import profile_device_supports_fp64
         stores_fp64 = profile_device_supports_fp64(profile)
         operands = profile.attention_operands if profile is not None else "widest"
@@ -8300,7 +8300,7 @@ class PrismSolver:
         The Triton engine never falls back to PyTorch: with a card, a `cpu`-placed component
         keeps its weights on the host and computes on the card (sized there by
         `_size_host_placement_on_device`); without one, it needs the upstream `triton-cpu`
-        (`triton/cpu_backend.py`), and refuses by name when that is absent.
+        backend, and refuses by name when that is absent.
 
         Activation budget: `sum(component peaks) <= _host_budget_mb(profile)` — the host's
         free reading rounded down onto the commercial ladder, which is where the headroom

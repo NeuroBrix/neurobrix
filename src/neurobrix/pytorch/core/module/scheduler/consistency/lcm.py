@@ -1,4 +1,4 @@
-# core/scheduler/consistency/lcm.py
+# pytorch/core/module/scheduler/consistency/lcm.py
 """
 LCM (Latent Consistency Model) Scheduler.
 

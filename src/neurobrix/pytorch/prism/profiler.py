@@ -564,7 +564,7 @@ VIEW_OP_TYPES = frozenset({
 WEIGHT_TENSOR_PREFIXES = ("param::", "buffer::")
 
 #: The contractions whose TRITON wrapper reads a transposed weight in place, by its strides:
-#: kernels/wrappers.py `mm` ("The weight is walked by its own strides ... a pre-transposed weight —
+#: the Triton `mm` wrapper ("The weight is walked by its own strides ... a pre-transposed weight —
 #: the (K, N) stride view of a (N, K) row-major buffer — is read in place") and `addmm` ("A
 #: pre-transposed weight is walked by its strides (as mm)"). Every other consumer is held to copy it:
 #: `matmul`'s batched route expands the weight and `bmm` materialises it.
@@ -1136,7 +1136,7 @@ class ActivationProfiler:
         #   * a SOURCE-HOLDING proxy's output is a sentinel or a view that
         #     carries its first input, and its consumer reads that input's
         #     storage when IT runs: a FusionUpsampleProxy holds the pre-upsample
-        #     tensor until the fused conv (kernels/ops/fused_upsample_conv.py:34-45),
+        #     tensor until the fused conv (`FusionUpsampleProxy` in pytorch/kernels/ops/fused_upsample_conv_torch.py),
         #     the broadcast chain's expand is a stride-0 view, its clone a
         #     BroadcastClonePyroxy carrying that view (:131-155), its view a
         #     pass-through, and the pixel_shuffle reads through them

@@ -1,4 +1,4 @@
-# core/scheduler/utils/timestep_utils.py
+# pytorch/core/module/scheduler/utils/timestep_utils.py
 """
 Timestep Spacing Utilities - ZERO FALLBACK.
 

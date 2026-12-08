@@ -1,4 +1,4 @@
-# core/scheduler/utils/noise_schedules.py
+# pytorch/core/module/scheduler/utils/noise_schedules.py
 """
 Noise Schedule Utilities - ZERO FALLBACK.
 

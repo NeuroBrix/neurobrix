@@ -15,7 +15,7 @@ tiles, 194 s, an 8192x8192 artefact judged, seam at +2.07 sigma and not
 distinguishable from its surroundings.
 
 So the refusal has to carry the same thing the allocator's now does
-(`kernels/oom_advice.py`): the number of pieces the work must be cut into, and
+(the allocator's out-of-memory advice): the number of pieces the work must be cut into, and
 whether any cut can reach it at all.
 
 **One measured constraint shapes every figure here.** Prism's reading of available
