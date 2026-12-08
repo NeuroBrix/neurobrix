@@ -41,15 +41,11 @@ class AudioOutputProcessor:
         """Save waveform tensor as .wav file (TTS)."""
         import numpy as np
         import soundfile as sf
-        from neurobrix.core.runtime.tensor_compat import is_torch_tensor
+        import torch
 
-        # torch.Tensor (compiled) → .cpu(); NBXTensor (triton) → its numpy()
-        # boundary method (R33: no torch on that branch); arrays as is.
-        if is_torch_tensor(waveform):
+        # a torch tensor → its float32 values on the host; an array as is.
+        if isinstance(waveform, torch.Tensor):
             audio_np = waveform.detach().cpu().float().numpy()
-        elif hasattr(waveform, "nbx_dtype"):
-            from nbxtensor.dtype.nbx_dtype import NBXDtype
-            audio_np = (waveform.to(NBXDtype.float32) if waveform.nbx_dtype != NBXDtype.float32 else waveform).numpy()
         else:
             audio_np = np.asarray(waveform, dtype=np.float32)
 

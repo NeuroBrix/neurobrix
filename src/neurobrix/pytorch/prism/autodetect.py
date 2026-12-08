@@ -447,22 +447,13 @@ _BASE_PROBES = {
         "    F.conv2d(x, torch.ones(4, 4, 3, 3, device='cuda', dtype=torch.float16), padding=1).sum().item()\n"
         "    q = torch.ones(1, 2, 16, 32, device='cuda', dtype=torch.float16)\n"
         "    F.scaled_dot_product_attention(q, q, q).sum().item()\n"),
-    "triton": (
-        "import neurobrix.triton.flow.iterative_process\n"
-        "from nbxtensor.memory.allocator import DeviceAllocator; from nbxtensor.dtype.nbx_dtype import NBXDtype; from nbxtensor.tensor import NBXTensor\n"
-        "from nbxtensor.ops import elementwise_wrappers, linalg_wrappers\n"
-        "if DeviceAllocator.device_count() > 0:\n"
-        "    DeviceAllocator.set_device(0)\n"
-        "    a = NBXTensor.zeros((64, 64), NBXDtype.float16)\n"
-        "    elementwise_wrappers.add(a, a)\n"
-        "    linalg_wrappers.mm(a, a)\n"),
 }
 _PEAK_MB = "print(_mb('peak'))\n"
 
 
 def _measure_runtime_base_mb(engine: str) -> Optional[int]:
-    """MB — what `engine`'s device work adds to a process at the planning state, measured on this machine in ONE child
-    process of that engine alone (`_BASE_PROBES[engine]`: this process imports neither engine's device stack, R33).
+    """MB — what the PyTorch engine's device work adds to a process at the planning state, measured on this machine in
+    ONE child process (`_BASE_PROBES[engine]`; the Triton engine's base is measured by its own branch).
     Lazy (the coordinator's ruling of 22/11/2026 17:43, line 3): measured at the first launch of THAT engine and kept
     in `cpu.runtime_base_mb` (`ensure_measured_facts`); the other engine's base waits for its own first launch and
     compiles nothing before. None when the probe cannot run here: a plan on this profile then says its base is

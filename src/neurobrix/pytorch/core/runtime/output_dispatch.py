@@ -63,23 +63,16 @@ def save_audio(
 
 def final_as_array(final, batch_axis: Optional[int]):
     """The engine's final tensor as a float32 array with the batch axis
-    selected (None: the whole batch kept) — the output boundary's container:
-    a torch tensor (ATen branch) through .cpu(), an NBXTensor (Triton branch)
-    through its own numpy(), an array as is. Never imports torch on the Triton
-    branch (R33)."""
+    selected (None: the whole batch kept): a torch tensor through .cpu(), an
+    array as is."""
     import numpy as np
-    from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-    if is_torch_tensor(final):
-        import torch
+    import torch
+    if isinstance(final, torch.Tensor):
         t = (final if batch_axis is None else torch.select(final, batch_axis, 0)).detach().cpu()
         if t.dtype == torch.bfloat16:
             t = t.float()
         return np.ascontiguousarray(t.numpy(), dtype=np.float32)
-    if hasattr(final, "nbx_dtype"):
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        arr = final.to(NBXDtype.float32).numpy() if final.nbx_dtype != NBXDtype.float32 else final.numpy()
-    else:
-        arr = np.asarray(final)
+    arr = np.asarray(final)
     return np.ascontiguousarray(arr if batch_axis is None else np.take(arr, 0, axis=batch_axis), dtype=np.float32)
 
 

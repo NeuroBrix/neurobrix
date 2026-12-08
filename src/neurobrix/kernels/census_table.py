@@ -299,7 +299,7 @@ def rows_for(kernel_qual: str, key_repr_text: str, vendor: str, profile: str, me
     return path, _INDEX[path][1].get(key_line(kernel_qual, key_repr_text), [])
 
 
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.kernels.census_table, neurobrix.triton.kernels.census_table),
+# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.triton.kernels.census_table: the Triton host's miss explainer `census_row`),
 # read through the branch door on first use
 from neurobrix.branch_door import forward  # noqa: E402
 

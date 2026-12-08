@@ -1,8 +1,6 @@
 """List-batched denoiser I/O & flow-matching step convention (NextDiT / Lumina2 / Z-Image).
 
-Pure, torch-free brick (R33): works identically on torch.Tensor (compiled branch)
-and NBXTensor (Triton branch) through their shared tensor methods (`narrow`,
-`unsqueeze`, `squeeze`, `contiguous`, `__neg__`, `__mul__`, `__add__`, `__sub__`).
+The PyTorch branch's copy, on torch tensors (the Triton branch has its own).
 
 100 % data-driven — zero model-name branching:
 1. `list_batched_spec(ctx, comp_name)` inspects the denoiser graph / topology inputs
@@ -19,49 +17,18 @@ and NBXTensor (Triton branch) through their shared tensor methods (`narrow`,
 """
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
-from neurobrix.core.runtime.resolution.list_batched_denoiser import is_nbx_tensor, nbx_device_arg, prepare_state_slot  # this file's pure names: one object, shared state
+import torch
+
+from neurobrix.core.runtime.resolution.list_batched_denoiser import prepare_state_slot  # this file's pure names: one object, shared state
 
 
-def _nbx_from_numpy(arr: Any, reference_tensor: Any) -> Any:
-    """Construct an NBXTensor on `reference_tensor`'s device without importing torch."""
-    dev = nbx_device_arg(reference_tensor)
-    cls = type(reference_tensor)
-    if hasattr(cls, "from_numpy"):
-        return cls.from_numpy(arr, device=dev)
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(arr, device=dev)
-
-
-def _repeat_timestep(timestep: Any, count: int, state: Any = None) -> Any:
-    """Produce a 1D `[count]` timestep tensor from a scalar or `[1]` tensor."""
-    if is_nbx_tensor(timestep):
-        t1 = (
-            timestep.unsqueeze(0)
-            if len(timestep.shape) == 0
-            else (timestep if int(timestep.shape[0]) == 1 else timestep.narrow(0, 0, 1))
-        )
-        if count == 1:
-            return t1
-        if hasattr(t1, "repeat"):
-            return t1.repeat(count)
-        import numpy as np
-        arr = np.repeat(np.asarray(t1.numpy(), dtype=np.float32).reshape(1), count)
-        return _nbx_from_numpy(arr, timestep)
-
-    if hasattr(timestep, "reshape") and hasattr(timestep, "repeat"):
-        t1 = timestep.reshape(1) if len(timestep.shape) == 0 else timestep.reshape(-1)[:1]
+def _repeat_timestep(timestep: Any, count: int, state: Any = None) -> torch.Tensor:
+    """A 1D `[count]` timestep tensor from a scalar or `[1]` tensor timestep, or from a number on `state`'s device."""
+    if isinstance(timestep, torch.Tensor):
+        t1 = timestep.reshape(1) if timestep.dim() == 0 else timestep.reshape(-1)[:1]
         return t1 if count == 1 else t1.repeat(count)
-
-    if is_nbx_tensor(state):
-        import numpy as np
-        arr = np.full((count,), float(timestep), dtype=np.float32)
-        return _nbx_from_numpy(arr, state)
-
-    if hasattr(state, "new_full"):
-        if hasattr(state, "new_empty"):
-            return state.new_empty(0).float().new_full((count,), float(timestep))
-        return state.new_full((count,), float(timestep))
-
+    if isinstance(state, torch.Tensor):
+        return torch.full((count,), float(timestep), dtype=torch.float32, device=state.device)
     raise RuntimeError(
         "ZERO FALLBACK: _repeat_timestep requires a tensor timestep or tensor state to determine backend."
     )
