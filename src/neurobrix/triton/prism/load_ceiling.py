@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from nbxtensor.backend.host_memory import memory_state
+from nbxtensor.memory import host_memory_state as memory_state
 
 _MB = 1 << 20
 

@@ -27,7 +27,8 @@ _OBSERVERS: List[Set[str]] = []         # key lines formed during a `walk_extent
 
 def key_line(tuned, key: tuple) -> Optional[str]:
     from nbxtensor.ops import autotune_cache as _atc
-    from nbxtensor.ops.autotune_certified import key_repr
+    from nbxtensor import tuning as _tuning
+    key_repr = _tuning.certified().key_repr
     qual = _atc._qual_of(tuned) or getattr(getattr(tuned, "base_fn", None), "__name__", None)
     if not qual:
         return None
@@ -36,7 +37,8 @@ def key_line(tuned, key: tuple) -> Optional[str]:
 
 def record(tuned, key: tuple) -> None:
     """Called where the launch-time key is formed (nbxtensor/ops/_configs.py: run_with_notice)."""
-    from nbxtensor.ops.autotune_certified import say_once as _say_once
+    from nbxtensor import tuning as _tuning
+    _say_once = _tuning.certified().say_once
     path = os.environ.get("NBX_KEY_RECORD")
     if not path:
         return
@@ -48,7 +50,8 @@ def record(tuned, key: tuple) -> None:
         return
     line = key_line(tuned, key)
     if line is not None:
-        from nbxtensor.ops.autotune_certified import degenerate_extent
+        from nbxtensor import tuning as _tuning
+        degenerate_extent = _tuning.certified().degenerate_extent
         bad = degenerate_extent(line.split("::", 1)[0], tuple(key))
         if bad is not None:
             # An extent of zero names a launch that cannot exist and a tensor the certifier
@@ -106,7 +109,8 @@ def walk_extent(lo: int, hi: int, run, name: str = ""):
     exact extent), so two extents with one key set bracket a range with that key set, and the
     walk meets every class once at the cost of one run per class and a log of the class's
     width. Returns the last run's result. Said in clear: classes met, runs, wall."""
-    from nbxtensor.ops.autotune_certified import say_once as _say_once
+    from nbxtensor import tuning as _tuning
+    _say_once = _tuning.certified().say_once
     import time as _t
     lo, hi = max(1, int(lo)), max(1, int(hi))
     if hi < lo:
@@ -159,9 +163,9 @@ def _shadow_params_for(executor, nbx_path, component) -> Dict[str, Any]:
     and buffer shapes, each in the dtype the loader would give it under the component's
     compute dtype (`weight_loader.stored_dtype_in_compute`, the loader's own rule).
     Nothing is opened."""
-    from nbxtensor import Tensor
+    from nbxtensor import Tensor, tuning as _tuning
     from nbxtensor.dtype import parse_dtype
-    from nbxtensor.ops import launch_keys as _lk
+    _lk = _tuning.launch_keys()
     from neurobrix.triton.weight_loader import stored_dtype_in_compute
     tensors = (executor._dag or {}).get("tensors", {})
     # The convolution weights the loader stores KRSC on this arch (`conv.weight_layout`): the
@@ -334,7 +338,8 @@ def _bind_target(hardware: Optional[str], profile: Optional[dict]) -> None:
                 "census: the hardware profile's device names no model, so no vendor profile "
                 "can be resolved for it; a census under no vendor profile is a census of "
                 "nothing (the ladder goes unread and every key is composed exact)")
-        from nbxtensor.backend import device_files
+        from nbxtensor import device as _nbx_device
+        device_files = _nbx_device.device_files()
         device_files.forget()
         if not device_files.for_arch(model):
             raise RuntimeError(

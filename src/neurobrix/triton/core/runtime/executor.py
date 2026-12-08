@@ -440,7 +440,8 @@ class RuntimeExecutor:
                 _rel = getattr(_ex, "release_invariant_state", None)
                 if _rel is not None:
                     _rel()
-            from nbxtensor.ops import autotune_certified as _cert
+            from nbxtensor import tuning as _tuning
+            _cert = _tuning.certified()
             _served = _cert.served()
             if _served.get("certified") or _served.get("swept") or _served.get("local"):
                 logger.debug(f"[autotune] certified directory: {_served['certified']} key(s) served without a sweep, "

@@ -81,7 +81,8 @@ class FactsNotRead(RuntimeError):
 
 def _library_reader():
     try:
-        from nbxtensor.backend import device_facts
+        from nbxtensor import device as _nbx_device
+        device_facts = _nbx_device.device_facts()
     except ImportError as exc:
         raise FactsNotRead(f"{NOT_READ} ({exc})") from exc
     reader = getattr(device_facts, "read", None)
@@ -92,8 +93,8 @@ def _library_reader():
 
 def _refusal():
     """The library's named refusal of a device's facts (`device_facts.DeviceFactUnreadable`)."""
-    from nbxtensor.backend import device_facts
-    return device_facts.DeviceFactUnreadable
+    from nbxtensor import device as _nbx_device
+    return _nbx_device.device_facts().DeviceFactUnreadable
 
 
 def _checked(index: int, answer: Any) -> Dict[str, Dict[str, Any]]:
@@ -388,7 +389,8 @@ def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]
 
     The memory a fraction policy applies to is the least of the file's devices' (each one's read
     `device_memory_budget_bytes`, else the memory its profile declares), handed to the library as that fact."""
-    from nbxtensor.backend import device_files
+    from nbxtensor import device as _nbx_device
+    device_files = _nbx_device.device_files()
     entry = _IN_FORCE.get((vendor, stem)) or {}
     facts = dict(entry.get("facts") or {})
     if entry.get("memory_bytes"):

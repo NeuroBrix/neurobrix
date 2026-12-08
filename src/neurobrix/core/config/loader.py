@@ -223,7 +223,7 @@ def _parsed_vendor_file(path: str, side: str) -> Dict[str, Any]:
         engine_half = yaml.safe_load(f) or {}
     if side != "triton":
         return engine_half
-    device_files = branch_door.library("nbxtensor.backend", "device_files")
+    device_files = branch_door.library("nbxtensor.device", "device_files")()
     p = Path(path)
     return device_files.merge(device_files.read(p.parent.name, p.stem), engine_half, f"{p.parent.name}/{p.stem}: ")
 

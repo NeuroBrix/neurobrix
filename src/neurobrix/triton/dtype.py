@@ -229,9 +229,9 @@ def declare_hardware_profile(profile) -> None:
     if profile is None:
         return
     from nbxtensor.ops.wrappers import set_hardware_profile
-    from nbxtensor.backend.capabilities import set_backend_has_fp64
+    from nbxtensor.device import device_facts, set_fp64_support
     set_hardware_profile(profile)
-    set_backend_has_fp64(profile_triton_has_fp64(profile))
+    set_fp64_support(profile_triton_has_fp64(profile))
     # the library's CPU pool (host work: conversions, pre-processing, the parallel loop) is sized by the profile's
     # compute threads — the performance cores of a hybrid CPU, else the physical ones (Hocine Benkelaya 2026-10-29 18:11, rule 1)
     cpu = getattr(profile, "cpu", None)
@@ -242,7 +242,7 @@ def declare_hardware_profile(profile) -> None:
     set_cpu_threads(int(cpu.compute_threads))
     # each device's memory as the profile states it: the size the library's certified store serves entries for —
     # a census shadow sees no card, and a plan made for a profile is keyed by ITS cards
-    from nbxtensor.backend.device_facts import declare_device_memory
+    declare_device_memory = device_facts().declare_device_memory
     for device in getattr(profile, "devices", None) or []:
         if getattr(device, "memory_mb", None):
             declare_device_memory(int(getattr(device, "index", 0)), int(device.memory_mb) << 20)

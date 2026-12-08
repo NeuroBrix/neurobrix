@@ -592,8 +592,8 @@ class _Rules:
             return "float32"
         a_eff = "bfloat16" if "bfloat16" in (a, b) else a      # :2217-2224 widest of the halves
         # the store is the launcher's own rule (`launch_keys.matmul_out_dtype`), called — never a second copy
-        from nbxtensor import DType as _D
-        from nbxtensor.ops import launch_keys as _lk
+        from nbxtensor import DType as _D, tuning as _tuning
+        _lk = _tuning.launch_keys()
         return _lk.matmul_out_dtype(_D[a_eff], int(m) if m is not None else 1, bool(force), bool(self.native_bf16),
                                     contract_half=bool(self.contract.safe)).name
 
@@ -778,8 +778,8 @@ class _TritonRules(_Rules):
 
     def _aligned(self, name, fl, ins) -> List[Tuple[str, str]]:
         """A self-managed wrapper's operands at launch, by the function it calls; a copy for each one moved."""
-        from nbxtensor import DType
-        from nbxtensor.ops import launch_keys as _lk
+        from nbxtensor import DType, tuning as _tuning
+        _lk = _tuning.launch_keys()
         d = dict(fl)
         at = lambda t: DType[d[t]] if t in d else None
         if name in ("conv2d", "_convolution") and len(ins) >= 2 and at(ins[0]) and at(ins[1]):
@@ -912,8 +912,8 @@ class _TritonRules(_Rules):
             # wrapper calls (`launch_keys.sdpa_operand_dtypes`: q, k, v that disagree all take the
             # narrowest), so Wan's cross-attention (fp16 q/k, fp32 v) writes fp16.
             if len(fl) >= 3 and len({d for _t, d, _z in fl[:3]}) > 1:
-                from nbxtensor import DType
-                from nbxtensor.ops import launch_keys as _lk
+                from nbxtensor import DType, tuning as _tuning
+                _lk = _tuning.launch_keys()
                 return _lk.sdpa_operand_dtypes(*(DType[d] for _t, d, _z in fl[:3]),
                                                alignment=self.attention_alignment(uid, fl))[0].name
             return self.first(fl) or self.default(op, fl)
@@ -1071,8 +1071,8 @@ class _AtenRules(_Rules):
             # align_attention_operands`, the same decision as the Triton wrapper's) and hands them
             # to F.sdpa: the output is the ALIGNED q's.
             if len(fl) >= 3 and len({d for _t, d, _z in fl[:3]}) > 1:
-                from nbxtensor import DType
-                from nbxtensor.ops import launch_keys as _lk
+                from nbxtensor import DType, tuning as _tuning
+                _lk = _tuning.launch_keys()
                 return _lk.sdpa_operand_dtypes(*(DType[d] for _t, d, _z in fl[:3]),
                                                alignment=self.attention_alignment(uid, fl))[0].name
             return self.first(fl) or self.default(op, fl)

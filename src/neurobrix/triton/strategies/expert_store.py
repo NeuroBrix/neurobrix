@@ -61,7 +61,7 @@ def card_residency_applies(is_triton: bool, store: Any, like) -> bool:
     (the trace reads the routing back) — and a backend whose kernels read a tensor's `data_ptr()` as their address,
     which the residency's launches stand on (`nbxtensor.backend.capabilities.backend_kernels_read_data_ptr`; armed
     on "Triton, not in place" alone until 2026-11-11, whatever the backend). It decides; it builds nothing."""
-    from nbxtensor.backend.capabilities import backend_kernels_read_data_ptr
+    from nbxtensor.device import backend_kernels_read_data_ptr
     from nbxtensor import DType as _D
     has_file_experts = any(
         h == FILE
@@ -284,7 +284,7 @@ def release_expert_store(state: Dict[str, Any]) -> None:
 def expert_dtype_reader():
     """Return the Triton branch's `DtypeReader` for `expert_files` (zero torch)."""
     from nbxtensor.dtype import dtype_size, parse_dtype
-    from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO
+    from nbxtensor.io import SF_DTYPE_INFO as _SF_DTYPE_INFO
     from neurobrix.core.runtime.expert_files import DtypeReader
     from neurobrix.triton.weight_loader import stored_dtype_in_compute
 
@@ -307,8 +307,7 @@ def expert_file_view_builder(compute_dtype):
 
     def _builder():
         from nbxtensor.dtype import parse_dtype
-        from nbxtensor.io.mapped_shards import ShardMaps
-        from nbxtensor.io.safetensors import SF_DTYPE_INFO as _SF_DTYPE_INFO, mapped_view
+        from nbxtensor.io import SF_DTYPE_INFO as _SF_DTYPE_INFO, ShardMaps, mapped_view
         from neurobrix.triton.weight_loader import stored_dtype_in_compute
         by_nbx = {info[1]: sf for sf, info in _SF_DTYPE_INFO.items()}
         comp = parse_dtype(compute_dtype)
