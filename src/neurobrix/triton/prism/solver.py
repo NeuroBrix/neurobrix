@@ -3542,7 +3542,7 @@ class PrismSolver:
         Returns: Dict[comp_name, OpLevelTilingPlan]. Empty dict if no
         component needs op-level tiling.
         """
-        from neurobrix.core.module.tiling_engine import OpLevelTilingPlan
+        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingPlan
         from neurobrix.triton.prism.profiler import ActivationProfiler
         from neurobrix.triton.prism.memory_estimator import (
             estimate_op_workspace_bytes,
@@ -3817,7 +3817,7 @@ class PrismSolver:
         `OpLevelTilingEngine._detect_residual_chains` that accepts a raw
         graph dict so the solver does not depend on a live GraphExecutor.
         S5 2026-05-13. Sized at `input_config` (`_request_shape_of`)."""
-        from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
 
         class _DagWrap:
             def __init__(self, d):
@@ -4036,7 +4036,7 @@ class PrismSolver:
         stays in one place (avoids the drift risk noted above for
         `_identify_pixel_shuffle_chain_proxy_uids`).
         """
-        from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
 
         class _DagWrap:
             def __init__(self, d):
@@ -4055,7 +4055,7 @@ class PrismSolver:
         intercepts (`OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains`, the detector the runtime wires its
         proxies from), never a replica of it."""
         from types import SimpleNamespace
-        from neurobrix.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
         out = set()
         for spec in OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains(SimpleNamespace(_dag=graph)) or []:
             out.update(spec[k] for k in ("expand_uid", "clone_uid", "view_uid") if spec.get(k))

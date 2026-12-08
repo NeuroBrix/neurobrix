@@ -3,28 +3,7 @@
  "torch_import_under_triton": {
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
-  "items": [
-   "core/audio_frontend.py",
-   "core/flow/audio_llm.py",
-   "core/flow/audio_utils.py",
-   "core/flow/autoregressive.py",
-   "core/flow/decode_topk.py",
-   "core/flow/dual_ar.py",
-   "core/flow/encoder_decoder.py",
-   "core/flow/speech.py",
-   "core/flow/speech_cfm.py",
-   "core/flow/table_gather.py",
-   "core/flow/tts_llm.py",
-   "core/module/audio/output_processor.py",
-   "core/module/autoregressive/samplers.py",
-   "core/module/cache/factory.py",
-   "core/module/text/processor.py",
-   "core/module/vendor_tiling.py",
-   "core/runtime/output_dispatch.py",
-   "core/runtime/resolution/i2v_conditioning.py",
-   "core/validators/tensor_validator.py",
-   "kernels/ops/fused_upsample_conv_torch.py"
-  ]
+  "items": []
  },
  "torch_at_import_under_triton": {
   "reason": "SEP-c triton cleanup",
@@ -39,8 +18,7 @@
  "rule_pytorch": {
   "reason": "SEP-c pytorch cleanup",
   "why": "pytorch copies step b keeps verbatim, and the dead other-mode path of a moved file",
-  "items": [
-  ]
+  "items": []
  },
  "import_smoke_pytorch": {
   "reason": "SEP-c pytorch cleanup",
@@ -50,14 +28,7 @@
  "rule_triton": {
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim, and the dead other-mode path of a moved file",
-  "items": [
-   "triton/core/flow/audio_utils.py",
-   "triton/core/module/audio/output_processor.py",
-   "triton/core/module/text/processor.py",
-   "triton/core/module/vendor_tiling.py",
-   "triton/core/runtime/output_dispatch.py",
-   "triton/kernels/ops/fused_upsample_conv_torch.py"
-  ]
+  "items": []
  },
  "import_smoke_triton": {
   "reason": "SEP-c triton cleanup",
@@ -99,33 +70,6 @@
    "src/neurobrix/core/device_utils.py::device_memory_stats::memory_stats = branch_door.library('neurobrix.triton.device_ops', 'memory_stats')",
    "src/neurobrix/core/memory/manager.py::MemoryManager.unload_weights::release_weights = branch_door.library('nbxtensor.memory', 'release_weights')",
    "src/neurobrix/core/module/temporal_stream_runner.py::empty_like_shape::empty = branch_door.library('nbxtensor', 'empty')",
-   "src/neurobrix/core/module/tiling_engine.py::TilingEngine.tiled_execute::TileBlend = _branch_door.library('nbxtensor.ops.tiles', 'TileBlend')",
-   "src/neurobrix/core/module/tiling_engine.py::TilingEngine._extract_tile::torch = _branch_door.library('torch')",
-   "src/neurobrix/core/module/tiling_engine.py::TilingEngine._extract_tile::tile_window = _branch_door.library('nbxtensor.ops.tiles', 'tile_window')",
-   "src/neurobrix/core/module/tiling_engine.py::conv3d_chunked::torch = _branch_door.library('torch')",
-   "src/neurobrix/core/module/tiling_engine.py::conv3d_chunked::F = _branch_door.library('torch.nn.functional')",
-   "src/neurobrix/core/module/tiling_engine.py::conv3d_chunked::_nbx_conv_wrappers = _branch_door.library('nbxtensor.ops', 'conv_wrappers')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.build_inplace_unary_interceptor::_w = _branch_door.library('nbxtensor.ops', 'wrappers')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.build_inplace_unary_interceptor::_NBXT = _branch_door.library('nbxtensor.tensor', 'NBXTensor')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.build_inplace_unary_interceptor._inplace_unary::_F = _branch_door.library('torch.nn.functional')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor::make_upsample_proxy_interceptor = _branch_door.library('nbxtensor.ops.fused_upsample_conv', 'make_upsample_proxy_interceptor')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor::NBXTensor = _branch_door.library('nbxtensor.tensor', 'NBXTensor')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor::BroadcastClonePyroxy = _branch_door.library('nbxtensor.ops.fused_upsample_conv', 'BroadcastClonePyroxy')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor::NBXTensor = _branch_door.library('nbxtensor.tensor', 'NBXTensor')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor::ChainSentinel, resolve_chain_weights, band_streamed_chain_nbx = _branch_door.library('nbxtensor.ops.residual_chain', 'ChainSentinel', 'resolve_chain_weights', 'band_streamed_chain_nbx')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor::_nbx_device, _nbx_memory = _branch_door.library('nbxtensor', 'device', 'memory')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor::band_streamed_chain_torch = _branch_door.library('neurobrix.pytorch.kernels.ops.residual_chain_torch', 'band_streamed_chain_torch')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_inplace_add_interceptor._inplace_add::torch = _branch_door.library('torch')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_inplace_add_interceptor._inplace_add::add_inplace_nbx = _branch_door.library('nbxtensor.ops.elementwise_wrappers', 'add_inplace_nbx')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_clone_proxy_interceptor._clone_proxy::_torch = _branch_door.library('torch')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_pixel_shuffle_proxy_interceptor._pixel_shuffle_proxy::F = _branch_door.library('torch.nn.functional')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_pixel_shuffle_proxy_interceptor._pixel_shuffle_proxy::nbx_pixel_shuffle = _branch_door.library('nbxtensor.ops.shape_wrappers', 'pixel_shuffle_wrapper')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::_NBXT = _branch_door.library('nbxtensor.tensor', 'NBXTensor')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::_NBXT_ia = _branch_door.library('nbxtensor.tensor', 'NBXTensor')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::add_inplace_nbx = _branch_door.library('nbxtensor.ops.elementwise_wrappers', 'add_inplace_nbx')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::torch = _branch_door.library('torch')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::torch = _branch_door.library('torch')",
-   "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::_t_inst = _branch_door.library('torch')",
    "src/neurobrix/core/paths.py::refuse_a_backend_on_cleared_storage::mb = branch_door.library('nbxtensor.backend', 'metal_backend')",
    "src/neurobrix/core/runtime/engines.py::require_engine::TritonMetalNotInstalledError, ensure_triton_metal_or_raise = branch_door.library('nbxtensor.backend.metal_backend', 'TritonMetalNotInstalledError', 'ensure_triton_metal_or_raise')",
    "src/neurobrix/core/runtime/graph_executor.py::_save_inputs_if_asked::bf16_bits, bf16_bits_to_f32 = _branch_door.library('nbxtensor.dtype.convert', 'bf16_bits', 'bf16_bits_to_f32')",
@@ -214,7 +158,6 @@
    "core/flow/shared_steps.py",
    "core/memory/manager.py",
    "core/module/temporal_stream_runner.py",
-   "core/module/tiling_engine.py",
    "core/paths.py",
    "core/runtime/engines.py",
    "core/runtime/graph_executor.py",

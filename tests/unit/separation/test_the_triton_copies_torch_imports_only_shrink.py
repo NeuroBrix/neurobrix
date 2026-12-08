@@ -13,8 +13,9 @@ from __future__ import annotations
 
 from tests.unit.separation import sepc_copy_marks
 
-#: the copies listed on 2026-12-08, after the dead image_gen copy was deleted (29 -> 28). Only ever lowered.
-CEILING = 28
+#: the copies listed on 2026-12-08: 28 after the dead image_gen copy was deleted, 0 once the Triton branch imports
+#: torch nowhere. Only ever lowered.
+CEILING = 0
 
 
 def test_the_triton_copies_torch_imports_only_shrink():
