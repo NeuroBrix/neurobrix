@@ -89,7 +89,9 @@ def _plan(monkeypatch, arch, mode, serve):
     assert device["architecture"] == arch, device
     spec = dict(V100_16GB, id=f"scenario-{arch}", preferred_dtype="float16", cpu=dict(V100_16GB["cpu"]))
     usable = memory_mb - 300
-    spec["devices"] = [{**device, "runtime_total_mb": usable, "runtime_context_mb": 306}]
+    # the runtime context is a fact each engine measures for itself, kept per engine (core/config/engine_facts.py):
+    # a bare figure names no engine and is refused
+    spec["devices"] = [{**device, "runtime_total_mb": usable, "runtime_context_mb": {"compiled": 306, "triton": 306}}]
     pin_host(monkeypatch, 32768, 24576, "a desktop host with 32 GB")
     pin_dedicated_card(monkeypatch, usable, 306, f"a dedicated {name}")
     pin_no_calibration(monkeypatch)
