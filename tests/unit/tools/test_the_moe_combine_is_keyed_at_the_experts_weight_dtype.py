@@ -45,7 +45,7 @@ def test_the_combine_reads_the_weights_dtype_not_the_islands():
     out = D._op_launches("custom::moe_fused", "moe_fused::block.1", o, ["h", "g"],
                          lambda t: [1, 7168, 2048] if t == "h" else [1, 7168, 64], island, LK, None, "float16",
                          False, 0, 128, 0, 1 << 30, collections.Counter(), None, None, loaded_dt=loaded)
-    sums = [k for q, k in out if q.endswith("sum_forward_kernel")]
+    sums = [k for q, k in out if q.endswith("sum.forward")]
     assert sums and all(k[2] == "fp16" for k in sums), sums
     want = [k for _q, k in LK.row_reduce_launches("sum", 7168 * 2048, 6, NBXDtype.float16)]
     assert sums == want, (sums, want)

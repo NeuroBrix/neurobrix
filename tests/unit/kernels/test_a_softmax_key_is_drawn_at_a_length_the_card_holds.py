@@ -34,7 +34,7 @@ def test_a_key_no_row_of_its_class_fits_is_refused_by_name():
 # with no card, so every padded-row key was drawn and priced at its class's top: the Mac's census on 00e31765 refused
 # HAT-L's 1 572 864 - 2 621 440 rows of 1 024 at 21-27 GB of a 19 GB card (2026-10-24 07:18). Injection: the unified
 # branch without `_unified_padded_row` -> the second case is refused, red.
-SOFTMAX = "nbxtensor.ops.softmax.softmax_forward_kernel"
+SOFTMAX = "softmax.forward"
 UNIFIED = 19 * 1024 ** 3
 
 
@@ -45,20 +45,20 @@ def fp32_out(monkeypatch):
 
 def test_on_unified_memory_a_key_whose_top_fits_is_drawn_at_its_top(fp32_out):
     key = (4096, 1024, False, "fp32", "fp32")
-    assert A._unified_padded_row(SOFTMAX, None, key, UNIFIED, "softmax_forward_kernel") == key
+    assert A._unified_padded_row(SOFTMAX, None, key, UNIFIED) == key
 
 
 def test_on_unified_memory_a_key_over_the_card_is_drawn_at_the_shortest_row(fp32_out):
     # 2 621 440 rows (since the host keeps only the oracle's windows, 1 572 864 x 1 024 holds at its top: 2026-11-07)
     key = (2621440, 1024, False, "fp32", "fp32")
     assert A.price_key(SOFTMAX, None, key)["peak"] > UNIFIED                       # its top: over the card
-    drawn = A._unified_padded_row(SOFTMAX, None, key, UNIFIED, "softmax_forward_kernel")
+    drawn = A._unified_padded_row(SOFTMAX, None, key, UNIFIED)
     assert drawn[0] == 2621440 and drawn[1] == 513 and softmax_feat_bucket(drawn[1]) == 1024, drawn
     A._refuse_unified(SOFTMAX, None, drawn, UNIFIED)                               # the shortest row: held
 
 
 def test_on_unified_memory_a_key_no_row_of_its_class_holds_is_still_refused(fp32_out):
     key = (25165824, 1024, False, "fp32", "fp32")
-    drawn = A._unified_padded_row(SOFTMAX, None, key, UNIFIED, "softmax_forward_kernel")
+    drawn = A._unified_padded_row(SOFTMAX, None, key, UNIFIED)
     with pytest.raises(H.KeyTooLargeForClass):
         A._refuse_unified(SOFTMAX, None, drawn, UNIFIED)
