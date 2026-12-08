@@ -10,6 +10,7 @@ wrong: a 0.37+ declaration would give the old timesteps (seen failing on injecti
 """
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -77,21 +78,42 @@ def test_an_absent_ambiguous_or_unreadable_declaration_is_refused(engine, declar
         engine(declared)
 
 
-def test_every_unipc_flow_container_declares_a_readable_version():
+#: A committed catalogue, laid out as the engine's cache lays out extracted containers: a UniPC flow-sigma container
+#: (Wan2.1-T2V-1.3B's scheduler config, the declaration its diffusers snapshot carries), a flow-sigma container of
+#: another scheduler class (Sana 4K's DPM-Solver config, verbatim from its snapshot) and a container with no
+#: scheduler module. The walk reads it through the engine's own door (`NEUROBRIX_CACHE`), never this machine's cache.
+CATALOGUE = Path(__file__).resolve().parent / "data" / "unipc_flow_catalogue"
+
+
+def _unipc_flow_containers_read():
+    """The containers of the engine's catalogue whose scheduler is UniPC on flow sigmas, each declaration read by the
+    scheduler (it raises on an absent, ambiguous or unreadable one)."""
     from neurobrix.core.paths import cache_dir
-    root = str(cache_dir())          # the engine's own door (NEUROBRIX_CACHE where set: the Mac's catalogue is the NAS's)
-    if not os.path.isdir(root):
-        pytest.skip("no shared cache on this machine")
-    seen = 0
+    root = str(cache_dir())          # the engine's own door (NEUROBRIX_CACHE where set)
+    seen = []
     for m in sorted(os.listdir(root)):
         p = os.path.join(root, m, "modules", "scheduler", "scheduler_config.json")
         if not os.path.exists(p):
             continue
-        cfg = json.load(open(p))
+        with open(p) as f:
+            cfg = json.load(f)
         if cfg.get("_class_name") == "UniPCMultistepScheduler" and cfg.get("use_flow_sigmas"):
             _torch_sched(cfg.get("_diffusers_version"))      # raises if unreadable
-            seen += 1
-    if not seen:
-        from tests.unit.workshop_configuration import off_the_workshop
-        off_the_workshop(f"a UniPC flow-sigma container (scheduler_config.json use_flow_sigmas) in the catalogue {root}")
-    assert seen >= 1
+            seen.append(m)
+    return seen
+
+
+def test_every_unipc_flow_container_declares_a_readable_version(monkeypatch):
+    monkeypatch.setenv("NEUROBRIX_CACHE", str(CATALOGUE))
+    assert _unipc_flow_containers_read() == ["Wan2.1-T2V-1.3B"]
+
+
+@pytest.mark.parametrize("declared", [None, "nightly"])
+def test_a_unipc_flow_container_with_an_unreadable_declaration_stops_the_walk(monkeypatch, tmp_path, declared):
+    scheduler = tmp_path / "a-flow-container" / "modules" / "scheduler"
+    scheduler.mkdir(parents=True)
+    cfg = dict(WAN_CONFIG) if declared is None else dict(WAN_CONFIG, _diffusers_version=declared)
+    (scheduler / "scheduler_config.json").write_text(json.dumps(cfg))
+    monkeypatch.setenv("NEUROBRIX_CACHE", str(tmp_path))
+    with pytest.raises(SchedulerConfigError, match="ZERO FALLBACK"):
+        _unipc_flow_containers_read()
