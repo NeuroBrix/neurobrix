@@ -88,7 +88,7 @@ def test_the_seam_delegates_a_foreign_kernel_to_tritons_own_path(monkeypatch):
     monkeypatch.setattr(L, "launch", lambda *a, **k: calls.__setitem__("ours", calls["ours"] + 1), raising=False)
     # the C compiler check of the foreign path asks the compile target, which opens the driver: not under test here
     # (the library tests it), and with no card visible the driver refuses before the wiring runs
-    monkeypatch.setattr(L._c_compiler, "ensure", lambda *a, **k: None)
+    monkeypatch.setattr(L._c_compiler, "ensure", lambda *a, **k: calls.__setitem__("ensure", calls.get("ensure", 0) + 1))
     # the autotuner wrap is not under test here
     monkeypatch.setitem(sys.modules, "triton.runtime.autotuner",
                         type(sys)("triton.runtime.autotuner"))
@@ -103,4 +103,11 @@ def test_the_seam_delegates_a_foreign_kernel_to_tritons_own_path(monkeypatch):
     mine.fn = _Fn("nbxtensor.ops.matmul")
 
     FakeJIT.__getitem__(foreign, (1,))
-    assert calls["upstream"] >= 1, "a foreign kernel must go back to Triton's own path"
+    # the seam's own step on a foreign kernel (only the installed wrapper asks it): without it, Triton's unwrapped
+    # method alone would count `upstream` and the test would pass with no wiring at all
+    assert calls.get("ensure") == 1, "the installed seam did not run on the foreign kernel"
+    assert calls["upstream"] == 1, "a foreign kernel must go back to Triton's own path"
+
+    FakeJIT.__getitem__(mine, (1,))()
+    assert calls["ours"] == 1 and calls["upstream"] == 1, "a kernel of ours must go to the launcher, never upstream"
+    assert calls["ensure"] == 1, "a kernel of ours does not ask the foreign path's compiler check"

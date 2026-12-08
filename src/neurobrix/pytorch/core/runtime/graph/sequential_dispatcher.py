@@ -666,7 +666,7 @@ class NativeATenDispatcher:
 
     def _dispatch_gated_delta_rule(self, inputs: List[Any], attributes: Dict[str, Any]) -> Any:
         """Dispatch ``custom::gated_delta_rule`` in PyTorch sequential mode."""
-        from neurobrix.core.runtime.graph.gated_delta_rule_torch import (
+        from neurobrix.pytorch.core.runtime.graph.gated_delta_rule_torch import (
             execute_gated_delta_rule_torch,
         )
 

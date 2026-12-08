@@ -534,7 +534,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     def _build_scheduler(self):
         """Instantiate DPMSolverMultistepScheduler matching VibeVoice/diffusers defaults."""
-        from neurobrix.core.module.scheduler.factory import SchedulerFactory
+        from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
         defaults = self.ctx.pkg.defaults
         config = {
             "_class_name": "DPMSolverMultistepScheduler",

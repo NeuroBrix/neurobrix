@@ -955,7 +955,7 @@ class RuntimeExecutor:
                     from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
                     self.modules[mod_name] = TritonSchedulerFactory.create(config)
                 else:
-                    from neurobrix.core.module.scheduler.factory import SchedulerFactory
+                    from neurobrix.core.module.scheduler import SchedulerFactory
                     self.modules[mod_name] = SchedulerFactory.create(config)
             elif mod_type == "tokenizer":
                 self._setup_tokenizer(mod_name, mod_data)

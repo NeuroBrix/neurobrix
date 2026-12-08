@@ -6,7 +6,7 @@
      topk_group, group_topk_k, mask_fill_value, norm_eps, routed_scaling_factor from
      the graph with ZERO hardcode), and refuses unrecognised choice-score clusters
      loudly under ZERO FALLBACK;
-  2. `compiled_sequence.choice_route_torch` (PyTorch branch) and
+  2. `moe_choice_routing.choice_route_torch` (PyTorch branch) and
      `triton/moe.choice_route_triton` (Triton branch, ZERO Torch) match the unfused
      reference numerically for both `n_group == 1` and `n_group > 1` (`topk_group < n_group`),
      with choice bias, renormalisation, and routed_scaling_factor.
@@ -22,7 +22,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from neurobrix.pytorch.core.runtime.graph.compiled_sequence import choice_route_torch
+from neurobrix.pytorch.core.runtime.graph.moe_choice_routing import choice_route_torch
 from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe, unfused_routers
 from neurobrix.pytorch.neurotax import moe_tokens
 
