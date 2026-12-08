@@ -1260,7 +1260,9 @@ def _parse_xpu() -> List[Dict[str, Any]]:
     intel = [g for g in _listed_gpus() if _PCI_VENDOR_MAP.get(f"{g['vendor_id']:04x}") == "intel"]
     if not intel:
         return []
-    from nbxtensor.backend import device_files, level_zero
+    from nbxtensor import device as _nbx_device
+    from nbxtensor.backend import level_zero
+    device_files = _nbx_device.device_files()
     facts = level_zero.gpu_facts()
     taken: set = set()
     out = []

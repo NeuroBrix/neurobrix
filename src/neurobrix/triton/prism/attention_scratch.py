@@ -69,12 +69,13 @@ def chunk_plan(memory: Dict[str, Any], budget: int, batch: int, heads: int, tq: 
     """(slices per chunk, query rows per chunk), or None when the whole attention's scores fit the budget
     (`tiling_sizes.sdpa_chunk_plan`). A chunk is sized at the budget shared by the chunks in flight. Refused by name
     when one slice of one row block exceeds that share."""
-    from nbxtensor.ops.tiling_sizes import sdpa_chunk_plan, sdpa_scores_bytes
-    if sdpa_scores_bytes(batch, heads, tq, tk) <= budget:
+    from nbxtensor import tuning as _tuning
+    _ts = _tuning.tiling_sizes()
+    if _ts.sdpa_scores_bytes(batch, heads, tq, tk) <= budget:
         return None
     block = int(memory["sdpa_math_min_chunk_rows"])
     share = int(budget) // chunks_in_flight(memory)
-    group, rows = sdpa_chunk_plan(share, batch, heads, tq, tk, block)
+    group, rows = _ts.sdpa_chunk_plan(share, batch, heads, tq, tk, block)
     if rows == 0:
         raise ValueError(f"ZERO FALLBACK: one head's {block}-row block of an attention over {tk} keys writes "
                          f"{block * tk * 4 / 2**20:.0f} MiB of scores, over the {share / 2**20:.0f} MiB share of "
@@ -85,7 +86,8 @@ def chunk_plan(memory: Dict[str, Any], budget: int, batch: int, heads: int, tq: 
 def scratch_bytes(memory: Dict[str, Any], budget: Optional[int], batch: int, heads: int, tq: int, tk: int) -> int:
     """The scores the compiled attention holds while it runs: none where the device writes none; the whole scores
     where they fit the budget; one chunk's otherwise."""
-    from nbxtensor.ops.tiling_sizes import sdpa_scores_bytes
+    from nbxtensor import tuning as _tuning
+    sdpa_scores_bytes = _tuning.tiling_sizes().sdpa_scores_bytes
     if budget is None:
         return 0
     plan = chunk_plan(memory, budget, batch, heads, tq, tk)
@@ -144,14 +146,13 @@ def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
     buffers of their own, at the dearest key length. Its route is a step function of the key length and, within one
     step, what it holds only grows with the keys: the dearest is the last length of a step, computed once per shape."""
     from nbxtensor import tuning as _tuning
-    from nbxtensor.ops import launch_keys as _lk
-    from nbxtensor.ops.operand import Spec
+    Spec = _tuning.OperandSpec
     takes, dearest = {}, {}                          # (device route, head dim) -> the unit runs its flash; chunk prices
 
     def way(i, b, h, tq, tk, D, Dv):
         budget, min_rows, max_chunks, unit = routes[i]
         if (i, D) not in takes:
-            takes[(i, D)] = _lk.unit_flash_takes(D, unit_dtype, unit_dtype, unit_dtype, unit)
+            takes[(i, D)] = _tuning.unit_flash_takes(D, unit_dtype, unit_dtype, unit_dtype, unit)
         return _tuning.sdpa_route(b, h, tq, tk, D, Dv, budget, min_rows, max_chunks, unit_flash=takes[(i, D)])
 
     def at(b, h, tq, tk, D, Dv, hk, mask, gathered):

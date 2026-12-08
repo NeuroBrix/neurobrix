@@ -34,7 +34,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from nbxtensor.io.mapped_shards import can_drop_pages
+from nbxtensor.io import can_drop_pages
 from neurobrix.triton.neurotax import SynonymRegistry as _NeuroTax
 from neurobrix.triton.prism.zero3_window import expert_store_takes
 
