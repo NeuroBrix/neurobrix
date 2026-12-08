@@ -17,6 +17,8 @@ import pytest
 
 from nbxtensor.ops.embedding_pool import l2_normalize, pool_hidden
 from neurobrix.core.runtime import output_dispatch as D
+from neurobrix.pytorch.core.runtime import output_dispatch as D_PYTORCH   # torch tensors: the PyTorch branch's boundary
+from neurobrix.triton.core.runtime import output_dispatch as D_TRITON     # library tensors: the Triton branch's boundary
 
 HIDDEN = np.random.default_rng(5).standard_normal((1, 4, 3)).astype(np.float32)
 MASK = np.array([[1, 1, 1, 0]], dtype=np.int64)
@@ -39,7 +41,7 @@ def test_the_container_s_pooling_is_applied(pooling):
 
 def test_a_torch_hidden_state_is_read_as_the_compiled_engine_leaves_it():
     torch = pytest.importorskip("torch")
-    out = D.extract_embeddings({DECL["output"]: torch.from_numpy(HIDDEN).to(torch.bfloat16),
+    out = D_PYTORCH.extract_embeddings({DECL["output"]: torch.from_numpy(HIDDEN).to(torch.bfloat16),
                                 DECL["mask"]: torch.from_numpy(MASK)}, _executor(DECL))
     want = l2_normalize(pool_hidden(torch.from_numpy(HIDDEN).to(torch.bfloat16).float().numpy(), MASK, "mean"))
     assert np.allclose(out["embeddings"], want)
@@ -115,8 +117,8 @@ DEVICE_DECL = {**DECL, "dimension": 64}
 ROUNDING = {"float32": 0.0, "float16": 2.0 ** -11, "bfloat16": 2.0 ** -8}           # half an ulp at 1, relative
 
 
-def _pooled(hidden, mask, kind):
-    out = D.extract_embeddings({DECL["output"]: hidden, DECL["mask"]: mask}, _executor({**DEVICE_DECL, "pooling": kind}))
+def _pooled(hidden, mask, kind, branch):
+    out = branch.extract_embeddings({DECL["output"]: hidden, DECL["mask"]: mask}, _executor({**DEVICE_DECL, "pooling": kind}))
     return np.asarray(out["embeddings"])
 
 
@@ -131,7 +133,7 @@ def test_a_hidden_state_left_on_the_accelerator_by_the_compiled_engine_is_read_b
         pytest.skip("no torch accelerator on this machine")
     t = torch.from_numpy(DEVICE_HIDDEN).to(device, getattr(torch, dtype))
     want = l2_normalize(pool_hidden(t.float().cpu().numpy(), DEVICE_MASK, kind))
-    assert np.allclose(_pooled(t, torch.from_numpy(DEVICE_MASK).to(device), kind), want, rtol=0, atol=1e-6)
+    assert np.allclose(_pooled(t, torch.from_numpy(DEVICE_MASK).to(device), kind, D_PYTORCH), want, rtol=0, atol=1e-6)
 
 
 @pytest.mark.parametrize("dtype", sorted(ROUNDING))
@@ -145,7 +147,7 @@ def test_a_hidden_state_left_on_the_accelerator_by_the_triton_engine_is_read_bac
     if DeviceAllocator.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
         pytest.skip("no accelerator on this machine")
     x = NBXTensor.from_numpy(DEVICE_HIDDEN).to(device="cuda:0").to(dtype=getattr(NBXDtype, dtype))
-    host = D.final_as_array(x, None)
+    host = D_TRITON.final_as_array(x, None)
     assert np.all(np.abs(host - DEVICE_HIDDEN) <= ROUNDING[dtype] * np.abs(DEVICE_HIDDEN))
     mask = NBXTensor.from_numpy(DEVICE_MASK.astype(np.float32)).to(device="cuda:0")
-    assert np.allclose(_pooled(x, mask, kind), l2_normalize(pool_hidden(host, DEVICE_MASK, kind)), rtol=0, atol=1e-6)
+    assert np.allclose(_pooled(x, mask, kind, D_TRITON), l2_normalize(pool_hidden(host, DEVICE_MASK, kind)), rtol=0, atol=1e-6)
