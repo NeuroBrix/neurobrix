@@ -1,7 +1,7 @@
 """The KV cache a decoding flow opens on its decoder — ONE opener for every flow of the Triton engine.
 
 Mirror of `core/flow/decoder_cache.py` (R30): the same graph reader (`core/flow/decoder_kv`, pure
-dict walking), the same plan check (`lm_facts.decoder_cache_from_plan`), the NBXTensor paged cache
+dict walking), the same plan check (`lm_facts.decoder_cache_from_plan`), the Tensor paged cache
 and interceptor of `triton/kv_cache.py`. No torch (R33). `NBX_KV_RECOMPUTE=1` keeps the recompute
 oracle.
 """
@@ -10,13 +10,13 @@ from __future__ import annotations
 import os
 from typing import Any, Optional
 
-from nbxtensor.dtype.nbx_dtype import parse_dtype
+from nbxtensor.dtype import parse_dtype
 import logging
 _log = logging.getLogger(__name__)
 
 
 def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
-    """Build (once per executor) and reset the decoder's NBXTensor KV cache, interceptors registered
+    """Build (once per executor) and reset the decoder's Tensor KV cache, interceptors registered
     on its self-attentions and positional ops; None when the recompute oracle is requested, when the
     graph has no self-attention, or when nothing could place a decoded token at its position."""
     if os.environ.get("NBX_KV_RECOMPUTE") == "1":

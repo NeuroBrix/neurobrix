@@ -4,7 +4,6 @@
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
   "items": [
-   "cli/commands/upscale.py",
    "core/audio_frontend.py",
    "core/flow/audio_llm.py",
    "core/flow/audio_utils.py",
@@ -51,28 +50,20 @@
  "pytorch_torch_version_under_triton": {
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
-  "items": [
-   "core/runtime/setup_resolver.py"
-  ]
+  "items": []
  },
  "rule_pytorch": {
   "reason": "SEP-c pytorch cleanup",
   "why": "pytorch copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
-   "pytorch/cli/commands/upscale.py",
    "pytorch/core/module/audio/output_processor.py",
-   "pytorch/core/module/scheduler/diffusion/ddim.py",
-   "pytorch/core/module/scheduler/diffusion/euler.py",
    "pytorch/core/module/text/processor.py",
    "pytorch/core/module/vendor_tiling.py",
-   "pytorch/core/optim/passes/normalize.py",
-   "pytorch/core/runtime/executor.py",
    "pytorch/core/runtime/output_dispatch.py",
    "pytorch/core/runtime/resolution/list_batched_denoiser.py",
    "pytorch/core/runtime/runtime_growth.py",
    "pytorch/core/runtime/setup_resolver.py",
    "pytorch/kernels/census_table.py",
-   "pytorch/kernels/classification.py",
    "pytorch/kernels/ops/fused_upsample_conv_torch.py"
   ]
  },
@@ -87,7 +78,6 @@
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
-   "triton/cli/commands/upscale.py",
    "triton/core/audio_frontend.py",
    "triton/core/flow/audio_llm.py",
    "triton/core/flow/audio_utils.py",
@@ -107,9 +97,7 @@
    "triton/core/runtime/executor.py",
    "triton/core/runtime/output_dispatch.py",
    "triton/core/runtime/resolution/i2v_conditioning.py",
-   "triton/core/runtime/setup_resolver.py",
    "triton/core/validators/tensor_validator.py",
-   "triton/kernels/__init__.py",
    "triton/kernels/ops/fused_upsample_conv_torch.py"
   ]
  },
@@ -211,20 +199,8 @@
    "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::torch = _branch_door.library('torch')",
    "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::torch = _branch_door.library('torch')",
    "src/neurobrix/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node::_t_inst = _branch_door.library('torch')",
-   "src/neurobrix/core/module/tokenizer/sp_tokenizer.py::SPTokenizer.__call__::torch = branch_door.library('torch')",
-   "src/neurobrix/core/module/tokenizer/sp_tokenizer.py::BPETokenizer.__call__::torch = branch_door.library('torch')",
-   "src/neurobrix/core/module/tokenizer/sp_tokenizer.py::HFTokenizer.__call__::torch = branch_door.library('torch')",
-   "src/neurobrix/core/module/tokenizer/sp_tokenizer.py::TiktokenTokenizer.encode::torch = branch_door.library('torch')",
-   "src/neurobrix/core/module/tokenizer/sp_tokenizer.py::TekkenTokenizer.encode::torch = branch_door.library('torch')",
    "src/neurobrix/core/paths.py::refuse_a_backend_on_cleared_storage::mb = branch_door.library('nbxtensor.backend', 'metal_backend')",
    "src/neurobrix/core/runtime/engines.py::require_engine::TritonMetalNotInstalledError, ensure_triton_metal_or_raise = branch_door.library('nbxtensor.backend.metal_backend', 'TritonMetalNotInstalledError', 'ensure_triton_metal_or_raise')",
-   "src/neurobrix/core/runtime/graph/__init__.py::__getattr__::compiled_sequence = branch_door.library('neurobrix.pytorch.core.runtime.graph', 'compiled_sequence')",
-   "src/neurobrix/core/runtime/graph/moe_choice_routing.py::choice_route_torch::torch = branch_door.library('torch')",
-   "src/neurobrix/core/runtime/graph/moe_choice_routing.py::choice_route_torch::F = branch_door.library('torch.nn.functional')",
-   "src/neurobrix/core/runtime/graph/moe_choice_routing.py::choice_route_torch::routing_upcast_fp32 = branch_door.library('neurobrix.pytorch.core.dtype.engine', 'routing_upcast_fp32')",
-   "src/neurobrix/core/runtime/graph/moe_choice_routing.py::_apply_choice_bias_torch::routing_upcast_fp32 = branch_door.library('neurobrix.pytorch.core.dtype.engine', 'routing_upcast_fp32')",
-   "src/neurobrix/core/runtime/graph/moe_choice_routing.py::_apply_group_mask_torch::torch = branch_door.library('torch')",
-   "src/neurobrix/core/runtime/graph/run_generator.py::draw::rng_stream = branch_door.library('nbxtensor.random', 'rng_stream')",
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve_normalized::torch = _branch_door.library('torch')",
    "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.get_input_dtype::_dtypes = _branch_door.library('neurobrix.pytorch', 'dtype_rules')",
@@ -317,17 +293,51 @@
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver.sampling_generator::torch = branch_door.library('torch')",
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::NBXTensor = branch_door.library('nbxtensor.tensor', 'NBXTensor')",
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::parse_dtype = branch_door.library('nbxtensor.dtype.nbx_dtype', 'parse_dtype')",
-   "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::W = branch_door.library('nbxtensor.ops', 'wrappers')",
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::_nbx_random_wrappers = branch_door.library('nbxtensor.ops', 'random_wrappers')",
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::_rng = branch_door.library('nbxtensor.random', 'rng_stream')",
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._resolve_single::torch = branch_door.library('torch')",
-   "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._resolve_single::_rng = branch_door.library('nbxtensor.random', 'rng_stream')",
    "src/neurobrix/core/runtime/tensor_compat.py::is_nbx_tensor::NBXTensor = branch_door.library('nbxtensor.tensor', 'NBXTensor')",
    "src/neurobrix/core/workspace.py::weight_reader::Reader = _branch_door.library('nbxtensor.io.reader', 'Reader')",
    "src/neurobrix/kernels/torch_interop.py::nbx_dtype_to_torch::torch = branch_door.library('torch')",
    "src/neurobrix/kernels/torch_interop.py::torch_to_nbx::from_dlpack = branch_door.library('nbxtensor.interop', 'from_dlpack')",
    "src/neurobrix/kernels/torch_interop.py::nbx_to_torch::torch = branch_door.library('torch')",
    "src/neurobrix/serving/engine.py::InferenceEngine.load::declare_hardware_profile = _branch_door.library('neurobrix.triton.dtype', 'declare_hardware_profile')"
+  ]
+ },
+ "rule_common_hidden_routes": {
+  "reason": "SEP-2 common hidden-route cleanup",
+  "why": "common code still reaching torch, triton, or nbxtensor via branch_door.library, aten()/is_*_tensor helpers, sys.modules, import_module/find_spec, or embedded imports; SEP-2 removes them",
+  "items": [
+   "cli/__init__.py",
+   "cli/commands/calibrate.py",
+   "cli/commands/doctor.py",
+   "cli/commands/run.py",
+   "cli/commands/setup.py",
+   "cli/device_release.py",
+   "cli/engine_choice.py",
+   "core/components/handlers/text_encoder_handler.py",
+   "core/config/loader.py",
+   "core/device_utils.py",
+   "core/dtype/calibration.py",
+   "core/dtype/config.py",
+   "core/flow/base.py",
+   "core/flow/shared_steps.py",
+   "core/memory/manager.py",
+   "core/module/temporal_stream_runner.py",
+   "core/module/tiling_engine.py",
+   "core/paths.py",
+   "core/runtime/engines.py",
+   "core/runtime/graph/tensor_resolver.py",
+   "core/runtime/graph_executor.py",
+   "core/runtime/precision_contract.py",
+   "core/runtime/resolution/input_synthesizer.py",
+   "core/runtime/resolution/list_batched_denoiser.py",
+   "core/runtime/resolution/output_extractor.py",
+   "core/runtime/resolution/variable_resolver.py",
+   "core/runtime/tensor_compat.py",
+   "core/workspace.py",
+   "kernels/torch_interop.py",
+   "serving/engine.py"
   ]
  }
 }

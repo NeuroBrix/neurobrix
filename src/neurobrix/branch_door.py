@@ -34,6 +34,11 @@ from typing import Any, Optional, Tuple
 TRITON_MODES = frozenset({"triton", "triton_sequential"})
 PYTORCH_MODES = frozenset({"compiled", "sequential"})
 
+class BranchNotInstalled(RuntimeError):
+    """A branch whose directory this install does not hold: raised by `module()` so a caller that can do without the
+    branch (doctor's VC++ check looks in System32 alone) catches exactly this, never every RuntimeError."""
+
+
 _CHOSEN: list = [None]       # the side this process runs, once a command chose it
 
 
@@ -101,7 +106,7 @@ def module(brick: str, sub: str = "", *, mode: Optional[str] = None) -> Any:
         return importlib.import_module(f"neurobrix.{where}.{brick}" + (f".{sub}" if sub else ""))
     except ModuleNotFoundError as exc:
         if exc.name in (f"neurobrix.{where}", f"neurobrix.{where}.{brick}"):
-            raise RuntimeError(f"BRANCH NOT INSTALLED: the {where} branch is not installed here (no neurobrix/{where}/{brick}): "
+            raise BranchNotInstalled(f"BRANCH NOT INSTALLED: the {where} branch is not installed here (no neurobrix/{where}/{brick}): "
                                      f"run a mode of the other branch "
                                      f"({'--compiled or --sequential' if where == 'triton' else '--triton or --triton-sequential'}), "
                                      f"or install the {where} branch") from exc

@@ -10,11 +10,10 @@ Usage: --triton-sequential flag routes here.
 
 from typing import Optional, Any, Dict, List
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
-from nbxtensor.memory.allocator import DeviceAllocator
+import nbxtensor as nt
+from nbxtensor import DType
+from nbxtensor.dtype import parse_dtype, has_native_bf16 as _has_bf16
 from nbxtensor.ops.dispatch import dispatch as kernel_dispatch
-from nbxtensor.ops import wrappers as w
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
 
@@ -31,14 +30,12 @@ class TritonSequentialDispatcher:
     Simpler than TritonSequence — easier to debug individual ops.
     """
 
-    def __init__(self, device_idx: int = 0, compute_dtype: NBXDtype = NBXDtype.float16,
+    def __init__(self, device_idx: int = 0, compute_dtype: DType = DType.float16,
                  activations_fp16_safe: bool = False, precision_contract=None,
                  graph_dtype=None, *, stores_fp64: bool):
         self.device_idx = device_idx
         self.compute_dtype = compute_dtype
         self.activations_fp16_safe = activations_fp16_safe
-        from nbxtensor.ops.wrappers import has_native_bf16 as _has_bf16
-        from nbxtensor.ops import wrappers as _w
         # graph_dtype: the component's built `torch_dtype` (the AMP_FP32 cast-back rule
         # reads it under bf16 compute) — the caller hands the DAG's own.
         self._dtype_engine = TritonDtypeEngine(
@@ -58,13 +55,12 @@ class TritonSequentialDispatcher:
     # suite, each green alone; the leak was a test that merely constructed one).
     def __enter__(self):
         from nbxtensor.ops import wrappers as _w
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
         if self._saved_context is not None:
             raise RuntimeError("TritonSequentialDispatcher: a run is already open on this dispatcher")
         self._saved_context = (_w.get_compute_dtype(), _w.get_activations_fp16_safe())
         _w.set_compute_dtype(self.compute_dtype)
         _w.set_activations_fp16_safe(self.activations_fp16_safe)
-        _nbx_elementwise_wrappers.begin_run()                      # the per-run caches empty (the step's rotary tables widened once)
+        nt.tuning.reset_run_caches()                      # the per-run caches empty (the step's rotary tables widened once)
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -120,10 +116,10 @@ class TritonSequentialDispatcher:
                 try:
                     parsed = parse_dtype(s)
                     # Remap bf16↔fp16 based on Prism compute_dtype
-                    if parsed == NBXDtype.bfloat16 and self.compute_dtype == NBXDtype.float16:
-                        return NBXDtype.float16
-                    if parsed == NBXDtype.float16 and self.compute_dtype == NBXDtype.bfloat16:
-                        return NBXDtype.bfloat16
+                    if parsed == DType.bfloat16 and self.compute_dtype == DType.float16:
+                        return DType.float16
+                    if parsed == DType.float16 and self.compute_dtype == DType.bfloat16:
+                        return DType.bfloat16
                     # fp64/complex128 as the branch holds them — R30 mirror of the compiled
                     # hot loop (TritonSequence._parse_dtype) and of the constant loader, which
                     # hold a stored complex128 table the same way; a graph `_to_copy` to
@@ -273,10 +269,10 @@ class TritonSequentialDispatcher:
         valid = [t for t in inputs[0]
                  if hasattr(t, 'ndim') and t.ndim > 0 and t.numel() > 0]
         if len(valid) == 0:
-            from nbxtensor.memory.allocator import ImpossibleExtentError
+            from nbxtensor.errors import ExtentImpossible
             shapes = [tuple(getattr(t, "shape", ())) for t in inputs[0]]
             dim = inputs[1] if len(inputs) > 1 else 0
-            raise ImpossibleExtentError(
+            raise ExtentImpossible(
                 f"cat of {len(shapes)} operand(s) that are all empty, along dim {dim}: "
                 f"{shapes}. There is no operand to return, and an empty result of a "
                 f"different rank would travel on as an impossible tensor; an upstream extent "
@@ -325,9 +321,9 @@ class TritonSequentialDispatcher:
             output = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(
                 q, k, v, dropout_p=dropout_p, is_causal=is_causal, scale=scale,
                 k_pre_transposed=k_pre_transposed)
-            lse = NBXTensor.zeros((q.shape[0], q.shape[1], q.shape[2]),
-                                  dtype=NBXDtype.float32,
-                                  device=f"cuda:{self.device_idx}")
+            lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
+                           dtype=DType.float32,
+                           device=f"cuda:{self.device_idx}")
             return output, lse
 
         if base in ("_scaled_dot_product_efficient_attention",
@@ -345,9 +341,9 @@ class TritonSequentialDispatcher:
                 dropout_p=float(dropout_p) if not isinstance(dropout_p, float) else dropout_p,
                 is_causal=bool(is_causal) if not isinstance(is_causal, bool) else is_causal,
                 scale=scale, k_pre_transposed=k_pre_transposed)
-            lse = NBXTensor.zeros((q.shape[0], q.shape[1], q.shape[2]),
-                                  dtype=NBXDtype.float32,
-                                  device=f"cuda:{self.device_idx}")
+            lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
+                           dtype=DType.float32,
+                           device=f"cuda:{self.device_idx}")
             seed = 0
             offset = 0
             return output, lse, seed, offset
@@ -372,8 +368,8 @@ class TritonSequentialDispatcher:
                         or (base in ("gather", "index_select", "index_add") and idx == 2)
                         or (base in ("scatter", "scatter_add") and idx == 2))
             if is_index and hasattr(inp, 'dtype') and inp.dtype in (
-                    NBXDtype.float16, NBXDtype.float32, NBXDtype.bfloat16):
-                result[idx] = inp.to(NBXDtype.int64)
+                    DType.float16, DType.float32, DType.bfloat16):
+                result[idx] = inp.to(DType.int64)
         return result
 
 

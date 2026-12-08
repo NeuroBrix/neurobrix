@@ -1,10 +1,10 @@
-"""Triton Weight Loader — safetensors → NBXTensor via arena + cudaMemcpy.
+"""Triton Weight Loader — safetensors → Tensor via arena + cudaMemcpy.
 
 Zero torch dependency. Uses ComponentArena for one-shot GPU allocation
 per device (zero fragmentation). Loads weights via raw byte parsing.
 
 Zero3 CPU offload support: when shard_map maps a weight key to "cpu"
-(Prism zero3 strategy), the weight is loaded as a CPU-backed NBXTensor
+(Prism zero3 strategy), the weight is loaded as a CPU-backed Tensor
 (pinned host memory via cudaMallocHost) instead of going through the
 GPU arena. Non-block weights (embeddings, final norm, lm_head) are
 kept GPU-resident regardless of the shard_map value, because they are
@@ -19,10 +19,8 @@ import mmap
 from pathlib import Path
 from typing import Dict, Optional, Set
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.backend.runtime import set_device
-from nbxtensor.dtype.itemsize import itemsize
+from nbxtensor import DType, Tensor
+from nbxtensor.dtype import dtype_size
 from nbxtensor.shape import numel
 from nbxtensor.io import safetensors as _sf
 # The loader's worker count — one figure for every loader and for Prism's host estimate (torch-free).
@@ -85,12 +83,12 @@ def load_component_weights(
     cache_path: str,
     component: str,
     device_idx: int,
-    compute_dtype: NBXDtype = NBXDtype.float16,
+    compute_dtype: DType = DType.float16,
     shard_map: Optional[Dict[str, str]] = None,
     only: Optional[Set[str]] = None,
     krsc: Optional[Set[str]] = None, keep: Optional[Dict[str, tuple]] = None,
-) -> Dict[str, NBXTensor]:
-    """Load weights for a component as NBXTensor. Zero torch.
+) -> Dict[str, Tensor]:
+    """Load weights for a component as Tensor. Zero torch.
 
     `only` restricts the load to the named weights. It is the capability two
     separate things need and neither had:
@@ -242,7 +240,7 @@ def load_component_weights(
     memory.allocate()
 
     # Phase 3: Load tensors into arenas (GPU) or the one pinned host block.
-    weights: Dict[str, NBXTensor] = {}
+    weights: Dict[str, Tensor] = {}
 
     for shard_path, header, data_offset in shard_headers:
         _load_shard_into_arenas(
@@ -268,9 +266,9 @@ def load_component_weights(
 # The safetensors header reader is the container layer's, one reader for every engine.
 
 
-def _stored_bytes(info: dict, compute_dtype: NBXDtype) -> int:
+def _stored_bytes(info: dict, compute_dtype: DType) -> int:
     """The bytes a tensor occupies once the loader stores it in its compute dtype (the remap below), from
-    nbxtensor's itemsize and numel. A safetensors dtype the table does not carry is refused by name (it was sized 0
+    nbxtensor's dtype_size and numel. A safetensors dtype the table does not carry is refused by name (it was sized 0
     bytes, then refused by the load loop only after its arena was made too small)."""
     shape = info["shape"]
     sf_dtype = info["dtype"]
@@ -290,16 +288,16 @@ def _stored_bytes(info: dict, compute_dtype: NBXDtype) -> int:
     # though the data fits).
     target = stored_dtype_in_compute(nbx_dtype, compute_dtype)
 
-    return n * itemsize(target)
+    return n * dtype_size(target)
 
 
 def _load_shard_into_arenas(
     path: str,
     header: dict,
     data_offset: int,
-    weights: Dict[str, NBXTensor],
+    weights: Dict[str, Tensor],
     device_idx: int,
-    compute_dtype: NBXDtype,
+    compute_dtype: DType,
     weight_device: Dict[str, int],
     memory,
     cpu_weights: set,
@@ -310,7 +308,7 @@ def _load_shard_into_arenas(
     """Load tensors from one shard, sub-allocating from arenas (`keep`: `load_component_weights`).
 
     Weights listed in cpu_weights skip the GPU arena and land on pinned
-    host memory as CPU-backed NBXTensors (zero3 offload), stored in their
+    host memory as CPU-backed Tensors (zero3 offload), stored in their
     native dtype (post-remap) to save host RAM. The runtime slow path
     handles CPU→GPU transfer per op.
     """
@@ -344,7 +342,7 @@ def _load_shard_into_arenas(
             # Zero3 CPU offload — skip the GPU arena entirely and
             # allocate pinned host memory for this weight. The numpy
             # decode step still applies (bf16→fp16 via uint16 remap,
-            # etc.) but the final NBXTensor is CPU-backed.
+            # etc.) but the final Tensor is CPU-backed.
             if key in cpu_weights:
                 weights[key] = _sf.load_to_pinned_host(
                     raw, shape, nbx_dtype, target_dtype, reader.io, memory.host)
@@ -360,8 +358,8 @@ def _load_shard_into_arenas(
             weights[key] = _sf.place_in_arena(raw, shape, nbx_dtype, np_dtype, target_dtype,
                                               bool(krsc) and key in krsc, arena, target_dev, reader.io)
 
-def held_component_weights(piece, cache_path: str, component: str, device_idx: int, compute_dtype: NBXDtype,
-                           only: Optional[Set[str]], krsc: Optional[Set[str]]) -> Dict[str, NBXTensor]:
+def held_component_weights(piece, cache_path: str, component: str, device_idx: int, compute_dtype: DType,
+                           only: Optional[Set[str]], krsc: Optional[Set[str]]) -> Dict[str, Tensor]:
     """A streamed piece Prism holds in host RAM (`piece`: `core/runtime/host_held.HeldPiece`) on `device_idx`: its first
     load reads it through `load_component_weights`, which keeps each weight's host bytes in the form its placement reads
     (`keep`, the library's `held_form`); every later load places them from host memory (the library's `place_held`, each
@@ -412,11 +410,11 @@ def stored_dtype_in_compute(nbx_dtype, compute_dtype):
     copy of this rule drifted once (2026-09-21: the shadow kept fp32 weights fp32 and recorded
     addmm keys the live launcher never forms).
     """
-    if nbx_dtype == NBXDtype.bfloat16 and compute_dtype == NBXDtype.float16:
-        return NBXDtype.float16
-    if nbx_dtype == NBXDtype.float16 and compute_dtype == NBXDtype.bfloat16:
-        return NBXDtype.bfloat16
-    if nbx_dtype == NBXDtype.float32 and compute_dtype in (NBXDtype.float16, NBXDtype.bfloat16):
+    if nbx_dtype == DType.bfloat16 and compute_dtype == DType.float16:
+        return DType.float16
+    if nbx_dtype == DType.float16 and compute_dtype == DType.bfloat16:
+        return DType.bfloat16
+    if nbx_dtype == DType.float32 and compute_dtype in (DType.float16, DType.bfloat16):
         return compute_dtype
     return nbx_dtype
 

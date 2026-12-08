@@ -327,7 +327,7 @@ def _placement_of(op, args, ops=()) -> str:
 
 
 
-from neurobrix.core.runtime.graph.moe_choice_routing import choice_route_torch, resolve_choice_routing_slot, route_choice_on_device  # noqa: E402,F401
+from neurobrix.pytorch.core.runtime.graph.moe_choice_routing import resolve_choice_routing_slot, route_choice_on_device  # noqa: E402
 
 
 class CompiledSequence(SequenceSteps):
@@ -4271,11 +4271,6 @@ class CompiledSequence(SequenceSteps):
         what no other holder keeps. Nothing held before compile."""
         if self._arena is not None:
             self._arena.clear_all() if weights else (self._arena.clear_intermediates(), self._arena.clear_inputs())
-
-    @property
-    def num_ops(self) -> int:
-        """Number of compiled ops."""
-        return len(self._ops)
 
     @property
     def arena(self) -> TensorArena:

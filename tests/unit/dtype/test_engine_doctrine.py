@@ -58,12 +58,10 @@ _FP16_SENTINELS: Iterable[str] = (
     "div",                                               # epsilon underflow on V100
 )
 
-# The V100-specific fp32 upcast subset. Audit Section 3: mm/bmm/addmm
-# need fp32 because inner-dim accumulation exceeds fp16 max; div needs
-# fp32 because epsilon 1e-15 rounds to 0 in fp16 (min ~6e-8).
-# Pinned EXACTLY — adding to this set is a doctrine change that
-# warrants its own workstream.
-_EXPECTED_FP16_NEED_FP32 = frozenset({"mm", "bmm", "div", "addmm"})
+# The V100-specific fp32 upcast subset, read from core/dtype/op_classes.
+# mm/bmm/addmm/linear/matmul need fp32 output when activations_fp16_safe=False;
+# div needs fp32 because epsilon 1e-15 rounds to 0 in fp16 (min ~6e-8).
+_EXPECTED_FP16_NEED_FP32 = frozenset({"mm", "bmm", "div", "addmm", "linear", "matmul"})
 
 _PROMOTE_SENTINELS: Iterable[str] = (
     "addcdiv", "addcmul", "atan2", "index_put", "scatter_add",

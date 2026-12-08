@@ -8,9 +8,6 @@ No torch imports in this file.
 
 from typing import Any, Callable, Dict, Optional
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.memory_pool import release_flow_memory
 from neurobrix.core.flow.shared_steps import StaticGraphSteps   # the steps both branches share
 

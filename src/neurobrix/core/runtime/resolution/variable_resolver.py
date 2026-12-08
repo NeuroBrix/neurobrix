@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Dict, Any, List, Optional, Union
+from typing import Dict, Any, Optional, Union
 import logging
 from neurobrix import branch_door
 _log = logging.getLogger(__name__)
@@ -16,8 +16,8 @@ def to_engine_container(value: Any, mode: str) -> Any:
     if not isinstance(value, np.ndarray):
         return value
     if mode in ("triton", "triton_sequential"):
-        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
-        return NBXTensor.from_numpy(np.ascontiguousarray(value))
+        Tensor = branch_door.library("nbxtensor", "Tensor")
+        return Tensor.from_numpy(np.ascontiguousarray(value))
     torch = branch_door.library("torch")
     return torch.from_numpy(np.ascontiguousarray(value))
 
@@ -131,18 +131,17 @@ class VariableResolver:
         each is reproducible per (seed, draw order)."""
         import os
         import numpy as np
-        NBXTensor = branch_door.library("nbxtensor.tensor", "NBXTensor")
-        parse_dtype = branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
-        W = branch_door.library("nbxtensor.ops", "wrappers")
+        nt = branch_door.library("nbxtensor")
+        parse_dtype = branch_door.library("nbxtensor.dtype", "parse_dtype")
         _nbx_random_wrappers = branch_door.library("nbxtensor.ops", "random_wrappers")  # the family the moved names live in (M2 split)
         dt = parse_dtype(str(dtype_str).replace("torch.", ""))
         dev = self.device if isinstance(self.device, str) else "cuda"
         if init_type == "empty":
-            return NBXTensor.empty(shape, dtype=dt, device=dev)
+            return nt.empty(shape, dtype=dt, device=dev)
         if init_type == "zeros":
-            return NBXTensor.zeros(shape, dtype=dt, device=dev)
+            return nt.zeros(shape, dtype=dt, device=dev)
         if init_type == "ones":
-            return NBXTensor.ones(shape, dtype=dt, device=dev)
+            return nt.ones(shape, dtype=dt, device=dev)
         if init_type == "randn":
             # Diagnostic, read-only (default off): NBX_FIXED_LATENT=<path.npy>
             # loads the initial noise from an array of the same shape so the
@@ -152,15 +151,15 @@ class VariableResolver:
             if fixed and fixed.endswith(".npy") and os.path.exists(fixed):
                 arr = np.load(fixed)
                 if tuple(arr.shape) == tuple(shape):
-                    return NBXTensor.from_numpy(np.ascontiguousarray(arr)).to(dt)
+                    return nt.Tensor.from_numpy(np.ascontiguousarray(arr)).to(dt)
             # THE ONE DRAW (owner 2026-10-13): the seeded run's initial noise is the shared run stream's
-            # draw (`nbxtensor/random/rng_stream.init_draw`, the vendor's CPU draw), the same bytes as the compiled
+            # draw (`nbxtensor.random.init_draw`, the vendor's CPU draw), the same bytes as the compiled
             # branch; the house randn kernel serves a seedless run and the hot loop's own draws.
-            _rng = branch_door.library("nbxtensor.random", "rng_stream")
+            _rng = branch_door.library("nbxtensor", "random")
             if _rng.active():
                 # from_numpy lands on the process's card (the Triton branch's one device); the dtype
                 # follows the variable's declared one.
-                _t = NBXTensor.from_numpy(np.ascontiguousarray(_rng.init_draw(shape))).to(dt)
+                _t = nt.Tensor.from_numpy(np.ascontiguousarray(_rng.init_draw(shape))).to(dt)
             elif self.defaults.get("seed") is not None:
                 raise RuntimeError(
                     f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed {self.defaults.get('seed')}) "
@@ -177,7 +176,7 @@ class VariableResolver:
             if fill_value is None:
                 raise RuntimeError(f"Variable '{name}' uses init='full' but no 'fill_value' specified")
             np_dt = np.float32 if str(dt).endswith("bfloat16") else np.dtype(str(dt).split(".")[-1].rstrip("_"))
-            return NBXTensor.from_numpy(np.full(tuple(shape), fill_value, dtype=np_dt)).to(dt)
+            return nt.Tensor.from_numpy(np.full(tuple(shape), fill_value, dtype=np_dt)).to(dt)
         raise RuntimeError(
             f"Variable '{name}' has unknown init type '{init_type}'.\n"
             f"Supported: empty, zeros, ones, randn, uniform, full"
@@ -401,12 +400,11 @@ class VariableResolver:
                         _ft = torch.load(_fl, map_location=self.device, weights_only=True)
                     if tuple(_ft.shape) == tuple(shape_tuple):
                         return _ft.to(dtype=dtype, device=self.device)
-                # THE ONE DRAW (owner 2026-10-13): a seeded run draws its initial noise from the shared
-                # run stream — the vendor's CPU draw, torch-free, the same bytes the Triton branch
-                # draws (`nbxtensor/random/rng_stream.init_draw`); a seedless run keeps torch's unseeded draw.
-                _rng = branch_door.library("nbxtensor.random", "rng_stream")
-                if _rng.active():
-                    _t = torch.from_numpy(_rng.init_draw(shape_tuple)).to(device=self.device, dtype=dtype)
+                # THE ONE DRAW (owner 2026-10-13): a seeded run draws its initial noise from the branch's run
+                # stream (`neurobrix.pytorch.run_stream`, the vendor's CPU generator for the seed); a seedless run
+                # keeps torch's unseeded draw.
+                if (_rng := branch_door.module("run_stream", mode=self.mode)).active():
+                    _t = _rng.next_normal(shape_tuple).to(device=self.device, dtype=dtype)
                 elif self.defaults.get("seed") is not None:
                     raise RuntimeError(
                         f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed "

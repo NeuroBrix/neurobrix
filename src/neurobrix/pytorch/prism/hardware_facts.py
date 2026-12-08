@@ -1,6 +1,6 @@
 """THE PYTORCH BRANCH's hardware facts: read with torch's own calls once at first launch, and the PyTorch branch's
 resolution of a vendor-file key. The twin of `neurobrix/triton/prism/hardware_facts.py` (red line 8: the same rule once
-per branch); this one never reaches nbxtensor, not in this process, not in its reading child (red line 34).
+per branch); this one reads with torch alone, in this process and in its reading child (red line 34).
 
 TORCH'S OWN READS. `torch.cuda.get_device_properties` (shared memory per block, multiprocessor count, total memory,
 integrated: CUDA and ROCm), `torch.xpu.get_device_properties` (shared local memory, subslices, total memory,
@@ -21,10 +21,9 @@ engine and torch version. An older profile is completed once through autodetect'
 RESOLVED ONCE. A vendor-file key resolves as
   stated in the device's file  >  read with torch (this block)  >  measured once  >  how torch launches  >  policy
   >  refused by name by its reader,
-the rule the Triton twin resolves through the library (`nbxtensor.backend.device_files.merged`), kept here as this
-branch's own twin fed by torch's reads; the policies are read in the same forms (`value`, `fraction_of_device_memory`,
-`per_backend` keyed cuda, hip, xpu, metal). A stated value that differs from the read is kept and the mismatch is logged
-as a WARNING naming both (`resolve`). The loader applies the resolution of the
+the Triton twin's rule, kept here as this branch's own, fed by torch's reads; the policies are read in the same forms
+(`value`, `fraction_of_device_memory`, `per_backend` keyed cuda, hip, xpu, metal). A stated value that differs from the
+read is kept and the mismatch is logged as a WARNING naming both (`resolve`). The loader applies the resolution of the
 branch this process runs to every vendor file it hands out (`core/config/loader.py`, through the branch door; in a
 process that chose no branch, the twin the facts were declared to), with the facts of the hardware profile loaded
 (`declare`, through `core/config/loader.declare_facts`, called by the PyTorch prism loader).
@@ -571,8 +570,7 @@ def _policy_value(key: str, policy: Dict[str, Any], backend: Optional[str],
 def merged(file: Dict[str, Any], facts: Optional[Dict[str, Any]] = None, measured: Optional[Dict[str, Any]] = None,
            policies: Optional[Dict[str, Any]] = None, *, backend: Optional[str] = None,
            launch: Optional[Dict[str, Any]] = None, where: str = "the device's description") -> Dict[str, Any]:
-    """THE PYTORCH BRANCH's twin of the library's resolution (`nbxtensor.backend.device_files.merged`, which this module
-    never imports: red line 34), in the SAME order:
+    """THE PYTORCH BRANCH's resolution (red line 34), the Triton twin's in the SAME order:
 
         stated in its file  >  read  >  measured once  >  how the branch launches  >  documented  >  policy
         >  absent (its reader refuses it by name).

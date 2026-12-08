@@ -117,7 +117,7 @@ class ImageGenLeg(FlowLeg):
         neg_embeds = prompt_embeds * 0                       # vendor contract
 
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
-        from neurobrix.core.module.scheduler.factory import SchedulerFactory
+        from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
         scheduler = SchedulerFactory.create({
             "_class_name": str(require(sched_c, "type",
                                         "scheduler contract")),

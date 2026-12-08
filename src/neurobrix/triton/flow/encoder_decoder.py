@@ -21,8 +21,8 @@ import numpy as np
 from typing import Any, Dict, List, Optional
 
 import os
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype, parse_dtype
+import nbxtensor
+from nbxtensor import DType, Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
 from nbxtensor.memory.device_transfer import parse_device_idx, transfer_tensor
 from nbxtensor.random.seeded_draw import apply_repetition_penalty, draw_from_probabilities
@@ -172,7 +172,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         return self.ctx.variable_resolver.resolve_all()
 
     def _decoder_kv_interceptor(self, dec_name: str, max_tokens: int):
-        """The decoder's NBXTensor KV cache for one window — the shared opener of every decoding
+        """The decoder's Tensor KV cache for one window — the shared opener of every decoding
         flow (`triton/flow/decoder_cache.py`), or None (recompute oracle, or no self-attention)."""
         from neurobrix.triton.flow.decoder_cache import open_decoder_cache
         return open_decoder_cache(self.ctx, dec_name, max_tokens)
@@ -231,7 +231,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         _nbx_device.select(device_idx)
         generated_ids = [decoder_start_token_id]
 
-        # R30 mirror of the compiled flow's decoder KV cache (NBXTensor brick):
+        # R30 mirror of the compiled flow's decoder KV cache (Tensor brick):
         # self-attentions cached, cross-attentions native, positional arange
         # offset, one token per step. NBX_KV_RECOMPUTE=1 = the recompute oracle.
         kv = self._decoder_kv_interceptor(dec_name, max_tokens)
@@ -242,7 +242,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
                 ids_np = np.array([generated_ids[-1:]], dtype=np.int64)
             else:
                 ids_np = np.array([generated_ids], dtype=np.int64)
-            input_ids = NBXTensor.from_numpy(ids_np)
+            input_ids = Tensor.from_numpy(ids_np)
             self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
             self.ctx.variable_resolver.resolved["input_ids"] = input_ids
 
@@ -332,13 +332,13 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
 # Module-level helpers (zero torch)
 # -----------------------------------------------------------------
 
-def _get_component_output(ctx, comp_name) -> Optional[NBXTensor]:
+def _get_component_output(ctx, comp_name) -> Optional[Tensor]:
     """Get a component's primary output tensor."""
     resolved = ctx.variable_resolver.resolved
     for key in [f"{comp_name}.output_0", f"{comp_name}.last_hidden_state", f"{comp_name}.output"]:
         if key in resolved:
             val = resolved[key]
-            if isinstance(val, NBXTensor) or _is_tensor(val):
+            if isinstance(val, Tensor) or _is_tensor(val):
                 return val
     return None
 
@@ -404,18 +404,16 @@ def _compute_logits(
         # matmul: last_hidden @ embed_weight.T
         # Use the graph executor's run for the matmul if available,
         # otherwise fall back to kernel dispatch
-        from nbxtensor.ops.dispatch import dispatch
         w_t = embed_weight.transpose(0, 1) if embed_weight.ndim == 2 else embed_weight
-        mm = dispatch("mm")
         if last_hidden.ndim > 2:
             # lm_head over [..., H]: the 2-D `mm` kernel needs flat [M, H].
             lead, hdim = last_hidden.shape[:-1], last_hidden.shape[-1]
             m = 1
             for d in lead:
                 m *= d
-            out = mm(last_hidden.reshape(m, hdim), w_t)
+            out = nbxtensor.mm(last_hidden.reshape(m, hdim), w_t)
             return out.reshape(*lead, out.shape[-1])
-        return mm(last_hidden, w_t)
+        return nbxtensor.mm(last_hidden, w_t)
 
     return last_hidden
 
@@ -438,8 +436,8 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
 
     # Transfer to CPU via numpy for sampling: read at its width once, then penalty, rules, temperature and draw in fp32
     # whatever the head stored, as vLLM (the owner, 2026-10-26 19:21) — never computed in half.
-    if isinstance(last_logits_tensor, NBXTensor) and last_logits_tensor._dtype != NBXDtype.float32:
-        last_logits_tensor = last_logits_tensor.to(NBXDtype.float32)   # bf16 has no numpy type: widened on the device
+    if isinstance(last_logits_tensor, Tensor) and last_logits_tensor.dtype != DType.float32:
+        last_logits_tensor = last_logits_tensor.to(DType.float32)   # bf16 has no numpy type: widened on the device
     last_logits_np = np.array(_to_numpy(last_logits_tensor), dtype=np.float32, copy=True)
 
     if last_logits_np.ndim > 1:
@@ -462,7 +460,7 @@ def _to_numpy(tensor) -> np.ndarray:
     """Convert any tensor to numpy array."""
     if isinstance(tensor, np.ndarray):
         return tensor
-    if isinstance(tensor, NBXTensor):
+    if isinstance(tensor, Tensor):
         return tensor.numpy()
     if hasattr(tensor, 'detach'):
         return tensor.detach().cpu().numpy()

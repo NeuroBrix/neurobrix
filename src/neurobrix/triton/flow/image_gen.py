@@ -1,7 +1,7 @@
 """Generative-image leg (P-OMNI-GEN model 2/3) — triton engines (R33-pure).
 
 Mirror of core/flow/image_gen.py over the SAME flow.image_gen contract
-and the SAME component graphs — NBXTensor end-to-end, zero torch (R33).
+and the SAME component graphs — Tensor end-to-end, zero torch (R33).
 The two engines share ONE seeded CPU fp32 gaussian frontier
 (nbxtensor/random/seeded_draw.py:seeded_gaussian): identical seed, identical
 initial latents, so the engines can only diverge through kernel
@@ -31,7 +31,7 @@ from typing import Any, Dict
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.random.seeded_draw import seeded_gaussian
 from neurobrix.triton.flow.speech import SpeechLeg   # the speech leg's plumbing, the same
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
@@ -83,7 +83,7 @@ class ImageGenLeg(FlowLeg):
                 "ZERO FALLBACK: image-gen leg invoked without "
                 "topology.flow.image_gen.")
         t0 = time.perf_counter()
-        gen_hidden: NBXTensor = state["gen_hidden"]          # [1, s², H]
+        gen_hidden: Tensor = state["gen_hidden"]          # [1, s², H]
         dtype = state["dtype"]
         self._dev = int(gen_hidden._device_idx)
 
@@ -124,7 +124,7 @@ class ImageGenLeg(FlowLeg):
         # ── 1. connector → prompt embeds ─────────────────────────────
         prompt_embeds = self._run(c_conn, hidden_states=gen_hidden)
         neg_embeds = prompt_embeds * 0.0                     # vendor contract
-        cond = NBXTensor.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
+        cond = Tensor.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
 
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
         from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
@@ -139,7 +139,7 @@ class ImageGenLeg(FlowLeg):
         # Latent init through the SHARED seeded frontier (R30): both
         # engines consume the same CPU fp32 array — RNG provenance can
         # never explain a cross-engine divergence.
-        latents = NBXTensor.from_numpy(
+        latents = Tensor.from_numpy(
             seeded_gaussian(seed, (1, lat_ch, h_lat, w_lat)), device=self._dev)
 
         scheduler.set_timesteps(steps)
@@ -156,7 +156,7 @@ class ImageGenLeg(FlowLeg):
         from neurobrix.triton.flow.step_cache import StepCache
         _sc = StepCache.setup(self.ctx, steps)
         for i, t in enumerate(timesteps):
-            t_f = float(t.item()) if isinstance(t, NBXTensor) else float(t)
+            t_f = float(t.item()) if isinstance(t, Tensor) else float(t)
             if _sc is not None and _sc.should_skip(i):
                 guided = _sc.prev_pred
                 latents = scheduler.step(
@@ -166,8 +166,8 @@ class ImageGenLeg(FlowLeg):
                     _log.debug(f"   [image_gen] step {i + 1}/{steps}")
                 continue
             lat_h = latents.to(dtype)
-            lat_in = NBXTensor.cat([lat_h, lat_h], dim=0)
-            t_in = NBXTensor.from_numpy(
+            lat_in = Tensor.cat([lat_h, lat_h], dim=0)
+            t_in = Tensor.from_numpy(
                 np.full((2,), t_f * ts_scale, dtype=np.float32),
                 device=self._dev).to(dtype)
             noise_pred = self._run(

@@ -1,0 +1,6 @@
+{
+  "tensors": {
+    "input::hidden_states": {},
+    "input::grid_thw": {}
+  }
+}

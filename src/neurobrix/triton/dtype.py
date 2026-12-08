@@ -1,20 +1,19 @@
 """Triton DtypeEngine — AMP rules for triton mode. Zero torch dependency.
 
-Same AMP logic as pytorch/core/dtype/engine.py but uses NBXDtype instead of torch.dtype.
+Same AMP logic as pytorch/core/dtype/engine.py but uses DType instead of torch.dtype.
 Wraps op functions with input casting for numerical stability.
 
 Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
   - FP32 ops: upcast inputs to fp32 (pow, rsqrt, softmax, layernorm, ...)
   - FP16 ops: cast inputs to compute_dtype (mm, conv, bmm, ...)
-  - FP16_NEED_FP32: on fp16 hardware, mm/bmm/div/addmm need fp32
+  - FP16_NEED_FP32: on fp16 hardware, ops from core/dtype/op_classes need fp32
   - Promote ops: promote to widest input dtype
 """
 
 from typing import Callable, FrozenSet, Optional
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.promotion import promoted as _promoted
+from nbxtensor import DType, Tensor
+from nbxtensor.dtype import parse_dtype, promoted as _promoted
 from nbxtensor.dtype import itemsize as _itemsize
 from nbxtensor.dtype.operands import attention_operand_alignment, contraction_accumulator_dtype  # the library's rules
 from nbxtensor.dtype.convert import saturate_scalar  # noqa: F401 — the library's rule, used below
@@ -95,15 +94,14 @@ AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "linear", "prelu", "div",
 })
 
-# Must stay identical to pytorch/core/dtype/engine.py _FP16_NEED_FP32.
-# mm / bmm / addmm handle their own fp32 output internally (see wrappers.py):
-# the kernel accumulates in fp32 and is instructed to store into an fp32 output
-# buffer when inputs are half-precision. This keeps inputs in fp16 (zero copy,
-# pre-transpose intact, M<=4 mv routing stays valid) while avoiding the
-# fp32-accumulator→fp16-store overflow that broke Qwen3-30B on V100. So these
-# ops no longer need the wrapper's blanket input-upcast path.
-# Keeping div for epsilon underflow (1e-15 → 0 in fp16).
-_FP16_NEED_FP32: FrozenSet[str] = frozenset({"div"})
+from neurobrix.core.dtype.op_classes import fp16_need_fp32_always_ops as _fp16_need_fp32_always_ops
+
+# Must stay aligned with pytorch/core/dtype/engine.py via core/dtype/op_classes.
+# mm / bmm / addmm / linear / matmul handle their own fp32 output internally
+# (see nbxtensor/ops/linalg_wrappers.py): the kernel accumulates in fp32 and
+# stores into an fp32 output buffer when inputs are half-precision and
+# _NBX_ACTIVATIONS_FP16_SAFE is False. Keeping div for epsilon underflow.
+_FP16_NEED_FP32: FrozenSet[str] = _fp16_need_fp32_always_ops()
 
 AMP_PROMOTE_OPS: FrozenSet[str] = frozenset({
     "addcdiv", "addcmul", "atan2", "bilinear", "cross",
@@ -115,7 +113,7 @@ AMP_PROMOTE_OPS: FrozenSet[str] = frozenset({
     "scatter_add", "tensordot", "linalg_cross",
 })
 
-_FLOATING = frozenset({NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32, NBXDtype.float64})
+_FLOATING = frozenset({DType.float16, DType.bfloat16, DType.float32, DType.float64})
 
 # ---------------------------------------------------------------------------
 # Saturating narrowing of scalars and one-element constants — the R30 mirror of
@@ -152,17 +150,17 @@ from nbxtensor.dtype.outputs import (  # noqa: F401 — the library's rules, one
 
 
 def _is_float_tensor(a) -> bool:
-    """Check if a is a floating-point tensor (NBXTensor or duck-typed)."""
+    """Check if a is a floating-point tensor (Tensor or duck-typed)."""
     if not hasattr(a, 'is_floating_point'):
         return False
     return a.is_floating_point()
 
 
-def _get_nbx_dtype(a) -> NBXDtype:
-    """Get NBXDtype from tensor."""
+def _get_nbx_dtype(a) -> DType:
+    """Get DType from tensor."""
     if hasattr(a, 'nbx_dtype'):
         return a.nbx_dtype
-    return NBXDtype.float32
+    return DType.float32
 
 
 def _triton_fp64_keys(vendor: str, architecture: str, keys) -> bool:
@@ -249,6 +247,7 @@ def profile_triton_stores_fp64(profile) -> bool:
 
 
 from neurobrix.core.dtype.config import (  # noqa: E402,F401 — engine-neutral helpers, one definition
+    compiled_constant_dtype,
     graph_dtype_name,
     profile_attention_operand_alignment as _profile_attention_operand_alignment,
 )
@@ -259,13 +258,13 @@ def profile_attention_operand_alignment(profile) -> Optional[str]:
     return _profile_attention_operand_alignment(profile, attention_operand_alignment)
 
 
-def declared_input_dtype(op_record: Optional[dict], index: int) -> Optional[NBXDtype]:
+def declared_input_dtype(op_record: Optional[dict], index: int) -> Optional[DType]:
     """The dtype the container declares for the op's input `index` (`input_dtypes`, top level of the op's graph
     entry); None when the record carries no such entry."""
     names = (op_record or {}).get("input_dtypes") or ()
     if index >= len(names) or not names[index]:
         return None
-    return NBXDtype[graph_dtype_name(names[index])]
+    return DType[graph_dtype_name(names[index])]
 
 
 def with_declared_weight_dtype(func: Callable, op_record: Optional[dict]) -> Callable:
@@ -284,7 +283,7 @@ def with_declared_weight_dtype(func: Callable, op_record: Optional[dict]) -> Cal
     return _with_weight_dtype
 
 
-def _cast_floats_to(result, dtype: NBXDtype):
+def _cast_floats_to(result, dtype: DType):
     """Every floating tensor of an op's result — one tensor, or the tuple/list a
     `native_*_norm` returns (out, mean, rstd) — in `dtype`; everything else as is. The
     Triton twin of the compiled engine's `DtypeEngine._to_compute_dtype`."""
@@ -379,10 +378,10 @@ class TritonDtypeEngine:
     """AMP-driven dtype engine for triton mode. Zero torch dependency.
 
     Same logic as pytorch/core/dtype/engine.py DtypeEngine but operates on
-    NBXDtype instead of torch.dtype.
+    DType instead of torch.dtype.
     """
 
-    def __init__(self, compute_dtype: NBXDtype, has_native_bf16: bool = True,
+    def __init__(self, compute_dtype: DType, has_native_bf16: bool = True,
                  graph_dtype=None, *, stores_fp64: bool):
         self.compute_dtype = compute_dtype
         # Whether this branch computes and stores float64 / complex128 on its device
@@ -413,17 +412,17 @@ class TritonDtypeEngine:
         engine inputs.
 
         Args:
-            input_map: {tensor_id → NBXTensor} of fresh component inputs.
+            input_map: {tensor_id → Tensor} of fresh component inputs.
             graph_tensors: dag["tensors"] dict (tid → metadata with
                 "dtype" string and "is_input" flag).
 
         Returns:
-            Cast input_map (new dict, original NBXTensors unchanged where
+            Cast input_map (new dict, original Tensors unchanged where
             no cast was needed).
         """
         cast = {}
         for tid, tensor in input_map.items():
-            if not isinstance(tensor, NBXTensor):
+            if not isinstance(tensor, Tensor):
                 cast[tid] = tensor
                 continue
             target = self._target_dtype_for_input(tid, graph_tensors)
@@ -433,7 +432,7 @@ class TritonDtypeEngine:
         return cast
 
     def _target_dtype_for_input(self, tid, graph_tensors):
-        """Resolve the expected NBXDtype for an input tensor id.
+        """Resolve the expected DType for an input tensor id.
 
         A floating graph input built at or below the compute dtype's width → compute_dtype (Prism);
         one built WIDER enters at its built width, as this branch stores it (`storage_dtype`:
@@ -460,7 +459,6 @@ class TritonDtypeEngine:
         dtype_str = meta.get("dtype")
         if not dtype_str:
             return None
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
         try:
             graph_dt = parse_dtype(dtype_str.replace("torch.", ""))
         except Exception:
@@ -477,22 +475,39 @@ class TritonDtypeEngine:
             return self.storage_dtype(graph_dt)
         return graph_dt
 
-    def storage_dtype(self, dtype: NBXDtype) -> NBXDtype:
+    def storage_dtype(self, dtype: DType) -> DType:
         """`dtype` as this branch holds it: float64 -> float32 and complex128 -> complex64 where it
         carries no fp64, unchanged otherwise — `DtypeEngine.storage_dtype`'s mirror, through the
         library's `itemsize.storage_dtype` (the one narrowing, at this branch's fp64 fact)."""
-        # The MEMBER goes to the table, never its `.name`: `NBXDtype.bool_` is Python's keyword escape,
+        # The MEMBER goes to the table, never its `.name`: `DType.bool_` is Python's keyword escape,
         # which only `canonical_name` maps to the table's `bool` (mq24 Allegro triton, 2026-10-11).
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
         return parse_dtype(_itemsize.storage_dtype(dtype, self.stores_fp64))
 
-    def accumulation_dtype(self, dtype: NBXDtype) -> NBXDtype:
+    def convert_constant(self, tensor):
+        """Mirror of `DtypeEngine.convert_constant` via `core/dtype/config.compiled_constant_dtype`:
+        narrow fp64/complex128 if the branch holds no fp64, then convert a graph-dtype floating
+        constant to `compute_dtype` while preserving constants in any other dtype."""
+        cur = tensor.nbx_dtype
+        stored = self.storage_dtype(cur)
+        if stored != cur:
+            tensor = tensor.to(stored)
+            cur = stored
+        if self.compute_dtype is None:
+            return tensor
+        want = compiled_constant_dtype(
+            _itemsize.canonical_name(cur),
+            _itemsize.canonical_name(self.compute_dtype),
+            self.graph_dtype,
+        )
+        target = parse_dtype(want)
+        return tensor if target == cur else tensor.to(target)
+
+    def accumulation_dtype(self, dtype: DType) -> DType:
         """The dtype the partials of a contraction split over its reduced axis are summed in
         (`contraction_accumulator_dtype`), for a partial of `dtype` — the stitch of a stretch run
         in slices (`triton/strategies/chunked_piece`) asks the engine, never the pass dtype. The
         twin of `DtypeEngine.accumulation_dtype` (R30). `dtype` is what the partial hands: an
-        NBXTensor's `.dtype` is its triton.language dtype, parsed as the module parses any dtype."""
-        from nbxtensor.dtype.nbx_dtype import parse_dtype
+        Tensor's `.dtype` is its triton.language dtype, parsed as the module parses any dtype."""
         return parse_dtype(contraction_accumulator_dtype(parse_dtype(dtype).name))
 
     def set_precision_contract(self, safe: bool, fp32_op_uids=(), narrow_op_uids=()) -> None:
@@ -540,7 +555,7 @@ class TritonDtypeEngine:
         # The calibration record's islands come FIRST: a pinned op computes
         # in fp32 and keeps its fp32 output whatever its AMP class — a
         # self-managed conv included (its wrapper follows the fp32 inputs).
-        if op_uid is not None and self.compute_dtype in (NBXDtype.float16, NBXDtype.bfloat16):
+        if op_uid is not None and self.compute_dtype in (DType.float16, DType.bfloat16):
             if op_uid in getattr(self, "_fp32_op_uids", ()):
                 return self._wrap_fp32(func)
             if op_uid in getattr(self, "_narrow_op_uids", ()) and op_name in AMP_FP32_OPS:
@@ -560,7 +575,7 @@ class TritonDtypeEngine:
         if op_name == "where":
             return self._wrap_where_saturate(func)
         if (op_name in _SELF_MANAGED_OPS and op_name in AMP_FP16_OPS
-                and self.compute_dtype == NBXDtype.bfloat16 and self.has_native_bf16):
+                and self.compute_dtype == DType.bfloat16 and self.has_native_bf16):
             # ONE precision contract (the owner, 2026-10-25 15:26): self-management covers the LAUNCH (the in-kernel
             # promotion `launch_keys.mm_dtypes` and its kin decide), not the operands' dtype nor the store. On hardware
             # that computes bf16 natively the compiled branch casts a GEMM's or a conv's float operands to bf16
@@ -576,7 +591,7 @@ class TritonDtypeEngine:
             return func
 
         # AMP only applies for half-precision compute
-        if self.compute_dtype not in (NBXDtype.float16, NBXDtype.bfloat16):
+        if self.compute_dtype not in (DType.float16, DType.bfloat16):
             return func
 
         if op_name in AMP_FP32_OPS:
@@ -592,7 +607,7 @@ class TritonDtypeEngine:
             from neurobrix.core.dtype.built_island import is_built_fp32_island
             if is_built_fp32_island(op_record, self.graph_dtype):
                 return self._wrap_fp32(func)
-            if self.compute_dtype == NBXDtype.float16 and op_name in _FP16_NEED_FP32:
+            if self.compute_dtype == DType.float16 and op_name in _FP16_NEED_FP32:
                 # div is in _FP16_NEED_FP32 (FP16 op needing fp32 protection
                 # on V100, epsilon underflow). Same uniform cast-back wrap —
                 # under fp16 only: under bf16 div is a plain AMP_FP16 op
@@ -621,12 +636,12 @@ class TritonDtypeEngine:
     @staticmethod
     def _wrap_creation_fill(func: Callable) -> Callable:
         """full / new_full / full_like: the fill value is clamped to the finite range of the dtype
-        created — the dtype kwarg, else an NBXDtype argument, else the template tensor's dtype
+        created — the dtype kwarg, else an DType argument, else the template tensor's dtype
         (the ATen branch's clamp_creation_fill_args)."""
         def creation_func(*args, **kwargs):
             target = kwargs.get("dtype")
-            if not isinstance(target, NBXDtype):
-                target = next((a for a in args if isinstance(a, NBXDtype)), None)
+            if not isinstance(target, DType):
+                target = next((a for a in args if isinstance(a, DType)), None)
             if target is None:
                 target = next((_get_nbx_dtype(a) for a in args if _is_float_tensor(a)), None)
             if not _is_half(target):
@@ -645,7 +660,7 @@ class TritonDtypeEngine:
         def where_func(cond, x, y, *rest, **kwargs):
             out_dt = _get_nbx_dtype(x) if _is_float_tensor(x) else None
             if _is_half(out_dt):
-                x, y = (t.saturated(out_dt) if isinstance(t, NBXTensor) else t for t in (x, y))
+                x, y = (t.saturated(out_dt) if isinstance(t, Tensor) else t for t in (x, y))
             return func(cond, x, y, *rest, **kwargs)
         return where_func
 
@@ -663,16 +678,16 @@ class TritonDtypeEngine:
         by this branch, and NBX complex64 is a pair of fp32, while an operand's
         width is whatever the producing op handed over.
 
-        Defensive rather than load-bearing today: NBXTensor has no complex32
+        Defensive rather than load-bearing today: Tensor has no complex32
         representation at all (complex64 = fp32 pairs), and `complex_wrapper`
-        / `fft_r2c_wrapper` / `NBXTensor.view_as_complex` already force fp32.
+        / `fft_r2c_wrapper` / `Tensor.view_as_complex` already force fp32.
         It is here so the rule is the same rule in all four modes (R30).
         """
         def complex_out_func(*args, **kwargs):
             new_args = tuple(
-                a.to(NBXDtype.float32).contiguous()
+                a.to(DType.float32).contiguous()
                 if _is_float_tensor(a) and _get_nbx_dtype(a) in (
-                    NBXDtype.float16, NBXDtype.bfloat16)
+                    DType.float16, DType.bfloat16)
                 else (a.contiguous()
                       if hasattr(a, "contiguous") and hasattr(a, "is_contiguous")
                       and not a.is_contiguous() else a)
@@ -704,16 +719,16 @@ class TritonDtypeEngine:
                 # the island holds through the store dtype asked of a wrapper whose kernel
                 # widens its loads: no materialised fp32 input (the copy lever, 2026-09-07)
                 new_args = args
-                kwargs = {**kwargs, "out_dtype": NBXDtype.float32}
+                kwargs = {**kwargs, "out_dtype": DType.float32}
             else:
                 new_args = tuple(
-                    a.to(NBXDtype.float32).contiguous()
-                        if _is_float_tensor(a) and _get_nbx_dtype(a) != NBXDtype.float32
+                    a.to(DType.float32).contiguous()
+                        if _is_float_tensor(a) and _get_nbx_dtype(a) != DType.float32
                     else (a.contiguous() if hasattr(a, 'contiguous') and hasattr(a, 'is_contiguous') and not a.is_contiguous() else a)
                     for a in args
                 )
             prev = _w.get_compute_dtype()
-            _w.set_compute_dtype(NBXDtype.float32)
+            _w.set_compute_dtype(DType.float32)
             try:
                 return func(*new_args, **kwargs)
             finally:
@@ -740,7 +755,7 @@ class TritonDtypeEngine:
         compute = self.compute_dtype
         cname = compute.name
         gname = self.graph_dtype
-        if compute == NBXDtype.bfloat16:
+        if compute == DType.bfloat16:
             # decided now, not at the first call: an unstated graph dtype refuses at compile
             amp_fp32_output_dtype(cname, gname, False, False)
         widens = bool(getattr(func, "_nbx_widens_on_load", False))
@@ -765,10 +780,10 @@ class TritonDtypeEngine:
                 # differently and rounds a rare element one ulp apart (VibeVoice, the final
                 # gate of 2026-09-08: 2 of 75,776 at feat 2048) — so the cast back to the
                 # compute dtype stays the copy it was, exact by construction.
-                return cast_back(func(*args, out_dtype=NBXDtype.float32, **kwargs))
+                return cast_back(func(*args, out_dtype=DType.float32, **kwargs))
             new_args = tuple(
-                a.to(NBXDtype.float32).contiguous()
-                    if _is_float_tensor(a) and _get_nbx_dtype(a) != NBXDtype.float32
+                a.to(DType.float32).contiguous()
+                    if _is_float_tensor(a) and _get_nbx_dtype(a) != DType.float32
                 else (a.contiguous() if hasattr(a, 'contiguous') and hasattr(a, 'is_contiguous') and not a.is_contiguous() else a)
                 for a in args
             )
@@ -793,7 +808,7 @@ class TritonDtypeEngine:
             # the rule is nbxtensor's (`dtype.promotion.promoted`), read on the float inputs' dtype names
             target = _promoted([_get_nbx_dtype(a).name for a in args if _is_float_tensor(a)])
             if target is not None:
-                max_dtype = NBXDtype[target]
+                max_dtype = DType[target]
                 new_args = tuple(
                     a.to(max_dtype) if _is_float_tensor(a) and _get_nbx_dtype(a) != max_dtype
                     else a

@@ -6,12 +6,12 @@ Complete registry of DIFFUSION scheduler implementations ONLY.
 Unknown scheduler type = crash, not silent fallback.
 
 IMPORTANT: This factory is for DIFFUSION schedulers only.
-Autoregressive generation uses core.module.autoregressive.factory.
+Autoregressive generation uses pytorch.core.module.autoregressive.factory.
 """
 
-from typing import Dict, Any, Type, Union, Optional
-from .base import Scheduler, DiffusionSchedulerBase, FlowSchedulerBase
-from .config import SchedulerConfigError
+from typing import Dict, Any, Type, Union
+from neurobrix.core.module.scheduler.base import Scheduler, DiffusionSchedulerBase, FlowSchedulerBase
+from neurobrix.core.module.scheduler.config import SchedulerConfigError
 
 
 class SchedulerFactory:
@@ -105,6 +105,7 @@ class SchedulerFactory:
             return cls._CLASS_CACHE[cache_key]
 
         # Import the module
+        import importlib
         from neurobrix import branch_door
         if branch_door.chosen() == "triton":
             raise RuntimeError(
@@ -114,7 +115,7 @@ class SchedulerFactory:
         full_module = f"neurobrix.pytorch.core.module.scheduler.{module_path}"
 
         try:
-            module = branch_door.library(full_module)
+            module = importlib.import_module(full_module)
             scheduler_class = getattr(module, class_name)
             cls._CLASS_CACHE[cache_key] = scheduler_class
             return scheduler_class

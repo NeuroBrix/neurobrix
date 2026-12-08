@@ -9,14 +9,11 @@ extracted DLL, and copies them app-locally into the engine environment's `torch\
 from __future__ import annotations
 
 import hashlib
-import importlib
-import importlib.util
 import json
 import os
 import shutil
 import struct
 import subprocess
-import sysconfig
 import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -51,28 +48,6 @@ def vc_runtime_spec(matrix: Mapping[str, Any], os_arch: str) -> Dict[str, Any]:
     return entry
 
 
-def find_torch_lib_dir() -> Optional[Path]:
-    """Locate the engine environment's `torch/lib` directory without importing `torch`."""
-    importlib.invalidate_caches()
-    spec = importlib.util.find_spec("torch")
-    if spec is not None:
-        if spec.submodule_search_locations:
-            candidate = Path(list(spec.submodule_search_locations)[0]) / "lib"
-            if candidate.is_dir():
-                return candidate
-        if spec.origin:
-            candidate = Path(spec.origin).resolve().parent / "lib"
-            if candidate.is_dir():
-                return candidate
-    for key in ("platlib", "purelib"):
-        base = sysconfig.get_paths().get(key)
-        if base:
-            candidate = Path(base) / "torch" / "lib"
-            if candidate.is_dir():
-                return candidate
-    return None
-
-
 def _windows_system_root() -> Path:
     return Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows")
 
@@ -93,11 +68,12 @@ def missing_vc_runtime_dlls(
     matrix: Mapping[str, Any],
     *,
     os_arch: str = "windows_x86_64",
+    lib_dir: Optional[Path] = None,
 ) -> List[str]:
-    """Return the pinned VC++ runtime DLL names absent from both `torch/lib` and Windows System32."""
+    """Return the pinned VC++ runtime DLL names absent from both `lib_dir` (the engine's `torch/lib`, found by the
+    PyTorch branch's install brick) and Windows System32."""
     spec = vc_runtime_spec(matrix, os_arch)
     search_dirs: List[Path] = []
-    lib_dir = find_torch_lib_dir()
     if lib_dir is not None:
         search_dirs.append(lib_dir)
     search_dirs.extend(_default_system_dirs())

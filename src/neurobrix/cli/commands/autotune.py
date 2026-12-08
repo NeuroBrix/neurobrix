@@ -106,5 +106,5 @@ def _refuse_without_a_checkpointer(allowed: bool) -> str:
 def cmd_autotune(args) -> int:
     _branch_door.choose("triton")     # certified settings are the Triton kernels': the device read whole, library half too
     from neurobrix.cli.json_out import emit
-    impl = _branch_door.library("neurobrix.triton.cli_commands.autotune")   # the implementation: Triton branch
+    impl = _branch_door.module("cli_commands", "autotune", mode="triton")   # the implementation: Triton branch
     return impl.cmd_autotune(args, emit=emit, refuse_without_a_checkpointer=_refuse_without_a_checkpointer)

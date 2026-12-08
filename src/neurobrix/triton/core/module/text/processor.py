@@ -60,12 +60,12 @@ class TextProcessor:
         if arr.ndim == 1:
             arr = arr[None, :]
         if self._mode in ("triton", "triton_sequential"):
-            from nbxtensor.tensor import NBXTensor
-            t = NBXTensor.from_numpy(arr)
+            from nbxtensor import Tensor
+            t = Tensor.from_numpy(arr)
             if isinstance(device, str) and ":" in device:
                 idx = int(device.split(":")[1])
-                if idx != t._device_idx:
-                    t = t.to_cuda(idx)
+                if idx != t.device.index:
+                    t = t.to_device(idx)
             return t
         import torch
         return torch.from_numpy(arr).to(device)

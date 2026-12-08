@@ -52,6 +52,7 @@ from neurobrix.core.dtype.config import (
     graph_dtype_name,
 )
 from neurobrix.core.dtype.entry_width import enters_at_built_width
+from neurobrix.core.dtype.op_classes import fp16_gemm_ops, fp16_need_fp32_ops
 from neurobrix.pytorch.prism.layer_partition import is_seam_tensor
 from neurobrix.core.dtype.built_island import is_built_fp32_island   # the engines' one predicate
 
@@ -116,9 +117,9 @@ ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "prelu",
     "div",
 })
-# pytorch/core/dtype/engine.py:519 _FP16_NEED_FP32, :525 _FP16_GEMM_OPS, :531-534 _FP32_OPS_HALF_IO.
-ATEN_FP16_NEED_FP32: FrozenSet[str] = frozenset({"mm", "bmm", "div", "addmm"})
-ATEN_FP16_GEMM_OPS: FrozenSet[str] = frozenset({"mm", "bmm", "addmm"})
+# Read from core/dtype/op_classes (single brick shared with DtypeEngine).
+ATEN_FP16_NEED_FP32: FrozenSet[str] = fp16_need_fp32_ops()
+ATEN_FP16_GEMM_OPS: FrozenSet[str] = fp16_gemm_ops()
 ATEN_FP32_OPS_HALF_IO: FrozenSet[str] = frozenset({
     "native_layer_norm", "layer_norm", "native_group_norm", "group_norm",
     "_softmax", "softmax", "_log_softmax", "log_softmax",
@@ -137,8 +138,8 @@ ATEN_AMP_CREATION_FILL_OPS: FrozenSet[str] = frozenset({"full", "new_full", "ful
 # Op families read by the wrapper rules (names, not models)
 # ---------------------------------------------------------------------------
 
-# Every conv the Triton branch lands in `conv2d_wrapper` / `conv_transpose_wrapper` /
-# `_conv3d_via_conv2d`, whose output is `_NBX_COMPUTE_DTYPE` (wrappers.py:4187, :3844, :3905).
+# The convolutions: one fed by a fused upsample reads its operands as they are and stores at the compute dtype C
+# (`_fused_upsample_conv2d_torch` allocates at the weights' dtype, `_class_rule`).
 _CONV = frozenset({"_convolution", "convolution", "conv1d", "conv2d", "conv3d",
                    "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
                    "conv_depthwise2d"})

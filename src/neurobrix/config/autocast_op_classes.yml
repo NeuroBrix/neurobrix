@@ -50,3 +50,8 @@ classes:
   creation_fill: [
     full, full_like, new_full
   ]
+
+# Ops needing fp32 output protection on fp16-only hardware (V100) when activations_fp16_safe=False.
+# Read by both branches through neurobrix.core.dtype.op_classes (top-level keys, separate from `classes:`).
+fp16_gemm_fp32_out: [addmm, bmm, linear, matmul, mm]
+fp16_need_fp32_always: [div]

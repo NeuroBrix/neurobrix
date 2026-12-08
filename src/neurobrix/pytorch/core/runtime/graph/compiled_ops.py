@@ -68,7 +68,7 @@ def _cast_attn_mask(mask, query):
     return prepared.expand(full_shape) if tuple(prepared.shape) != full_shape else prepared
 
 
-from neurobrix.core.runtime.graph.attention_mask import require_causal_frozen_mask as _require_causal_frozen_mask
+from neurobrix.pytorch.core.runtime.graph.attention_mask import require_causal_frozen_mask as _require_causal_frozen_mask
 
 
 def _mask_axis_short(mask_extent: int, seq: int) -> bool:
@@ -257,7 +257,7 @@ class CompiledOpResolver:
         # [PINNED NOISE] R30 mirror of the sequential dispatcher's block and
         # the triton rand wrappers: under NBX_FORCE_RAND_SEED all engines
         # draw from ONE shared numpy RandomState (this branch's pytorch/rng_pin.py,
-        # the Triton branch's library twin nbxtensor/random/rng_pin.py), so a
+        # the Triton branch's twin), so a
         # stochastic vocoder (s3gen CFM + NSF/SineGen source) is reproducible
         # per engine and draw-coupled across engines. The compiled path was
         # the uncovered side (MiniCPM-o HiFT pin rows, 2026-08-02). Default
@@ -433,7 +433,7 @@ class CompiledOpResolver:
         aten_fn = getattr(torch.ops.aten, op_name)
 
         def pinned_rand(*args, **kwargs):
-            from neurobrix.core.runtime.graph import run_generator
+            from neurobrix.pytorch.core.runtime.graph import run_generator
             if is_like and args and isinstance(args[0], torch.Tensor):
                 ref = args[0]
                 shp = list(ref.shape)
@@ -620,7 +620,7 @@ class CompiledOpResolver:
 
     def _make_gated_delta_rule(self, attrs: Dict[str, Any]) -> Callable:
         """Create dynamic PyTorch ``custom::gated_delta_rule`` callable."""
-        from neurobrix.core.runtime.graph.gated_delta_rule_torch import (
+        from neurobrix.pytorch.core.runtime.graph.gated_delta_rule_torch import (
             execute_gated_delta_rule_torch,
         )
 

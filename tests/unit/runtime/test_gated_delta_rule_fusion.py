@@ -19,7 +19,7 @@ from neurobrix.core.runtime.graph.gated_delta_rule_fusion import (
     FUSED_OP,
     detect_and_fuse_gated_delta_rule,
 )
-from neurobrix.core.runtime.graph.gated_delta_rule_torch import execute_gated_delta_rule_torch
+from neurobrix.pytorch.core.runtime.graph.gated_delta_rule_torch import execute_gated_delta_rule_torch
 from neurobrix.kernels.classification import ATEN_CLASSIFICATION, OpExecution
 from neurobrix.triton.gated_delta_rule import execute_gated_delta_rule
 

@@ -16,46 +16,27 @@ from __future__ import annotations
 import json
 import sys
 import time
-from pathlib import Path
 from neurobrix import branch_door as _branch_door
-from neurobrix.cli.commands.upscale import find_input_variable, load_and_preprocess_image, mode_as_flag, log  # this file's pure names: one object, shared state
+from neurobrix.cli.commands.upscale import find_input_variable, load_and_preprocess_image, log  # this file's pure names: one object, shared state
 
 
-def _drain_device(execution_mode: str) -> None:
-    """Each engine drains its own device around the timed run — the ATen
-    branch through torch, the Triton branch through the allocator's
-    runtime (R33: a --triton process never loads torch)."""
-    if execution_mode in ("compiled", "sequential"):
-        import torch
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
-    else:
-        from neurobrix.triton.device_ops import drain_current
-        drain_current()
+def _drain_device() -> None:
+    """The PyTorch engine drains its device around the timed run, through torch."""
+    import torch
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
 
 
-def cmd_upscale(args):
-    """Image super-resolution via an upscaler container."""
+def cmd_upscale(args, execution_mode: str):
+    """The upscale of an engine mode of this branch, chosen and checked by the common entry
+    (`neurobrix.cli.commands.upscale.cmd_upscale`)."""
     from neurobrix.nbx import NBXContainer
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
     from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
     from neurobrix.pytorch.core.runtime.output_dispatch import save_image
     from neurobrix.cli.utils import find_model, plan_why_unsaid
+    from neurobrix.cli.engine_choice import declare_for
 
-    if not args.model or not args.input or not args.output:
-        log.error("Error: --model, --input and --output are required.")
-        sys.exit(1)
-
-    input_path = Path(args.input)
-    if not input_path.exists():
-        log.error(f"Error: input image not found: {input_path}")
-        sys.exit(1)
-
-    # The engine, chosen as `run` chooses it (cli/engine_choice.py): no flag = the Triton engine, torch installed
-    # or not; a Triton mode's backend checked; a PyTorch mode without torch refused by name.
-    from neurobrix.cli.engine_choice import choose_engine, declare_for
-    if (execution_mode := choose_engine(mode_as_flag(args), log)) is None:
-        sys.exit(1)
     PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")   # the chosen branch's Prism
     get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
     launch_profile = _branch_door.names("prism", "loader", "launch_profile")[0]
@@ -124,10 +105,10 @@ def cmd_upscale(args):
     log.debug(f"[4/4] Running upscale ({execution_mode})...")
     inputs = {input_var: pixel_values}
     try:
-        _drain_device(execution_mode)
+        _drain_device()
         t0 = time.time()
         outputs = executor.execute(inputs)
-        _drain_device(execution_mode)
+        _drain_device()
         wall = time.time() - t0
     except Exception as e:
         from neurobrix.cli import fail

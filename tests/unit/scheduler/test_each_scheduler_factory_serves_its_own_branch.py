@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from neurobrix import branch_door
-from neurobrix.core.module.scheduler.factory import SchedulerFactory
+from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
 from neurobrix.triton.scheduler import factory as triton_factory
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
@@ -79,7 +79,7 @@ def test_no_factory_turns_ddpm_into_another_scheduler(branch):
 def test_the_triton_executor_copy_builds_with_the_triton_factory_alone():
     tree = ast.parse((SRC / "triton" / "core" / "runtime" / "executor.py").read_text(encoding="utf-8"))
     reached = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    assert "neurobrix.core.module.scheduler.factory" not in reached
+    assert not {"neurobrix.core.module.scheduler.factory", "neurobrix.pytorch.core.module.scheduler.factory"} & reached
     assert "neurobrix.triton.scheduler.factory" in reached
 
 

@@ -9,8 +9,8 @@ the bytes of the same turns prefilled together. C is chosen here, never written:
 - each candidate's keys are the derived census's (`<cls>g.chunks.jsonl`, `kernels/census_table.read_chunks`): the
   graph at C rows and the attention over the cache at every whole-page key length up to the session's reach — derived
   from the graphs, never executed;
-- a candidate is ELIGIBLE only when the certified directory serves every one of its keys on this memory class
-  (`nbxtensor.ops.autotune_certified.served_certification`): an uncertified key would be tuned, or refused, at run time;
+- a candidate is ELIGIBLE only when the certified directory serves every one of its keys on this memory class: an
+  uncertified key would be tuned, or refused, at run time;
 - its COST is the certified time of one turn of the priced prefill rows run in chunks of C from an empty cache,
   padding included: ceil(T / C) chunks of the graph's keys (each key's certified best time x its op count), plus the
   attention of chunk j at its key length (j + 1) x C;

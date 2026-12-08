@@ -12,7 +12,7 @@ In both branches no file reads a library through `branch_door.library` (the comm
 import scanner does not see), and no PyTorch file reads the library's noise pin `nbxtensor.random.rng_pin`.
 
 And a runtime smoke: with `sys.modules['nbxtensor'] = sys.modules['neurobrix.triton'] = None`,
-every module of `neurobrix.pytorch` imports; with `sys.modules['torch'] = None`,
+every module of `neurobrix.pytorch` imports; with `sys.modules['torch'] = sys.modules['neurobrix.pytorch'] = None`,
 every module of `neurobrix.triton` imports; and with torch, nbxtensor and `neurobrix.triton` all set to None, every
 module of the common code imports (an import chain that reaches a library through `neurobrix.pytorch` or through a
 package `__init__` is invisible to a reading of the file's own lines: the lesson of release gate 5). `__main__`
@@ -35,6 +35,7 @@ import ast
 import functools
 import json
 import os
+import re
 import subprocess
 import sys
 from importlib.util import find_spec
@@ -131,6 +132,10 @@ def _common_files() -> list:
     return [str(p.relative_to(PKG)) for p in sorted(PKG.rglob("*.py")) if RULES["common"][0](p.relative_to(PKG))]
 
 
+def _common_non_door_files() -> list:
+    return [p for p in _common_files() if p != "branch_door.py"]
+
+
 def _common_modules() -> list:
     """Every module of the common code, found on disk (no package walk imports a branch's package to list it);
     `__main__` modules are left out (importing one runs the command line)."""
@@ -148,6 +153,162 @@ def test_each_file_of_the_common_code_imports_only_its_own_libraries(path):
     found = [f for f in _violations_of(rule) if f.split(":", 1)[0] == f"neurobrix/{path}"]
     shown = "\n".join(found[:400])
     assert not found, f"rule '{rule}': {len(found)} forbidden import(s)\n{shown}"
+
+
+_HIDDEN_HELPERS = {"aten", "is_torch_tensor", "is_nbx_tensor", "is_tensor"}
+_HIDDEN_BRANCH_ROOTS = TORCH + TRITON_SIDE + ("neurobrix.pytorch",)
+_MODULE_LOOKUP_FUNCS = {"import_module", "__import__", "find_spec"}
+_EMBEDDED_IMPORT_RE = re.compile(
+    r"(?:^|[\n;])\s*(?:from\s+(nbxtensor(?:\.[\w.]+)?|torch(?:\.[\w.]+)?|triton(?:\.[\w.]+)?|"
+    r"neurobrix\.(?:triton|pytorch)(?:\.[\w.]+)?)\s+import\b|"
+    r"import\s+(nbxtensor(?:\.[\w.]+)?|torch(?:\.[\w.]+)?|triton(?:\.[\w.]+)?|"
+    r"neurobrix\.(?:triton|pytorch)(?:\.[\w.]+)?)\b)"
+)
+
+
+def _is_sys_modules(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "modules"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "sys"
+    )
+
+
+def _module_literal_strings(tree: ast.AST) -> dict[str, list[str]]:
+    """Map module-level variable names to string literals they hold directly or in flat dict/sequence containers."""
+    env: dict[str, list[str]] = {}
+    for stmt in getattr(tree, "body", ()):
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            val = stmt.value
+            strs: list[str] = []
+            if isinstance(val, ast.Constant) and isinstance(val.value, str):
+                strs.append(val.value)
+            elif isinstance(val, ast.Dict):
+                for v in val.values:
+                    if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                        strs.append(v.value)
+                    elif isinstance(v, (ast.Tuple, ast.List, ast.Set)):
+                        strs.extend(e.value for e in v.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
+            elif isinstance(val, (ast.Tuple, ast.List, ast.Set)):
+                strs.extend(e.value for e in val.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
+            if strs:
+                env[stmt.targets[0].id] = strs
+    return env
+
+
+def _nonliteral_lookup_hits(arg0: ast.AST, env: dict[str, list[str]]) -> bool:
+    """True when a dynamic `import_module`/`find_spec` argument resolves via module-level tables or f-string
+    prefixes to a library/branch root (`torch`, `nbxtensor`, `triton`, `neurobrix.<branch>`)."""
+    if isinstance(arg0, ast.Name):
+        return any(_hits(s, _HIDDEN_BRANCH_ROOTS) for s in env.get(arg0.id, ()))
+    if isinstance(arg0, ast.Subscript) and isinstance(arg0.value, ast.Name):
+        return any(_hits(s, _HIDDEN_BRANCH_ROOTS) for s in env.get(arg0.value.id, ()))
+    if isinstance(arg0, ast.JoinedStr):
+        parts = arg0.values
+        if not parts:
+            return False
+        first = parts[0].value if isinstance(parts[0], ast.Constant) and isinstance(parts[0].value, str) else ""
+        if _hits(first.rstrip("."), _HIDDEN_BRANCH_ROOTS):
+            return True
+        if first == "neurobrix." and len(parts) >= 2 and isinstance(parts[1], ast.FormattedValue):
+            return True
+    return False
+
+
+def hidden_routes_of(path: Path):
+    """(line, description) for hidden library/branch routes in a common file: `branch_door.library` reads,
+    `aten()`/`is_*_tensor` helpers (including aliases), `sys.modules` lookups, `import_module`/`find_spec` of
+    library/branch modules (literal, module-table, or branch f-string), and string-embedded imports."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    env = _module_literal_strings(tree)
+    helper_aliases = set(_HIDDEN_HELPERS)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in _HIDDEN_HELPERS:
+                    helper_aliases.add(alias.asname or alias.name)
+    seen = set()
+    for node in ast.walk(tree):
+        lineno = getattr(node, "lineno", 0)
+        hit = None
+        if isinstance(node, ast.Call):
+            func = node.func
+            fname = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+            if isinstance(func, ast.Attribute) and func.attr == "library" \
+                    and isinstance(func.value, ast.Name) and func.value.id.endswith("branch_door") and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    if _hits(arg0.value, _HIDDEN_BRANCH_ROOTS):
+                        hit = f"{func.value.id}.library({arg0.value!r})"
+                else:
+                    hit = f"{func.value.id}.library({ast.unparse(arg0)})"
+            elif fname in helper_aliases:
+                hit = f"helper:{fname}"
+            elif isinstance(func, ast.Attribute) and func.attr == "get" and _is_sys_modules(func.value):
+                arg0 = node.args[0] if node.args else None
+                hit = f"sys.modules.get({ast.unparse(arg0) if arg0 else ''})"
+            elif fname in _MODULE_LOOKUP_FUNCS and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    if _hits(arg0.value, _HIDDEN_BRANCH_ROOTS):
+                        hit = f"{fname}({arg0.value!r})"
+                elif _nonliteral_lookup_hits(arg0, env):
+                    hit = f"{fname}({ast.unparse(arg0)})"
+        elif isinstance(node, ast.Compare) \
+                and isinstance(node.left, ast.Constant) and isinstance(node.left.value, str) \
+                and _hits(node.left.value, _HIDDEN_BRANCH_ROOTS) \
+                and any(_is_sys_modules(c) for c in node.comparators):
+            hit = f"in-sys.modules:{ast.unparse(node)[:60]}"
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for m in _EMBEDDED_IMPORT_RE.finditer(node.value):
+                mod = m.group(1) or m.group(2)
+                key = (lineno, f"embedded:{mod}")
+                if key not in seen:
+                    seen.add(key)
+                    yield key
+        if hit is not None:
+            key = (lineno, hit)
+            if key not in seen:
+                seen.add(key)
+                yield key
+
+
+@pytest.mark.parametrize("path", sepc_copy_marks.params("rule_common_hidden_routes", _common_non_door_files()))
+def test_each_file_of_the_common_code_uses_no_hidden_library_route(path):
+    found = [f"neurobrix/{path}:{line} {desc}" for line, desc in hidden_routes_of(PKG / path)]
+    shown = "\n".join(found[:400])
+    assert not found, f"rule 'common_hidden_routes': {len(found)} hidden library route(s)\n{shown}"
+
+
+@pytest.mark.parametrize("source, should_hit", [
+    ("from neurobrix import branch_door\nx = branch_door.library('nbxtensor.random')", True),
+    ("x = _branch_door.library('neurobrix.triton.dtype', 'f')", True),
+    ("x = _branch_door.library(mod_name, 'f')", True),
+    ("x = aten()", True),
+    ("x = is_torch_tensor(v)", True),
+    ("from x import is_nbx_tensor as _is_nbx\ny = _is_nbx(v)", True),
+    ("x = sys.modules.get('torch')", True),
+    ("ok = 'nbxtensor.tensor' in sys.modules", True),
+    ("import importlib.util\ns = importlib.util.find_spec('nbxtensor')", True),
+    ("import importlib.util\ns = importlib.util.find_spec('triton')", True),
+    ("m = importlib.import_module(f'neurobrix.{side}.ops')", True),
+    ("m = importlib.import_module(f'neurobrix.{which}.prism.hardware_facts')", True),
+    ("m = importlib.import_module(f'neurobrix.{engine}.ops')", True),
+    ("m = importlib.import_module(f'neurobrix.cli.commands.{cmd}')", False),
+    ("_LAZY = {'a': 'neurobrix.triton.foo'}\nm = importlib.import_module(_LAZY[k])", True),
+    ("_LAZY = {'a': 'neurobrix.core.foo'}\nm = importlib.import_module(_LAZY[k])", False),
+    ("m = importlib.import_module(f'{prefix}.{mod}')", False),
+    ("code = 'from nbxtensor import device'", True),
+    ("code = 'import triton'", True),
+    ("dtype_name = 'torch.float16'", False),
+    ("x = registry.modules.get('foo')", False),
+])
+def test_the_hidden_route_scanner_sees_every_kind_of_hidden_route(tmp_path, source, should_hit):
+    probe = tmp_path / "probe.py"
+    probe.write_text(source + "\n", encoding="utf-8")
+    hits = list(hidden_routes_of(probe))
+    assert bool(hits) is should_hit, hits
 
 
 @pytest.mark.parametrize("path", sepc_copy_marks.params("rule_pytorch", _branch_files("pytorch")))
@@ -292,15 +453,21 @@ def test_every_module_of_the_pytorch_branch_imports_without_the_triton_libraries
     assert not failed, f"{len(failed)} module(s) of neurobrix.pytorch:\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())
 
 
+#: What the Triton smoke blocks: torch, and the PyTorch branch itself, as the PyTorch smoke blocks the Triton branch. A
+#: Triton module that imported `neurobrix.pytorch` without torch (a constant read from `pytorch/torch_version.py`) passed
+#: a smoke that blocked torch alone, while it loaded the other branch on every Triton run that reached it.
+TRITON_SMOKE_BLOCKS = ("torch", "neurobrix.pytorch")
+
+
 @pytest.mark.skipif(find_spec("nbxtensor") is None, reason="nbxtensor is not installed: the Triton branch cannot be imported")
 @pytest.mark.parametrize("module", sepc_copy_marks.params("import_smoke_triton", _walked("neurobrix.triton")))
 def test_every_module_of_the_triton_branch_imports_without_torch(module):
-    failed = _one(_smoke("neurobrix.triton", ("torch",)), module)
+    failed = _one(_smoke("neurobrix.triton", TRITON_SMOKE_BLOCKS), module)
     assert not failed, f"{len(failed)} module(s) of neurobrix.triton:\n" + "\n".join(f"{k}: {v}" for k, v in failed.items())
 
 
 @pytest.mark.parametrize("package, blocked", [("neurobrix.pytorch", ("nbxtensor", "neurobrix.triton")),
-                                              ("neurobrix.triton", ("torch",))])
+                                              ("neurobrix.triton", TRITON_SMOKE_BLOCKS)])
 def test_each_branch_smoke_walks_the_modules_its_cases_name(package, blocked):
     """The per-module cases above are named from disk at collection; the smoke walks the imported package. A module
     the walk finds that no case names would fail unseen: the two lists are one."""

@@ -15,7 +15,7 @@ from typing import Callable
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.runtime.graph.gated_delta_rule_torch import execute_gated_delta_rule_torch
+from neurobrix.pytorch.core.runtime.graph.gated_delta_rule_torch import execute_gated_delta_rule_torch
 from neurobrix.core.runtime.graph.recurrent_state import (
     CausalConvSpec,
     GdrOpSpec,

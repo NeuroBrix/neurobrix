@@ -30,13 +30,19 @@ Run: PYTHONPATH=src python -m pytest tests/unit/kernels/test_a_certified_setting
 """
 from __future__ import annotations
 
+import collections
+import json
 import logging
+from pathlib import Path
 
 import pytest
-
+import tomllib
 from nbxtensor.ops import autotune_certified as C
+from packaging.requirements import Requirement
 
 from ._rig import running_backend
+
+_ROOT = Path(__file__).resolve().parents[3]
 
 _CFG = {"kwargs": {"BLOCK_M": 32}, "num_warps": 2, "num_stages": 4}
 
@@ -120,20 +126,42 @@ def test_the_opening_is_named_and_deliberate():
     assert "NBX_AUTOTUNE_ANY_GENERATOR" in src
 
 
-def test_the_directory_on_disk_is_all_one_generator_and_it_is_named():
-    """A census, so the docstring's numbers are recomputed rather than trusted."""
-    import json, glob, collections
-    c = collections.Counter()
-    for f in glob.glob("src/neurobrix/config/autotune/nvidia/**/*.json", recursive=True):
-        try:
-            d = json.load(open(f))
-        except Exception:
+def _pinned_generators():
+    """The generators the engine ships, as a proof names them: one per `triton` requirement of pyproject.toml, each
+    pinned to one release line (below Python 3.15 the triton torch shares, at 3.15 the first with a 3.15 wheel)."""
+    deps = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    out = set()
+    for line in deps:
+        req = Requirement(line)
+        if req.name != "triton":
             continue
+        (spec,) = req.specifier
+        assert spec.operator in ("~=", "=="), f"a triton the engine ships is pinned to one release line: {line}"
+        out.add(f"triton {spec.version}")
+    return out
+
+
+def test_every_entry_on_disk_is_served_under_each_pinned_generator():
+    """A census, so the docstring's numbers are recomputed rather than trusted. The engine pins one triton per Python
+    line, so the directory holds proofs of more than one generator by design; what the serving side owes is that
+    each entry is served (`entry_for_generator`: its primary, a variant or an alternate proof) under EACH of them.
+    An entry proven under one pinned generator only would be swept at the other line's first launch."""
+    pinned = _pinned_generators()
+    assert pinned, "pyproject.toml pins no triton: nothing to serve under"
+    primary, unserved = collections.Counter(), {gen: [] for gen in pinned}
+    for f in sorted((_ROOT / "src/neurobrix/config/autotune/nvidia").glob("**/*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
         for k, v in (d.get("entries", d) or {}).items():
             if isinstance(v, dict) and isinstance(v.get("proof"), dict):
-                c[C.proof_backend(v["proof"])] += 1
-    assert c, "no NVIDIA certified entries found — this cell would pass vacuously"
-    assert len(c) == 1, f"the NVIDIA directory mixes generators: {dict(c)}"
+                primary[C.proof_backend(v["proof"])] += 1
+                for gen in pinned:
+                    if C.entry_for_generator(v, gen) is None:
+                        unserved[gen].append(f"{f.name} {k}")
+    assert primary, "no NVIDIA certified entries found — this cell would pass vacuously"
+    assert set(primary) <= pinned, f"primary proofs name a generator the engine does not ship: {dict(primary)}"
+    for gen, keys in sorted(unserved.items()):
+        assert not keys, (f"{len(keys)} NVIDIA entries not served under {gen} (primary proofs: {dict(primary)}):\n"
+                          + "\n".join(keys[:20]))
 
 
 def test_lookup_itself_refuses_the_mismatched_entry(monkeypatch, caplog, tmp_path):

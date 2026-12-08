@@ -516,7 +516,7 @@ class ActivationProfile:
     #: estimate prices the run's output boundary from the largest of them.
     output_elements: int = 0
     #: What the device allocator holds at its peak for this walk (`estimate_peak_memory(pool=)`: the walk's
-    #: allocations replayed through its pool, `nbxtensor.memory.pool.simulate`) — the live set and the free blocks
+    #: allocations replayed through its pool's rules) — the live set and the free blocks
     #: its segments keep pinned; None when no pool was given (the compiled engine)
     held_peak_bytes: Optional[int] = None
     #: the same walk with every dead tensor freed at once: what the pool alone holds over the live set (the deferred
@@ -697,19 +697,14 @@ class ActivationProfiler:
         return dag_last_uses(self.dag)
 
     @staticmethod
-    def _raise_missing_axis(sid: str, name: str, built: Any) -> None:
-        if name == "time":
-            raise MissingRuntimeValue(
-                f"the plan's request names no frame count for symbol {sid} (time) of "
-                f"this graph: the build-time extent {built} is a witnessed stimulus, not the request")
-        if name == "height":
-            raise MissingRuntimeValue(
-                f"the plan's request names no height for symbol {sid} (height) of "
-                f"this graph: the build-time extent {built} is a witnessed stimulus, not the "
-                "request (Wan T2V planned 1.74 GiB for a 35 GiB decode this way)")
+    def _raise_missing_axis(name: str) -> None:
+        """A request that names no size the plan needs, for a model whose container states no default: refused naming
+        the user's flag. The size the model was built at is never planned instead: a decode planned at it under-prices."""
+        what, flag = {"time": ("frame count", "--num-frames"), "height": ("height", "--height")}.get(
+            name, ("width", "--width"))
         raise MissingRuntimeValue(
-            f"the plan's request names no width for symbol {sid} (width) of this "
-            f"graph: the build-time extent {built} is a witnessed stimulus, not the request")
+            f"this model states no default output {what} and the request names none: pass {flag} "
+            f"(the request's {name if name != 'time' else 'num_frames'} field when served)")
 
     def build_symbol_map(self, input_config: InputConfig,
                          placement_floor: bool = False, flow: bool = True) -> Dict[str, int]:
@@ -831,7 +826,7 @@ class ActivationProfiler:
                 if val is not None:
                     symbol_map[sid] = val
                 elif sid not in flow_ovr:
-                    self._raise_missing_axis(sid, name, built)
+                    self._raise_missing_axis(name)
             elif name in ("seq_len", "sequence_length"):
                 symbol_map[sid] = input_config.seq_len or (
                     built if isinstance(built, int) else 128)
@@ -988,8 +983,8 @@ class ActivationProfiler:
         """
         Simulate execution to find peak activation memory.
 
-        `pool`: the device allocator's rules the plan's engine runs under — the pool's (the keywords of
-        `nbxtensor.memory.pool.simulate`) and the hot loop's deferred queue (`drain_cliff` bytes, `drain_count`
+        `pool`: the device allocator's rules the plan's engine runs under — the pool's (its
+        simulation's keywords) and the hot loop's deferred queue (`drain_cliff` bytes, `drain_count`
         tensors: a dead graph tensor is freed only when the queue reaches either, after the op that killed it) — or
         None where it has none (the compiled engine): the walk's allocations and frees are replayed through them, and
         `held_peak_bytes` is what the allocator holds at its peak — the live set, the queued dead, and the free blocks

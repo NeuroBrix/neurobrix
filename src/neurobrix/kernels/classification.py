@@ -129,10 +129,3 @@ def get_execution_type(op_name: str) -> OpExecution:
     if op_name not in ATEN_CLASSIFICATION:
         raise KeyError(f"Unknown ATen op: {op_name}")
     return ATEN_CLASSIFICATION[op_name]
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.kernels.classification, neurobrix.triton.kernels.classification),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

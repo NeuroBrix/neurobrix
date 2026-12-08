@@ -313,10 +313,11 @@ def extract_result(
 
 
 def extract_embeddings(outputs: Dict[str, Any], executor) -> Dict[str, Any]:
-    """{embeddings: [[float] per input], dimension, tokens}: the flow's hidden states pooled as the container declares
-    (nbxtensor ops/embedding_pool, host math, both engines hand their tensor to the host the same way)."""
+    """{embeddings: [[float] per input], dimension, tokens}: the flow's hidden states, handed to the host, pooled as
+    the container declares (the PyTorch branch's own pooling, `pytorch/embedding_pool.py`, on torch)."""
     import numpy as np
-    from nbxtensor.ops.embedding_pool import l2_normalize, pool_hidden
+    import torch
+    from neurobrix.pytorch.embedding_pool import l2_normalize, pool_hidden
     decl = embedding_declaration(executor)
     if decl["output"] not in outputs:
         raise RuntimeError(f"ZERO FALLBACK: the flow left no {decl['output']!r} (the container's embedding output); "
@@ -326,7 +327,7 @@ def extract_embeddings(outputs: Dict[str, Any], executor) -> Dict[str, Any]:
         raise RuntimeError(f"ZERO FALLBACK: {decl['output']} is {list(hidden.shape)}, not [B, T, "
                            f"{decl['dimension']}] (the container's dimension)")
     mask = (final_as_array(outputs[decl["mask"]], None) if decl.get("mask") else np.ones(hidden.shape[:2], dtype=np.float32))
-    vectors = pool_hidden(hidden, mask, decl["pooling"])
+    vectors = pool_hidden(torch.from_numpy(hidden), torch.from_numpy(np.asarray(mask)), decl["pooling"])
     if decl["normalize"]:
         vectors = l2_normalize(vectors)
     return {"embeddings": vectors.tolist(), "dimension": int(decl["dimension"]),

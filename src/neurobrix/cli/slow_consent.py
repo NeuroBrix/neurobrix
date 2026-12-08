@@ -40,7 +40,7 @@ def add_accept_slow_argument(parser: Any) -> None:
         default=False,
         dest="accept_slow",
         help="Proceed without prompting when Prism selects a slow execution plan "
-             "(CPU offload, full CPU, or estimated duration >= 1 hour).",
+             "(CPU offload or full CPU execution).",
     )
 
 

@@ -58,12 +58,12 @@ def test_the_language_models_sequence_is_bound_to_the_request_not_the_margin():
 
 
 def test_the_planned_activation_grows_with_the_prompt(monkeypatch):
-    from neurobrix.pytorch.prism import PrismSolver
+    from neurobrix.triton.prism import PrismSolver, loader as triton_loader
     pin_no_calibration(monkeypatch)
     act = {}
     for name, prompt in (("short", SHORT), ("long", LONG)):
         c, ic = _request(prompt)
-        plan = PrismSolver().solve(c, profile(V100_16GB), ic, mode="triton")
+        plan = PrismSolver().solve(c, profile(V100_16GB, loader=triton_loader), ic, mode="triton")
         m = plan.component_memory["model"]
         # the walk without the KV estimate the LM's figure carries (it grows with the decode bound on main too)
         act[name] = int(m.activation_bytes) - int(getattr(m, "kv_bytes", 0) or 0)

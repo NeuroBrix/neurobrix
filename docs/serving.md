@@ -606,7 +606,7 @@ work.close(); control.close()
 
 ## Slow-plan consent gate (HTTP `409 Conflict`)
 
-When `neurobrix serve --http` is started without `--accept-slow` and Prism selects a last-resort slow plan (Prism strategies `zero3`, `layer_streaming`, or on an accelerator machine `cpu_execution` / `cpu_streaming`, or any plan with an estimated duration of at least 1 hour):
+When `neurobrix serve --http` is started without `--accept-slow` and Prism selects a last-resort slow plan (Prism strategies `zero3`, `layer_streaming`, or on an accelerator machine `cpu_execution` / `cpu_streaming`; a plan that computes on the cards never asks, whatever its estimate):
 
 - Read-only endpoints **`GET /v1/models`** and **`GET /health`** **never** return `409`.
 - Generation / inference endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/embeddings`, `/v1/videos/*`) return **`409 Conflict`** (`Content-Type: application/json`) with a flat JSON object:
@@ -617,14 +617,14 @@ When `neurobrix serve --http` is started without `--accept-slow` and Prism selec
   "model": "Qwen/Qwen2.5-32B-Instruct",
   "strategy": "cpu_offload",
   "strategy_label": "CPU offload (weights streamed from system RAM)",
-  "estimate_s": 7200,
-  "estimate_display": "~2h 00m (~0.4 tok/s)",
-  "estimate_rate": {"value": 0.4, "unit": "tok/s"},
-  "message": "Loading Qwen/Qwen2.5-32B-Instruct requires CPU offload (weights streamed from system RAM) (estimated: ~2h 00m (~0.4 tok/s)). This may take a very long time. Resend with X-NeuroBrix-Accept-Slow: 1 to proceed."
+  "estimate_s": null,
+  "estimate_display": null,
+  "estimate_rate": null,
+  "message": "Loading Qwen/Qwen2.5-32B-Instruct requires CPU offload (weights streamed from system RAM) (no estimate). This may take a very long time. Resend with X-NeuroBrix-Accept-Slow: 1 to proceed."
 }
 ```
 
-When hardware measurements cannot support an estimate, `estimate_s`, `estimate_rate` and `estimate_display` are `null`, and the message says "no estimate".
+A daemon's plan is priced for its whole session rather than for one request, so the served answer carries no estimate: `estimate_s`, `estimate_rate` and `estimate_display` are `null`, and the message says "no estimate". The same holds whenever hardware measurements cannot support an estimate.
 
 To consent and proceed, resend the same request with either:
 1. **Header (preferred):** `X-NeuroBrix-Accept-Slow: 1` (accepts `"1"`, `"true"`, or `"yes"`, case-insensitive), or

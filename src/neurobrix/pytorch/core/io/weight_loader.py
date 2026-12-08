@@ -50,7 +50,7 @@ WEIGHTS_INDEX_PATTERNS = [
     "weights/{component}/weights_index.json",
 ]
 
-# PARALLEL LOADING: the shards are read by the process's weight reader (nbxtensor.io.reader via core.workspace), whose
+# PARALLEL LOADING: the shards are read by the process's weight reader (core.workspace), whose
 # parallel reads start at one and grow by their own measure on this load
 from neurobrix.core.workspace import (
     weight_reader as _weight_reader, apply_host_mmap_threshold, apply_host_huge_pages,

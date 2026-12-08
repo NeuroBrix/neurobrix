@@ -1,6 +1,6 @@
 """The compiled engine's paged KV cache (state engine step 2, docs/design/state-engine.md §4.3.1).
 
-Mirror of nbxtensor/memory/paged_kv.py with the compiled engine's raw allocation: per layer a K pool and a V pool
+Mirror of the Triton engine's paged cache with the compiled engine's raw allocation: per layer a K pool and a V pool
 `[num_pages, kv_heads, page_tokens, D]` (torch tensors on the device that layer's attention runs on — a model split
 across cards keeps each layer's state on its card), one PagePool and one PageTable per sequence (the PyTorch branch's
 own page bookkeeping, neurobrix/pytorch/kv_pages.py: the library's rules, never the library, red line R34).
@@ -35,8 +35,8 @@ class PagedKVCache:
         self.v_pools: Dict[int, torch.Tensor] = {}
         self.lens: Dict[int, int] = {}
         self._seq_len = 0
-        # the mid-decode spill (R30 mirror of nbxtensor memory/paged_kv): at most `card_pages` pages per sequence on the
-        # card, the oldest written pages moved to `host_spill` (nbxtensor memory/host_spill.HostSpill) past them; the
+        # the mid-decode spill (R30 mirror of the Triton engine's): at most `card_pages` pages per sequence on the
+        # card, the oldest written pages moved to `host_spill` (pytorch/kv_host_tier.HostSpill) past them; the
         # first `spilled` positions live there and the page tables count the card's positions from it
         self.card_pages = 0
         self.host_spill = None
@@ -222,7 +222,7 @@ class PagedKVCache:
             vs.append(vp[pages].permute(1, 0, 2, 3).reshape(vp.shape[1], positions, vp.shape[3]))
         return torch.stack(ks), torch.stack(vs)
 
-    # -- the host tier's protocol (nbxtensor.memory.kv_host_tier / kv_host_pages; one sequence: a serving session) ----
+    # -- the host tier's protocol (pytorch/kv_host_tier; one sequence: a serving session) ----------------------------
     def tier_layout(self):
         """(layers, K page bytes, V page bytes) of one page index, once every layer's pools exist."""
         if len(self.k_pools) != self.config.num_layers:

@@ -36,7 +36,17 @@ from neurobrix.pytorch.prism import solver as _solver_mod
 from neurobrix.pytorch.prism.loader import load_profile
 from neurobrix.pytorch.prism.solver import PrismSolver
 
-logging.disable(logging.WARNING)
+
+@pytest.fixture(autouse=True)
+def _no_warnings_while_planning():
+    """The planner's warnings silenced for this module's tests only, the process's setting restored after: a
+    `logging.disable` at module level ran at collection and silenced every WARNING of every later test in the
+    process (the uncertified-profile warnings a runtime test asserts were emitted read '' in a full run)."""
+    previous = logging.root.manager.disable
+    logging.disable(logging.WARNING)
+    yield
+    logging.disable(previous)
+
 
 APPLE = "default-9f169c79"          # the Mac's generated profile, carried here as a fixture
 

@@ -110,8 +110,8 @@ for name in [m for m in sys.modules if blocked(m)]:
     del sys.modules[name]
 class Closed(importlib.abc.MetaPathFinder):
     def find_spec(self, name, path=None, target=None):
-        if blocked(name):
-            raise ImportError("CLOSED: " + name)
+        if blocked(name):   # absent, as a module not installed is: torch's start-up asks find_spec("triton")
+            raise ModuleNotFoundError("CLOSED: " + name, name=name)
 sys.meta_path.insert(0, Closed())
 for module in sys.argv[1:]:
     importlib.import_module(module)

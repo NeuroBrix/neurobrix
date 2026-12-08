@@ -61,7 +61,8 @@ def fresh_home(tmp_path, monkeypatch):
     import neurobrix.processors as PR
     monkeypatch.setattr(U, "find_model", lambda name: container_dir)
     monkeypatch.setattr(N.NBXContainer, "load", staticmethod(lambda p: NS(
-        _cache_path=container_dir, get_manifest=lambda: {"family": "llm"}, get_neural_components=lambda: [])))
+        _cache_path=container_dir, cache_path=container_dir, has_preloaded_plan_metadata=False,
+        get_manifest=lambda: {"family": "llm"}, get_neural_components=lambda: [])))
     planned = []
     for side in sides:
         L = importlib.import_module(f"neurobrix.{side}.prism.loader")

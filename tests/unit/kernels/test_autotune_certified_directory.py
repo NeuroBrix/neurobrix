@@ -369,7 +369,7 @@ def test_the_validated_file_is_read_from_its_compiled_index_until_its_sources_ch
     # The supervisor's decision (2026-11-06 10:46): JSON stays the source; the first launch after a change validates once
     # and writes a binary index per memory class keyed by the fingerprint of what it read; later launches read the index.
     # What this does if the index were wrong: a second parse of the source, an index served after its source changed,
-    # another class's entry served, a corrupt index read — red.
+    # one class's index read for another, a corrupt index read — red.
     from nbxtensor.ops import certified_index as CI
     path = _write(root, {C.key_repr(KEY): _entry()})
     assert C.lookup(KERNEL, _Tuner(), KEY, memory_gb=16) is not None
@@ -381,7 +381,10 @@ def test_the_validated_file_is_read_from_its_compiled_index_until_its_sources_ch
     monkeypatch.setattr(C, "_load", lambda *a, **k: (parsed.append(a), real(*a, **k))[1])
     assert C.lookup(KERNEL, _Tuner(), KEY, memory_gb=16)["config"]["num_warps"] == 4
     assert parsed == []                                              # read from the index, the JSON not parsed
-    assert C.lookup(KERNEL, _Tuner(), KEY, memory_gb=32) is None     # the 32 GB class has no entry: its own index
+    # the 32 GB class holds no proof of its own and is served the 16 GB one (one profile is one die at one clock: the
+    # library's `serving_heads`, owner 2026-12-05), through its own index, built beside the 16 GB class's
+    assert C.lookup(KERNEL, _Tuner(), KEY, memory_gb=32)["config"]["num_warps"] == 4
+    assert sorted(p.name.split(".")[2] for p in CI.directory().rglob("*.idx")) == ["16g", "32g"]
     C.reset()
     _write(root, {C.key_repr(KEY): _entry(config={"kwargs": {"BLOCK_M": 32, "BLOCK_N": 64, "BLOCK_K": 32, "GROUP_M": 8},
                                                   "num_warps": 2, "num_stages": 2, "num_ctas": 1, "maxnreg": None})})

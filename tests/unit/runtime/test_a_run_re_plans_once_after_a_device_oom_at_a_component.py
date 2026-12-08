@@ -102,7 +102,7 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
                            record_growth=lambda: log.append("record") or 10033.0, solve=solve,
                            **({"persistent": persistent} if persistent is not None else {}),
                            consented=consented, consent=consent)
-    kept, E._release_device_memory = E._release_device_memory, lambda mode, device, **k: release(device)
+    kept, E._release_device_memory = E._release_device_memory, lambda *a, **k: release(a[-1])   # (device) / (mode, device)
     try:
         for comp in ("text_encoder", "transformer", "vae"):
             ex._execute_component(comp, "forward", None)

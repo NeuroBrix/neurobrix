@@ -123,7 +123,7 @@ class TritonAttentionInterceptor:
         explicit on the bound method below.
         """
         from nbxtensor.memory.paged_kv import keys_seq_major, one_head_per_group
-        from nbxtensor.ops.attention_wrappers import scaled_dot_product_attention_wrapper
+        from nbxtensor.nn.functional import scaled_dot_product_attention
 
         if layer_idx < 0:
             layer_idx = self._call_count % self.cache.num_layers
@@ -149,13 +149,20 @@ class TritonAttentionInterceptor:
             # Store in cache for decode: into the paged cache's pages, granted for the request
             self.cache.prefill(layer_idx, k_for_cache, v_for_cache)
 
-            # Run SDPA with full Q/K/V (graph-expanded, not cache)
-            if hasattr(q, '_dtype') and hasattr(k, '_dtype') and q._dtype != k._dtype:
-                k = k.to(q._dtype)
-                v = v.to(q._dtype)
-            return scaled_dot_product_attention_wrapper(
+            # Run SDPA with full Q/K/V (graph-expanded, not cache), aligned to cache dtype
+            # (mirrors pytorch/core/runtime/graph/kv_cache_wrapper.py:375-379 and the
+            # docstring above: Flash Attention works in fp16/bf16, not fp32; prefill
+            # uses is_causal=True with attn_mask=None so no mask cast is needed).
+            target_dtype = self.cache.dtype
+            if q.nbx_dtype != target_dtype:
+                q = q.to(target_dtype)
+            if k.nbx_dtype != target_dtype:
+                k = k.to(target_dtype)
+            if v.nbx_dtype != target_dtype:
+                v = v.to(target_dtype)
+            return scaled_dot_product_attention(
                 q, k, v, attn_mask=None, dropout_p=dropout_p,
-                is_causal=True, scale=scale, k_pre_transposed=False)
+                is_causal=True, scale=scale)
 
         # GQA: un-expand K/V if needed
         if self._expanded_heads(q, k):
@@ -243,8 +250,8 @@ class TritonAttentionInterceptor:
             return table.narrow(int(dim), int(start), int(end - start) if end is not None else table.shape[int(dim)] - int(start))
         pos = self._device_positions(int(start), int(end))
         if pos is not None:         # the rows gathered at the device's own length: a replayed step reads the live one
-            from nbxtensor.ops import index_wrappers as _iw
-            return _iw.index_select_wrapper(table, int(dim), pos)
+            import nbxtensor as nt
+            return nt.index_select(table, int(dim), pos)
         cache_len = self._position_offset
         return table.narrow(int(dim), cache_len + int(start), int(end - start))
 
@@ -258,27 +265,24 @@ class TritonAttentionInterceptor:
         if not self._device_len():
             return None
         lens = self.cache.lens
-        from nbxtensor.ops.dispatch import dispatch
-        from nbxtensor.ops import elementwise_wrappers as _ew
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
-        ar = dispatch("arange")(start, end, dtype=NBXDtype.int64)
-        return _ew.add(ar, lens[0].to(NBXDtype.int64))
+        import nbxtensor as nt
+        from nbxtensor import DType
+        ar = nt.arange(start, end, dtype=DType.int64)
+        return nt.add(ar, lens[0].to(DType.int64))
 
     def intercept_position_cumsum(self, x, dim=0, dtype=None):
         """Mirror of core kv_cache_wrapper.intercept_position_cumsum: the positions a decoder counts
         over its own sequence, the cache's length added at decode. R33-pure: the cumsum and add
-        wrappers of the kernel library."""
-        from nbxtensor.ops import wrappers as W
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-        from nbxtensor.ops import reduction_wrappers as _nbx_reduction_wrappers  # the family the moved names live in (M2 split)
-        out = _nbx_reduction_wrappers.cumsum_wrapper(x, int(dim), dtype)
+        doors of the tensor library."""
+        import nbxtensor as nt
+        out = nt.cumsum(x, int(dim), dtype=dtype)
         if self._is_prefill and self._chunk_start > 0:
-            return _nbx_elementwise_wrappers.add(out, self._chunk_start)   # a prefill chunk at a cached length
+            return nt.add(out, self._chunk_start)   # a prefill chunk at a cached length
         if self._is_prefill or self._position_offset <= 0:
             return out
         if self._device_len():
-            return _nbx_elementwise_wrappers.add(out, self.cache.lens[0].to(out.dtype))   # the device length, read by the launch
-        return _nbx_elementwise_wrappers.add(out, self._position_offset)
+            return nt.add(out, self.cache.lens[0].to(out.dtype))   # the device length, read by the launch
+        return nt.add(out, self._position_offset)
 
     def intercept_arange(self, *args, **kwargs):
         """Intercept aten::arange to fix RoPE positions during decode.
@@ -296,8 +300,8 @@ class TritonAttentionInterceptor:
         triton-sequential oracle (full-context recompute, correct arange) passed.
         R33-pure: returns NBXTensor through the library's public aten::arange handler.
         """
-        from nbxtensor.ops.dispatch import dispatch
-        _create_arange = dispatch("arange")
+        import nbxtensor as nt
+        _create_arange = nt.arange
         if self._is_prefill and self._chunk_start > 0 and args and all(isinstance(a, (int, float)) for a in args[:2]) \
                 and len(args) <= 2:
             # a prefill chunk at a cached length: the window shifted by it on the host (a prefill is never replayed)

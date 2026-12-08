@@ -18,9 +18,9 @@ from typing import Any, Callable, Dict, List, Optional
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
-from neurobrix.core.config import get_family_defaults, get_family_config, get_device_prefix
+from neurobrix.core.config import get_family_defaults, get_family_config
 from neurobrix.nbx.cache import ensure_extracted
-from neurobrix.core.flow import FlowContext, get_flow_handler
+from neurobrix.core.flow import FlowContext
 from neurobrix.core.flow.base import requests_speech
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.core.runtime.resolution.input_synthesizer import InputSynthesizer
@@ -68,20 +68,20 @@ class RuntimeExecutor:
     """
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
 
-    def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "compiled",
+    def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "triton",
                  keep_host_tier: bool = False):
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
             execution_plan: Prism PipelineExecutionPlan (contains allocations).
-            mode: Execution engine mode. One of:
-                  - "compiled" (default): PyTorch fused (CompiledSequence + cuDNN)
-                  - "sequential": PyTorch eager op-by-op
-                  - "triton": Triton-pure compiled (TritonSequence)
+            mode: Execution engine mode, one of the Triton branch's:
+                  - "triton" (default): Triton-pure compiled (TritonSequence)
                   - "triton_sequential": Triton-pure op-by-op (debug)
-                  See project guidelines "Execution Modes" section. The legacy value
-                  "native" is deprecated — use "sequential".
+                  A PyTorch mode is refused by name: it runs the PyTorch branch's own executor.
         """
+        if _branch_door.side_of(mode) != "triton":
+            raise RuntimeError(f"ZERO FALLBACK: the Triton branch's executor runs --triton and --triton-sequential; mode "
+                               f"{mode!r} runs the PyTorch branch's executor (chosen through neurobrix.branch_door)")
         self.pkg = runtime_package
         self.plan = execution_plan
         from neurobrix.core.workspace import adopt_load_ceiling
@@ -460,8 +460,8 @@ class RuntimeExecutor:
         family = self.pkg.manifest.get("family")
         if family is None:
             raise RuntimeError(
-                f"ZERO FALLBACK: 'family' missing in manifest.\n"
-                f"Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
+                "ZERO FALLBACK: 'family' missing in manifest.\n"
+                "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
             )
         family_defaults = get_family_defaults(family)
 
@@ -948,7 +948,7 @@ class RuntimeExecutor:
                                               _flag, default=None)
                     if _val is not None:
                         config = dict(config, **{_flag: _val})
-                # The Triton branch's copy: its zero-torch NBXTensor schedulers.
+                # The Triton branch's own zero-torch scheduler (the PyTorch branch's executor builds the torch one).
                 from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
                 self.modules[mod_name] = TritonSchedulerFactory.create(config)
             elif mod_type == "tokenizer":
@@ -1387,7 +1387,6 @@ class RuntimeExecutor:
         def leading(t):
             return int(t.shape[0]) if hasattr(t, "shape") and len(t.shape) > 0 else None
         joined: Dict[str, Any] = {}
-        single_out = None
         passes = fed // per_pass
         for k in range(passes):
             lo, hi = k * per_pass, (k + 1) * per_pass
@@ -1398,7 +1397,8 @@ class RuntimeExecutor:
             for key, y in items.items():
                 if leading(y) == per_pass:
                     if key not in joined:
-                        shape = list(y.shape); shape[0] = fed
+                        shape = list(y.shape)
+                        shape[0] = fed
                         joined[key] = empty_like_shape(y, shape)
                     joined[key][lo:hi] = y
                 elif key not in joined:

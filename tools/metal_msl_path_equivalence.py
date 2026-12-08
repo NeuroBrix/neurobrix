@@ -142,7 +142,7 @@ def run_kernel(runtime, library, name, block_size, x, w):
     six int scalars, then the float eps.
     """
     import Metal
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
+    import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.memory.allocator import DeviceAllocator
 
     batch_dim, feat_dim = x.shape

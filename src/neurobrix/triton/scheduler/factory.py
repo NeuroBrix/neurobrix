@@ -1,7 +1,7 @@
-"""Triton scheduler factory — zero-torch mirror of core/module/scheduler/factory.py.
+"""Triton scheduler factory — zero-torch mirror of pytorch/core/module/scheduler/factory.py.
 
 Maps the SAME config keys / _class_name aliases to the triton (NBXTensor)
-schedulers. The triton flows call this; the PyTorch flows call the core factory.
+schedulers. The triton flows call this; the PyTorch flows call the PyTorch branch's factory.
 Two totally separate factories, one config schema.
 """
 from .dpm_solver_pp import TritonDPMSolverPPScheduler
@@ -48,16 +48,16 @@ class TritonSchedulerFactory:
     @staticmethod
     def create(config: dict):
         name = config.get("_class_name") or config.get("scheduler") or "dpmsolver++"
-        # Flow-matching Euler -> separate triton FlowEuler (NOT DPM++): the core
+        # Flow-matching Euler -> separate triton FlowEuler (NOT DPM++): the PyTorch
         # factory maps FlowMatchEulerDiscreteScheduler to the FlowEuler algorithm,
         # so the triton mirror must too (different algorithm; routing it to DPM++
-        # would change Sana/Flex output). Matches core/module/scheduler/factory.py.
+        # would change Sana/Flex output). Matches pytorch/core/module/scheduler/factory.py.
         from neurobrix import branch_door
         if branch_door.chosen() == "pytorch":
             raise RuntimeError(
                 f"BRANCH REFUSED: TritonSchedulerFactory builds the Triton branch's schedulers and this "
                 f"process runs the PyTorch branch; its schedulers come from "
-                f"neurobrix.core.module.scheduler.factory.SchedulerFactory ({name!r} asked).")
+                f"neurobrix.pytorch.core.module.scheduler.factory.SchedulerFactory ({name!r} asked).")
         if name in _FLOW_EULER:
             return TritonFlowEulerScheduler(config)
         cls = _ALIASES.get(name)

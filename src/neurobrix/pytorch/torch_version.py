@@ -13,6 +13,12 @@ none, the first triton with a wheel for it.
 """
 from __future__ import annotations
 
+import importlib
+import importlib.util
+import sysconfig
+from pathlib import Path
+from typing import Optional
+
 #: the release (no local label) of the torch the PyTorch branch is validated with
 VALIDATED_TORCH = "2.14.0"
 
@@ -35,3 +41,25 @@ def require_validated_torch() -> None:
             f"ZERO FALLBACK: this engine is validated with torch {VALIDATED_TORCH}, no other; this environment has "
             f"torch {torch.__version__}: run `neurobrix setup --branch pytorch` to install the validated "
             f"torch=={VALIDATED_TORCH} build matched to your OS, GPU, and driver")
+
+
+def find_torch_lib_dir() -> Optional[Path]:
+    """Locate the engine environment's `torch/lib` directory without importing `torch`."""
+    importlib.invalidate_caches()
+    spec = importlib.util.find_spec("torch")
+    if spec is not None:
+        if spec.submodule_search_locations:
+            candidate = Path(list(spec.submodule_search_locations)[0]) / "lib"
+            if candidate.is_dir():
+                return candidate
+        if spec.origin:
+            candidate = Path(spec.origin).resolve().parent / "lib"
+            if candidate.is_dir():
+                return candidate
+    for key in ("platlib", "purelib"):
+        base = sysconfig.get_paths().get(key)
+        if base:
+            candidate = Path(base) / "torch" / "lib"
+            if candidate.is_dir():
+                return candidate
+    return None

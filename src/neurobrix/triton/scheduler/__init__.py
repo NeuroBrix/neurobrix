@@ -10,6 +10,6 @@ point with the PyTorch path is the CLI entry + coordinator executor).
 Mirror map (PyTorch -> Triton):
   core/module/scheduler/diffusion/dpm_solver_pp.py -> dpm_solver_pp.py
   core/module/scheduler/flow/flow_euler.py         -> flow_euler.py
-  core/module/scheduler/factory.py                 -> factory.py
+  pytorch/core/module/scheduler/factory.py         -> factory.py
 """
 from .factory import TritonSchedulerFactory  # noqa: F401

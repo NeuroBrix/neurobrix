@@ -176,7 +176,11 @@ def _piece(torch, lp, graph, mode, compute, narrow):
 def test_the_triton_figure_is_the_bytes_the_triton_decode_keeps(compute, monkeypatch):
     torch = pytest.importorskip("torch")
     from nbxtensor.tensor import NBXTensor
-    monkeypatch.setattr(NBXTensor, "from_numpy", staticmethod(lambda arr, dtype=None, device=None: NS(arr=arr)))
+    from nbxtensor.dtype.nbx_dtype import parse_dtype
+    def _fake_from_numpy(arr, dtype=None, device=None):
+        dt = parse_dtype(dtype if dtype is not None else arr.dtype.name)
+        return NS(arr=arr, nbx_dtype=dt, to=lambda target: NS(arr=arr, nbx_dtype=target))
+    monkeypatch.setattr(NBXTensor, "from_numpy", staticmethod(_fake_from_numpy))
     lp, _sv = _branch("triton")
     g = _real_graph(torch)
     ex = _piece(torch, lp, g, "triton", compute, narrow=False)

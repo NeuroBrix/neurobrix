@@ -41,6 +41,7 @@ from neurobrix.triton.prism.per_card_kv import (
     per_card_kv_accounting, plan_bounded_cards, serialize_plan_kv_dict,
 )
 from neurobrix.triton.prism import owed_facts as OF
+from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.triton.prism import load_ceiling
 from neurobrix.triton.prism import slow_plan as SP
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
@@ -66,7 +67,7 @@ class PlanNotComputable(RuntimeError):
 
 
 from neurobrix.triton.prism.memory_estimator import compute_dtype_factor
-from neurobrix.core.config import get_prism_defaults
+from neurobrix.core.config import engine_facts, get_prism_defaults
 from nbxtensor.dtype import itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from nbxtensor.ops import tiling_sizes as _ts
@@ -1542,8 +1543,8 @@ class PrismSolver:
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
             component_dtypes=getattr(self, "_component_dtypes", None), target_dtype=getattr(self, "_target_dtype_str", None),
-            exclude=exclude, holding=holding, single_component_only=single_component_only,
-            layer_stream_host_held=layer_stream_host_held, stream_partitions=getattr(self, "_layer_stream_partitions", None))
+            exclude=exclude, holding=holding, single_component_only=single_component_only, layer_stream_host_held=layer_stream_host_held,
+            stream_partitions=getattr(self, "_layer_stream_partitions", None), stream_graphs=getattr(self, "_layer_stream_cut_graphs", None))
 
     def _place_discrete_experts(self, container, plan, name: str, alloc, devices, mult: float, profile) -> None:
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
@@ -5311,17 +5312,14 @@ class PrismSolver:
             if dev.has_unified_memory:
                 return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(dev.memory_mb),
                                      source="census shadow: the profile's capacity")
-            # a dedicated card in the shadow: the card AS A RUN READS IT, from the profile's measured runtime facts —
-            # the plan the census derives keys from is the plan the run makes (rule 4: the coverage check's plan)
+            # the card AS A RUN READS IT (its profile's runtime facts): the census plans what the run plans (rule 4)
             total, ctx = getattr(dev, "runtime_total_mb", None), getattr(dev, "runtime_context_mb", None)
             if total is None or ctx is None:
-                raise RuntimeError(
+                raise ProfileFactMissing(
                     f"ZERO FALLBACK: the census shadow plans {dev.get_device_string()} as a run reads it, and the profile "
-                    f"carries no measured runtime_total_mb / runtime_context_mb for it (the profile is generated with them "
-                    f"by autodetect on the machine; a run reads them live)")
-            return DeviceReading(kind="device", capacity_mb=float(total), free_mb=float(total) - float(ctx),
-                                 own_context_mb=float(ctx), measured=True,
-                                 source="census shadow: the profile's measured runtime total and context")
+                    f"carries no measured runtime_total_mb / runtime_context_mb for it: {CONTEXT_REMEDY}")
+            return DeviceReading(kind="device", **engine_facts.declared_card_reading(
+                dev, float(total), "census shadow", ProfileFactMissing, CONTEXT_REMEDY))
         if dev.has_unified_memory:
             free = float(host.available_mb) if getattr(host, "measured", False) else float(capacity)
             # A plan taken under a PROFILE may not assume more host memory than that profile
@@ -5384,8 +5382,7 @@ class PrismSolver:
                 raise ProfileFactMissing(
                     f"ZERO FALLBACK: the hardware profile declares no runtime_context_mb (nor runtime_total_mb) for "
                     f"{dev.get_device_string()} — the runtime's own context on that card, which a plan for it must leave "
-                    f"free. A profile generated on the machine carries both (delete it and run without --hardware to "
-                    f"regenerate it), or add the two measured figures to the profile's device entry")
+                    f"free: {CONTEXT_REMEDY}")
             if ctx is not None and r.measured and r.own_context_mb < float(ctx):
                 missing = float(ctx) - r.own_context_mb
                 r = dataclasses.replace(r, own_context_mb=float(ctx), free_mb=max(0.0, r.free_mb - missing))
@@ -5396,9 +5393,9 @@ class PrismSolver:
                 over = r.capacity_mb - float(total)
                 r = dataclasses.replace(r, capacity_mb=float(total), free_mb=max(0.0, r.free_mb - over))
             return r
-        except NoGpuRuntime:              # a plan for a target profile on a host with no GPU runtime: its card, unmeasured
-            return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(capacity),
-                                 measured=False, source="no GPU runtime on this host: the profile's capacity, unmeasured")
+        except NoGpuRuntime:              # a target profile planned on a host with no GPU runtime: its card as declared
+            return DeviceReading(kind="device", **engine_facts.declared_card_reading(
+                dev, capacity, "no GPU runtime on this host", ProfileFactMissing, CONTEXT_REMEDY))
 
     @staticmethod
     def _less_the_system_share(profile, installed: float) -> float:
@@ -7772,7 +7769,7 @@ class PrismSolver:
         "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
         "_tiling_declined_by_rung", "_arena_declined", "_tiling_rung_figure", "_input_config",
         "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
-        "_layer_stream_partitions", "_layer_stream_graphs", "_layer_stream_moe",
+        "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
         "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes",
         "_layer_stream_constant_bytes", "_lifecycle_transient", "_request_sizing",
         "_unified_rung_cap_mb", "_layer_stream_orders", "_layer_stream_cost",
@@ -9300,7 +9297,9 @@ class PrismSolver:
 
         # What each streamed component actually holds, recorded so the
         # accounting sees the same number the executor will.
-        self._layer_stream_partitions = partitions
+        # with the graphs the pieces were cut on (the branch's normalized graph: its fused ops are the ones they name),
+        # which the host ledger prices their decoded constants on
+        self._layer_stream_partitions, self._layer_stream_cut_graphs = partitions, {n: _normalized[n] for n in partitions}
         self._layer_stream_graphs = fingerprints
         self._layer_stream_orders = orders
         self._layer_stream_moe = {k: v for k, v in moe_declared.items() if k in partitions}

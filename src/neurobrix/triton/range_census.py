@@ -10,10 +10,10 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.ops import elementwise_wrappers, reduction_wrappers
+import nbxtensor as nt
+from nbxtensor import DType
 
-_FLOATING = (NBXDtype.float16, NBXDtype.bfloat16, NBXDtype.float32, NBXDtype.float64)
+_FLOATING = (DType.float16, DType.bfloat16, DType.float32, DType.float64)
 
 
 def observe(census, op_uid: str, result: Any) -> None:
@@ -25,16 +25,16 @@ def observe(census, op_uid: str, result: Any) -> None:
     if not (hasattr(result, "nbx_dtype") and hasattr(result, "data_ptr")):
         return
     x = result
-    if getattr(x, "_numel", None) == 0 or 0 in list(x.shape):
+    if x.numel() == 0 or 0 in list(x.shape):
         return
     if getattr(x, "is_complex", lambda: False)():
         x = x.view_as_real()
     if x.nbx_dtype not in _FLOATING:
         return
-    a = elementwise_wrappers.abs_wrapper(x)
-    m = float(reduction_wrappers.amax_wrapper(a).item())
+    a = nt.abs(x)
+    m = float(nt.amax(a).item())
     nonfinite = not math.isfinite(m)
     if nonfinite:
-        m = float(reduction_wrappers.amax_wrapper(
-            elementwise_wrappers.nan_to_num_wrapper(a, nan=0.0, posinf=0.0, neginf=0.0)).item())
+        m = float(nt.amax(
+            nt.nan_to_num(a, nan=0.0, posinf=0.0, neginf=0.0)).item())
     census.observe_host(op_uid, m, nonfinite)

@@ -23,6 +23,7 @@ from neurobrix.cli.utils import find_model, refuse_unread_flags, plan_why_unsaid
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
 from neurobrix import branch_door as _branch_door
+from neurobrix.nbx.completeness import whole_manifest
 
 
 def _rt(name, args, container, family, **kw):
@@ -673,8 +674,8 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         is_oom = lambda x: isinstance(x, torch.OutOfMemoryError) or any(m in str(x) for m in marks)
         record = lambda: _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
     else:
-        DeviceOOMError = _branch_door.library("nbxtensor.memory.allocator", "DeviceOOMError")
-        is_oom = lambda x: isinstance(x, DeviceOOMError)
+        OutOfDeviceMemory = _branch_door.library("nbxtensor.errors", "OutOfDeviceMemory")
+        is_oom = lambda x: isinstance(x, OutOfDeviceMemory)
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
 
     def solve(declined=()):
@@ -797,7 +798,7 @@ def plan_container(
     from neurobrix.processors import open_declared
 
     container = container_or_path if isinstance(container_or_path, NBXContainer) else NBXContainer.load(str(container_or_path))
-    manifest = container.get_manifest() or {}
+    manifest = whole_manifest(container)        # a partial install is refused by name before any plan
     label = model_label or manifest.get("model_name") or str(container.cache_path)
     family = manifest.get("family")
     if family is None:

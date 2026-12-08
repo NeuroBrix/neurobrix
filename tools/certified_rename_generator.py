@@ -14,7 +14,6 @@ import argparse, json, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import neurobrix  # noqa: E402,F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
 from nbxtensor.ops import autotune_certified as C  # noqa: E402
 
 
