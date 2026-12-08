@@ -94,11 +94,11 @@ def _cuda() -> bool:
 @pytest.mark.skipif(not _cuda(), reason="the Triton kind lives on a card")
 def test_the_join_is_the_run_s_own_tensor_kind():
     from neurobrix.core.runtime.executor import RuntimeExecutor as Executor
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     fake = _Fake()
-    x = NBXTensor.from_numpy(torch.arange(2 * 3, dtype=torch.float32).view(2, 3).numpy()).to_cuda()
+    x = Tensor.from_numpy(torch.arange(2 * 3, dtype=torch.float32).view(2, 3).numpy()).to_cuda()
     out = Executor._run_in_item_passes(fake, "enc", "pre_loop", None, {"x": x, "count": 1}, fed=2, per_pass=1)
-    assert isinstance(out["out"], NBXTensor)
+    assert isinstance(out["out"], Tensor)
     assert torch.equal(torch.from_numpy(out["out"].numpy()), torch.arange(6, dtype=torch.float32).view(2, 3) * 2)
 
 

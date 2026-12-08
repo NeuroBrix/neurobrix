@@ -226,12 +226,12 @@ def _gpu():
 @pytest.mark.skipif(not _gpu(), reason="needs a device")
 @pytest.mark.parametrize("req", REQUESTS)
 def test_the_triton_restore_is_the_vendors(req):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
     br = _binned(req)
     rng = np.random.default_rng(req[0] * 7919 + req[1])
     host = rng.standard_normal((1, 3, *br.binned)).astype(np.float32)
-    image = NBXTensor.from_numpy(host)                     # on the device
+    image = Tensor.from_numpy(host)                     # on the device
     resolved = {"vae.output_0": image}
     TritonIterativeProcessHandler._restore_requested_resolution(_handler(br, resolved), ["vae"])
     got = np.asarray(resolved["vae.output_0"].numpy(), dtype=np.float64)
@@ -253,12 +253,12 @@ def test_the_triton_restore_is_the_vendors(req):
 @pytest.mark.skipif(not _gpu(), reason="needs a device")
 @pytest.mark.parametrize("req", VIDEO_REQUESTS)
 def test_the_triton_restore_of_a_video_is_the_vendors(req):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
     br = _binned_video(req)
     rng = np.random.default_rng(req[0] * 131 + req[1])
     host = rng.standard_normal((1, 3, 5, *br.binned)).astype(np.float32)
-    resolved = {"vae.output_0": NBXTensor.from_numpy(host)}
+    resolved = {"vae.output_0": Tensor.from_numpy(host)}
     TritonIterativeProcessHandler._restore_requested_resolution(_handler(br, resolved), ["vae"])
     got = np.asarray(resolved["vae.output_0"].numpy(), dtype=np.float64)
     want = _vendor_video_resize_and_crop_tensor(torch.from_numpy(host), req[1], req[0]).double().numpy()

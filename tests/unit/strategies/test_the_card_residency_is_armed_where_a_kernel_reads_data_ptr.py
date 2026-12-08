@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from nbxtensor.backend import capabilities as cap
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from neurobrix.triton.strategies import expert_store as strategy
 
 
@@ -22,7 +22,7 @@ def _store(in_place=False, trace=None):
     return SimpleNamespace(in_place=in_place, trace=trace)
 
 
-def _like(dtype=NBXDtype.float16):
+def _like(dtype=DType.float16):
     return (SimpleNamespace(_dtype=dtype),)
 
 
@@ -49,7 +49,7 @@ def test_a_copying_half_precision_triton_store_arms_the_card_residency_only_wher
     (False, _store(), _like()),                              # the PyTorch engine
     (True, _store(in_place=True), _like()),                  # nothing is copied: no slot to keep on the card
     (True, _store(trace=object()), _like()),                 # the routing's reuse curve is still being recorded
-    (True, _store(), _like(NBXDtype.float32)),               # the decode band is the half-precision one
+    (True, _store(), _like(DType.float32)),               # the decode band is the half-precision one
 ])
 def test_the_other_conditions_stand_as_they_were(monkeypatch, is_triton, store, like):
     monkeypatch.setattr(cap._rt, "gpu_backend", lambda: "cuda")

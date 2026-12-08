@@ -62,13 +62,13 @@ def _gpu():
 @pytest.mark.skipif(not _gpu(), reason="page-locked memory needs the device runtime")
 def test_host_weights_share_one_pinned_block_that_outlives_the_load():
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from nbxtensor.memory.memory_pool import HostPinnedArena
     rng = np.random.default_rng(1)
     raws = [rng.integers(0, 2 ** 16, size=(64, 33), dtype=np.uint64).astype(np.uint16) for _ in range(5)]
     before = len(DeviceAllocator._host_pinned_ptr_size)
     arena = HostPinnedArena(sum(-(-r.size * 2 // 256) * 256 for r in raws))
-    ts = [_stage(r.tobytes(), r.shape, NBXDtype.bfloat16, NBXDtype.float16, arena) for r in raws]
+    ts = [_stage(r.tobytes(), r.shape, DType.bfloat16, DType.float16, arena) for r in raws]
     arena.pin()                     # the loader's order: every weight written, then the block page-locked once
     assert len(DeviceAllocator._host_pinned_ptr_size) == before + 1, "a pinned block per weight"
     del arena

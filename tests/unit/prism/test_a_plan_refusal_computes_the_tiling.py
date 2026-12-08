@@ -8,7 +8,7 @@ The case that forced it is the Mac's, handed over 2026-09-18: `real-esrgan-x8` a
 1024x1024 — the reproducer the adaptive-memory design is written against —
 **refused at PLAN TIME in one second, before any allocation**, with 17237 MB
 planned against 12598 MB available, of which 16.4 GB is activations and 32 MB is
-weights. A controller hung on `DeviceOOMError` never fires there, because nothing
+weights. A controller hung on `OutOfDeviceMemory` never fires there, because nothing
 is ever allocated. And four tiles then rendered it by hand on that machine in
 194 s, with an 8192x8192 artefact judged and its seam at +2.07 sigma.
 

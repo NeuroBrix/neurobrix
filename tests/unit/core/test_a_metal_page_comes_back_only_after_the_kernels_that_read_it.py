@@ -77,7 +77,7 @@ def test_a_page_a_running_kernel_reads_is_rewritten_only_after_it():
     import triton.language as tl
     from nbxtensor.backend.launcher import launch
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     @triton.jit
     def _slow_copy(src_ptr, out_ptr, steps, BLOCK: tl.constexpr):
@@ -87,8 +87,8 @@ def test_a_page_a_running_kernel_reads_is_rewritten_only_after_it():
             x = x * 0.5 + 1.0                        # 2.0 after enough steps: the time a kernel takes to run
         tl.store(out_ptr + off, tl.load(src_ptr + off) + x - 2.0)
 
-    page = NBXTensor.from_numpy(np.full(_N, 7.0, dtype=np.float32))
-    out = NBXTensor.from_numpy(np.zeros(_N, dtype=np.float32))
+    page = Tensor.from_numpy(np.full(_N, 7.0, dtype=np.float32))
+    out = Tensor.from_numpy(np.zeros(_N, dtype=np.float32))
     launch(_slow_copy, (_N // _BLOCK,), page, out, 8, BLOCK=_BLOCK)                    # compiled
     launch(_slow_copy, (_N // _BLOCK,), page, out, 200000, BLOCK=_BLOCK)               # still running on return
     refill = np.full(_N, -1.0, dtype=np.float32)

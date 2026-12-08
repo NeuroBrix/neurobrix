@@ -9,11 +9,11 @@ one-pass prompt longer than the card (each refused by the library's cache), spil
 import numpy as np
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.memory.host_spill import HostSpill
 from nbxtensor.memory.paged_kv import PagedKVCache
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 LAYERS, HK, H, D, PT, HID, POSITIONS = 2, 2, 8, 64, 64, 16, 512
 #: the Dell's figures (Qwen2.5-Coder-7B, gate 1393, turn 2): 28 query heads, 4 KV heads of 128, pages of 64 — the
@@ -28,7 +28,7 @@ def _accelerator():
 
 
 def _dev(a):
-    return NBXTensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
 
 
 class _Graph:
@@ -53,7 +53,7 @@ class _Graph:
         for layer in range(LAYERS):
             q, k, v = (_dev(t[layer][:, :, pos]) for t in (self.q, self.k, self.v))
             if self.w._whole_pages:
-                out = self.w._prefill_over_pages(q, k, v, k, v, False, layer, 0.0, self.d ** -0.5).to(NBXDtype.float32)
+                out = self.w._prefill_over_pages(q, k, v, k, v, False, layer, 0.0, self.d ** -0.5).to(DType.float32)
                 out = out.numpy()
                 for i in range(self.w._chunk_real):
                     self.got[(layer, self.w._chunk_start + i)] = out[0, :, i].astype(np.float64)
@@ -79,7 +79,7 @@ class _Graph:
 def _session(card_pages: int, seed: int, h: int = H, hk: int = HK, d: int = D):
     from neurobrix.triton.kv_cache import TritonAttentionInterceptor
     from neurobrix.triton.session import TritonLMSession
-    cache = PagedKVCache(LAYERS, hk, d, d, max_cache_len=100000, dtype=NBXDtype.float16, page_tokens=PT,
+    cache = PagedKVCache(LAYERS, hk, d, d, max_cache_len=100000, dtype=DType.float16, page_tokens=PT,
                                async_release=False, initial_cache_len=PT, card_pages=card_pages,
                                host_spill=HostSpill(LAYERS, hk, d, d, 1 << 30))
     w = TritonAttentionInterceptor(cache, h)

@@ -53,11 +53,11 @@ def test_a_rebind_lands_in_the_pass_store():
 
 def test_a_view_of_an_evicted_weight_is_copied_out(needs_device):
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     view = SequentialWeightView(*_graph())
-    w = NBXTensor.from_numpy(np.arange(6, dtype=np.float32).reshape(2, 3))
+    w = Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(2, 3))
     alias = w.t()
-    other = NBXTensor.from_numpy(np.ones((2, 2), np.float32))
+    other = Tensor.from_numpy(np.ones((2, 2), np.float32))
     store = {"param::model.layers.0.q.weight": w, "t1": alias, "t2": other}
     view.bind_store(store)
     assert view.materialize_slots_depending_on(["param::model.layers.0.q.weight"]) == 1

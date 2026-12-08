@@ -19,8 +19,8 @@ import pytest
 triton = pytest.importorskip("triton")
 import triton.language as tl  # noqa: E402
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor  # noqa: E402
+from nbxtensor import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.launcher import launch  # noqa: E402
 
@@ -48,8 +48,8 @@ BLOCK = 1024
 REPS = 8             # one shot can pass by luck; a lost ordering shows in a run
 
 
-def _stamped(value: int) -> NBXTensor:
-    t = NBXTensor.from_numpy(np.zeros(N, dtype=np.int32))
+def _stamped(value: int) -> Tensor:
+    t = Tensor.from_numpy(np.zeros(N, dtype=np.int32))
     launch(_stamp, (triton.cdiv(N, BLOCK),), t, value, N, BLOCK=BLOCK)
     return t
 
@@ -76,7 +76,7 @@ def test_our_blit_sees_what_the_kernel_just_wrote():
         # which made this assertion unfalsifiable rather than strict
         value = 0x2A5A0000 | rep
         src = _stamped(value)
-        dst = NBXTensor.from_numpy(np.zeros(N, dtype=np.int32))
+        dst = Tensor.from_numpy(np.zeros(N, dtype=np.int32))
         DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), N * 4, 3)   # 3 = D2D
         got = dst.numpy()
         bad = int((got != value).sum())
@@ -105,10 +105,10 @@ def test_their_kernel_sees_what_our_blit_just_wrote():
     for rep in range(REPS):
         value = 0x11110000 | rep
         # a source our blit will copy FROM, filled by the host
-        src = NBXTensor.from_numpy(np.full(N, value, dtype=np.int32))
+        src = Tensor.from_numpy(np.full(N, value, dtype=np.int32))
         # the buffer their kernel will read: written ONLY by our blit
-        mid = NBXTensor.from_numpy(np.zeros(N, dtype=np.int32))
-        out = NBXTensor.from_numpy(np.zeros(N, dtype=np.int32))
+        mid = Tensor.from_numpy(np.zeros(N, dtype=np.int32))
+        out = Tensor.from_numpy(np.zeros(N, dtype=np.int32))
         DeviceAllocator.memcpy(mid.data_ptr(), src.data_ptr(), N * 4, 3)  # 3 = D2D
         # No wait here on purpose: the drain inside the launch path is what
         # must make the blit visible to the kernel that reads `mid`.

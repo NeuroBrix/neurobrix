@@ -10,6 +10,7 @@ import pytest
 
 from nbxtensor import tensor as N
 import nbxtensor.memory.allocator as _nbx_allocator
+from nbxtensor.errors import OutOfDeviceMemory
 from nbxtensor.memory.pool import SegmentPool
 import nbxtensor.backend.runtime as _nbx_runtime
 
@@ -65,7 +66,7 @@ def test_a_malloc_past_the_rung_flushes_the_pool_and_the_held_bytes_stay_under_i
 def test_past_the_rung_with_nothing_to_flush_is_a_named_oom(rt, monkeypatch):
     DA.set_limit(1024 * MB)
     DA.alloc_device(600 * MB)
-    with pytest.raises(_nbx_allocator.DeviceOOMError, match="imposed limit: 724MB"):
+    with pytest.raises(OutOfDeviceMemory, match="imposed limit: 724MB"):
         DA.alloc_device(200 * MB)
 
 

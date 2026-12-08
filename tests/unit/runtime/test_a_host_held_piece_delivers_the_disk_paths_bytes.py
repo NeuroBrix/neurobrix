@@ -35,7 +35,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.convert import bf16_bits_to_f16, f32_to_bf16_bits
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 
 from nbxtensor.memory.host_pin import NO_BACKEND, PINNED, REFUSED, UNIFIED, UNSUPPORTED, HostPin
 
@@ -298,7 +298,7 @@ def triton(monkeypatch, tmp_path):
                            answer=pin_answer)
 
 
-@pytest.mark.parametrize("compute", [NBXDtype.float16, NBXDtype.bfloat16])
+@pytest.mark.parametrize("compute", [DType.float16, DType.bfloat16])
 def test_triton_a_held_piece_is_read_once_page_locked_in_one_buffer_and_lands_the_disk_path_s_bytes(triton, compute):
     t = triton
     disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, compute))
@@ -326,10 +326,10 @@ def test_triton_a_held_piece_is_read_once_page_locked_in_one_buffer_and_lands_th
 def test_triton_a_refused_pin_holds_pageable_same_bytes_said_once(triton, answer, caplog):
     t = triton
     t.answer[0] = answer
-    disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, NBXDtype.float16))
+    disk = t.landed(t.W.load_component_weights(t.root, COMP, 0, DType.float16))
     tier = HostHeldPieces(COMP, {"pieces": [0, 1], "pinned": [0, 1]})
     with caplog.at_level(logging.INFO, logger="neurobrix.core.runtime.host_held"):
-        got = [t.landed(t.W.held_component_weights(tier.pieces.get(i), t.root, COMP, 0, NBXDtype.float16, None, None))
+        got = [t.landed(t.W.held_component_weights(tier.pieces.get(i), t.root, COMP, 0, DType.float16, None, None))
                for i in (0, 1, 0, 1)]
     assert got == [disk] * 4 and len(t.reads) == 3 * len(STORED)
     assert len(t.pins) == 2 and not any(p.pinned for p in tier.pieces.values()) and tier.pinned_bytes() == 0
@@ -362,7 +362,7 @@ def test_triton_gathering_a_piece_never_holds_it_twice(monkeypatch):
     for i in range(count):
         raw = np.full(n, i + 1, dtype=np.uint8)       # a weight's own buffer, as the loader holds it
         weakref.finalize(raw, alive.discard, i)
-        dict.__setitem__(held, f"w{i}", (raw, (n,), NBXDtype.float16))
+        dict.__setitem__(held, f"w{i}", (raw, (n,), DType.float16))
     del raw
     answers = []
     monkeypatch.setattr(W, "pin_host_buffer",

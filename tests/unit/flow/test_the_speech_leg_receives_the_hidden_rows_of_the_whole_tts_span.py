@@ -127,7 +127,7 @@ def test_the_pytorch_branch_hands_the_speech_leg_the_rows_of_every_position(cach
     _check(received)
 
 
-class _T:   # the slice of NBXTensor the staged decode loop touches, over numpy
+class _T:   # the slice of Tensor the staged decode loop touches, over numpy
     def __init__(self, a):
         self.data = np.asarray(a)
 
@@ -163,7 +163,7 @@ def test_the_triton_branch_hands_the_speech_leg_the_rows_of_every_position(cache
     monkeypatch.setattr(tvlm, "CombinedSampler", lambda cfg: None)
     monkeypatch.setattr(tvlm, "_effective_sampling", lambda ctx, defaults: ({}, set()))
     monkeypatch.setattr(tvlm, "enforce_sampling_support", lambda *a, **k: None)
-    monkeypatch.setattr(tvlm, "NBXTensor", _T)
+    monkeypatch.setattr(tvlm, "Tensor", _T)
     _sampled(monkeypatch, tvlm)
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: _Cache() if cached else None)
 

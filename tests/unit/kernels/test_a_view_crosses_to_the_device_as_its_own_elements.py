@@ -1,4 +1,4 @@
-"""`NBXTensor.to_cuda` / `to_cuda_async` / `to_cpu` copy a view's OWN elements, whatever
+"""`Tensor.to_cuda` / `to_cuda_async` / `to_cpu` copy a view's OWN elements, whatever
 its layout.
 
 The copy is one memcpy of `nbytes` from `data_ptr()`. That is the view's bytes
@@ -30,7 +30,7 @@ import numpy as np
 import neurobrix  # the application: nbxtensor's host services
 import nbxtensor.memory.allocator as _nbx_allocator
 import nbxtensor.tensor as NT
-from nbxtensor.dtype.nbx_dtype import NBXDtype; from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType; from nbxtensor import Tensor
 
 keep = []
 def malloc(nbytes, dev_idx=None):
@@ -46,7 +46,7 @@ _nbx_allocator.DeviceAllocator.malloc_host_pinned = staticmethod(malloc)
 
 E, H, F = 3, 5, 4
 src = np.arange(E * H * 2 * F, dtype=np.float32).reshape(E, H, 2 * F)
-slab = NBXTensor.empty_cpu((E, H, 2 * F), NBXDtype.float32)
+slab = Tensor.empty_cpu((E, H, 2 * F), DType.float32)
 ctypes.memmove(slab.data_ptr(), src.ctypes.data, src.nbytes)
 
 def read(t):

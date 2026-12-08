@@ -53,7 +53,7 @@ def test_both_engines_add_the_same_pinned_noise(monkeypatch):
     torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.module.scheduler.diffusion.euler import EulerAncestralDiscreteScheduler
     from neurobrix.triton.scheduler.euler import TritonEulerAncestralDiscreteScheduler
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     rng = np.random.default_rng(1)
     sample = rng.standard_normal((1, 2, 4, 4)).astype(np.float32); eps = rng.standard_normal((1, 2, 4, 4)).astype(np.float32)
     c = EulerAncestralDiscreteScheduler(CFG); c.set_timesteps(4)
@@ -63,7 +63,7 @@ def test_both_engines_add_the_same_pinned_noise(monkeypatch):
     tr = TritonEulerAncestralDiscreteScheduler(CFG); tr.set_timesteps(4)
     _pin(monkeypatch, 5)
     try:
-        b = tr.step(NBXTensor.from_numpy(eps), int(c.timesteps[0]), NBXTensor.from_numpy(sample), return_dict=False)
+        b = tr.step(Tensor.from_numpy(eps), int(c.timesteps[0]), Tensor.from_numpy(sample), return_dict=False)
     except Exception as exc:                                             # the Triton scheduler needs a device for its ops
         pytest.skip(f"the Triton scheduler does not step on the host here: {type(exc).__name__}: {exc}")
     b = (b[0] if isinstance(b, (tuple, list)) else b).numpy()

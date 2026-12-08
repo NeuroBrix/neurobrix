@@ -7,7 +7,7 @@ removed; code common to both branches reaches the strategies of the branch it ru
 What this test does if the code is wrong:
 1. a module of the Triton strategies has no original, or lacks a function or class of its original. The only PyTorch
    modules without a twin are the PyTorch engine's own: `pinned_block.py` (its one registered host block, which the
-   Triton loader replaces by pinned NBXTensors) and `utils/` (reached by no Triton file). The twins drop no member;
+   Triton loader replaces by pinned Tensors) and `utils/` (reached by no Triton file). The twins drop no member;
    the members only a twin holds are named below, each with its reason;
 2. a module of the Triton strategies, imported in a process where torch and the PyTorch directory cannot be imported,
    fails or loads either;
@@ -31,9 +31,9 @@ TRITON_ONLY_MODULES = {"async_prefetch.py"}
 #: what only a Triton module holds, and why
 TRITON_ONLY = {
     "base.py": {"TritonStrategy"},                 # the base of every Triton strategy (the former triton/strategies/base.py)
-    "block_scatter.py": {"_nbx_device_str"},       # an NBXTensor's device read from `_device_idx`
+    "block_scatter.py": {"_nbx_device_str"},       # a Tensor's device read from `_device_idx`
     "lazy_sequential.py": {"_names_accelerator"},  # a device name read by nbxtensor's accelerator prefixes
-    "value_parking.py": {"_refuse_foreign"},       # a tensor that is no NBXTensor is refused by name
+    "value_parking.py": {"_refuse_foreign"},       # a tensor that is no Tensor is refused by name
 }
 
 

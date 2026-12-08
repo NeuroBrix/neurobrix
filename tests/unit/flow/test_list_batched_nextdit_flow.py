@@ -80,8 +80,8 @@ def _make_ctx(dag: dict, loop_extra: dict | None = None, comp_attrs: dict | None
     return SimpleNamespace(pkg=pkg, executors={"transformer": exec_obj})
 
 
-class _FakeNBXTensor:
-    """Minimal pure-numpy tensor mimicking NBXTensor methods (no torch)."""
+class _FakeTensor:
+    """Minimal pure-numpy tensor mimicking Tensor methods (no torch)."""
 
     nbx_dtype = "bfloat16"
 
@@ -98,19 +98,19 @@ class _FakeNBXTensor:
     def narrow(self, dim: int, start: int, length: int):
         sl = [slice(None)] * self._arr.ndim
         sl[dim] = slice(start, start + length)
-        return _FakeNBXTensor(self._arr[tuple(sl)])
+        return _FakeTensor(self._arr[tuple(sl)])
 
     def squeeze(self, dim: int):
-        return _FakeNBXTensor(np.squeeze(self._arr, axis=dim))
+        return _FakeTensor(np.squeeze(self._arr, axis=dim))
 
     def unsqueeze(self, dim: int):
-        return _FakeNBXTensor(np.expand_dims(self._arr, axis=dim))
+        return _FakeTensor(np.expand_dims(self._arr, axis=dim))
 
     def contiguous(self):
-        return _FakeNBXTensor(self._arr.copy())
+        return _FakeTensor(self._arr.copy())
 
     def __neg__(self):
-        return _FakeNBXTensor(-self._arr)
+        return _FakeTensor(-self._arr)
 
     @classmethod
     def from_numpy(cls, arr, dtype=None, device=None):
@@ -225,12 +225,12 @@ def test_apply_timestep_and_velocity_conventions():
     v = torch.tensor([1.0, -2.5])
     assert torch.equal(apply_velocity_sign(v, conv), torch.tensor([-1.0, 2.5]))
 
-    nbx_v = _FakeNBXTensor(np.array([1.0, -2.5], dtype=np.float32))
+    nbx_v = _FakeTensor(np.array([1.0, -2.5], dtype=np.float32))
     np.testing.assert_array_equal(apply_velocity_sign(nbx_v, conv).numpy(), np.array([-1.0, 2.5], dtype=np.float32))
 
 
 # ---------------------------------------------------------------------------
-# 3. Caption trimming (PyTorch + NBXTensor narrow path)
+# 3. Caption trimming (PyTorch + Tensor narrow path)
 # ---------------------------------------------------------------------------
 
 def test_trim_caption_embedding_torch_and_nbx_match():
@@ -239,7 +239,7 @@ def test_trim_caption_embedding_torch_and_nbx_match():
     mask_arr = np.array([[1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]], dtype=np.int64)
 
     t_out = trim_caption_embedding(torch.from_numpy(arr), torch.from_numpy(mask_arr))
-    n_out = trim_caption_embedding(_FakeNBXTensor(arr), _FakeNBXTensor(mask_arr))
+    n_out = trim_caption_embedding(_FakeTensor(arr), _FakeTensor(mask_arr))
 
     assert len(t_out) == 1 and len(n_out) == 1
     assert tuple(t_out[0].shape) == (5, 16)
@@ -594,21 +594,21 @@ def test_repeat_timestep_scalar_on_torch_and_nbx(monkeypatch, count):
     assert tuple(t_bf16.shape) == (count,)
     assert torch.allclose(t_bf16, torch.full((count,), 1.0, dtype=torch.float32))
 
-    # Fake NBXTensor state (pure numpy, no GPU)
-    nbx_state = _FakeNBXTensor(np.zeros((1, 4, 4, 4), dtype=np.float32))
+    # Fake Tensor state (pure numpy, no GPU)
+    nbx_state = _FakeTensor(np.zeros((1, 4, 4, 4), dtype=np.float32))
     t_nbx = _repeat_timestep(0.25, count, state=nbx_state)
-    assert isinstance(t_nbx, _FakeNBXTensor)
+    assert isinstance(t_nbx, _FakeTensor)
     assert tuple(t_nbx.shape) == (count,)
     assert t_nbx.numpy().dtype == np.float32
     np.testing.assert_allclose(t_nbx.numpy(), np.full((count,), 0.25, dtype=np.float32))
 
-    # NBXTensor-shaped object without class from_numpy delegates to nbxtensor.tensor.NBXTensor.from_numpy
+    # Tensor-shaped object without class from_numpy delegates to nbxtensor.tensor.Tensor.from_numpy
     import nbxtensor.tensor as nbx_mod
     calls = []
     def _fake_from_numpy(arr, dtype=None, device=None):
         calls.append((arr.copy(), arr.dtype, device))
-        return _FakeNBXTensor(arr)
-    monkeypatch.setattr(nbx_mod.NBXTensor, "from_numpy", staticmethod(_fake_from_numpy))
+        return _FakeTensor(arr)
+    monkeypatch.setattr(nbx_mod.Tensor, "from_numpy", staticmethod(_fake_from_numpy))
     nbx_like = SimpleNamespace(nbx_dtype="bfloat16", _device="cuda", _device_idx=1, shape=(1, 4, 4, 4))
     t_mock = _repeat_timestep(0.75, count, state=nbx_like)
     assert tuple(t_mock.shape) == (count,)
@@ -618,39 +618,39 @@ def test_repeat_timestep_scalar_on_torch_and_nbx(monkeypatch, count):
 
 
 def test_trim_caption_embedding_real_nbxtensor_with_detach_and_cross_masks():
-    """Regression: real NBXTensor implements .detach() and has no .bool();
+    """Regression: real Tensor implements .detach() and has no .bool();
     _is_nbx_tensor must recognize it and handle NBX/numpy/torch masks."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import DType
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(7)
     arr = rng.standard_normal((1, 8, 16)).astype(np.float32)
     mask_arr = np.array([[1, 1, 1, 1, 0, 0, 0, 0]], dtype=np.int64)
 
-    nbx_emb = NBXTensor.from_raw(arr.ctypes.data, arr.shape, NBXDtype.float32, device="cpu", base=arr)
-    nbx_mask = NBXTensor.from_raw(mask_arr.ctypes.data, mask_arr.shape, NBXDtype.int64, device="cpu", base=mask_arr)
+    nbx_emb = Tensor.from_raw(arr.ctypes.data, arr.shape, DType.float32, device="cpu", base=arr)
+    nbx_mask = Tensor.from_raw(mask_arr.ctypes.data, mask_arr.shape, DType.int64, device="cpu", base=mask_arr)
     assert hasattr(nbx_emb, "detach") and not hasattr(nbx_mask, "bool")
 
-    # 1) NBXTensor emb + NBXTensor mask (the exact live Z-Image-Turbo Triton path)
+    # 1) Tensor emb + Tensor mask (the exact live Z-Image-Turbo Triton path)
     out_nbx = trim_caption_embedding(nbx_emb, nbx_mask)
     assert len(out_nbx) == 1
-    assert isinstance(out_nbx[0], NBXTensor)
+    assert isinstance(out_nbx[0], Tensor)
     assert tuple(out_nbx[0].shape) == (4, 16)
     np.testing.assert_allclose(out_nbx[0].numpy(), arr[0, :4])
 
-    # 2) NBXTensor emb + numpy mask + torch mask
+    # 2) Tensor emb + numpy mask + torch mask
     out_np = trim_caption_embedding(nbx_emb, mask_arr)
     out_pt = trim_caption_embedding(nbx_emb, torch.from_numpy(mask_arr))
     np.testing.assert_allclose(out_np[0].numpy(), arr[0, :4])
     np.testing.assert_allclose(out_pt[0].numpy(), arr[0, :4])
 
-    # 3) torch.Tensor emb + NBXTensor mask (must not call m.bool())
+    # 3) torch.Tensor emb + Tensor mask (must not call m.bool())
     out_cross = trim_caption_embedding(torch.from_numpy(arr), nbx_mask)
     assert isinstance(out_cross[0], torch.Tensor)
     np.testing.assert_allclose(out_cross[0].numpy(), arr[0, :4])
 
-    # 4) _FakeNBXTensor carrying .detach() (guards against hasattr(t, "detach") trap)
-    class _FakeWithDetach(_FakeNBXTensor):
+    # 4) _FakeTensor carrying .detach() (guards against hasattr(t, "detach") trap)
+    class _FakeWithDetach(_FakeTensor):
         def detach(self):
             return self
 

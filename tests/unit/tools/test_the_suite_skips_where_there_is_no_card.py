@@ -2,7 +2,7 @@
 
 Measured 2026-09-16: the unit suite under the workshop's device door
 (`CUDA_VISIBLE_DEVICES=`) returned 50 failures, **42 of them one thing** — a test
-allocating on a device that is not there, raising `DeviceOOMError: GPU malloc failed
+allocating on a device that is not there, raising `OutOfDeviceMemory: GPU malloc failed
 (error 100)`, error 100 being `cudaErrorNoDevice`. A suite that answers fifty reds
 meaning "no card here" is a suite nobody runs beside a campaign, which is the only
 place the door exists for.
@@ -17,7 +17,7 @@ keeps the conversion from becoming a swallow, and it pins both directions:
 * on a machine that HAS a device the hook is disarmed entirely, so a real allocation
   failure on a real card is untouched;
 * on a host whose GPU runtime is installed WITHOUT its driver (the door raises
-  `DeviceQueryError`, CUDA error 35, and no driver library of the backend table loads) the
+  `DeviceQueryFailed`, CUDA error 35, and no driver library of the backend table loads) the
   skip names the backend and the code; where a driver library loads and the door still
   refuses, the driver is broken and nothing is armed.
 """
@@ -114,7 +114,7 @@ def _the_door(monkeypatch, *, answers=None, refuses=None, driver_libs=()):
     """The helper's question asked against a door that answers `answers` or refuses with `refuses`, and a backend
     table naming `driver_libs`; the session's cached answer is forgotten before and after."""
     import importlib.util
-    from nbxtensor import device
+    from nbxtensor import device, errors
     from nbxtensor.backend import runtime
     spec = importlib.util.spec_from_file_location("_no_device_under_test", NO_DEVICE)
     nd = importlib.util.module_from_spec(spec)
@@ -122,7 +122,7 @@ def _the_door(monkeypatch, *, answers=None, refuses=None, driver_libs=()):
 
     def count():
         if refuses is not None:
-            raise device.DeviceQueryError(refuses)
+            raise errors.DeviceQueryFailed(refuses)
         return answers
     monkeypatch.setattr(device, "count", count)
     monkeypatch.setattr(runtime, "gpu_backend", lambda: "cuda")

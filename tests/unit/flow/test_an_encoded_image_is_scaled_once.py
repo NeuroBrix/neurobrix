@@ -66,14 +66,14 @@ def test_the_compiled_condition_is_the_encoders_output_padded(tmp_path, invert):
     np.testing.assert_array_equal(got.numpy(), _expected(lat))
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="NBXTensor is device-backed")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="Tensor is device-backed")
 @pytest.mark.parametrize("invert", [False, True])
 def test_the_triton_condition_is_the_encoders_output_padded(tmp_path, invert):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     ctx = _ctx(tmp_path, invert)
     lat = _latent()
-    ctx.variable_resolver.resolved["vae_encoder.output_0"] = NBXTensor.from_numpy(lat).to("cuda")
-    ctx.variable_resolver.resolved["global.latents"] = NBXTensor.from_numpy(np.zeros(STATE, np.float32)).to("cuda")
+    ctx.variable_resolver.resolved["vae_encoder.output_0"] = Tensor.from_numpy(lat).to("cuda")
+    ctx.variable_resolver.resolved["global.latents"] = Tensor.from_numpy(np.zeros(STATE, np.float32)).to("cuda")
     got = triton_i2v.build_condition(ctx, {"style": "cogvideox", "condition_component": "vae_encoder"}, 49)
     assert tuple(got.shape) == STATE
     np.testing.assert_array_equal(got.numpy(), _expected(lat))

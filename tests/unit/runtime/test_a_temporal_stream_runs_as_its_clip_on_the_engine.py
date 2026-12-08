@@ -82,15 +82,15 @@ MODES = [("compiled", "cpu"), ("sequential", "cpu")] + (
 
 
 def _input(x, mode, device):
-    """The run's own tensor kind: torch for the two torch engines, NBXTensor for the two Triton ones (R30/R33)."""
+    """The run's own tensor kind: torch for the two torch engines, Tensor for the two Triton ones (R30/R33)."""
     if mode.startswith("triton"):
-        from nbxtensor.tensor import NBXTensor
-        return NBXTensor.from_numpy(x.numpy()).to_cuda()
+        from nbxtensor import Tensor
+        return Tensor.from_numpy(x.numpy()).to_cuda()
     return x.to(device)
 
 
 def _host(t):
-    if hasattr(t, "to_cuda") and hasattr(t, "_device"):          # an NBXTensor: read back to the host
+    if hasattr(t, "to_cuda") and hasattr(t, "_device"):          # a Tensor: read back to the host
         return torch.from_numpy(t.numpy()).float()
     return t.detach().float().cpu()
 

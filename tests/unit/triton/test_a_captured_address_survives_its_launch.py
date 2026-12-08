@@ -16,7 +16,7 @@ import pytest
 triton = pytest.importorskip("triton")
 import triton.language as tl  # noqa: E402
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 from nbxtensor.backend.launcher import launch  # noqa: E402
 
 
@@ -49,9 +49,9 @@ def _read_through(tab_ptr, out_ptr, n, BLOCK: tl.constexpr):
 
 
 def _capture_then_read(src):
-    tab = NBXTensor.from_numpy(np.zeros(1, dtype=np.int64))
+    tab = Tensor.from_numpy(np.zeros(1, dtype=np.int64))
     launch(_capture, (1,), src, tab, 0)
-    out = NBXTensor.from_numpy(np.zeros(N, dtype=np.float32))
+    out = Tensor.from_numpy(np.zeros(N, dtype=np.float32))
     launch(_read_through, (1,), tab, out, N, BLOCK=BLOCK)
     return out.numpy()
 
@@ -59,7 +59,7 @@ def _capture_then_read(src):
 def test_inside_the_scope_the_captured_address_reads_the_data():
     drv = _metal_or_skip()
     want = np.arange(1, N + 1, dtype=np.float32)
-    src = NBXTensor.from_numpy(want)
+    src = Tensor.from_numpy(want)
     with drv.pinned_addresses(src):
         got = _capture_then_read(src)
     assert int((got != want).sum()) == 0, (
@@ -71,7 +71,7 @@ def test_the_pin_does_not_outlive_its_scope():
     """After exit nothing is held, and an address asked for outside a scope is refused by name."""
     drv = _metal_or_skip()
     want = np.arange(1, N + 1, dtype=np.float32)
-    src = NBXTensor.from_numpy(want)
+    src = Tensor.from_numpy(want)
     with drv.pinned_addresses(src):
         pass
     assert not drv._PIN_COUNTS, f"the scope exited but left pins behind: {dict(drv._PIN_COUNTS)}"
@@ -82,7 +82,7 @@ def test_the_pin_does_not_outlive_its_scope():
 def test_nested_scopes_hold_until_the_last_exit():
     drv = _metal_or_skip()
     want = np.arange(1, N + 1, dtype=np.float32)
-    src = NBXTensor.from_numpy(want)
+    src = Tensor.from_numpy(want)
     with drv.pinned_addresses(src):
         with drv.pinned_addresses(src):
             pass
@@ -105,9 +105,9 @@ def test_the_address_flags_of_a_compilation_reach_its_kernel_call():
     the encoder names. Our launch passed neither. They travel with the compilation's trailing object."""
     _metal_or_skip()
     from nbxtensor.backend.launcher import prepare
-    src = NBXTensor.from_numpy(np.arange(1, N + 1, dtype=np.float32))
-    tab = NBXTensor.from_numpy(np.zeros(1, dtype=np.int64))
-    out = NBXTensor.from_numpy(np.zeros(N, dtype=np.float32))
+    src = Tensor.from_numpy(np.arange(1, N + 1, dtype=np.float32))
+    tab = Tensor.from_numpy(np.zeros(1, dtype=np.int64))
+    out = Tensor.from_numpy(np.zeros(N, dtype=np.float32))
     capture, _ = prepare(_capture, (src, tab, 0), {})
     read, _ = prepare(_read_through, (tab, out, N), {"BLOCK": BLOCK})
     assert capture.trailing is not None and capture.trailing.exposes_addresses, capture.trailing

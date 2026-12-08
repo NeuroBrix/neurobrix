@@ -28,7 +28,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 
 _TOTAL = DeviceAllocator.device_count()
@@ -57,10 +57,10 @@ def test_a_broadcast_complex_multiply_matches_numpy():
     expected = (qre + 1j * qim) * (fre + 1j * fim)
 
     try:
-        qc = NBXTensor.from_numpy(q_inter).view_as_complex()
-        fc = NBXTensor.from_numpy(f_inter).view_as_complex()
+        qc = Tensor.from_numpy(q_inter).view_as_complex()
+        fc = Tensor.from_numpy(f_inter).view_as_complex()
     except AttributeError as e:
-        pytest.skip(f"no view_as_complex on NBXTensor: {e}")
+        pytest.skip(f"no view_as_complex on Tensor: {e}")
 
     got = (qc * fc)
     DeviceAllocator.sync_device()
@@ -83,11 +83,11 @@ def test_the_imaginary_half_survives_the_round_trip():
     """
     rng = np.random.default_rng(7)
     _, _, inter = _complex_pair(rng, (2, 3, 5, PAIRS))
-    t = NBXTensor.from_numpy(inter)
+    t = Tensor.from_numpy(inter)
     try:
         back = t.view_as_complex().view_as_real()
     except AttributeError as e:
-        pytest.skip(f"no complex views on NBXTensor: {e}")
+        pytest.skip(f"no complex views on Tensor: {e}")
     DeviceAllocator.sync_device()
     np.testing.assert_array_equal(
         back.numpy(), inter,
@@ -108,10 +108,10 @@ def test_a_pure_rotation_preserves_magnitude():
     f_inter = np.stack([np.cos(ang), np.sin(ang)], axis=-1).astype(np.float32)
 
     try:
-        qc = NBXTensor.from_numpy(q_inter).view_as_complex()
-        fc = NBXTensor.from_numpy(f_inter).view_as_complex()
+        qc = Tensor.from_numpy(q_inter).view_as_complex()
+        fc = Tensor.from_numpy(f_inter).view_as_complex()
     except AttributeError as e:
-        pytest.skip(f"no view_as_complex on NBXTensor: {e}")
+        pytest.skip(f"no view_as_complex on Tensor: {e}")
     got = (qc * fc)
     DeviceAllocator.sync_device()
     g = got.numpy()

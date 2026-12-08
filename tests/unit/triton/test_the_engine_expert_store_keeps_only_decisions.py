@@ -33,7 +33,7 @@ def test_the_engines_store_reaches_the_library_only_through_the_slot_store():
 
 
 def test_the_door_sees_a_store_that_allocates():
-    was = "from nbxtensor.memory.allocator import DeviceAllocator as DA\nfrom nbxtensor.tensor import NBXTensor\n"
+    was = "from nbxtensor.memory.allocator import DeviceAllocator as DA\nfrom nbxtensor.tensor import Tensor\n"
     assert _library_imports(was) == {"nbxtensor.memory.allocator", "nbxtensor.tensor"}
 
 

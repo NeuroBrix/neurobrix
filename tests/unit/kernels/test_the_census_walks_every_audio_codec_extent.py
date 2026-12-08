@@ -91,7 +91,7 @@ def _recording_run(ran, key_of):
 
 def test_the_snac_codec_is_walked_although_no_frame_survives_the_shadow(shadow, monkeypatch):
     from neurobrix.triton.flow import autoregressive as ar
-    monkeypatch.setattr(ar, "NBXTensor", SimpleNamespace(from_numpy=lambda a: a))
+    monkeypatch.setattr(ar, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
     rv = {}
     frames = []
 
@@ -116,7 +116,7 @@ def test_the_snac_codec_is_walked_although_no_frame_survives_the_shadow(shadow, 
 
 def test_a_live_run_decodes_its_own_frames_once(monkeypatch):
     from neurobrix.triton.flow import autoregressive as ar
-    monkeypatch.setattr(ar, "NBXTensor", SimpleNamespace(from_numpy=lambda a: a))
+    monkeypatch.setattr(ar, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
     rv, frames = {}, []
     h = ar.TritonAutoregressiveHandler.__new__(ar.TritonAutoregressiveHandler)
     h.ctx = SimpleNamespace(pkg=SimpleNamespace(defaults={"audio_output_type": "snac_tokens",
@@ -133,7 +133,7 @@ def test_a_live_run_decodes_its_own_frames_once(monkeypatch):
 
 def test_the_dual_ar_codec_is_walked_over_its_frames(shadow, monkeypatch):
     from neurobrix.triton.flow import dual_ar as da
-    monkeypatch.setattr(da, "NBXTensor", SimpleNamespace(from_numpy=lambda a: a))
+    monkeypatch.setattr(da, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
     rv, seen = {}, []
 
     class Quantizer:
@@ -158,7 +158,7 @@ def test_the_dual_ar_codec_is_walked_over_its_frames(shadow, monkeypatch):
 
 def test_a_live_dual_ar_run_decodes_its_own_frames_once(monkeypatch):
     from neurobrix.triton.flow import dual_ar as da
-    monkeypatch.setattr(da, "NBXTensor", SimpleNamespace(from_numpy=lambda a: a))
+    monkeypatch.setattr(da, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
     monkeypatch.setattr(da, "release_flow_memory", lambda dev: None)
     rv, seen, unloaded = {}, [], []
 

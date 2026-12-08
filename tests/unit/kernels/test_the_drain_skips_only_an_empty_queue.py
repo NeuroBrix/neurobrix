@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("triton")
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator
 
 
@@ -43,8 +43,8 @@ def test_an_idle_queue_reports_no_pending_writes():
 def test_a_queue_with_a_blit_in_flight_reports_pending_writes():
     rt = _metal_or_skip()
     rt.sync()
-    src = NBXTensor.from_numpy(np.full(N, 0x3C3C3C3C, dtype=np.int32))
-    dst = NBXTensor.from_numpy(np.zeros(N, dtype=np.int32))
+    src = Tensor.from_numpy(np.full(N, 0x3C3C3C3C, dtype=np.int32))
+    dst = Tensor.from_numpy(np.zeros(N, dtype=np.int32))
     DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), N * 4, 3)   # 3 = D2D
     try:
         assert rt.has_pending_gpu_writes() is True, (
@@ -60,8 +60,8 @@ def test_the_blit_is_visible_once_the_queue_reports_idle_again():
     rt = _metal_or_skip()
     rt.sync()
     value = 0x3C3C3C3C
-    src = NBXTensor.from_numpy(np.full(N, value, dtype=np.int32))
-    dst = NBXTensor.from_numpy(np.zeros(N, dtype=np.int32))
+    src = Tensor.from_numpy(np.full(N, value, dtype=np.int32))
+    dst = Tensor.from_numpy(np.zeros(N, dtype=np.int32))
     DeviceAllocator.memcpy(dst.data_ptr(), src.data_ptr(), N * 4, 3)
     rt.sync()
     assert rt.has_pending_gpu_writes() is False

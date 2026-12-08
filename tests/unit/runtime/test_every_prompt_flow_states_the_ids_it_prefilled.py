@@ -46,7 +46,7 @@ class _NoPaddedTokenizer:
 
 
 def _host(t, branch):
-    """The values of a branch's tensor on the host, as a nested list (torch on ATen, NBXTensor on Triton)."""
+    """The values of a branch's tensor on the host, as a nested list (torch on ATen, Tensor on Triton)."""
     if branch == "compiled":
         return t.detach().cpu().numpy().tolist()
     return t.numpy().tolist()

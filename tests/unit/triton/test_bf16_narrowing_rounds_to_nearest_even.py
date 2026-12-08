@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from nbxtensor.dtype.convert import f32_to_bf16_bits as float32_to_bf16_bits
 
 
@@ -102,7 +102,7 @@ def test_staging_to_pinned_host_rounds_to_nearest_even(source):
     x = _cases()[:4096 + 256]
     src = x.astype(np.float16) if source == "float16" else x
     staged = _stage(src.tobytes(), (src.size,),
-                                 NBXDtype.float16 if source == "float16" else NBXDtype.float32, NBXDtype.bfloat16)
+                                 DType.float16 if source == "float16" else DType.float32, DType.bfloat16)
     np.testing.assert_array_equal(_device_bits(staged, src.size), _reference_bits(src.astype(np.float32)))
 
 
@@ -118,8 +118,8 @@ def test_the_arena_loader_rounds_to_nearest_even(tmp_path):
     # A container states what it holds: the loader refuses shards without an index.
     (wdir.parent / "weights_index.json").write_text(
         json.dumps({"tensors": {"w": {"shard": "shard_000.safetensors"}}}))
-    weights = load_component_weights(str(tmp_path), "c", 0, compute_dtype=NBXDtype.bfloat16)
+    weights = load_component_weights(str(tmp_path), "c", 0, compute_dtype=DType.bfloat16)
     t = weights["w"]
-    assert t.nbx_dtype == NBXDtype.bfloat16
+    assert t.nbx_dtype == DType.bfloat16
     got = np.ascontiguousarray(t.numpy()).view(np.uint16).reshape(-1)
     np.testing.assert_array_equal(got, _reference_bits(x))

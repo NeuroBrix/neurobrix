@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.triton.dtype import NBXDtype
+from neurobrix.triton.dtype import DType
 from nbxtensor.memory.paged_kv import PagedKVCache
 import nbxtensor.memory.allocator as _nbx_allocator  # the module the moved names live in (M2 cut of tensor.py)
 
@@ -40,7 +40,7 @@ def _paged(**kw):
 
 def _cache(plan_len=640, window=2048, budget=512):
     return _paged(num_layers=2, num_kv_heads=2, k_head_dim=8, v_head_dim=8,
-                  max_cache_len=plan_len, dtype=NBXDtype.float16,
+                  max_cache_len=plan_len, dtype=DType.float16,
                   window_ceiling=window, decode_budget=budget)
 
 
@@ -122,7 +122,7 @@ def test_compiled_factory_raises_ceiling_keeps_initial() -> None:
 
 def test_serve_initial_size_is_the_base_not_the_ceiling() -> None:
     c = _paged(num_layers=2, num_kv_heads=2, k_head_dim=8, v_head_dim=8,
-               max_cache_len=110_000, dtype=NBXDtype.float16,
+               max_cache_len=110_000, dtype=DType.float16,
                window_ceiling=262_144, decode_budget=512,
                initial_cache_len=640)
     assert c.capacity_for(13) == 640              # short prompt: the plan's initial size
@@ -149,16 +149,16 @@ def _gpu() -> bool:
 @pytest.mark.skipif(not _gpu(), reason="needs a CUDA device")
 def test_warm_pools_grow_for_a_longer_request() -> None:
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     c = _paged(num_layers=1, num_kv_heads=2, k_head_dim=8, v_head_dim=8,
-               max_cache_len=4096, dtype=NBXDtype.float16,
+               max_cache_len=4096, dtype=DType.float16,
                window_ceiling=8192, decode_budget=16, initial_cache_len=64)
-    k = NBXTensor.from_numpy(np.ones((1, 2, 20, 8), np.float16))
+    k = Tensor.from_numpy(np.ones((1, 2, 20, 8), np.float16))
     c.prefill(0, k, k)                                # request 1: 20 + 16 <= 64 → 64 positions
     pools1 = c.k_pools[0]
     assert c.capacity == 64 and c.regrowths == 0
     c.clear()
-    k2 = NBXTensor.from_numpy(np.ones((1, 2, 300, 8), np.float16))
+    k2 = Tensor.from_numpy(np.ones((1, 2, 300, 8), np.float16))
     c.prefill(0, k2, k2)                              # request 2: 300 + 16 > 64 → the pools grow
     assert c.capacity == 316 and c.regrowths == 1 and c.generation == 1
     assert c.k_pools[0].data_ptr() != pools1.data_ptr()
@@ -208,10 +208,10 @@ def test_replacement_retires_the_old_generation_replay_plans() -> None:
             self._activations_fp16_safe = False
 
     c = _paged(num_layers=1, num_kv_heads=2, k_head_dim=8, v_head_dim=8,
-               max_cache_len=4096, dtype=NBXDtype.float16,
+               max_cache_len=4096, dtype=DType.float16,
                window_ceiling=8192, decode_budget=16, initial_cache_len=64)
     other = _paged(num_layers=1, num_kv_heads=2, k_head_dim=8, v_head_dim=8,
-                   max_cache_len=4096, dtype=NBXDtype.float16, initial_cache_len=64)
+                   max_cache_len=4096, dtype=DType.float16, initial_cache_len=64)
     seq = _Seq(_Owner(c))
     sig_mine = R.signature(seq)
     assert sig_mine is not None
@@ -232,11 +232,11 @@ def test_replacement_retires_the_old_generation_replay_plans() -> None:
     if not _gpu():
         pytest.skip("needs a CUDA device for the layer buffers")
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    k = NBXTensor.from_numpy(np.ones((1, 2, 20, 8), np.float16))
+    from nbxtensor import Tensor
+    k = Tensor.from_numpy(np.ones((1, 2, 20, 8), np.float16))
     c.prefill(0, k, k)
     c.clear()
-    k2 = NBXTensor.from_numpy(np.ones((1, 2, 300, 8), np.float16))
+    k2 = Tensor.from_numpy(np.ones((1, 2, 300, 8), np.float16))
     c.prefill(0, k2, k2)                                     # growth → generation 1
     assert c.generation == 1
     plans = seq.__dict__["_replay_plans"]
@@ -272,7 +272,7 @@ def test_warm_request_sizing_inputs_follow_the_request() -> None:
     measures the need with the current --max-tokens, not the first
     request's. Pinned on the cache object the flow mutates."""
     c = _paged(num_layers=1, num_kv_heads=2, k_head_dim=8, v_head_dim=8,
-               max_cache_len=4096, dtype=NBXDtype.float16,
+               max_cache_len=4096, dtype=DType.float16,
                window_ceiling=8192, decode_budget=16, initial_cache_len=64)
     assert c.capacity_for(40) == 64                    # 40 + 16 fits the initial size
     c.decode_budget, c.window_ceiling = 512, 8192        # what the memo-hit branch now does
