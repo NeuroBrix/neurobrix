@@ -30,8 +30,7 @@
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim; SEP-c removes their other-mode path",
   "items": [
-   "neurobrix.triton.core.module.autoregressive.samplers",
-   "neurobrix.triton.core.module.cache.factory"
+   "neurobrix.triton.core.module.autoregressive.samplers"
   ]
  },
  "pytorch_torch_version_under_triton": {
@@ -60,7 +59,6 @@
    "triton/core/flow/audio_utils.py",
    "triton/core/module/audio/output_processor.py",
    "triton/core/module/autoregressive/samplers.py",
-   "triton/core/module/cache/factory.py",
    "triton/core/module/text/processor.py",
    "triton/core/module/vendor_tiling.py",
    "triton/core/runtime/output_dispatch.py",
@@ -71,8 +69,7 @@
   "reason": "SEP-c triton cleanup",
   "why": "triton copies step b keeps verbatim, and the dead other-mode path of a moved file",
   "items": [
-   "neurobrix.triton.core.module.autoregressive.samplers",
-   "neurobrix.triton.core.module.cache.factory"
+   "neurobrix.triton.core.module.autoregressive.samplers"
   ]
  },
  "door_bindings_of_local_imports": {
