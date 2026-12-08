@@ -15,7 +15,6 @@ from nbxtensor import DType
 from nbxtensor.dtype import parse_dtype, has_native_bf16 as _has_bf16
 from nbxtensor.tuning import resolve_op as kernel_dispatch
 from nbxtensor.nn import functional as _nbx_nn_functional
-from nbxtensor.ops import norm_wrappers as _nbx_norm_wrappers  # the family the moved names live in (M2 split)
 
 from .symbols import SymbolResolver
 from neurobrix.core.runtime import symexpr as _symexpr
@@ -213,7 +212,7 @@ class TritonSequentialDispatcher:
         # path's kwargs forwarding below.
         if op_type == "custom::rms_norm":
             kwargs = self.resolve_kwargs(attributes)
-            func = self._dtype_engine.wrap_op("rms_norm", _nbx_norm_wrappers.rms_norm,
+            func = self._dtype_engine.wrap_op("rms_norm", kernel_dispatch("rms_norm"),
                                               op_record=op_record)
             if kwargs:
                 return func(*inputs, **kwargs)

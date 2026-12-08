@@ -3006,7 +3006,7 @@ class TritonSequence(SequenceSteps):
         machinery (measured, recorded, verified, then replayed). Only the tail mirrors the step's advance onto the
         host's state owners (`_replay_advances`): a head stretch's replayed launches advance its own layers' device
         counters exactly as its direct run does. A segment the replay declines runs directly."""
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
+        from nbxtensor.tuning import reset_run_caches
         try:
             for idx, (kind, a, b, boundary, skip) in enumerate(self._expert_segments()):
                 self._run_skip = skip
@@ -3018,7 +3018,7 @@ class TritonSequence(SequenceSteps):
                 # each replayed segment is a run of its own for the per-run caches: a rotary table widened once per
                 # run would be read by a recorded segment at another segment's address of the recorded step (stale
                 # at replay); emptied, the segment widens its own and the recording captures it
-                _nbx_elementwise_wrappers.begin_run()
+                reset_run_caches()
                 if pre_op_callback is not None:    # a replayed stretch runs no op: the ratchet re-installs its blocks here
                     pre_op_callback(a, self._ops[a])
                 if not _replay.maybe_run(self, skip_kills, None):
@@ -3093,12 +3093,12 @@ class TritonSequence(SequenceSteps):
             get_activations_fp16_safe, get_compute_dtype,
             set_activations_fp16_safe, set_compute_dtype,
         )
-        from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
+        from nbxtensor.tuning import reset_run_caches
         _prev_dt = get_compute_dtype()
         _prev_safe = get_activations_fp16_safe()
         set_compute_dtype(self._compute_dtype)
         set_activations_fp16_safe(self._activations_fp16_safe)
-        _nbx_elementwise_wrappers.begin_run()                      # the per-run caches empty (the step's rotary tables widened once)
+        reset_run_caches()                                         # the per-run caches empty (the step's rotary tables widened once)
         # RETENTION INSTRUMENT (NBX_RUN_LIVE_DIAG=1, 2026-09-21): what this device holds at the
         # entry and the exit of every invocation — live NBX bytes and bytes parked in the pool —
         # so a per-invocation growth at constant shape (the Apple x8 retention object: +410 MB

@@ -140,8 +140,9 @@ def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> 
             elif hasattr(t, "numpy"):
                 host = np.asarray(t.numpy())
                 if host.dtype.kind == "V" and host.dtype.itemsize == 2:
-                    bf16_bits, bf16_bits_to_f32 = _branch_door.library("nbxtensor.dtype.convert", "bf16_bits", "bf16_bits_to_f32")
-                    np.save(os.path.join(out, f"{component}.{mode}.{safe}.bf16bits.npy"), bf16_bits(host))
+                    bf16_bits_to_f32 = _branch_door.library("nbxtensor.dtype", "bf16_bits_to_f32")
+                    np.save(os.path.join(out, f"{component}.{mode}.{safe}.bf16bits.npy"),
+                            np.ascontiguousarray(host).view(np.uint16))
                     np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), bf16_bits_to_f32(host))
                 else:
                     np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
@@ -735,13 +736,13 @@ class GraphExecutor:
                         torch = _branch_door.library("torch")
                         return torch.from_numpy(t).to(dtype=self._placement_torch_dtype(), device=self.device)
                     return t
-                NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
-                parse_device_idx = _branch_door.library("nbxtensor.memory.device_transfer", "parse_device_idx")
+                Tensor = _branch_door.library("nbxtensor", "Tensor")
+                parse_device_idx = _branch_door.library("nbxtensor.memory", "parse_device_idx")
                 if isinstance(t, np.ndarray):        # at the compute dtype; a float64 formula narrowed on the host
-                    return NBXTensor.from_numpy_as(t, str(self.dtype), device=parse_device_idx(self.device))
+                    return Tensor.from_numpy_as(t, str(self.dtype), device=parse_device_idx(self.device))
                 if not is_torch_tensor(t):
                     return t
-                return NBXTensor.from_numpy(t.detach().cpu().numpy(), device=parse_device_idx(self.device))
+                return Tensor.from_numpy(t.detach().cpu().numpy(), device=parse_device_idx(self.device))
             self._maybe_to_nbx = _maybe_to_nbx
 
         if self._runtime_height is None or self._runtime_width is None:
@@ -995,18 +996,18 @@ class GraphExecutor:
             # The Triton branch interpolates with the house bilinear kernel
             # on an NBXTensor (R33): [1, D, gh, gw] fp32 → [1, D, gh', gw'].
             import numpy as np
-            NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
-            NBXDtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "NBXDtype")
-            upsample_bilinear2d_wrapper = _branch_door.library("nbxtensor.ops.linalg_wrappers", "upsample_bilinear2d_wrapper")
+            Tensor = _branch_door.library("nbxtensor", "Tensor")
+            DType = _branch_door.library("nbxtensor", "DType")
+            _nbx_F = _branch_door.library("nbxtensor.nn", "functional")
             if isinstance(built_embed, np.ndarray):
                 src_np = built_embed
             else:  # a loaded NBXTensor weight
-                src_np = (built_embed.to(NBXDtype.float32)
-                          if built_embed.nbx_dtype != NBXDtype.float32 else built_embed).numpy()
+                src_np = (built_embed.to(DType.float32)
+                          if built_embed.dtype != DType.float32 else built_embed).numpy()
             src_np = np.ascontiguousarray(
                 src_np.reshape(built_grid_h, built_grid_w, embed_dim).transpose(2, 0, 1)[None].astype(np.float32))
-            scaled = upsample_bilinear2d_wrapper(
-                NBXTensor.from_numpy(src_np), (runtime_grid_h, runtime_grid_w), align_corners=False)
+            scaled = _nbx_F.interpolate(
+                Tensor.from_numpy(src_np), (runtime_grid_h, runtime_grid_w), mode="bilinear", align_corners=False)
             out = scaled.numpy().reshape(embed_dim, runtime_seq).T[None]
             return np.ascontiguousarray(out)
         torch = _branch_door.library("torch")
@@ -1991,7 +1992,7 @@ class GraphExecutor:
         computed (`_pending_weight_binding`). A key bound to any graph name that is not such a
         convolution weight keeps its file order. No binding (a load of everything, or a container
         without an index): every weight keeps its file order, exact and unrelaid."""
-        _lk = _branch_door.library("nbxtensor.ops", "launch_keys")
+        _lk = _branch_door.library("nbxtensor.tuning", "launch_keys")()
         binding = getattr(self, "_pending_weight_binding", None)
         if not isinstance(self._dag, dict) or not binding or loader_keys is None:
             return None
@@ -2206,7 +2207,7 @@ class GraphExecutor:
         nbx_path = resolved_cache_path(nbx_path, getattr(self, "_cache_path", None))
         held_component_weights, load_component_weights = _branch_door.library("neurobrix.triton.weight_loader", "held_component_weights", "load_component_weights")
         join_weights = _branch_door.library("nbxtensor.memory", "join_weights")
-        parse_dtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
+        parse_dtype = _branch_door.library("nbxtensor.dtype", "parse_dtype")
 
         if ':' in str(self.device):
             device_idx = int(self.device.split(':')[1])
@@ -2295,7 +2296,7 @@ class GraphExecutor:
         # wrappers route on the type; ZERO FALLBACK on a broken
         # triplet). No-op for dense builds.
         if any(k.endswith(".qweight") for k in self._weights):
-            assemble_quantized = _branch_door.library("nbxtensor.quant.quantized_tensor", "assemble_quantized")
+            assemble_quantized = _branch_door.library("nbxtensor.quant", "assemble_quantized")
             n_q = assemble_quantized(self._weights)
             _log.debug(f"   [Triton] '{component}': {n_q} encoded weights "
                        f"assembled (int4-g128-asym)")
@@ -2339,8 +2340,8 @@ class GraphExecutor:
         if self._fp32_constants_bound:
             return
         fp32_constant_names = _branch_door.library("neurobrix.triton.dtype", "fp32_constant_names")
-        NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
-        NBXDtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "NBXDtype")
+        Tensor = _branch_door.library("nbxtensor", "Tensor")
+        DType = _branch_door.library("nbxtensor", "DType")
         first = names is None
         if first:
             names = fp32_constant_names(
@@ -2367,9 +2368,9 @@ class GraphExecutor:
             if key is None:
                 continue
             w = self._weights.get(key)
-            if isinstance(w, NBXTensor) and w.nbx_dtype in (NBXDtype.float16, NBXDtype.bfloat16) \
+            if isinstance(w, Tensor) and w.dtype in (DType.float16, DType.bfloat16) \
                     and getattr(w, "_device", "cuda") == "cuda":
-                self._weights[key] = w.to(NBXDtype.float32)
+                self._weights[key] = w.to(DType.float32)
                 n += 1
                 bound.add(name)
         if first:
@@ -2646,14 +2647,14 @@ class GraphExecutor:
                                tdata: dict):
         """Load a base64 constant (the archive `torch.save` writes) through the library's torch-free reader: decoded on
         the host (`host_held.decoded_constant`), placed here."""
-        NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
-        parse_device_idx = _branch_door.library("nbxtensor.memory.device_transfer", "parse_device_idx")
+        Tensor = _branch_door.library("nbxtensor", "Tensor")
+        parse_device_idx = _branch_door.library("nbxtensor.memory", "parse_device_idx")
         decoded = decoded_constant(self, weight_name, lambda: self._decode_constant_triton(b64_data, weight_name, tdata))
         if decoded is not None:     # (array, the dtype its bits are)
             TritonDtypeEngine = _branch_door.library("neurobrix.triton.dtype", "TritonDtypeEngine")
-            parse_dtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
-            tensor = NBXTensor.from_numpy(decoded[0], dtype=decoded[1],
-                                          device=parse_device_idx(self.device))
+            parse_dtype = _branch_door.library("nbxtensor.dtype", "parse_dtype")
+            tensor = Tensor.from_numpy(decoded[0], dtype=decoded[1],
+                                       device=parse_device_idx(self.device))
             engine = TritonDtypeEngine(
                 compute_dtype=parse_dtype(self.dtype),
                 graph_dtype=(self._dag or {}).get("torch_dtype"),
@@ -2665,9 +2666,9 @@ class GraphExecutor:
         """The host form of a base64 constant: `(array, bits_are)` for `NBXTensor.from_numpy`, None when the archive
         holds no storage."""
         import base64
-        parse_dtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
+        parse_dtype = _branch_door.library("nbxtensor.dtype", "parse_dtype")
         _isz = _branch_door.library("nbxtensor.dtype", "itemsize")
-        archived_storage, constant_array = _branch_door.library("nbxtensor.io.constants", "archived_storage", "constant_array")
+        archived_storage, constant_array = _branch_door.library("nbxtensor.io", "archived_storage", "constant_array")
 
         shape = tuple(tdata.get("shape", []))
         dtype_str = tdata.get("dtype", "float32").replace("torch.", "")
@@ -2887,7 +2888,7 @@ class GraphExecutor:
                 See `run()` for why this is an explicit flag.
         """
         _nbx_device = _branch_door.library("nbxtensor", "device")  # the Triton branch's device (R34: never a PyTorch run's)
-        NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
+        Tensor = _branch_door.library("nbxtensor", "Tensor")
 
         device_idx = self._triton_device_index()
 
@@ -2926,7 +2927,7 @@ class GraphExecutor:
                 continue
             if isinstance(value, ParkedTensor):
                 parked[tid] = value         # bound at its first reader by the engine
-            elif isinstance(value, NBXTensor):
+            elif isinstance(value, Tensor):
                 input_map[tid] = value
             elif hasattr(value, 'data_ptr'):
                 # Cross-device safety. InputSynthesizer falls back to
@@ -3128,7 +3129,7 @@ class GraphExecutor:
             self._seq_dump_pass = getattr(self, "_seq_dump_pass", -1) + 1
         del skip_kills  # unused, kept for signature parity
         TritonSequentialDispatcher = _branch_door.library("neurobrix.triton.sequential", "TritonSequentialDispatcher")
-        parse_dtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
+        parse_dtype = _branch_door.library("nbxtensor.dtype", "parse_dtype")
 
         # Precision contract of THIS component for the triton-sequential
         # engine: the same resolver as the compiled and triton paths, flag
@@ -3293,7 +3294,8 @@ class GraphExecutor:
         # stage's weight device before the op runs. Starts on the component's
         # primary device. See the per-op transfer block below.
         _seq_current_dev = device_idx
-        _needs_move_dt, _xfer_dt = _branch_door.library("nbxtensor.memory.device_transfer", "needs_move", "transfer_tensor")
+        Tensor = _branch_door.library("nbxtensor", "Tensor")
+        _needs_move_dt, _xfer_dt = _branch_door.library("nbxtensor.memory", "needs_move", "transfer_tensor")
 
         _type_interceptors = getattr(self, "_pending_triton_interceptors", None) or {}
         for op_idx, op_uid in enumerate(exec_order):
@@ -3352,19 +3354,19 @@ class GraphExecutor:
                     _atid = _a_meta.get("tensor_id", "") or ""
                     if _atid.startswith("param::") or _atid.startswith("buffer::"):
                         _wt = store.get(_atid)
-                        if _wt is not None and hasattr(_wt, "_device_idx"):
-                            _target_dev = _wt._device_idx
+                        if _wt is not None and isinstance(_wt, Tensor):
+                            _target_dev = _wt.device.index
                             break
             if _target_dev is None:
                 _target_dev = _seq_current_dev
             for _i_a, _a in enumerate(resolved_args):
-                if hasattr(_a, "_device_idx"):  # NBXTensor
+                if isinstance(_a, Tensor):
                     if _needs_move_dt(_a, _target_dev):
                         resolved_args[_i_a] = _xfer_dt(_a, _target_dev)
                 elif isinstance(_a, (list, tuple)):
                     _new = [
                         _xfer_dt(_x, _target_dev)
-                        if hasattr(_x, "_device_idx") and _needs_move_dt(_x, _target_dev)
+                        if isinstance(_x, Tensor) and _needs_move_dt(_x, _target_dev)
                         else _x for _x in _a]
                     resolved_args[_i_a] = type(_a)(_new)
             if _target_dev != _seq_current_dev:
@@ -3436,7 +3438,7 @@ class GraphExecutor:
                         _log.debug(f"[DEVTRACE] FAILARG {op_uid} arg{_ai}: "
                                    f"pytype={type(_a).__name__} "
                                    f"device={getattr(_a,'_device',getattr(_a,'device','?'))} "
-                                   f"device_idx={getattr(_a,'_device_idx','?')} "
+                                   f"device_idx={getattr(getattr(_a, 'device', None), 'index', '?')} "
                                    f"dtype={getattr(_a,'dtype','?')} "
                                    f"shape={getattr(_a,'shape','?')}")
                 impossible_extent_context = _branch_door.library("neurobrix.triton.symbols", "impossible_extent_context")
@@ -3524,7 +3526,7 @@ class GraphExecutor:
                                    f"cur={_cur} != component {device_idx}")
                     for _ot in output_tids:
                         _t = store.get(_ot)
-                        _di = getattr(_t, "_device_idx", None) if _t is not None else None
+                        _di = getattr(getattr(_t, "device", None), "index", None) if _t is not None else None
                         _dev = getattr(_t, "_device", None) if _t is not None else None
                         if _di is not None and _di != device_idx:
                             _log.debug(f"[DEVTRACE] DRIFT {op_uid} {op_type}: out {_ot} "
@@ -3666,9 +3668,9 @@ class GraphExecutor:
                     # a 0-dim default (bind_weights `[]`, commit c0a1445); mirror that in
                     # triton-sequential with an R33-pure 0-dim zero NBXTensor (it is
                     # immediately `.item()`-ed by _meta_fill, so device is irrelevant).
-                    NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
-                    NBXDtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "NBXDtype")
-                    t = NBXTensor.zeros([], NBXDtype.float32, "cuda:0")
+                    Tensor = _branch_door.library("nbxtensor", "Tensor")
+                    DType = _branch_door.library("nbxtensor", "DType")
+                    t = Tensor.zeros([], DType.float32, "cuda:0")
                 return t
             if atype == "tensor_tuple":
                 # Every element or a refusal. A missing element was handed to the kernel as
@@ -3728,12 +3730,12 @@ class GraphExecutor:
         cb_tid = choice_routing.get("choice_bias_tid") if isinstance(choice_routing, dict) else None
 
         if attrs.get("stacked_experts"):
-            StackedSlabPromotion = _branch_door.library("nbxtensor.ops.moe_fused", "StackedSlabPromotion")
+            StackedSlabPromotion = _branch_door.library("nbxtensor.memory", "StackedSlabPromotion")
             hidden = store.get(attrs["hidden_states_tid"])
             if hidden is None:
                 raise RuntimeError("MoE fused (triton-sequential): hidden_states is None "
                                    f"({attrs['hidden_states_tid']})")
-            promo = StackedSlabPromotion(store.get, hidden._device_idx)
+            promo = StackedSlabPromotion(store.get, hidden.device.index)
             gate_ws, up_ws, down_ws = expert_weight_lists(attrs, promo)
             per_call = promo.per_call
         else:
@@ -3746,14 +3748,14 @@ class GraphExecutor:
         if _held is not None:
             # A block whose experts another card holds whole (S3, `expert_store._hold_experts_on_cards`): the op runs
             # on that card against them (no store), its inputs crossing there and its result coming back.
-            transfer_tensor = _branch_door.library("nbxtensor.memory.device_transfer", "transfer_tensor")
+            transfer_tensor = _branch_door.library("nbxtensor.memory", "transfer_tensor")
             from neurobrix.core.device_utils import _parse_device
             card = _parse_device(_held[0])[1]
             hidden = store.get(attrs["hidden_states_tid"])
-            home = hidden._device_idx
+            home = hidden.device.index
 
             def _to_card(t):
-                return t if t is None or t._device_idx == card else transfer_tensor(t, card)
+                return t if t is None or t.device.index == card else transfer_tensor(t, card)
             out = execute_moe_fused(
                 gate_scores=None if blended else _to_card(store.get(attrs["gate_scores_tid"])),
                 hidden_states=_to_card(hidden),
@@ -3765,7 +3767,7 @@ class GraphExecutor:
                 weights_per_call=False, expert_store=None, expert_layer=_layer,
                 choice_routing=choice_routing, choice_bias=_to_card(store.get(cb_tid)) if cb_tid else None)
             _nbx_device.select(home)
-            return out if out._device_idx == home else transfer_tensor(out, home)
+            return out if out.device.index == home else transfer_tensor(out, home)
         return execute_moe_fused(
             gate_scores=None if blended else store.get(attrs["gate_scores_tid"]),
             hidden_states=store.get(attrs["hidden_states_tid"]),
@@ -3837,7 +3839,7 @@ class GraphExecutor:
             return
 
         TritonSequence = _branch_door.library("neurobrix.triton.sequence", "TritonSequence")
-        parse_dtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
+        parse_dtype = _branch_door.library("nbxtensor.dtype", "parse_dtype")
 
         _nbx_device.select(device_idx)
         _nbx_device.select_for_launch(device_idx)
@@ -4374,14 +4376,14 @@ class GraphExecutor:
             return f"ERR_torch:{_e}"
         try:
             inspection = _branch_door.library("nbxtensor", "inspection")
-            NBXTensor = _branch_door.library("nbxtensor.tensor", "NBXTensor")
-            NBXDtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "NBXDtype")
-            if isinstance(t, NBXTensor):
+            Tensor = _branch_door.library("nbxtensor", "Tensor")
+            DType = _branch_door.library("nbxtensor", "DType")
+            if isinstance(t, Tensor):
                 n = t.numel()
                 if n == 0:
                     return "empty"
-                if t.nbx_dtype not in (NBXDtype.float32, NBXDtype.float16, NBXDtype.bfloat16):
-                    return f"int_dtype={t.nbx_dtype}"
+                if t.dtype not in (DType.float32, DType.float16, DType.bfloat16):
+                    return f"int_dtype={t.dtype}"
                 # Five interior positions (the last element read inconsistently across deterministic runs), each
                 # element read alone at its row-major position, as torch's flatten()[i] (P-SANA-4KPX-RUNTIME).
                 samples = inspection.values_at(t, (0, n // 8, n // 4, n // 2, 3 * n // 4))
@@ -5399,8 +5401,8 @@ class GraphExecutor:
             eng = getattr(getattr(self, "_triton_seq", None), "_dtype_engine", None)
             if eng is None:
                 TritonDtypeEngine = _branch_door.library("neurobrix.triton.dtype", "TritonDtypeEngine")
-                parse_dtype = _branch_door.library("nbxtensor.dtype.nbx_dtype", "parse_dtype")
-                has_native_bf16 = _branch_door.library("nbxtensor.ops.wrappers", "has_native_bf16")
+                parse_dtype = _branch_door.library("nbxtensor.dtype", "parse_dtype")
+                has_native_bf16 = _branch_door.library("nbxtensor.dtype", "has_native_bf16")
                 eng = TritonDtypeEngine(parse_dtype(self.dtype), has_native_bf16=has_native_bf16(),
                                         graph_dtype=self._dag.get("torch_dtype"),
                                         stores_fp64=self._triton_stores_fp64())

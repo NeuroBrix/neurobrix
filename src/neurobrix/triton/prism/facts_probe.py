@@ -34,9 +34,18 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # The device's speeds are measured by the library (its kernels, its copies); the page cache is evicted by it too.
-from nbxtensor.backend.device_measure import copies, matmul_tflops  # noqa: E402,F401  (read here as P.copies, ...)
 from nbxtensor.io.read_rate import cold_read_gbps as storage_read_gbps, evict  # noqa: E402,F401
 from nbxtensor import device as _nbx_device
+
+
+def copies(*args, **kwargs):
+    """Measure device copy bandwidth via the library's public device_measure door."""
+    return _nbx_device.device_measure().copies(*args, **kwargs)
+
+
+def matmul_tflops(*args, **kwargs):
+    """Measure square GEMM TFLOP/s via the library's public device_measure door."""
+    return _nbx_device.device_measure().matmul_tflops(*args, **kwargs)
 
 
 def matmul_tflops_for_engine(

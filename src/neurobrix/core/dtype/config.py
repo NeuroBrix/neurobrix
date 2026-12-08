@@ -159,7 +159,7 @@ def graph_dtype_name(graph_dtype) -> Optional[str]:
     carries (`torch_dtype`, "torch."-prefixed or not); None when it states none."""
     if graph_dtype is None or graph_dtype == "":
         return None
-    if hasattr(graph_dtype, "name") and type(graph_dtype).__name__ == "NBXDtype":
+    if hasattr(graph_dtype, "name") and type(graph_dtype).__name__ == "DType":
         return graph_dtype.name
     return str(graph_dtype).rsplit(".", 1)[-1]
 
