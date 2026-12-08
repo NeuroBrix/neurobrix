@@ -264,6 +264,7 @@ def test_setup_installs_applocal_vc_runtime_on_winerror_126_and_succeeds(monkeyp
     torch_lib.mkdir(parents=True)
 
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(setup.shutil, "which", lambda *_: None)
     monkeypatch.setattr(setup, "detect_hardware_fast", lambda force=False: _win_probe())
     monkeypatch.setattr(setup, "load_runtime_matrix", load_runtime_matrix)
     monkeypatch.setattr(setup, "resolve_runtime_plan", lambda probe, matrix, requested_branch: _win_cpu_plan())
@@ -310,6 +311,7 @@ def test_setup_returns_nonzero_when_applocal_vc_runtime_install_fails(monkeypatc
     torch_lib.mkdir(parents=True)
 
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(setup.shutil, "which", lambda *_: None)
     monkeypatch.setattr(setup, "detect_hardware_fast", lambda force=False: _win_probe())
     monkeypatch.setattr(setup, "load_runtime_matrix", load_runtime_matrix)
     monkeypatch.setattr(setup, "resolve_runtime_plan", lambda probe, matrix, requested_branch: _win_cpu_plan())
