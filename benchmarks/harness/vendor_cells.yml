@@ -264,7 +264,7 @@ cells:
       # CTranslate2 conversion. Declaring `transformers` here named a stack that
       # does not exist and the cell reported NOT-RUN for a reason that was ours.
       kind: faster_whisper
-      ref: "~/hf_snapshots/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo"
+      ref: "mobiuslabsgmbh/faster-whisper-large-v3-turbo"   # read from the snapshots root (tools/vendor_correctness_cell.py)
       venv: ~/venvs/fwhisper
       precision: "float16 (CTranslate2), same precision as ours"
     request:

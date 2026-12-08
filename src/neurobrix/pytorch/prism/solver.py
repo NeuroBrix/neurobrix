@@ -41,6 +41,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
     per_card_kv_accounting, plan_bounded_cards, serialize_plan_kv_dict,
 )
 from neurobrix.pytorch.prism import owed_facts as OF
+from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.pytorch.prism import load_ceiling
 from neurobrix.pytorch.prism import slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
@@ -67,7 +68,7 @@ class PlanNotComputable(RuntimeError):
 
 from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor
 from neurobrix.pytorch import dtype_rules as _dtypes
-from neurobrix.core.config import get_prism_defaults
+from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
@@ -5200,8 +5201,7 @@ class PrismSolver:
                 raise ProfileFactMissing(
                     f"ZERO FALLBACK: the hardware profile declares no runtime_context_mb (nor runtime_total_mb) for "
                     f"{dev.get_device_string()} — the runtime's own context on that card, which a plan for it must leave "
-                    f"free. A profile generated on the machine carries both (delete it and run without --hardware to "
-                    f"regenerate it), or add the two measured figures to the profile's device entry")
+                    f"free: {CONTEXT_REMEDY}")
             if ctx is not None and r.measured and r.own_context_mb < float(ctx):
                 missing = float(ctx) - r.own_context_mb
                 r = dataclasses.replace(r, own_context_mb=float(ctx), free_mb=max(0.0, r.free_mb - missing))
@@ -5212,9 +5212,9 @@ class PrismSolver:
                 over = r.capacity_mb - float(total)
                 r = dataclasses.replace(r, capacity_mb=float(total), free_mb=max(0.0, r.free_mb - over))
             return r
-        except NoTorchDevice:             # a plan for a target profile on a host where torch has no device: its card, unmeasured
-            return DeviceReading(kind="device", capacity_mb=float(dev.memory_mb), free_mb=float(capacity),
-                                 measured=False, source="no GPU runtime on this host: the profile's capacity, unmeasured")
+        except NoTorchDevice:              # a target profile planned on a host with no GPU runtime: its card as declared
+            return DeviceReading(kind="device", **engine_facts.declared_card_reading(
+                dev, capacity, "no GPU runtime on this host", ProfileFactMissing, CONTEXT_REMEDY))
 
     @staticmethod
     def _less_the_system_share(profile, installed: float) -> float:
