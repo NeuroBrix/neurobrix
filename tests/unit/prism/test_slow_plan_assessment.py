@@ -52,7 +52,7 @@ def test_fast_gpu_plan_under_one_hour_requires_no_consent(mod):
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
 @pytest.mark.parametrize("strategy", ["cpu_offload", "zero3", "layer_streaming"])
 def test_offload_strategies_always_require_consent(mod, strategy):
-    res = mod.assess_slow_plan(_plan(strategy, estimated_s=120.0), hw_profile=_gpu_profile())
+    res = mod.assess_slow_plan(_plan(strategy, estimated_s=120.0), hw_profile=_gpu_profile(), tokens=100)
     assert res.requires_slow_consent is True
     assert res.strategy_label
     assert res.estimate_s == pytest.approx(120.0)
@@ -61,7 +61,7 @@ def test_offload_strategies_always_require_consent(mod, strategy):
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
 @pytest.mark.parametrize("strategy", ["full_cpu", "cpu_only", "cpu_execution", "cpu_streaming"])
 def test_gpu_machine_falling_back_to_cpu_requires_consent(mod, strategy):
-    res = mod.assess_slow_plan(_plan(strategy, estimated_s=120.0), hw_profile=_gpu_profile())
+    res = mod.assess_slow_plan(_plan(strategy, estimated_s=120.0), hw_profile=_gpu_profile(), tokens=100)
     assert res.requires_slow_consent is True
     assert res.strategy_label
     assert res.estimate_s == pytest.approx(120.0)
@@ -83,17 +83,19 @@ def test_cpu_only_machine_component_on_cpu_under_one_hour_requires_no_consent(mo
 
 
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
-def test_cpu_only_machine_at_or_above_one_hour_requires_consent(mod):
+def test_cpu_only_machine_at_or_above_one_hour_requires_no_consent(mod):
+    """On a CPU-only machine CPU execution is the plan, not a fall to the host: no consent, whatever the estimate."""
     res = mod.assess_slow_plan(_plan("cpu_execution", estimated_s=3600.0), hw_profile=_cpu_only_profile(), tokens=100)
-    assert res.requires_slow_consent is True
+    assert res.requires_slow_consent is False
     assert res.estimate_s == pytest.approx(3600.0)
     assert "1h 00m" in res.estimate_display
 
 
 @pytest.mark.parametrize("mod", [pt_slow, tr_slow], ids=["pytorch", "triton"])
-def test_gpu_plan_at_or_above_one_hour_requires_consent(mod):
+def test_gpu_plan_at_or_above_one_hour_requires_no_consent(mod):
+    """A plan that computes on the card never asks, however long its estimate: the estimate is said, not gated on."""
     res = mod.assess_slow_plan(_plan("single_gpu", estimated_s=3600.0), hw_profile=_gpu_profile(), steps=200)
-    assert res.requires_slow_consent is True
+    assert res.requires_slow_consent is False
     assert res.estimate_s == pytest.approx(3600.0)
     assert res.estimate_rate == {"value": 18.0, "unit": "s/step"}
     assert "1h 00m" in res.estimate_display
