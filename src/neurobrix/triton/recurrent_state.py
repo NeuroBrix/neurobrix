@@ -2,16 +2,14 @@
 
 Structural twin of ``core/runtime/graph/recurrent_state_torch.py`` with ZERO
 ``torch`` imports and ZERO CPU fallback. All tensor operations execute on GPU
-``NBXTensor`` via ``nbxtensor`` ops.
+``Tensor`` via ``nbxtensor`` ops.
 """
 from __future__ import annotations
 
 import functools
 from typing import Any, Callable, Optional
 
-from nbxtensor.ops import conv_wrappers as _nbx_conv
-from nbxtensor.ops import shape_wrappers as _nbx_shape
-from nbxtensor.tensor import NBXTensor
+import nbxtensor
 
 from neurobrix.core.runtime.graph.recurrent_state import (
     CausalConvSpec,
@@ -41,9 +39,9 @@ class TritonHybridRecurrentState(HybridRecurrentState):
     ) -> None:
         super().__init__(spec)
         self._gdr_fn = _gdr_fn or execute_gated_delta_rule
-        self._conv1d_fn = _conv1d_fn or _nbx_conv.conv1d_wrapper
-        self._pad_fn = _pad_fn or _nbx_shape.constant_pad_nd_wrapper
-        self._cat_fn = _cat_fn or NBXTensor.cat
+        self._conv1d_fn = _conv1d_fn or nbxtensor.nn.functional.conv1d
+        self._pad_fn = _pad_fn or nbxtensor.pad
+        self._cat_fn = _cat_fn or nbxtensor.cat
         self._narrow_clone_fn = _narrow_clone_fn or _default_narrow_clone
 
     def _make_gdr_interceptor(self, gspec: GdrOpSpec) -> Callable:

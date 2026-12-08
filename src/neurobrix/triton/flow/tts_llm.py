@@ -24,8 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from neurobrix.triton.neurotax import SynonymRegistry
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
 from nbxtensor.memory.device_transfer import parse_device_idx
 from nbxtensor.random.seeded_draw import draw_from_masked_logits
@@ -109,7 +108,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         # backbone is fed a different (shorter) text prefix than the oracle.
         ids = tts_llm_text_ids(tokenizer, prompt, defaults)
         input_ids_np = np.array([ids], dtype=np.int64)
-        input_ids = NBXTensor.from_numpy(input_ids_np)
+        input_ids = Tensor.from_numpy(input_ids_np)
 
         self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
         self.ctx.variable_resolver.resolved["input_ids"] = input_ids
@@ -269,8 +268,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             seq_len = ctx_np.shape[1]
             feed_np = steps.feed(ctx_np, ctx_np[:, -1:])
             position_ids_np = np.arange(seq_len - feed_np.shape[1], seq_len, dtype=np.int64)[np.newaxis, :]
-            context_nbx = NBXTensor.from_numpy(np.ascontiguousarray(feed_np).astype(np.float32))
-            position_ids_nbx = NBXTensor.from_numpy(position_ids_np)
+            context_nbx = Tensor.from_numpy(np.ascontiguousarray(feed_np).astype(np.float32))
+            position_ids_nbx = Tensor.from_numpy(position_ids_np)
             self.ctx.variable_resolver.resolved["global.inputs_embeds"] = context_nbx
             self.ctx.variable_resolver.resolved["inputs_embeds"] = context_nbx
             self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids_nbx
@@ -400,7 +399,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
         self.ctx.variable_resolver.resolved["global.generated_token_ids"] = speech_ids
         speech_tokens_np = np.array([speech_ids], dtype=np.int64)
-        speech_tokens = NBXTensor.from_numpy(speech_tokens_np)
+        speech_tokens = Tensor.from_numpy(speech_tokens_np)
         self.ctx.variable_resolver.resolved["global.speech_tokens"] = speech_tokens
         self.ctx.variable_resolver.resolved["speech_tokens"] = speech_tokens
 
@@ -425,7 +424,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
                 def _run_vocoder(ids):
                     voc_dag = getattr(voc_executor, '_dag', None) if voc_executor is not None else None
-                    comp_inputs = {k: NBXTensor.from_numpy(v) for k, v in
+                    comp_inputs = {k: Tensor.from_numpy(v) for k, v in
                                    tts_llm_vocoder_inputs((voc_dag or {}).get("tensors", {}), ids, conds).items()}
                     return voc_executor.run(comp_inputs)
 
@@ -500,12 +499,12 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             spk_np = conds["t3.speaker_emb"].astype(np.float32)
 
         comp_input_values = {
-            "speaker_emb": NBXTensor.from_numpy(np.ascontiguousarray(spk_np)),
-            "cond_prompt_speech_emb": NBXTensor.from_numpy(
+            "speaker_emb": Tensor.from_numpy(np.ascontiguousarray(spk_np)),
+            "cond_prompt_speech_emb": Tensor.from_numpy(
                 np.ascontiguousarray(cond_emb_np.astype(np.float32))),
-            "emotion_adv": NBXTensor.from_numpy(
+            "emotion_adv": Tensor.from_numpy(
                 np.ascontiguousarray(conds["t3.emotion_adv"].astype(np.float32))),
-            "cond_prompt_speech_tokens": NBXTensor.from_numpy(
+            "cond_prompt_speech_tokens": Tensor.from_numpy(
                 np.ascontiguousarray(cond_tokens_np)),
         }
         comp_inputs = {n: comp_input_values[n]

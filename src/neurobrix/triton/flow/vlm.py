@@ -5,7 +5,7 @@ vision_encoder(pixel_values, grid_thw) → merge with text embeddings at
 the image-placeholder span → LLM(inputs_embeds, mrope position_ids) →
 text.
 
-All compute is NBXTensor + kernel wrappers; ZERO torch on the compute
+All compute is Tensor + kernel wrappers; ZERO torch on the compute
 path. Boundary notes (same doctrine as triton/flow/audio_llm.py):
 - The CLI feeds pixel_values / image_grid_thw as host tensors; the
   executor's component-input boundary converts them for the Triton
@@ -41,7 +41,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurobrix import decode_progress, decode_stop
-from nbxtensor.tensor import NBXTensor
+import nbxtensor
+from nbxtensor import Tensor
 from nbxtensor.memory.memory_pool import release_flow_memory
 from neurobrix.triton.flow.audio_llm import (
     TritonAudioLLMEngine,   # its dtype, embedding and output helpers, the same
@@ -50,8 +51,6 @@ from neurobrix.triton.samplers import CombinedSampler, sample_next_id
 from neurobrix.core.module.sampling_contract import sampler_config
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS
-from nbxtensor.ops import wrappers as w
-from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 from neurobrix.core.flow.base import requests_speech
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
@@ -65,7 +64,7 @@ def _maybe_log_topk(logits, step: int) -> None:
     """NBX_DECODE_TOPK=<jsonl>: per-step top-4 logits + top-2 margin.
 
     R33-clean mirror of the torch-side helper (core/flow/vlm.py):
-    NBXTensor crosses to numpy at the diagnostic boundary (CPU glue,
+    Tensor crosses to numpy at the diagnostic boundary (CPU glue,
     allowed), top-4 via argpartition. Default-off; records pair with
     the torch engine's by (step) on identical inputs.
     """
@@ -87,9 +86,9 @@ def _maybe_log_topk(logits, step: int) -> None:
 
 def _read_small_ints(t: Any, count: int) -> List[int]:
     """Boundary metadata read: first `count` ints of a tiny tensor —
-    NBXTensor (.numpy()), numpy array, or any host object exposing
+    Tensor (.numpy()), numpy array, or any host object exposing
     __array__ / flatten. Decode-control class, not compute."""
-    if isinstance(t, NBXTensor):
+    if isinstance(t, Tensor):
         flat = t.numpy().reshape(-1)
     else:
         flat = np.asarray(t).reshape(-1)
@@ -99,7 +98,7 @@ def _read_small_ints(t: Any, count: int) -> List[int]:
 def _read_small_float(t: Any) -> float:
     """Boundary metadata read: first element of a tiny float tensor
     (same class as _read_small_ints — decode-control, not compute)."""
-    if isinstance(t, NBXTensor):
+    if isinstance(t, Tensor):
         return float(t.numpy().reshape(-1)[0])
     return float(np.asarray(t).reshape(-1)[0])
 
@@ -284,7 +283,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "ZERO FALLBACK: LM graph declares visual_pos_masks but no "
                 "deepstack_visual_embeds.N inputs — inconsistent container graph.")
 
-        deepstack_embeds: List[NBXTensor] = []
+        deepstack_embeds: List[Tensor] = []
         if text_only:
             # ── Step 2 (text-only→speech): no modality tower runs; the
             # deepstack injection rides the empty-stub form built in
@@ -325,7 +324,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 # output_1..N ((hidden, [deepstack x3]) return).
                 for k in range(1, len(ds_input_names) + 1):
                     t = resolved.get(f"{vision_name}.output_{k}")
-                    if not isinstance(t, NBXTensor):
+                    if not isinstance(t, Tensor):
                         raise RuntimeError(
                             f"ZERO FALLBACK: LM graph declares "
                             f"{len(ds_input_names)} deepstack inputs but vision "
@@ -358,7 +357,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             # ── Step 2 (audio): mel features → audio tower forward ──
             # R30 mirror of the compiled audio branch: the mel DSP is the
             # SHARED numpy core (R34 boundary I/O), features cross into
-            # the arena as NBXTensor.
+            # the arena as Tensor.
             _log.debug(f"   [{audio_name}] Running audio forward...")
             start = time.perf_counter()
             self._ensure_weights_loaded(audio_name)
@@ -396,14 +395,14 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _nc = (L + _W - 1) // _W
             _tail = L - (_nc - 1) * _W
             n_modal = _aftercnn(_W) * (_nc - 1) + _aftercnn(_tail)
-            feats = NBXTensor.from_numpy(
+            feats = Tensor.from_numpy(
                 np.ascontiguousarray(feats_np)).to(dtype)
             resolved[f"{audio_name}.input_features"] = feats
             resolved["global.input_features"] = feats
-            _flens = NBXTensor.from_numpy(np.array([L], dtype=np.int64))
+            _flens = Tensor.from_numpy(np.array([L], dtype=np.int64))
             resolved[f"{audio_name}.feature_lens"] = _flens
             resolved["global.feature_lens"] = _flens
-            _alens = NBXTensor.from_numpy(np.array([n_modal], dtype=np.int64))
+            _alens = Tensor.from_numpy(np.array([n_modal], dtype=np.int64))
             resolved[f"{audio_name}.aftercnn_lens"] = _alens
             resolved["global.aftercnn_lens"] = _alens
             self._execute_component(audio_name, "forward", None)
@@ -488,7 +487,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 f"ZERO FALLBACK: vlm stage '{lm_name}' requires "
                 f"embed_tokens weight.")
 
-        parts: List[NBXTensor] = []
+        parts: List[Tensor] = []
         if prefix_ids:
             parts.append(self._embed_ids(prefix_ids, embed_weight, dtype))
         if modal_embeds is not None:
@@ -499,7 +498,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: vlm flow assembled an empty context "
                 "(no prompt tokens and no modality embeds).")
-        context_embeds = (NBXTensor.cat(parts, dim=1)
+        context_embeds = (Tensor.cat(parts, dim=1)
                           if len(parts) > 1 else parts[0])
 
         # Visual spans get the 3-D grid planes with a temporal scale;
@@ -556,7 +555,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             # context_embeds.dtype — zero-element, but the declared
             # input dtype must match on bf16/fp32 builds.
             deepstack_embeds = [
-                NBXTensor.from_numpy(
+                Tensor.from_numpy(
                     np.zeros((0, _h_ds), dtype=np.float32)).to(dtype)
                 for _ in ds_input_names]
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
@@ -580,7 +579,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             S = int(context_embeds.shape[1])
             feed_embeds = _steps.feed(context_embeds, context_embeds.narrow(1, S - 1, 1))
             pos_np = _steps.feed(pos_np, pos_np[..., -1:])
-            position_ids = NBXTensor.from_numpy(
+            position_ids = Tensor.from_numpy(
                 np.ascontiguousarray(pos_np))
 
             resolved["global.inputs_embeds"] = feed_embeds
@@ -606,12 +605,12 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                           dtype=bool))
                 if has_visual and not _steps.one_token:
                     _mask_np[0, img_span_start:img_span_start + n_modal] = True
-                _mask = NBXTensor.from_numpy(_mask_np)
+                _mask = Tensor.from_numpy(_mask_np)
                 resolved["visual_pos_masks"] = _mask
                 resolved["global.visual_pos_masks"] = _mask
                 for _i, _t in enumerate(deepstack_embeds):
                     if _steps.one_token:   # no visual row lands in a decoded token
-                        _t = NBXTensor.from_numpy(np.zeros((0, _t.shape[-1]), dtype=np.float32)).to(_t.dtype)
+                        _t = Tensor.from_numpy(np.zeros((0, _t.shape[-1]), dtype=np.float32)).to(_t.dtype)
                     resolved[f"deepstack_visual_embeds.{_i}"] = _t
                     resolved[f"global.deepstack_visual_embeds.{_i}"] = _t
 
@@ -640,7 +639,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = NBXTensor.cat([context_embeds, token_embed],
+            context_embeds = Tensor.cat([context_embeds, token_embed],
                                            dim=1)
             if os.environ.get("NBX_VLM_STEP_SYNC"):
                 # Binary race probe: force the flow's async tail (logits
@@ -673,7 +672,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: --mode audio on a build without "
                     "topology.flow.speech (P-OMNI-GEN speech leg).")
-            _tap = _joined_tap(_tap_rows, NBXTensor.cat)
+            _tap = _joined_tap(_tap_rows, Tensor.cat)
             from neurobrix.triton.flow.speech import SpeechLeg
             SpeechLeg(self).run({
                 "input_ids": (list(prefix_ids)
@@ -726,7 +725,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         from neurobrix.triton.flow.speech_cfm import SpeechCFMLeg
         SpeechCFMLeg(self).run({
             "full_ids": list(ids) + list(generated_ids),
-            "lm_hidden": kept_rows.joined(NBXTensor.cat),
+            "lm_hidden": kept_rows.joined(Tensor.cat),
             **extra,
         })
 
@@ -743,7 +742,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         position_ids rank.
 
         All host-side tensor builds (masks, positions, mel) are numpy
-        (allowed CPU glue); every device tensor is NBXTensor."""
+        (allowed CPU glue); every device tensor is Tensor."""
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
         dtype = self._compute_dtype()
@@ -799,7 +798,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "three vision inputs.")
 
         # ── Stage 1 (image): vision tower → projection ──
-        modal_embeds: Optional[NBXTensor] = None      # [n_modal, H]
+        modal_embeds: Optional[Tensor] = None      # [n_modal, H]
         span_ids: Tuple[Optional[int], Optional[int]] = (None, None)
         span_kind: Optional[str] = None
         if has_image:
@@ -892,9 +891,9 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             allowed = idx[None, :] < ((idx[:, None] // chunk) + 1) * chunk
             attn_np = np.where(allowed, np.float32(0.0),
                                np.float32(-np.inf)).astype(np.float32)
-            attn = NBXTensor.from_numpy(np.ascontiguousarray(
+            attn = Tensor.from_numpy(np.ascontiguousarray(
                 attn_np.reshape(1, 1, s_cnn, s_cnn))).to(dtype)
-            feats = NBXTensor.from_numpy(np.ascontiguousarray(
+            feats = Tensor.from_numpy(np.ascontiguousarray(
                 feats_np[None])).to(dtype)
             self._ensure_weights_loaded(audio_name)
             resolved[f"{audio_name}.input_features"] = feats
@@ -1003,7 +1002,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # the context embeds the full ids, unk placeholders included.
         context_embeds = self._embed_ids(ids, embed_weight, dtype)
         hidden_size = context_embeds.shape[2]
-        _zero_stub = NBXTensor.from_numpy(
+        _zero_stub = Tensor.from_numpy(
             np.zeros((1, hidden_size), dtype=np.float32)).to(dtype)
         vis_src = modal_embeds if span_kind == "image" else _zero_stub
         aud_src = modal_embeds if span_kind == "audio" else _zero_stub
@@ -1035,15 +1034,15 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                     vis_mask_np[0, span_lo:span_hi, :] = True
                 elif span_kind == "audio":
                     aud_mask_np[0, span_lo:span_hi, :] = True
-            position_ids = NBXTensor.from_numpy(
+            position_ids = Tensor.from_numpy(
                 np.arange(S - _s, S, dtype=np.int64).reshape(1, -1))
             for _key, _value in (
                     ("inputs_embeds", feed_embeds),
                     ("position_ids", position_ids),
                     ("visual_pos_masks",
-                     NBXTensor.from_numpy(vis_mask_np)),
+                     Tensor.from_numpy(vis_mask_np)),
                     ("audio_pos_masks",
-                     NBXTensor.from_numpy(aud_mask_np)),
+                     Tensor.from_numpy(aud_mask_np)),
                     ("vision_hidden_states", vis_src),
                     ("audio_hidden_states", aud_src)):
                 resolved[_key] = _value
@@ -1073,7 +1072,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = NBXTensor.cat([context_embeds, token_embed],
+            context_embeds = Tensor.cat([context_embeds, token_embed],
                                            dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
@@ -1179,7 +1178,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         contracts quoted from the built DAGs.
 
         Every host-side build (masks, positions, mel, ids) is numpy
-        (allowed CPU glue); every device tensor is NBXTensor."""
+        (allowed CPU glue); every device tensor is Tensor."""
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
         dtype = self._compute_dtype()
@@ -1242,8 +1241,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "(global.video_grid_thw).")
         has_visual = has_image or has_video
 
-        img_embeds: Optional[NBXTensor] = None
-        aud_embeds: Optional[NBXTensor] = None
+        img_embeds: Optional[Tensor] = None
+        aud_embeds: Optional[Tensor] = None
         vis_grid_llm: Optional[Tuple[int, int, int]] = None
 
         # ── Stage 1 (visual): vision tower → projection ──
@@ -1330,7 +1329,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _l1 = (L - 1) // 2 + 1
             _l2 = (_l1 - int(_k) + 2 * (int(_k) // 2)) // int(_s) + 1
             self._ensure_weights_loaded(audio_name)
-            _x = NBXTensor.from_numpy(
+            _x = Tensor.from_numpy(
                 np.ascontiguousarray(feats_np.T[None])).to(dtype)  # [1,L,mel]
             resolved[f"{audio_name}.x"] = _x
             resolved["global.x"] = _x
@@ -1419,7 +1418,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         context_embeds = self._embed_ids(ids, embed_weight, dtype)
         hidden_size = int(context_embeds.shape[2])
-        _zero_stub = NBXTensor.from_numpy(
+        _zero_stub = Tensor.from_numpy(
             np.zeros((1, hidden_size), dtype=np.float32)).to(dtype)
         img_src = img_embeds if img_embeds is not None else _zero_stub
         aud_src = aud_embeds if aud_embeds is not None else _zero_stub
@@ -1434,7 +1433,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # decode, and the R33 diffusion leg (connector →
         # FlowMatchEuler + 2-chunk CFG → vae) produces the image.
         # Byte-mirror of the compiled branch; host builds are numpy,
-        # device tensors NBXTensor.
+        # device tensors Tensor.
         if str(resolved.get("global.mode") or "") == "image":
             ig_c = self.ctx.pkg.topology.get("flow", {}).get("image_gen")
             if not ig_c:
@@ -1476,17 +1475,17 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     f"ZERO FALLBACK: query-token constant {_ke} absent "
                     f"from the container asset.") from _ke
-            _img_src_ig = NBXTensor.from_numpy(_img_src_np).to(dtype)
+            _img_src_ig = Tensor.from_numpy(_img_src_np).to(dtype)
             _img_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
             _img_mask_np[0, np.asarray(_gen_pos, dtype=np.int64), :] = True
             _aud_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
             _pos_np, _ = self._build_mrope_positions_np(_segments)
             for _key, _value in (
                     ("inputs_embeds", _ctx_ig),
-                    ("position_ids", NBXTensor.from_numpy(
+                    ("position_ids", Tensor.from_numpy(
                         np.ascontiguousarray(_pos_np))),
-                    ("image_pos_masks", NBXTensor.from_numpy(_img_mask_np)),
-                    ("audio_pos_masks", NBXTensor.from_numpy(_aud_mask_np)),
+                    ("image_pos_masks", Tensor.from_numpy(_img_mask_np)),
+                    ("audio_pos_masks", Tensor.from_numpy(_aud_mask_np)),
                     ("image_embeds", _img_src_ig),
                     ("audio_embeds", aud_src)):
                 resolved[_key] = _value
@@ -1538,7 +1537,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             feed_embeds = _steps.feed(context_embeds, context_embeds.narrow(1, S - 1, 1))
             pos_np = _steps.feed(pos_np, pos_np[..., -1:])
             _s = int(feed_embeds.shape[1])
-            position_ids = NBXTensor.from_numpy(np.ascontiguousarray(pos_np))
+            position_ids = Tensor.from_numpy(np.ascontiguousarray(pos_np))
             img_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
             aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
             if not _steps.one_token:
@@ -1549,8 +1548,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             for _key, _value in (
                     ("inputs_embeds", feed_embeds),
                     ("position_ids", position_ids),
-                    ("image_pos_masks", NBXTensor.from_numpy(img_mask_np)),
-                    ("audio_pos_masks", NBXTensor.from_numpy(aud_mask_np)),
+                    ("image_pos_masks", Tensor.from_numpy(img_mask_np)),
+                    ("audio_pos_masks", Tensor.from_numpy(aud_mask_np)),
                     ("image_embeds", img_src),
                     ("audio_embeds", aud_src)):
                 resolved[_key] = _value
@@ -1578,7 +1577,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = NBXTensor.cat([context_embeds, token_embed],
+            context_embeds = Tensor.cat([context_embeds, token_embed],
                                            dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
@@ -1768,26 +1767,26 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         return list(ids[0] if ids and isinstance(ids[0], (list, tuple))
                     else ids)
 
-    # ─── helpers (NBXTensor mirrors) ───────────────────────────────────
+    # ─── helpers (Tensor mirrors) ───────────────────────────────────
 
     _embed_ids = TritonAudioLLMEngine._embed_ids
 
     _get_component_output = TritonAudioLLMEngine._get_component_output
 
-    def _compute_logits(self, hidden_states: NBXTensor,
-                        embed_weight: Optional[NBXTensor],
+    def _compute_logits(self, hidden_states: Tensor,
+                        embed_weight: Optional[Tensor],
                         logits_source: str,
-                        head_name: Optional[str]) -> NBXTensor:
+                        head_name: Optional[str]) -> Tensor:
         last_hidden = hidden_states[:, -1:, :]
 
-        def _proj(weight: NBXTensor) -> NBXTensor:
+        def _proj(weight: Tensor) -> Tensor:
             # The projection runs at the head weight's dtype — the one the DtypeEngine placed it at — the hidden row
             # cast to it, never the weight to the hidden's: a whole fp32 copy of a 151 748 x 4 096 head is 2.4 GB at
             # every token (MiniCPM-o-4_5 triton on a V100-16GB refused it, 2026-11-01). The vendor runs its head at
             # the model's half dtype; the logits come back at the hidden's dtype.
             B, S, H = last_hidden.shape
             a2 = last_hidden.reshape(B * S, H).to(weight.dtype)
-            out = _nbx_linalg_wrappers.matmul_wrapper(a2, weight.transpose(0, 1))
+            out = nbxtensor.matmul(a2, weight.transpose(0, 1))
             return out.to(last_hidden.dtype).reshape(B, S, out.shape[-1])
 
         if (logits_source == "lm_head" and head_name

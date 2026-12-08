@@ -2,23 +2,22 @@
 
 Ported from GraphLMSession in core/flow/autoregressive.py.
 Manages prefill/decode lifecycle with TritonSequence + KV cache.
-All tensors are NBXTensor. No torch imports.
+All tensors are Tensor. No torch imports.
 """
 
 import numpy as np
 from typing import Dict, List, Optional
 
-from nbxtensor.tensor import NBXTensor
-from nbxtensor.ops import wrappers as w
-from nbxtensor.ops import index_wrappers as _nbx_index_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor import device as _nbx_device
+import nbxtensor as nt
+from nbxtensor import Tensor, device as _nbx_device
+from nbxtensor.nn import functional as _nt_F
 
 
 class TritonLMSession:
     """Encapsulates TritonSequence + KV cache lifecycle.
 
     Ported from GraphLMSession. Always uses KV cache (no O(n) fallback).
-    All tensors are NBXTensor throughout.
+    All tensors are Tensor throughout.
     """
 
     def __init__(self, executor, kv_wrapper, hidden_dim: int,
@@ -42,16 +41,16 @@ class TritonLMSession:
         # filled with empty stubs (all-False mask + zero-length embeds) at
         # every run site so the injection ops are exact no-ops.
         self.visual_stub_specs = visual_stub_specs or {}
-        self._accumulated_ids: Optional[NBXTensor] = None
+        self._accumulated_ids: Optional[Tensor] = None
         # O(n)-fallback embeds accumulator (uses_embeds graphs — image-AR:
         # decode inputs are aligned VQ embeddings, NOT text tokens, so the
         # full-context re-run must replay the exact embedding stream).
-        self._accumulated_embeds: Optional[NBXTensor] = None
+        self._accumulated_embeds: Optional[Tensor] = None
         # the last prefill's rows: the request's (prefilled) and the planned chunk's padding (padded)
         self.prefilled_rows = 0
         self.padded_rows = 0
 
-    def _add_visual_stubs(self, run_inputs: Dict[str, NBXTensor]) -> None:
+    def _add_visual_stubs(self, run_inputs: Dict[str, Tensor]) -> None:
         """R30 mirror of GraphLMSession._add_visual_stubs — numpy build is
         allowed CPU glue (the stubs are decode-control data, not compute)."""
         if not self.visual_stub_specs:
@@ -71,16 +70,16 @@ class TritonLMSession:
                 # [B, S] where the model indexes with the mask, expanded
                 # [B, S, H] for the masked_scatter contract.
                 if len(spec_shape) == 2:
-                    run_inputs[name] = NBXTensor.from_numpy(
+                    run_inputs[name] = Tensor.from_numpy(
                         np.zeros((b, s), dtype=bool))
                 else:
                     h = (spec_shape[2] if len(spec_shape) == 3
                          else self.hidden_dim)
-                    run_inputs[name] = NBXTensor.from_numpy(
+                    run_inputs[name] = Tensor.from_numpy(
                         np.zeros((b, s, h), dtype=bool))
             else:  # deepstack_visual_embeds.N — [0, H] zero-length embeds
                 h = spec_shape[1] if len(spec_shape) == 2 else self.hidden_dim
-                run_inputs[name] = NBXTensor.from_numpy(
+                run_inputs[name] = Tensor.from_numpy(
                     np.zeros((0, h), dtype=np.float16))
 
     def _lift_positions(self, pos_np: 'np.ndarray') -> 'np.ndarray':
@@ -97,8 +96,8 @@ class TritonLMSession:
                 np.broadcast_to(pos_np, (3,) + pos_np.shape))
         return pos_np
 
-    def prefill(self, input_ids: NBXTensor, batch_size: int, start: int = 0, chunk: Optional[int] = None,
-                ids: Optional[List[int]] = None) -> NBXTensor:
+    def prefill(self, input_ids: Tensor, batch_size: int, start: int = 0, chunk: Optional[int] = None,
+                ids: Optional[List[int]] = None) -> Tensor:
         """Run prefill pass, switch to decode mode, return hidden states.
 
         `start` > 0: the cache already holds the request's first `start` positions (a serving session's, matched by
@@ -124,14 +123,14 @@ class TritonLMSession:
         if batch_size > 1:
             pos_np = np.tile(pos_np, (batch_size, 1))
         _nbx_device.select(self.device_idx)
-        position_ids = NBXTensor.from_numpy(self._lift_positions(pos_np))
+        position_ids = Tensor.from_numpy(self._lift_positions(pos_np))
 
         # Build inputs
         if self.uses_embeds:
             embed_weight = self.executor.get_embed_tokens()
             if embed_weight is None:
                 raise RuntimeError("Graph expects inputs_embeds but no embedding weight found.")
-            inputs_embeds = _nbx_index_wrappers.embedding(embed_weight, input_ids)
+            inputs_embeds = _nt_F.embedding(input_ids, embed_weight)
             run_inputs = {"inputs_embeds": inputs_embeds}
             if "position_ids" in self.graph_inputs:
                 run_inputs["position_ids"] = position_ids
@@ -197,7 +196,7 @@ class TritonLMSession:
         return outputs
 
     def _prefill_chunks(self, ids: Optional[List[int]], batch_size: int, start: int,
-                        chunk: Optional[int]) -> NBXTensor:
+                        chunk: Optional[int]) -> Tensor:
         """The prefill of positions [start, len(ids)) in chunks (docs/design/prism_kv.md §5bis): `chunk` rows each, the
         last completed with copies of its last real row (its token and position) whose K/V the next chunk or the
         decode overwrites — or, with no chunk planned, one chunk of the request's own rows; on a card bounded to its
@@ -234,13 +233,13 @@ class TritonLMSession:
             rows = min(rows_planned, bound - (s - cache.spilled) % cache.page_tokens) if bound else rows_planned
             (s, real, chunk_ids, pos), = chunk_rows(ids[:s + rows], s, rows, self.uses_absolute_position)
             _nbx_device.select(self.device_idx)
-            input_ids = NBXTensor.from_numpy(np.asarray([chunk_ids], dtype=np.int64))
-            position_ids = NBXTensor.from_numpy(self._lift_positions(np.asarray([pos], dtype=np.int64)))
+            input_ids = Tensor.from_numpy(np.asarray([chunk_ids], dtype=np.int64))
+            position_ids = Tensor.from_numpy(self._lift_positions(np.asarray([pos], dtype=np.int64)))
             if self.uses_embeds:
                 embed_weight = self.executor.get_embed_tokens()
                 if embed_weight is None:
                     raise RuntimeError("Graph expects inputs_embeds but no embedding weight found.")
-                run_inputs = {"inputs_embeds": _nbx_index_wrappers.embedding(embed_weight, input_ids)}
+                run_inputs = {"inputs_embeds": _nt_F.embedding(input_ids, embed_weight)}
                 if "position_ids" in self.graph_inputs:
                     run_inputs["position_ids"] = position_ids
             elif "position_ids" in self.graph_inputs:
@@ -268,8 +267,8 @@ class TritonLMSession:
                                f"states for a chunk of {rows}")
         return hidden.narrow(1, 0, real) if real < rows else hidden
 
-    def decode_step(self, input_ids: NBXTensor,
-                    inputs_embeds: Optional[NBXTensor] = None) -> NBXTensor:
+    def decode_step(self, input_ids: Tensor,
+                    inputs_embeds: Optional[Tensor] = None) -> Tensor:
         """Single decode step. O(1) with KV cache, O(n) without."""
         batch_size = input_ids.shape[0]
         seq_len = input_ids.shape[1]
@@ -296,7 +295,7 @@ class TritonLMSession:
         else:
             pos_np = np.zeros((batch_size, seq_len), dtype=np.int64)
         _nbx_device.select(self.device_idx)
-        position_ids = NBXTensor.from_numpy(self._lift_positions(pos_np))
+        position_ids = Tensor.from_numpy(self._lift_positions(pos_np))
 
         # Build inputs
         if self.uses_embeds:
@@ -331,21 +330,16 @@ class TritonLMSession:
             hidden = hidden.squeeze(0)
         return hidden
 
-    def _to_session_device(self, t: NBXTensor) -> NBXTensor:
+    def _to_session_device(self, t: Tensor) -> Tensor:
         """Move a tensor to the session device if it lives elsewhere
         (e.g. produced by a head/aligner executor pinned to another GPU,
-        or a zero3 CPU-offloaded producer). Delegates to the consolidated
-        device_transfer brick — it materialises expanded views before the
-        copy and picks H2D vs D2D by source, which a flat memcpy of
-        `_nbytes` would get wrong."""
-        from nbxtensor.memory.device_transfer import needs_move, transfer_tensor
-        if needs_move(t, self.device_idx):
-            return transfer_tensor(t, self.device_idx)
-        return t
+        or a zero3 CPU-offloaded producer). `Tensor.to_device` returns
+        `self` when already on the target device and handles H2D/D2D."""
+        return t.to_device(self.device_idx)
 
-    def _decode_step_full_context(self, new_token_ids: NBXTensor,
-                                  new_embeds: Optional[NBXTensor] = None
-                                  ) -> NBXTensor:
+    def _decode_step_full_context(self, new_token_ids: Tensor,
+                                  new_embeds: Optional[Tensor] = None
+                                  ) -> Tensor:
         """O(n) decode: concatenate all tokens and re-run full context.
 
         For uses_embeds graphs the full embedding sequence is accumulated
@@ -358,14 +352,14 @@ class TritonLMSession:
             new_token_ids = new_token_ids.unsqueeze(0)
         # Ensure token is on the correct device (may be on wrong GPU after lm_head run)
         new_token_ids = self._to_session_device(new_token_ids)
-        acc_ids = NBXTensor.cat([self._accumulated_ids, new_token_ids], dim=1)
+        acc_ids = nt.cat([self._accumulated_ids, new_token_ids], dim=1)
 
         acc_embeds = None
         if self.uses_embeds:
             embeds = (new_embeds if new_embeds is not None
                       else self._embed_from_ids(new_token_ids))
             embeds = self._to_session_device(embeds)
-            acc_embeds = NBXTensor.cat([self._accumulated_embeds, embeds],
+            acc_embeds = nt.cat([self._accumulated_embeds, embeds],
                                        dim=1)
 
         # cat launches are ASYNC (raw kernel launch outside the dispatcher's
@@ -387,7 +381,7 @@ class TritonLMSession:
         pos_np = np.arange(seq_len, dtype=np.int64).reshape(1, seq_len)
         if batch_size > 1:
             pos_np = np.tile(pos_np, (batch_size, 1))
-        position_ids = NBXTensor.from_numpy(self._lift_positions(pos_np))
+        position_ids = Tensor.from_numpy(self._lift_positions(pos_np))
 
         if self.uses_embeds:
             run_inputs = {"inputs_embeds": self._accumulated_embeds}
@@ -432,7 +426,7 @@ class TritonLMSession:
             hidden = hidden.squeeze(0)
         return hidden
 
-    def _extract_hidden(self, outputs: dict) -> Optional[NBXTensor]:
+    def _extract_hidden(self, outputs: dict) -> Optional[Tensor]:
         """Extract hidden states from run outputs.
 
         The graph output with last dim == hidden_dim is the hidden states, and nothing else
@@ -448,12 +442,12 @@ class TritonLMSession:
                 return tensor
         return None
 
-    def _embed_from_ids(self, input_ids: NBXTensor) -> NBXTensor:
+    def _embed_from_ids(self, input_ids: Tensor) -> Tensor:
         """Lookup embedding for token IDs."""
         embed_weight = self.executor.get_embed_tokens()
         if embed_weight is None:
             raise RuntimeError("No embedding weight found for embed lookup.")
-        return _nbx_index_wrappers.embedding(embed_weight, input_ids)
+        return _nt_F.embedding(input_ids, embed_weight)
 
     # ── decode branches (two contexts on one LM, see kv_cache.KVBranch) ──
     def branch_state(self):

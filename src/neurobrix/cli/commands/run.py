@@ -674,8 +674,8 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         is_oom = lambda x: isinstance(x, torch.OutOfMemoryError) or any(m in str(x) for m in marks)
         record = lambda: _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
     else:
-        DeviceOOMError = _branch_door.library("nbxtensor.memory.allocator", "DeviceOOMError")
-        is_oom = lambda x: isinstance(x, DeviceOOMError)
+        OutOfDeviceMemory = _branch_door.library("nbxtensor.errors", "OutOfDeviceMemory")
+        is_oom = lambda x: isinstance(x, OutOfDeviceMemory)
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
 
     def solve(declined=()):

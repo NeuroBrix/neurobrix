@@ -24,7 +24,7 @@ Per-bucket state machine (bucket = shape/symbol/interceptor signature):
                       order — replay-safe because the launch order is
                       identical), every kernel launch's FINAL tuple is
                       captured with tensor args flattened to RAW
-                      POINTER INTS (no NBXTensor retained — the
+                      POINTER INTS (no Tensor retained — the
                       recorded run's intermediates die on schedule, so
                       the slab footprint equals a NORMAL run's peak,
                       not the no-kill footprint: probe 1 measured
@@ -37,7 +37,7 @@ Per-bucket state machine (bucket = shape/symbol/interceptor signature):
 
 Plan-breakers (loud, capability-gate class — the graph keeps the
 normal path forever): any host read of device data during recording
-(NBXTensor.item, D2H memcpy), slab exhaustion after the data-driven
+(Tensor.item, D2H memcpy), slab exhaustion after the data-driven
 retry, any exception mid-recording (the step is then re-executed
 normally — a recording failure never corrupts a user run).
 
@@ -51,7 +51,6 @@ import os
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
-from nbxtensor.tensor import NBXTensor
 from nbxtensor.memory.step_stabilizer import StepStabilizer
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory

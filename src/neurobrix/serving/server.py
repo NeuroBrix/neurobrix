@@ -157,6 +157,17 @@ def validate_keep_alive(value: Any) -> Optional[float]:
     return secs
 
 
+class StoppedWhileLoading(BaseException):
+    """A SIGTERM or SIGINT received while the daemon loads its model. Raised by the signal handler into the main
+    thread's wait on the load (a BaseException, as KeyboardInterrupt is, so no `except Exception` on the way takes it
+    for a load failure): the load runs on the inference worker, which nothing can interrupt from outside, so the daemon
+    ends its process instead of waiting for the load to finish (`_start_serving`)."""
+
+    def __init__(self, signum: int):
+        self.signum = int(signum)
+        super().__init__(f"stopped by {signal.Signals(self.signum).name} while loading the model")
+
+
 class ServingDaemon:
     """
     Long-running process that holds InferenceEngine with weights in VRAM.
@@ -191,6 +202,10 @@ class ServingDaemon:
         self._auto_hardware, self._intel_refused = not hardware_id, False
         self._idle_timeout = idle_timeout
         self._running = False
+        # The SIGTERM / SIGINT received, once one is (`_handle_signal`): a stop is never lost, whatever the daemon was
+        # doing; while `_loading` (the main thread waits on the load) the handler raises StoppedWhileLoading there.
+        self._stop_signal: Optional[int] = None
+        self._loading = False
         self._server_socket: Optional[socket.socket] = None
         # Where the launcher waits for the ready record, besides stdout: the
         # write end of its pipe (POSIX) or a file (a launcher with no pipe).
@@ -558,16 +573,13 @@ class ServingDaemon:
         # Write PID
         PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
 
+        stopped: Optional[StoppedWhileLoading] = None
         try:
             # The profile of this process's visible devices, resolved HERE (after a fork): see _resolve_hardware.
             self._resolve_hardware()
             # Load model (weights to VRAM) — on the inference worker, the thread
             # every later engine call of this daemon runs on.
-            try:
-                self._worker.call(self._engine.load, "load")
-            except Exception as exc:               # an Intel GPU's refusal at load: said, then loaded on the CPU plan
-                if self._worker.call(functools.partial(self._reload_after_intel_refusal, exc), "reload") is None:
-                    raise
+            self._load_unless_stopped()
 
             # Bind socket — platform-adaptive
             server_socket = socket.socket(IPC_FAMILY, socket.SOCK_STREAM)
@@ -589,12 +601,42 @@ class ServingDaemon:
 
             self.serve(server_socket)
 
+        except StoppedWhileLoading as stop:
+            stopped = stop
+            self._signal_ready(self._ready_record(stop))
+
         except Exception as e:
             self._signal_ready(self._ready_record(e))
             raise
 
         finally:
             self._cleanup()
+
+        if stopped is not None:
+            # The abandoned load still runs on the worker thread: the process ends here, its log flushed, without the
+            # interpreter's exit handlers, which would run beside that load (the same exit as a forked child's).
+            _log.debug(f"[Daemon] {stopped}: the load is abandoned, the process ends")
+            self._watchdog_exit_fn(self._close_forked_child(128 + stopped.signum))
+
+    def _load_unless_stopped(self) -> None:
+        """Load the model on the inference worker, the main thread waiting with the signal handler armed to raise
+        StoppedWhileLoading into that wait (`_loading`); a signal received before the wait opens or after it closes is
+        raised here. The wait is the only code the handler interrupts, so nothing the main thread writes is cut."""
+        self._raise_if_stopped()
+        self._loading = True
+        try:
+            try:
+                self._worker.call(self._engine.load, "load")
+            except Exception as exc:               # an Intel GPU's refusal at load: said, then loaded on the CPU plan
+                if self._worker.call(functools.partial(self._reload_after_intel_refusal, exc), "reload") is None:
+                    raise
+        finally:
+            self._loading = False
+        self._raise_if_stopped()
+
+    def _raise_if_stopped(self) -> None:
+        if self._stop_signal is not None:
+            raise StoppedWhileLoading(self._stop_signal)
 
     # ------------------------------------------------------------------
     # The accept loop: it only accepts, every connection gets its thread.
@@ -606,7 +648,7 @@ class ServingDaemon:
         self._server_socket = server_socket
         self._last_activity = time.monotonic()
         self._server_socket.settimeout(self._accept_timeout())
-        self._running = True
+        self._running = self._stop_signal is None      # a signal received before the listener is not undone here
         self._serve_loop()
 
     def _idle_for(self) -> float:
@@ -1067,9 +1109,13 @@ class ServingDaemon:
             _log.debug(f"[Daemon] Listener already closed or unreachable at wake: {e}")
 
     def _handle_signal(self, signum, frame):
-        """Graceful shutdown on SIGTERM/SIGINT."""
+        """Shutdown on SIGTERM/SIGINT: while serving, the operations stop and the accept loop ends; while loading, the
+        main thread's wait on the load is interrupted (StoppedWhileLoading) and the process ends."""
         sig_name = signal.Signals(signum).name
         _log.debug(f"[Daemon] Received {sig_name} — shutting down")
+        self._stop_signal = signum
+        if self._loading:
+            raise StoppedWhileLoading(signum)
         self._ops.stop_all("shutdown")
         # Close server socket to unblock accept()
         self._close_listener()

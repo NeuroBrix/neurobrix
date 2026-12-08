@@ -332,30 +332,19 @@ class ExecutionStrategy(ABC):
         Returns:
             Tensor on target device (same type as input).
         """
-        # Duck-type detection: NBXTensor exposes to_cuda/to_cpu and
-        # has _device attr.
-        if hasattr(tensor, 'to_cuda') and hasattr(tensor, '_device'):
-            # Triton path — zero torch. Parse "<prefix>:N" → int device_idx.
-            # `to_cuda` is the GENERIC accelerator move in this layer, not an
-            # NVIDIA one. Matching only "cuda:" sent every hip:/mps:/xpu:
-            # target into the else branch below and moved the tensor to the
-            # HOST — asked for a GPU, it delivered CPU, silently and in the
-            # wrong direction.
+        # Duck-type detection: nbxtensor.Tensor exposes to_device/to_host.
+        if hasattr(tensor, 'to_device') and hasattr(tensor, 'to_host'):
             prefix, _, _idx = str(target_device).partition(":")
             if prefix in _ACCELERATOR_PREFIXES:
                 dev_idx = int(_idx) if _idx.isdigit() else 0
             elif prefix == "cpu":
-                # CPU target — use NBXTensor.to_cpu for zero3-style
-                # evictions (if ever called from strategy code).
-                return tensor.to_cpu()
+                return tensor.to_host()
             else:
-                # An unrecognised device is not a CPU request. Falling back to
-                # to_cpu() here is what made the bug above silent.
                 raise ValueError(
                     f"transfer_tensor: {target_device!r} names neither the host "
                     f"nor a known accelerator "
                     f"({', '.join(sorted(_ACCELERATOR_PREFIXES))})")
-            return tensor.to_cuda(dev_idx)
+            return tensor.to_device(dev_idx)
 
         # Unknown tensor type — return unchanged.
         return tensor
