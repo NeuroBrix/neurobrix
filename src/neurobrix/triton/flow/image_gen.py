@@ -1,7 +1,7 @@
 """Generative-image leg (P-OMNI-GEN model 2/3) — triton engines (R33-pure).
 
 Mirror of core/flow/image_gen.py over the SAME flow.image_gen contract
-and the SAME component graphs — Tensor end-to-end, zero torch (R33).
+and the SAME component graphs — Tensor end-to-end, zero the vendor reference (R33).
 The two engines share ONE seeded CPU fp32 gaussian frontier
 (nbxtensor/random/seeded_draw.py:seeded_gaussian): identical seed, identical
 initial latents, so the engines can only diverge through kernel

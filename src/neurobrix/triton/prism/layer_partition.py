@@ -1352,7 +1352,7 @@ def is_seam_tensor(meta: Optional[Dict[str, Any]]) -> bool:
     — never cast to the compute dtype or re-aligned to the graph's recorded (build) dtype, as a
     model input or a leaf would be: that narrowed fp32 islands at every piece's entry (PixArt T5
     pieces rel L2 0.46 % from whole, register 105). ONE rule, read by every site that casts a
-    component input or re-aligns a leaf, in every engine (R30): TritonDtypeEngine, the torch
+    component input or re-aligns a leaf, in every engine (R30): TritonDtypeEngine, the the vendor reference
     sequential input resolver and leaf re-alignment, and the compiled input map. Pure Python — the
     triton branch may read it (R33)."""
     return bool((meta or {}).get("seam_alias_of"))

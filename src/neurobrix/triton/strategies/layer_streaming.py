@@ -16,7 +16,7 @@ different graph is not the boundary the budget was accepted under.
 ZERO SEMANTIC, and no vendor: it names no device, no backend and no brand. It
 runs wherever the allocation points.
 
-The Triton branch's twin of `pytorch/strategies/layer_streaming.py`, Torch-free (RED_LINES.md lines 16-19): the
+The Triton branch's twin of `pytorch/strategies/layer_streaming.py`, branch-pure (RED_LINES.md lines 16-19): the
 segment memory line reads the library's allocator, the Prism it asks is `neurobrix.triton.prism`, the reload rate is
 the Triton engine's.
 """
@@ -56,7 +56,7 @@ def _piece_input(values: Dict[str, Any], name: str) -> Any:
 
 def _reset_segment_peak(seg_exec) -> None:
     """Nothing on the Triton branch: the compiled branch's CUDA peak counter (`pytorch/strategies/layer_streaming`)
-    is torch's allocator's; the library's allocator keeps no per-segment peak to restart."""
+    is the vendor reference's allocator's; the library's allocator keeps no per-segment peak to restart."""
     return
 
 
@@ -64,7 +64,7 @@ def _segment_memory_line(seg_exec) -> str:
     """The device memory a streamed segment leaves when it has computed, before its release — said per segment so a
     per-second trace can tell live tensors from an allocator's cache (Apple silicon, 2026-10-15 01:58: Allegro's first
     transformer segment held 1.3 GB of weights while the footprint sat at 19 GB wired during its compute). The
-    Triton branch reads its own allocator (DeviceAllocator live and pool-cached bytes) — no torch on that branch (R33)."""
+    Triton branch reads its own allocator (DeviceAllocator live and pool-cached bytes) — no external tensor library on that branch (R33)."""
     dev = str(getattr(seg_exec, "device", "") or "")
     # read after the device's queue drained: the line follows the run's last LAUNCH (Apple silicon, 2026-10-15 04:21:
     # MPS printed it the second the segment's weights arrived)

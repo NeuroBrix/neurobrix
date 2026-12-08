@@ -1,7 +1,7 @@
 """Strategy steps of the Triton strategies — the Triton branch's twin of `pytorch/strategies/shared_steps.py`, body for
 body (RED_LINES.md lines 16-19: the same steps written once per branch).
 
-One mixin per strategy, inherited first by its Triton class. Torch-free (R33); the NBXTensors they move go through the
+One mixin per strategy, inherited first by its Triton class. branch-pure (R33); the NBXTensors they move go through the
 strategy's own transfer methods (`triton/strategies/base.py`).
 """
 from __future__ import annotations

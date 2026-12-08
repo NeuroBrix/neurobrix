@@ -1,10 +1,10 @@
-"""Triton Euler schedulers — zero-torch mirror of
+"""Triton Euler schedulers — branch-pure mirror of
 core/module/scheduler/diffusion/euler.py.
 
 EulerDiscrete (first-order, optional Karras sigmas) and EulerAncestral (adds
 stochastic noise per step). The sigma/timestep schedule is CPU numpy (init-time,
 1000-entry arrays); every per-step op on the latent is Tensor × Python-float
-scalar — no torch. Mirrors the core algorithm op-for-op so the two engines agree
+scalar — no external tensor library. Mirrors the core algorithm op-for-op so the two engines agree
 to fp16 on identical inputs (validated by a unit test vs the core scheduler).
 
 EulerAncestral draws N(0,1) noise via the Tensor randn wrapper, which honours
@@ -26,7 +26,7 @@ def _to_nbx_timesteps(ts_np: np.ndarray):
 
 
 class _EulerBase:
-    """Shared schedule + scaling for the Euler family (Tensor, zero torch)."""
+    """Shared schedule + scaling for the Euler family (Tensor, zero the vendor reference)."""
 
     def __init__(self, config: dict):
         self.config = config

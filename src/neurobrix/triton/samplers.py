@@ -1,4 +1,4 @@
-"""Triton Sampling Strategies — zero torch dependency.
+"""Triton Sampling Strategies — zero the vendor reference dependency.
 
 Ported from core/module/autoregressive/samplers.py.
 All tensor ops use NBXTensor + Triton kernel wrappers from kernels/.

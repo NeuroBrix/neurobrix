@@ -25,7 +25,7 @@ one JSON object per line, one line per (model, mode, kernel, key), sorted, with 
     tool       the census tool's tree revision
 
 The census tool writes it, the certifier reads it and nothing else, and a confirmation run's refusal
-(`autotune_certified.census_row`) names the row that should have held a missing key. No torch, no
+(`autotune_certified.census_row`) names the row that should have held a missing key. No the vendor reference, no
 device: a table is data.
 """
 from __future__ import annotations

@@ -14,7 +14,7 @@ figure the plan states, never with a reading of its own. The chunk sizes are the
 sdpa_chunk_plan`), the row block the vendor's `memory.sdpa_math_min_chunk_rows`. The Triton engines run their own
 attention: what their route holds is `triton_scratch`; a serving session's chunk meets every key length `keys_met`.
 What the compiled engine's attention holds, its scores and a served chunk's gathered keys, is `compiled_scratch`.
-Torch-free (Prism imports it).
+branch-pure (Prism imports it).
 """
 from __future__ import annotations
 

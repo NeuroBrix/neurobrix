@@ -18,7 +18,7 @@ result by name, the build log, the device) is handled here, never silently and n
 
 The record is not forever: another driver version or another nbxtensor version tries the chip again (`stale`), and so
 does a machine whose Level Zero loader is gone (detection then refuses the chip for the missing loader, its own
-reason). No torch; Level Zero is not asked unless a record or an error exists."""
+reason). No the vendor reference; Level Zero is not asked unless a record or an error exists."""
 from __future__ import annotations
 
 import json

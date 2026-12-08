@@ -63,11 +63,11 @@ Install model:
     executor._post_run_hook transparently.
 
 The Triton branch's twin (RED_LINES.md lines 16-19):
-    `pytorch/strategies/zero3.py` without Torch, merged with the
+    `pytorch/strategies/zero3.py` without the vendor reference, merged with the
     former Triton subclass (`Zero3Strategy(TritonStrategy, <the
     PyTorch Zero3Strategy>)`, whose method resolution it keeps: the
     NBXTensor transfer and sync surface of `TritonStrategy`, the
-    subclass's torch-free `_get_exec_device`, the PyTorch ratchet's
+    subclass's branch-pure `_get_exec_device`, the PyTorch ratchet's
     other methods). The sequence is the TritonSequence (or the
     triton-sequential weight view) over NBXTensors, exposing the
     priming API (rebind_partial, recompute_op_devices_for_slots,
@@ -114,7 +114,7 @@ def _refuse_the_other_branch(is_triton: bool, what: str) -> None:
 
 
 class Zero3Strategy(TritonStrategy):
-    """CPU offload with block-wise GPU ratchet pipelining, on the Triton engine (NBXTensor, zero torch).
+    """CPU offload with block-wise GPU ratchet pipelining, on the Triton engine (NBXTensor, zero the vendor reference).
 
     Weights live on CPU (pinned for fast DMA). At most two blocks are
     resident on GPU at any time (current + prefetched). Async H2D on a
@@ -144,11 +144,11 @@ class Zero3Strategy(TritonStrategy):
     # ------------------------------------------------------------------
 
     def _get_exec_device(self) -> str:
-        """Pick the GPU execution device from Prism allocations (torch-free).
+        """Pick the GPU execution device from Prism allocations (branch-pure).
 
         Zero3 pins all weights to "cpu"; the compute device is encoded as
         "zero3:cuda:N". Iterate for the first accelerator entry; no
-        torch.cuda fallback (the NBX path is GPU-only by construction —
+        the vendor reference fallback (the NBX path is GPU-only by construction —
         a GPU-less host has no NBX compute backend anyway)."""
         for alloc_info in self.context.allocations.values():
             device_str = ""
@@ -174,7 +174,7 @@ class Zero3Strategy(TritonStrategy):
     def _pin_cpu_weights(self, component_name: str, executor: Any) -> None:
         """Pin CPU weights in-place for non_blocking DMA.
 
-        NBXTensor.pin_host(), zero torch.
+        NBXTensor.pin_host(), zero the vendor reference.
 
         In the triton path, the weight_loader already allocates CPU
         shards as pinned NBXTensors (see triton/weight_loader.py

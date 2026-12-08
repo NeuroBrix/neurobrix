@@ -1,10 +1,10 @@
-"""Triton DDIM scheduler — zero-torch mirror of
+"""Triton DDIM scheduler — branch-pure mirror of
 core/module/scheduler/diffusion/ddim.py.
 
 Denoising Diffusion Implicit Models (Song et al. 2020): deterministic at eta=0,
 stochastic at eta>0. The alpha_cumprod / timestep schedule is CPU numpy
 (init-time); every per-step op on the latent is Tensor × Python-float scalar
-— no torch. Mirrors the core algorithm op-for-op (validated by a unit test vs the
+— no external tensor library. Mirrors the core algorithm op-for-op (validated by a unit test vs the
 core scheduler). eta>0 noise is drawn via the Tensor randn wrapper (honours
 the `NBX_FORCE_RAND_SEED` pin).
 """

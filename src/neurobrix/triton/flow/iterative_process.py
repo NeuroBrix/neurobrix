@@ -1,9 +1,9 @@
-"""Triton Flow Handler — zero torch iterative process (diffusion).
+"""Triton Flow Handler — zero the vendor reference iterative process (diffusion).
 
 Ported from core/flow/iterative_process.py. Complete separation:
-native mode uses torch tensors, triton mode uses Tensor throughout.
+native mode uses the vendor reference tensors, triton mode uses Tensor throughout.
 
-No torch imports in this file.
+No the vendor reference imports in this file.
 
 Handles diffusion models with denoising loop:
 1. Pre-loop components (text encoders)
@@ -38,7 +38,7 @@ _FLOAT_NBX_DTYPES = (DType.float16, DType.bfloat16,
 
 def _gate_component_outputs_finite(resolved: Any, comp_name: str) -> None:
     """R30 mirror of core/flow/iterative_process._gate_component_outputs_finite
-    (R33: Tensor + nbxtensor.isfinite/all, no torch)."""
+    (R33: Tensor + nbxtensor.isfinite/all, no external tensor library)."""
     for key, val in list(resolved.items()):
         if not str(key).startswith(f"{comp_name}.output"):
             continue
@@ -115,7 +115,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
     ZERO SEMANTIC: No knowledge of "image", "latent", "vae".
     ZERO HARDCODE: All configuration from topology.
-    ZERO TORCH: All tensor ops via Tensor.
+    branch-pure: All tensor ops via Tensor.
     """
 
     # Instance attribute for packing info (Flux-style models)
@@ -152,7 +152,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         self._flux_family = False
 
     def _resolve_as_nbx(self, key: str):
-        """Get value from variable_resolver, converting torch.Tensor → Tensor."""
+        """Get value from variable_resolver, converting reference tensor → Tensor."""
         val = self.ctx.variable_resolver.get(key)
         return _torch_interop.torch_to_nbx(val) if val is not None else None
 
@@ -614,7 +614,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # a hang, which is the trap this engine has already named elsewhere.
         # Time-gated, so a 20-step image render stays silent and a video render
         # speaks. Shared brick: the compiled and triton loops use the SAME
-        # implementation (R30), and it imports no torch (R33).
+        # implementation (R30), and it imports no external tensor library (R33).
         _progress = StepProgress(num_steps, label=self._progress_label())
 
         # Resume point. ON by default (one breaker, no UPS); the time gate
@@ -674,7 +674,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     self.ctx.variable_resolver.set(state_key, current_state)
                     continue
 
-                # Scale model input — triton scheduler is Tensor-native (zero torch).
+                # Scale model input — triton scheduler is Tensor-native (zero the vendor reference).
                 scaled_state = _torch_interop.torch_to_nbx(driver.scale_model_input(current_state, timestep))
                 self.ctx.variable_resolver.set(state_key, scaled_state)
 
@@ -697,7 +697,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     # connection-fed transformer inputs (I2V image_latents arrives
                     # via a connection only). R30 mirror of core/flow/
                     # iterative_process.py, saved as numpy .npz — R33 forbids
-                    # torch.save on the triton path. Run with --cfg 1.0 for the
+                    # the vendor reference on the triton path. Run with --cfg 1.0 for the
                     # un-guided single forward (batch 1).
                     import os as _os_dit
                     _dd = _os_dit.environ.get("NBX_DUMP_DIT")
@@ -772,7 +772,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     if _sc is not None and self._is_loop_component(comp_name):
                         _sc.observe(model_output)
 
-                    # Driver step — triton scheduler is Tensor-native (zero torch).
+                    # Driver step — triton scheduler is Tensor-native (zero the vendor reference).
                     step_result = driver.step(model_output, timestep, current_state)
                     prev = step_result["prev_sample"] if isinstance(step_result, dict) else step_result.prev_sample
                     current_state = _torch_interop.torch_to_nbx(prev)
@@ -784,7 +784,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                                             timestep, comp_name)
 
                     # Full per-step latent dump (NBX_DUMP_STEP_LATENTS=<dir>): R30 mirror of the core flow's,
-                    # as numpy .npz (R33 forbids torch.save here) — the state after the step and the prediction
+                    # as numpy .npz (R33 forbids the vendor reference here) — the state after the step and the prediction
                     # the scheduler stepped with, to locate the first diverging step between the two engines.
                     _dsl = os.environ.get("NBX_DUMP_STEP_LATENTS")
                     if _dsl:
@@ -887,7 +887,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 # The scheduler expects NUMPY — it does its own conversion, so
                 # converting here first would break it. But it infers the
                 # device from `self.sigmas`, which is built with
-                # `torch.from_numpy` and never moved off the host, so a
+                # `the vendor reference` and never moved off the host, so a
                 # multistep solver's restored history lands on CPU beside a
                 # CUDA latent and the second-order update raises "Expected all
                 # tensors to be on the same device".
@@ -1051,7 +1051,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     )
 
         # Execute post-loop components
-        # The decoder's input space (R30 mirror of the torch flow, R33: Tensor +
+        # The decoder's input space (R30 mirror of the the vendor reference flow, R33: Tensor +
         # the mul/add wrappers): latent * std + mean per channel when the decoder's
         # profile declares its statistics — the vendor's own step before decoding.
         if state_key and post_loop:
@@ -1075,7 +1075,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         decoded at the bin, is resized to cover the requested size and centre-cropped to it —
         diffusers' `resize_and_crop_tensor`, which `PixArtAlphaPipeline.__call__` applies right after
         `vae.decode` to the image and `SanaVideoPipeline.__call__` to the video, frame by frame. The
-        plan (which outputs, how they fold to planes, sizes, crop bounds) is the shared torch-free half
+        plan (which outputs, how they fold to planes, sizes, crop bounds) is the shared branch-pure half
         (`resolution.resolution_binning.restore_fold` / `restore_plan`); the compute is this branch's own
         (R30 mirror of core/flow).
         Every output of the last post-loop component at the bin's extent is restored (one tensor bound
@@ -1096,8 +1096,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 plan = restore_plan(v.shape[-2], v.shape[-1], br.requested[0], br.requested[1], br.contract)
                 out = v
                 if plan is not None:
-                    # R33: the house bilinear kernel (same source mapping as torch's align_corners=False,
-                    # clamped at 0 and at the last row/column) and Tensor views, no torch.
+                    # R33: the house bilinear kernel (same source mapping as the vendor reference's align_corners=False,
+                    # clamped at 0 and at the last row/column) and Tensor views, no external tensor library.
                     out = nbxtensor.nn.functional.interpolate(
                         v.contiguous().reshape(*fold),
                         size=(plan.resized_h, plan.resized_w),
@@ -1271,7 +1271,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         ~num_train (in-graph `time_factor` mul/div on a 'timestep' tensor).
 
         R30 mirror of the compiled flow. Pure graph inspection (reads the
-        component's graph.json / the loaded DAG) — no execution, no torch, no
+        component's graph.json / the loaded DAG) — no execution, no external tensor library, no
         model-name branch. Result cached per component. See
         _get_component_timestep_scale for why this gates the [0,num_train] scale.
         """
@@ -1323,7 +1323,7 @@ def _place_scheduler_state(driver, ref) -> None:
     """Move a restored scheduler's tensors onto the latent's device.
 
     Triton side: Tensor carries its own device and `to_device` is the move,
-    so there is no torch here (R33).
+    so there is no external tensor library here (R33).
     """
     idx = (ref.device.index if hasattr(ref, "device") and ref.device is not None else 0) or 0
     # NOT `sigmas`: an uninterrupted run leaves them exactly where the

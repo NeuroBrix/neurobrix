@@ -2,7 +2,7 @@
 
 This is the TRITON-side brick. It mirrors the SEMANTICS of the compiled brick
 `core/runtime/resolution/i2v_conditioning.py` but lives entirely in the triton
-branch and computes end-to-end with Tensor — no torch, no `F.*`, no reach
+branch and computes end-to-end with Tensor — no external tensor library, no `F.*`, no reach
 into `core/` compute. The two branches stay separate (Hocine Benkelaya's architecture
 invariant); this file is the R30 mirror of the core conditioning.
 
@@ -63,7 +63,7 @@ def _frame_mask_np(num_frames: int, latent_t: int, lh: int, lw: int,
                    mask_channels: int) -> np.ndarray:
     """Deterministic Wan-I2V frame mask -> np[1, mask_channels, latent_t, lh, lw].
 
-    Bit-mirror of the compiled `_build_frame_mask` (torch) in numpy: only the
+    Bit-mirror of the compiled `_build_frame_mask` (the vendor reference) in numpy: only the
     first frame is conditioned, repeat-interleaved by the temporal compression.
     """
     vst = mask_channels
@@ -83,7 +83,7 @@ def _state_video_mask_np(b: int, num_frames: int, ratio: int, lh: int, lw: int,
     """Allegro-TI2V folded pixel mask -> np[b, ratio, latent_T, lh, lw].
 
     Host-side deterministic mask (same numpy CPU-glue allowance as
-    `_frame_mask_np`), bit-mirror of the compiled brick's torch build:
+    `_frame_mask_np`), bit-mirror of the compiled brick's the vendor reference build:
 
     - PIXEL-space frame mask with INVERTED semantics (1 = NOT conditioned,
       0 = conditioned; vendor pipeline_allegro_ti2v.py:901-902), 1 channel,
@@ -115,7 +115,7 @@ def _state_video_mask_np(b: int, num_frames: int, ratio: int, lh: int, lw: int,
     mask = np.ones((b, 1, num_frames, lh, lw), dtype=np.float32)
     mask[:, :, cond_indices] = 0.0
     # Fold the pixel-temporal axis into `ratio` channels (flat reshape ==
-    # torch .view on the contiguous mask).
+    # the vendor reference .view on the contiguous mask).
     return np.ascontiguousarray(mask.reshape(b, ratio, latent_size_t, lh, lw))
 
 
@@ -211,7 +211,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     mask_np = _state_video_mask_np(b, num_frames, ratio, lh, lw, cond_indices)
 
     # Latent_T agreement between the encoded latent and the folded mask: the
-    # compiled brick gets this from torch.cat (which validates non-cat dims);
+    # compiled brick gets this from the vendor reference (which validates non-cat dims);
     # nt.cat sizes the output from tensors[0] without validating, so
     # the mirror enforces the same contract explicitly.
     if mask_np.shape[2] != latent_t:

@@ -1,9 +1,9 @@
-"""Triton Flow Handler — zero torch autoregressive generation.
+"""Triton Flow Handler — zero the vendor reference autoregressive generation.
 
 Ported from core/flow/autoregressive.py. Complete separation:
-native mode uses torch tensors, triton mode uses Tensor throughout.
+native mode uses the vendor reference tensors, triton mode uses Tensor throughout.
 
-No torch imports in this file.
+No the vendor reference imports in this file.
 """
 
 import numpy as np
@@ -162,7 +162,7 @@ def _reset_triton_recurrent_on_error(session):
 
 
 class TritonAutoregressiveHandler:
-    """Zero-torch autoregressive generation handler.
+    """branch-pure autoregressive generation handler.
 
     Coordinates: tokenize → prefill → decode loop → output.
     All tensors are Tensor. Sampling uses Triton kernels.
@@ -183,7 +183,7 @@ class TritonAutoregressiveHandler:
 
     @session_turn
     def execute(self, kv_session) -> Dict[str, Any]:
-        """Execute autoregressive generation — zero torch hot path. A serving session's request (`ctx.kv_session`,
+        """Execute autoregressive generation — zero the vendor reference hot path. A serving session's request (`ctx.kv_session`,
         core/state/kv_session.py) that fails leaves the session holding nothing: the cache's contents are no longer
         known to be its."""
         gen_info = self.ctx.pkg.topology.get("flow", {}).get("generation", {})
@@ -197,7 +197,7 @@ class TritonAutoregressiveHandler:
         # (Gumbel-max multinomial sampling draws one seed per step). Same
         # data-driven cascade as the other triton flows (CLI global.seed
         # override, else defaults.seed) — R30 mirror of the compiled
-        # engine's torch.manual_seed / sampling_generator. Without this the
+        # engine's the vendor reference / sampling_generator. Without this the
         # sampler fell back to the unseeded random.randint stream and
         # --seed had NO effect on triton AR sampling (text or image):
         # triton vs triton_sequential produced different tokens at the
@@ -283,8 +283,8 @@ class TritonAutoregressiveHandler:
                         vals = flat.to(DType.float32).numpy().reshape(-1).tolist()
                     else:
                         # Triton logits are always Tensor (the branch above). A
-                        # non-NBX tensor here would mean a wiring bug, not a torch
-                        # path — skip the diagnostic rather than import torch (R33).
+                        # non-NBX tensor here would mean a wiring bug, not a the vendor reference
+                        # path — skip the diagnostic rather than import the vendor reference (R33).
                         vals = []
                     # top-10
                     idx_sorted = sorted(range(len(vals)), key=lambda i: -vals[i])[:10]
@@ -863,7 +863,7 @@ class TritonAutoregressiveHandler:
 
 
 class TritonTextStrategy:
-    """Text LLM generation strategy — zero torch.
+    """Text LLM generation strategy — zero the vendor reference.
 
     Runs lm_head executor to get logits, prepares decode inputs.
     """
@@ -959,7 +959,7 @@ def _graph_input_name(executor, fallback: str) -> str:
 
 
 class TritonImageStrategy:
-    """VQ autoregressive image strategy — zero torch.
+    """VQ autoregressive image strategy — zero the vendor reference.
 
     Mirrors core/flow/autoregressive.py::ImageStrategy for the triton path.
     Runs gen_head with CFG-split inputs, uses gen_embed→gen_aligner to

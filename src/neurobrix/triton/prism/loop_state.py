@@ -10,7 +10,7 @@ height is even. A 360x640 request (latent 45 rows) ran its first step and died i
 Read from the graph and the request alone: the state input's dims and the output's evaluated at the request's own
 binding (`ActivationProfiler.build_symbol_map`, the binding the plan prices). A mismatch is refused with the nearest
 request sizes whose latent extent the loop keeps, found by evaluating the same expressions — no divisor, patch size
-or model is written here. Pure arithmetic, torch-free.
+or model is written here. Pure arithmetic, branch-pure.
 """
 from __future__ import annotations
 

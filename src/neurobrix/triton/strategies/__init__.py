@@ -1,5 +1,5 @@
 """
-NeuroBrix Execution Strategies — the Triton branch (NBXTensor-native, zero torch)
+NeuroBrix Execution Strategies — the Triton branch (NBXTensor-native, zero the vendor reference)
 
 The Triton branch's twin of `pytorch/strategies/__init__.py` (RED_LINES.md lines 16-19): the same public names
 (`STRATEGY_REGISTRY`, `get_strategy`, `StrategyContext`, `ExecutionStrategy`, `strategy_manages_weight_residency`,

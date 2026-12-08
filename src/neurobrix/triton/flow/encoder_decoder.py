@@ -1,10 +1,10 @@
-"""Triton EncoderDecoderEngine — zero torch encoder-decoder flow.
+"""Triton EncoderDecoderEngine — zero the vendor reference encoder-decoder flow.
 
 Ported from core/flow/encoder_decoder.py. Handles models like Whisper:
 encoder processes input features, decoder generates tokens autoregressively
 with cross-attention from encoder output.
 
-No torch imports in this file (except at audio preprocessing boundary).
+No the vendor reference imports in this file (except at audio preprocessing boundary).
 """
 
 import time
@@ -53,7 +53,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         stages = audio_config.get("stages", [])
         defaults = self.ctx.pkg.defaults
 
-        # -- Step 1: Preprocess audio input (zero-torch numpy front-end) --
+        # -- Step 1: Preprocess audio input (branch-pure numpy front-end) --
         from neurobrix.triton.audio_frontend import preprocess_audio_input_np
         preprocess_audio_input_np(self.ctx, audio_config, stages)
 
@@ -328,7 +328,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
 
 
 # -----------------------------------------------------------------
-# Module-level helpers (zero torch)
+# Module-level helpers (zero the vendor reference)
 # -----------------------------------------------------------------
 
 def _get_component_output(ctx, comp_name) -> Optional[Tensor]:

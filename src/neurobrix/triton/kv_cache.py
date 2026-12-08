@@ -3,7 +3,7 @@
 The cache it drives is the state engine's paged cache (nbxtensor/memory/paged_kv.py, step 2): prefill appends into the
 pages and attends over its own K / V, decode appends at the device length and reads through the block table. The
 interceptor asks the cache for its state through one protocol (get_cache_len, skip_positions, replay_key,
-replay_advance, replay_restore, replay_position_diag). Zero torch dependency.
+replay_advance, replay_restore, replay_position_diag). Zero the vendor reference dependency.
 """
 
 

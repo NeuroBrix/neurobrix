@@ -3,7 +3,7 @@
 A tokenizer without its own text encoder carries its vendor's model_max_length (98b6a0f7f1b3): granite's 2**63-1,
 Ming-Lite-Omni's 1e30. A contract resolving `global.input_ids` / `global.attention_mask` through the tokenizer module
 then had `resolve_all` tokenize the container's default prompt padded to it: a MemoryError after the answer. Each
-flow states first the ids it prefilled. The ATen branch's twin is `core/flow/prefilled_ids.py` (torch). No torch here.
+flow states first the ids it prefilled. The ATen branch's twin is `core/flow/prefilled_ids.py` (the vendor reference). No the vendor reference here.
 """
 from __future__ import annotations
 

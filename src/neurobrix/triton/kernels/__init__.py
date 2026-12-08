@@ -4,7 +4,7 @@ NeuroBrix Kernel System.
 Architecture:
 - dispatch.py: aten_op → Triton kernel wrapper (--triton mode)
 - wrappers.py: PyTorch wrappers for Triton kernels
-- ops/: Pure @triton.jit kernels (ZERO import torch)
+- ops/: Pure @triton.jit kernels (ZERO import the vendor reference)
 - classification.py: Op classification (TRITON vs METADATA)
 
 Usage:
@@ -25,7 +25,7 @@ __all__ = [
 # module imports before it can launch anything — not in dispatch.py, which a
 # weight load (`bf16_to_fp16_kernel`) or a dtype cast (`copy_kernel`) reaches
 # long before the first dispatch. Installed there, those launches went through
-# upstream's launcher and its torch-importing driver probe (whole-zoo probe
+# upstream's launcher and its the vendor reference-importing driver probe (whole-zoo probe
 # 2026-09-05: Sana, VibeVoice, Voxtral, canary, chatterbox).
 from nbxtensor import device as _nbx_device  # noqa: E402
 

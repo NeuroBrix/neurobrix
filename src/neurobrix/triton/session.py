@@ -1,8 +1,8 @@
-"""Triton LM Session — zero torch dependency.
+"""Triton LM Session — zero the vendor reference dependency.
 
 Ported from GraphLMSession in core/flow/autoregressive.py.
 Manages prefill/decode lifecycle with TritonSequence + KV cache.
-All tensors are Tensor. No torch imports.
+All tensors are Tensor. No the vendor reference imports.
 """
 
 import numpy as np

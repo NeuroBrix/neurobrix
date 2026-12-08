@@ -1,9 +1,9 @@
-"""Triton Static Graph Flow Handler — zero torch dependency.
+"""Triton Static Graph Flow Handler — zero the vendor reference dependency.
 
 Ported from core/flow/static_graph.py. Executes all components in
 topological order without iteration (single pass).
 
-No torch imports in this file.
+No the vendor reference imports in this file.
 """
 
 from typing import Any, Callable, Dict, Optional

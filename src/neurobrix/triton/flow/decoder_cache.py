@@ -2,7 +2,7 @@
 
 Mirror of `core/flow/decoder_cache.py` (R30): the same graph reader (`core/flow/decoder_kv`, pure
 dict walking), the same plan check (`lm_facts.decoder_cache_from_plan`), the Tensor paged cache
-and interceptor of `triton/kv_cache.py`. No torch (R33). `NBX_KV_RECOMPUTE=1` keeps the recompute
+and interceptor of `triton/kv_cache.py`. No the vendor reference (R33). `NBX_KV_RECOMPUTE=1` keeps the recompute
 oracle.
 """
 from __future__ import annotations
@@ -71,7 +71,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     return interceptor
 
 
-from neurobrix.core.flow.decoder_cache import DecodeSteps as _SharedDecodeSteps   # the steps both branches share (torch-free)
+from neurobrix.core.flow.decoder_cache import DecodeSteps as _SharedDecodeSteps   # the steps both branches share (branch-pure)
 
 class DecodeSteps(_SharedDecodeSteps):
     """The step protocol of a cached decode loop, for one sequence of the cache (a branch) — mirror of

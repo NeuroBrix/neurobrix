@@ -23,7 +23,7 @@ loaded to the device and the expert weights are views of the container's shards
 (`core/runtime/expert_files.py`), never pinned — on Metal pinned host memory counts against the same
 working set.
 
-The Triton branch's twin of `pytorch/strategies/expert_store.py`, Torch-free (RED_LINES.md lines 16-19): the store
+The Triton branch's twin of `pytorch/strategies/expert_store.py`, branch-pure (RED_LINES.md lines 16-19): the store
 and the held experts are the library's and the Triton engine's; a caller that says it is not the Triton engine
 (`is_triton` False) is refused by name.
 """
@@ -282,7 +282,7 @@ def release_expert_store(state: Dict[str, Any]) -> None:
 
 
 def expert_dtype_reader():
-    """Return the Triton branch's `DtypeReader` for `expert_files` (zero torch)."""
+    """Return the Triton branch's `DtypeReader` for `expert_files` (zero the vendor reference)."""
     from nbxtensor.dtype import dtype_size, parse_dtype
     from nbxtensor.io import SF_DTYPE_INFO as _SF_DTYPE_INFO
     from neurobrix.core.runtime.expert_files import DtypeReader
@@ -302,7 +302,7 @@ def expert_dtype_reader():
 
 
 def expert_file_view_builder(compute_dtype):
-    """Return `(view_builder, note_pages)` for Triton mapped expert file views (zero torch)."""
+    """Return `(view_builder, note_pages)` for Triton mapped expert file views (zero the vendor reference)."""
     import mmap
 
     def _builder():

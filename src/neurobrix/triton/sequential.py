@@ -1,4 +1,4 @@
-"""Triton Sequential Dispatcher — zero torch, op-by-op execution.
+"""Triton Sequential Dispatcher — zero the vendor reference, op-by-op execution.
 
 Ported from pytorch/core/runtime/graph/sequential_dispatcher.py.
 Resolves graph.json args dynamically and dispatches to Triton kernels.
@@ -22,7 +22,7 @@ from .dtype import TritonDtypeEngine
 
 
 class TritonSequentialDispatcher:
-    """Op-by-op dispatcher using Triton kernels. Zero torch.
+    """Op-by-op dispatcher using Triton kernels. Zero the vendor reference.
 
     Resolves graph.json arg dicts at runtime (no pre-compilation).
     Applies AMP rules via TritonDtypeEngine (same as compiled mode).

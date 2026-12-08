@@ -55,7 +55,7 @@ def matmul_tflops_for_engine(
     rep: int,
     engine: Optional[str] = None,
 ) -> Dict[str, float]:
-    """Measure square GEMM TFLOP/s on the Triton engine (torch-free twin of pytorch.prism.facts_probe)."""
+    """Measure square GEMM TFLOP/s on the Triton engine (branch-pure twin of pytorch.prism.facts_probe)."""
     if engine not in (None, "triton"):
         raise ValueError(
             f"matmul_tflops_for_engine: engine {engine!r} is the PyTorch branch's, measured by its own Prism "
@@ -254,7 +254,7 @@ def card_facts_reader(devices):
 
 def card_facts_readers(devices):
     """(read now, read after the chunk is written) — one of them None: `card_facts_reader`'s in-process reading is
-    taken FIRST, before any measure of this process holds memory on the card (review finding-1: read after torch's GEMM and
+    taken FIRST, before any measure of this process holds memory on the card (review finding-1: read after the vendor reference's GEMM and
     copies it kept 564 MiB against 306); the child, which reads the profile's chunk, after it is written."""
     reader = card_facts_reader(devices)
     return (None, reader) if reader is card_facts_in_a_child else (reader, None)

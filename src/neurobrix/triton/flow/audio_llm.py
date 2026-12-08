@@ -1,16 +1,16 @@
-"""Triton AudioLLMEngine — zero-torch audio-conditioned LLM flow.
+"""Triton AudioLLMEngine — branch-pure audio-conditioned LLM flow.
 
 R33-pure port of core/flow/audio_llm.py (AudioLLMEngine). Pattern:
 encoder(audio) → projector → LLM(inputs_embeds) → text.
 
-All compute is Tensor + kernel wrappers; ZERO torch on the compute
+All compute is Tensor + kernel wrappers; ZERO the vendor reference on the compute
 path. Two sanctioned BOUNDARY helpers are imported from
 core.flow.audio_utils — exactly as the other triton audio handlers do
 (triton/flow/encoder_decoder.py, dual_ar.py): `preprocess_audio_input`
-(mel/FFT, torch/torchaudio internally, output converted to Tensor
+(mel/FFT, the vendor reference/torchaudio internally, output converted to Tensor
 at the boundary) and `postprocess_text_output` (tokenizer decode of
 the generated ids — pure text, no compute tensor). These are the same
-torch-boundary subroutines the R33 doctrine explicitly allows for
+the vendor reference-boundary subroutines the R33 doctrine explicitly allows for
 audio I/O; the model forward, embedding, concat, logits and sampling
 are all Tensor/Triton.
 
@@ -72,7 +72,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                 "'autoregressive' stage."
             )
 
-        # ── Step 1: Preprocess audio (zero-torch numpy front-end) ──
+        # ── Step 1: Preprocess audio (branch-pure numpy front-end) ──
         from neurobrix.triton.audio_frontend import (
             preprocess_audio_input_np as preprocess_audio_input,
             postprocess_text_output_np as postprocess_text_output,

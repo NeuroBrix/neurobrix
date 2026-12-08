@@ -59,7 +59,7 @@ def _choice_route_numpy(
     choice_routing: dict,
     bias_np=None,
 ):
-    """Pure NumPy fp32 choice-score routing (CPU path, ZERO Torch)."""
+    """Pure NumPy fp32 choice-score routing (CPU path, ZERO the vendor reference)."""
     logits = np.asarray(logits_np, dtype=np.float32)
     if logits.ndim == 3:
         logits = logits.reshape(-1, logits.shape[-1])
@@ -154,7 +154,7 @@ def choice_route_triton(
     choice_routing: dict,
     choice_bias=None,
 ):
-    """Choice-score MoE routing in fp32 (Triton/nbxtensor twin of `choice_route_torch`, ZERO Torch).
+    """Choice-score MoE routing in fp32 (Triton/nbxtensor twin of `choice_route_torch`, ZERO the vendor reference).
 
     Runs on-device via `nbxtensor` when `gate_scores` is a device `Tensor`,
     or in pure NumPy fp32 when `gate_scores` is a host/CPU `Tensor` or `np.ndarray`.

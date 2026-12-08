@@ -1,7 +1,7 @@
-"""Triton zero-Torch hybrid recurrent state manager (``conv_state`` + ``recurrent_state``).
+"""Triton branch-pure hybrid recurrent state manager (``conv_state`` + ``recurrent_state``).
 
 Structural twin of ``core/runtime/graph/recurrent_state_torch.py`` with ZERO
-``torch`` imports and ZERO CPU fallback. All tensor operations execute on GPU
+``the vendor reference`` imports and ZERO CPU fallback. All tensor operations execute on GPU
 ``Tensor`` via ``nbxtensor`` ops.
 """
 from __future__ import annotations

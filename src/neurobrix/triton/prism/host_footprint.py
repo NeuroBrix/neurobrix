@@ -70,7 +70,7 @@ lazy plan's largest pass what one component alone holds; the matrix's peaks lie 
 eager plans and at or under the largest pass for lazy ones (66 cells, 2026-09-27). layer_streaming re-reads a segment from disk per run, except the pieces Prism holds in host memory between runs (`plan.layer_stream_host_held`, a steady term), and KV
 caches live on the card, except under cpu_execution, whose components are priced as host compute.
 
-Pure arithmetic, no torch: Prism is torch-free (R33).
+Pure arithmetic, no external tensor library: Prism is branch-pure (R33).
 """
 from __future__ import annotations
 

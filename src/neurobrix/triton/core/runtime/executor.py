@@ -41,13 +41,13 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
     zero3 ratchet took from the range (activations, the window, the blocks kept on the card) then stayed held from
     the driver after its release: on a V100-16GB with 3 452 MB free, Sana's text encoder left 1 554 MB, the
     transformer 2 454 MB, under a VAE whose weights are a driver allocation (out of memory at its upsample). The
-    compiled engine's release returns torch's cache whole. Not between a stream's chunks (the same component,
+    compiled engine's release returns the vendor reference's cache whole. Not between a stream's chunks (the same component,
     the same pages)."""
     if _branch_door.module("prism", "host_footprint").engine_of(mode) == "compiled":
         from neurobrix.core.memory.manager import release_flow_memory
         release_flow_memory(device)
         return
-    from nbxtensor.memory import release_flow_memory     # the Triton branch's own (R33: no torch there)
+    from nbxtensor.memory import release_flow_memory     # the Triton branch's own (R33: no external tensor library there)
     release_flow_memory(device)
     if component_released:
         import re
@@ -326,7 +326,7 @@ class RuntimeExecutor:
     def _arm_random_streams(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
         """Arm the run's random streams, once per request, in EVERY mode.
 
-        The shared run stream (`nbxtensor/random/rng_stream`, torch-free) carries the request's seed
+        The shared run stream (`nbxtensor/random/rng_stream`, branch-pure) carries the request's seed
         (`global.seed`, else the container's default) for both engines: THE ONE DRAW (owner
         2026-10-13) — every seeded `init: randn` variable is the vendor's CPU draw from it,
         the same bytes in the compiled and the Triton branch — and, in the Triton branch,
@@ -377,7 +377,7 @@ class RuntimeExecutor:
 
         # 2. Variable Resolution Phase
         # The input boundary: arrays from the media processors (image,
-        # audio, tokens) enter the engine's container here — torch on the
+        # audio, tokens) enter the engine's container here — the vendor reference on the
         # ATen branch, NBXTensor on the Triton branch (R33) — before the
         # resolver binds them.
         from neurobrix.core.runtime.resolution.variable_resolver import to_engine_container
@@ -679,7 +679,7 @@ class RuntimeExecutor:
         assert self._input_synthesizer is not None, "input_synthesizer must be initialized"
 
         if flow_type == "iterative_process":
-            # Triton mode: use TritonCFGEngine (zero torch dependency)
+            # Triton mode: use TritonCFGEngine (zero the vendor reference dependency)
             from neurobrix.triton.cfg.engine import TritonCFGEngine
             cfg_engine = TritonCFGEngine.from_topology(
                 ctx=ctx,
@@ -825,7 +825,7 @@ class RuntimeExecutor:
                                               _flag, default=None)
                     if _val is not None:
                         config = dict(config, **{_flag: _val})
-                # The Triton branch's own zero-torch scheduler (the PyTorch branch's executor builds the torch one).
+                # The Triton branch's own branch-pure scheduler (the PyTorch branch's executor builds the the vendor reference one).
                 from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
                 self.modules[mod_name] = TritonSchedulerFactory.create(config)
             elif mod_type == "tokenizer":
@@ -1256,7 +1256,7 @@ class RuntimeExecutor:
         """`comp_name` run over its `fed` items `per_pass` at a time: every tensor input whose leading extent is
         `fed` is cut into item groups (the others are handed whole to each pass), each group runs the component's own
         cascade, and the outputs of leading extent `per_pass` are joined on the batch axis in order — in the run's
-        tensor kind (torch or NBXTensor), as the temporal stream runner joins its chunks. An output no pass batches
+        tensor kind (the vendor reference or NBXTensor), as the temporal stream runner joins its chunks. An output no pass batches
         (a scalar, a table) is the first pass's; a later pass that returns another is refused by name."""
         from neurobrix.core.module.temporal_stream_runner import empty_like_shape
         if fed <= 0 or per_pass <= 0 or fed % per_pass:
@@ -1408,7 +1408,7 @@ class RuntimeExecutor:
         `_place_component` Strategy 4 (CPU fallback) lands. Also
         triggers for `cpu_execution` so its `prepare_inputs` runs
         consistently — host-resident producer outputs are still
-        torch.Tensors that need explicit `.to('cpu')` if they
+        the vendor reference that need explicit `.to('cpu')` if they
         crossed a graph executor boundary.
 
         P-RUNTIME-HYBRID-DEVICE-DISPATCH 2026-05-12.
@@ -1443,7 +1443,7 @@ class RuntimeExecutor:
 
         Accepts 4D images [B, C, H, W] and 5D video [B, C, T, H, W] — the
         TilingEngine tiles the trailing (H, W) pair for both. Returns either
-        torch.Tensor or NBXTensor; both expose .dim() and are usable
+        reference tensor or NBXTensor; both expose .dim() and are usable
         downstream by the tiling engine.
         """
         for value in comp_inputs.values():
@@ -1902,9 +1902,9 @@ class RuntimeExecutor:
             return is_torch_tensor(v) or hasattr(v, 'data_ptr')
 
         def _to_torch(v):
-            # The engine's own container comes back — torch on the ATen
+            # The engine's own container comes back — the vendor reference on the ATen
             # branch, NBXTensor on the Triton branch; the output boundary
-            # (output_dispatch) reads either as an array (R33: no NBX→torch
+            # (output_dispatch) reads either as an array (R33: no NBX→the vendor reference
             # round trip on the Triton branch).
             return v
 

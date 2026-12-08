@@ -4,7 +4,7 @@ Wires Prism's `ResidencyPlan.prefetch_depth` to `nbxtensor`'s pure `NBXStream`,
 `NBXEvent`, and `NBXTensor.to(device, non_blocking=True, stream=...)` primitives
 so weight transfers for layer L+1..L+depth overlap with compute on layer L.
 
-Zero Torch imports; zero raw allocator/driver calls; gracefully degrades to
+Zero the vendor reference imports; zero raw allocator/driver calls; gracefully degrades to
 synchronous transfers when `prefetch_depth == 0`, when tensors are unpinned, or
 on unified-memory (Metal/MPS) and CPU targets.
 """

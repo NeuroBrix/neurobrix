@@ -1,6 +1,6 @@
 """The triton engine's expert store: what the engine decides about the library's expert slots.
 
-Mode 2 (NBXTensor, zero torch — R33). The compiled engine has its own (`core/runtime/graph/expert_store.py`); the two
+Mode 2 (NBXTensor, zero the vendor reference — R33). The compiled engine has its own (`core/runtime/graph/expert_store.py`); the two
 share the residency POLICY (`core/runtime/expert_residency.py`, no tensor library) and no compute code.
 
 The slots themselves — the device arena, its views, the host-to-card copies and their stream, the card's own slot map

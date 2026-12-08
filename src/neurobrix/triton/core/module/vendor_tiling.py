@@ -17,8 +17,8 @@ line) — never from a model name:
   time then height then width — and summed into an output of zeros at `stride_out`. Where no tile reaches, the output
   is zero, as the vendor's.
 
-The Triton branch's copy: it tiles the library's tensors only (the PyTorch branch's copy tiles torch's). The weights are computed as the
-vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
+The Triton branch's copy: it tiles the library's tensors only (the PyTorch branch's copy tiles the vendor reference's). The weights are computed as the
+vendor computes them: a ramp entry is float32(i) / float32(n) (`the vendor reference(n).float() / n`), a blend weight the
 Python float (1 - y / blend).
 """
 from __future__ import annotations

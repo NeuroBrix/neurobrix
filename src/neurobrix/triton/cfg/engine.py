@@ -2,9 +2,9 @@
 TritonCFGEngine — Classifier-Free Guidance for triton mode.
 
 Ported from core/cfg/engine.py. Complete separation:
-native mode uses torch tensors, triton mode uses NBXTensor throughout.
+native mode uses the vendor reference tensors, triton mode uses NBXTensor throughout.
 
-No torch imports in this file.
+No the vendor reference imports in this file.
 
 Interface:
     engine = TritonCFGEngine.from_topology(ctx)
@@ -63,7 +63,7 @@ class TritonCFGEngine(CFGSteps):
     - Application: uncond + scale * (cond - uncond)
     - Variable management: save/restore encoder states
 
-    ZERO TORCH: All tensor ops via NBXTensor.
+    branch-pure: All tensor ops via NBXTensor.
     """
 
     @classmethod
@@ -164,7 +164,7 @@ class TritonCFGEngine(CFGSteps):
         """Execute component with CFG: the [uncond, cond] batch, in one pass or — when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) — one pass per
         branch. R30 mirror of core/cfg/engine.py."""
-        # Convert torch.Tensor → NBXTensor at boundary
+        # Convert reference tensor → NBXTensor at boundary
         current_state = _torch_interop.torch_to_nbx(current_state)
         timestep = _torch_interop.torch_to_nbx(timestep)
 
@@ -289,7 +289,7 @@ class TritonCFGEngine(CFGSteps):
             if batched_state.dtype != encoder_dtype:
                 batched_state = batched_state.to(encoder_dtype)
         else:
-            # encoder_dtype may be a torch dtype or string — convert via parse
+            # encoder_dtype may be a the vendor reference dtype or string — convert via parse
             encoder_dtype_str = str(encoder_dtype).replace("torch.", "")
             target_dt = parse_dtype(encoder_dtype_str)
             if batched_state.dtype != target_dt:
@@ -375,7 +375,7 @@ class TritonCFGEngine(CFGSteps):
 
         # Pre-combine batch=2 capture (NBX_DUMP_CFG_BATCH): raw transformer
         # output BEFORE the CFG combine, [2, ...] = [uncond; cond]. R30 mirror of
-        # core/cfg/engine.py, saved as numpy .npz (R33 forbids torch.save here).
+        # core/cfg/engine.py, saved as numpy .npz (R33 forbids the vendor reference here).
         # Gated, zero-overhead when off. Distinguishes a per-branch transformer
         # divergence from CFG-combine amplification (the combine here is fp32).
         import os as _os_cfgb
@@ -499,7 +499,7 @@ def _synthesize_position_ids(ctx: 'FlowContext', comp_inputs: list, comp_shapes:
         shape = comp_shapes["txt_ids"]
         # The text ids follow the WIDTH the container declares (R30 mirror of core/cfg/engine.py
         # `_synthesize_position_ids`): three axes (t, h, w) — FLUX.1 / Flex.1 — are zeros for
-        # every text token (diffusers pipeline_flux.py: `text_ids = torch.zeros(L, 3)`); a fourth
+        # every text token (diffusers pipeline_flux.py: `text_ids = the vendor reference(L, 3)`); a fourth
         # axis is the text sequence coordinate L (pipeline_flux2_klein.py `_prepare_text_ids`),
         # written into that last channel. Measured 2026-10-12 on Flex.1-alpha (see the core engine).
         arr = np.zeros(tuple(shape), dtype=np.int64)

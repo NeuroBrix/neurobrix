@@ -1,7 +1,7 @@
 """Generative-speech leg (P-OMNI-GEN §1) — triton engines (R33-pure).
 
 Mirror of core/flow/speech.py over the SAME flow.speech contract and the
-SAME component graphs — Tensor end-to-end, zero torch (R33). The two
+SAME component graphs — Tensor end-to-end, zero the vendor reference (R33). The two
 engines share ONE seeded CPU fp64 draw frontier
 (nbxtensor/random/seeded_draw.py): identical seeds, identical draws, identical
 codec frames whenever probabilities agree (R30 by construction).

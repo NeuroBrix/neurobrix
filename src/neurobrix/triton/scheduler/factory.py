@@ -1,4 +1,4 @@
-"""Triton scheduler factory — zero-torch mirror of pytorch/core/module/scheduler/factory.py.
+"""Triton scheduler factory — branch-pure mirror of pytorch/core/module/scheduler/factory.py.
 
 Maps the SAME config keys / _class_name aliases to the triton (NBXTensor)
 schedulers. The triton flows call this; the PyTorch flows call the PyTorch branch's factory.
@@ -13,7 +13,7 @@ from .unipc_multistep import TritonUniPCMultistepScheduler
 
 # alias -> triton class
 _ALIASES = {
-    # UniPC multistep — zero-torch port of core diffusion/unipc_multistep.py
+    # UniPC multistep — branch-pure port of core diffusion/unipc_multistep.py
     # (order<=2). Used by Wan video (flow_prediction + use_flow_sigmas).
     "UniPCMultistepScheduler": TritonUniPCMultistepScheduler,
     "unipc": TritonUniPCMultistepScheduler,
@@ -24,14 +24,14 @@ _ALIASES = {
     "dpm++": TritonDPMSolverPPScheduler,
     "dpm++_2m": TritonDPMSolverPPScheduler,
     "dpm++_2m_karras": TritonDPMSolverPPScheduler,
-    # Euler family — zero-torch ports of core diffusion/euler.py.
+    # Euler family — branch-pure ports of core diffusion/euler.py.
     "EulerDiscreteScheduler": TritonEulerDiscreteScheduler,
     "euler": TritonEulerDiscreteScheduler,
     "euler_discrete": TritonEulerDiscreteScheduler,
     "EulerAncestralDiscreteScheduler": TritonEulerAncestralDiscreteScheduler,
     "euler_a": TritonEulerAncestralDiscreteScheduler,
     "euler_ancestral": TritonEulerAncestralDiscreteScheduler,
-    # DDIM family — zero-torch port of core diffusion/ddim.py.
+    # DDIM family — branch-pure port of core diffusion/ddim.py.
     "DDIMScheduler": TritonDDIMScheduler,
     "ddim": TritonDDIMScheduler,
     # CogVideoX DDIM — same brick, config-driven init transforms (R30 mirror

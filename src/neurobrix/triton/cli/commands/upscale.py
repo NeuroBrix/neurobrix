@@ -22,7 +22,7 @@ from neurobrix.cli.commands.upscale import find_input_variable, load_and_preproc
 
 def _drain_device() -> None:
     """The Triton engine drains its device around the timed run, through the allocator's runtime (R33: a --triton
-    process never loads torch)."""
+    process never loads the vendor reference)."""
     from neurobrix.triton.device_ops import drain_current
     drain_current()
 
