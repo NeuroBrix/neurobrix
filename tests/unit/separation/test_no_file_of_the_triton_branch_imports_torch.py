@@ -13,7 +13,6 @@ from pathlib import Path
 TRITON = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "triton"
 
 STILL_IMPORTING = {
-    "core/flow/audio_utils.py",
     "kernels/ops/fused_upsample_conv_torch.py",
 }
 
