@@ -38,7 +38,7 @@ def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
 
     class _FakeLoaded:
         def __init__(self, dt):
-            self.dt = dt
+            self.nbx_dtype = dt
 
         def to(self, target):
             return _FakeLoaded(target)
@@ -51,17 +51,18 @@ def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
 
     ex = GraphExecutor.__new__(GraphExecutor)
     ex.mode, ex.dtype, ex.device, ex._weights, ex._component_from = "triton", "float16", "cuda:0", {}, None
+    ex._triton_stores_fp64 = lambda: False
     ex._decode_constant_triton = lambda b64, wname, tdata: (np.zeros(2, dtype=np.float32), NBXDtype.float32)
 
     # graph torch_dtype=float32, compute=float16 -> float32 constant converts to float16
     ex._dag = {"torch_dtype": "float32"}
     ex._load_constant_triton("dummy", "c0", {})
-    assert ex._weights["c0"].dt == NBXDtype.float16
+    assert ex._weights["c0"].nbx_dtype == NBXDtype.float16
 
     # graph torch_dtype=float16, compute=float16 -> float32 constant preserved
     ex._dag = {"torch_dtype": "float16"}
     ex._load_constant_triton("dummy", "c1", {})
-    assert ex._weights["c1"].dt == NBXDtype.float32
+    assert ex._weights["c1"].nbx_dtype == NBXDtype.float32
 
 
 def test_triton_prefill_sdpa_aligns_qkv_to_cache_dtype(monkeypatch):

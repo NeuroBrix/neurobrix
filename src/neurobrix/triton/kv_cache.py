@@ -151,18 +151,15 @@ class TritonAttentionInterceptor:
 
             # Run SDPA with full Q/K/V (graph-expanded, not cache), aligned to cache dtype
             # (mirrors pytorch/core/runtime/graph/kv_cache_wrapper.py:375-379 and the
-            # docstring above: Flash Attention works in fp16/bf16, not fp32).
-            target_dtype = getattr(self.cache, "dtype", None)
-            if target_dtype is not None:
-                if hasattr(q, '_dtype') and q._dtype != target_dtype:
-                    q = q.to(target_dtype)
-                if hasattr(k, '_dtype') and k._dtype != target_dtype:
-                    k = k.to(target_dtype)
-                if hasattr(v, '_dtype') and v._dtype != target_dtype:
-                    v = v.to(target_dtype)
-            elif hasattr(q, '_dtype') and hasattr(k, '_dtype') and q._dtype != k._dtype:
-                k = k.to(q._dtype)
-                v = v.to(q._dtype)
+            # docstring above: Flash Attention works in fp16/bf16, not fp32; prefill
+            # uses is_causal=True with attn_mask=None so no mask cast is needed).
+            target_dtype = self.cache.dtype
+            if q._dtype != target_dtype:
+                q = q.to(target_dtype)
+            if k._dtype != target_dtype:
+                k = k.to(target_dtype)
+            if v._dtype != target_dtype:
+                v = v.to(target_dtype)
             return scaled_dot_product_attention_wrapper(
                 q, k, v, attn_mask=None, dropout_p=dropout_p,
                 is_causal=True, scale=scale, k_pre_transposed=False)

@@ -51,6 +51,7 @@ from neurobrix.triton.prism.layer_partition import is_seam_tensor
 from neurobrix.kernels.classification import canonical_aten
 from neurobrix.triton import dtype as _tdt
 from neurobrix.core.dtype.built_island import is_built_fp32_island   # the engines' one predicate
+from neurobrix.core.dtype.op_classes import fp16_gemm_ops, fp16_need_fp32_ops
 from neurobrix.triton.weight_loader import stored_dtype_in_compute
 from nbxtensor.dtype import itemsize as _itemsize
 
@@ -115,7 +116,6 @@ ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "prelu",
     "div",
 })
-from neurobrix.core.dtype.op_classes import fp16_gemm_ops, fp16_need_fp32_ops
 # Read from core/dtype/op_classes (single brick shared with DtypeEngine).
 ATEN_FP16_NEED_FP32: FrozenSet[str] = fp16_need_fp32_ops()
 ATEN_FP16_GEMM_OPS: FrozenSet[str] = fp16_gemm_ops()
