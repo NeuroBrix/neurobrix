@@ -17,36 +17,15 @@ line) — never from a model name:
   time then height then width — and summed into an output of zeros at `stride_out`. Where no tile reaches, the output
   is zero, as the vendor's.
 
-Mode-polymorphic (torch or NBXTensor, the run's own kind); R33: no torch at import. The weights are computed as the
+The PyTorch branch's copy, on torch tensors (the Triton branch has its own). The weights are computed as the
 vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
 Python float (1 - y / blend).
 """
 from __future__ import annotations
-from typing import Any, Callable, Dict, List, Sequence
-from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx  # noqa: E402 — the one NBXTensor test
+from typing import Any, Callable, Dict, List
+import torch
+
 from neurobrix.core.module.vendor_tiling import at, ramp  # this file's pure names: one object, shared state
-
-
-def _zeros(ref: Any, shape: Sequence[int]) -> Any:
-    if _is_nbx(ref):
-        from nbxtensor.tensor import NBXTensor
-        dev = f"cuda:{getattr(ref, '_device_idx', 0)}" if ref._device == "cuda" else ref._device
-        return NBXTensor.zeros(list(shape), dtype=ref.dtype, device=dev)
-    import torch
-    return torch.zeros(*shape, dtype=ref.dtype, device=ref.device)
-
-
-def _cat(parts: List[Any], axis: int) -> Any:
-    shape = list(parts[0].shape)
-    shape[axis] = sum(int(p.shape[axis]) for p in parts)
-    out = _zeros(parts[0], shape)
-    pos = 0
-    for p in parts:
-        sl = [slice(None)] * len(shape)
-        sl[axis] = slice(pos, pos + int(p.shape[axis]))
-        out[tuple(sl)] = p
-        pos += int(p.shape[axis])
-    return out
 
 
 def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
@@ -87,8 +66,8 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
             sl = [slice(None)] * r
             sl[oy], sl[ox] = slice(0, ch), slice(0, cw)
             result_row.append(tile[tuple(sl)].contiguous())
-        result_rows.append(_cat(result_row, ox))
-    return _cat(result_rows, oy)
+        result_rows.append(torch.cat(result_row, dim=ox))
+    return torch.cat(result_rows, dim=oy)
 
 
 def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
@@ -117,7 +96,7 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
                     shape = list(y.shape)
                     for a, (num, den) in zip(out_axes, decl["out_scale"]):
                         shape[a] = int(x.shape[in_axes[out_axes.index(a)]]) * num // den
-                    out = _zeros(y, shape)
+                    out = torch.zeros(shape, dtype=y.dtype, device=y.device)
                 for ax, p, cnt, ov in zip(out_axes, idx, counts, overlap):
                     if ov <= 0:
                         continue
