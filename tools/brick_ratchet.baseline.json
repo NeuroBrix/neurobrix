@@ -1189,14 +1189,7 @@
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.commands.upscale",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.engine_choice",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.utils",
-    "src/neurobrix/triton/core/flow/audio_llm.py -> torch",
     "src/neurobrix/triton/core/flow/audio_utils.py -> torch",
-    "src/neurobrix/triton/core/flow/autoregressive.py -> torch",
-    "src/neurobrix/triton/core/flow/decode_topk.py -> torch",
-    "src/neurobrix/triton/core/flow/dual_ar.py -> torch",
-    "src/neurobrix/triton/core/flow/encoder_decoder.py -> torch",
-    "src/neurobrix/triton/core/flow/table_gather.py -> torch",
-    "src/neurobrix/triton/core/flow/tts_llm.py -> torch",
     "src/neurobrix/triton/core/module/audio/output_processor.py -> torch",
     "src/neurobrix/triton/core/module/autoregressive/samplers.py -> torch",
     "src/neurobrix/triton/core/module/cache/factory.py -> torch",
@@ -1300,49 +1293,9 @@
      76,
      1
     ],
-    "src/neurobrix/triton/core/flow/audio_llm.py::AudioLLMEngine._reshape_output_for_connections": [
-     46,
-     5
-    ],
-    "src/neurobrix/triton/core/flow/audio_llm.py::AudioLLMEngine.execute": [
-     155,
-     5
-    ],
     "src/neurobrix/triton/core/flow/audio_utils.py::preprocess_audio_input": [
      100,
      3
-    ],
-    "src/neurobrix/triton/core/flow/autoregressive.py::AutoregressiveHandler._create_session": [
-     149,
-     4
-    ],
-    "src/neurobrix/triton/core/flow/autoregressive.py::AutoregressiveHandler.execute": [
-     91,
-     2
-    ],
-    "src/neurobrix/triton/core/flow/autoregressive.py::GraphLMSession.decode_step": [
-     70,
-     4
-    ],
-    "src/neurobrix/triton/core/flow/dual_ar.py::DualAREngine._try_chunked_forward": [
-     70,
-     4
-    ],
-    "src/neurobrix/triton/core/flow/dual_ar.py::DualAREngine.execute": [
-     174,
-     4
-    ],
-    "src/neurobrix/triton/core/flow/encoder_decoder.py::EncoderDecoderEngine._decode_one_window": [
-     112,
-     3
-    ],
-    "src/neurobrix/triton/core/flow/encoder_decoder.py::EncoderDecoderEngine.execute": [
-     102,
-     3
-    ],
-    "src/neurobrix/triton/core/flow/tts_llm.py::TTSLLMEngine.execute": [
-     305,
-     6
     ],
     "src/neurobrix/triton/core/module/autoregressive/samplers.py::CombinedSampler.process_logits": [
      34,
@@ -1373,15 +1326,8 @@
    "src/neurobrix/triton/cli/commands/upscale.py": "src/neurobrix/pytorch/cli/commands/upscale.py",
    "src/neurobrix/triton/core/__init__.py": "src/neurobrix/pytorch/core/__init__.py",
    "src/neurobrix/triton/core/flow/__init__.py": "src/neurobrix/pytorch/core/flow/__init__.py",
-   "src/neurobrix/triton/core/flow/audio_llm.py": "src/neurobrix/pytorch/core/flow/audio_llm.py",
    "src/neurobrix/triton/core/flow/audio_utils.py": "src/neurobrix/pytorch/core/flow/audio_utils.py",
-   "src/neurobrix/triton/core/flow/autoregressive.py": "src/neurobrix/pytorch/core/flow/autoregressive.py",
-   "src/neurobrix/triton/core/flow/decode_topk.py": "src/neurobrix/pytorch/core/flow/decode_topk.py",
-   "src/neurobrix/triton/core/flow/dual_ar.py": "src/neurobrix/pytorch/core/flow/dual_ar.py",
-   "src/neurobrix/triton/core/flow/encoder_decoder.py": "src/neurobrix/pytorch/core/flow/encoder_decoder.py",
    "src/neurobrix/triton/core/flow/shared_steps.py": "src/neurobrix/pytorch/core/flow/shared_steps.py",
-   "src/neurobrix/triton/core/flow/table_gather.py": "src/neurobrix/pytorch/core/flow/table_gather.py",
-   "src/neurobrix/triton/core/flow/tts_llm.py": "src/neurobrix/pytorch/core/flow/tts_llm.py",
    "src/neurobrix/triton/core/module/__init__.py": "src/neurobrix/pytorch/core/module/__init__.py",
    "src/neurobrix/triton/core/module/audio/__init__.py": "src/neurobrix/pytorch/core/module/audio/__init__.py",
    "src/neurobrix/triton/core/module/audio/output_processor.py": "src/neurobrix/pytorch/core/module/audio/output_processor.py",
