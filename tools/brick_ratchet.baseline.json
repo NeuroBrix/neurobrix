@@ -187,18 +187,6 @@
     329,
     7
    ],
-   "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
-    172,
-    9
-   ],
-   "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.get_input_dtype": [
-    17,
-    6
-   ],
-   "src/neurobrix/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve_normalized": [
-    33,
-    5
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._compute_computable_buffers": [
     72,
     3
@@ -458,6 +446,18 @@
    "src/neurobrix/pytorch/core/runtime/graph/sequential_dispatcher.py::NativeATenDispatcher.dispatch": [
     241,
     7
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
+    172,
+    9
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver.get_input_dtype": [
+    17,
+    6
+   ],
+   "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve_normalized": [
+    33,
+    5
    ],
    "src/neurobrix/pytorch/kernels/metadata_ops.py::_reshape": [
     160,

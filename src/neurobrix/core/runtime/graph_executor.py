@@ -6,7 +6,9 @@ ZERO RECONSTRUCTION: No intermediate data structures.
 
 Architecture (decomposed):
 - ExecutionContext: Shared state for a single run()
-- TensorResolver: Tensor resolution from DAG to live tensors
+- the PyTorch branch's half (pytorch/core/runtime/graph_executor_torch.py): every
+  torch call of the compiled / sequential modes, reached through the branch
+  door with the executor's mode (`_torch_side`), its TensorResolver included
 - Op dispatch delegated to kernels/ infrastructure:
   - kernels/dispatch.py: Triton kernel dispatch (--triton mode)
   - kernels/metadata_ops.py: execute_metadata_op() for PyTorch native
@@ -23,7 +25,7 @@ remapped to "sequential".
 
 The executor mechanically plays the DAG:
 1. Read op_data DIRECTLY from dag["ops"][op_uid]
-2. Gather inputs via TensorResolver
+2. Gather inputs via the mode's resolver
 3. Dispatch to kernel based on op_type
 4. Store outputs via ExecutionContext
 """
@@ -43,15 +45,12 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, Any, Optional, Sequence, Union
 
-def to_card(*args, **kwargs):  # SEP-b: the PyTorch branch's, read through the door at the call
-    return _branch_door.library("neurobrix.pytorch.core.runtime.card_handoff").to_card(*args, **kwargs)
 from neurobrix.core.runtime.op_execution import OpExecution
 
 if TYPE_CHECKING:
     from neurobrix.core.components.base import ComponentHandler
 
 from .graph.execution_context import ExecutionContext
-from .graph.tensor_resolver import TensorResolver
 from .graph.sdpa_layout import mark_sdpa_layout
 from neurobrix.core.memory import MemoryManager
 import logging
@@ -115,8 +114,8 @@ def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> 
     """NBX_SAVE_INPUTS=<component>:<dir>[,<component>:<dir>]: the FIRST call's inputs of that component
     saved whole as .npy — a hand-off instrument (2026-09-28: one latent, the VAE's input of a
     Triton run at 3072x4096, decoded by the vendor's own autoencoder on another machine; the
-    per-op dump keeps norms and heads only). Both modes, one path: a torch tensor through
-    `.detach().cpu()` (bf16 upcast to float32, since numpy has no bf16), an NBXTensor through
+    per-op dump keeps norms and heads only). Both modes, one path: a torch tensor through the
+    PyTorch branch's `host_array` (bf16 upcast to float32, since numpy has no bf16), an NBXTensor through
     `.numpy()` (bf16 arrives as 2-byte void bits: saved as uint16 beside a float32 copy). Off
     unless the variable names this component. Never raises into the run: a failure is said."""
     spec = os.environ.get("NBX_SAVE_INPUTS")
@@ -132,11 +131,9 @@ def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> 
     for name, t in (inputs or {}).items():
         try:
             safe = re.sub(r'[\\/.:<>"|?*]', "_", str(name))      # no character a file name refuses on any OS
-            if is_torch_tensor(t):
-                arr = t.detach().cpu()
-                if str(arr.dtype) == "torch.bfloat16":
-                    arr = arr.float()
-                np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), arr.numpy())
+            if is_torch_tensor(t):              # a torch tensor is the PyTorch branch's to read
+                host = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled").host_array(t)
+                np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
             elif hasattr(t, "numpy"):
                 host = np.asarray(t.numpy())
                 if host.dtype.kind == "V" and host.dtype.itemsize == 2:
@@ -153,29 +150,6 @@ def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> 
             _log.debug(f"[save-inputs] {component} ({mode}) {name}: {getattr(t, 'shape', '?')} saved under {out}")
         except Exception as exc:                                       # noqa: BLE001
             _log.debug(f"[save-inputs] {component} ({mode}) {name}: NOT saved ({type(exc).__name__}: {exc})")
-
-#: the most each card held (torch's reserved bytes) before a component's reset of the peak counter: the RUN's peak is
-#: the max of these and the counter's last reading (`process_peak_reserved`)
-_RESERVED_PEAK_BEFORE_RESET: Dict[int, int] = {}
-
-
-def _reset_cuda_peak(device) -> None:
-    """Restart CUDA's peak counter once a compiled component is loaded: its release then states the component's own
-    worst op (a whole-component plan prints no segment line). The counter's reading so far is kept first: the run's
-    [Peak] line read only the LAST component's peak (Flex.1-alpha native: 792 MB said, 12 466 MB held by its
-    transformer, the lot gate's registers, 2026-10-27)."""
-    from neurobrix.core.device_utils import device_reset_peak
-    got = device_reset_peak(str(device or "") or None)       # None: the allocator keeps no peak (MPS, the CPU)
-    if got is not None:
-        idx, peak = got
-        _RESERVED_PEAK_BEFORE_RESET[idx] = max(_RESERVED_PEAK_BEFORE_RESET.get(idx, 0), peak)
-
-
-def process_peak_reserved(idx: int) -> int:
-    """The most card `idx` held (torch's reserved bytes) over the whole process, across the components' resets."""
-    torch = _branch_door.library("torch")
-    return max(_RESERVED_PEAK_BEFORE_RESET.get(idx, 0), int(torch.cuda.max_memory_reserved(idx)))
-
 
 def _left_after_release(device, mode) -> str:
     """'; the device still holds A MB' after a compiled release, read after the device drained: what crosses into the
@@ -215,36 +189,6 @@ def _cuda_peak_since_load(device, mode, window=None) -> str:
     from neurobrix.core.device_utils import device_allocator_figures
     f = device_allocator_figures(str(device or "") or None)
     return f", peak allocated since its load {f['peak_allocated_mb']:.0f} MB" if "peak_allocated_mb" in f else ""
-
-
-def _held_line(loaded, device) -> str:
-    """What a compiled load holds, said beside its load line: the loaded tensors' bytes (each storage once), how
-    many sit on the HOST rather than the device, and the device allocator's own figures (CUDA allocated /
-    reserved, MPS allocated / driver). Apple silicon's unified overruns (2026-10-14): each loaded bf16 piece cost ~2x its
-    stored bytes, and nothing the run printed could tell a host copy, allocator overhead or a wider dtype apart."""
-    torch = _branch_door.library("torch")
-    seen, nbytes, on_host, n = set(), 0, 0, 0
-    for t in (loaded or {}).values():
-        if not isinstance(t, torch.Tensor):
-            continue
-        n += 1
-        if t.device.type == "cpu":
-            on_host += 1
-        try:
-            key = (t.device.type, t.untyped_storage().data_ptr())
-        except Exception:
-            key = (t.device.type, id(t))
-        if key in seen:
-            continue
-        seen.add(key)
-        nbytes += t.untyped_storage().nbytes() if hasattr(t, "untyped_storage") else t.numel() * t.element_size()
-    from neurobrix.core.device_utils import device_allocator_figures
-    f = device_allocator_figures(str(device or "") or None)
-    alloc = ""
-    if "allocated_mb" in f:
-        held = (f"reserved {f['reserved_mb']:.0f} MB" if "reserved_mb" in f else f"driver {f['driver_mb']:.0f} MB")
-        alloc = f"; device allocated {f['allocated_mb']:.0f} MB, {held}"
-    return f"{n} tensors, {nbytes / 2**20:.0f} MB, {on_host} on the host{alloc}"
 
 
 class GraphExecutor:
@@ -386,7 +330,7 @@ class GraphExecutor:
 
         # Execution context and resolver (created per-run)
         self._ctx: Optional[ExecutionContext] = None
-        self._resolver: Optional[TensorResolver] = None
+        self._resolver: Optional[Any] = None       # the PyTorch run's TensorResolver (its branch's)
 
         # Runtime resolution for pos_embed scaling
         self._runtime_height = None
@@ -732,10 +676,7 @@ class GraphExecutor:
                 import numpy as np
                 triton = self.mode in ("triton", "triton_sequential")
                 if not triton:
-                    if isinstance(t, np.ndarray):
-                        torch = _branch_door.library("torch")
-                        return torch.from_numpy(t).to(dtype=self._placement_torch_dtype(), device=self.device)
-                    return t
+                    return self._torch_side().array_to_engine(self, t)
                 Tensor = _branch_door.library("nbxtensor", "Tensor")
                 parse_device_idx = _branch_door.library("nbxtensor.memory", "parse_device_idx")
                 if isinstance(t, np.ndarray):        # at the compute dtype; a float64 formula narrowed on the host
@@ -764,7 +705,7 @@ class GraphExecutor:
                     # ZERO FALLBACK: Crash explicitly - don't guess
                     raise RuntimeError(
                         "ZERO FALLBACK: Cannot determine vae_scale for sincos_2d_pos_embed. "
-                        f"Neither 'vae_scale' in spec params nor component_handler available. "
+                        "Neither 'vae_scale' in spec params nor component_handler available. "
                         "Ensure profile.json has 'block_out_channels' or 'vae_scale_factor'."
                     )
 
@@ -1010,25 +951,8 @@ class GraphExecutor:
                 Tensor.from_numpy(src_np), (runtime_grid_h, runtime_grid_w), mode="bilinear", align_corners=False)
             out = scaled.numpy().reshape(embed_dim, runtime_seq).T[None]
             return np.ascontiguousarray(out)
-        torch = _branch_door.library("torch")
-        F = _branch_door.library("torch.nn.functional")
-        if not is_torch_tensor(built_embed):  # the built array, placed as before
-            built_embed = torch.from_numpy(built_embed).to(dtype=self._placement_torch_dtype(), device=self.device)
-        pos_2d = built_embed.squeeze(0).transpose(0, 1).reshape(1, embed_dim, built_grid_h, built_grid_w)
-
-        # Bilinear interpolation
-        pos_2d_scaled = F.interpolate(
-            pos_2d.float(),
-            size=(runtime_grid_h, runtime_grid_w),
-            mode='bilinear',
-            align_corners=False
-        )
-
-        # Reshape back to [1, seq, dim]
-        scaled_embed = pos_2d_scaled.reshape(embed_dim, runtime_seq).transpose(0, 1).unsqueeze(0)
-        scaled_embed = scaled_embed.to(dtype=self._placement_torch_dtype())
-
-        return scaled_embed
+        return self._torch_side().interpolate_pos_embed(
+            self, built_embed, (built_grid_h, built_grid_w), (runtime_grid_h, runtime_grid_w), embed_dim, runtime_seq)
 
     # =========================================================================
     # Graph Loading
@@ -1132,9 +1056,8 @@ class GraphExecutor:
         # LLM family keeps AMP everywhere: RMSNorm pow→mean→rsqrt overflows without it.
 
         if self.mode not in ("triton", "triton_sequential"):
-            DtypeEngine = _branch_door.library("neurobrix.pytorch.core.dtype.engine", "DtypeEngine")
-            _cfg_parse_dtype = _branch_door.names("core", "dtype.config", "parse_dtype", mode="compiled")[0]
-            self._graph_dtype = _cfg_parse_dtype(graph_dtype_str) if graph_dtype_str else None
+            DtypeEngine = self._torch_side("core.dtype.engine").DtypeEngine
+            self._graph_dtype = self._torch_side("core.dtype.config").parse_dtype(graph_dtype_str) if graph_dtype_str else None
             amp_enabled = self._should_enable_amp()
             compute_dtype = self._placement_torch_dtype()
             # A component PLACED ON THE HOST computes in fp32, whatever the
@@ -1418,9 +1341,19 @@ class GraphExecutor:
         one decision (`compute_dtype_for_placement`) read by the dtype engine,
         the weight loader, the resolver's leaf alignment, the input and
         constant conversions, and the compiled sequence alike, so a
-        host-placed component never meets operands of two dtypes."""
-        compute_dtype_for_placement = _branch_door.library("neurobrix.pytorch.core.dtype.engine", "compute_dtype_for_placement")
-        return compute_dtype_for_placement(getattr(self, "device", ""), _branch_door.names("core", "dtype.config", "get_torch_dtype", mode="compiled")[0](self.dtype))
+        host-placed component never meets operands of two dtypes (the PyTorch branch's
+        `placement_torch_dtype`)."""
+        return self._torch_side().placement_torch_dtype(self)
+
+    def _torch_side(self, path: str = "core.runtime.graph_executor_torch"):
+        """The PyTorch branch's module `neurobrix.pytorch.<path>` for this executor's mode, through the branch door
+        (by default the executor's own PyTorch half, `pytorch/core/runtime/graph_executor_torch`, whose functions
+        take the executor as `self`). A Triton mode is refused by name: its path never reaches the PyTorch branch."""
+        if self.mode not in _branch_door.PYTORCH_MODES:
+            raise RuntimeError(f"ZERO FALLBACK: the executor's torch path ({path}) is the PyTorch branch's (modes "
+                               f"{sorted(_branch_door.PYTORCH_MODES)}); mode {self.mode!r} runs the Triton branch")
+        brick, _, sub = path.partition(".")
+        return _branch_door.module(brick, sub, mode=self.mode)
 
     def _should_enable_amp(self) -> bool:
         """Determine whether AMP should be enabled for this component.
@@ -1619,69 +1552,8 @@ class GraphExecutor:
             )
 
     def _compile_execution_sequence(self) -> None:
-        """
-        Pre-compile the DAG into a CompiledSequence.
-
-        CompiledSequence eliminates ALL Python overhead in the execution loop by:
-        1. Pre-resolving all tensor lookups to integer indices
-        2. Pre-binding function references (no string dispatch)
-        3. Using list-based arena with __slots__ instead of dict-based tensor_store
-        4. Pre-generating resolver CLOSURES that eliminate isinstance() at runtime
-
-        Performance gains vs legacy:
-        - Legacy: isinstance() check for EVERY arg at runtime (~100ns each)
-        - CompiledSequence: Pre-compiled closures, zero isinstance() in hot loop
-
-        NOTE: CompiledSequence is 100% AUTONOMOUS - no dependency on NativeATenDispatcher.
-        All op resolution is handled by CompiledOpResolver internally.
-        """
-        # MoE fusion already applied in _init_from_dag() (runs for ALL modes).
-        # Create and compile the CompiledSequence (100% autonomous) — the
-        # ATen branch's module, imported here on its own path (R33).
-        CompiledSequence = _branch_door.library("neurobrix.pytorch.core.runtime.graph.compiled_sequence", "CompiledSequence")
-        torch = _branch_door.library("torch")
-        self._compiled_seq = CompiledSequence(
-            dag=self._dag,
-            device=torch.device(self.device),
-            dtype=self._placement_torch_dtype(),
-            amp_enabled=self._dtype_engine.amp_enabled,
-            use_triton=(self.mode == "triton"),
-            config_constants=self._resolve_config_constants(),
-            activations_fp16_safe=self._dtype_engine.activations_fp16_safe,
-            fp32_op_uids=self._dtype_engine.fp32_op_uids,
-            narrow_op_uids=self._dtype_engine.narrow_op_uids,
-            hardware=self._dtype_engine.hardware,
-            attention_budget=self._attention_scores_budget_bytes,
-        )
-
-        # Register any op interceptors BEFORE compilation (Phase 2.2: KV cache support)
-        for op_type, interceptor in self._op_interceptors.items():
-            self._compiled_seq.register_op_interceptor(op_type, interceptor)
-        # Register fine-grained per-op_uid interceptors (op-level tiling)
-        if hasattr(self, '_op_uid_interceptors'):
-            for op_uid, interceptor in self._op_uid_interceptors.items():
-                self._compiled_seq.register_op_uid_interceptor(op_uid, interceptor)
-
-        self._compiled_seq._consumed_input_tids = self._consumed_input_tids
-        self._compiled_seq.compile()
-        self._interceptors_dirty = False
-
-        # Apply persistent tensor protections registered before compilation (lazy compile)
-        for tid in self._persistent_tensor_ids:
-            self._compiled_seq.protect_tensor(tid)
-
-        # Storage-chain protection for graph outputs. The compile-time
-        # protected_slots set only pins each output's SLOT, not the underlying
-        # STORAGE: when an output tid aliases an eliminated/view sibling that
-        # shares storage (UMT5 final_norm reassembled to custom.rms_norm whose
-        # output keeps the `aten.mul::N` tid sharing slot with `aten.view::N`),
-        # the view's storage chain is freed by liveness GC even though the
-        # output slot is "protected" -> None at gather. protect_tensor builds
-        # the view chain and pins every storage source. Data-driven from the
-        # authoritative DAG outputs; no-op when the output already stands alone.
-        if self._ctx is not None:
-            for tid in (self._ctx.output_tensor_ids or []):
-                self._compiled_seq.protect_tensor(tid)
+        """Pre-compile the DAG into a CompiledSequence (the PyTorch branch's `compile_execution_sequence`)."""
+        self._torch_side().compile_execution_sequence(self)
 
     def load_graph_from_dict(self, dag: Dict[str, Any]) -> None:
         """
@@ -2133,7 +2005,7 @@ class GraphExecutor:
         kept_launch_facts.note_weight_load(engine, nbx_path, component, where, landed, seconds)
 
     def _load_weights_native(self, nbx_path, component, shard_map, only=None):
-        """Load weights as torch.Tensor (native mode)."""
+        """Load weights as the PyTorch branch's tensors (compiled / sequential modes)."""
         # Capability gate (unsupported-path doctrine): encoded-weight
         # builds execute on the Triton engine only — the native path
         # has no dequant kernel family. REFUSE loudly, never a silent
@@ -2153,7 +2025,7 @@ class GraphExecutor:
                     f"next to this variant. (Chantier: compiled-mode "
                     f"encoded-weight execution.)")
         from neurobrix.core.io import WeightLoader
-        held_weights = _branch_door.library("neurobrix.pytorch.strategies.pinned_block", "held_weights")     # a piece Prism holds in host RAM
+        held_weights = self._torch_side("strategies.pinned_block").held_weights     # a piece Prism holds in host RAM
         # The weights arrive in the dtype the component COMPUTES in — fp32 on
         # a host placement, the plan's dtype on a card — so the engine's
         # compute dtype and its operands never disagree (see the function).
@@ -2197,8 +2069,9 @@ class GraphExecutor:
         if _only is not None:
             _log.debug(f"   [Compiled] '{component}': loading {len(_only)} weights "
                        f"the graph or the flow reads")
-        _log.debug(f"   [Compiled] '{component}': holds {_held_line(loaded, self.device)}")
-        _reset_cuda_peak(self.device)        # the release line then says this component's own worst op
+        _pt = self._torch_side()
+        _log.debug(f"   [Compiled] '{component}': holds {_pt.held_line(loaded, self.device)}")
+        _pt.reset_cuda_peak(self.device)        # the release line then says this component's own worst op
 
     def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         """Load weights as NBXTensor (triton mode). Zero torch."""
@@ -2622,20 +2495,8 @@ class GraphExecutor:
                 self._load_constant_native(tdata["constant_data"], weight_name)
 
     def _load_constant_native(self, b64_data: str, weight_name: str):
-        """Load base64 constant via torch (native mode): decoded on the host (`host_held.decoded_constant`), placed."""
-        base64 = _branch_door.library("base64")
-        io = _branch_door.library("io")
-        torch = _branch_door.library("torch")  # torch: the ATen branch's path
-
-        def _decode():
-            host = torch.load(io.BytesIO(base64.b64decode(b64_data)), map_location='cpu', weights_only=True)
-            # narrowed on the host first: a device without fp64 refuses the float64 tensor itself
-            return host.to(self._dtype_engine.storage_dtype(host.dtype))
-        # a copy even on a host placement: the kept host form is never the weight itself
-        tensor = decoded_constant(self, weight_name, _decode).to(self.device, copy=True)
-        if tensor.is_floating_point() and tensor.dtype != self._placement_torch_dtype():
-            tensor = self._dtype_engine.convert_constant(tensor)
-        self._weights[weight_name] = tensor
+        """Load a base64 constant on the PyTorch branch (its `load_constant`)."""
+        self._torch_side().load_constant(self, b64_data, weight_name)
 
     def _triton_stores_fp64(self) -> bool:
         """Whether the Triton branch holds float64 / complex128 on this executor's hardware
@@ -2755,11 +2616,12 @@ class GraphExecutor:
         """
         Execute DAG mechanically.
 
-        For triton mode with NBXTensor inputs, bypasses torch.inference_mode
-        and handles inputs directly. For native/compiled mode, uses torch path.
+        For triton mode with NBXTensor inputs, handles inputs directly. For
+        native/compiled mode, runs the PyTorch branch's path
+        (its `run`).
 
         Args:
-            inputs: Named input tensors (model inputs). Can be torch.Tensor or NBXTensor.
+            inputs: Named input tensors (model inputs): the mode's branch's tensors.
             pre_op_callback: Optional (op_idx, op) -> None hook forwarded
                 to CompiledSequence.run() for the compiled path. Used by
                 zero3 block-wise pipelining to swap block weights between
@@ -2799,15 +2661,8 @@ class GraphExecutor:
             if self.mode in ("triton", "triton_sequential"):
                 return self._run_triton(inputs, skip_kills=skip_kills)
 
-            # NATIVE/COMPILED MODE: torch path
-            torch = _branch_door.library("torch")
-            with torch.inference_mode():
-                self._ctx = self._prepare_execution(inputs)
-                self._drop_handed_inputs()
-                self._resolver = TensorResolver(self._ctx)
-                self._execute_all_ops()
-                outputs = self._gather_outputs()
-                return outputs
+            # NATIVE/COMPILED MODE: the PyTorch branch's run (under its inference mode)
+            return self._torch_side().run(self, inputs)
         finally:
             self._handed = None
             self._pre_op_callback = None
@@ -3937,7 +3792,7 @@ class GraphExecutor:
 
         # SPRINT 0 - R0.2: Single TensorResolver instance for dtype checking
         # Avoid creating new TensorResolver for each input (was O(N) allocations)
-        dtype_resolver = TensorResolver(ctx)
+        dtype_resolver = self._torch_side().input_resolver(self, ctx)
 
         # Batch hint for rank alignment: the modal leading dim across the
         # component's tensor inputs (CFG batching doubles dim0 EVERYWHERE, so
@@ -4014,11 +3869,11 @@ class GraphExecutor:
                     expected_dtype = self._dtype_engine.storage_dtype(expected_dtype)
                 if expected_dtype is not None and val.dtype != expected_dtype:
                     val = val.to(expected_dtype)
-                ctx.inputs[input_name] = to_card(val, self.device)
+                ctx.inputs[input_name] = self._torch_side().on_card(self, val)
             elif isinstance(val, dict):
                 # Handle dictionary inputs (e.g. added_cond_kwargs)
                 ctx.inputs[input_name] = {
-                    k: to_card(v, self.device) if is_torch_tensor(v) else v
+                    k: self._torch_side().on_card(self, v) if is_torch_tensor(v) else v
                     for k, v in val.items()
                 }
             else:
@@ -4275,75 +4130,14 @@ class GraphExecutor:
                     self._weights[wname] = original[tuple(slices)]
                 else:
                     # Extend: recompute cos/sin via inv_freq if available
-                    extended = self._recompute_rope_seq_dependent(
-                        original, runtime_val, axis
+                    extended = self._torch_side().recompute_rope_seq_dependent(
+                        self, original, runtime_val, axis
                     )
                     if extended is not None:
                         self._weights[wname] = extended
                         # Update snapshot so subsequent calls don't
                         # try to re-extend from an extended basis.
                         self._seq_constant_originals_native[memo] = extended
-
-    def _recompute_rope_seq_dependent(
-        self, original: Any, seq_len: int, axis: int,
-    ) -> Optional[Any]:
-        """Recompute a RoPE cos/sin table for `seq_len` positions.
-
-        Looks up `param::rotary_embed.inv_freq` (or any
-        `*.rotary_embed.inv_freq` per-block buffer) in `self._weights`.
-        Uses the canonical RoPE formula:
-          freqs = outer(positions, inv_freq)
-          emb   = cat([freqs, freqs], dim=-1)
-          out   = cos(emb) or sin(emb), depending on the original's
-                  position-0 value (cos(0)=1, sin(0)=0).
-
-        Mirrors `CompiledSequence._recompute_rope_constant`. Returns None
-        when no inv_freq is found — caller falls back to the original
-        table (downstream may still error, but we've done what's
-        recoverable without inv_freq).
-        """
-        torch = _branch_door.library("torch")  # the ATen branch's path
-        # Find inv_freq across canonical naming conventions
-        inv_freq = None
-        for wname, w in self._weights.items():
-            if "rotary_embed.inv_freq" in wname and is_torch_tensor(w):
-                inv_freq = w
-                break
-        if inv_freq is None:
-            return None
-
-        positions = torch.arange(
-            seq_len, device=inv_freq.device, dtype=inv_freq.dtype
-        )
-        freqs = torch.outer(positions, inv_freq)
-        emb = torch.cat([freqs, freqs], dim=-1)
-
-        first_val = float(original.flatten()[0].item())
-        if abs(first_val - 1.0) < 0.01:
-            result = emb.cos()
-        else:
-            result = emb.sin()
-
-        # Reshape to match original's shape on non-seq axes.
-        # CompiledSequence assumes shape [1, seq_len, head_dim] → unsqueeze(0).
-        # Here we generalise via axis: insert seq_len on `axis` of original.
-        target_shape = list(original.shape)
-        target_shape[axis] = seq_len
-        # Build the result with the same dims as original. Common cases:
-        #   original=[seq, dim], axis=0 → result=[seq_len, dim] (no unsqueeze)
-        #   original=[1, seq, dim], axis=1 → result=[1, seq_len, dim] (unsqueeze 0)
-        # General approach: ensure result has the same ndim as original;
-        # unsqueeze any leading dims of size 1.
-        while result.ndim < original.ndim:
-            result = result.unsqueeze(0)
-        if list(result.shape) != target_shape:
-            # As a final fallback, broadcast-reshape if shapes are
-            # compatible; otherwise return None to keep the original.
-            try:
-                result = result.expand(target_shape).contiguous()
-            except RuntimeError:
-                return None
-        return result.to(original.dtype)
 
     def _value_fingerprint(self, t):
         """Sample 5 values from a tensor (torch.Tensor or NBXTensor) at
@@ -4422,7 +4216,7 @@ class GraphExecutor:
         total_ops = len(execution_order)
 
         # Sequential parity instrumentation — mirrors NBX_LIVE_DUMP_EVERY in
-        # triton/sequence.py. Every N ops, log torch.cuda.memory_allocated()
+        # triton/sequence.py. Every N ops, log the allocator's live bytes
         # so a sequential vs triton_sequential bisection has comparable per-op
         # live-watermark builds. Cheap (env read once + memory_allocated call
         # every N ops). Disabled by default (env var unset).
@@ -4442,8 +4236,8 @@ class GraphExecutor:
                 # Execute op on default stream
                 exec_type = self._dispatch_op(op_uid, op_data, op_type)
 
-                # NAN/INF guard for TRITON ops only
-                self._check_nan_inf(op_uid, op_type, exec_type)
+                # NAN/INF guard for compute ops (the sequential dispatcher returns METADATA: exempt)
+                self._torch_side().check_nan_inf(self, op_uid, op_type, exec_type)
 
                 # Tensor-value fingerprint build BEFORE op_outputs[op_uid]
                 # is deleted. Mirrors the [VALUE_TRACE] format in
@@ -4476,33 +4270,10 @@ class GraphExecutor:
             self._cleanup_finished_tensors(i, op_data, last_use_tid)
 
             if _native_per > 0 and i % _native_per == 0:
-                try:
-                    # Sum live across all CUDA devices — Sana 4Kpx VAE
-                    # runs on cuda:2 per Prism placement, but other
-                    # components may use other devices. Aggregate so
-                    # the build matches the NBX `_cuda_live_bytes` sum.
-                    _live = 0.0
-                    _peak = 0.0
-                    torch = _branch_door.library("torch")
-                    for _di in range(torch.cuda.device_count()):
-                        _live += torch.cuda.memory_allocated(_di) / 1024 / 1024
-                        _peak += torch.cuda.max_memory_allocated(_di) / 1024 / 1024
-                    output_tids = op_data.get("output_tensor_ids", [])
-                    _out_ptr = "?"
-                    if output_tids:
-                        _o = self._ctx.op_outputs.get(output_tids[0])
-                        if _o is None:
-                            _o = self._ctx.op_outputs.get(op_uid)
-                        if _o is not None and hasattr(_o, 'shape'):      # torch's own fields, never the address
-                            _out_ptr = f"{tuple(_o.shape)} {_o.dtype} {_o.device} id={id(_o):#x}"
-                    _log.debug(f"[OP_TRACE path=native op_idx={i} "
-                               f"op_uid={op_uid} live_mb={_live:.0f} "
-                               f"out={_out_ptr}]")
-                    # Legacy format for backward compat.
-                    _log.debug(f"[NATIVE_LIVE_TRACK op_idx={i} {op_uid}] "
-                               f"live={_live:.0f}MB peak={_peak:.0f}MB")
-                except Exception:
-                    pass
+                # Sum live across all CUDA devices — Sana 4Kpx VAE runs on cuda:2 per Prism placement, but
+                # other components may use other devices. Aggregate so the build matches the NBX
+                # `_cuda_live_bytes` sum.
+                self._torch_side().live_track(self, i, op_uid, op_data)
 
         # Precision calibration: one pass of this component is complete
         from neurobrix.core.dtype import calibration as _cal
@@ -4511,15 +4282,8 @@ class GraphExecutor:
             _census.pass_done()
 
     def _native_entry(self, input_name: str, value):
-        """An input as the native engines take it at the component's entry: at the resolver's dtype
-        (`tensor_resolver.get_input_dtype`), on the executor's device."""
-        expected = TensorResolver(self._ctx).get_input_dtype(input_name)
-        if expected is not None and self._dtype_engine is not None and expected.is_floating_point:
-            expected = self._dtype_engine.storage_dtype(expected)
-        if expected is not None and value.dtype != expected:
-            value = value.to(expected)
-        # Move input to executor's device (critical for FGP/multi-device)
-        return to_card(value, self.device)      # a tensor already there is returned as it is
+        """An input as the native engines take it at the component's entry (the PyTorch branch's `entry`)."""
+        return self._torch_side().entry(self, input_name, value)
 
     def _execute_compiled_graph(self) -> None:
         """
@@ -4760,7 +4524,7 @@ class GraphExecutor:
         # Return METADATA to skip nan/inf check - PyTorch handles this correctly
         # (e.g., T5 GELU pow(x,3) produces transient inf that gets masked by where())
         if self.mode == "sequential":
-            self._execute_native_op(op_uid, op_data, op_type)
+            self._torch_side().execute_native_op(self, op_uid, op_data, op_type)
             return OpExecution.METADATA
 
         # All other modes (compiled, triton) go through their own execution paths
@@ -4770,51 +4534,6 @@ class GraphExecutor:
             f"Expected 'sequential' (the eager-mode dispatcher sets mode='sequential' "
             f"temporarily; the historical name 'native' is deprecated)."
         )
-
-    def _check_nan_inf(self, op_uid: str, op_type: str, exec_type: OpExecution) -> None:
-        """
-        Check for NaN / +Inf in compute-op outputs.
-
-        NaN is NEVER legitimate; +Inf in a compute output is an overflow
-        and never legitimate in these paths — both raise. -Inf is
-        deliberately NOT raised here: it is a legitimate value across the
-        zoo (additive attention masks, log-underflow of a true zero,
-        -inf padding), and after arithmetic propagation the guard cannot
-        tell a masking -inf from a corrupting one. Where -inf genuinely
-        signals corruption — the iterative-flow loop state — it is caught
-        unambiguously by the step-boundary isfinite state gate (engine
-        audit #2 2026-07-05). Per-op -inf detection false-positives on
-        legitimately masked attention / log-underflow, so per-op coverage
-        stays NaN + positive-Inf only (the historical contract).
-
-        METADATA-class ops stay exempt by design: true metadata ops
-        (view/permute/...) alias storage already checked at its producing
-        compute op, and allocator ops (aten::empty) legitimately expose
-        uninitialised memory.
-        """
-        torch = _branch_door.library("torch")  # the ATen branch's path
-        if exec_type == OpExecution.METADATA:
-            return
-
-        assert self._ctx is not None
-        if op_uid not in self._ctx.op_outputs:
-            return
-
-        for idx, out in enumerate(self._ctx.op_outputs[op_uid]):
-            if is_torch_tensor(out) and out.dtype in (torch.float32, torch.float16, torch.bfloat16):
-                has_nan = bool(torch.isnan(out).any())
-                has_pos_inf = bool((out == float('inf')).any())
-
-                if has_nan or has_pos_inf:
-                    kinds = []
-                    if has_nan:
-                        kinds.append("NaN")
-                    if has_pos_inf:
-                        kinds.append("Pos-Inf")
-                    raise RuntimeError(
-                        f"{' and '.join(kinds)} detected in output {idx} "
-                        f"of op '{op_uid}' ({op_type})."
-                    )
 
     def _handle_op_error(
         self,
@@ -4864,315 +4583,6 @@ class GraphExecutor:
                 if tid not in self._ctx.output_tensor_ids and tid not in self._persistent_tensor_ids:
                     self._ctx.delete_tensor(tid)
 
-    # =========================================================================
-    # Op Dispatch (delegates to kernels/ infrastructure)
-    # =========================================================================
-
-
-    def _execute_native_op(self, op_uid: str, op_data: Dict[str, Any], op_type: str) -> None:
-        """
-        Execute compute op via native PyTorch ATen kernels (bypass Triton).
-
-        Uses DtypeEngine AMP rules for numerical stability (fp32 upcast for
-        pow/rsqrt/softmax, overflow protection for fp16 add/sub, etc.).
-
-        Delegates to: pytorch/core/runtime/graph/sequential_dispatcher.py
-        """
-        NativeATenDispatcher = _branch_door.library("neurobrix.pytorch.core.runtime.graph.sequential_dispatcher", "NativeATenDispatcher")
-
-        if self._sequential_dispatcher is None:
-            self._sequential_dispatcher = NativeATenDispatcher(device=self.device, compute_dtype=self._placement_torch_dtype(),
-                                                               dtype_engine=self._dtype_engine,
-                                                               attention_budget=self._attention_scores_budget_bytes)
-
-        # FUSED MoE OP: Execute via custom handler (bypasses TensorResolver)
-        # Must be checked BEFORE resolve_args — fused op's args list contains 192+
-        # expert weight tensor IDs that the standard resolver can't handle.
-        if op_type == "custom::moe_fused":
-            result = self._execute_moe_fused_native(op_data)
-            self._store_op_outputs(op_uid, op_data, result)
-            # NO per-op defrag here (D7, 2026-07-20). An unconditional
-            # device_empty_cache after every moe_fused op forced a full CUDA
-            # sync (cudaFree semantics) 48×/prefill-pass on a 48-layer MoE —
-            # the acute cause of the 10 h --sequential wall. It was a spurious
-            # defensive flush: the compiled path runs the identical per-expert
-            # loop with no defrag, and genuine allocator pressure is handled by
-            # the DeviceAllocator OOM-reclaim-and-retry path (drains the
-            # deferred-dead queues, retries once). Never re-add an unconditional
-            # empty_cache in a compute hot loop.
-            return
-
-        # A copy, with the shapes and the build's output dtypes (read by the DtypeEngine as on the compiled path)
-        attrs = {**op_data.get("attributes", {}), "input_shapes": op_data.get("input_shapes", []),
-                 "output_shapes": op_data.get("output_shapes", []),
-                 **({"output_dtypes": op_data["output_dtypes"]} if "output_dtypes" in op_data else {})}
-
-        # Resolve inputs via TensorResolver
-        assert self._resolver is not None
-        resolved_inputs = self._resolver.resolve_args(op_uid, attrs, op_type, op_data)
-        normalized_inputs = self._resolver.normalize_inputs(resolved_inputs)
-
-        # [ALIAS-PRESERVING COPY] aten::copy mutates its destination VIEW's
-        # shared storage (functionalised in-place slice/index assignment; the
-        # dispatcher mirrors it as ``dst.copy_(src)``). normalize_inputs forces
-        # non-contiguous tensors contiguous — a CLONE that detaches a strided
-        # destination view (e.g. ``out[..., 0::2]`` of the rotate-half RoPE
-        # buffer in SanaVideo's linear attention) from its base buffer, so the
-        # write lands in a dead tensor and every consumer of the base reads
-        # uninitialized empty_like memory. torch ``copy_`` handles
-        # non-contiguous destinations natively; keep the ORIGINAL resolved
-        # destination object.
-        if op_type.startswith("aten::copy") and resolved_inputs \
-                and is_torch_tensor(resolved_inputs[0]):
-            normalized_inputs[0] = resolved_inputs[0]
-
-        # AMP: Cast inputs per DtypeEngine rules (fp32 for pow/rsqrt/softmax, etc.)
-        normalized_inputs = self._dtype_engine.amp_cast_inputs(op_type, normalized_inputs,
-                                                               op_uid=op_uid, op_record=op_data)
-
-        # Check for op interceptors. Priority order matches CompiledSequence
-        # and TritonSequence: op_uid (fine-grained, op-level tiling Prism)
-        # > op_type (broad, KV cache SDPA) > native op resolver. Without the
-        # op_uid branch, sequential mode silently bypasses Prism's
-        # `register_op_uid_interceptors` plumbing — Sana 4Kpx VAE conv::54
-        # then arrives at cuDNN with its raw 36 GiB request and OOMs on a
-        # 32 GB V100, while compiled mode (which DOES consume the op_uid
-        # interceptors) tiles it into ~600 MB bands. R30 (Mode Universality)
-        # parity, P-SANA-4KPX-RUNTIME 2026-05-05 bisection.
-        if hasattr(self, '_op_uid_interceptors') and op_uid in self._op_uid_interceptors:
-            resolved_kwargs = self._resolver.resolve_kwargs(op_uid, attrs, op_type, op_data)
-            _fn = self._op_uid_interceptors[op_uid]
-            for _k, _v in self._sdpa_layout_kwargs(op_type, attrs, _fn).items():
-                resolved_kwargs.setdefault(_k, _v)
-            result = _fn(*normalized_inputs, **resolved_kwargs)
-        elif op_type in self._op_interceptors:
-            # Resolve kwargs for interceptor
-            resolved_kwargs = self._resolver.resolve_kwargs(op_uid, attrs, op_type, op_data)
-            # The graph's recorded K/V layout travels with the call. This
-            # path has no compile step to bind it onto the callable, so it is
-            # added here; without it the KV interceptor had only the shape to
-            # read, and at seq_len == head_dim the shape says nothing.
-            # Measured on CUDA 2026-09-07: every attention of a 64-token
-            # TinyLlama request refused on this arm.
-            _fn = self._op_interceptors[op_type]
-            for _k, _v in self._sdpa_layout_kwargs(op_type, attrs, _fn).items():
-                resolved_kwargs.setdefault(_k, _v)
-            result = _fn(*normalized_inputs, **resolved_kwargs)
-        elif op_type == "aten::_to_copy":
-            # DtypeEngine handles _to_copy with Prism override and complex protection (attrs carry output_dtypes)
-            to_copy_fn = self._dtype_engine.compile_op(op_type, None, attrs)
-            result = to_copy_fn(normalized_inputs[0]) if normalized_inputs else None
-        else:
-            # Execute via PyTorch native
-            result = self._sequential_dispatcher.dispatch(op_type, normalized_inputs, attrs)
-
-        # AMP: Post-process result (overflow protection, inf clamping)
-        result = self._dtype_engine.amp_cast_result(op_type, result, op_uid=op_uid, op_record=op_data)
-
-        # === NBX_DUMP_RAW (sequential path, default-off) ===
-        # "<dir>:<csv of tid/op_uid substrings>" — saves matching outputs as
-        # .pt for value-level oracle diffs (rope tables etc.).
-        _raw_spec = os.environ.get("NBX_DUMP_RAW")
-        if _raw_spec:
-            _raw_dir, _, _raw_csv = _raw_spec.partition(":")
-            _raw_filters = [f for f in _raw_csv.split(",") if f]
-            _comp = getattr(self, "_component_name", "")
-            for _oi, _ot in enumerate(op_data.get("output_tensor_ids", [])):
-                _scoped = f"{_comp}/{_ot}"
-                if not any(f in _scoped or f in f"{_comp}/{op_uid}"
-                           for f in _raw_filters):
-                    continue
-                _t = result[_oi] if isinstance(result, (list, tuple)) else result
-                if _t is not None and hasattr(_t, "data_ptr"):
-                    _fn = os.path.join(
-                        _raw_dir,
-                        f"{_comp}_" + _ot.replace(":", "_").replace("/", "_") + ".pt")
-                    if not os.path.exists(_fn):
-                        torch = _branch_door.library("torch")
-                        torch.save(_t.detach().cpu(), _fn)
-                        _log.debug(f"[NBX_DUMP_RAW] {_ot} {list(_t.shape)} -> {_fn}")
-
-        # Store outputs
-        self._store_op_outputs(op_uid, op_data, result)
-
-    def _execute_moe_fused_native(self, op_data: Dict[str, Any]) -> Any:
-        """
-        Execute fused MoE op in native mode.
-
-        Same logic as compiled_sequence.py's moe_fused_dispatch, but reads
-        tensors from _ctx.tensor_store instead of arena slots.
-
-        The fused op replaces ~893 individual ops per MoE layer with dynamic
-        routing + expert FFN + scatter-add. Without this, native mode uses
-        hardcoded build-time routing indices → garbage output.
-        """
-        torch = _branch_door.library("torch")  # the ATen branch's path
-        F = _branch_door.library("torch.nn.functional")
-
-        assert self._ctx is not None
-        attrs = op_data.get("attributes", {})
-
-        gate_scores_tid = attrs["gate_scores_tid"]
-        topk_indices_tid = attrs.get("topk_indices_tid")
-        topk_weights_tid = attrs.get("topk_weights_tid")
-        blended = topk_indices_tid is not None and topk_weights_tid is not None
-        hidden_states_tid = attrs["hidden_states_tid"]
-        gate_weight_ids = attrs["expert_gate_weight_ids"]
-        up_weight_ids = attrs["expert_up_weight_ids"]
-        down_weight_ids = attrs["expert_down_weight_ids"]
-        top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs.get("norm_topk_prob", True)
-        choice_routing, cb_tid = attrs.get("choice_routing"), (attrs["choice_routing"].get("choice_bias_tid") if isinstance(attrs.get("choice_routing"), dict) else None)
-
-        # Note: _execute_moe_fused_native is the sequential fallback path.
-        # Compiled mode uses moe_fused_dispatch() in compiled_sequence.py.
-        def _dump_n(_label, _tensor): pass
-
-        # Read tensors from store (activations are already resolved by prior ops)
-        store = self._ctx.tensor_store
-        hidden_states = store.get(hidden_states_tid)
-        gate_scores = None if blended else store.get(gate_scores_tid)
-        pre_indices = store.get(topk_indices_tid) if blended else None
-        pre_scores = store.get(topk_weights_tid) if blended else None
-
-        if hidden_states is None:
-            raise RuntimeError(
-                f"MoE fused native: hidden_states is None (tid={hidden_states_tid})"
-            )
-        if blended and (pre_indices is None or pre_scores is None):
-            raise RuntimeError(
-                f"MoE fused native (multi-gate): blended routing is None "
-                f"(idx={topk_indices_tid}, weights={topk_weights_tid})"
-            )
-
-        # Pre-resolve all expert weight tensors into store (they may not have been
-        # resolved yet since the original ops that referenced them were removed by fusion)
-        tensors_meta = self._ctx.tensors_metadata
-        weights = self._ctx.weights
-        _stacked = attrs.get("stacked_experts")
-        _resolve_ids = ([_stacked["input_linear_tid"], _stacked["output_linear_tid"]] if _stacked else list(gate_weight_ids) + list(up_weight_ids) + list(down_weight_ids)) + ([cb_tid] if cb_tid is not None else [])
-        for wid in _resolve_ids:
-            if wid not in store:
-                wname = tensors_meta.get(wid, {}).get("weight_name")
-                if wname and wname in weights:
-                    store[wid] = weights[wname]
-        if _stacked:
-            from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
-            _gv, _uv, _dv = expert_weight_lists(attrs, store.get)
-            for e in range(num_experts):
-                store[gate_weight_ids[e]] = _gv[e]
-                store[up_weight_ids[e]] = _uv[e]
-                store[down_weight_ids[e]] = _dv[e]
-
-        # Handle 3D tensors [batch, seq, dim] → flatten to 2D [batch*seq, dim]
-        orig_shape = hidden_states.shape
-        if hidden_states.dim() == 3:
-            hidden_states = hidden_states.reshape(-1, hidden_states.size(-1))
-        if gate_scores is not None and gate_scores.dim() == 3:
-            gate_scores = gate_scores.reshape(-1, gate_scores.size(-1))
-        if blended:
-            if pre_indices.dim() > 2:
-                pre_indices = pre_indices.reshape(-1, pre_indices.size(-1))
-            if pre_scores.dim() > 2:
-                pre_scores = pre_scores.reshape(-1, pre_scores.size(-1))
-
-        # Resolve weight dtype from first expert
-        w_dtype = store.get(gate_weight_ids[0]).dtype
-        if hidden_states.dtype != w_dtype:
-            hidden_states = hidden_states.to(w_dtype)
-
-        _dump_n("gate_scores_in", gate_scores)
-        _dump_n("hidden_states_in", hidden_states)
-
-        # ROUTING IN FP32 (same as compiled path). The fp32-upcast policy is
-        # owned by the dtype engine (single source); see routing_upcast_fp32.
-        routing_upcast_fp32 = _branch_door.library("neurobrix.pytorch.core.dtype.engine", "routing_upcast_fp32")
-        _compute_dev = hidden_states.device
-
-        if blended:
-            # Multi-gate: routing came from the graph (N gates blended by
-            # per-token modality masks). Consume verbatim — no topk, and no
-            # re-normalization (each gate already normalized in-graph).
-            indices = pre_indices
-            scores = routing_upcast_fp32(pre_scores)
-            if indices.device != _compute_dev:
-                indices = to_card(indices, _compute_dev)
-            if scores.device != _compute_dev:
-                scores = to_card(scores, _compute_dev)
-            _dump_n("blend_indices", indices)
-            _dump_n("blend_scores", scores)
-        elif choice_routing is not None:
-            route_choice_on_device, = _branch_door.names("core.runtime.graph", "moe_choice_routing", "route_choice_on_device", mode="compiled")
-            scores, indices = route_choice_on_device(gate_scores, store.get(cb_tid) if cb_tid else None, _compute_dev, top_k, norm_topk_prob, choice_routing, to_card, _dump_n)
-        else:
-            gate_scores = routing_upcast_fp32(gate_scores)
-            if gate_scores.device != _compute_dev:
-                gate_scores = to_card(gate_scores, _compute_dev)
-
-            # Dynamic routing (replaces hardcoded topk+sort+bincount+slice)
-            scores, indices = gate_scores.topk(top_k, dim=-1)
-            _dump_n("topk_scores", scores)
-            _dump_n("topk_indices", indices)
-            if norm_topk_prob:
-                scores = scores / scores.sum(dim=-1, keepdim=True)
-                _dump_n("scores_norm", scores)
-
-        flat_indices = indices.flatten()
-        _dump_n("flat_scores", scores.flatten())
-        sorted_expert_ids, perm = flat_indices.sort()
-        token_ids = perm // top_k
-
-        counts = torch.bincount(sorted_expert_ids, minlength=num_experts)
-        boundaries = torch.cumsum(counts, dim=0)
-        boundaries_cpu = boundaries.tolist()
-
-        output = torch.zeros_like(hidden_states)
-        start = 0
-
-        for expert_id in range(num_experts):
-            end = boundaries_cpu[expert_id]
-            if start == end:
-                start = end
-                continue
-
-            expert_token_ids = token_ids[start:end]
-            expert_input = hidden_states[expert_token_ids]
-
-            # Load expert weights from tensor store
-            gate_w = store.get(gate_weight_ids[expert_id])
-            up_w = store.get(up_weight_ids[expert_id])
-            down_w = store.get(down_weight_ids[expert_id])
-
-            # Multi-device alignment
-            _dev = hidden_states.device
-            if gate_w.device != _dev:
-                gate_w = to_card(gate_w, _dev)
-            if up_w.device != _dev:
-                up_w = to_card(up_w, _dev)
-            if down_w.device != _dev:
-                down_w = to_card(down_w, _dev)
-            if expert_input.device != _dev:
-                expert_input = to_card(expert_input, _dev)
-            if expert_token_ids.device != _dev:
-                expert_token_ids = to_card(expert_token_ids, _dev)
-
-            # SwiGLU FFN
-            gate = F.silu(expert_input @ gate_w.t())
-            up = expert_input @ up_w.t()
-            expert_out = (gate * up) @ down_w.t()
-
-            # Weighted scatter-add
-            expert_scores = scores.flatten()[perm[start:end]].unsqueeze(-1).to(w_dtype)
-            output.index_add_(0, expert_token_ids, expert_out * expert_scores)
-
-            start = end
-
-        _dump_n("result_final", output)
-        # Restore original shape if input was 3D
-        if len(orig_shape) == 3:
-            output = output.reshape(orig_shape)
-
-        return output
-
     def _store_op_outputs(
         self,
         op_uid: str,
@@ -5215,99 +4625,10 @@ class GraphExecutor:
         # Also store in op_outputs for stats and legacy code
         self._ctx.op_outputs[op_uid] = current_outputs
 
-        # NBX_DUMP_TIDS (sequential path) — torch-tensor mirror of
-        # CompiledSequence._maybe_dump_tid_native so the two PyTorch engines can be
-        # op-diffed (same {engine, record} schema, match by op_uid+shape). Gated,
-        # default-off. Built for the openaudio sequential-codec divergence hunt.
+        # NBX_DUMP_TIDS (sequential path): the PyTorch branch's dumper (`dump_tids`)
         _dpath_ds = os.environ.get("NBX_DUMP_TIDS")
         if _dpath_ds:
-            torch = _branch_door.library("torch")
-            _filters_ds = [f for f in os.environ.get(
-                "NBX_DUMP_TIDS_FILTER", "").split(",") if f]
-            _ot_ds = op_data.get("op_type", "unknown")
-            # the pass this component's run is (its first op opens one): every record tagged with it, and
-            # NBX_DUMP_TIDS_PASS=<k> keeps pass k only, as the other three dumps do (`all`: every pass)
-            _eo_ds = (self._dag or {}).get("execution_order") or ()
-            if _eo_ds and op_uid == _eo_ds[0]:
-                self._ds_dump_pass = getattr(self, "_ds_dump_pass", -1) + 1
-            _pass_ds = max(0, getattr(self, "_ds_dump_pass", 0))
-            _sel_ds = os.environ.get("NBX_DUMP_TIDS_PASS")
-            for idx, tid in enumerate(output_tensor_ids):
-                _t = current_outputs[idx]
-                if not is_torch_tensor(_t):
-                    continue
-                if _filters_ds and not any(f in tid or f in op_uid for f in _filters_ds):
-                    continue
-                if _sel_ds not in (None, "all") and _pass_ds != int(_sel_ds):
-                    continue
-                try:
-                    _flat = _t.detach().reshape(-1)
-                    _head = _flat[:10].float().cpu().tolist()
-                    # Last-position window — mirror of the compiled and
-                    # triton dumpers (D-TSEQ-ORPHEUS-STEP110): first ten
-                    # elements of the last index along axis 1 (rank >= 3,
-                    # batch 0) or axis 0 (rank 2); None below rank 2.
-                    _srcl = torch.view_as_real(_t) if _t.is_complex() else _t
-                    _last = None
-                    if _srcl.dim() >= 3:
-                        _last = _srcl[0, -1].detach().reshape(-1)[:10].float().cpu().tolist()
-                    elif _srcl.dim() == 2:
-                        _last = _srcl[-1].detach().reshape(-1)[:10].float().cpu().tolist()
-                    _fflat = _flat if _flat.is_floating_point() else _flat.float()
-                    _norm = float(torch.linalg.vector_norm(
-                        _fflat, dtype=torch.float32).item())
-                    # H-asymmetry diagnostic (native scanline hunt, read-only):
-                    # for token tensors [B,N,F] with N==T*H*W (env NBX_HASYM_THW),
-                    # reshape -> [T,H,W], avg feature+batch, mid-T, row/col diff ratio.
-                    _hasym = None
-                    _thw = os.environ.get("NBX_HASYM_THW")
-                    if _thw:
-                        try:
-                            _Th, _Hh, _Wh = (int(x) for x in _thw.split(","))
-                            _ntok = _Th * _Hh * _Wh
-                            _gg = None
-                            if _t.dim() == 3 and _t.shape[1] == _ntok:
-                                # [B, N, F] token tensor
-                                _gg = _t.detach().float().reshape(
-                                    _t.shape[0], _Th, _Hh, _Wh, _t.shape[2]
-                                ).mean(dim=(0, 4))[_Th // 2]
-                            elif _t.dim() == 4 and _t.shape[2] == _ntok:
-                                # [B, heads, N, head_dim] multi-head (q/k/v/attn-out)
-                                _gg = _t.detach().float().reshape(
-                                    _t.shape[0], _t.shape[1], _Th, _Hh, _Wh,
-                                    _t.shape[3]
-                                ).mean(dim=(0, 1, 5))[_Th // 2]
-                            if _gg is not None:
-                                _rdh = (_gg[1:, :] - _gg[:-1, :]).abs().mean().item()
-                                _cdh = (_gg[:, 1:] - _gg[:, :-1]).abs().mean().item()
-                                _hasym = round(_rdh / max(_cdh, 1e-8), 3)
-                        except Exception:
-                            _hasym = None
-                    # Per-batch L2 split (cond/uncond for CFG batch=2) — mirror
-                    # of compiled _maybe_dump_tid_native + triton nbx_tid_stats so
-                    # cross-engine per-branch diffs align (P-TRITON-COGVIDEOX).
-                    _bn = None
-                    if _t.dim() >= 2 and _t.shape[0] in (2, 3):
-                        try:
-                            _bn = [float(torch.linalg.vector_norm(
-                                _t[bi].detach().reshape(-1),
-                                dtype=torch.float32).item())
-                                for bi in range(_t.shape[0])]
-                        except Exception:
-                            _bn = None
-                    with open(_dpath_ds, "a", encoding="utf-8") as _f:
-                        json.dump({"engine": "sequential", "record": {
-                            "pass": _pass_ds, "tid": tid, "op_uid": op_uid, "op_type": _ot_ds,
-                            "component": self._component_name,
-                            "shape": list(_t.shape), "dtype": str(_t.dtype),
-                            "is_complex": bool(_t.is_complex()),
-                            "head10": _head, "last_pos10": _last,
-                            "l2_norm": _norm,
-                            "batch_norms": _bn,
-                            "hasym": _hasym}}, _f)
-                        _f.write("\n")
-                except Exception as _e_ds:
-                    _log.debug(f"[NBX_DUMP_TIDS seq] failed on {tid}: {_e_ds}")
+            self._torch_side().dump_tids(self, op_uid, op_data, output_tensor_ids, current_outputs, _dpath_ds)
 
     # =========================================================================
     # Output Gathering

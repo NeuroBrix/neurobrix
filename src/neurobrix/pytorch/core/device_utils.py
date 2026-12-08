@@ -1,0 +1,118 @@
+"""The PyTorch branch's device helpers: what torch's runtime answers about a device — wait for its queue, give its
+cached memory back, seed its generator, read its allocator's figures, restart its peak counter — and the two
+helpers only the PyTorch branch uses (`device_multinomial`, `sampled_device_peak`).
+
+Contract. The engine-neutral entries of `core/device_utils.py` keep the parsing of a device and the Triton branch's
+path; when the ATen branch owns the device they hand it here with the device's kind already parsed ("cuda", "mps",
+...): `sync`, `empty_cache`, `seed`, `memory_stats`, `allocator_figures`, `reset_peak`. Each does what the common
+entry's torch path did, byte for byte. A kind torch keeps no state for (the CPU, XPU) is a no-op or an empty answer,
+never a guess.
+
+torch is imported inside each function: the module is importable where the Triton engine's proof forbids torch
+(the PyTorch strategies that import the common entries are themselves proven torch-free at import).
+"""
+from __future__ import annotations
+
+from typing import Dict, Optional, Tuple
+
+from neurobrix.core.device_utils import SampledDevicePeak
+
+
+def sync(device, kind: str) -> None:
+    """Wait for the work torch queued on `device`: CUDA synchronizes that card, MPS its queue; the CPU and XPU run
+    synchronously (nothing to wait for)."""
+    import torch
+    if kind == "cuda":
+        torch.cuda.synchronize(torch.device(device))
+    elif kind == "mps":
+        torch.mps.synchronize()
+
+
+def empty_cache(kind: str) -> None:
+    """Give torch's cached, unused device memory back to the driver (CUDA, MPS); the CPU keeps no cache."""
+    import torch
+    if kind == "cuda":
+        torch.cuda.empty_cache()
+    elif kind == "mps":
+        torch.mps.empty_cache()
+
+
+def seed(kind: Optional[str], value: int) -> None:
+    """Seed torch's generators with `value`: the CPU's always, and the device's when `kind` names CUDA or MPS
+    (`kind` None: no device given, the CPU's alone)."""
+    import torch
+    torch.manual_seed(value)
+    if kind == "cuda":
+        torch.cuda.manual_seed_all(value)
+    elif kind == "mps":
+        torch.mps.manual_seed(value)
+
+
+def memory_stats(device) -> Dict[str, float]:
+    """allocated_mb / reserved_mb / total_mb / free_mb of `device` as torch's allocator reports them (MPS: the
+    driver's allocation stands for reserved, the recommended ceiling for total); zeros for the CPU."""
+    import torch
+    d = torch.device(device)
+    if d.type == "cuda":
+        idx = d.index or 0
+        allocated = torch.cuda.memory_allocated(idx) / (1024 * 1024)
+        reserved = torch.cuda.memory_reserved(idx) / (1024 * 1024)
+        total = torch.cuda.get_device_properties(idx).total_memory / (1024 * 1024)
+        return {"allocated_mb": round(allocated, 1), "reserved_mb": round(reserved, 1),
+                "total_mb": round(total, 1), "free_mb": round(total - reserved, 1)}
+    if d.type == "mps":
+        allocated = torch.mps.current_allocated_memory() / (1024 * 1024)
+        driver = torch.mps.driver_allocated_memory() / (1024 * 1024)      # allocator overhead included
+        recommended = torch.mps.recommended_max_memory() / (1024 * 1024)
+        return {"allocated_mb": round(allocated, 1), "reserved_mb": round(driver, 1),
+                "total_mb": round(recommended, 1), "free_mb": round(recommended - driver, 1)}
+    return {"allocated_mb": 0.0, "reserved_mb": 0.0, "total_mb": 0.0, "free_mb": 0.0}
+
+
+def allocator_figures(device, kind: str) -> Dict[str, float]:
+    """What torch's allocator on `device` reports, in MB, under the names it keeps: CUDA `allocated_mb`,
+    `reserved_mb`, `peak_allocated_mb`; MPS `allocated_mb`, `driver_mb` (no reserved pool, no peak); empty elsewhere."""
+    import torch
+    mb = 1024 * 1024
+    if kind == "cuda" and torch.cuda.is_available():
+        idx = torch.device(device).index
+        idx = torch.cuda.current_device() if idx is None else idx
+        return {"allocated_mb": torch.cuda.memory_allocated(idx) / mb,
+                "reserved_mb": torch.cuda.memory_reserved(idx) / mb,
+                "peak_allocated_mb": torch.cuda.max_memory_allocated(idx) / mb}
+    if kind == "mps" and hasattr(torch, "mps"):
+        return {"allocated_mb": torch.mps.current_allocated_memory() / mb,
+                "driver_mb": torch.mps.driver_allocated_memory() / mb}
+    return {}
+
+
+def reset_peak(device, kind: str) -> Optional[Tuple[int, int]]:
+    """Restart torch's peak counters on a CUDA `device`: (device index, the reserved peak in bytes before the
+    restart); None where the allocator keeps no peak (MPS, the CPU)."""
+    import torch
+    if kind != "cuda" or not torch.cuda.is_available():
+        return None
+    idx = torch.device(device).index
+    idx = torch.cuda.current_device() if idx is None else idx
+    peak = int(torch.cuda.max_memory_reserved(idx))
+    torch.cuda.reset_peak_memory_stats(idx)
+    return idx, peak
+
+
+def device_multinomial(probs, num_samples: int = 1):
+    """`torch.multinomial`, drawn on the host for an MPS tensor (the MPS backend does not implement the op) and
+    returned to its device. Explicit, not a silent fallback: MPS simply lacks this op."""
+    import torch
+    if probs.device.type == "mps":
+        result = torch.multinomial(probs.cpu(), num_samples)
+        return result.to(probs.device)
+    return torch.multinomial(probs, num_samples)
+
+
+def sampled_device_peak() -> Optional[SampledDevicePeak]:
+    """A started sampler of the PyTorch branch's device when its runtime keeps no peak (MPS), else None."""
+    import torch
+    if torch.cuda.is_available() or not (hasattr(torch, "mps") and torch.backends.mps.is_available()):
+        return None
+    return SampledDevicePeak(torch.mps.driver_allocated_memory, cache_read=lambda: (
+        torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory())).start()

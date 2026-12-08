@@ -59,8 +59,8 @@ def _reset_segment_peak(seg_exec) -> None:
     dev = str(getattr(seg_exec, "device", "") or "")
     if str(getattr(seg_exec, "mode", "")).startswith("triton"):
         raise RuntimeError("ZERO FALLBACK: layer streaming: the Triton branch's strategies are neurobrix.triton.strategies")
-    from neurobrix.core.runtime.graph_executor import _reset_cuda_peak
-    _reset_cuda_peak(dev)                     # the run's peak kept before the counter restarts (none kept on MPS)
+    from neurobrix.pytorch.core.runtime.graph_executor_torch import reset_cuda_peak
+    reset_cuda_peak(dev)                     # the run's peak kept before the counter restarts (none kept on MPS)
 
 
 def _segment_memory_line(seg_exec) -> str:
@@ -118,7 +118,7 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
     last = draws[-3:]
     rates = sorted(b / s for b, s in last)
     med = rates[1]
-    b, sec = sum(x[0] for x in last), sum(x[1] for x in last)
+    b = sum(x[0] for x in last)
     where = f"{os.path.basename(str(nbx_path))}:{component}"
     if rates[-1] - rates[0] > _ad.STEADY_SPREAD * med:
         if _ad.note_reload_rate(_ad.ACTIVE_HARDWARE_ID, engine, stored, b, b / med,
@@ -247,7 +247,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         executor's OWN dag, a segment executor asks the loader for precisely
         its own weights with nothing further to arrange.
         """
-        from neurobrix.pytorch.prism.layer_partition import LayerPartitioner, build_segment_graph, Segment
+        from neurobrix.pytorch.prism.layer_partition import build_segment_graph, Segment
         base = self.context.component_executors.get(component_name)
         if base is None:
             raise RuntimeError(
@@ -275,7 +275,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 f"graph was transformed after Prism read it; re-plan rather "
                 f"than execute boundaries that no longer mean what they meant.")
 
-        nbx_path = self._nbx_path(component_name)
+        self._nbx_path(component_name)       # refused here, before any segment is built, when no artefact holds the weights
 
         # A segment executor is the COMPONENT's executor with a different
         # graph. Built from the base executor's own resolved configuration

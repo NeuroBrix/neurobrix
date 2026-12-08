@@ -158,7 +158,7 @@ def read_triton_sequential_keyword(node, env):
 
 def read_aten_sequential(node, env, in_list=False):
     pytest.importorskip("torch")
-    from neurobrix.core.runtime.graph.tensor_resolver import TensorResolver
+    from neurobrix.pytorch.core.runtime.graph.tensor_resolver import TensorResolver
     ctx = SimpleNamespace(symbolic_shapes_enabled=True, shape_resolver=_aten(env))
     tr = TensorResolver(ctx)
     if in_list:

@@ -12,7 +12,7 @@ import time
 from neurobrix.pytorch.flow.decoder_call import decoder_call   # the decoder call, once per branch
 from neurobrix import decode_progress, decode_stop
 import torch
-from neurobrix.core.device_utils import device_multinomial
+from neurobrix.pytorch.core.device_utils import device_multinomial
 from neurobrix.core.memory.manager import release_flow_memory
 from typing import Any, Dict, List, Optional
 from neurobrix.core.flow.base import register_flow

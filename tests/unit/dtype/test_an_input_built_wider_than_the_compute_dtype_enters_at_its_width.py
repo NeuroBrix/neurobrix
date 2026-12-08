@@ -56,7 +56,7 @@ def test_wider_means_wider_than_the_graph_s_own_parameters(built, params, comput
     # the compiled resolver hands the built dtype (the executor stores it through the DtypeEngine); the Triton
     # engine hands the dtype as its branch stores it (no fp64 here)
     from neurobrix.core.runtime.graph.execution_context import ExecutionContext
-    from neurobrix.core.runtime.graph.tensor_resolver import TensorResolver
+    from neurobrix.pytorch.core.runtime.graph.tensor_resolver import TensorResolver
     ctx = ExecutionContext(dag={"tensors": meta}, device="cpu", dtype=getattr(torch, compute))
     assert TensorResolver(ctx).get_input_dtype("t") == getattr(torch, built if wide else compute)
     pytest.importorskip("triton")
@@ -102,7 +102,7 @@ def test_the_triton_engine_s_entry_rule(built, compute, stores_fp64, expected):
 ])
 def test_the_compiled_resolver_s_entry_rule(built, compute, expected):
     from neurobrix.core.runtime.graph.execution_context import ExecutionContext
-    from neurobrix.core.runtime.graph.tensor_resolver import TensorResolver
+    from neurobrix.pytorch.core.runtime.graph.tensor_resolver import TensorResolver
     ctx = ExecutionContext(dag={"tensors": _meta(built)}, device="cpu", dtype=compute)
     assert TensorResolver(ctx).get_input_dtype("t") == expected
 

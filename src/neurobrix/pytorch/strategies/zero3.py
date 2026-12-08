@@ -77,13 +77,7 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from typing import TYPE_CHECKING
-
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-
-if TYPE_CHECKING:
-    import torch
-
 from neurobrix.core.device_utils import device_empty_cache, device_sync
 
 from .base import ExecutionStrategy, StrategyContext
@@ -490,8 +484,8 @@ class Zero3Strategy(ExecutionStrategy):
             logger.debug(f"[Zero3] {component_name} pass_end: "
                 f"peak_vram={peak_mb:.1f}MB live_vram={live_mb:.1f}MB "
                 f"blocks_cached={len(state['gpu_cache'])}")
-            from neurobrix.core.runtime.graph_executor import _reset_cuda_peak
-            _reset_cuda_peak(f"cuda:{dev_idx}")      # the run's peak kept before the counter restarts
+            from neurobrix.pytorch.core.runtime.graph_executor_torch import reset_cuda_peak
+            reset_cuda_peak(f"cuda:{dev_idx}")      # the run's peak kept before the counter restarts
         resident = state['resident']
         for bidx in list(state['gpu_cache'].keys()):
             if bidx not in resident:

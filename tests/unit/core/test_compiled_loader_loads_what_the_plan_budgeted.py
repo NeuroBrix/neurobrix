@@ -64,7 +64,7 @@ def test_the_compiled_load_path_hands_the_loader_the_filtered_set(tmp_path, monk
             seen["only"] = only; return {}
     monkeypatch.setattr(io_mod, "WeightLoader", FakeLoader)
     ex = GraphExecutor.__new__(GraphExecutor)
-    ex.device = "cpu"
+    ex.device, ex.mode = "cpu", "compiled"
     monkeypatch.setattr(ex, "_placement_torch_dtype", lambda: torch.float32, raising=False)
     params = ["block.0.attn.key.weight", "block.1.attn.key.weight", "token_embed.weight"]
     ex._dag = {"tensors": {f"param::{n}": {"is_parameter": True, "weight_name": n} for n in params},

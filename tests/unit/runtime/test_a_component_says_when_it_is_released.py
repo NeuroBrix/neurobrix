@@ -46,12 +46,12 @@ def test_a_load_says_what_it_holds_each_storage_once_and_what_sits_on_the_host()
     """The load's second line: bytes of the loaded tensors (a view and its base counted once), how many are on the
     host — the discriminator between a host copy, allocator overhead and a wider dtype on the Mac's 2x loads."""
     import torch
-    from neurobrix.core.runtime.graph_executor import _held_line
+    from neurobrix.pytorch.core.runtime.graph_executor_torch import held_line
     base = torch.zeros(1024, dtype=torch.bfloat16)
-    line = _held_line({"w": base, "w_view": base[:512], "b": torch.zeros(256, dtype=torch.float32)}, "cpu")
+    line = held_line({"w": base, "w_view": base[:512], "b": torch.zeros(256, dtype=torch.float32)}, "cpu")
     assert line.startswith("3 tensors, 0 MB, 3 on the host"), line
     big = torch.zeros(1 << 20, dtype=torch.bfloat16)          # 2 MB
-    assert _held_line({"x": big, "y": big[1:]}, "cpu").startswith("2 tensors, 2 MB"), "one storage, counted once"
+    assert held_line({"x": big, "y": big[1:]}, "cpu").startswith("2 tensors, 2 MB"), "one storage, counted once"
 
 
 def test_a_streamed_segment_says_what_the_device_holds_after_it_computed(monkeypatch):

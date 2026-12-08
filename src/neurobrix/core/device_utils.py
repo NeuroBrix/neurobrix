@@ -21,13 +21,14 @@ from neurobrix.core.runtime.tensor_compat import aten
 from neurobrix import branch_door
 
 
-# R33: this module imports no torch. The device belongs to whichever engine
-# runs in this process — the ATen branch when it is loaded (its caching
-# allocator holds the memory, its RNG seeds the draws), the NBX allocator
-# otherwise (a --triton process never loads torch). Every function asks
-# ``aten()`` and takes the branch that owns the device; the Triton branch's
-# calls import nbxtensor (and ``neurobrix.triton.device_ops``) only on that
-# side (R34: a PyTorch run imports no nbxtensor).
+# R33: this module imports no torch and calls none. The device belongs to
+# whichever engine runs in this process — the ATen branch when it is loaded
+# (its caching allocator holds the memory, its RNG seeds the draws), the NBX
+# allocator otherwise (a --triton process never loads torch). Every entry
+# asks ``aten()``: the ATen branch's path is the PyTorch branch's own
+# (``pytorch/core/device_utils.py``, through the branch door); the Triton
+# branch's calls import nbxtensor (and ``neurobrix.triton.device_ops``) only
+# on that side (R34: a PyTorch run imports no nbxtensor).
 
 
 def device_arch_string(model: Optional[str]) -> str:
@@ -63,6 +64,12 @@ def _parse_device(device) -> Tuple[str, int]:
     return kind, int(idx) if idx is not None else 0
 
 
+def _aten_side():
+    """The PyTorch branch's device helpers (`pytorch/core/device_utils.py`): each entry below hands a device the ATen
+    branch owns (torch loaded in this process, `aten()`) to its torch path there, the device's kind parsed here."""
+    return branch_door.module("core", "device_utils", mode="compiled")
+
+
 def device_sync(device: Optional[str] = None) -> None:
     """
     Synchronize device — wait for all async operations to complete.
@@ -72,13 +79,8 @@ def device_sync(device: Optional[str] = None) -> None:
     if device is None:
         return
     kind, idx = _parse_device(device)
-    torch = aten()
-    if torch is not None:
-        if kind == "cuda":
-            torch.cuda.synchronize(torch.device(device))
-        elif kind == "mps":
-            torch.mps.synchronize()
-        # CPU, XPU: no explicit sync needed (operations are synchronous)
+    if aten() is not None:
+        _aten_side().sync(device, kind)
         return
     if kind == "cuda":
         _nbx_device = branch_door.library("nbxtensor", "device")      # the Triton branch only (R34)
@@ -112,13 +114,8 @@ def device_empty_cache(device: Optional[str] = None) -> None:
     if device is None:
         return
     kind, idx = _parse_device(device)
-    torch = aten()
-    if torch is not None:
-        if kind == "cuda":
-            torch.cuda.empty_cache()
-        elif kind == "mps":
-            torch.mps.empty_cache()
-        # CPU: no cache to clear
+    if aten() is not None:
+        _aten_side().empty_cache(kind)
         return
     if kind == "cuda":
         _nbx_memory = branch_door.library("nbxtensor", "memory")      # the Triton branch only (R34)
@@ -132,17 +129,9 @@ def device_seed(device: Optional[str], seed: int) -> None:
     The Triton branch seeds its own streams from the same data-driven
     seed (``rng_stream.set_run_seed`` in its flows); nothing to do here.
     """
-    torch = aten()
-    if torch is None:
+    if aten() is None:
         return
-    torch.manual_seed(seed)
-    if device is None:
-        return
-    kind, _ = _parse_device(device)
-    if kind == "cuda":
-        torch.cuda.manual_seed_all(seed)
-    elif kind == "mps":
-        torch.mps.manual_seed(seed)
+    _aten_side().seed(None if device is None else _parse_device(device)[0], seed)
 
 
 def device_memory_stats(device: Optional[str] = None) -> Dict[str, float]:
@@ -154,34 +143,8 @@ def device_memory_stats(device: Optional[str] = None) -> Dict[str, float]:
     if device is None:
         return empty
     kind, idx = _parse_device(device)
-    torch = aten()
-    if torch is not None:
-        d = torch.device(device)
-        if d.type == "cuda":
-            idx = d.index or 0
-            allocated = torch.cuda.memory_allocated(idx) / (1024 * 1024)
-            reserved = torch.cuda.memory_reserved(idx) / (1024 * 1024)
-            total = torch.cuda.get_device_properties(idx).total_memory / (1024 * 1024)
-            return {
-                "allocated_mb": round(allocated, 1),
-                "reserved_mb": round(reserved, 1),
-                "total_mb": round(total, 1),
-                "free_mb": round(total - reserved, 1),
-            }
-        elif d.type == "mps":
-            allocated = torch.mps.current_allocated_memory() / (1024 * 1024)
-            # MPS doesn't expose reserved/total like CUDA
-            # driver_allocated is closer to "reserved" (includes allocator overhead)
-            driver = torch.mps.driver_allocated_memory() / (1024 * 1024)
-            recommended = torch.mps.recommended_max_memory() / (1024 * 1024)
-            return {
-                "allocated_mb": round(allocated, 1),
-                "reserved_mb": round(driver, 1),
-                "total_mb": round(recommended, 1),
-                "free_mb": round(recommended - driver, 1),
-            }
-        # CPU / unknown: no GPU memory to report
-        return empty
+    if aten() is not None:
+        return _aten_side().memory_stats(device)
     if kind == "cuda":
         memory_stats = branch_door.library("neurobrix.triton.device_ops", "memory_stats")
         return memory_stats(idx)
@@ -192,51 +155,17 @@ def device_allocator_figures(device: Optional[str]) -> Dict[str, float]:
     """What the ATen branch's allocator on `device` reports, in MB, under the names it keeps: CUDA `allocated_mb`,
     `reserved_mb`, `peak_allocated_mb`; MPS `allocated_mb`, `driver_mb` (no reserved pool, no peak). Empty where the
     device has no torch allocator (the CPU, a process without torch). The diagnostic lines read only the keys present."""
-    torch = aten()
-    if device is None or torch is None:
+    if device is None or aten() is None:
         return {}
-    kind, _ = _parse_device(device)
-    mb = 1024 * 1024
-    if kind == "cuda" and torch.cuda.is_available():
-        idx = torch.device(device).index
-        idx = torch.cuda.current_device() if idx is None else idx
-        return {"allocated_mb": torch.cuda.memory_allocated(idx) / mb,
-                "reserved_mb": torch.cuda.memory_reserved(idx) / mb,
-                "peak_allocated_mb": torch.cuda.max_memory_allocated(idx) / mb}
-    if kind == "mps" and hasattr(torch, "mps"):
-        return {"allocated_mb": torch.mps.current_allocated_memory() / mb,
-                "driver_mb": torch.mps.driver_allocated_memory() / mb}
-    return {}
+    return _aten_side().allocator_figures(device, _parse_device(device)[0])
 
 
 def device_reset_peak(device: Optional[str]) -> Optional[Tuple[int, int]]:
     """Restart the ATen allocator's peak counters on `device`: (device index, the reserved peak in bytes before the
     restart), or None where the allocator keeps no peak (MPS, the CPU, a process without torch)."""
-    torch = aten()
-    if device is None or torch is None:
+    if device is None or aten() is None:
         return None
-    kind, _ = _parse_device(device)
-    if kind != "cuda" or not torch.cuda.is_available():
-        return None
-    idx = torch.device(device).index
-    idx = torch.cuda.current_device() if idx is None else idx
-    peak = int(torch.cuda.max_memory_reserved(idx))
-    torch.cuda.reset_peak_memory_stats(idx)
-    return idx, peak
-
-
-def device_multinomial(probs, num_samples: int = 1):
-    """
-    torch.multinomial with MPS workaround (ATen branch only).
-    MPS backend does not implement torch.multinomial.
-    Workaround: compute on CPU, transfer result back to device.
-    This is explicit — not a silent fallback. MPS simply lacks this op.
-    """
-    torch = branch_door.library("torch")
-    if probs.device.type == "mps":
-        result = torch.multinomial(probs.cpu(), num_samples)
-        return result.to(probs.device)
-    return torch.multinomial(probs, num_samples)
+    return _aten_side().reset_peak(device, _parse_device(device)[0])
 
 
 class SampledDevicePeak:
@@ -272,12 +201,3 @@ class SampledDevicePeak:
         self._thread.join()
         self.peak = max(self.peak, int(self._read()))
         return self.peak
-
-
-def sampled_device_peak() -> Optional[SampledDevicePeak]:
-    """A started sampler of the compiled branch's device when its runtime keeps no peak (MPS), else None."""
-    torch = branch_door.library("torch")
-    if torch.cuda.is_available() or not (hasattr(torch, "mps") and torch.backends.mps.is_available()):
-        return None
-    return SampledDevicePeak(torch.mps.driver_allocated_memory, cache_read=lambda: (
-        torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory())).start()

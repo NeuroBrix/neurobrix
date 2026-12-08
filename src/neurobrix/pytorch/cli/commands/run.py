@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional
 import torch
 
 from neurobrix.core.config.loader import get_vendor_config
-from neurobrix.core.runtime.graph_executor import process_peak_reserved
+from neurobrix.pytorch.core.runtime.graph_executor_torch import process_peak_reserved
 from neurobrix.core.runtime.replan import UNTYPED_OOM_KEY
 
 
