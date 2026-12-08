@@ -591,6 +591,47 @@ def conv3d_chunked(input_tensor, weight, bias=None, stride=1, padding=0, dilatio
                            transposed, output_padding, groups)
 
 
+# --- the interceptors the plan wires (the PyTorch twin's, one by one, on the library's kernels) -------------------------
+
+def _fusion_conv_interceptor(tile_factor: int) -> Callable:
+    """The conv of a fusion pair: reads the upsample's proxy and runs the band-streamed fused kernel."""
+    from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import fused_upsample_conv2d
+
+    def _conv(input_or_proxy, weight, bias=None, stride=1, padding=0, dilation=1,
+              transposed=False, output_padding=0, groups=1, *args, **kwargs):
+        return fused_upsample_conv2d(
+            input_or_proxy, weight, bias,
+            stride=stride, padding=padding, dilation=dilation,
+            transposed=transposed, output_padding=output_padding,
+            groups=groups, tile_factor=tile_factor,
+        )
+    return _conv
+
+
+def _tiled_conv_interceptor(tile_factor: int) -> Callable:
+    """A standalone conv run in bands of its output rows (its input already materialized; its workspace would OOM)."""
+    from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import tiled_conv2d_spatial
+
+    def _tiled(input_tensor, weight, bias=None, stride=1, padding=0, dilation=1,
+               transposed=False, output_padding=0, groups=1, *args, **kwargs):
+        return tiled_conv2d_spatial(
+            input_tensor, weight, bias,
+            stride=stride, padding=padding, dilation=dilation,
+            transposed=transposed, output_padding=output_padding,
+            groups=groups, tile_factor=tile_factor,
+        )
+    return _tiled
+
+
+def _tiled_rms_interceptor(tile_factor: int) -> Callable:
+    """An rms_norm run in bands of rows."""
+    from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
+
+    def _tiled(x, weight=None, eps=1e-6, *args, **kwargs):
+        return tiled_rms_norm_spatial(x, weight, eps, tile_factor=tile_factor, weight_dtype=kwargs.get("weight_dtype"))
+    return _tiled
+
+
 class OpLevelTilingEngine:
     """Builds and registers per-op_uid interceptors on a GraphExecutor.
 
@@ -1115,7 +1156,6 @@ class OpLevelTilingEngine:
         place when CompiledSequence is compiled.
         """
         from nbxtensor.nn.functional import make_upsample_proxy_interceptor
-        from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import fused_upsample_conv2d
 
         # The in-place residual adds are Prism's decision, taken at the
         # REQUEST it priced (`_identify_inplace_add_candidates_static` under
@@ -1147,25 +1187,10 @@ class OpLevelTilingEngine:
             interceptors[upsample_uid] = make_upsample_proxy_interceptor()
 
             # Conv interceptor: detects proxy, runs band-streaming fused kernel
-            tf = tile_factor
-
-            def make_conv_interceptor(_tile_factor):
-                def _conv(input_or_proxy, weight, bias=None,
-                          stride=1, padding=0, dilation=1,
-                          transposed=False, output_padding=0, groups=1, *args, **kwargs):
-                    return fused_upsample_conv2d(
-                        input_or_proxy, weight, bias,
-                        stride=stride, padding=padding, dilation=dilation,
-                        transposed=transposed, output_padding=output_padding,
-                        groups=groups, tile_factor=_tile_factor,
-                    )
-                return _conv
-
-            interceptors[conv_uid] = make_conv_interceptor(tf)
+            interceptors[conv_uid] = _fusion_conv_interceptor(tile_factor)
 
         # Standalone tiled ops (no fusion — input already materialized but
         # the op's workspace alone would OOM)
-        from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import tiled_conv2d_spatial, tiled_rms_norm_spatial
         # P-TRITON-VAE-16G-STRIPED root cause IDENTIFIED 2026-05-14
         # (not fully fixed):
         # - memory_estimator.py:50-68 inflates standalone conv
@@ -1201,32 +1226,9 @@ class OpLevelTilingEngine:
         for op_uid, op_type, tile_factor in self.plan.tiled_ops:
             cl = op_type.split("::")[-1]
             if cl in ("convolution", "conv2d", "_convolution"):
-                tf = tile_factor
-
-                def make_tiled_conv(_tile_factor):
-                    def _tiled(input_tensor, weight, bias=None,
-                               stride=1, padding=0, dilation=1,
-                               transposed=False, output_padding=0, groups=1,
-                               *args, **kwargs):
-                        return tiled_conv2d_spatial(
-                            input_tensor, weight, bias,
-                            stride=stride, padding=padding, dilation=dilation,
-                            transposed=transposed, output_padding=output_padding,
-                            groups=groups, tile_factor=_tile_factor,
-                        )
-                    return _tiled
-
-                interceptors[op_uid] = make_tiled_conv(tf)
+                interceptors[op_uid] = _tiled_conv_interceptor(tile_factor)
             elif cl == "rms_norm":
-                tf = tile_factor
-
-                def make_tiled_rms(_tile_factor):
-                    def _tiled(x, weight=None, eps=1e-6, *args, **kwargs):
-                        return tiled_rms_norm_spatial(
-                            x, weight, eps, tile_factor=_tile_factor, weight_dtype=kwargs.get("weight_dtype"),
-                        )
-                    return _tiled
-                interceptors[op_uid] = make_tiled_rms(tf)
+                interceptors[op_uid] = _tiled_rms_interceptor(tile_factor)
             else:
                 raise RuntimeError(
                     f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "
@@ -1428,13 +1430,9 @@ class OpLevelTilingEngine:
             _inplace_reuse: Dict[str, int] = dict(
                 self.plan.inplace_adds or [])
 
-            def make_unified_node_interceptor(
-                _uid,
-                _node_roles,
-                _executor_ref=graph_executor,
-                _registry=self._chain_registry,
-                _pending=self._pending_chain,
-            ):
+            _executor_ref, _registry, _pending = graph_executor, self._chain_registry, self._pending_chain
+
+            def make_unified_node_interceptor(_uid, _node_roles):
                 # Lazy weight cache per chain that starts here.
                 _wcache: Dict[str, Any] = {}
 

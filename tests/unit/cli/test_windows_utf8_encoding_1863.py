@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import pytest
 import yaml
 
@@ -226,7 +228,11 @@ def test_measured_profile_timestamps_are_iso8601_utc(branch, tmp_path, monkeypat
     monkeypatch.setattr(facts_probe, "card_facts_readers", lambda _d: (lambda _i: {}, lambda _i: {}))
     monkeypatch.setattr(engine_facts, "complete_runtime_card_facts", lambda *_a, **_kw: {})
     monkeypatch.setattr(facts_probe, "matmul_tflops_for_engine", lambda *_a, **_kw: {"best": 10.0})
-    monkeypatch.setattr(facts_probe, "copies", lambda *_a, **_kw: {"h2d_gbps": 12.0})
+    if branch == "triton":                      # the Triton engine's copies are the library's measure
+        import nbxtensor.device as _nbx_device
+        monkeypatch.setattr(_nbx_device, "device_measure", lambda: SimpleNamespace(copies=lambda *_a, **_kw: {"h2d_gbps": 12.0}))
+    else:
+        monkeypatch.setattr(facts_probe, "copies", lambda *_a, **_kw: {"h2d_gbps": 12.0})
     monkeypatch.setattr(facts_probe, "gemv_gbps", lambda *_a, **_kw: 100.0)
     if branch == "triton":                      # the expandable pool's chunk: the Triton Prism's fact only
         monkeypatch.setattr(kept, "chunk_owed", lambda *_a, **_kw: False)
