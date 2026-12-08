@@ -14,7 +14,6 @@ TRITON = Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "triton"
 
 STILL_IMPORTING = {
     "core/flow/audio_utils.py",
-    "core/module/audio/output_processor.py",
     "kernels/ops/fused_upsample_conv_torch.py",
 }
 
@@ -32,3 +31,12 @@ def test_no_triton_file_imports_torch_beyond_the_shrinking_list():
     importing = {p.relative_to(TRITON).as_posix() for p in TRITON.rglob("*.py") if _imports_torch(p)}
     assert importing - STILL_IMPORTING == set(), "new torch import under triton/"
     assert STILL_IMPORTING - importing == set(), "cleaned: take these off STILL_IMPORTING"
+
+
+def test_the_triton_audio_output_runs_no_torch_codec():
+    """A container's audio tokens are decoded on the Triton branch only by the codec built into it; the vendor codec
+    (a torch model) is the PyTorch branch's, and its decode is absent from the Triton copy."""
+    text = (TRITON / "core" / "module" / "audio" / "output_processor.py").read_text(encoding="utf-8")
+    assert "decode_snac_tokens" not in text and "import snac" not in text
+    flow = (TRITON / "core" / "flow" / "audio_utils.py").read_text(encoding="utf-8")
+    assert "decode_snac_tokens" not in flow and "carries no `codec.decoder` component" in flow

@@ -18,7 +18,8 @@ download failed the engine's suite). It now checks the ENGINE, hermetically, two
 ways:
 
 - the engine's one third-party snapshot resolution — the SNAC codec the audio
-  output processor loads (`decode_snac_tokens`, both branches) through
+  output processor loads (`decode_snac_tokens`, the PyTorch branch's: the Triton branch decodes
+  with the codec built into the container) through
   `core.workspace.snapshot_path` — runs against a synthetic snapshots root, with
   the hub cache pointed at an empty per-test directory and the hub offline; it
   must read the codec in that root, ask the hub for nothing, and leave the hub
@@ -120,12 +121,12 @@ def _the_codec_package(monkeypatch, torch):
     return read, fetched
 
 
-@pytest.mark.parametrize("side", ["pytorch", "triton"])
+@pytest.mark.parametrize("side", ["pytorch"])   # the Triton branch runs no torch codec (a container carries its own)
 def test_the_audio_codec_is_read_in_the_snapshots_root_and_nothing_reaches_the_hub_cache(
         an_empty_offline_hub, monkeypatch, side):
-    # Both branches decode with SNAC, a torch model, and `decode_snac_tokens` imports torch first: on a host without
+    # The PyTorch branch decodes with SNAC, a torch model, and `decode_snac_tokens` imports torch first: on a host without
     # torch the codec cannot run, so this case skips by name; the source scan below needs no torch and still runs.
-    torch = pytest.importorskip("torch", reason="the SNAC codec both branches decode with is a torch model")
+    torch = pytest.importorskip("torch", reason="the SNAC codec the PyTorch branch decodes with is a torch model")
     import importlib
     hub, snapshots = an_empty_offline_hub
     read, fetched = _the_codec_package(monkeypatch, torch)
