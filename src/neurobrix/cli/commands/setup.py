@@ -12,7 +12,6 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from neurobrix.core.runtime.setup_resolver import SetupPlan, detect_hardware_fast, is_windows_vcredist_error, load_runtime_matrix
 from neurobrix.core.runtime.win_vc_runtime import (
     WinVCRuntimeError,
-    find_torch_lib_dir,
     install_applocal_vc_runtime,
 )
 from neurobrix import branch_door
@@ -166,7 +165,7 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
     ok, detail = _verify_installed(plan)
     print(f"Verification: {detail}")
     if not ok and is_windows_vcredist_error(detail):
-        torch_lib = find_torch_lib_dir()
+        torch_lib = branch_door.module("torch_version", mode="compiled").find_torch_lib_dir()   # imports no torch
         if torch_lib is None:
             print(
                 f"Verification failed: {detail}. Could not locate torch\\lib to deploy Microsoft C++ runtime DLLs.",

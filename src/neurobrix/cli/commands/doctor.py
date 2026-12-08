@@ -136,7 +136,8 @@ def _missing_windows_vc_dlls() -> list[str]:
     mach = platform.machine().lower()
     os_arch = "windows_arm64" if mach in ("arm64", "aarch64") else "windows_x86_64"
     try:
-        return missing_vc_runtime_dlls(load_runtime_matrix(), os_arch=os_arch)
+        return missing_vc_runtime_dlls(load_runtime_matrix(), os_arch=os_arch,
+                                       lib_dir=_branch_door.module("torch_version", mode="compiled").find_torch_lib_dir())
     except (WinVCRuntimeError, OSError):
         return []
 

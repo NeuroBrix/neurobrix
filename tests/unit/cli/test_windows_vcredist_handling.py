@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from neurobrix.cli.commands import doctor, setup
+from neurobrix.pytorch import torch_version
 from neurobrix.core.runtime.setup_resolver import HardwareProbe, SetupPlan, load_runtime_matrix
 
 _C10_ERR = (
@@ -279,7 +280,7 @@ def test_setup_installs_applocal_vc_runtime_on_winerror_126_and_succeeds(monkeyp
         (True, "torch=2.14.0+cpu ver_ok=True cpu=True"),
     ])
     monkeypatch.setattr(setup, "_verify_installed", lambda plan: next(verify_calls))
-    monkeypatch.setattr(setup, "find_torch_lib_dir", lambda: torch_lib)
+    monkeypatch.setattr(torch_version, "find_torch_lib_dir", lambda: torch_lib)
 
     installed = []
 
@@ -321,7 +322,7 @@ def test_setup_returns_nonzero_when_applocal_vc_runtime_install_fails(monkeypatc
         lambda *a, **kw: types.SimpleNamespace(returncode=0, stdout="", stderr=""),
     )
     monkeypatch.setattr(setup, "_verify_installed", lambda plan: (False, _C10_ERR))
-    monkeypatch.setattr(setup, "find_torch_lib_dir", lambda: torch_lib)
+    monkeypatch.setattr(torch_version, "find_torch_lib_dir", lambda: torch_lib)
 
     def _fail_install(matrix, *, os_arch, torch_lib_dir):
         raise WinVCRuntimeError("SHA-256 mismatch")

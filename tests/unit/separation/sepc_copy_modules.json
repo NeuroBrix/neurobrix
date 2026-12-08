@@ -378,7 +378,6 @@
    "core/runtime/resolution/output_extractor.py",
    "core/runtime/resolution/variable_resolver.py",
    "core/runtime/tensor_compat.py",
-   "core/runtime/win_vc_runtime.py",
    "core/workspace.py",
    "kernels/torch_interop.py",
    "serving/engine.py"
