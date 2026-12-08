@@ -33,10 +33,11 @@ def _facts(tmp_path: Path) -> set:
     lib, repo = tmp_path / "lib" / "nbxtensor", tmp_path / "repo"
     _write(lib, "__init__.py", "__version__ = '0'\n")
     _write(lib, "backend/__init__.py", "")
-    _write(lib, "backend/device_facts.py", "def read(device_index=0):\n    return {}\n")
-    _write(lib, "backend/device_files.py", "def read(vendor, name):\n    return {}\n")
+    # the engine's bodies (ruling 07/12: a fact finding is the same name AND the same body)
+    _write(lib, "backend/device_facts.py", "def read(values, limit):\n" + _BODY)
+    _write(lib, "backend/device_files.py", "def read(values, limit):\n" + _BODY)
     _write(lib, "memory/__init__.py", "")
-    _write(lib, "memory/layout.py", "def aligned(n):\n    return n\n")
+    _write(lib, "memory/layout.py", "def aligned(values, limit):\n" + _BODY)
     for rel, name in (("runtime/io_rate.py", "read"), ("runtime/words.py", "_read"), ("runtime/device_facts.py", "read"),
                       ("runtime/sizes.py", "aligned")):
         _write(repo, f"src/neurobrix/{rel}", f"def {name}(values, limit):\n" + _BODY +

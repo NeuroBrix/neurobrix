@@ -61,8 +61,9 @@ class _MockProfile:
 @contextlib.contextmanager
 def _hw(has_native_bf16: bool):
     """Set the wrapper hardware flag for a test, restore after."""
-    saved_flag = w._NBX_HAS_NATIVE_BF16
-    saved_prof = w._NBX_HW_PROFILE
+    import dataclasses
+    from nbxtensor.dtype import policy as P
+    previous = P.compute()
     from nbxtensor import tensor as _T
     import nbxtensor.backend.capabilities as _nbx_capabilities
     saved_fp64 = _nbx_capabilities._BACKEND_HAS_FP64
@@ -70,8 +71,7 @@ def _hw(has_native_bf16: bool):
         w.set_hardware_profile(_MockProfile(has_native_bf16))
         yield
     finally:
-        w._NBX_HAS_NATIVE_BF16 = saved_flag
-        w._NBX_HW_PROFILE = saved_prof
+        P.set_compute(**{f.name: getattr(previous, f.name) for f in dataclasses.fields(previous)})
         _nbx_capabilities._BACKEND_HAS_FP64 = saved_fp64
 
 

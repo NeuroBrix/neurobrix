@@ -302,7 +302,6 @@ def _chain_band_rows(ops, chain, shape) -> list:
 def _triton_fp64() -> bool:
     """The Triton branch's fp64 on the hardware profile this census bound
     (`wrappers.set_hardware_profile`; refused when none is bound)."""
-    import neurobrix  # noqa: F401 — the engine provides nbxtensor's host services (neurobrix/triton/_nbxtensor_host.py)
     from nbxtensor.ops.wrappers import get_hardware_profile
     from neurobrix.triton.dtype import profile_triton_stores_fp64
     return profile_triton_stores_fp64(get_hardware_profile())

@@ -159,8 +159,8 @@ def test_the_hot_loop_drains_at_the_plans_cliff_and_the_door_still_pins_it(monke
 
     monkeypatch.delenv("NBX_DEFERRED_DRAIN_BYTES", raising=False)
     monkeypatch.delenv("NBX_DEFERRED_DRAIN_RESERVE", raising=False)
-    from nbxtensor.ops import wrappers as W
-    monkeypatch.setattr(W, "_NBX_HW_PROFILE", profile(V100_16GB))   # the run's declared profile (its vendor file)
+    from tests.unit._compute_kept import set_for_test
+    set_for_test(monkeypatch, hardware_profile=profile(V100_16GB))   # the run's declared profile (its vendor file)
     prof_cliff, prof_floor = deferred_drain_policy()[:2]
     assert (prof_cliff, prof_floor) == deferred_drain_policy_of(get_vendor_config("nvidia", "volta")["memory"])[:2]
     planned = 904 * MB
@@ -179,8 +179,8 @@ def test_the_hot_loop_drains_at_the_plans_cliff_and_the_door_still_pins_it(monke
 def test_no_declared_profile_is_refused_by_name_not_a_silent_cliff(monkeypatch):
     """The library's reader this replaces returned a 2 GB cliff on no profile and on ANY exception (a ZERO FALLBACK
     breach). The engine's refuses by name."""
-    from nbxtensor.ops import wrappers as W
+    from tests.unit._compute_kept import set_for_test
     from neurobrix.triton.prism.memory_budget import deferred_drain_policy
-    monkeypatch.setattr(W, "_NBX_HW_PROFILE", None)
+    set_for_test(monkeypatch, hardware_profile=None)
     with pytest.raises(RuntimeError, match="no profile with a device was declared"):
         deferred_drain_policy()

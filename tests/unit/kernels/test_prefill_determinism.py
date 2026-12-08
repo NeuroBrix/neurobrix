@@ -333,16 +333,16 @@ def _stash_real_profile():
     and stash it; return a zero-arg restore callable that puts BOTH
     stash-touched globals (profile + native-bf16 flag) back, so later
     tests in the same process see the bare-process state again."""
+    import dataclasses
     import nbxtensor.ops.wrappers as W
-    prev_prof = W.get_hardware_profile()
-    prev_flag = W.has_native_bf16()
-    if prev_prof is None:
+    from nbxtensor.dtype import policy as P
+    previous = P.compute()
+    if previous.hardware_profile is None:
         from neurobrix.pytorch.prism.autodetect import load_default_profile
         W.set_hardware_profile(load_default_profile())
 
     def _restore():
-        W._NBX_HW_PROFILE = prev_prof
-        W._NBX_HAS_NATIVE_BF16 = prev_flag
+        P.set_compute(**{f.name: getattr(previous, f.name) for f in dataclasses.fields(previous)})
 
     return _restore
 

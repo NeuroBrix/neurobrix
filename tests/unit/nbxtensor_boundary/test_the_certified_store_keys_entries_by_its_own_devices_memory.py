@@ -50,11 +50,11 @@ def test_a_proof_without_its_device_record_serves_no_card():
 
 
 def test_the_engine_declares_its_profiles_devices(clean_memory, monkeypatch):
-    from nbxtensor.ops import wrappers as W
+    from tests.unit._compute_kept import set_for_test
     from neurobrix import branch_door
     from neurobrix.triton.dtype import declare_hardware_profile
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])      # a Triton run's declaration reads the library's half
-    monkeypatch.setattr(W, "_NBX_HW_PROFILE", None)
+    set_for_test(monkeypatch, hardware_profile=None)
     dev = SimpleNamespace(index=0, memory_mb=16384, brand="nvidia", architecture="volta")
     from nbxtensor.backend.cpu import pool
     monkeypatch.setattr(pool, "_STATE", dict(pool._STATE))      # the declared CPU pool size, restored after the cell
