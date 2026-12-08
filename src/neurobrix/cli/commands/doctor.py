@@ -135,9 +135,12 @@ def _missing_windows_vc_dlls() -> list[str]:
     import platform
     mach = platform.machine().lower()
     os_arch = "windows_arm64" if mach in ("arm64", "aarch64") else "windows_x86_64"
+    try:                                   # an install without the PyTorch branch has no torch/lib to search: System32 alone
+        lib_dir = _branch_door.module("torch_version", mode="compiled").find_torch_lib_dir()
+    except _branch_door.BranchNotInstalled:
+        lib_dir = None
     try:
-        return missing_vc_runtime_dlls(load_runtime_matrix(), os_arch=os_arch,
-                                       lib_dir=_branch_door.module("torch_version", mode="compiled").find_torch_lib_dir())
+        return missing_vc_runtime_dlls(load_runtime_matrix(), os_arch=os_arch, lib_dir=lib_dir)
     except (WinVCRuntimeError, OSError):
         return []
 
