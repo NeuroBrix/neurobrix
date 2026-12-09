@@ -300,8 +300,8 @@ class TritonAttentionInterceptor:
         triton-sequential oracle (full-context recompute, correct arange) passed.
         R33-pure: returns NBXTensor through the library's public aten::arange handler.
         """
-        import nbxtensor as nt
-        _create_arange = nt.arange
+        from neurobrix.triton.kernels.classification import kernel_for
+        _create_arange = kernel_for("aten::arange")
         if self._is_prefill and self._chunk_start > 0 and args and all(isinstance(a, (int, float)) for a in args[:2]) \
                 and len(args) <= 2:
             # a prefill chunk at a cached length: the window shifted by it on the host (a prefill is never replayed)
