@@ -206,6 +206,13 @@ MAIN_FILE = __import__("pathlib").Path(__file__).with_name("every_class_that_run
 MAIN = yaml.safe_load(MAIN_FILE.read_text()) if MAIN_FILE.exists() else {}
 
 
+@pytest.fixture(autouse=True)
+def _restore_hardware_file():
+    from nbxtensor import tuning
+    with tuning.bind_hardware_file(tuning.hardware_file(), exact=False):
+        yield
+
+
 @pytest.mark.parametrize("what", sorted(MAIN))
 def test_the_class_builds_what_it_built_on_main(what):
     """One class builds the fingerprint main built for it."""
