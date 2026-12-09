@@ -55,6 +55,8 @@ def test_a_cloned_voice_run_is_refused_by_name_and_a_named_voice_is_not():
                                     "neurobrix.pytorch.core.flow.next_token_diffusion",
                                     "neurobrix.triton.flow.next_token_diffusion"])
 def test_both_engines_flows_of_the_two_models_ask_before_anything_runs(module):
+    if ".pytorch." in module:
+        pytest.importorskip("torch")
     import importlib
     import inspect
     mod = importlib.import_module(module)

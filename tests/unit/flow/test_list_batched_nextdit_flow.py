@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-import torch
+torch = pytest.importorskip("torch")
 
 from neurobrix.core.components.base import ComponentConfig
 from neurobrix.pytorch.core.components.handlers.vae_handler import VAEComponentHandler

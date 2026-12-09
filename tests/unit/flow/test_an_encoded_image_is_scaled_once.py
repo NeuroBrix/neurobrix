@@ -10,13 +10,11 @@ vendor's 0.7 x sample: step-0 CFG output cos 0.92 against the vendor fed the sam
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
-
-import neurobrix.core.runtime.resolution.i2v_conditioning as compiled_i2v
 import neurobrix.triton.i2v_conditioning as triton_i2v
 
 LATENT_FF = (1, 1, 16, 4, 6)     # the encoder's output: frames-first [B, F=1, C, lh, lw]
@@ -57,6 +55,8 @@ def _expected(lat):
 
 @pytest.mark.parametrize("invert", [False, True])
 def test_the_compiled_condition_is_the_encoders_output_padded(tmp_path, invert):
+    torch = pytest.importorskip("torch")
+    import neurobrix.core.runtime.resolution.i2v_conditioning as compiled_i2v
     ctx = _ctx(tmp_path, invert)
     lat = _latent()
     ctx.variable_resolver.resolved["vae_encoder.output_0"] = torch.from_numpy(lat)
@@ -66,7 +66,7 @@ def test_the_compiled_condition_is_the_encoders_output_padded(tmp_path, invert):
     np.testing.assert_array_equal(got.numpy(), _expected(lat))
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="Tensor is device-backed")
+@pytest.mark.skipif(not os.environ.get("CUDA_VISIBLE_DEVICES"), reason="Tensor is device-backed")
 @pytest.mark.parametrize("invert", [False, True])
 def test_the_triton_condition_is_the_encoders_output_padded(tmp_path, invert):
     from nbxtensor import Tensor

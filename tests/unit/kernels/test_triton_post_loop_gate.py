@@ -2,15 +2,15 @@
 compiled gate): a Tensor decoder output holding NaN is refused; a finite
 one passes. GPU test — the isfinite/all wrappers are Triton kernels."""
 import math
+import os
 
 import numpy as np
 import pytest
-import torch
 
 from nbxtensor import Tensor
 from neurobrix.triton.flow.iterative_process import _gate_component_outputs_finite
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU test")
+pytestmark = pytest.mark.skipif(not os.environ.get("CUDA_VISIBLE_DEVICES"), reason="GPU test")
 
 
 def _nbx(values):

@@ -38,6 +38,7 @@ def _ctx(name, executor):
     ("neurobrix.triton.flow.static_graph", "TritonStaticGraphHandler", {}),
 ])
 def test_a_handler_releases_a_component_through_the_brick_it_is_given(monkeypatch, module_name, cls_name, kwargs):
+    pytest.importorskip("torch")
     module = importlib.import_module(module_name)
     monkeypatch.setattr(module, "release_flow_memory", lambda device=None: None)
     released = []
@@ -51,6 +52,7 @@ def test_a_handler_releases_a_component_through_the_brick_it_is_given(monkeypatc
 
 
 def test_the_executors_brick_uninstalls_the_strategy_before_the_executor_unloads():
+    pytest.importorskip("torch")
     from neurobrix.core.runtime.executor import RuntimeExecutor
     order = []
     executor = SimpleNamespace(_weights_loaded=True, unload_weights=lambda: order.append("unload"),

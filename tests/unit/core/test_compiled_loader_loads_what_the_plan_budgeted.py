@@ -12,6 +12,8 @@ memory model it is executed under; here the two engines had two. Register 53.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/core/test_compiled_loader_loads_what_the_plan_budgeted.py
 """
+import pytest
+pytest.importorskip("torch")
 import torch
 from safetensors.torch import save_file
 

@@ -155,6 +155,7 @@ def test_the_gate_is_seen_failing_on_an_injected_import(tmp_path):
 
 
 def test_the_runtime_probe_is_seen_failing_on_an_injected_import():
+    pytest.importorskip("torch")
     """The dynamic half: the same subprocess probe, given a module that
     imports torch, must report True — otherwise a False from it means nothing."""
     import subprocess

@@ -31,6 +31,8 @@ class _Reached(Exception):
     ("compiled", "--triton-sequential", "triton"),
 ])
 def test_the_upscale_that_runs_is_the_chosen_engines_branch(monkeypatch, tmp_path, default, flag, chosen_side):
+    if chosen_side == "pytorch":
+        pytest.importorskip("torch")
     image = tmp_path / "in.png"
     image.write_bytes(b"")
     monkeypatch.setattr(branch_door, "_CHOSEN", [None])

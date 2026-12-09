@@ -4,6 +4,7 @@ and honours the recompute oracle switch."""
 import types
 
 import pytest
+pytest.importorskip("torch")
 import torch
 
 from tests.unit.flow.test_decoder_kv_plan import _dag

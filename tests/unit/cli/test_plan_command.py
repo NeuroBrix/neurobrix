@@ -5,6 +5,7 @@ import ast
 import contextlib
 import io
 import json
+import pytest
 import subprocess
 import sys
 import zipfile
@@ -45,6 +46,7 @@ def _plan_json(argv):
 
 
 def test_plan_local_nbx_both_branches_and_matches_explain_plan(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
 
     pin_no_calibration(monkeypatch)
@@ -73,6 +75,7 @@ def test_plan_local_nbx_both_branches_and_matches_explain_plan(tmp_path, monkeyp
 
 
 def test_plan_never_refuses_huge_model_and_marks_slow_consent(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
 
     pin_no_calibration(monkeypatch)
@@ -99,6 +102,7 @@ def test_plan_never_refuses_huge_model_and_marks_slow_consent(tmp_path, monkeypa
 
 
 def test_plan_from_plan_inputs_file_and_hub_slug(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
 
     pin_no_calibration(monkeypatch)
@@ -196,6 +200,7 @@ def test_b6_plan_reuses_run_gates_no_invented_defaults(tmp_path, monkeypatch):
 
 
 def test_b6_run_explain_plan_and_plan_share_one_brick(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     from neurobrix.cli.commands import run as run_cmd
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
 
@@ -277,6 +282,7 @@ main()
 
 
 def test_b2_component_flag_propagates_through_hub_and_plan_model_matching_run(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     from neurobrix.cli.commands import run as run_cmd
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
 

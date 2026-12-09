@@ -19,7 +19,10 @@ from pathlib import Path
 import pytest
 
 from neurobrix.triton.sequence import TritonSequence
-from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
+try:
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
+except ModuleNotFoundError:
+    CompiledSequence = None
 
 
 class _Stub:
@@ -54,6 +57,7 @@ def test_the_triton_helper_leaves_other_ops_alone():
 
 
 def test_the_compiled_helper_attaches_both_layouts():
+    pytest.importorskip("torch")
     stub = _Stub(CompiledSequence, "_sdpa_kv_layout", (True, False))
     probe, seen = _probe()
     assert stub._bind("sdpa::0", probe)() == "ran"
@@ -122,6 +126,8 @@ def test_every_interceptor_call_site_offers_the_layout():
 
 @pytest.mark.parametrize("module", [TritonSequence, CompiledSequence])
 def test_every_assignment_to_op_func_goes_through_the_helper(module):
+    if module is None:
+        pytest.skip("torch absent")
     """The invariant that keeps this closed as the engines grow."""
     path = Path(inspect.getsourcefile(module))
     tree = ast.parse(path.read_text())
@@ -163,6 +169,8 @@ def _slots_of(cls_node: ast.ClassDef) -> set | None:
 
 @pytest.mark.parametrize("module", [TritonSequence, CompiledSequence])
 def test_no_attribute_is_assigned_that_the_class_cannot_hold(module):
+    if module is None:
+        pytest.skip("torch absent")
     """A `__slots__` class refuses an attribute that is not one of its slots,
     and refuses it where the assignment happens — which for an engine is
     inside compile(), on every model of the hub at once.
@@ -199,6 +207,7 @@ def test_no_attribute_is_assigned_that_the_class_cannot_hold(module):
 
 
 def test_a_real_compiled_sequence_holds_the_layout_map():
+    pytest.importorskip("torch")
     """The AST check says the slot is declared; this says the object can be
     built and the map assigned on it. The crash it stands for happened at
     `compile()`, not at import."""

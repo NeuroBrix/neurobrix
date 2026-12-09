@@ -2,6 +2,7 @@
 anything is written (2026-09-04: a DC-AE decoded in fp16 wrote a black PNG
 while the loop-state gate had passed)."""
 import pytest
+pytest.importorskip("torch")
 import torch
 
 from neurobrix.pytorch.core.flow.iterative_process import _gate_component_outputs_finite
