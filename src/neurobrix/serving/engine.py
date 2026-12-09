@@ -233,7 +233,7 @@ class InferenceEngine:
         from neurobrix.nbx import NBXContainer
         PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")
         from neurobrix.core.runtime.loader import NBXRuntimeLoader
-        from neurobrix.core.runtime.executor import RuntimeExecutor
+        RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
         from neurobrix.cli.utils import find_model
 
         t_start = time.time()
@@ -452,7 +452,7 @@ class InferenceEngine:
         t_total = time.time() - t_start
 
         # Build result — DATA-DRIVEN by family output_format
-        from neurobrix.core.runtime.output_dispatch import extract_result
+        extract_result = _branch_door.module("core.runtime", "output_dispatch").extract_result
         result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family}
         result.update(extract_result(outputs, self._family or "",
                                      self._executor,
@@ -916,7 +916,7 @@ class InferenceEngine:
         their output extension from it (the CLI cold path passes it;
         the warm path must too, same single source of truth).
         """
-        from neurobrix.core.runtime.output_dispatch import save_output
+        save_output = _branch_door.module("core.runtime", "output_dispatch").save_output
         # Strip any "waveform" alias so save_output finds global.output_audio.
         wf = outputs.get("waveform")
         if wf is not None and "global.output_audio" not in outputs:

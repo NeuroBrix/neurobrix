@@ -26,7 +26,7 @@ def release_all_device_contexts() -> list[tuple[int, str, str]]:
         count = int(_nbx_device.count())
     except Exception as e:
         _log.warning(f"Devices not given back before the command starts again: {e}")
-        return []
+        raise
     out: list[tuple[int, str, str]] = []
     for index in range(count):
         ans = _nbx_device.release_device_context(index)

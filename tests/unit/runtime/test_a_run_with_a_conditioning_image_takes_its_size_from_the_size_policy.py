@@ -17,7 +17,8 @@ import types
 import numpy as np
 import pytest
 
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door
+RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
 
 def _ex(defaults=None, topology=None):

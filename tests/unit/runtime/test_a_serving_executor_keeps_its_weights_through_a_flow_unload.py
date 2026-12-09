@@ -4,7 +4,8 @@ request loaded a second copy and freed the first under the replay plans recorded
 Triton failed "replay input-copy failed at slot 0" on 2 requests in 3 (2026-11-13)."""
 from types import SimpleNamespace
 
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door
+RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
 
 class _Exec:

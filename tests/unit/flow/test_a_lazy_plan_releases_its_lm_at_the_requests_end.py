@@ -31,7 +31,8 @@ from neurobrix.nbx import NBXContainer
 from neurobrix.pytorch.prism import PrismSolver, load_profile
 from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile
 from neurobrix.core.runtime.loader import NBXRuntimeLoader
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door
+RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 from neurobrix.core.runtime.output_dispatch import _extract_text
 from neurobrix.cli import create_parser
 from neurobrix.cli.commands.run import request_input_config

@@ -7,7 +7,8 @@ differing op aten.view::2, the latent) while its 39 000 other ops agreed.
 
 Injection: the old form `inputs.get("global.seed", pkg_defaults.get("seed"))`
 restored → the first test read None — RED."""
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door
+RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
 
 def test_a_present_none_seed_falls_back_to_the_merged_default():
