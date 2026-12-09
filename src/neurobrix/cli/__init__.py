@@ -915,9 +915,8 @@ def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = 
     from neurobrix.cli import terminal
     log = logging.getLogger("neurobrix.cli")
     named = None
-    if not isinstance(e, str) and "nbxtensor" in sys.modules:
-        install_help = branch_door.library("nbxtensor.device", "install_help")()
-        named = install_help.compiler_missing(e)
+    if not isinstance(e, str) and branch_door.chosen() == "triton":
+        named = branch_door.module("cli_support", mode="triton").compiler_missing(e)
     log.error(f"Error: {named or what + (type(e).__name__ + ': ' if unexpected and not isinstance(e, str) else '') + str(e)}")
     if terminal.tracebacks() and (exc or not isinstance(e, str)):
         log.debug("Traceback:", exc_info=exc or e)

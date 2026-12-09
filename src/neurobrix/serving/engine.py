@@ -314,8 +314,7 @@ class InferenceEngine:
         # branch's fp64 key, which refuses a device-less or mixed profile.
         TRITON_ENGINES = _branch_door.names("prism", "runtime_widths", "TRITON_ENGINES")[0]
         if self.mode in TRITON_ENGINES:
-            declare_hardware_profile = _branch_door.library("neurobrix.triton.dtype", "declare_hardware_profile")
-            declare_hardware_profile(hw_profile)
+            _branch_door.module("dtype", mode="triton").declare_hardware_profile(hw_profile)
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
