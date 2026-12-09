@@ -3082,6 +3082,14 @@ class TritonSequence(SequenceSteps):
         invalidate_device_cache()
         _nbx_device.select_for_launch(self.device_idx)
 
+        if (_replay.ENABLED and not getattr(self, "_deferred_at", None)
+                and not (getattr(self, "_expert_store", None) is not None and self._is_multi_device
+                         and self._expert_tail_cut() is not None)
+                and (not self._is_multi_device or _replay.MULTIDEV_PROOF)
+                and _replay.try_fast_replay(self, skip_kills, pre_op_callback)):
+            self.__dict__.pop("_deferred_weight_bind", None)
+            return self._the_replayed_weights_are_the_bound_ones()
+
         # Phase 1 — set per-component dtype context for self-managed wrappers
         # (conv2d_wrapper reads the library's Compute.dtype for its output dtype, the
         # opt-in cast-back wrap variant reads the policy's activations_fp16_safe

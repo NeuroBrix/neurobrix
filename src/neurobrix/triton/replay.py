@@ -601,6 +601,50 @@ def _outputs_off_the_slab(seq, slab) -> int:
     return n
 
 
+def _run_frozen_plan(seq, state: FrozenPlan, sig: tuple, owners) -> None:
+    state.replay(seq._arena)
+    _advance_what_the_recording_moved(state, owners if getattr(seq, "_replay_advances", True) else ())
+    n_r = seq.__dict__.setdefault("_replay_count", {})
+    n_r[sig] = n_r.get(sig, 0) + 1
+    if n_r[sig] % 50 == 1:
+        _mem_diag(f"replay #{n_r[sig]}")
+    if os.environ.get("NBX_REPLAY_GRAPH_DUMP") == "1" and owners:
+        for o in owners:
+            got = o.cache.replay_position_diag()
+            if got is None:
+                continue
+            _log.debug(f"[Replay][GRAPH] post-replay dev_pos={got[0]} "
+                       f"host_len={got[1]}")
+
+
+def try_fast_replay(seq, skip_kills: bool, pre_op_callback) -> bool:
+    """Execute an already-captured `FrozenPlan` without per-run dtype/cache housekeeping.
+
+    Returns False for any non-FrozenPlan state (warmup/measure/verify/declined) or
+    diagnostic mode so `Sequence.run()` falls through to the full setup + `maybe_run()`.
+    """
+    if (not ENABLED or pre_op_callback is not None
+            or os.environ.get("NBX_REPLAY_TUPLE_CENSUS") == "1"
+            or os.environ.get("NBX_REPLAY_VERIFY_EVERY") == "1"):
+        return False
+    plans = seq.__dict__.get("_replay_plans")
+    if not plans:
+        return False
+    only = os.environ.get("NBX_REPLAY_ONLY")
+    if only and str((seq.dag or {}).get("component_name", "?")) not in only.split(","):
+        return False
+    sig = signature(seq)
+    if sig is None:
+        return False
+    state = plans.get(sig)
+    if not isinstance(state, FrozenPlan):
+        return False
+    _PLAN_SEQS.add(seq)
+    owners = seq.__dict__.get("_replay_state_owners", ())
+    _run_frozen_plan(seq, state, sig, owners)
+    return True
+
+
 def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     """Replay fast path. True = this run was fully handled.
 
@@ -667,19 +711,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
                                    f"replayed(frozen)={fro[:8].tolist()} "
                                    f"normal={nor[:8].tolist()}")
             return True
-        state.replay(seq._arena)
-        _advance_what_the_recording_moved(state, owners if getattr(seq, "_replay_advances", True) else ())   # a head segment: none
-        n_r = seq.__dict__.setdefault("_replay_count", {})
-        n_r[sig] = n_r.get(sig, 0) + 1
-        if n_r[sig] % 50 == 1:
-            _mem_diag(f"replay #{n_r[sig]}")
-        if os.environ.get("NBX_REPLAY_GRAPH_DUMP") == "1" and owners:
-            for o in owners:
-                got = o.cache.replay_position_diag()
-                if got is None:
-                    continue
-                _log.debug(f"[Replay][GRAPH] post-replay dev_pos={got[0]} "
-                           f"host_len={got[1]}")
+        _run_frozen_plan(seq, state, sig, owners)
         return True
     if isinstance(state, tuple) and state[0] == "VERIFY":
         # verify-first-replay (a divergence guard, battery adjudication
