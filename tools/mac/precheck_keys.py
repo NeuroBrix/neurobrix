@@ -20,9 +20,10 @@ from nbxtensor.ops import autotune_certified as C
 from neurobrix.triton.kernels import autotune_certify as A
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.backend.host_memory import memory_state
+from nbxtensor.backend.device_facts import memory_gb
 
 A._bind_hardware_profile()
-klass = C.memory_gb(A._certifying_device()["memory_mb"])
+klass = memory_gb(A._certifying_device()["memory_mb"])
 gen = C.proof_backend({"backend": A._backend()})
 vendor, profile = C.active_profile()
 rows = T.read(T.table_path(vendor, profile, klass, root=tree / "src" / "neurobrix" / "config" / "census"))

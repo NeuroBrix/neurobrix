@@ -3521,7 +3521,7 @@ class GraphExecutor:
                     # HAT in-forward `mask[slice]=cnt` count, lifted via aten::lift_fresh
                     # then consumed by aten::fill). The compiled path materialises it as
                     # a 0-dim default (bind_weights `[]`, commit c0a1445); mirror that in
-                    # triton-sequential with an R33-pure 0-dim zero NBXTensor (it is
+                    # triton-sequential with an R33-pure 0-dim zero library tensor (it is
                     # immediately `.item()`-ed by _meta_fill, so device is irrelevant).
                     zeros = _branch_door.library("nbxtensor", "zeros")
                     DType = _branch_door.library("nbxtensor", "DType")
