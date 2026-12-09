@@ -105,7 +105,7 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
         raise ValueError(f"kv_cache_size: growth_reserve_bytes {growth_reserve_bytes}")
     cap = validate_max_context(max_context)
     raw_window = int(entry.get("window") or 0)
-    if serve and not raw_window:
+    if serve and not raw_window and cap is None:
         raise StateUndeclared("ZERO FALLBACK: serving plans the decoder's whole window, and its KV state declares none")
     window = effective_kv_window(raw_window, cap)
     upper = window if (serve or not max_tokens) else int(max_tokens) + int(prompt_margin)

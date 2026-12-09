@@ -59,6 +59,66 @@ def explicit_engine_mode(args):
 _explicit_engine_mode = explicit_engine_mode
 
 
+def _has_windowless_kv_state(model_arg: Optional[str]) -> bool:
+    """True when `model_arg` resolves to a local container whose KV state declares no `window`."""
+    if not model_arg:
+        return False
+    import json
+    import zipfile
+    from neurobrix.cli.utils import get_cache_dir
+    from neurobrix.core.paths import PathNotConfigured
+    from neurobrix.core.state.price import StateUndeclared, kv_declaration
+    from neurobrix.nbx.names import NameRefused, resolve as resolve_name
+
+    target = Path(model_arg)
+    if not target.exists():
+        try:
+            cache_dir = get_cache_dir()
+            entry_name, _ = resolve_name(cache_dir, model_arg)
+        except (PathNotConfigured, NameRefused, FileNotFoundError, OSError):
+            return False
+        candidate = cache_dir / entry_name
+        if (candidate / "topology.json").is_file():
+            target = candidate
+        elif (candidate / "model.nbx").is_file():
+            target = candidate / "model.nbx"
+        else:
+            return False
+
+    try:
+        if target.is_dir():
+            topo_file = target / "topology.json"
+            if not topo_file.is_file():
+                return False
+            topology = json.loads(topo_file.read_text(encoding="utf-8"))
+            comps = topology.get("components")
+            if isinstance(comps, dict) and comps:
+                comp_names = list(comps.keys())
+            else:
+                comp_dir = target / "components"
+                comp_names = [d.name for d in comp_dir.iterdir() if d.is_dir()] if comp_dir.is_dir() else []
+        elif target.is_file() and target.suffix == ".nbx":
+            with zipfile.ZipFile(target, "r") as zf:
+                if "topology.json" not in zf.namelist():
+                    return False
+                topology = json.loads(zf.read("topology.json").decode("utf-8"))
+                comps = topology.get("components")
+                if isinstance(comps, dict) and comps:
+                    comp_names = list(comps.keys())
+                else:
+                    comp_names = sorted({
+                        n.split("/")[1]
+                        for n in zf.namelist()
+                        if n.startswith("components/") and len(n.split("/")) > 2 and n.split("/")[1]
+                    })
+        else:
+            return False
+        decl = kv_declaration(topology, comp_names)
+    except (StateUndeclared, OSError, zipfile.BadZipFile, json.JSONDecodeError, ValueError):
+        return False
+    return decl is not None and not decl[1].get("window")
+
+
 def _should_use_ephemeral(args, *, turns=None) -> bool:
     """True when `run` must execute in-process rather than through the serving daemon."""
     return bool(
@@ -80,6 +140,10 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or _os_dbg.environ.get("NBX_CENSUS") == "1"
         or _os_dbg.environ.get("NBX_EPHEMERAL") == "1"
         or _os_dbg.environ.get("NBX_AUTOTUNE_CERTIFIED_ONLY") == "1"
+        or (
+            getattr(args, "max_context", None) is None
+            and _has_windowless_kv_state(getattr(args, "model", None))
+        )
     )
 
 
