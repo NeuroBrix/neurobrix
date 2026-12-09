@@ -207,7 +207,8 @@ class IterativeSteps:
         if "tokenizer" not in self.ctx.modules:
             return
 
-        from neurobrix.core.module.text.processor import TextProcessor
+        from neurobrix import branch_door
+        TextProcessor = branch_door.module("core.module.text", "processor").TextProcessor
 
         tp = TextProcessor(
             tokenizer=self.ctx.modules["tokenizer"],
@@ -262,9 +263,13 @@ class IterativeSteps:
         do_cfg: bool, guidance_scale: float, list_spec: Dict[str, Any], flow_conv: Dict[str, Any],
     ):
         """Stage dot-indexed inputs (x.0 / cap_feats.0 / t), run denoiser pass(es), unpack & apply CFG."""
+        from neurobrix import branch_door
         from neurobrix.core.runtime.resolution.list_batched_denoiser import (
-            extract_caption_embeddings, build_list_batched_passes, unpack_list_batched_output,
+            extract_caption_embeddings, unpack_list_batched_output,
         )
+        build_list_batched_passes = branch_door.module(
+            "core.runtime.resolution", "list_batched_denoiser",
+        ).build_list_batched_passes
         caps_cache = getattr(self, "_list_caps_cache", None)
         if caps_cache is None:
             pos_caps, neg_caps = extract_caption_embeddings(self.ctx, do_cfg, comp_name=comp_name, cond_prefix=list_spec.get("cond_prefix"))

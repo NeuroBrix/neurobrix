@@ -90,10 +90,3 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
         tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
         tmp.replace(p)
     return grown
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.triton.core.runtime.runtime_growth: the Triton reading `untracked_mb`; the PyTorch branch records its own),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

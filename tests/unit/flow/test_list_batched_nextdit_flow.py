@@ -23,11 +23,13 @@ from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import _repeat_timestep as _triton_repeat_timestep
+from neurobrix.pytorch.core.runtime.resolution.list_batched_denoiser import (
+    _repeat_timestep,
+    build_list_batched_passes,
+)
 from neurobrix.core.runtime.resolution.list_batched_denoiser import (
     apply_model_timestep_convention,
     apply_velocity_sign,
-    _repeat_timestep,
-    build_list_batched_passes,
     flow_step_convention,
     list_batched_spec,
     trim_caption_embedding,
