@@ -105,8 +105,11 @@ def test_a_one_shot_run_still_gives_them_back_with_the_component(side):
 
 
 def test_release_host_tiers_gives_back_every_component_s(side):
+    if side == "pytorch":
+        pytest.importorskip("torch")
     from neurobrix import branch_door as _branch_door
-    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor",
+                                          mode="compiled" if side == "pytorch" else "triton").RuntimeExecutor
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     released = []
     ex.strategy = SimpleNamespace(release_host_tier=released.append)
