@@ -61,7 +61,6 @@
       "src/neurobrix/cli/engine_choice.py::triton_backend_refusal::TritonMetalNotInstalledError, ensure_triton_metal_or_raise = _branch_door.library('nbxtensor.backend.metal_backend', 'TritonMetalNotInstalledError', 'ensure_triton_metal_or_raise')",
       "src/neurobrix/cli/engine_choice.py::declare_for::declare_hardware_profile = _branch_door.library('neurobrix.triton.dtype', 'declare_hardware_profile')",
       "src/neurobrix/cli/engine_choice.py::declare_for::declare_proof_cards = _branch_door.library('nbxtensor.ops.ew_proof_child', 'declare_proof_cards')",
-      "src/neurobrix/core/config/loader.py::_parsed_vendor_file::device_files = branch_door.library('nbxtensor.backend', 'device_files')",
       "src/neurobrix/core/runtime/engines.py::require_engine::TritonMetalNotInstalledError, ensure_triton_metal_or_raise = branch_door.library('nbxtensor.backend.metal_backend', 'TritonMetalNotInstalledError', 'ensure_triton_metal_or_raise')",
       "src/neurobrix/core/runtime/graph_executor.py::_save_inputs_if_asked::bf16_bits, bf16_bits_to_f32 = _branch_door.library('nbxtensor.dtype.convert', 'bf16_bits', 'bf16_bits_to_f32')",
       "src/neurobrix/core/runtime/graph_executor.py::_left_after_release::_nbx_memory = _branch_door.library('nbxtensor', 'memory')",
@@ -120,12 +119,7 @@
       "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.cleanup::_nbx_memory = _branch_door.library('nbxtensor', 'memory')",
       "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs::Tensor = branch_door.library('nbxtensor', 'Tensor')",
       "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs::_nbx_dtype = branch_door.library('nbxtensor.dtype', 'parse_dtype')",
-      "src/neurobrix/core/runtime/resolution/variable_resolver.py::to_engine_container::Tensor = branch_door.library('nbxtensor', 'Tensor')",
-      "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::nt = branch_door.library('nbxtensor')",
-      "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::parse_dtype = branch_door.library('nbxtensor.dtype', 'parse_dtype')",
-      "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._allocate_nbx::_rng = branch_door.library('nbxtensor', 'random')",
       "src/neurobrix/core/runtime/tensor_compat.py::is_nbx_tensor::NBXTensor = branch_door.library('nbxtensor.tensor', 'NBXTensor')",
-      "src/neurobrix/core/workspace.py::weight_reader::Reader = _branch_door.library('nbxtensor.io.reader', 'Reader')",
       "src/neurobrix/kernels/torch_interop.py::torch_to_nbx::from_dlpack = branch_door.library('nbxtensor.interop', 'from_dlpack')"
     ]
   },
@@ -137,7 +131,6 @@
       "cli/commands/run.py",
       "cli/commands/setup.py",
       "cli/engine_choice.py",
-      "core/config/loader.py",
       "core/device_utils.py",
       "core/dtype/calibration.py",
       "core/flow/shared_steps.py",
@@ -146,9 +139,7 @@
       "core/runtime/resolution/input_synthesizer.py",
       "core/runtime/resolution/list_batched_denoiser.py",
       "core/runtime/resolution/output_extractor.py",
-      "core/runtime/resolution/variable_resolver.py",
       "core/runtime/tensor_compat.py",
-      "core/workspace.py",
       "kernels/torch_interop.py"
     ]
   }
