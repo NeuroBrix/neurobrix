@@ -63,3 +63,64 @@ def find_torch_lib_dir() -> Optional[Path]:
             if candidate.is_dir():
                 return candidate
     return None
+
+
+def torch_present() -> bool:
+    """Whether PyTorch is installed, asked without importing it."""
+    import sys
+    return "torch" in sys.modules or importlib.util.find_spec("torch") is not None
+
+
+def import_torch():
+    """Import and return the `torch` module for the PyTorch branch."""
+    import torch
+    return torch
+
+
+def torch_verify_code(backend: str, want_ver: str, expected_arch: str) -> str:
+    """Return the `-c` verification snippet for a freshly installed PyTorch build."""
+    ver_check = (
+        f"have_rel = torch.__version__.split('+', 1)[0]; "
+        f"ver_ok = (have_rel == {want_ver!r}) if {want_ver!r} else True; "
+    )
+    if backend == "cuda":
+        return (
+            "import torch, sys; "
+            "from neurobrix.cli.commands.setup import cuda_arch_runnable; "
+            + ver_check
+            + "ok = torch.cuda.is_available(); "
+            "archs = torch.cuda.get_arch_list() if ok else []; "
+            f"has = cuda_arch_runnable({expected_arch!r}, archs) if {expected_arch!r} else ok; "
+            "print(f'torch={torch.__version__} ver_ok={ver_ok} cuda={ok} runnable={has} archs={archs}'); "
+            "sys.exit(0 if (ver_ok and ok and has) else 1)"
+        )
+    if backend == "rocm":
+        return (
+            "import torch, sys; "
+            + ver_check
+            + "ok = torch.cuda.is_available(); "
+            "print(f'torch={torch.__version__} ver_ok={ver_ok} rocm_hip={getattr(torch.version, \"hip\", None)} avail={ok}'); "
+            "sys.exit(0 if (ver_ok and ok) else 1)"
+        )
+    if backend == "xpu":
+        return (
+            "import torch, sys; "
+            + ver_check
+            + "ok = hasattr(torch, 'xpu') and torch.xpu.is_available(); "
+            "print(f'torch={torch.__version__} ver_ok={ver_ok} xpu={ok}'); "
+            "sys.exit(0 if (ver_ok and ok) else 1)"
+        )
+    if backend == "mps":
+        return (
+            "import torch, sys; "
+            + ver_check
+            + "ok = hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(); "
+            "print(f'torch={torch.__version__} ver_ok={ver_ok} mps={ok}'); "
+            "sys.exit(0 if (ver_ok and ok) else 1)"
+        )
+    return (
+        "import torch, sys; "
+        + ver_check
+        + "print(f'torch={torch.__version__} ver_ok={ver_ok} cpu=True'); "
+        "sys.exit(0 if ver_ok else 1)"
+    )

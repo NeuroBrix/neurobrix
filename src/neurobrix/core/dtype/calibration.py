@@ -47,7 +47,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional
 
-from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 
 from neurobrix.core.aten_names import is_metadata_op
 from neurobrix import branch_door
@@ -145,13 +144,6 @@ def graph_signature(dag: Dict[str, Any]) -> str:
 # The observer
 # ---------------------------------------------------------------------------
 
-def _holds_torch_tensor(result: Any) -> bool:
-    """Whether an op result is, or nests in its tuples and lists, a torch tensor (read without importing torch)."""
-    if is_torch_tensor(result):
-        return True
-    return isinstance(result, (tuple, list)) and any(_holds_torch_tensor(r) for r in result)
-
-
 class RangeCensus:
     """Per-op largest finite |out| accumulated on device while a sequence runs,
     and whether the op ever produced a non-finite value.
@@ -191,7 +183,7 @@ class RangeCensus:
         """An output of the PyTorch branch, measured on its device by that branch
         (`neurobrix.pytorch.core.dtype.calibration`): a result that holds no torch
         tensor is not recorded here (the Triton branch reports through `observe_host`)."""
-        if not _holds_torch_tensor(result):
+        if branch_door.chosen() == "triton":
             return
         measure = branch_door.module("core", "dtype.calibration", mode="compiled")
         m = measure.magnitude(result)

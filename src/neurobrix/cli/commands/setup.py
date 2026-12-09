@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from neurobrix.core.runtime.setup_resolver import SetupPlan, detect_hardware_fast, is_windows_vcredist_error, load_runtime_matrix
 # the plan, by the twin of the branch it installs (a module-level name: tests patch it on this module)
@@ -29,7 +29,7 @@ _STRIP_PIP_ENV = (
 )
 
 
-from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable  # single source
+from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable as cuda_arch_runnable  # single source
 from neurobrix.core.runtime.command_line import printable
 
 
@@ -55,56 +55,11 @@ def _build_installer_cmd(plan: SetupPlan) -> List[str]:
 def _verify_installed(plan: SetupPlan) -> Tuple[bool, str]:
     """Verify the installed runtime matches both the planned version and detected accelerator."""
     if plan.action == "install_triton_metal":
-        check_code = "import triton; print('triton', triton.__version__)"
+        check_code = branch_door.module("cli_support", mode="triton").metal_verify_code()
     else:
-        want_ver = plan.torch_version or ""
-        ver_check = (
-            f"have_rel = torch.__version__.split('+', 1)[0]; "
-            f"ver_ok = (have_rel == {want_ver!r}) if {want_ver!r} else True; "
+        check_code = branch_door.module("torch_version", mode="compiled").torch_verify_code(
+            plan.backend, plan.torch_version or "", plan.expected_arch or ""
         )
-        if plan.backend == "cuda":
-            arch = plan.expected_arch or ""
-            check_code = (
-                "import torch, sys; "
-                "from neurobrix.cli.commands.setup import cuda_arch_runnable; "
-                + ver_check
-                + "ok = torch.cuda.is_available(); "
-                "archs = torch.cuda.get_arch_list() if ok else []; "
-                f"has = cuda_arch_runnable({arch!r}, archs) if {arch!r} else ok; "
-                "print(f'torch={torch.__version__} ver_ok={ver_ok} cuda={ok} runnable={has} archs={archs}'); "
-                "sys.exit(0 if (ver_ok and ok and has) else 1)"
-            )
-        elif plan.backend == "rocm":
-            check_code = (
-                "import torch, sys; "
-                + ver_check
-                + "ok = torch.cuda.is_available(); "
-                "print(f'torch={torch.__version__} ver_ok={ver_ok} rocm_hip={getattr(torch.version, \"hip\", None)} avail={ok}'); "
-                "sys.exit(0 if (ver_ok and ok) else 1)"
-            )
-        elif plan.backend == "xpu":
-            check_code = (
-                "import torch, sys; "
-                + ver_check
-                + "ok = hasattr(torch, 'xpu') and torch.xpu.is_available(); "
-                "print(f'torch={torch.__version__} ver_ok={ver_ok} xpu={ok}'); "
-                "sys.exit(0 if (ver_ok and ok) else 1)"
-            )
-        elif plan.backend == "mps":
-            check_code = (
-                "import torch, sys; "
-                + ver_check
-                + "ok = hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(); "
-                "print(f'torch={torch.__version__} ver_ok={ver_ok} mps={ok}'); "
-                "sys.exit(0 if (ver_ok and ok) else 1)"
-            )
-        else:
-            check_code = (
-                "import torch, sys; "
-                + ver_check
-                + "print(f'torch={torch.__version__} ver_ok={ver_ok} cpu=True'); "
-                "sys.exit(0 if ver_ok else 1)"
-            )
 
     res = subprocess.run([sys.executable, "-I", "-c", check_code], capture_output=True, text=True)
     out = (res.stdout + res.stderr).strip()
