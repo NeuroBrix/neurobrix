@@ -1,0 +1,59 @@
+"""Red Line 2: Triton component lookup must never require neurobrix.pytorch.core.components."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from neurobrix import branch_door
+from neurobrix.core.components.handlers.default_handler import DefaultComponentHandler
+from neurobrix.core.components.handlers.transformer_handler import TransformerComponentHandler
+from neurobrix.core.components.registry import get_component_handler
+
+
+class _MissingPyTorchFinder:
+    """Meta-path finder simulating a deleted neurobrix.pytorch package."""
+
+    def find_spec(self, fullname, path, target=None):
+        if fullname == "neurobrix.pytorch" or fullname.startswith("neurobrix.pytorch."):
+            raise ModuleNotFoundError("No module named 'neurobrix.pytorch'", name="neurobrix.pytorch")
+        return None
+
+
+def _block_pytorch_branch(monkeypatch):
+    for mod in list(sys.modules):
+        if mod == "neurobrix.pytorch" or mod.startswith("neurobrix.pytorch."):
+            monkeypatch.delitem(sys.modules, mod, raising=False)
+    monkeypatch.setattr(sys, "meta_path", [_MissingPyTorchFinder(), *sys.meta_path])
+
+
+def _make_component_cache(tmp_path: Path, name: str, class_name: str, component_type: str) -> str:
+    comp_dir = tmp_path / "components" / name
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "profile.json").write_text(json.dumps({"class_name": class_name, "component_type": component_type}))
+    (comp_dir / "runtime.json").write_text(json.dumps({}))
+    return str(tmp_path)
+
+
+def test_get_component_handler_in_triton_mode_does_not_require_pytorch(monkeypatch, tmp_path):
+    cache = _make_component_cache(tmp_path, "model", "LlamaForCausalLM", "transformer")
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
+    _block_pytorch_branch(monkeypatch)
+
+    handler = get_component_handler("model", "transformer", cache)
+    assert isinstance(handler, TransformerComponentHandler)
+
+    vae_cache = _make_component_cache(tmp_path, "vae", "AutoencoderKL", "vae")
+    vae_handler = get_component_handler("vae", "vae", vae_cache)
+    assert isinstance(vae_handler, DefaultComponentHandler)
+
+
+def test_get_component_handler_in_pytorch_mode_still_refuses_missing_pytorch(monkeypatch, tmp_path):
+    vae_cache = _make_component_cache(tmp_path, "vae", "AutoencoderKL", "vae")
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["pytorch"])
+    _block_pytorch_branch(monkeypatch)
+
+    with pytest.raises(branch_door.BranchNotInstalled, match="no neurobrix/pytorch/core.components"):
+        get_component_handler("vae", "vae", vae_cache)

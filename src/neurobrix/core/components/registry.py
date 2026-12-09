@@ -53,6 +53,11 @@ class _DoorHandler:
     def __init__(self, sub: str, name: str, mode: str):
         self.sub, self.name, self.mode = sub, name, mode
 
+    def applies_to_active_branch(self) -> bool:
+        """Return True when this handler's branch matches the active process branch."""
+        from neurobrix import branch_door
+        return branch_door.side_of(self.mode) == branch_door.side()
+
     def resolve(self) -> Type[ComponentHandler]:
         from neurobrix import branch_door
         return getattr(branch_door.module("core.components", self.sub, mode=self.mode), self.name)
@@ -94,20 +99,23 @@ def get_component_handler(
     # Load normalized config from cache
     config = load_component_config(cache_path, component_name)
 
-    # Strategy 1: Check can_handle() for each registered handler
+    # Strategy 1: Check can_handle() for each registered handler on the active branch
     for handler_type in list(HANDLER_REGISTRY):
+        entry = HANDLER_REGISTRY[handler_type]
+        if isinstance(entry, _DoorHandler) and not entry.applies_to_active_branch():
+            continue
         handler_class = _handler(handler_type)
         if handler_class.can_handle(config.class_name, config.component_type):
             return handler_class(config, cache_path)
 
-    # Strategy 2: Direct match by component_type
-    if component_type in HANDLER_REGISTRY:
-        handler_class = _handler(component_type)
-        return handler_class(config, cache_path)
-
-    # Strategy 3: Match by inferred component_type from config
-    if config.component_type in HANDLER_REGISTRY:
-        handler_class = _handler(config.component_type)
+    # Strategy 2 & 3: Direct match by component_type or inferred component_type
+    for candidate_type in (component_type, config.component_type):
+        entry = HANDLER_REGISTRY.get(candidate_type)
+        if entry is None:
+            continue
+        if isinstance(entry, _DoorHandler) and not entry.applies_to_active_branch():
+            continue
+        handler_class = _handler(candidate_type)
         return handler_class(config, cache_path)
 
     # Strategy 4: Fall back to DefaultComponentHandler
