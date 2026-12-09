@@ -122,12 +122,12 @@ def test_the_refusal_says_where_a_triton_comes_from_or_that_none_exists(monkeypa
 @pytest.mark.parametrize("torch_installed", [True, False])
 def test_where_neurobrix_asks_for_triton_the_pytorch_engine_is_offered_by_its_flag_only_when_torch_is_installed(
         monkeypatch, torch_installed):
-    if torch_installed:
-        pytest.importorskip("torch")
     """Linux x86_64 (neurobrix asks for triton there), triton absent: with torch installed the refusal offers
     --compiled; with torch absent too it names the PyTorch install, never --compiled alone (that flag would meet the
     torch refusal next). Decided by what is installed (the import finder), never by the platform. Before 2026-11-18 the
     torch-absent text offered "--compiled (or --sequential)" alone (red)."""
+    if torch_installed:
+        pytest.importorskip("torch")
     import importlib.metadata
     import importlib.util
     import platform

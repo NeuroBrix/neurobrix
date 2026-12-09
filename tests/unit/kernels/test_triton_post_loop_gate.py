@@ -2,7 +2,6 @@
 compiled gate): a Tensor decoder output holding NaN is refused; a finite
 one passes. GPU test — the isfinite/all wrappers are Triton kernels."""
 import math
-import os
 
 import numpy as np
 import pytest
@@ -10,7 +9,16 @@ import pytest
 from nbxtensor import Tensor
 from neurobrix.triton.flow.iterative_process import _gate_component_outputs_finite
 
-pytestmark = pytest.mark.skipif(not os.environ.get("CUDA_VISIBLE_DEVICES"), reason="GPU test")
+def _has_gpu() -> bool:
+    from nbxtensor.memory.allocator import DeviceAllocator
+    try:
+        DeviceAllocator.set_device(0)
+        return True
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _has_gpu(), reason="no GPU runtime on this host")
 
 
 def _nbx(values):

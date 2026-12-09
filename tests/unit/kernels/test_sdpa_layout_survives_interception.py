@@ -19,9 +19,10 @@ from pathlib import Path
 import pytest
 
 from neurobrix.triton.sequence import TritonSequence
-try:
+import importlib.util
+if importlib.util.find_spec("torch") is not None:
     from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
-except ModuleNotFoundError:
+else:
     CompiledSequence = None
 
 
@@ -207,10 +208,10 @@ def test_no_attribute_is_assigned_that_the_class_cannot_hold(module):
 
 
 def test_a_real_compiled_sequence_holds_the_layout_map():
-    pytest.importorskip("torch")
     """The AST check says the slot is declared; this says the object can be
     built and the map assigned on it. The crash it stands for happened at
     `compile()`, not at import."""
+    pytest.importorskip("torch")
     import torch
     empty = {"ops": {}, "tensors": {}, "execution_order": [],
              "weight_tensor_ids": [], "input_tensor_ids": [],

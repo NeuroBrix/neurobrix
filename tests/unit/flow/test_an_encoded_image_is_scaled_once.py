@@ -10,7 +10,6 @@ vendor's 0.7 x sample: step-0 CFG output cos 0.92 against the vendor fed the sam
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import numpy as np
@@ -66,7 +65,16 @@ def test_the_compiled_condition_is_the_encoders_output_padded(tmp_path, invert):
     np.testing.assert_array_equal(got.numpy(), _expected(lat))
 
 
-@pytest.mark.skipif(not os.environ.get("CUDA_VISIBLE_DEVICES"), reason="Tensor is device-backed")
+def _has_gpu() -> bool:
+    from nbxtensor.memory.allocator import DeviceAllocator
+    try:
+        DeviceAllocator.set_device(0)
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _has_gpu(), reason="no GPU runtime on this host")
 @pytest.mark.parametrize("invert", [False, True])
 def test_the_triton_condition_is_the_encoders_output_padded(tmp_path, invert):
     from nbxtensor import Tensor
