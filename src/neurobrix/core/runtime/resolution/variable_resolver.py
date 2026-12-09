@@ -15,9 +15,6 @@ def to_engine_container(value: Any, mode: str) -> Any:
         return {k: to_engine_container(v, mode) for k, v in value.items()}
     if not isinstance(value, np.ndarray):
         return value
-    if mode in ("triton", "triton_sequential"):
-        Tensor = branch_door.library("nbxtensor", "Tensor")
-        return Tensor.from_numpy(np.ascontiguousarray(value))
     return branch_door.module("core", "runtime.resolution.variable_resolver", mode=mode).from_numpy(
         np.ascontiguousarray(value))
 
@@ -128,51 +125,10 @@ class VariableResolver:
 
     def _allocate_nbx(self, name: str, init_type: str, shape: tuple, dtype_str: str,
                       resolver_node: Dict[str, Any]):
-        """The Triton branch's `allocate`: NBXTensor end-to-end. The random
-        inits are drawn by the house random kernels from the branch's own
-        run-scoped seeded stream (`nbxtensor/random/rng_stream`, armed by the flow
-        from the same data-driven seed) — never torch's generator (R33).
-        The engines' noise streams are therefore distinct by construction;
-        each is reproducible per (seed, draw order)."""
-        import os
-        import numpy as np
-        nt = branch_door.library("nbxtensor")
-        parse_dtype = branch_door.library("nbxtensor.dtype", "parse_dtype")
-        dt = parse_dtype(str(dtype_str).replace("torch.", ""))
-        dev = self.device if isinstance(self.device, str) else "cuda"
-        if init_type == "empty":
-            return nt.empty(shape, dtype=dt, device=dev)
-        if init_type == "zeros":
-            return nt.zeros(shape, dtype=dt, device=dev)
-        if init_type == "ones":
-            return nt.ones(shape, dtype=dt, device=dev)
-        if init_type == "randn":
-            # Diagnostic, read-only (default off): NBX_FIXED_LATENT=<path.npy>
-            # loads the initial noise from an array of the same shape so the
-            # two engines (or a vendor pipeline) start from a bit-identical
-            # latent for an op-by-op divergence diff.
-            fixed = os.environ.get("NBX_FIXED_LATENT")
-            if fixed and fixed.endswith(".npy") and os.path.exists(fixed):
-                arr = np.load(fixed)
-                if tuple(arr.shape) == tuple(shape):
-                    return nt.Tensor.from_numpy(np.ascontiguousarray(arr)).to(dt)
-            # THE ONE DRAW (owner 2026-10-13): the seeded run's initial noise is the shared run stream's
-            # draw (`nbxtensor.random.init_draw`, the vendor's CPU draw), the same bytes as the compiled
-            # branch; the house randn kernel serves a seedless run and the hot loop's own draws.
-            _rng = branch_door.library("nbxtensor", "random")
-            if _rng.active():
-                # from_numpy lands on the process's card (the Triton branch's one device); the dtype
-                # follows the variable's declared one.
-                _t = nt.Tensor.from_numpy(np.ascontiguousarray(_rng.init_draw(shape))).to(dt)
-            elif self.defaults.get("seed") is not None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed {self.defaults.get('seed')}) "
-                    "and the run stream is not armed — the executor arms it for every mode before any "
-                    "variable resolves (one draw for both engines).")
-            else:
-                _t = nt.randn(list(shape), dtype=dt, device=dev)
-            dump_init_latent(name, _t.numpy)
-            return _t
+        """Delegate Triton-branch tensor allocation and seeded draws to `triton.core.runtime.resolution.variable_resolver`."""
+        return branch_door.module("core", "runtime.resolution.variable_resolver", mode="triton").allocate_nbx(
+            name, init_type, shape, dtype_str, self.device, self.defaults, dump_init_latent
+        )
         if init_type == "uniform":
             return nt.rand(list(shape), dtype=dt, device=dev)
         if init_type == "full":

@@ -84,7 +84,7 @@ def weight_reader(source=None):
     global _READER
     ceiling = load_ceiling()
     if _READER is None or _READER[0] != os.getpid() or _READER[2].ceiling != ceiling:
-        Reader = _branch_door.library("nbxtensor.io", "Reader")
+        Reader = _branch_door.module("io_reader", mode="triton").reader_class()
         _ad, _kept = _branch_door.names("prism", "", "autodetect", "kept_launch_facts")
         if _READER is not None and _READER[:2] == (os.getpid(), threading.get_ident()):
             # the reader a new ceiling replaces ends its threads when this thread made it: a load of another thread
