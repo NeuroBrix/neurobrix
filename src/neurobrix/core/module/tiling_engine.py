@@ -2,8 +2,7 @@
 The tiling plan both branches read — `OpLevelTilingPlan`, the compact spec Prism emits of which ops of a component are
 intercepted with what tiling strategy. The tiling engines that carry it out are each branch's own:
 `neurobrix.pytorch.core.module.tiling_engine` tiles torch's tensors, `neurobrix.triton.core.module.tiling_engine` the
-library's. Their other names (`TilingEngine`, `OpLevelTilingEngine`, `conv3d_chunked`) are read through the branch door
-from the branch this process runs.
+library's. Each branch imports its own engine module directly for `TilingEngine`, `OpLevelTilingEngine`, and `conv3d_chunked`.
 """
 from __future__ import annotations
 
