@@ -114,6 +114,7 @@ MULTIDEV_PROOF = os.environ.get("NBX_REPLAY_MULTIDEV") == "1"
 # full E2 artifact (configs keyed by OUR fingerprint, seeded into the
 # Autotuner caches, immune to source-hash invalidation) is the named
 # next increment.
+from neurobrix.core.dtype import calibration as _cal
 from neurobrix.core.paths import engine_home as _engine_home
 _SIZE_CACHE_DIR = os.path.join(str(_engine_home()), "replay_cache")
 
@@ -601,6 +602,17 @@ def _outputs_off_the_slab(seq, slab) -> int:
     return n
 
 
+def _unobservable_reason(seq, pre_op_callback):
+    """Return the decline reason when a per-op callback or active calibration census must observe ops."""
+    if pre_op_callback is not None:
+        return ("a per-op callback runs beside its ops (a zero3 ratchet, a calibration), which a frozen launch "
+                "plan cannot call")
+    if _cal.active_census((seq.dag or {}).get("component_name")) is not None:
+        return ("a precision calibration census is active for this component, which a frozen launch plan "
+                "cannot observe")
+    return None
+
+
 def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     """Replay fast path. True = this run was fully handled.
 
@@ -619,9 +631,9 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
         return False
     if not ENABLED:
         return False
-    if pre_op_callback is not None:
-        _decline(seq, "a per-op callback runs beside its ops (a zero3 ratchet, a calibration), which a frozen launch "
-                      "plan cannot call")
+    _reason = _unobservable_reason(seq, pre_op_callback)
+    if _reason is not None:
+        _decline(seq, _reason)
         return False
     _seed_autotune_once()
     sig = signature(seq)
