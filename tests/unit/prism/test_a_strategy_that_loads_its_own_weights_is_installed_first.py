@@ -70,8 +70,6 @@ def test_the_load_is_gated_on_the_narrower_flag_not_the_wider_one():
     """A door, because the numbers above cannot be reproduced without a 16 GB card and a
     MoE container. What can be asserted anywhere is that the skip reads `loads_own_weights`
     and not `manages_weight_residency` — reading the wider one is what would break zero3."""
-    import inspect
-    from neurobrix.core.runtime import executor as _ex
     src = _load_body_source()
     i_skip = src.find("loads_own_weights")
     i_load = src.find("executor.load_weights(")
@@ -87,7 +85,7 @@ def _load_body_source() -> str:
     to `_load_component_weights_now` (5980d787 wrapped the load in the run's load-time span).
     The delegation itself is asserted, so this cannot read a method nobody calls."""
     import inspect
-    from neurobrix.core.runtime import executor as _ex
+    from neurobrix.pytorch.core.runtime import executor as _ex
     outer = inspect.getsource(_ex.RuntimeExecutor._ensure_weights_loaded)
     assert "self._load_component_weights_now(" in outer, (
         "_ensure_weights_loaded no longer delegates to _load_component_weights_now")
@@ -124,8 +122,6 @@ def _code_only(src: str) -> str:
 def test_install_happens_before_the_skip_returns():
     """If the strategy is not installed, nothing replaces `run` and the component executes
     with no weights at all — worse than the OOM this replaces."""
-    import inspect
-    from neurobrix.core.runtime import executor as _ex
     src = _code_only(_load_body_source())
     block = src[src.find("loads_own_weights"):]
     i_install = block.find("install_fn ( comp_name , executor )")
@@ -147,8 +143,6 @@ def test_the_skip_is_taken_only_when_the_strategy_SAYS_it_took_over():
     `Failed at aten.mm::0 (aten::mm) — None args at positions [1] of 2`, the weight matrix
     nothing had read — after the three streamed segments had run correctly.
     """
-    import inspect
-    from neurobrix.core.runtime import executor as _ex
     src = _code_only(_load_body_source())
     block = src[src.find("loads_own_weights"):]
     i_install = block.find("install_fn ( comp_name , executor )")

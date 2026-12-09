@@ -31,7 +31,7 @@ def test_a_persistent_executor_stays_loaded_and_installed():
 
 
 def test_a_run_s_executor_is_still_unloaded(monkeypatch):
-    import neurobrix.core.runtime.executor as E
+    E = _branch_door.module("core.runtime", "executor")
     monkeypatch.setattr(E, "_release_device_memory", lambda *a, **k: None)
     ex, uninstalled = _Exec(persistent=False), []
     _runtime(ex, uninstalled)._unload_component_weights("language_model")

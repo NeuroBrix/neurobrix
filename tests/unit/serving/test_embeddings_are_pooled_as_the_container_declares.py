@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.nn.functional import l2_normalize, pool_hidden
-from neurobrix.core.runtime import output_dispatch as D
+from neurobrix.pytorch.core.runtime import output_dispatch as D
 from neurobrix.pytorch.core.runtime import output_dispatch as D_PYTORCH   # torch tensors: the PyTorch branch's boundary
 from neurobrix.triton.core.runtime import output_dispatch as D_TRITON     # library tensors: the Triton branch's boundary
 
