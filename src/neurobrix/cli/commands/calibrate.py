@@ -182,9 +182,8 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
     from neurobrix.core.runtime.precision_contract import FLAG_ENV
     from neurobrix.cli.commands.run import cmd_run
     try:
-        arch_fingerprint = branch_door.library("nbxtensor.tuning", "arch_fingerprint")
-        arch = arch_fingerprint()
-    except Exception:
+        arch = cal.hardware_arch_key()
+    except (ImportError, RuntimeError, OSError):
         arch = None
     if not arch:
         print("[calibrate] --time-arms: no hardware profile fingerprint — arms not timed")

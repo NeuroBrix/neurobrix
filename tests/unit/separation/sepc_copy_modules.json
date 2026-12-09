@@ -41,7 +41,6 @@
     "items": [
       "src/neurobrix/branch_door.py::choose::_nbxtensor_host = library('neurobrix.triton._nbxtensor_host')",
       "src/neurobrix/cli/__init__.py::fail::compiler_missing = branch_door.library('nbxtensor.backend.install_help', 'compiler_missing')",
-      "src/neurobrix/cli/commands/calibrate.py::_time_arms::arch_fingerprint = branch_door.library('nbxtensor.ops.autotune_cache', 'arch_fingerprint')",
       "src/neurobrix/cli/commands/doctor.py::_apple_silicon::is_apple_silicon = _branch_door.library('nbxtensor.backend.metal_backend', 'is_apple_silicon')",
       "src/neurobrix/cli/commands/doctor.py::_triton_engine::triton_floor = _branch_door.library('nbxtensor.backend', 'triton_floor')",
       "src/neurobrix/cli/commands/doctor.py::_triton_engine::triton_cpu_installed = _branch_door.library('nbxtensor.backend.cpu_backend', 'triton_cpu_installed')",
@@ -138,7 +137,6 @@
     "why": "common code still reaching torch, triton, or nbxtensor via branch_door.library, aten()/is_*_tensor helpers, sys.modules, import_module/find_spec, or embedded imports; SEP-2 removes them",
     "items": [
       "cli/__init__.py",
-      "cli/commands/calibrate.py",
       "cli/commands/doctor.py",
       "cli/commands/run.py",
       "cli/commands/setup.py",

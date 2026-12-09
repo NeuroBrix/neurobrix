@@ -41,7 +41,6 @@ def selected_metal_backend_module() -> tuple[str, Any] | None:
     return name, mb.backend_module(name)
 
 
-
 def memory_stats(idx: int) -> dict[str, float]:
     """allocated/reserved/total/free MB of card `idx`: the allocator's live bytes and the driver's free/total."""
     free_b, total_b = _nbx_device.mem_info(idx)
