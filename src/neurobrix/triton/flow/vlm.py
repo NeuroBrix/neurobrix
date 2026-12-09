@@ -157,6 +157,41 @@ def _keep_forward_rows(rows, resolved, output, was_whole) -> None:
         rows.keep(output, was_whole)
 
 
+class _ContextEmbedsBuffer:
+    """Pre-allocated `[B, init_len + max_tokens, D]` buffer eliminating O(S^2) cat copies in decode."""
+
+    def __init__(self, initial: Tensor, max_tokens: int) -> None:
+        if int(max_tokens) < 0:
+            raise ValueError(f"_ContextEmbedsBuffer max_tokens must be non-negative, got {max_tokens}")
+        b, init_len, d = int(initial.shape[0]), int(initial.shape[1]), int(initial.shape[2])
+        self._len = init_len
+        self._cap = init_len + int(max_tokens)
+        self._buf = nbxtensor.zeros(
+            [b, self._cap, d], dtype=initial.dtype, device=initial.device
+        )
+        if init_len > 0:
+            self._buf[:, :init_len, :] = initial
+
+    @property
+    def seq_len(self) -> int:
+        return self._len
+
+    def view(self) -> Tensor:
+        return self._buf.narrow(1, 0, self._len)
+
+    def last(self) -> Tensor:
+        return self._buf.narrow(1, self._len - 1, 1)
+
+    def append(self, token_embed: Tensor) -> None:
+        step = int(token_embed.shape[1])
+        if self._len + step > self._cap:
+            raise ValueError(
+                f"_ContextEmbedsBuffer capacity {self._cap} exceeded by append of {step} at len {self._len}"
+            )
+        self._buf[:, self._len:self._len + step, :] = token_embed
+        self._len += step
+
+
 class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
     """Vision-conditioned LLM (R33): encode image → merge embeds →
     mrope decode. Mirror of pytorch/core/flow/vlm.py VLMEngine."""
@@ -565,6 +600,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # the whole context, and a cached step covers one position): the prefill's rows, then one row per
         # cached step, in position order.
         _tap_rows = KeptRows()
+        _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for _step in range(max_tokens):
             n_gen = len(generated_ids)
             if n_gen:
@@ -576,8 +612,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 pos_np = base_positions_np
             # A cached step hands the LM the one new token at its absolute position; the prefill
             # (and the recompute oracle) the whole context — triton/flow/decoder_cache.DecodeSteps.
-            S = int(context_embeds.shape[1])
-            feed_embeds = _steps.feed(context_embeds, context_embeds.narrow(1, S - 1, 1))
+            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             pos_np = _steps.feed(pos_np, pos_np[..., -1:])
             position_ids = Tensor.from_numpy(
                 np.ascontiguousarray(pos_np))
@@ -639,8 +674,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = nbxtensor.cat([context_embeds, token_embed],
-                                           dim=1)
+            _ctx_buf.append(token_embed)
             if os.environ.get("NBX_VLM_STEP_SYNC"):
                 # Binary race probe: force the flow's async tail (logits
                 # projection on the head device, sampler, next-token
@@ -660,6 +694,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
                    f"{(time.perf_counter() - start) * 1000:.0f}ms")
+        context_embeds = _ctx_buf.view()
         resolved["global.generated_token_ids"] = generated_ids
 
         # ── Generative-speech leg (P-OMNI-GEN §1) — R30 mirror ──
@@ -1021,11 +1056,12 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # reads the whole tts span, and a cached step covers one position): the prefill's rows, then one
         # row per cached step, in position order.
         _kept_rows = KeptRows()
+        _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for _step in range(max_tokens):
-            S = int(context_embeds.shape[1])
+            S = _ctx_buf.seq_len
             # A cached step hands the LM the one new token at its absolute position S - 1, no
             # modal span in it; the prefill (and the recompute oracle) the whole context.
-            feed_embeds = _steps.feed(context_embeds, context_embeds.narrow(1, S - 1, 1))
+            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             _s = int(feed_embeds.shape[1])
             vis_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
             aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
@@ -1072,8 +1108,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = nbxtensor.cat([context_embeds, token_embed],
-                                           dim=1)
+            _ctx_buf.append(token_embed)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
                    f"{(time.perf_counter() - start) * 1000:.0f}ms")
@@ -1523,8 +1558,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         generated_ids: List[int] = []
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
+        _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for _step in range(max_tokens):
-            S = int(context_embeds.shape[1])
             n_gen = len(generated_ids)
             if n_gen:
                 gen = np.arange(next_pos, next_pos + n_gen, dtype=np.int64)
@@ -1534,7 +1569,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 pos_np = base_positions_np
             # A cached step hands the LM the one new token at its absolute position, no modal span
             # in it; the prefill (and the recompute oracle) the whole context.
-            feed_embeds = _steps.feed(context_embeds, context_embeds.narrow(1, S - 1, 1))
+            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             pos_np = _steps.feed(pos_np, pos_np[..., -1:])
             _s = int(feed_embeds.shape[1])
             position_ids = Tensor.from_numpy(np.ascontiguousarray(pos_np))
@@ -1577,8 +1612,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = nbxtensor.cat([context_embeds, token_embed],
-                                           dim=1)
+            _ctx_buf.append(token_embed)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
                    f"{(time.perf_counter() - start) * 1000:.0f}ms")
