@@ -641,8 +641,9 @@ def _record_triton_growth(growth, cache_path, hw_profile):
     if growth is None:
         return None
     from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
-    _rg, _gdevs, _before = growth
-    grown = _rg.record(_rmn(cache_path), "triton", hw_profile.devices[0].architecture, _before, _rg.untracked_mb(_gdevs))
+    (_rg, _rg_triton), _gdevs, _before = growth
+    grown = _rg.record(_rmn(cache_path), "triton", hw_profile.devices[0].architecture,
+                       _before, _rg_triton.untracked_mb(_gdevs))
     if grown is not None:
         log.debug(f"[RuntimeGrowth] the triton runtime grew {grown:.0f} MB outside the allocator during this run "
                   f"(recorded for Prism)")
@@ -660,9 +661,10 @@ def growth_baseline(execution_mode, hw_profile):
         return None
     _nbx_device = _branch_door.library("nbxtensor", "device")
     from neurobrix.core.runtime import runtime_growth as _rg
+    _rg_triton = _branch_door.module("core.runtime", "runtime_growth", mode="triton")
     # the PROFILE's cards (rule 1): reading every visible card made the run open a context on each of them
     _gdevs = [int(d.index) for d in hw_profile.devices if int(d.index) < _nbx_device.count()]
-    return (_rg, _gdevs, _rg.untracked_mb(_gdevs)) if _gdevs else None
+    return ((_rg, _rg_triton), _gdevs, _rg_triton.untracked_mb(_gdevs)) if _gdevs else None
 
 
 def run_device_peak(execution_mode, sampled_peak):
