@@ -147,8 +147,10 @@ class TensorResolver:
         # Some graphs have constant empty tensors (e.g., for aten.lift_fresh) that weren't embedded
         if "constant" in tensor_id.lower():
             shape = tensor_data.get("shape", [])
-            dtype_str = tensor_data.get("dtype", "float32")
-            target_dtype = _parse_dtype(dtype_str) or torch.float32
+            dtype_str = tensor_data.get("dtype")
+            if dtype_str is None:
+                raise ValueError(f"ZERO FALLBACK: constant tensor {tensor_id!r} missing 'dtype'")
+            target_dtype = _parse_dtype(dtype_str)
 
             # Create empty tensor with the right shape
             const_tensor = torch.empty(shape, dtype=target_dtype, device=self._ctx.device)

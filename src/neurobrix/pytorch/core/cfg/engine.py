@@ -65,10 +65,10 @@ def _resolve_torch_dtype(dt: Union[torch.dtype, str, Any]) -> torch.dtype:
     if isinstance(dt, torch.dtype):
         return dt
     if isinstance(dt, str):
-        return get_torch_dtype(dt.replace("torch.", ""))
-    # Fallback: anything else (NBXDtype, numpy dtype, etc.) gets stringified
-    # and re-parsed. Keeps the helper tolerant to future dtype carriers.
-    return get_torch_dtype(str(dt).replace("torch.", ""))
+        return get_torch_dtype(dt.removeprefix("torch."))
+    # Anything else (numpy dtype, etc.) gets stringified and re-parsed;
+    # unknown carriers raise ValueError from get_torch_dtype naming the value.
+    return get_torch_dtype(str(dt).removeprefix("torch."))
 
 
 # The cascade is torch-free and lives beside the plan's readers (`core/guidance_cascade.py`): Prism reads it on the

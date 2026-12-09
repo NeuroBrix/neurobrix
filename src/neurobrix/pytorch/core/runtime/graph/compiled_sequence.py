@@ -2583,7 +2583,9 @@ class CompiledSequence(SequenceSteps):
                 return ListArg(tuple(slots))
 
             if arg_type == "dtype":
-                dtype_str = arg.get("value", "float32")
+                dtype_str = arg.get("value")
+                if dtype_str is None:
+                    raise ValueError(f"ZERO FALLBACK: dtype arg missing 'value': {arg!r}")
                 return DtypeArg(self._parse_dtype(dtype_str))
 
             if arg_type == "device":
@@ -2635,9 +2637,7 @@ class CompiledSequence(SequenceSteps):
                         return ScalarArg(self._parse_layout(value))
                     # Dtype strings
                     if value.startswith("torch."):
-                        parsed_dtype = self._parse_dtype(value.replace("torch.", ""))
-                        if parsed_dtype is not None:
-                            return DtypeArg(parsed_dtype)
+                        return DtypeArg(self._parse_dtype(value.replace("torch.", "")))
                     # Complex number literals (e.g., "1j", "0.5j", "-1j")
                     if value.endswith("j"):
                         try:
