@@ -16,12 +16,6 @@ def compiler_missing(exc: BaseException) -> str | None:
     return _nbx_device.install_help().compiler_missing(exc)
 
 
-def arch_fingerprint() -> str | None:
-    """Return the active hardware architecture fingerprint from `nbxtensor.tuning`."""
-    from nbxtensor import tuning as _nbx_tuning
-
-    return _nbx_tuning.arch_fingerprint()
-
 
 def release_all_device_contexts() -> list[tuple[int, str, str]]:
     """Release held NBX device contexts if `nbxtensor` was loaded; return `(index, status, reason)` rows."""

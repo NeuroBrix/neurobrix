@@ -918,7 +918,7 @@ def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = 
     if not isinstance(e, str) and branch_door.chosen() in (None, "triton"):
         try:
             named = branch_door.module("cli_support", mode="triton").compiler_missing(e)
-        except Exception:
+        except (ImportError, RuntimeError):
             named = None
     log.error(f"Error: {named or what + (type(e).__name__ + ': ' if unexpected and not isinstance(e, str) else '') + str(e)}")
     if terminal.tracebacks() and (exc or not isinstance(e, str)):
