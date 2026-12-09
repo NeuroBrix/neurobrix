@@ -73,4 +73,4 @@ def test_the_autoregressive_package_has_no_branch_forward():
     ]
     assert bound_getattr == [], "core/module/autoregressive/__init__.py must not bind __getattr__"
     assert ar.__all__ == ["SamplerConfig"]
-    from neurobrix.core.module.autoregressive import SamplerConfig  # noqa: F401
+    assert ar.SamplerConfig is not None
