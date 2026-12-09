@@ -248,9 +248,10 @@ def resolve(cache_path: Optional[str], component_name: str,
     # hardware profile and found the calibrated arm byte-identical and
     # slower (the record only adds casts on this model) — the conservative
     # triple is the faster identical one (D-PRECISION-LEVER-NOOP-COST).
+    arch_fn = branch_door.module("device_ops").arch_fingerprint
     try:
-        arch = branch_door.module("device_ops", mode="triton").arch_fingerprint() if branch_door.side() == "triton" else None
-    except Exception:
+        arch = arch_fn()
+    except (RuntimeError, OSError):
         arch = None
     if arch and record.prefer.get(arch) == "conservative" and forced is not True:
         t = record.timing.get(arch) or {}

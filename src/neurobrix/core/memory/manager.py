@@ -14,7 +14,7 @@ from __future__ import annotations
 import gc
 from typing import Dict, Optional, Any
 
-from neurobrix.core.device_utils import device_empty_cache, device_sync, device_memory_stats
+from neurobrix.core.device_utils import device_empty_cache, device_sync
 from neurobrix import branch_door
 
 
