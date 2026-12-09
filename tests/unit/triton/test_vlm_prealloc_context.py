@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-
 from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
-from neurobrix.triton.flow import vlm as vlm_mod
 from neurobrix.triton.flow import decoder_cache as dc_mod
+from neurobrix.triton.flow import vlm as vlm_mod
 
 
 class _StubTensor:
@@ -26,10 +26,10 @@ class _StubTensor:
     def dtype(self):
         return self._arr.dtype
 
-    def to(self, dtype=None, device=None) -> "_StubTensor":
+    def to(self, dtype=None, device=None) -> _StubTensor:
         return self
 
-    def narrow(self, dim: int, start: int, length: int) -> "_StubTensor":
+    def narrow(self, dim: int, start: int, length: int) -> _StubTensor:
         sl = [slice(None)] * self._arr.ndim
         sl[dim] = slice(start, start + length)
         return _StubTensor(self._arr[tuple(sl)], self.device)
@@ -153,6 +153,7 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_graph_j
     )
 
     observed_feed_shapes = []
+    observed_first_values = []
     eng._compute_dtype = lambda: np.float32
     eng._tokenize_with_placeholder_run = lambda *_a, **_kw: ([1, 2, 3], 0, 0)
     eng._tokenize_text_only = lambda *_a, **_kw: [1, 2, 3]
@@ -160,17 +161,20 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_graph_j
     eng._ensure_weights_loaded = lambda *_a, **_kw: None
     eng._get_embed_weight = lambda *_a, **_kw: _StubTensor(np.zeros((32, 4), dtype=np.float32))
     eng._embed_ids = lambda ids, _w, dt: _StubTensor(np.full((1, len(ids), 4), float(ids[0]), dtype=dt))
-    eng._execute_component = lambda *_a, **_kw: observed_feed_shapes.append(resolved["inputs_embeds"].shape)
+    eng._execute_component = lambda *_a, **_kw: (
+        observed_feed_shapes.append(resolved["inputs_embeds"].shape),
+        observed_first_values.append(float(resolved["inputs_embeds"]._arr[0, 0, 0])),
+    )
     eng._get_component_output = lambda *_a, **_kw: _StubTensor(np.zeros((1, 1, 4), dtype=np.float32))
     eng._compute_logits = lambda *_a, **_kw: _StubTensor(np.zeros((1, 1, 32), dtype=np.float32))
-    return eng, resolved, cat_calls, observed_feed_shapes
+    return eng, resolved, cat_calls, observed_feed_shapes, observed_first_values
 
 
 @pytest.mark.parametrize("kv_cached", [False, True])
 def test_execute_staged_splice_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cached) -> None:
     """Driving TritonVLMEngine._execute_staged_splice over 4 decode steps makes 0 nbxtensor.cat calls."""
     vlm_cfg = {"lm_component": "lm", "preprocessing": {"text": {}}, "logits_source": "lm_head"}
-    eng, resolved, cat_calls, observed_feed_shapes = _setup_vlm_decode_harness(
+    eng, resolved, cat_calls, observed_feed_shapes, observed_first_values = _setup_vlm_decode_harness(
         monkeypatch, tmp_path, kv_cached, json.dumps({"tensors": {"input::position_ids": {"shape": [1, 1]}}}), vlm_cfg
     )
     out = eng._execute_staged_splice(vlm_cfg)
@@ -179,6 +183,7 @@ def test_execute_staged_splice_decode_loop_makes_zero_cat_calls(monkeypatch, tmp
     assert isinstance(out, dict)
     assert cat_calls == []
     assert observed_feed_shapes == ([(1, 3, 4), (1, 1, 4), (1, 1, 4), (1, 1, 4)] if kv_cached else [(1, 3, 4), (1, 4, 4), (1, 5, 4), (1, 6, 4)])
+    assert observed_first_values == ([1.0, 11.0, 12.0, 13.0] if kv_cached else [1.0, 1.0, 1.0, 1.0])
 
 
 @pytest.mark.parametrize("kv_cached", [False, True])
@@ -191,7 +196,7 @@ def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cach
         "spatial_merge_size": 2,
         "logits_source": "lm_head",
     }
-    eng, resolved, cat_calls, observed_feed_shapes = _setup_vlm_decode_harness(
+    eng, resolved, cat_calls, observed_feed_shapes, observed_first_values = _setup_vlm_decode_harness(
         monkeypatch, tmp_path, kv_cached, json.dumps({"tensors": {"input::position_ids": {"shape": [1, 1]}}}), vlm_cfg
     )
     out = eng.execute()
@@ -200,6 +205,7 @@ def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cach
     assert isinstance(out, dict)
     assert cat_calls == []
     assert observed_feed_shapes == ([(1, 3, 4), (1, 1, 4), (1, 1, 4), (1, 1, 4)] if kv_cached else [(1, 3, 4), (1, 4, 4), (1, 5, 4), (1, 6, 4)])
+    assert observed_first_values == ([1.0, 11.0, 12.0, 13.0] if kv_cached else [1.0, 1.0, 1.0, 1.0])
 
 
 @pytest.mark.parametrize("kv_cached", [False, True])
@@ -218,8 +224,7 @@ def test_execute_mrope_masked_splice_decode_loop_makes_zero_cat_calls(monkeypatc
         "input::audio_pos_masks": {"shape": [1, 1, 4]},
         "input::audio_embeds": {"shape": [1, 4]},
     }
-    import json
-    eng, resolved, cat_calls, observed_feed_shapes = _setup_vlm_decode_harness(
+    eng, resolved, cat_calls, observed_feed_shapes, observed_first_values = _setup_vlm_decode_harness(
         monkeypatch, tmp_path, kv_cached, json.dumps({"tensors": lm_tensors}), vlm_cfg
     )
     out = eng._execute_mrope_masked_splice(vlm_cfg, lm_tensors)
@@ -228,3 +233,4 @@ def test_execute_mrope_masked_splice_decode_loop_makes_zero_cat_calls(monkeypatc
     assert isinstance(out, dict)
     assert cat_calls == []
     assert observed_feed_shapes == ([(1, 3, 4), (1, 1, 4), (1, 1, 4), (1, 1, 4)] if kv_cached else [(1, 3, 4), (1, 4, 4), (1, 5, 4), (1, 6, 4)])
+    assert observed_first_values == ([1.0, 11.0, 12.0, 13.0] if kv_cached else [1.0, 1.0, 1.0, 1.0])
