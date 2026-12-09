@@ -69,7 +69,7 @@ for mod_name in (
 ):
     importlib.import_module(mod_name)
 
-from neurobrix.core.optim.passes import normalize
+from neurobrix.pytorch.core.optim.passes import normalize
 from neurobrix.core.runtime import expert_files
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
