@@ -14,7 +14,7 @@ from neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch import (
     fused_upsample_conv2d,
     make_upsample_proxy_interceptor,
 )
-from neurobrix.pytorch.kernels.ops.residual_chain_torch import _arg_scalar
+from neurobrix.core.optim.passes.algebraic import scalar
 
 
 def test_fused_upsample_conv2d_materialized_and_proxy_match_torch() -> None:
@@ -61,7 +61,7 @@ def test_tiling_engine_interceptor_factories_execute_correctly() -> None:
     assert callable(make_tiled_rms(2))
 
 
-def test_residual_chain_arg_scalar_reuses_algebraic_scalar() -> None:
-    """residual_chain_torch._arg_scalar extracts scalar values and returns None otherwise."""
-    assert _arg_scalar({"type": "scalar", "value": 3.5}) == 3.5
-    assert _arg_scalar({"type": "list", "value": [1, 2]}) is None
+def test_algebraic_scalar_extracts_scalar_value() -> None:
+    """algebraic.scalar returns a scalar argument value, or None otherwise."""
+    assert scalar({"type": "scalar", "value": 3.5}) == 3.5
+    assert scalar({"type": "list", "value": [1, 2]}) is None

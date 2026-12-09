@@ -76,7 +76,8 @@ _FLOATING_IDENTITY = {"aten::mul", "aten::div", "aten::add"}
 _SENTINEL_ENDS = (9223372036854775807, -1)
 
 
-def _scalar(arg) -> object:
+def scalar(arg) -> object:
+    """Return the value of a DAG scalar argument dict, or None otherwise."""
     if isinstance(arg, dict) and arg.get("type") == "scalar":
         return arg.get("value")
     return None
@@ -128,8 +129,8 @@ def plan_algebraic(dag: dict) -> dict | None:
         elif op_type == "aten::slice":
             args = (op.get("attributes") or {}).get("args") or []
             if len(args) >= 3:
-                dim, start, end = (_scalar(a) for a in args[:3])
-                step = _scalar(args[3]) if len(args) > 3 else 1
+                dim, start, end = (scalar(a) for a in args[:3])
+                step = scalar(args[3]) if len(args) > 3 else 1
                 if (isinstance(dim, int) and start == 0
                         and (step == 1 or step is None)):
                     si = shape_of(src)
@@ -144,7 +145,7 @@ def plan_algebraic(dag: dict) -> dict | None:
             # Counted, never removed. See the docstring: these are
             # `cancellation`'s business, under a different gate.
             args = (op.get("attributes") or {}).get("args") or []
-            v = _scalar(args[1]) if len(args) > 1 else None
+            v = scalar(args[1]) if len(args) > 1 else None
             neutral = {"aten::mul": 1, "aten::div": 1, "aten::add": 0}
             if v is not None and v == neutral[op_type]:
                 n_floating += 1

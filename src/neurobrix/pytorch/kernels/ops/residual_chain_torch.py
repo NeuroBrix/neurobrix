@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.optim.passes.algebraic import _scalar as _arg_scalar
+from neurobrix.core.optim.passes.algebraic import scalar
 
 
 class ChainSentinel:
@@ -82,7 +82,7 @@ def _conv_entry(op: Dict[str, Any], weights: Dict[str, Any], out: Dict[str, Any]
             if v:
                 out[f"conv{n}_{key}"] = v
     if len(args) >= 9:
-        v = _arg_scalar(args[8])
+        v = scalar(args[8])
         if isinstance(v, int):
             out[f"conv{n}_groups"] = v
     return True
