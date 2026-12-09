@@ -249,8 +249,7 @@ def resolve(cache_path: Optional[str], component_name: str,
     # slower (the record only adds casts on this model) — the conservative
     # triple is the faster identical one (D-PRECISION-LEVER-NOOP-COST).
     try:
-        _arch = branch_door.library("nbxtensor.tuning", "arch_fingerprint")
-        arch = _arch()
+        arch = branch_door.module("device_ops", mode="triton").arch_fingerprint() if branch_door.side() == "triton" else None
     except Exception:
         arch = None
     if arch and record.prefer.get(arch) == "conservative" and forced is not True:

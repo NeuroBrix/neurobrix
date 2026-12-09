@@ -362,11 +362,11 @@ def refuse_a_backend_on_cleared_storage() -> None:
     It REFUSES rather than warns: a measurement would be attributed to a backend that may not exist by the time anyone
     reads it. It was a hook nbxtensor's Metal selection called (`nbxtensor.host`, `installation_refusals`); it is
     NeuroBrix's rule, so the engine applies it on the backend the library selected (API.md section 11, 2026-10-29)."""
-    mb = branch_door.library("nbxtensor.device", "metal_backend")()
-    if not mb.is_apple_silicon():
+    selected = branch_door.module("device_ops", mode="triton").selected_metal_backend_module()
+    if selected is None:
         return
-    name = mb.selected_metal_backend()
-    reasons = installation_refusals(mb.backend_module(name))
+    name, mod = selected
+    reasons = installation_refusals(mod)
     if reasons:
         raise BackendOnClearedStorage(
             f"the Metal backend `{name}` stands on storage this machine clears: " + "; ".join(reasons)

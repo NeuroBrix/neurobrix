@@ -83,8 +83,7 @@ def device_sync(device: Optional[str] = None) -> None:
         _aten_side().sync(device, kind)
         return
     if kind == "cuda":
-        _nbx_device = branch_door.library("nbxtensor", "device")      # the Triton branch only (R34)
-        _nbx_device.drain(idx)
+        branch_door.module("device_ops", mode="triton").drain(idx)
 
 
 def plan_devices(plan) -> list:
@@ -118,8 +117,7 @@ def device_empty_cache(device: Optional[str] = None) -> None:
         _aten_side().empty_cache(kind)
         return
     if kind == "cuda":
-        _nbx_memory = branch_door.library("nbxtensor", "memory")      # the Triton branch only (R34)
-        _nbx_memory.release_cached()
+        branch_door.module("device_ops", mode="triton").release_cached()
 
 
 def device_seed(device: Optional[str], seed: int) -> None:
@@ -146,8 +144,7 @@ def device_memory_stats(device: Optional[str] = None) -> Dict[str, float]:
     if aten() is not None:
         return _aten_side().memory_stats(device)
     if kind == "cuda":
-        memory_stats = branch_door.library("neurobrix.triton.device_ops", "memory_stats")
-        return memory_stats(idx)
+        return branch_door.module("device_ops", mode="triton").memory_stats(idx)
     return empty
 
 
