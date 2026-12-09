@@ -9,7 +9,6 @@ from typing import Any
 
 from nbxtensor import device as _nbx_device
 from nbxtensor import memory as _nbx_memory
-from nbxtensor import tuning as _nbx_tuning
 
 
 def drain_current() -> None:
@@ -41,10 +40,6 @@ def selected_metal_backend_module() -> tuple[str, Any] | None:
     name = mb.selected_metal_backend()
     return name, mb.backend_module(name)
 
-
-def arch_fingerprint() -> str | None:
-    """Return the hardware architecture fingerprint from `nbxtensor.tuning`."""
-    return _nbx_tuning.arch_fingerprint()
 
 
 def memory_stats(idx: int) -> dict[str, float]:

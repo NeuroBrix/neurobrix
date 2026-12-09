@@ -69,8 +69,7 @@ def test_measured_preference_keeps_the_conservative_path(monkeypatch, tmp_path):
     rec.timing["cuda-70"] = {"conservative_s": 1.0, "calibrated_s": 1.2, "identical": True, "reps": 3}
     rec.prefer["cuda-70"] = "conservative"
     monkeypatch.setattr(pc, "load_calibration", lambda *a, **k: rec)
-    from nbxtensor.ops import autotune_cache as atc
-    monkeypatch.setattr(atc, "arch_fingerprint", lambda: "cuda-70")
+    monkeypatch.setattr(cal, "hardware_arch_key", lambda: "cuda-70")
     monkeypatch.delenv(pc.FLAG_ENV, raising=False)
     safe, pins, narrow = pc.resolve(str(tmp_path), "model", dag, compute_dtype="float16")
     assert (safe, pins, narrow) == (False, frozenset(), frozenset())

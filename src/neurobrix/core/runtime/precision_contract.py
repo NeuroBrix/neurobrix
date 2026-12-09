@@ -41,7 +41,6 @@ from typing import Any, Dict, FrozenSet, Optional, Tuple
 from neurobrix.core.config.loader import get_precision_calibration_policy
 from neurobrix.core.dtype import calibration as _cal
 import logging
-from neurobrix import branch_door
 _log = logging.getLogger(__name__)
 
 FLAG = "activations_fp16_safe"
@@ -248,10 +247,9 @@ def resolve(cache_path: Optional[str], component_name: str,
     # hardware profile and found the calibrated arm byte-identical and
     # slower (the record only adds casts on this model) — the conservative
     # triple is the faster identical one (D-PRECISION-LEVER-NOOP-COST).
-    arch_fn = branch_door.module("device_ops").arch_fingerprint
     try:
-        arch = arch_fn()
-    except (RuntimeError, OSError):
+        arch = _cal.hardware_arch_key()
+    except (ImportError, RuntimeError, OSError):
         arch = None
     if arch and record.prefer.get(arch) == "conservative" and forced is not True:
         t = record.timing.get(arch) or {}
