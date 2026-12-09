@@ -301,10 +301,10 @@ def _chain_band_rows(ops, chain, shape) -> list:
 
 def _triton_fp64() -> bool:
     """The Triton branch's fp64 on the hardware profile this census bound
-    (`wrappers.set_hardware_profile`; refused when none is bound)."""
-    from nbxtensor.ops.wrappers import get_hardware_profile
+    (the compute settings' `hardware_profile`; refused when none is bound)."""
+    from nbxtensor.dtype import compute
     from neurobrix.triton.dtype import profile_triton_stores_fp64
-    return profile_triton_stores_fp64(get_hardware_profile())
+    return profile_triton_stores_fp64(compute().hardware_profile)
 
 
 #: the width pass's results per derivation process: {pass key: [(the signatures it read, its widths, its casts)]}
@@ -386,7 +386,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     axes, at those extents (`only`: the ops to derive, `skip`: the ops not to)."""
     from neurobrix.triton.prism import runtime_widths as RW
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     g = runtime_graph(model, comp)
     ops = g["ops"]
     carried = {}
@@ -400,10 +400,10 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     engine = "triton" if mode == "triton" else "triton_sequential"
     try:
         # The census is bound to its target's profile (the active one): its alignment is that profile's.
-        from nbxtensor.ops._configs import active_vendor_profile
+        from nbxtensor import tuning
         from nbxtensor.dtype.operands import attention_operand_alignment
         reads = _cache_reads(ops, decode_kv)
-        align, fp64 = attention_operand_alignment(active_vendor_profile()), _triton_fp64()
+        align, fp64 = attention_operand_alignment(tuning.hardware_file()), _triton_fp64()
         rt, op_casts = _widths_at(
             (model, comp, str(cdtype), engine, bool(has_native_bf16), str(align), bool(fp64), _tiling_key(tiling),
              _reads_key(reads)), shape,
@@ -440,14 +440,14 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         contract = _dc.replace(contract, fp32_op_uids=frozenset(contract.fp32_op_uids) | built_islands,
                                narrow_op_uids=frozenset(contract.narrow_op_uids) - built_islands)
     def dt0(tid):
-        # a runtime dtype name as NBXDtype spells it: `bool` is `bool_` (a Python keyword) — read once a keyed op could
-        # take a mask (a sum of a bool mask: chatterbox, 2026-10-23); any other name not an NBXDtype is refused by name
+        # a runtime dtype name as DType spells it: `bool` is `bool_` (a Python keyword) — read once a keyed op could
+        # take a mask (a sum of a bool mask: chatterbox, 2026-10-23); any other name not a DType is refused by name
         n = rt[tid]
-        if n in NBXDtype.__members__:
-            return NBXDtype[n]
-        if n + "_" in NBXDtype.__members__:
-            return NBXDtype[n + "_"]
-        raise KeyError(f"runtime dtype {n!r} of {tid} is no NBXDtype")
+        if n in DType.__members__:
+            return DType[n]
+        if n + "_" in DType.__members__:
+            return DType[n + "_"]
+        raise KeyError(f"runtime dtype {n!r} of {tid} is no DType")
     from nbxtensor.ops import tiling_sizes as _TS
     conv_band_bytes = _TS.conv2d_band_bytes()
     out = []
@@ -460,7 +460,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         ins = [t for t in o["input_tensor_ids"]]
         # A contract island (half compute): `TritonDtypeEngine._wrap_fp32` casts every float
         # operand to fp32 before the wrapper — weights included — whatever the op's class.
-        dt = (lambda tid: NBXDtype.float32 if dt0(tid).name in ("float16", "bfloat16") else dt0(tid)) \
+        dt = (lambda tid: DType.float32 if dt0(tid).name in ("float16", "bfloat16") else dt0(tid)) \
             if (half and uid in contract.fp32_op_uids) else dt0
         tf_u = (tiled_tf or {}).get(uid)
         if isinstance(tf_u, tuple) and tf_u[0] == "chain" and kind in ("custom::rms_norm", "aten::rms_norm"):
@@ -471,7 +471,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
             # receives them, `runtime_widths`' own casts, the rule the engine runs. Read for the norms only, a softmax
             # was keyed at its stored bf16 where the run hands it fp32 (canary-qwen-2.5b on Apple, 2026-10-23)
             _c = dict(op_casts.get(uid, ()))
-            dt = (lambda tid, _c=_c, _d=dt: NBXDtype[_c[tid]] if tid in _c else _d(tid))
+            dt = (lambda tid, _c=_c, _d=dt: DType[_c[tid]] if tid in _c else _d(tid))
         try:
             launches = _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_bf16,
                                     sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks, conv_band_bytes,
@@ -501,6 +501,7 @@ def _widening_check_rows(g, ops, shape, dt, skip, only, LK) -> list:
     division (`aten::floor_divide`, `aten::div` with a floor or trunc rounding mode), for its integer operand(s)."""
     if _triton_fp64():
         return []
+    from nbxtensor.dtype import kind as dtype_kind
     rows = []
     for uid in g["execution_order"]:
         if uid in skip or (only is not None and uid not in only):
@@ -513,8 +514,7 @@ def _widening_check_rows(g, ops, shape, dt, skip, only, LK) -> list:
         if not (kind == "aten::floor_divide" or (kind == "aten::div" and mode in ("floor", "trunc"))):
             continue
         ins = list(o.get("input_tensor_ids") or ())
-        from nbxtensor.dtype.nbx_dtype import _FLOATING_DTYPES
-        ints = [t for t in ins if dt(t) not in _FLOATING_DTYPES]
+        ints = [t for t in ins if dtype_kind(dt(t)) != "float"]
         if not ints or len(ints) == len(ins):            # all integer: divided in the integers, no widening
             continue
         for t in ints:
@@ -1117,7 +1117,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
     """The launches of one op; None when the op launches no autotuned kernel. `loaded_dt(tid)`: a tensor's runtime
     dtype as its producer or loader holds it, before an island's casts — the dtype of what an op reads by name rather
     than receives as an operand (the fused MoE's expert weights)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     if kind not in _KEYED_KINDS:
         return None
     if True:  # noqa: SIM108 — the dispatch reads as the wrapper table it mirrors
@@ -1166,7 +1166,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 Tk = int(decode_kv["continued"])
                 kd = vd = qd
                 mask_n = Tq * Tk
-                bias_dt = NBXDtype.float32
+                bias_dt = DType.float32
             elif decode_kv is not None and decode_kv.get("prefill"):
                 # A prefill through the KV interceptor (`intercept`, `_is_prefill`): the graph's
                 # mask is dropped for `is_causal` — the SDPA sees no mask at any length.
@@ -1256,14 +1256,14 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 want = args[3] if len(args) > 3 else kw.get("dtype")
                 want = want.get("value") if isinstance(want, dict) else want
                 if want is not None:
-                    xd = NBXDtype[str(want).replace("torch.", "")]
+                    xd = DType[str(want).replace("torch.", "")]
             if kind == "aten::sum" and xd.name.startswith("complex"):
                 # a complex sum reduces its real view (`sum_wrapper`: view_as_real, the appended [., 2] axis kept):
                 # the real and imaginary parts are rows of their own, in the part's dtype — Wan's rotary grid
                 # (aten.sum::4, [1, 30, 1, 21] complex over its last dim) launched 60 rows where the census keyed 30
                 # (the c1restlot2 gate, 2026-10-24)
                 rows *= 2
-                xd = NBXDtype.float64 if xd.name == "complex128" else NBXDtype.float32
+                xd = DType.float64 if xd.name == "complex128" else DType.float32
             launches = LK.row_reduce_launches("sum" if kind == "aten::norm" else kind.split("::")[1], rows, feat, xd)
         elif kind == "aten::_weight_norm":
             # the meta-op (`dispatch._meta_weight_norm`): v * g / ||v|| over every dim but `dim`, the norm a sum of
@@ -1295,7 +1295,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             top_k = int(a_["top_k"])
             launches = []
             if a_.get("norm_topk_prob") and "topk_weights_tid" not in a_:
-                launches += LK.row_reduce_launches("sum", M_, top_k, NBXDtype.float32)
+                launches += LK.row_reduce_launches("sum", M_, top_k, DType.float32)
             w_dt = (loaded_dt or dt)(a_["expert_gate_weight_ids"][0])
             launches += LK.row_reduce_launches("sum", M_ * K_, top_k, w_dt)
             # the grouped GEMMs (`fused_moe_launches`), at every token count: a decode token takes them too where the
@@ -1388,10 +1388,10 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             # are cast to the compute dtype C, and C is the store dtype (`_NBX_COMPUTE_DTYPE`);
             # an fp32 island runs it all in fp32. A compute dtype that is not half leaves the
             # operands at their producers' dtypes.
-            C_ = NBXDtype.float16 if cdtype == "float16" else (NBXDtype.bfloat16 if cdtype == "bfloat16" else NBXDtype.float32)
+            C_ = DType.float16 if cdtype == "float16" else (DType.bfloat16 if cdtype == "bfloat16" else DType.float32)
             if uid in contract.fp32_op_uids:
-                xd = wd = comp_d = NBXDtype.float32
-            elif C_ in (NBXDtype.float16, NBXDtype.bfloat16):
+                xd = wd = comp_d = DType.float32
+            elif C_ in (DType.float16, DType.bfloat16):
                 xd = wd = comp_d = C_
             else:
                 xd, wd, comp_d = dt(ins[0]), dt(ins[1]), C_
@@ -1411,7 +1411,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 launches = LK.tiled_conv2d_launches(
                     x_s[0], x_s[1], x_s[2], x_s[3], w_s[0], w_s[2], w_s[3], stride[0], stride[1],
                     padding[0], padding[1], dilation[0], dilation[1], groups, dt(ins[0]), dt(ins[1]),
-                    C_ if C_ in (NBXDtype.float16, NBXDtype.bfloat16) else None, conv_band_bytes,
+                    C_ if C_ in (DType.float16, DType.bfloat16) else None, conv_band_bytes,
                     tile_factor)
             else:
                 launches = LK.conv_launches(x_s, w_s, stride, padding, dilation, transposed, groups,
@@ -1454,9 +1454,9 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             # `matmul_wrapper` routes by rank (`linear_wrapper` passes the weight transposed).
             a_s, w_s = shape(ins[0]), shape(ins[1])
             b_s = [w_s[1], w_s[0]] if kind == "aten::linear" and len(w_s) == 2 else w_s
-            C_ = {"float16": NBXDtype.float16, "bfloat16": NBXDtype.bfloat16}.get(cdtype)
+            C_ = {"float16": DType.float16, "bfloat16": DType.bfloat16}.get(cdtype)
             ad, bd = dt(ins[0]), dt(ins[1])
-            if C_ is not None and not (ad == bd == NBXDtype.float32 and uid in contract.fp32_op_uids):
+            if C_ is not None and not (ad == bd == DType.float32 and uid in contract.fp32_op_uids):
                 ad = C_ if ad.name in ("float16", "bfloat16", "float32") else ad
                 bd = C_ if bd.name in ("float16", "bfloat16", "float32") else bd
             launches = LK.matmul_launches(a_s, b_s, ad, bd, has_native_bf16, contract_half=contract.safe)
@@ -1465,7 +1465,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             # float operand (the bias included) to a half compute dtype; an fp32 island's operands
             # are fp32 (`dt` answers that); a non-float bias keeps its dtype.
             (_, M, K), (_, _, N) = shape(ins[1]), shape(ins[2])
-            C_ = {"float16": NBXDtype.float16, "bfloat16": NBXDtype.bfloat16}.get(cdtype)
+            C_ = {"float16": DType.float16, "bfloat16": DType.bfloat16}.get(cdtype)
             fl = ("float16", "bfloat16", "float32")
             bd, ad, cd = dt(ins[0]), dt(ins[1]), dt(ins[2])
             if C_ is not None and uid not in contract.fp32_op_uids:
@@ -1992,14 +1992,14 @@ def _flow_logits(model, lm, rows, has_native_bf16):
     keyed at the dtypes the LM's step gives its output. `rows`: (V, H, the dtype both operands take, or None for the
     LM output's own). A chain carries it as `flow_launches`; the extent loop asks it after the LM's derivation."""
     from nbxtensor.ops import launch_keys as _LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     out_tid = raw_graph(model, lm)["output_tensor_ids"][0]
     V, H, fixed = rows
 
     def launches(comp, dts):
         if comp != lm:
             return []
-        dt = NBXDtype[fixed] if fixed else NBXDtype[dts[out_tid]]
+        dt = DType[fixed] if fixed else DType[dts[out_tid]]
         return [(None, q_, key) for q_, key in _LK.mm_launches(1, int(H), int(V), dt, dt, has_native_bf16)]
     return launches
 
@@ -2045,7 +2045,7 @@ def _encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16):
         # state [1, H] @ the token embedding transposed, through `mm` — at M = 1, the GEMV; the embedding by the flow's
         # own rule (`tied_embedding_name`), both operands at the dtypes the decoder's step gives them
         from nbxtensor.ops import launch_keys as _LK
-        from nbxtensor.dtype.nbx_dtype import NBXDtype
+        from nbxtensor import DType
         from neurobrix.triton.flow.encoder_decoder import tied_embedding_name
         gdec = raw_graph(model, dec)
         params = {t[len("param::"):]: m.get("shape") for t, m in gdec["tensors"].items() if t.startswith("param::")}
@@ -2056,8 +2056,8 @@ def _encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16):
             if comp != dec or emb is None:
                 return []
             V, H = params[emb]
-            return [(None, q_, key) for q_, key in _LK.mm_launches(1, int(H), int(V), NBXDtype[dts[out_tid]],
-                                                                    NBXDtype[dts[f"param::{emb}"]], has_native_bf16)]
+            return [(None, q_, key) for q_, key in _LK.mm_launches(1, int(H), int(V), DType[dts[out_tid]],
+                                                                    DType[dts[f"param::{emb}"]], has_native_bf16)]
         step.flow_launches = logits
     return [(f"{dec} self-attention KV length", 1, int(mt) - 1, step)]
 
@@ -2430,13 +2430,13 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                     view, tiled_tf = plan_tiling(plan, comp)
                     if isinstance(feed, dict) and "__decode__" in feed:
                         # one position: every batch / sequence symbol at 1, the cache's K and V
-                        from nbxtensor.dtype.nbx_dtype import NBXDtype
+                        from nbxtensor import DType
                         g = raw_graph(model, comp)
                         d = dict(feed["__decode__"])
                         syms = {sid: (int(d.get("batch") or 1) if i.get("name") == "batch" else 1)
                                 for sid, i in ((g.get("symbolic_context") or {})
                                                .get("symbols") or {}).items()}
-                        d["dtype"] = NBXDtype[str(d["dtype"]).replace("torch.", "")]
+                        d["dtype"] = DType[str(d["dtype"]).replace("torch.", "")]
                         _dts = {}
                         launches = derive_component(model, comp, dtypes[comp], mode, syms,
                                                     has_native_bf16, *sdpa, unhandled, tiling=view,
@@ -2451,8 +2451,8 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                     if inputs.pop("__kv_prefill__", False):
                         kv = {"prefill": True}
                     if kv is not None and "dtype" in kv:
-                        from nbxtensor.dtype.nbx_dtype import NBXDtype
-                        kv = dict(kv, dtype=NBXDtype[str(kv["dtype"]).replace("torch.", "")])
+                        from nbxtensor import DType
+                        kv = dict(kv, dtype=DType[str(kv["dtype"]).replace("torch.", "")])
                     _dts = {}
                     launches, outs = run_at_inputs(model, comp, dtypes[comp], mode, inputs,
                                                    has_native_bf16, sdpa, unhandled, tiling=view,
@@ -2603,11 +2603,12 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     P = None
     unhandled: collections.Counter = collections.Counter()
     derived = set()
-    from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
+    from nbxtensor import tuning
     from neurobrix.triton.dtype import declare_hardware_profile
     declare_hardware_profile(prof)
-    budget = _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(0) or 0
-    min_rows, max_chunks = _nbx_attention_wrappers._sdpa_math_min_chunk_rows(), _nbx_attention_wrappers._sdpa_math_max_chunks()
+    _budget = tuning.sdpa_math_budget(0)
+    budget = _budget.scores_budget_bytes or 0
+    min_rows, max_chunks = _budget.min_chunk_rows, _budget.max_chunks
     topo = json.loads((CACHE / a.model / "topology.json").read_text())
     flow = topo.get("flow") or {}
     gen = flow.get("generation") or {}
@@ -2729,7 +2730,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # float32 (`TritonRNNTEngine._run_lstm_np`: [T=1, B=1, I], the weights cast once) — its
         # launches outside any op, its geometry the component's own built lstm
         from nbxtensor.ops import launch_keys as LK_
-        from nbxtensor.dtype.nbx_dtype import NBXDtype as _Dt
+        from nbxtensor import DType as _Dt
         for st in (flow.get("audio") or {}).get("stages") or []:
             if st.get("execution") != "rnnt_greedy":
                 continue

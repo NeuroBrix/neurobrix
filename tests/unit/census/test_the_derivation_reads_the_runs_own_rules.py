@@ -10,11 +10,11 @@ import pytest
 
 from neurobrix.core.components.handlers.text_encoder_handler import finalized_text_length
 from nbxtensor.ops import launch_keys as LK
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
-F16, F32 = NBXDtype.float16, NBXDtype.float32
+F16, F32 = DType.float16, DType.float32
 
 
 def _empty_contract():
@@ -64,7 +64,7 @@ def test_the_handler_produces_the_length_the_rule_names():
 
 
 def test_disagreeing_attention_operands_are_aligned_to_the_narrowest(volta_profile):
-    BF16 = NBXDtype.bfloat16
+    BF16 = DType.bfloat16
     assert LK.sdpa_operand_dtypes(F16, F16, F32) == (F16, F16, F16, None)   # Allegro: fp32 V
     assert LK.sdpa_operand_dtypes(F32, F16, F16) == (F16, F16, F16, None)   # Sana: fp32 Q
     assert LK.sdpa_operand_dtypes(BF16, F16, F32) == (BF16, BF16, BF16, None)  # a tie: q's first
@@ -302,7 +302,7 @@ def test_the_decode_cache_is_the_sessions_own_choice():
     plan = SimpleNamespace(num_layers=28, num_kv_heads=2, k_head_dim=128, v_head_dim=128,
                            max_cache_len=4096, dtype="bfloat16")
     p = session_kv_params(plan, 0, 2048)
-    assert (p["num_kv_heads"], p["dtype"], p["max_cache_len"]) == (2, NBXDtype.bfloat16, 4096)
+    assert (p["num_kv_heads"], p["dtype"], p["max_cache_len"]) == (2, DType.bfloat16, 4096)
     with pytest.raises(RuntimeError, match="no KV cache"):
         session_kv_params(None, 0, 2048)
     assert session_lm_config({"lm_config": {"num_layers": 3}}, {}, "lm") == {"num_layers": 3}

@@ -17,7 +17,7 @@ from neurobrix.core.runtime import graph_executor as GE
 
 
 class _NBXLike:
-    """The two things the hook reads from an NBXTensor: `.numpy()` (bf16 as |V2 bits) and `.shape`."""
+    """The two things the hook reads from a Tensor: `.numpy()` (bf16 as |V2 bits) and `.shape`."""
     def __init__(self, bits: np.ndarray):
         self._bits = bits
         self.shape = bits.shape

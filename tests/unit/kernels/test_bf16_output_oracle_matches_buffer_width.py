@@ -25,11 +25,11 @@ import numpy as np
 
 from nbxtensor.ops import screen_oracle as S
 from nbxtensor.dtype.convert import f32_to_bf16_bits
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 
 
 class _FakeTensor:
-    """Enough of an NBXTensor for the provider: a host-readable bf16 carrier
+    """Enough of a Tensor for the provider: a host-readable bf16 carrier
     (uint16 bits) with a data_ptr and the bfloat16 dtype tag."""
 
     def __init__(self, bits: np.ndarray, addr: int):
@@ -37,7 +37,7 @@ class _FakeTensor:
         self._device = "cpu"
         self.shape = bits.shape
         self._addr = addr
-        self._dtype = NBXDtype.bfloat16
+        self._dtype = DType.bfloat16
 
     def numpy(self):
         return self._a

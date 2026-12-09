@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("triton")
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 
 
 @pytest.mark.parametrize("elements", [4096, 1 << 20, 1 << 22])
@@ -24,7 +24,7 @@ def test_the_values_arrive_on_the_other_card(elements, needs_device, declared_pr
     if DeviceAllocator.device_count() < 2:
         pytest.skip("two cards are needed")
     values = (np.arange(elements, dtype=np.float32) % 8191.0)
-    here = NBXTensor.from_numpy(values)
+    here = Tensor.from_numpy(values)
     src = here._device_idx
     dst = next(d for d in range(DeviceAllocator.device_count()) if d != src)
     if not DeviceAllocator.can_access_peer(src, dst):

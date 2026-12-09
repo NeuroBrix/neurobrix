@@ -20,7 +20,7 @@ it compares came from:
   NVIDIA `cuda:N`, AMD **`hip:N`**, Intel `xpu:N`, Apple `mps:N`. A guard
   naming only `cuda` here excludes **AMD and Apple**.
 * **kernel** — a string from the vendor YAML's `device_prefix`, where nvidia
-  **and amd** both map to `"cuda"` and only apple to `"mps"` (an NBXTensor
+  **and amd** both map to `"cuda"` and only apple to `"mps"` (a Tensor
   reports `_device == 'cuda'` on Metal). The same guard here excludes
   **Apple only**.
 

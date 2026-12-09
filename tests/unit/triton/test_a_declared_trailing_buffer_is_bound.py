@@ -174,7 +174,7 @@ def test_triton_ext_reports_a_failing_device_assert():
     import numpy as np
     import triton
     import triton.language as tl
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     @triton.jit(debug=True)
     def _guarded(x_ptr, out_ptr, n, BLOCK: tl.constexpr):
@@ -188,8 +188,8 @@ def test_triton_ext_reports_a_failing_device_assert():
 
     # The kernel declares the buffer: the seam must see it.
     prep, _ = L.prepare(_guarded,
-                        (NBXTensor.from_numpy(np.arange(n, dtype=np.float32)),
-                         NBXTensor.zeros((n,), dtype="float32"), n),
+                        (Tensor.from_numpy(np.arange(n, dtype=np.float32)),
+                         Tensor.zeros((n,), dtype="float32"), n),
                         {"BLOCK": BLOCK})
     assert prep.trailing is not None, (
         "a debug=True kernel carrying tl.device_assert declares an assert "
@@ -197,8 +197,8 @@ def test_triton_ext_reports_a_failing_device_assert():
     assert prep.trailing.assert_layout is not None
 
     # Predicate holds: ordinary result, no raise.
-    ok_in = NBXTensor.from_numpy(np.arange(n, dtype=np.float32))
-    ok_out = NBXTensor.zeros((n,), dtype="float32")
+    ok_in = Tensor.from_numpy(np.arange(n, dtype=np.float32))
+    ok_out = Tensor.zeros((n,), dtype="float32")
     L.launch(_guarded, (1,), ok_in, ok_out, n, BLOCK=BLOCK)
     np.testing.assert_allclose(ok_out.to_cpu().numpy(),
                                2.0 * np.arange(n, dtype=np.float32))
@@ -207,8 +207,8 @@ def test_triton_ext_reports_a_failing_device_assert():
     # returned normally and the failure was lost. It raises once the kernel has
     # run, at the next flush (a host read, here) or the next launch, never by a
     # wait after every launch: triton-ext's own contract (`device_assert.defer`).
-    bad_in = NBXTensor.from_numpy(np.full(n, 5000.0, dtype=np.float32))
-    bad_out = NBXTensor.zeros((n,), dtype="float32")
+    bad_in = Tensor.from_numpy(np.full(n, 5000.0, dtype=np.float32))
+    bad_out = Tensor.zeros((n,), dtype="float32")
     with pytest.raises(Exception) as e:
         L.launch(_guarded, (1,), bad_in, bad_out, n, BLOCK=BLOCK)
         bad_out.to_cpu()
@@ -225,7 +225,7 @@ def test_a_kernel_without_an_assert_declares_nothing():
     import numpy as np
     import triton
     import triton.language as tl
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     @triton.jit
     def _plain(x_ptr, out_ptr, n, BLOCK: tl.constexpr):
@@ -236,8 +236,8 @@ def test_a_kernel_without_an_assert_declares_nothing():
 
     n = BLOCK = 64
     prep, _ = L.prepare(_plain,
-                        (NBXTensor.from_numpy(np.arange(n, dtype=np.float32)),
-                         NBXTensor.zeros((n,), dtype="float32"), n),
+                        (Tensor.from_numpy(np.arange(n, dtype=np.float32)),
+                         Tensor.zeros((n,), dtype="float32"), n),
                         {"BLOCK": BLOCK})
     assert prep.trailing is None
 

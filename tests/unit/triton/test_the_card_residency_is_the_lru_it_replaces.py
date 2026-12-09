@@ -27,31 +27,31 @@ def _kernels_read_data_ptr():
 def test_slots_follow_the_lru_and_hold_the_routed_experts():
     import ctypes
     import triton
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from nbxtensor.ops.moe_device_residency import expert_slot_assign_kernel, expert_miss_copy_kernel
     rng = np.random.default_rng(3)
     L, E, S, K, n = 3, 16, 10, 4, 1000                     # n elements per projection
     dev = "cuda:0"
     def pinned(a):
-        t = NBXTensor.empty_cpu((n,), NBXDtype.float16, pinned=True)
+        t = Tensor.empty_cpu((n,), DType.float16, pinned=True)
         np.frombuffer((ctypes.c_uint16 * n).from_address(t.data_ptr()), dtype=np.float16)[:] = a
         return t
     host = [[[pinned(rng.standard_normal(n).astype(np.float16)) for _p in range(3)] for _e in range(E)]
             for _l in range(L)]
-    slots = [[NBXTensor.empty((n,), dtype=NBXDtype.float16, device=dev) for _p in range(3)] for _s in range(S)]
-    i64 = lambda a: NBXTensor.from_numpy(np.asarray(a, dtype=np.int64)).to(dev)   # noqa: E731
+    slots = [[Tensor.empty((n,), dtype=DType.float16, device=dev) for _p in range(3)] for _s in range(S)]
+    i64 = lambda a: Tensor.from_numpy(np.asarray(a, dtype=np.int64)).to(dev)   # noqa: E731
     host_tabs = [i64([host[l][e][p].data_ptr() for l in range(L) for e in range(E)]) for p in range(3)]
     slot_tabs = [i64([slots[s][p].data_ptr() for s in range(S)]) for p in range(3)]
-    slot_of = NBXTensor.from_numpy(np.full(L * E, -1, dtype=np.int32)).to(dev)
-    owner = NBXTensor.from_numpy(np.full(S, -1, dtype=np.int32)).to(dev)
+    slot_of = Tensor.from_numpy(np.full(L * E, -1, dtype=np.int32)).to(dev)
+    owner = Tensor.from_numpy(np.full(S, -1, dtype=np.int32)).to(dev)
     stamp = i64(np.full(S, -1))
     clock = i64([0])
     model_owner, model_stamp, clk = [-1] * S, [-1] * S, 0
     for step in range(40):
         layer = step % L
         ids = rng.choice(E, size=K, replace=False)
-        so, mo = NBXTensor.empty((K,), dtype=NBXDtype.int64, device=dev), NBXTensor.empty((K,), dtype=NBXDtype.int64,
+        so, mo = Tensor.empty((K,), dtype=DType.int64, device=dev), Tensor.empty((K,), dtype=DType.int64,
                                                                                            device=dev)
         expert_slot_assign_kernel[(1,)](i64(ids), slot_of, owner, stamp, clock, so, mo, layer * E, S, TOP_K=K,
                                         BLOCK_S=triton.next_power_of_2(S))

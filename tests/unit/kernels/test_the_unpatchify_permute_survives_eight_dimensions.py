@@ -32,7 +32,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 
 _TOTAL = DeviceAllocator.device_count()
@@ -65,7 +65,7 @@ def test_the_eight_dimensional_unpatchify_matches_numpy():
     n = B * T * HP * WP * PT * PH * PW * C
     flat = np.arange(n, dtype=np.float32)
 
-    t = NBXTensor.from_numpy(flat.reshape(B, T, HP, WP, PT, PH, PW, C).copy())
+    t = Tensor.from_numpy(flat.reshape(B, T, HP, WP, PT, PH, PW, C).copy())
     t = t.permute(*PERM)
     t = t.contiguous()
     DeviceAllocator.sync_device()
@@ -89,7 +89,7 @@ def test_a_permuted_clone_is_really_materialised():
     """
     n = B * T * HP * WP * PT * PH * PW * C
     flat = np.arange(n, dtype=np.float32)
-    t = NBXTensor.from_numpy(flat.reshape(B, T, HP, WP, PT, PH, PW, C).copy())
+    t = Tensor.from_numpy(flat.reshape(B, T, HP, WP, PT, PH, PW, C).copy())
     p = t.permute(*PERM)
     c = p.contiguous()
     DeviceAllocator.sync_device()
@@ -116,7 +116,7 @@ def test_a_reversing_permute_round_trips_at_every_rank(ndim):
     flat = np.arange(n, dtype=np.float32)
     perm = tuple(reversed(range(ndim)))
 
-    t = NBXTensor.from_numpy(flat.reshape(shape).copy()).permute(*perm).contiguous()
+    t = Tensor.from_numpy(flat.reshape(shape).copy()).permute(*perm).contiguous()
     DeviceAllocator.sync_device()
     np.testing.assert_array_equal(
         t.numpy(), np.ascontiguousarray(np.transpose(flat.reshape(shape), perm)),

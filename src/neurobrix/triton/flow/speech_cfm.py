@@ -185,7 +185,7 @@ class SpeechCFMLeg(FlowLeg):
         _fix_t = Tensor.from_numpy(
             np.asarray([[text_eos, audio_bos]], dtype=np.int64), device=self._dev)
         fix_emb = self._run(c_temb, input=_fix_t)           # [1, 2, H]
-        prefix = Tensor.cat(
+        prefix = nbxtensor.cat(
             [merged.to(dtype), fix_emb.to(dtype)], dim=1)
 
         # ── 3. codec AR loop (shared seeded frontier) ────────────────
@@ -224,7 +224,7 @@ class SpeechCFMLeg(FlowLeg):
             codes.append(code)
             _c_t = Tensor.from_numpy(
                 np.asarray([[code]], dtype=np.int64), device=self._dev)
-            context = Tensor.cat(
+            context = nbxtensor.cat(
                 [context, self._run(c_cemb, input=_c_t).to(dtype)], dim=1)
         if not codes:
             raise RuntimeError(
@@ -292,18 +292,18 @@ class SpeechCFMLeg(FlowLeg):
         ts = [1.0 - math.cos(v * 0.5 * math.pi)
               for v in np.linspace(0.0, 1.0, n_steps + 1)]
         spk_f = spk_p.to(DType.float32)
-        mu_in = Tensor.cat(
-            [mu, Tensor.zeros(tuple(mu.shape), dtype=mu.dtype)], dim=0)
-        spks_in = Tensor.cat(
-            [spk_f, Tensor.zeros(tuple(spk_f.shape),
+        mu_in = nbxtensor.cat(
+            [mu, nbxtensor.zeros(tuple(mu.shape), dtype=mu.dtype)], dim=0)
+        spks_in = nbxtensor.cat(
+            [spk_f, nbxtensor.zeros(tuple(spk_f.shape),
                                     dtype=spk_f.dtype)], dim=0)
-        cond_in = Tensor.cat(
-            [conds, Tensor.zeros(tuple(conds.shape),
+        cond_in = nbxtensor.cat(
+            [conds, nbxtensor.zeros(tuple(conds.shape),
                                     dtype=conds.dtype)], dim=0)
-        mask_in = Tensor.cat([mask, mask], dim=0)
+        mask_in = nbxtensor.cat([mask, mask], dim=0)
         t_cur, dt = ts[0], ts[1] - ts[0]
         for stp in range(1, n_steps + 1):
-            x_in = Tensor.cat([x, x], dim=0)
+            x_in = nbxtensor.cat([x, x], dim=0)
             t_in = Tensor.from_numpy(
                 np.full((2,), float(t_cur), dtype=np.float32), device=self._dev)
             dphi = self._run(

@@ -26,7 +26,7 @@ import torch
 import yaml
 
 from neurobrix.core.config.loader import CONFIG_ROOT
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 import nbxtensor.backend.capabilities as _nbx_capabilities  # the module the moved names live in (M2 cut of tensor.py)
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
@@ -177,24 +177,24 @@ def test_both_engines_hold_every_dtype_at_the_same_width(stores_fp64):
     from neurobrix.triton.dtype import TritonDtypeEngine
     core = DtypeEngine(torch.float16, graph_dtype=torch.float16)
     core.device_has_fp64 = stores_fp64
-    tri = TritonDtypeEngine(NBXDtype.float16, stores_fp64=stores_fp64)
+    tri = TritonDtypeEngine(DType.float16, stores_fp64=stores_fp64)
     for name in _WIDTHS:
         assert str(core.storage_dtype(getattr(torch, name))).replace("torch.", "") == \
-            tri.storage_dtype(getattr(NBXDtype, name)).name, name
+            tri.storage_dtype(getattr(DType, name)).name, name
 
 
 @pytest.mark.parametrize("stores_fp64", [True, False])
 def test_the_triton_engine_stores_every_enum_member_the_table_carries(stores_fp64):
-    """Every NBXDtype member the table carries comes back as a member, `bool_` included: its enum name
+    """Every DType member the table carries comes back as a member, `bool_` included: its enum name
     is Python's keyword escape, not the table's name (mq24 Allegro triton, `unknown dtype 'bool_'`)."""
     from nbxtensor.dtype import itemsize
     from neurobrix.triton.dtype import TritonDtypeEngine
-    tri = TritonDtypeEngine(NBXDtype.float16, stores_fp64=stores_fp64)
-    carried = [m for m in NBXDtype if itemsize.canonical_name(m) in itemsize.known_dtypes()]
-    assert NBXDtype.bool_ in carried
+    tri = TritonDtypeEngine(DType.float16, stores_fp64=stores_fp64)
+    carried = [m for m in DType if itemsize.canonical_name(m) in itemsize.known_dtypes()]
+    assert DType.bool_ in carried
     for member in carried:
         held = tri.storage_dtype(member)
-        assert isinstance(held, NBXDtype), member
+        assert isinstance(held, DType), member
         assert held is member or itemsize.canonical_name(member) in ("float64", "complex128"), member
 
 
@@ -206,9 +206,9 @@ def test_every_triton_site_asks_its_engine(stores_fp64):
     from neurobrix.triton.sequential import TritonSequentialDispatcher
     wide = {"float64": "float64" if stores_fp64 else "float32",
             "complex128": "complex128" if stores_fp64 else "complex64"}
-    seq = TritonSequence({"ops": {}, "tensors": {}, "execution_order": []}, 0, NBXDtype.float16,
+    seq = TritonSequence({"ops": {}, "tensors": {}, "execution_order": []}, 0, DType.float16,
                          stores_fp64=stores_fp64)
-    disp = TritonSequentialDispatcher(0, NBXDtype.float16, stores_fp64=stores_fp64)
+    disp = TritonSequentialDispatcher(0, DType.float16, stores_fp64=stores_fp64)
     for built, held in wide.items():
         assert constant_load_dtype(built, "float16", stores_fp64) == held
         assert seq._parse_dtype(f"torch.{built}").name == held

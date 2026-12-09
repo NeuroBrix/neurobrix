@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import types
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+from nbxtensor import DType as D
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor.ops.paged_decode_attn import PAGED_DECODE_MAX_SPLITS, PAGED_DECODE_SPLIT_POSITIONS, paged_decode_splits
 

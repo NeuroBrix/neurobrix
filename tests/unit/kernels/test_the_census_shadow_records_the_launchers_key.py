@@ -23,12 +23,12 @@ SCRIPT = r'''
 import os
 from neurobrix.triton import census
 census.install()
-from nbxtensor.tensor import NBXTensor; from nbxtensor.memory.allocator import DeviceAllocator as DA
+from nbxtensor import Tensor; from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.ops import wrappers as W
 import nbxtensor.ops.linalg_wrappers as _nbx_linalg_wrappers
 DA.device_synchronize()               # the shadow answers the whole driver surface
-a = NBXTensor.empty((19, 2048), "float16", 2)
-b = NBXTensor.empty((2048, 2048), "float16", 2)
+a = Tensor.empty((19, 2048), "float16", 2)
+b = Tensor.empty((2048, 2048), "float16", 2)
 out = _nbx_linalg_wrappers.mm(a, b)
 print("OUT", tuple(out.shape), out.dtype)
 '''

@@ -13,7 +13,7 @@ torch = pytest.importorskip("torch")
 if not torch.cuda.is_available():
     pytest.skip("needs a CUDA device", allow_module_level=True)
 
-from nbxtensor.tensor import NBXTensor  # noqa: E402
+from nbxtensor import Tensor  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from tools.nbx_torch_bridge import nbx_to_torch  # noqa: E402
 from nbxtensor.ops.shape_wrappers import roll_wrapper  # noqa: E402
@@ -23,7 +23,7 @@ from nbxtensor.ops.shape_wrappers import roll_wrapper  # noqa: E402
 @pytest.mark.parametrize("strided", [False, True])
 def test_roll_equals_torchs(shifts, dims, strided):
     a = np.random.default_rng(1).standard_normal((2, 12, 20, 6)).astype(np.float32)
-    x = NBXTensor.from_numpy(a).to("cuda")
+    x = Tensor.from_numpy(a).to("cuda")
     t = torch.from_numpy(a)
     if strided:
         x, t = x.permute(0, 2, 1, 3), t.permute(0, 2, 1, 3)
@@ -32,7 +32,7 @@ def test_roll_equals_torchs(shifts, dims, strided):
 
 
 def test_a_two_dim_roll_holds_one_output():
-    x = NBXTensor.from_numpy(np.ones((1, 256, 256, 32), dtype=np.float32)).to("cuda")
+    x = Tensor.from_numpy(np.ones((1, 256, 256, 32), dtype=np.float32)).to("cuda")
     roll_wrapper(x, [-8, -8], [1, 2])                            # warm
     dev = DA.get_device()
     DA._pool_flush(dev)

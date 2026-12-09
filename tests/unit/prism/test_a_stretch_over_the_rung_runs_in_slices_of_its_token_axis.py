@@ -348,8 +348,8 @@ def _cuda() -> bool:
 
 def _on_card(monkeypatch, half):
     """The test's graph and weights in `half` on card 0, for the Triton modes."""
-    from nbxtensor.tensor import NBXTensor
-    card = lambda t: NBXTensor.from_numpy(t.to(torch.float16).numpy()).to_cuda()
+    from nbxtensor import Tensor
+    card = lambda t: Tensor.from_numpy(t.to(torch.float16).numpy()).to_cuda()
     monkeypatch.setitem(globals(), "WEIGHTS", {w: card(v) for w, v in WEIGHTS.items()})
     monkeypatch.setattr(sys.modules[__name__], "_graph", lambda _g=_graph: _half_graph_of(_g, half))
 
@@ -367,12 +367,12 @@ def _on_card(monkeypatch, half):
 def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype(mode, monkeypatch, declared_profile):
     """The same stitch in the two Triton modes (R30), fp16 on the card: every partial summed is at the
     accumulator's width the TritonDtypeEngine names (`accumulation_dtype`, which reads the triton.language
-    dtype an NBXTensor hands), the sum is stored once in the dtype the engine gave the op unpinned, and
+    dtype a Tensor hands), the sum is stored once in the dtype the engine gave the op unpinned, and
     the piece answers what the whole stretch answers. (On V100 fp16 this graph's K^T V comes fp32
     already — the matmul store rule — so no pin is needed; the pin itself is held below.)
 
-    Injection (seen red, then restored green, 2026-10-21): `accumulation_dtype` on `NBXDtype(dtype)`
-    as on main -> "triton.language.float32 is not a valid NBXDtype" at the first partial, both modes."""
+    Injection (seen red, then restored green, 2026-10-21): `accumulation_dtype` on `DType(dtype)`
+    as on main -> "triton.language.float32 is not a valid DType" at the first partial, both modes."""
     CP = branch_door.module("strategies", "chunked_piece", mode=mode)      # the Triton branch's own stitch
     from nbxtensor.dtype.nbx_dtype import parse_dtype
     name = lambda d: parse_dtype(d).name

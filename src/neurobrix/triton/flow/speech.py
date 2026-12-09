@@ -12,7 +12,7 @@ Structure is the compiled leg's, section for section:
   2. tts-special projections (embedding gather + text_projection run)
   3. chatml segmentation; the user-part modal/text splice is rebuilt
      as index_select over the mm/text position lists + position-order
-     reassembly (ONE Tensor.cat) — the compiled leg's boolean
+     reassembly (ONE nbxtensor.cat) — the compiled leg's boolean
      masked-scatter has no NBX form and needs none: the mask is python
      data derived from token ids.
   4. talker outer AR + mono-step MTP inner AR — component invocations
@@ -222,7 +222,7 @@ class SpeechLeg(FlowLeg):
                     txt_e = self._run(c_tproj, hidden_state=seg_e).to(dtype)
                     for k, p in enumerate(txt_pos):
                         pieces[p] = txt_e[:, k:k + 1]
-                part = Tensor.cat(
+                part = nbxtensor.cat(
                     [pieces[p] for p in range(a, b_c)], dim=1)
                 talker_embeds.append(part)
                 talker_ids.extend(sequences[a:b_c])
@@ -247,16 +247,16 @@ class SpeechLeg(FlowLeg):
                     input=self._ids(codec_specials,
                                     (1, len(codec_specials)))).to(dtype)       # [1, 6, 1024]
                 h = tts_pad_embed.shape[-1]
-                assistant_text_hidden = Tensor.cat(
+                assistant_text_hidden = nbxtensor.cat(
                     ([assistant_hidden[:, :_kp]]
                      + [tts_pad_embed] * _pc
                      + [tts_bos_embed,
                         assistant_hidden[:, _fti:_fti + 1]]), dim=1)
-                assistant_codec_hidden = Tensor.cat(
-                    [Tensor.zeros((1, _zp, h), dtype=dtype,
-                                     device=f"cuda:{self._dev}"),
+                assistant_codec_hidden = nbxtensor.cat(
+                    [nbxtensor.zeros((1, _zp, h), dtype=dtype,
+                                     device=self._dev),
                      codec_emb], dim=1)
-                trailing_text_hidden = Tensor.cat(
+                trailing_text_hidden = nbxtensor.cat(
                     [assistant_hidden[:, _tf:], tts_eos_embed], dim=1)
                 talker_embeds.append(
                     nbxtensor.add(assistant_text_hidden, assistant_codec_hidden))
@@ -269,7 +269,7 @@ class SpeechLeg(FlowLeg):
                 "ZERO FALLBACK: no assistant segment found in the chatml "
                 "sequence — speech needs a chat-templated prompt "
                 "(global.chat_mode).")
-        talker_context = Tensor.cat(talker_embeds, dim=1).to(dtype)
+        talker_context = nbxtensor.cat(talker_embeds, dim=1).to(dtype)
 
         # ── 4. talker outer AR + predictor MTP inner AR ──────────────
         # MTP componentization (maintainer pattern): every codec embedding
@@ -322,7 +322,7 @@ class SpeechLeg(FlowLeg):
             # predictor MTP: prefill [past_hidden, last_id_embed]
             last_id_embed = self._run(
                 c_cemb, input=self._ids([[c0]])).to(dtype)    # [1, 1, 1024]
-            pred_embeds = Tensor.cat(
+            pred_embeds = nbxtensor.cat(
                 [last_hidden.to(dtype), last_id_embed], dim=1)
             frame = [c0]
             group_embeds = [last_id_embed]
@@ -353,7 +353,7 @@ class SpeechLeg(FlowLeg):
                     input=self._ids([[cg]]),
                     table_index=self._ids([g])).to(dtype)     # [1, 1, 1024]
                 group_embeds.append(step_embed)
-                pred_embeds = Tensor.cat([pred_embeds, step_embed], dim=1)
+                pred_embeds = nbxtensor.cat([pred_embeds, step_embed], dim=1)
             frames.append(frame)
 
             # next talker input: sum of the 16 group embeds (+ text inj)
@@ -365,7 +365,7 @@ class SpeechLeg(FlowLeg):
                     trailing_text_hidden[:, gen_step:gen_step + 1])
             else:
                 next_embed = nbxtensor.add(next_embed, tts_pad_embed)
-            talker_context = Tensor.cat(
+            talker_context = nbxtensor.cat(
                 [talker_context, next_embed.to(dtype)], dim=1)
             gen_step += 1
             if gen_step % 25 == 0:
@@ -405,7 +405,7 @@ class SpeechLeg(FlowLeg):
             wav_chunk = self._run(c_voc, codes=piece)
             wavs.append(wav_chunk[:, :, ctx_sz * total_upsample:])
             start = end
-        waveform = (Tensor.cat(wavs, dim=2)
+        waveform = (nbxtensor.cat(wavs, dim=2)
                     if len(wavs) > 1 else wavs[0]).to(DType.float32)
 
         self.resolved["global.output_audio"] = waveform

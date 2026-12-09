@@ -1,4 +1,4 @@
-"""NBXTensor slicing reads Python's bounds: a stop past an axis's extent is clamped to it, as torch and numpy do.
+"""Tensor slicing reads Python's bounds: a stop past an axis's extent is clamped to it, as torch and numpy do.
 
 Found 2026-10-17 by the first judged run of a vendor's tiled decode in the Triton engine (CogVideoX-2b, 480x720):
 the last tile row `z[..., 50:80, :]` over 60 latent rows came back 30 rows tall — `narrow` past the storage — and the
@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _has_gpu() -> bool:
@@ -32,7 +32,7 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 ])
 def test_a_slice_reads_numpys_bounds(key):
     a = np.arange(1 * 2 * 3 * 60 * 90, dtype=np.float32).reshape(1, 2, 3, 60, 90)
-    t = NBXTensor.from_numpy(a).to_cuda()
+    t = Tensor.from_numpy(a).to_cuda()
     got = t[key]
     want = a[key]
     assert tuple(got.shape) == want.shape, (tuple(got.shape), want.shape)
@@ -41,6 +41,6 @@ def test_a_slice_reads_numpys_bounds(key):
 
 
 def test_a_step_is_refused_by_name():
-    t = NBXTensor.from_numpy(np.zeros((4, 4), dtype=np.float32)).to_cuda()
+    t = Tensor.from_numpy(np.zeros((4, 4), dtype=np.float32)).to_cuda()
     with pytest.raises(RuntimeError, match="step 2"):
         t[0:4:2]

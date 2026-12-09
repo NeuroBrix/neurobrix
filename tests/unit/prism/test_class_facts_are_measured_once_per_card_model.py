@@ -17,6 +17,9 @@ import yaml
 from neurobrix.triton.prism import autodetect as A
 from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism import kept_launch_facts as K
+from types import SimpleNamespace
+
+import nbxtensor.device as _nbx_device
 from neurobrix.triton.prism import facts_probe as P
 from nbxtensor.backend import host_measure as H
 
@@ -36,9 +39,10 @@ C32 = dict(C16, model="Card-32", memory_mb=32768,
 def hw(tmp_path, monkeypatch):
     monkeypatch.setattr(A, "HARDWARE_DIR", tmp_path)
     CALLS.clear()
-    monkeypatch.setattr(P, "matmul_tflops", lambda t, *a, **k: CALLS.append(("mm", t)) or {"best": 10.0})
-    monkeypatch.setattr(P, "copies", lambda *a, **k: CALLS.append(("copies",)) or
-                        {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0, "h2d_pageable_gbps": 5.0})
+    monkeypatch.setattr(_nbx_device, "device_measure", lambda: SimpleNamespace(   # the library measures the Triton engine
+        matmul_tflops=lambda t, *a, **k: CALLS.append(("mm", t)) or {"best": 10.0},
+        copies=lambda *a, **k: CALLS.append(("copies",)) or
+        {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0, "h2d_pageable_gbps": 5.0}))
     monkeypatch.setattr(H, "host_matmul_gflops", lambda *a, **k: CALLS.append(("hmm",)) or 300.0)
     monkeypatch.setattr(H, "host_memory_gbps", lambda *a, **k: CALLS.append(("hmem",)) or 20.0)
     monkeypatch.setattr(P, "sweep_chunk", lambda d, *a, **k: CALLS.append(("vmm", d)) or ((32 << 20) * (1 + d), None))

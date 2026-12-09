@@ -1,9 +1,9 @@
-"""The precision census observes the Triton engine's NBXTensor outputs
+"""The precision census observes the Triton engine's Tensor outputs
 through the engine's own kernels (R33: no torch), and a record's measured
 arm preference is honoured by the resolver.
 
 Pins:
-  GPU: observe() on an NBXTensor records its largest finite |x| and flags a
+  GPU: observe() on a Tensor records its largest finite |x| and flags a
        non-finite value, merged with the ATen accumulators by finalize().
   CPU: a record whose `prefer[arch]` is "conservative" makes resolve()
        return the conservative triple, with the timing it was measured with.
@@ -19,7 +19,7 @@ import nbxtensor.dtype.nbx_dtype as _nbx_dtype  # the module the moved names liv
 
 def _gpu():
     nbx = pytest.importorskip("nbxtensor.tensor")
-    empty, f32 = nbx.NBXTensor.empty, _nbx_dtype.NBXDtype.float32   # renamed symbols raise here
+    empty, f32 = nbx.Tensor.empty, _nbx_dtype.DType.float32   # renamed symbols raise here
     try:
         empty((1,), f32, "cuda:0")
         return True
@@ -42,22 +42,22 @@ def _bind_executing_profile(monkeypatch):
 
 @pytest.mark.skipif(not _gpu(), reason="needs a GPU")
 def test_census_observes_nbx_outputs(monkeypatch):
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     _bind_executing_profile(monkeypatch)
     from neurobrix.triton.range_census import observe
     c = cal.RangeCensus()
     a = np.array([[1.0, -7.5], [3.0, 0.5]], dtype=np.float32)
-    observe(c, "aten.add::0", NBXTensor.from_numpy(a))
+    observe(c, "aten.add::0", Tensor.from_numpy(a))
     b = np.array([2.0, np.inf, -1.0], dtype=np.float32)
-    observe(c, "aten.mul::1", NBXTensor.from_numpy(b))
-    observe(c, "aten.mul::1", NBXTensor.from_numpy(np.array([4.0], dtype=np.float16)))
+    observe(c, "aten.mul::1", Tensor.from_numpy(b))
+    observe(c, "aten.mul::1", Tensor.from_numpy(np.array([4.0], dtype=np.float16)))
     DeviceAllocator.sync_device()
     got = c.finalize()
     assert got["aten.add::0"] == 7.5
     assert got["aten.mul::1"] == 4.0                    # the finite maximum, across two observations
     assert c.non_finite_ops() == ["aten.mul::1"]
-    observe(c, "aten.arange::0", NBXTensor.from_numpy(np.arange(3, dtype=np.int64)))
+    observe(c, "aten.arange::0", Tensor.from_numpy(np.arange(3, dtype=np.int64)))
     assert "aten.arange::0" not in c.finalize()         # integers are not recorded
 
 

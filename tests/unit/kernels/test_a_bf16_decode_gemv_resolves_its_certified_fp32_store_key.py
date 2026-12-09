@@ -33,7 +33,7 @@ def apple(monkeypatch):
 
 
 def test_every_bf16_decode_addmv_resolves_a_certified_fp32_store_key(apple):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     from nbxtensor.ops import launch_keys as LK
     certified = _keys("addmv.fp32.json")
     rows = [k for k in certified if k[2:5] == ("bf16", "bf16", "bf16")]
@@ -44,7 +44,7 @@ def test_every_bf16_decode_addmv_resolves_a_certified_fp32_store_key(apple):
 
 
 def test_every_bf16_decode_gemv_resolves_a_certified_fp32_store_key(apple):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     from nbxtensor.ops import launch_keys as LK
     certified = _keys("gemv_vec.fp32.json")
     rows = [k for k in certified if k[2] == "bf16"]

@@ -1,12 +1,12 @@
 """A tensor still alive when the interpreter tears down frees cleanly.
 
-`NBXTensor.__del__` runs at interpreter shutdown for anything still referenced,
+`Tensor.__del__` runs at interpreter shutdown for anything still referenced,
 and at shutdown `sys.meta_path` is None — so a function-level `import` anywhere on
 that path raises `ImportError`. The three range helpers of `DeviceAllocator` each
 carried one, and the failure landed AFTER `cudaFree` had already been called, so
 it aborted the accounting that follows the free and printed a traceback of its own:
 
-    Exception ignored in: <function NBXTensor.__del__>
+    Exception ignored in: <function Tensor.__del__>
       File "nbx_tensor.py", line 1461, in free_device
       File "nbx_tensor.py", line 1807, in _range_del
     ImportError: sys.meta_path is None, Python is likely shutting down
@@ -51,9 +51,9 @@ _SRC = Path(__file__).resolve().parents[3] / "src"
 # the cell costs no real memory.
 _CHILD = """
 import neurobrix
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 def body():
-    x = NBXTensor.ones((256, 256), dtype="float16")
+    x = Tensor.ones((256, 256), dtype="float16")
     y = x.t().contiguous()
 body()
 print("ALLOCATED", flush=True)

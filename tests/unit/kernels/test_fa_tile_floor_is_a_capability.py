@@ -106,13 +106,13 @@ def test_the_floor_survives_the_profile_ceiling():
     import numpy as np
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(20260912)
     B, H, D = 1, 20, 64
-    q = NBXTensor.from_numpy((rng.standard_normal((B, H, 1, D)) * 0.1).astype(np.float32))
-    k = NBXTensor.from_numpy((rng.standard_normal((B, H, 1, D)) * 0.1).astype(np.float32))
-    v = NBXTensor.from_numpy((rng.standard_normal((B, H, 1, D)) * 0.1).astype(np.float32))
+    q = Tensor.from_numpy((rng.standard_normal((B, H, 1, D)) * 0.1).astype(np.float32))
+    k = Tensor.from_numpy((rng.standard_normal((B, H, 1, D)) * 0.1).astype(np.float32))
+    v = Tensor.from_numpy((rng.standard_normal((B, H, 1, D)) * 0.1).astype(np.float32))
     out = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(q, k, v)   # must not refuse
     got = np.asarray(out.to_cpu().numpy(), dtype=np.float64)
 

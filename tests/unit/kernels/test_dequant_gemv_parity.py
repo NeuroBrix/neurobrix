@@ -87,8 +87,8 @@ def dequant_int4_np(packed: np.ndarray, scales: np.ndarray,
 # ── GPU plumbing ─────────────────────────────────────────────────────
 
 def _nbx(arr):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    from nbxtensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 def _dl(t, np_dtype):
@@ -105,12 +105,12 @@ def _run_family(x_np, w_np, block_n=None):
     SAME width (the tier contract holds at every width; the wrapper's
     occupancy rule adapts it at small N)."""
     import triton
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.ops.dequant_gemv import (
         BLOCK_K, BLOCK_N, NUM_WARPS, dequant_int4_kernel,
         dequant_gemv_int4_kernel, gemv_ref_kernel)
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
 
     K, N = w_np.shape
     if block_n is None:
@@ -122,7 +122,7 @@ def _run_family(x_np, w_np, block_n=None):
     mn = _nbx(mins)
     DeviceAllocator.set_device(x._device_idx)
 
-    dense = NBXTensor.empty((K, N), dtype=NBXDtype.float32, device="cuda")
+    dense = Tensor.empty((K, N), dtype=DType.float32, device="cuda")
     dequant_int4_kernel[(triton.cdiv(K, BLOCK_K), triton.cdiv(N, block_n))](
         wq, sc, mn, dense, K, N,
         wq.stride(0), wq.stride(1), sc.stride(0), sc.stride(1),
@@ -130,13 +130,13 @@ def _run_family(x_np, w_np, block_n=None):
         BLOCK_K_C=BLOCK_K, BLOCK_N_C=block_n, GROUP_C=GROUP, PACK_C=PACK,
         num_warps=NUM_WARPS, num_stages=2)
 
-    oracle = NBXTensor.empty((N,), dtype=NBXDtype.float32, device="cuda")
+    oracle = Tensor.empty((N,), dtype=DType.float32, device="cuda")
     gemv_ref_kernel[(triton.cdiv(N, block_n),)](
         x, dense, oracle, K, N, dense.stride(0), dense.stride(1),
         BLOCK_K_C=BLOCK_K, BLOCK_N_C=block_n,
         num_warps=NUM_WARPS, num_stages=2)
 
-    fused = NBXTensor.empty((N,), dtype=NBXDtype.float32, device="cuda")
+    fused = Tensor.empty((N,), dtype=DType.float32, device="cuda")
     dequant_gemv_int4_kernel[(triton.cdiv(N, block_n),)](
         x, wq, sc, mn, fused, K, N,
         wq.stride(0), wq.stride(1), sc.stride(0), sc.stride(1),

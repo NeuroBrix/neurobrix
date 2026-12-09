@@ -7,7 +7,7 @@ them (`expert_weight_lists`, spec in_axis 0), so the kernel's B tile walks n
 contiguously and k by the slab's row stride — a stride pattern no other model
 hands it. This probe runs `execute_moe_fused` (the engine's own entry, both the
 resident path and the zero3 promotion of host-resident views, which now crosses
-`NBXTensor.to_cuda` for non-dense views) against the fp64 oracle of the BUILT
+`Tensor.to_cuda` for non-dense views) against the fp64 oracle of the BUILT
 dense form: topk of the softmax, renormalised or not, every expert computed and
 weighted by the scattered routing matrix, summed over the experts.
 
@@ -24,8 +24,8 @@ import pytest
 
 pytest.importorskip("triton")
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType  # noqa: E402
+from nbxtensor import Tensor
 
 E, K_, H, F, T = 8, 2, 64, 32, 5
 
@@ -49,7 +49,7 @@ def _oracle(h, probs, w_in, w_out, g_off, renorm):
 
 
 def _host(arr):
-    t = NBXTensor.empty_cpu(arr.shape, NBXDtype.float16)
+    t = Tensor.empty_cpu(arr.shape, DType.float16)
     ctypes.memmove(t.data_ptr(), np.ascontiguousarray(arr).ctypes.data, arr.nbytes)
     return t
 
@@ -68,10 +68,10 @@ def test_the_grouped_gemm_reads_the_transposed_views(where, g_off, renorm, needs
     w_in = (rng.standard_normal((E, H, 2 * F)) * 0.1).astype(np.float16)
     w_out = (rng.standard_normal((E, F, H)) * 0.1).astype(np.float16)
 
-    hs = NBXTensor.from_numpy(h)           # the first allocation: no card -> skipped
-    gs = NBXTensor.from_numpy(probs)
+    hs = Tensor.from_numpy(h)           # the first allocation: no card -> skipped
+    gs = Tensor.from_numpy(probs)
     if where == "resident":
-        W_in, W_out = NBXTensor.from_numpy(w_in), NBXTensor.from_numpy(w_out)
+        W_in, W_out = Tensor.from_numpy(w_in), Tensor.from_numpy(w_out)
     else:
         W_in, W_out = _host(w_in), _host(w_out)
     attrs = {"num_experts": E,

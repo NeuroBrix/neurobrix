@@ -156,24 +156,24 @@ def test_the_compiled_sequence_reuses_only_bit_identical_invariant_inputs():
 def test_the_triton_sequence_reuses_only_bit_identical_invariant_inputs(needs_device, declared_profile):
     pytest.importorskip("triton")
     import numpy as np
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import DType
+    from nbxtensor import Tensor
     try:
         from nbxtensor.memory.allocator import DeviceAllocator
         DeviceAllocator.ensure_launch_device(0)
     except Exception:
         pytest.skip("no CUDA card")
     from neurobrix.triton.sequence import TritonSequence
-    seq = TritonSequence(_dag(), 0, NBXDtype.float32, stores_fp64=True)
+    seq = TritonSequence(_dag(), 0, DType.float32, stores_fp64=True)
     seq.compile()
     assert seq._invariant is not None and seq._invariant.op_indices == (0,)
     rng = np.random.default_rng(0)
     w = rng.standard_normal((3, 3)).astype(np.float32)
-    seq.bind_weights({"w": NBXTensor.from_numpy(w).to("cuda")})
+    seq.bind_weights({"w": Tensor.from_numpy(w).to("cuda")})
     for kind, counts in _RUNS:
         x, c = rng.standard_normal((4, 3)).astype(np.float32), _c(np, kind)
-        seq.bind_inputs({"input::x": NBXTensor.from_numpy(x).to("cuda"),
-                         "input::c": NBXTensor.from_numpy(c.copy()).to("cuda")})
+        seq.bind_inputs({"input::x": Tensor.from_numpy(x).to("cuda"),
+                         "input::c": Tensor.from_numpy(c.copy()).to("cuda")})
         seq.run()
         y = seq.gather_outputs(["t::y"])["t::y"].numpy()
         assert np.allclose(y, x + c @ w, rtol=0, atol=1e-5), kind

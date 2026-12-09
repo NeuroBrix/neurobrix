@@ -34,7 +34,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.ops.conv_wrappers import adaptive_avg_pool2d_wrapper, conv_depthwise2d_wrapper
 
 
@@ -80,7 +80,7 @@ def test_adaptive_avg_pool2d_matches_an_fp64_oracle(shape, out_size):
             w0, w1 = (j * IW) // OW, -(-((j + 1) * IW) // OW)
             ref[:, :, i, j] = xd[:, :, h0:h1, w0:w1].mean(axis=(2, 3))
 
-    got = adaptive_avg_pool2d_wrapper(NBXTensor.from_numpy(x), out_size).numpy()
+    got = adaptive_avg_pool2d_wrapper(Tensor.from_numpy(x), out_size).numpy()
     # A separate divisor per axis is the point of the non-square cases: OH and
     # OW were collapsed to one `out_size` here, and a kernel that used the
     # wrong axis's size would still return the right SHAPE.
@@ -122,7 +122,7 @@ def test_conv_depthwise2d_matches_an_fp64_oracle(N, C, IH, IW, KH, KW, stride, p
             ref[:, :, oh, ow] = (win * w[:, 0][None, :, :, :]).sum(axis=(2, 3))
 
     got = conv_depthwise2d_wrapper(
-        NBXTensor.from_numpy(x), NBXTensor.from_numpy(w),
+        Tensor.from_numpy(x), Tensor.from_numpy(w),
         stride=stride, padding=padding).numpy()
 
     assert got.shape == ref.shape, f"{got.shape} != {ref.shape}"
@@ -143,7 +143,7 @@ def test_depthwise_border_is_not_the_interior():
     w = np.full((2, 1, 3, 3), 1.0 / 9.0, dtype=np.float32)           # a box filter
 
     got = conv_depthwise2d_wrapper(
-        NBXTensor.from_numpy(x), NBXTensor.from_numpy(w),
+        Tensor.from_numpy(x), Tensor.from_numpy(w),
         stride=1, padding=1).numpy()
 
     xp = np.pad(x.astype(np.float64), ((0, 0), (0, 0), (1, 1), (1, 1)))

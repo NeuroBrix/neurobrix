@@ -7,7 +7,7 @@ base64-decoded, unpacked and dtype-converted the same constants again. Its decod
 after which the next load decodes again. An executor that is not a piece decodes at each load, as before.
 
 The decode is counted at its first step (`base64.b64decode`, which both loaders call); the Triton placement is a
-stand-in for `NBXTensor.from_numpy` (no card) capturing what it is handed.
+stand-in for `Tensor.from_numpy` (no card) capturing what it is handed.
 
 What each test would do if the code were wrong: a decode per load (red), placed bytes or dtype differing between the
 first load and a later one, or from a fresh decode (red), a release that leaves the decoded form (red), a host placement
@@ -93,8 +93,8 @@ class _Placed(SimpleNamespace):
 def placed(monkeypatch):
     """The Triton placement, a stand-in: what it is handed, copied as `from_numpy` copies it to the card."""
     from nbxtensor.dtype.nbx_dtype import parse_dtype
-    from nbxtensor.tensor import NBXTensor
-    monkeypatch.setattr(NBXTensor, "from_numpy", staticmethod(
+    from nbxtensor import Tensor
+    monkeypatch.setattr(Tensor, "from_numpy", staticmethod(
         lambda arr, dtype=None, device=None: _Placed(
             data=np.ascontiguousarray(arr).tobytes(), np_dtype=str(arr.dtype), bits=dtype, device=device,
             nbx_dtype=parse_dtype(dtype if dtype is not None else str(arr.dtype)))))

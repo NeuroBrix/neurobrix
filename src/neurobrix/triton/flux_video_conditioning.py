@@ -17,6 +17,7 @@ then materialized as Tensor on the packed-state device. Zero torch, zero
 vendor import.
 """
 
+import nbxtensor
 import numpy as np
 from typing import Any, Optional
 from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, is_flux_family  # noqa: F401
@@ -74,10 +75,10 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict) -> None:
     img_ids = Tensor.from_numpy(ids, device=dev_idx).to(dtype)
 
     # txt_ids: zeros [B, txt_seq, 3] — txt_seq from the T5 embedding.
-    txt_ids = Tensor.zeros(tuple(shp["txt_ids"]), dtype, f"cuda:{dev_idx}")
+    txt_ids = nbxtensor.zeros(tuple(shp["txt_ids"]), dtype=dtype, device=dev_idx)
 
     # cond: zeros [B, num_tokens, (C+1)*p^2] — T2V mask + masked-ref both empty.
-    cond = Tensor.zeros(tuple(shp["cond"]), dtype, f"cuda:{dev_idx}")
+    cond = nbxtensor.zeros(tuple(shp["cond"]), dtype=dtype, device=dev_idx)
 
     vr = ctx.variable_resolver
     for name, val in ((IMG_IDS_VAR, img_ids), (TXT_IDS_VAR, txt_ids), (COND_VAR, cond)):

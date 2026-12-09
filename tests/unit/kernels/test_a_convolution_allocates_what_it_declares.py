@@ -24,10 +24,10 @@ def _own_tuning_cache(tmp_path, monkeypatch):
 
 
 def _t(shape, dtype, seed=0):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
-    t = NBXTensor.from_numpy(np.random.default_rng(seed).standard_normal(shape).astype(np.float32) * 0.1)
-    return t if dtype == "float32" else t.to(getattr(NBXDtype, dtype))
+    from nbxtensor import DType
+    from nbxtensor import Tensor
+    t = Tensor.from_numpy(np.random.default_rng(seed).standard_normal(shape).astype(np.float32) * 0.1)
+    return t if dtype == "float32" else t.to(getattr(DType, dtype))
 
 
 @pytest.mark.parametrize("dtype", ["float16", "float32"])

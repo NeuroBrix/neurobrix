@@ -52,7 +52,7 @@ def _kernel():
 
 
 def test_scalars_arrive_whole_and_the_host_sees_the_writes():
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.backend.launcher import active_driver
     from nbxtensor.backend.triton_ext_driver import TritonExtDriver
 
@@ -68,8 +68,8 @@ def test_scalars_arrive_whole_and_the_host_sees_the_writes():
     # path — deliberately, so that torch's in-tree Triton kernels are not
     # refused at this engine's ownership rule. Measured 2026-09-17: through
     # `L.launch` the same kernel runs; through `kernel[grid](...)` it reaches
-    # triton-ext with NBXTensors and dies "expected MetalBuffer ... got
-    # NBXTensor".
+    # triton-ext with Tensors and dies "expected MetalBuffer ... got
+    # Tensor".
     #
     # So this file was never exercising the launcher at all. It passed before
     # only because the archived fork's driver tolerated Triton's own path. The
@@ -81,8 +81,8 @@ def test_scalars_arrive_whole_and_the_host_sees_the_writes():
     rng = np.random.default_rng(0)
     xh = rng.standard_normal(n).astype(np.float32)
     yh = rng.standard_normal(n).astype(np.float32)
-    x, y = NBXTensor.from_numpy(xh), NBXTensor.from_numpy(yh)
-    o = NBXTensor.from_numpy(np.zeros(n, dtype=np.float32))
+    x, y = Tensor.from_numpy(xh), Tensor.from_numpy(yh)
+    o = Tensor.from_numpy(np.zeros(n, dtype=np.float32))
 
     launcher.launch(_kernel(), (triton.cdiv(n, BLOCK),), x, y, o, n, alpha, BLOCK=BLOCK)
 

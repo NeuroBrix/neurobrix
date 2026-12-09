@@ -36,10 +36,10 @@ import numpy as np
 import torch
 
 from nbxtensor.ops.dispatch import dispatch
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from tools.nbx_torch_bridge import nbx_to_torch
 def _nbx(arr):
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 # (config-id, x.shape, kernel, stride, padding, dilation, ceil_mode)

@@ -2,14 +2,14 @@
 
 Reported by the Mac on 2026-09-26: with NBX_DUMP_RAW set, a triton-sequential
 run died on the first matching op. The loop in graph_executor imported torch
-and called `.detach().cpu()` on an NBXTensor, which has no `.cpu()`. That is an
+and called `.detach().cpu()` on a Tensor, which has no `.cpu()`. That is an
 R33 violation: a diagnostic path in the Triton branch reached the ATen branch.
 The compiled Triton sequence already had an R33-clean mirror, so the same
 capability was written twice and only one copy was right.
 
 Now both Triton loops go through `TritonSequence.nbx_dump_raw`. These tests pin:
 
-  * the brick runs in a child where torch is BLOCKED, on real NBXTensors, and
+  * the brick runs in a child where torch is BLOCKED, on real Tensors, and
     writes each output's exact values (fp32 as is, bf16 widened exactly),
     named `<component>_<tid>.npy` so it pairs with the ATen `.pt`;
   * the triton-sequential loop calls the brick and imports no torch.
@@ -53,14 +53,14 @@ _CHILD = textwrap.dedent('''
 
     import numpy as np
     import neurobrix  # the engine first: it puts its own tree's nbxtensor on the path
-    from nbxtensor.dtype.nbx_dtype import NBXDtype; from nbxtensor.tensor import NBXTensor; from nbxtensor.memory.allocator import DeviceAllocator
+    from nbxtensor import DType; from nbxtensor import Tensor; from nbxtensor.memory.allocator import DeviceAllocator
     from neurobrix.triton.sequence import TritonSequence
     DeviceAllocator.set_device(0)
 
     out_dir = sys.argv[1]
     a = (np.arange(24, dtype=np.float32).reshape(2, 3, 4) - 7.25) / 3.0
-    t32 = NBXTensor.from_numpy(a)
-    t16 = t32.to(NBXDtype.bfloat16)
+    t32 = Tensor.from_numpy(a)
+    t16 = t32.to(DType.bfloat16)
     store = {"attn::out": t32, "mlp:gate/out": t16, "other::x": t32}
     TritonSequence.nbx_dump_raw(out_dir + ":attn,gate", "transformer", "op::7",
                                 list(store), store.get)
@@ -85,7 +85,7 @@ _CHILD = textwrap.dedent('''
 ''')
 
 
-@pytest.mark.skipif(not _gpu(), reason="needs a device the NBXTensor allocator can use")
+@pytest.mark.skipif(not _gpu(), reason="needs a device the Tensor allocator can use")
 def test_the_brick_dumps_exact_values_with_torch_blocked(tmp_path):
     out = tmp_path / "raw"
     out.mkdir()

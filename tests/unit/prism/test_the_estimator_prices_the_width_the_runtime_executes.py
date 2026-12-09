@@ -397,15 +397,15 @@ def test_the_plan_time_contract_is_the_runtime_s_triple():
 
 
 def test_an_nbx_dtype_is_named_by_its_member_not_its_string(monkeypatch):
-    """IntEnum.__str__ is int.__str__ on Python 3.11+ (the Mac's): str(NBXDtype.bfloat16) == "1" there,
+    """IntEnum.__str__ is int.__str__ on Python 3.11+ (the Mac's): str(DType.bfloat16) == "1" there,
     and the pass refused Sana-4K's text encoder at plan time ("unknown dtype name '1'", 2026-09-28 12:16).
     The name is read from the member. RED on 43b307ad: this test forces the 3.11 str() on 3.10."""
     from neurobrix.triton.prism import runtime_widths as RW
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    monkeypatch.setattr(NBXDtype, "__str__", lambda self: str(int(self)))
-    assert str(NBXDtype.bfloat16) == "1"
-    assert RW._nbx_name(NBXDtype.bfloat16) == "bfloat16"
-    assert RW._nbx_name(NBXDtype.float32) == "float32"
+    from nbxtensor import DType
+    monkeypatch.setattr(DType, "__str__", lambda self: str(int(self)))
+    assert str(DType.bfloat16) == "1"
+    assert RW._nbx_name(DType.bfloat16) == "bfloat16"
+    assert RW._nbx_name(DType.float32) == "float32"
 
 
 # ---------------------------------------------------------------------------
@@ -483,7 +483,7 @@ def test_the_mirrors_answer_what_the_engines_execute():
     torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.dtype.engine import DtypeEngine
     from nbxtensor.ops import wrappers as _wr
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from neurobrix.triton.dtype import TritonDtypeEngine
 
     class Fake:
@@ -516,11 +516,11 @@ def test_the_mirrors_answer_what_the_engines_execute():
             prev = _wr.get_activations_fp16_safe()
             _wr.set_activations_fp16_safe(k.safe)
             try:
-                teng = TritonDtypeEngine(getattr(NBXDtype, c), graph_dtype=graph, stores_fp64=False)
+                teng = TritonDtypeEngine(getattr(DType, c), graph_dtype=graph, stores_fp64=False)
                 teng.set_precision_contract(k.safe, k.fp32_op_uids, k.narrow_op_uids)
                 name = op_type.split("::")[-1]
                 got = teng.wrap_op(name, lambda x, *a, **kw: Fake(x.nbx_dtype),
-                                   op_uid="op::0")(Fake(getattr(NBXDtype, c))).nbx_dtype.name
+                                   op_uid="op::0")(Fake(getattr(DType, c))).nbx_dtype.name
             finally:
                 _wr.set_activations_fp16_safe(prev)
             want = _w(_one(op_type, graph=graph), "triton", c=c, bf16=c == "bfloat16",
@@ -671,7 +671,7 @@ def test_a_profile_with_no_device_prices_agreeing_operands_and_refuses_disagreei
     import pytest as _pt
     from neurobrix.pytorch.prism import load_profile
     from nbxtensor.ops.launch_keys import sdpa_operand_dtypes
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     word = load_profile("cpu-only-x86").attention_operands
     assert sdpa_operand_dtypes(D.float16, D.float16, D.float16, alignment=word)[0] == D.float16
     with _pt.raises(ValueError, match="has no device"):

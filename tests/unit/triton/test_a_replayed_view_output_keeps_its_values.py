@@ -12,14 +12,14 @@ scrambled copy. One card. (The hand-over's copies are the library's: the library
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from neurobrix.triton import replay
 
 pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 def _view():
-    base = NBXTensor.from_numpy(np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)).to("cuda:0")
+    base = Tensor.from_numpy(np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)).to("cuda:0")
     v = base.permute(1, 0, 2)                       # [3, 2, 4], not contiguous
     assert not v.is_contiguous()
     return base, v
@@ -28,7 +28,7 @@ def _view():
 def test_the_verify_hash_tells_a_view_from_its_scrambled_copy():
     from types import SimpleNamespace
     base, v = _view()
-    scrambled = NBXTensor.empty((3, 2, 4), v.nbx_dtype, "cuda:0")
+    scrambled = Tensor.empty((3, 2, 4), v.nbx_dtype, "cuda:0")
     from nbxtensor.memory.allocator import DeviceAllocator
     DeviceAllocator.memcpy(scrambled.data_ptr(), v.data_ptr(), v._nbytes, 3)     # the former hand-over
     good = replay._heap_copy(v)

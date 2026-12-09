@@ -15,7 +15,6 @@ non-block distinction is driven by the same BLOCK_RE regex
 partitioning is consistent across native and triton modes.
 """
 
-import mmap
 from pathlib import Path
 from typing import Dict, Optional, Set
 
@@ -33,8 +32,6 @@ from neurobrix.nbx.weight_presence import (   # noqa: F401 — re-exported for t
 )
 import logging
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
-from nbxtensor.memory import pin_host_buffer
-from nbxtensor.memory import arena_layout
 _log = logging.getLogger(__name__)
 
 
@@ -364,38 +361,15 @@ def held_component_weights(piece, cache_path: str, component: str, device_idx: i
     load reads it through `load_component_weights`, which keeps each weight's host bytes in the form its placement reads
     (`keep`, the library's `held_form`); every later load places them from host memory (the library's `place_held`, each
     weight at its target dtype by this engine's rule, `stored_dtype_in_compute`), the container untouched. A piece the
-    plan meant page-locked is page-locked by `page_lock_held` (`HostHeldPieces.page_lock` judges the cap and the
+    plan meant page-locked is page-locked by `nbxtensor.memory.gather_and_pin` (`HostHeldPieces.page_lock` judges the cap and the
     refusal)."""
     if piece.host is not None:
         targets = {key: stored_dtype_in_compute(dtype, compute_dtype) for key, (_, _, dtype) in piece.host.items()}
         return _sf.place_held(piece.host, device_idx, targets, krsc)
     keep: Dict[str, tuple] = {}
     loaded = load_component_weights(cache_path, component, device_idx, compute_dtype, only=only, krsc=krsc, keep=keep)
-    piece.keep(keep, sum(memoryview(raw).nbytes for raw, _, _ in keep.values()), page_lock_held)
+    piece.keep(keep, sum(memoryview(raw).nbytes for raw, _, _ in keep.values()), _nbx_memory.gather_and_pin)
     return loaded
-
-
-def page_lock_held(held: Dict[str, tuple]):
-    """Page-lock a held piece (`held`: {key: (bytes, shape, dtype)}) through the library (`nbxtensor.memory.
-    pin_host_buffer`) and return its named answer: `pinned`, the live pin that keeps the page-locking until the piece
-    drops it, or its `reason` (refused, unsupported, unified memory, no backend), which `HostHeldPieces.page_lock` turns
-    into the pageable path, said once.
-
-    The piece's bytes are gathered into ONE host buffer, laid out as the library lays out an arena (`arena_layout`),
-    and `held` is pointed at its slices (the same bytes; `place_held` reads them as it read the weights' own buffers),
-    so the piece costs one page-locking call, not one per weight — and a weight's own small buffer, sharing its pages
-    with its neighbour's, would be refused as already registered. The buffer is anonymous memory whose pages exist once
-    written (`mmap`, page-aligned); each weight is written into it and its own buffer dropped at once, so the host
-    holds the piece once plus one weight, never twice. Refused, the buffer serves the piece pageable."""
-    sizes = [memoryview(raw).nbytes for raw, _, _ in held.values()]
-    layout = arena_layout(sizes)
-    block = memoryview(mmap.mmap(-1, layout.total_bytes) if layout.total_bytes else bytearray())  # pages zero on use
-    for n, at, key in zip(sizes, layout.offsets, list(held)):
-        raw, shape, dtype = held[key]
-        block[at:at + n] = raw                                # its held form: bytes, one byte per element
-        held[key] = (block[at:at + n], shape, dtype)         # the weight's own buffer goes with its old entry
-        del raw
-    return pin_host_buffer(block)
 
 
 def stored_dtype_in_compute(nbx_dtype, compute_dtype):

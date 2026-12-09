@@ -10,7 +10,7 @@ certified directory keys. This proves it BY NAME, on both engines:
 
   * compiled: every ATen kind the stitch dispatches is outside the census's keyed kinds
     (`derived_census._KEYED_KINDS`, the one list `_op_launches` keys);
-  * Triton: every kernel the NBXTensor methods the stitch calls can reach — walked through the
+  * Triton: every kernel the Tensor methods the stitch calls can reach — walked through the
     source, call by call, inside `neurobrix.kernels` — is a plain `@triton.jit` function, never a
     `triton.runtime.autotuner.Autotuner` (the object the certified directory seeds).
 
@@ -34,7 +34,7 @@ from pathlib import Path
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
 from nbxtensor.ops import axis_slices as AX
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import derived_census as D  # noqa: E402
@@ -88,9 +88,9 @@ def _in_kernels(obj):
 
 
 def _launches(entry_methods):
-    """{kernel name: kernel object} reachable from the NBXTensor methods `entry_methods`."""
+    """{kernel name: kernel object} reachable from the Tensor methods `entry_methods`."""
     seen, kernels = set(), {}
-    stack = [getattr(NBXTensor, m) for m in entry_methods if hasattr(NBXTensor, m)]
+    stack = [getattr(Tensor, m) for m in entry_methods if hasattr(Tensor, m)]
     while stack:
         fn = stack.pop()
         fn = getattr(fn, "__func__", fn)
@@ -114,8 +114,8 @@ def _launches(entry_methods):
                 target = _resolve(f.id, fn, local)
                 if target is not None:
                     stack.append(target)
-            elif isinstance(f, ast.Attribute) and hasattr(NBXTensor, f.attr):
-                stack.append(getattr(NBXTensor, f.attr))
+            elif isinstance(f, ast.Attribute) and hasattr(Tensor, f.attr):
+                stack.append(getattr(Tensor, f.attr))
     return kernels
 
 

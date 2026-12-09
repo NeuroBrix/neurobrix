@@ -40,7 +40,7 @@ def volta(monkeypatch):
 @pytest.mark.needs_gpu_runtime
 def test_the_fma_key_exists_where_the_unit_can_take_the_gemm(volta):
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     assert LK.matrix_unit_takes(D.float16, D.float16, 128)
     assert LK.mm_launches(128, 256, 256, D.float16, D.float16, native_bf16=False)
     assert LK.addmm_launches(128, 256, 256, D.float16, D.float16, D.float16, native_bf16=False)
@@ -51,7 +51,7 @@ def test_the_fma_key_exists_where_the_unit_can_take_the_gemm(volta):
 @pytest.mark.needs_gpu_runtime
 def test_every_row_of_a_unit_keyed_bucket_forms_its_key(volta):
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     mb = LK.bucket_of("M", 100)
     m = LK.gemm_row_representative(mb, D.float16, D.float16, unit_keyed=True)
     assert m == mb and LK.mm_launches(m, 64, 64, D.float16, D.float16, native_bf16=False)[0][1][0] == mb
@@ -162,7 +162,7 @@ def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
     from nbxtensor.ops import _configs as CF
     from nbxtensor.ops.matmul import matmul_kernel
     from neurobrix.triton.kernels import autotune_certify as A
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     from tests.unit._compute_kept import keep_compute
     # the card's own profile, as the CLI binds it — for this test only: left bound, it changed the allocator tests
     # that follow in the directory (their pool read the card's profile, 16 red, 2026-11-04)

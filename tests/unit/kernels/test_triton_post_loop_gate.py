@@ -1,5 +1,5 @@
 """Activation proof of the TRITON post-loop finite gate (R30 mirror of the
-compiled gate): an NBXTensor decoder output holding NaN is refused; a finite
+compiled gate): a Tensor decoder output holding NaN is refused; a finite
 one passes. GPU test — the isfinite/all wrappers are Triton kernels."""
 import math
 
@@ -7,14 +7,14 @@ import numpy as np
 import pytest
 import torch
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from neurobrix.triton.flow.iterative_process import _gate_component_outputs_finite
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU test")
 
 
 def _nbx(values):
-    return NBXTensor.from_numpy(np.ascontiguousarray(np.array(values, dtype=np.float32)))
+    return Tensor.from_numpy(np.ascontiguousarray(np.array(values, dtype=np.float32)))
 
 
 def test_triton_gate_passes_finite_and_refuses_nan():

@@ -9,7 +9,7 @@ import pytest
 pytestmark = pytest.mark.needs_gpu_runtime
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import gpu_backend
 from nbxtensor.backend.capabilities import backend_has_fp64
@@ -37,7 +37,7 @@ def test_small_integer_quotients_are_exact_on_every_backend():
     b = np.full_like(a, 13)
     for name, fn, ref in (("floor", _nbx_elementwise_wrappers.floor_divide_wrapper, np.floor_divide(a, b)),
                           ("trunc", lambda x, y: _nbx_elementwise_wrappers.div(x, y, rounding_mode="trunc"), np.trunc(a / b).astype(np.int64))):
-        out = fn(NBXTensor.from_numpy(a), NBXTensor.from_numpy(b)); DeviceAllocator.device_synchronize()
+        out = fn(Tensor.from_numpy(a), Tensor.from_numpy(b)); DeviceAllocator.device_synchronize()
         got = out.numpy().astype(np.int64)
         assert np.array_equal(got, ref), f"{name}: {int((got != ref).sum())} wrong quotients of {a.size}"
 
@@ -51,14 +51,14 @@ def test_integer_quotients_are_exact_at_every_magnitude_and_sign(dtype):
     hi = (1 << 40) if dtype == np.int64 else (1 << 30)
     a = rng.integers(-hi, hi, 20000).astype(dtype)
     b = (rng.integers(1, 5000, 20000) * rng.choice([-1, 1], 20000)).astype(dtype)
-    A, B = NBXTensor.from_numpy(a), NBXTensor.from_numpy(b)
+    A, B = Tensor.from_numpy(a), Tensor.from_numpy(b)
     floor = np.floor_divide(a, b)
     trunc = (np.sign(a) * np.sign(b) * (np.abs(a) // np.abs(b))).astype(dtype)
     for name, got, ref in (("floor", _nbx_elementwise_wrappers.floor_divide_wrapper(A, B), floor),
                            ("trunc", _nbx_elementwise_wrappers.div(A, B, rounding_mode="trunc"), trunc),
                            ("floor by -7", _nbx_elementwise_wrappers.floor_divide_wrapper(A, -7), np.floor_divide(a, -7)),
-                           ("floor by a row", _nbx_elementwise_wrappers.floor_divide_wrapper(NBXTensor.from_numpy(a.reshape(100, 200)),
-                                                                     NBXTensor.from_numpy(b[:200])),
+                           ("floor by a row", _nbx_elementwise_wrappers.floor_divide_wrapper(Tensor.from_numpy(a.reshape(100, 200)),
+                                                                     Tensor.from_numpy(b[:200])),
                             np.floor_divide(a.reshape(100, 200), b[:200]))):
         DeviceAllocator.device_synchronize()
         g = got.numpy()
@@ -70,4 +70,4 @@ def test_an_integer_tensor_widened_beside_a_float_is_refused_by_name_above_2_24_
     if backend_has_fp64():
         pytest.skip("the backend has float64: no refusal on its path")
     with pytest.raises(RuntimeError, match="2\\^24"):
-        W._int_division_widening_dtype(NBXTensor.from_numpy(np.array([1 << 25, 3, 5], dtype=np.int64)), 2.0)
+        W._int_division_widening_dtype(Tensor.from_numpy(np.array([1 << 25, 3, 5], dtype=np.int64)), 2.0)

@@ -38,16 +38,6 @@ from nbxtensor.io import cold_read_gbps as storage_read_gbps, evict  # noqa: E40
 from nbxtensor import device as _nbx_device, errors as _nbx_errors
 
 
-def copies(*args, **kwargs):
-    """Measure device copy bandwidth via the library's public device_measure door."""
-    return _nbx_device.device_measure().copies(*args, **kwargs)
-
-
-def matmul_tflops(*args, **kwargs):
-    """Measure square GEMM TFLOP/s via the library's public device_measure door."""
-    return _nbx_device.device_measure().matmul_tflops(*args, **kwargs)
-
-
 def matmul_tflops_for_engine(
     dtype: str,
     sizes: Sequence[int],
@@ -61,7 +51,7 @@ def matmul_tflops_for_engine(
             f"matmul_tflops_for_engine: engine {engine!r} is the PyTorch branch's, measured by its own Prism "
             "(neurobrix.pytorch.prism.facts_probe); the Triton Prism measures the Triton engine"
         )
-    return matmul_tflops(dtype, sizes, warmup, rep)
+    return _nbx_device.device_measure().matmul_tflops(dtype, sizes, warmup, rep)
 
 
 def gemv_gbps(dtype: str, engine: str, k: int, n: int, reps: int) -> float:
@@ -195,7 +185,7 @@ def ruled_chunk(device: int, memory_mb) -> Optional[int]:
     if not memory_mb:
         return None
     from nbxtensor.memory import chunk_rule
-    return chunk_rule.vmm_chunk_bytes(int(device), int(memory_mb) * chunk_rule.MiB)
+    return chunk_rule.vmm_chunk_bytes(int(device), int(memory_mb) << 20)   # MB -> bytes: the unit, not a library fact
 
 
 def sweep_chunk(device: int, reps: int, ks: Sequence[int],

@@ -34,26 +34,26 @@ def test_the_compiled_head_casts_the_hidden_row_never_the_weight(monkeypatch):
 
 @pytest.mark.usefixtures("needs_device")
 def test_the_triton_head_casts_the_hidden_row_never_the_weight(monkeypatch):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import DType
+    from nbxtensor import Tensor
     from neurobrix.triton.flow.vlm import TritonVLMEngine
 
     w_np = np.random.RandomState(0).randn(64, 16).astype(np.float16)
     h_np = np.random.RandomState(1).randn(1, 1, 16).astype(np.float32)
-    weight = NBXTensor.from_numpy(w_np).to("cuda:0")
-    hidden = NBXTensor.from_numpy(h_np).to("cuda:0")
+    weight = Tensor.from_numpy(w_np).to("cuda:0")
+    hidden = Tensor.from_numpy(h_np).to("cuda:0")
     cast = []
-    real_to = NBXTensor.to
+    real_to = Tensor.to
 
     def spy(self, *a, **k):
-        if tuple(self.shape) == tuple(weight.shape) and any(x == NBXDtype.float32 for x in a):
+        if tuple(self.shape) == tuple(weight.shape) and any(x == DType.float32 for x in a):
             cast.append(a)
         return real_to(self, *a, **k)
 
-    monkeypatch.setattr(NBXTensor, "to", spy)
+    monkeypatch.setattr(Tensor, "to", spy)
     eng = TritonVLMEngine.__new__(TritonVLMEngine)
     logits = eng._compute_logits(hidden, weight, "embed", None)
     assert cast == [], "the head weight was cast to float32"
-    assert logits._dtype == NBXDtype.float32 and tuple(logits.shape) == (1, 1, 64)
+    assert logits._dtype == DType.float32 and tuple(logits.shape) == (1, 1, 64)
     ref = h_np.reshape(1, 16).astype(np.float16).astype(np.float32) @ w_np.astype(np.float32).T
     assert np.allclose(logits.to_cpu().numpy().reshape(1, 64), ref, atol=2e-2, rtol=2e-2)

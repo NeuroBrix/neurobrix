@@ -60,12 +60,12 @@ def _measure(fn):
 
 
 def _x(shape, dtype, transpose=False):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import DType
+    from nbxtensor import Tensor
     a = np.random.default_rng(0).standard_normal(shape).astype(np.float32)
-    t = NBXTensor.from_numpy(a)
+    t = Tensor.from_numpy(a)
     if dtype != "float32":
-        t = t.to(getattr(NBXDtype, dtype))
+        t = t.to(getattr(DType, dtype))
     return t.transpose(0, 1) if transpose else t
 
 

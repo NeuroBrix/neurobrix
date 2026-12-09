@@ -20,7 +20,7 @@ import pytest
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _no_gpu_reason():
@@ -52,7 +52,7 @@ def _profile():
 
 
 def _nb(x):
-    return NBXTensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
 
 
 def _per_row(got, ref):
@@ -152,7 +152,7 @@ def test_a_bfloat16_operand_through_the_split_rounds_to_the_oracle(monkeypatch):
     sum, not with its result; first measurement 2026-10-12: 0.010 % off, max exactly 2.00 'ulp' — the gate's ulp
     constant was 2^-8 where bfloat16's spacing is 2^-7, so a one-ulp element read as two). An fp16-level inside would put half the elements off. The FMA path on the
     same inputs is held to the same bound."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from nbxtensor.dtype.convert import bf16_bits_to_f32 as bf16_carrier_to_float32, f32_to_bf16_bits as float32_to_bf16_bits
 
     def bf16(x):
@@ -162,10 +162,10 @@ def test_a_bfloat16_operand_through_the_split_rounds_to_the_oracle(monkeypatch):
     M, K, N = 512, 1024, 256
     a = bf16(rng.standard_normal((M, K)))
     w = bf16(rng.standard_normal((K, N)) / np.sqrt(K))
-    A, Wb = _nb(a.astype(np.float32)).to(NBXDtype.bfloat16), _nb(w.astype(np.float32)).to(NBXDtype.bfloat16)
+    A, Wb = _nb(a.astype(np.float32)).to(DType.bfloat16), _nb(w.astype(np.float32)).to(DType.bfloat16)
     ref = a @ w
     uncancelled = np.abs(a) @ np.abs(w)
-    split, flags, fma = _both(lambda: _nbx_linalg_wrappers.mm(A, Wb).to(NBXDtype.float32), monkeypatch)
+    split, flags, fma = _both(lambda: _nbx_linalg_wrappers.mm(A, Wb).to(DType.float32), monkeypatch)
     assert flags == (True, True)
     for name, got in (("split", split), ("FMA", fma)):
         off = np.abs(got - bf16(ref))

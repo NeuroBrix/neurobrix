@@ -29,10 +29,10 @@ def _oracle(x, gates, ups, downs, ids, wts):
 @pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
 def test_the_half_band_is_the_routed_swiglu_sum(dtype, monkeypatch):
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from neurobrix.triton import moe
-    nbx = {"float16": NBXDtype.float16, "bfloat16": NBXDtype.bfloat16}[dtype]
+    nbx = {"float16": DType.float16, "bfloat16": DType.bfloat16}[dtype]
     rng = np.random.default_rng(7)
     E, K, N, top_k = 6, 512, 192, 4
     gates = [rng.standard_normal((N, K)).astype(np.float32) * 0.05 for _ in range(E)]
@@ -43,9 +43,9 @@ def test_the_half_band_is_the_routed_swiglu_sum(dtype, monkeypatch):
     wts = np.array([[0.4, 0.3, 0.2, 0.1]], dtype=np.float32)
 
     def dev(a, dt):
-        return NBXTensor.from_numpy(a).to(dt).to("cuda:0")
+        return Tensor.from_numpy(a).to(dt).to("cuda:0")
     half = lambda a: dev(a, nbx)                                        # noqa: E731
-    rounded = lambda ws: [half(w).to(NBXDtype.float32).numpy() for w in ws]  # noqa: E731
+    rounded = lambda ws: [half(w).to(DType.float32).numpy() for w in ws]  # noqa: E731
     used = []
     import nbxtensor.ops.moe_wrappers as band
     real = band.moe_decode_vec_half_pass
@@ -57,10 +57,10 @@ def test_the_half_band_is_the_routed_swiglu_sum(dtype, monkeypatch):
     out = moe.execute_moe_fused(
         None, half(x), [half(g) for g in gates], [half(u) for u in ups], [half(d) for d in downs],
         top_k=top_k, num_experts=E, cache_key=f"half_band_{dtype}",
-        topk_indices=dev(ids, NBXDtype.int64), topk_weights=dev(wts, NBXDtype.float32))
+        topk_indices=dev(ids, DType.int64), topk_weights=dev(wts, DType.float32))
     assert used, "the decode token did not take the half SIMT band"
-    ref = _oracle(half(x).to(NBXDtype.float32).numpy()[0], rounded(gates), rounded(ups), rounded(downs),
-                  ids[0], half(wts).to(NBXDtype.float32).numpy()[0])
-    got = out.to(NBXDtype.float32).numpy().reshape(-1).astype(np.float64)
+    ref = _oracle(half(x).to(DType.float32).numpy()[0], rounded(gates), rounded(ups), rounded(downs),
+                  ids[0], half(wts).to(DType.float32).numpy()[0])
+    got = out.to(DType.float32).numpy().reshape(-1).astype(np.float64)
     err = np.abs(got - ref).max() / np.abs(ref).max()
     assert err < (2e-3 if dtype == "float16" else 1.6e-2), err

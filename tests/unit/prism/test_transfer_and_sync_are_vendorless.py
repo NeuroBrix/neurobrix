@@ -1,6 +1,6 @@
 """Two guards whose failure was worse than "does not support Apple".
 
-`ExecutionStrategy.transfer_tensor` matched only `"cuda:"` on the NBXTensor
+`ExecutionStrategy.transfer_tensor` matched only `"cuda:"` on the Tensor
 path and sent everything else to the `else` branch, which returns
 `tensor.to_cpu()`. Asked to move a tensor to `mps:0` or `hip:0`, it moved it
 to the HOST — silently, and in the wrong direction. An unrecognised device now
@@ -25,7 +25,7 @@ from neurobrix.triton.strategies.base import ExecutionStrategy
 
 
 class _NBX:
-    """Duck-types NBXTensor: to_cuda / to_cpu / _device."""
+    """Duck-types Tensor: to_cuda / to_cpu / _device."""
 
     def __init__(self):
         self._device = "cuda"

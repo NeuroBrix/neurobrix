@@ -17,7 +17,7 @@ are present, AND they agree with the text. A carried number that drifts from the
 printed one is worse than no carried number, because both look authoritative.
 
 Injection that turns this red: drop the keyword arguments from the `raise
-DeviceOOMError(...)` in `alloc_device` and keep the message.
+OutOfDeviceMemory(...)` in `alloc_device` and keep the message.
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ import re
 
 import pytest
 
-from nbxtensor.memory.allocator import DeviceAllocator, DeviceOOMError
+from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.errors import OutOfDeviceMemory
 import nbxtensor.backend.runtime as _nbx_runtime  # the module the moved names live in (M2 cut of tensor.py)
 
 
@@ -60,7 +61,7 @@ def test_the_refusal_carries_requested_live_cached_and_driver_free():
     # Four times the card's total: refused by the driver immediately, so this
     # allocates nothing and puts no pressure on anything else using the card.
     want = _TOTAL * 4
-    with pytest.raises(DeviceOOMError) as e:
+    with pytest.raises(OutOfDeviceMemory) as e:
         DeviceAllocator.alloc_device(want)
     oom = e.value
 
@@ -131,7 +132,7 @@ def test_an_unanswerable_driver_reads_as_none_and_never_as_zero():
 
     _nbx_runtime.gpu_runtime = lambda *a, **k: _NoMemInfo(real_runtime())
     try:
-        with pytest.raises(DeviceOOMError) as e:
+        with pytest.raises(OutOfDeviceMemory) as e:
             DeviceAllocator.alloc_device(_TOTAL * 4)
     finally:
         _nbx_runtime.gpu_runtime = real_runtime

@@ -20,16 +20,17 @@ from nbxtensor.ops import autotune_certified as C
 from neurobrix.triton.kernels import autotune_certify as A
 from nbxtensor.ops import autotune_harness as H
 from nbxtensor.backend.host_memory import memory_state
+from nbxtensor.backend.device_facts import memory_gb
 
 A._bind_hardware_profile()
-klass = C.memory_gb(A._certifying_device()["memory_mb"])
+klass = memory_gb(A._certifying_device()["memory_mb"])
 gen = C.proof_backend({"backend": A._backend()})
 vendor, profile = C.active_profile()
 rows = T.read(T.table_path(vendor, profile, klass, root=tree / "src" / "neurobrix" / "config" / "census"))
 import ast
-from nbxtensor.ops import autotune_cache as atc
+from nbxtensor import tuning
 from one_name import cli_name  # noqa: E402  (the one name a command line passes; tools/one_name.py)
-tuners = dict(atc._autotuners())
+tuners = tuning.autotuners()
 per = {}
 def covered(r):
     # the certifier's own path (`_certify_loop`): the key's output dtype names its file, read once per pass

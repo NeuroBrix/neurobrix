@@ -248,12 +248,12 @@ def test_a_streamed_pricing_reloads_the_smallest_component_of_each_unstated_stor
 
 
 def test_the_reload_counts_an_nbxtensor_s_bytes():
-    """Flex.1-alpha triton, 2026-11-04: `_weights_bytes` took `nbytes` first, a METHOD on NBXTensor (ATen's API), and died
+    """Flex.1-alpha triton, 2026-11-04: `_weights_bytes` took `nbytes` first, a METHOD on Tensor (ATen's API), and died
     on int(method) at the first streamed reload. What this would do if the order came back: TypeError — RED."""
     from neurobrix.triton.strategies import layer_streaming as LS
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.dtype.nbx_dtype import parse_dtype
-    ex = type("E", (), {"_weights": {"w": NBXTensor.zeros((4, 8), parse_dtype("float32"), "cpu"), "none": None}})()
+    ex = type("E", (), {"_weights": {"w": Tensor.zeros((4, 8), parse_dtype("float32"), "cpu"), "none": None}})()
     assert LS._weights_bytes(ex) == 4 * 8 * 4
 
 
@@ -262,10 +262,10 @@ def test_the_reload_counts_a_zero_size_nbxtensor_as_zero():
     METHOD and 0.6.3's first launch from PyPI died on int(method) in the arena probe's reload (2026-11-09). Red if a
     count of 0 is read as absent."""
     from neurobrix.triton.strategies import layer_streaming as LS
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.dtype.nbx_dtype import parse_dtype
     f32 = parse_dtype("float32")
-    ex = type("E", (), {"_weights": {"w": NBXTensor.zeros((4, 8), f32, "cpu"), "c": NBXTensor.zeros((0,), f32, "cpu"),
+    ex = type("E", (), {"_weights": {"w": Tensor.zeros((4, 8), f32, "cpu"), "c": Tensor.zeros((0,), f32, "cpu"),
                                      "_arenas": {0: object()}}})()       # the arenas the weights are views of: not counted
     assert LS._weights_bytes(ex) == 4 * 8 * 4
 

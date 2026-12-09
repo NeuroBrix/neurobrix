@@ -165,8 +165,8 @@ def _run(q, k, v, mask=None, unit=True, dtype=None):
     (bfloat16: the values must already be bf16-representable), the output read back through float32."""
     from nbxtensor.ops import wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     taken = []
     real_flash, real_route, real_unit = _nbx_attention_wrappers._flash_m8n8k4, W._lk.sdpa_route, W._lk.unit_flash
     _nbx_attention_wrappers._flash_m8n8k4 = lambda *a, **kw: (taken.append(kw.get("split")), real_flash(*a, **kw))[1]
@@ -175,14 +175,14 @@ def _run(q, k, v, mask=None, unit=True, dtype=None):
         W._lk.unit_flash = lambda *a, **kw: None
 
     def nb(x):
-        t = NBXTensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
+        t = Tensor.from_numpy(np.ascontiguousarray(x)).to("cuda:0")
         return t.to(dtype) if dtype is not None else t
     try:
         kw = {"attn_mask": nb(mask)} if mask is not None else {}
         out = _nbx_attention_wrappers.scaled_dot_product_attention_wrapper(nb(q), nb(k), nb(v), k_pre_transposed=False, **kw)
         if dtype is not None:
             assert out.nbx_dtype == dtype, f"the output is {out.nbx_dtype}, not the operands' {dtype}"
-            out = out.to(NBXDtype.float32)
+            out = out.to(DType.float32)
         return out.numpy().astype(np.float64), (taken[0] if taken else None)
     finally:
         _nbx_attention_wrappers._flash_m8n8k4, W._lk.sdpa_route, W._lk.unit_flash = real_flash, real_route, real_unit
@@ -194,8 +194,8 @@ def _gate(q, k, v, mask=None, bias=0.0, rows=None, conditioned=True):
     ref = _oracle_rows(q, k, v, rows, bias, 1.0 / np.sqrt(D))
     split, how = _run(q, k, v, mask)
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
-    if LK.unit_flash(D, NBXDtype.float32, NBXDtype.float32, NBXDtype.float32) is None:
+    from nbxtensor import DType
+    if LK.unit_flash(D, DType.float32, DType.float32, DType.float32) is None:
         # the profile declares no unit row at this head dim on this card (volta past 160: no certified tile fits once
         # compiled): the fp32 attention runs the FMA flash, held to the same oracle
         assert how is None, "the unit's split flash ran at a head dim its profile declares no row for"
@@ -269,7 +269,7 @@ def test_a_bfloat16_attention_through_the_split_is_fp32_level_inside(L, D):
     so about half its elements differ from the correctly rounded oracle (measured 2026-10-12: 51.6 %, max 478 ulp of a
     cancelling element's binade). It is held to THAT inside: one ulp plus 2^-8 of the uncancelled sum, no fraction
     clause. The split path is the one that is fp32-level inside."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     rng = np.random.default_rng(L + D)
     q32, k32, v32 = (rng.standard_normal((1, 2, L, D)).astype(np.float32) for _ in range(3))
     q, k, v = (_bf16_round(x).astype(np.float32) for x in (q32, k32, v32))     # the bf16 values, exactly
@@ -277,7 +277,7 @@ def test_a_bfloat16_attention_through_the_split_is_fp32_level_inside(L, D):
     ref = _oracle_rows(q, k, v, rows, 0.0, 1.0 / np.sqrt(D))
     uncancelled = _oracle_rows(q, k, np.abs(v), rows, 0.0, 1.0 / np.sqrt(D))   # same p, |v|: the sum before cancellation
     for unit in (True, False):
-        got, how = _run(q, k, v, unit=unit, dtype=NBXDtype.bfloat16)
+        got, how = _run(q, k, v, unit=unit, dtype=DType.bfloat16)
         assert (how is True) if unit else (how is None)
         g = got[:, :, rows]
         off = np.abs(g - _bf16_round(ref))

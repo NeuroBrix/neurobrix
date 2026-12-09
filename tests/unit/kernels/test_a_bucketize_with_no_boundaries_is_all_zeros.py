@@ -9,7 +9,7 @@ fail on Metal; every case checks numpy's searchsorted, which bucketize is.
 import numpy as np
 import pytest
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 @pytest.mark.parametrize("right", [False, True])
@@ -18,5 +18,5 @@ def test_bucketize_answers_as_searchsorted(nb, right):
     from nbxtensor.ops.index_wrappers import bucketize_wrapper
     x = np.arange(784, dtype=np.int64)
     b = np.sort(np.random.default_rng(nb).choice(784, size=nb, replace=False)).astype(np.int64)
-    got = bucketize_wrapper(NBXTensor.from_numpy(x), NBXTensor.from_numpy(b), right=right).numpy()
+    got = bucketize_wrapper(Tensor.from_numpy(x), Tensor.from_numpy(b), right=right).numpy()
     np.testing.assert_array_equal(got, np.searchsorted(b, x, side="right" if right else "left"))

@@ -54,10 +54,10 @@ from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the f
 from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType
+from nbxtensor import Tensor
 
-_NP = {NBXDtype.float32: (np.float32, 4), NBXDtype.float16: (np.float16, 2)}
+_NP = {DType.float32: (np.float32, 4), DType.float16: (np.float16, 2)}
 
 
 def _has_gpu() -> bool:
@@ -77,7 +77,7 @@ def _d2h(t):
 
 
 def _rand(shape, seed, dt=np.float16):
-    return NBXTensor.from_numpy(
+    return Tensor.from_numpy(
         np.random.default_rng(seed).standard_normal(shape).astype(dt))
 
 
@@ -212,15 +212,15 @@ def test_grouped_gqa_masking_branches(case, one_store_route) -> None:
     elif case == "mask2d":
         m = np.zeros((T_q, T_k), dtype=np.float32)
         m[:, T_k // 2:] = -np.inf
-        mask = NBXTensor.from_numpy(m)
+        mask = Tensor.from_numpy(m)
     elif case == "mask4d":
         m = np.zeros((B, H, T_q, T_k), dtype=np.float32)
         m[:, :, :, T_k - 3:] = -np.inf
-        mask = NBXTensor.from_numpy(m)
+        mask = Tensor.from_numpy(m)
     elif case == "fully_masked":
         m = np.zeros((T_q, T_k), dtype=np.float32)
         m[0, :] = -np.inf
-        mask = NBXTensor.from_numpy(m)
+        mask = Tensor.from_numpy(m)
 
     out, refusal = _attention_or_named_refusal(q, k, v, attn_mask=mask,
                                                is_causal=causal)

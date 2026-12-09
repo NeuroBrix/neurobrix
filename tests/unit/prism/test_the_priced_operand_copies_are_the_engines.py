@@ -70,7 +70,7 @@ def _spied(wrap, args):
 def _dtype(x):
     d = getattr(x, "dtype", None)
     name = str(getattr(d, "name", None) or d).replace("torch.", "")
-    return {"fp16": "float16", "fp32": "float32", "bf16": "bfloat16"}.get(name, name)     # NBXDtype's short names
+    return {"fp16": "float16", "fp32": "float32", "bf16": "bfloat16"}.get(name, name)     # DType's short names
 
 
 @pytest.mark.parametrize("op_type,dtypes,same", CASES, ids=[f"{c[0]}:{'/'.join(c[1])}{':same' if c[2] else ''}"
@@ -103,20 +103,20 @@ def _cuda() -> bool:
         return False
 
 
-@pytest.mark.skipif(not _cuda(), reason="the Triton wrappers' copies are NBXTensors on a device")
+@pytest.mark.skipif(not _cuda(), reason="the Triton wrappers' copies are Tensors on a device")
 @pytest.mark.parametrize("engine", ["triton", "triton_sequential"])
 @pytest.mark.parametrize("op_type,dtypes,same", [c for c in CASES if c[0] not in ("aten::mm", "aten::bmm")],
                          ids=[f"{c[0]}:{'/'.join(c[1])}{':same' if c[2] else ''}" for c in CASES
                               if c[0] not in ("aten::mm", "aten::bmm")])
 def test_the_triton_engine_s_copies_are_priced(op_type, dtypes, same, engine):
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import Tensor
+    from nbxtensor import DType
     from neurobrix.triton.dtype import TritonDtypeEngine
-    eng = TritonDtypeEngine(NBXDtype.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
+    eng = TritonDtypeEngine(DType.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
 
     def nbx(d):
-        return NBXTensor.from_numpy(np.zeros((4, 4), dtype=np.float32)).to_cuda().to(NBXDtype[d])
+        return Tensor.from_numpy(np.zeros((4, 4), dtype=np.float32)).to_cuda().to(DType[d])
     if same:
         t = nbx(dtypes[0])
         args = (t, t)

@@ -39,7 +39,7 @@ def _engine(executor, plan):
 
 
 def test_a_request_runs_with_the_recovery_armed_for_its_engine():
-    from nbxtensor.memory.allocator import DeviceOOMError
+    from nbxtensor.errors import OutOfDeviceMemory
     p = _plan("single_gpu", "eager")
     ex = _Executor(p)
     e = _engine(ex, p)
@@ -49,8 +49,8 @@ def test_a_request_runs_with_the_recovery_armed_for_its_engine():
     assert armed.is_device_oom(RuntimeError("Failed at op 12").with_traceback(None)) is False
     try:
         try:
-            raise DeviceOOMError("out of memory")
-        except DeviceOOMError as oom:
+            raise OutOfDeviceMemory("out of memory")
+        except OutOfDeviceMemory as oom:
             raise RuntimeError("Failed at op 12") from oom
     except RuntimeError as chained:
         assert armed.is_device_oom(chained)

@@ -498,7 +498,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: vlm flow assembled an empty context "
                 "(no prompt tokens and no modality embeds).")
-        context_embeds = (Tensor.cat(parts, dim=1)
+        context_embeds = (nbxtensor.cat(parts, dim=1)
                           if len(parts) > 1 else parts[0])
 
         # Visual spans get the 3-D grid planes with a temporal scale;
@@ -639,7 +639,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = Tensor.cat([context_embeds, token_embed],
+            context_embeds = nbxtensor.cat([context_embeds, token_embed],
                                            dim=1)
             if os.environ.get("NBX_VLM_STEP_SYNC"):
                 # Binary race probe: force the flow's async tail (logits
@@ -672,7 +672,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: --mode audio on a build without "
                     "topology.flow.speech (P-OMNI-GEN speech leg).")
-            _tap = _joined_tap(_tap_rows, Tensor.cat)
+            _tap = _joined_tap(_tap_rows, nbxtensor.cat)
             from neurobrix.triton.flow.speech import SpeechLeg
             SpeechLeg(self).run({
                 "input_ids": (list(prefix_ids)
@@ -725,7 +725,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         from neurobrix.triton.flow.speech_cfm import SpeechCFMLeg
         SpeechCFMLeg(self).run({
             "full_ids": list(ids) + list(generated_ids),
-            "lm_hidden": kept_rows.joined(Tensor.cat),
+            "lm_hidden": kept_rows.joined(nbxtensor.cat),
             **extra,
         })
 
@@ -1072,7 +1072,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = Tensor.cat([context_embeds, token_embed],
+            context_embeds = nbxtensor.cat([context_embeds, token_embed],
                                            dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
@@ -1577,7 +1577,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             token_embed = self._embed_ids([next_token], embed_weight, dtype)
-            context_embeds = Tensor.cat([context_embeds, token_embed],
+            context_embeds = nbxtensor.cat([context_embeds, token_embed],
                                            dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "

@@ -64,9 +64,9 @@ def test_a_tensor_that_needs_grad_is_taken_as_its_values():
 
 def test_what_is_not_a_foreign_tensor_passes_through():
     from neurobrix.kernels.torch_interop import torch_to_nbx
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     _device()
-    n = NBXTensor.from_numpy(np.ones(2, dtype=np.float32))
+    n = Tensor.from_numpy(np.ones(2, dtype=np.float32))
     assert torch_to_nbx(None) is None and torch_to_nbx(n) is n and torch_to_nbx(7) == 7
 
 
@@ -79,11 +79,11 @@ def test_no_flow_carries_a_conversion_of_its_own():
         assert not hasattr(module, name), f"{module.__name__}.{name} is back"
 
 def test_a_strided_view_leaves_for_torch_as_the_values_it_shows():
-    """The reverse crossing (`nbx_to_torch`): a transposed NBXTensor view arrives in torch in the order it shows. On a
+    """The reverse crossing (`nbx_to_torch`): a transposed Tensor view arrives in torch in the order it shows. On a
     backend whose torch shares the device heap it was copied from its buffer as-is (the audit, row 93)."""
     from tools.nbx_torch_bridge import nbx_to_torch
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     _device()
     a = np.arange(12, dtype=np.float32).reshape(3, 4)
-    view = NBXTensor.from_numpy(a).t()
+    view = Tensor.from_numpy(a).t()
     assert np.array_equal(nbx_to_torch(view).cpu().numpy(), a.T)

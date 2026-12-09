@@ -22,7 +22,7 @@ def test_a_sticky_error_stops_the_run_and_names_the_key():
 
 def test_an_ordinary_failure_is_counted_and_the_run_goes_on():
     summary = {"failed": 0}
-    assert after_key_failure(RuntimeError("DeviceOOMError: 8 GiB requested, 5 GiB free"), summary, "k", lambda *a: None) is False
+    assert after_key_failure(RuntimeError("OutOfDeviceMemory: 8 GiB requested, 5 GiB free"), summary, "k", lambda *a: None) is False
     assert summary["failed"] == 1 and "aborted" not in summary
 
 

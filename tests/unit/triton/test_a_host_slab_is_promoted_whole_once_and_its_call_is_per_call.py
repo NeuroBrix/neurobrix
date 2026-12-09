@@ -18,7 +18,7 @@ import numpy as np
 import neurobrix  # the engine first: it puts its own tree's nbxtensor on the path
 import nbxtensor.tensor as NT
 import nbxtensor.memory.allocator as _nbx_allocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype; from nbxtensor.tensor import NBXTensor
+from nbxtensor import DType; from nbxtensor import Tensor
 calls = []
 keep = []
 def malloc(nbytes, dev_idx=None):
@@ -37,7 +37,7 @@ E, H, F = 4, 6, 3
 src = np.arange(E * H * 2 * F, dtype=np.float16).reshape(E, H, 2 * F)
 
 def host(shape):
-    t = NBXTensor.empty_cpu(shape, NBXDtype.float16)
+    t = Tensor.empty_cpu(shape, DType.float16)
     a = np.arange(int(np.prod(shape)), dtype=np.float16).reshape(shape)
     ctypes.memmove(t.data_ptr(), a.ctypes.data, a.nbytes)
     return t
@@ -66,8 +66,8 @@ seen = []
 def fake_exec(**kw):
     seen.append(kw.get("weights_per_call")); return None
 M.execute_moe_fused = fake_exec
-hs = NBXTensor.empty((5, H), "float16", 0)
-gs = NBXTensor.empty((5, E), "float32", 0)
+hs = Tensor.empty((5, H), "float16", 0)
+gs = Tensor.empty((5, E), "float32", 0)
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 ex = GraphExecutor.__new__(GraphExecutor)
 ex._execute_moe_fused_triton_sequential(attrs, {"in": host((E, H, 2 * F)), "out": host((E, F, H)), "h": hs, "gs": gs})

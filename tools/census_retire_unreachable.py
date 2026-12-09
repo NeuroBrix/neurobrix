@@ -75,8 +75,8 @@ def failed_from_logs(paths, census: dict) -> dict:
     sys.path.insert(0, str(REPO / "src"))
     import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
-    from nbxtensor.ops import autotune_cache as atc
-    tuners = dict(atc._autotuners())
+    from nbxtensor import tuning
+    tuners = tuning.autotuners()
     out = {}
     wanted = []
     for p in paths:
@@ -230,8 +230,8 @@ def main() -> int:
         ap.error("--from-log is required (or --certified-dir with --table)")
     if args.census is None:
         sys.path.insert(0, str(REPO / "src"))
-        from nbxtensor.ops import autotune_cache as atc
-        args.census = atc._artifact_path()
+        from nbxtensor import tuning
+        args.census = tuning.autotune_cache().artifact_path()
     census_path = Path(args.census)
     if not census_path.exists():
         print(f"REFUSED: no census at {census_path}", file=sys.stderr)

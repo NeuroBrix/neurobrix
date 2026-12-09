@@ -40,6 +40,7 @@ def test_importing_the_triton_twin_loads_no_pytorch_module():
 def test_a_name_the_common_resolver_forwards_on_a_triton_run_loads_no_pytorch_module():
     body = ("from neurobrix import branch_door\n"
             "import neurobrix.core.runtime.setup_resolver as R\n"
+            "branch_door.choose('triton')\n"               # a Triton run, by name: no default depends on a card in sight
             "assert branch_door.side() == 'triton'\n"
             "R._resolve_triton_plan")                       # a name only the twin defines: read through the forward
     assert _pytorch_modules_after(body) == []

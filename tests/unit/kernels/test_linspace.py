@@ -2,7 +2,7 @@
 
 Regression guard for P-CORRECTNESS-SILENT-FAILURES D1:
 `nbxtensor.ops.dispatch._create_linspace` used to return an
-UNINITIALISED `NBXTensor.empty` (it imported `fill_kernel` but never
+UNINITIALISED `Tensor.empty` (it imported `fill_kernel` but never
 called any kernel), so every `aten::linspace` in a `--triton` /
 `--triton-sequential` DAG silently produced random memory. This test
 compares the wired kernel against `torch.linspace` bit-exactly.
@@ -38,16 +38,16 @@ except ModuleNotFoundError:  # script-mode under the pytest-less GPU runtime ven
 import torch
 
 from nbxtensor.ops.dispatch import _create_linspace
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from tools.nbx_torch_bridge import nbx_to_torch
-# (NBXDtype, torch dtype, exact?) — fp32 is bit-exact vs torch; fp16/bf16
+# (DType, torch dtype, exact?) — fp32 is bit-exact vs torch; fp16/bf16
 # use a 1-ULP tolerance because the bidirectional FlagGems kernel and
 # torch.linspace round interior points on different accumulation paths
 # (endpoints stay exact in both — asserted separately below).
 _DTYPES = [
-    (NBXDtype.float32, torch.float32, True),
-    (NBXDtype.float16, torch.float16, False),
-    (NBXDtype.bfloat16, torch.bfloat16, False),
+    (DType.float32, torch.float32, True),
+    (DType.float16, torch.float16, False),
+    (DType.bfloat16, torch.bfloat16, False),
 ]
 _SIZES = [1, 2, 50, 10000]
 # (start, end): an increasing and a decreasing range that straddles 0.
@@ -58,7 +58,7 @@ _ULP = {torch.float16: 2 ** -10, torch.bfloat16: 2 ** -7, torch.float32: 0.0}
 
 
 def _run(start: float, end: float, steps: int,
-         nbx_dt: NBXDtype, torch_dt: torch.dtype):
+         nbx_dt: DType, torch_dt: torch.dtype):
     out = _create_linspace(start, end, steps, dtype=nbx_dt, device="cuda")
     got = nbx_to_torch(out).reshape(-1)
     ref = torch.linspace(start, end, steps, dtype=torch_dt, device="cuda")

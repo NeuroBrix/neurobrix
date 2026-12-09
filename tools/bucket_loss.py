@@ -160,7 +160,7 @@ def _synth(rng, shape, dtype):
     """A synthetic operand in `dtype`, including the one numpy cannot express.
 
     numpy has no bfloat16. The engine carries bf16 as its BITS in a uint16 container
-    (`NBXTensor.from_numpy(arr, dtype=NBXDtype.bfloat16)` declares what the bits ARE and
+    (`Tensor.from_numpy(arr, dtype=DType.bfloat16)` declares what the bits ARE and
     never converts), so a bf16 sweep builds fp32 values and rounds them to bf16 the way the
     hardware does — round-to-nearest-even on the top 16 bits. Before this, every bf16 sweep
     died on `.astype('bfloat16')` with "data type 'bfloat16' not understood", on a profile
@@ -168,15 +168,20 @@ def _synth(rng, shape, dtype):
     of 1 205 (Apple M4 Pro, 2026-09-22).
     """
     import numpy as np
-    from nbxtensor.tensor import NBXTensor
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType, Tensor
     x = np.ascontiguousarray((rng.standard_normal(shape) * 0.1).astype(np.float32))
     if str(dtype) in ("bfloat16", "bf16"):
         u = x.view(np.uint32)
         bits = ((u + (((u >> np.uint32(16)) & np.uint32(1)) + np.uint32(0x7FFF)))
                 >> np.uint32(16)).astype(np.uint16)
-        return NBXTensor.from_numpy(bits, dtype=NBXDtype.bfloat16)
-    return NBXTensor.from_numpy(x.astype(dtype))
+        return Tensor.from_numpy(bits, dtype=DType.bfloat16)
+    return Tensor.from_numpy(x.astype(dtype))
+
+
+def _key_text(key) -> str:
+    """A launch key as a certificate file writes it (the library's `tuning.launch_key`); no key, its repr."""
+    from nbxtensor import tuning
+    return tuning.launch_key(key) if key is not None else repr(key)
 
 
 def _cfg_repr(cfg) -> str:
@@ -184,10 +189,16 @@ def _cfg_repr(cfg) -> str:
                        "num_stages": cfg.num_stages}, sort_keys=True)
 
 
+def _tuner(suffix: str):
+    from nbxtensor import kernel_names, tuning
+    kernel_names.declared()
+    return next(tuner for qual, tuner in tuning.autotuners().items() if qual.endswith(suffix))
+
+
 def sweep_matmul(M, N, K, dtype, dev):
     import numpy as np
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.ops.matmul import matmul_kernel
+    import nbxtensor
+    matmul_kernel = _tuner(".matmul_kernel")
     from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(M)
     a = _synth(rng, (M, K), dtype)   # lands on the visible card
@@ -201,13 +212,13 @@ def sweep_matmul(M, N, K, dtype, dev):
     matmul_kernel.run = spy
     try:
         matmul_kernel.cache.clear()
-        _nbx_linalg_wrappers.mm(a, b)
+        nbxtensor.mm(a, b)
     finally:
         matmul_kernel.run = saved
     key = seen.get("key")
     best = matmul_kernel.cache.get(key)
     timings = getattr(matmul_kernel, "configs_timings", None) or {}
-    row = {"size": M, "key": atc.key_repr(key) if hasattr(atc, "key_repr") else repr(key),
+    row = {"size": M, "key": _key_text(key),
            "best": _cfg_repr(best) if best else None,
            "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
                           for c, t in timings.items() if t is not None}}
@@ -219,8 +230,8 @@ def sweep_bmm(B, M, N, K, dtype):
     replay census (302 baddbmm keys on this machine) has M > 1 in 301 of them — the prefill
     scores at the request's length — with N the key length and K the head dim."""
     import numpy as np
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.ops.baddbmm_op import baddbmm_kernel
+    import nbxtensor
+    baddbmm_kernel = _tuner(".baddbmm_kernel")
     from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(M * 1000 + N)
     a = _synth(rng, (B, M, K), dtype)
@@ -234,13 +245,13 @@ def sweep_bmm(B, M, N, K, dtype):
     baddbmm_kernel.run = spy
     try:
         baddbmm_kernel.cache.clear()
-        _nbx_linalg_wrappers.bmm(a, b)
+        nbxtensor.bmm(a, b)
     finally:
         baddbmm_kernel.run = saved
     key = seen.get("key")
     best = baddbmm_kernel.cache.get(key)
     timings = getattr(baddbmm_kernel, "configs_timings", None) or {}
-    return {"size": M if N is None else (M, N), "key": atc.key_repr(key) if hasattr(atc, "key_repr") else repr(key),
+    return {"size": M if N is None else (M, N), "key": _key_text(key),
             "best": _cfg_repr(best) if best else None,
             "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
                            for c, t in timings.items() if t is not None}}
@@ -252,8 +263,8 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     `kh=1` the 1-D convolutions a vocoder runs over a sequence, whose width is the request's.
     Request-dependent: B (frames as batch), H, W (resolution, tile extent, sequence length)."""
     import numpy as np
-    from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.ops.conv2d import conv2d_forward_kernel
+    import nbxtensor
+    conv2d_forward_kernel = _tuner(".conv2d_forward_kernel")
     from nbxtensor.ops import autotune_cache as atc
     kh = int(kh or k); kw = int(kw or k)
     rng = np.random.default_rng(H * 7919 + W)
@@ -268,13 +279,13 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     conv2d_forward_kernel.run = spy
     try:
         conv2d_forward_kernel.cache.clear()
-        _nbx_conv_wrappers.conv2d_wrapper(x, w, None, stride=1, padding=(kh // 2, kw // 2))
+        nbxtensor.conv2d(x, w, None, stride=1, padding=(kh // 2, kw // 2))
     finally:
         conv2d_forward_kernel.run = saved
     key = seen.get("key")
     best = conv2d_forward_kernel.cache.get(key)
     timings = getattr(conv2d_forward_kernel, "configs_timings", None) or {}
-    return {"key": atc.key_repr(key) if hasattr(atc, "key_repr") else repr(key),
+    return {"key": _key_text(key),
             "best": _cfg_repr(best) if best else None,
             "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
                            for c, t in timings.items() if t is not None}}
@@ -337,8 +348,8 @@ def _loss_tolerance():
     gets no verdict column rather than a made-up one.
     """
     try:
-        from nbxtensor.ops._configs import active_vendor_profile
-        spec = ((active_vendor_profile() or {}).get("autotune") or {}).get("loss_tolerance")
+        from nbxtensor import tuning
+        spec = ((tuning.hardware_file() or {}).get("autotune") or {}).get("loss_tolerance")
         rows = (spec or {}).get("bands")
         if not rows:
             return None

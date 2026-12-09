@@ -22,6 +22,7 @@ per-channel stats / mask (R34 CPU glue), and the shared registry-flag / profile
 readers (data-driven config, not compute).
 """
 
+import nbxtensor
 from typing import Any, Optional
 
 import numpy as np
@@ -80,11 +81,11 @@ def build_control(ctx: Any, spec: dict) -> Optional[Tensor]:
         mean_t = Tensor.from_numpy(mean_full, device=dev_idx)
         latent = (latent - mean_t) * Tensor.from_numpy(inv_std_full, device=dev_idx)
 
-    video_latents = Tensor.cat(
+    video_latents = nbxtensor.cat(
         [latent.narrow(0, 0, 1).contiguous(), latent.narrow(0, 1, 1).contiguous()], dim=1)
     pm = pixel_mask.numpy() if isinstance(pixel_mask, Tensor) else np.asarray(pixel_mask)
     mask_t = Tensor.from_numpy(vace_fold_mask_np(pm, lt, lh, lw, int(spec["mask_channels"])), device=dev_idx)
-    control = Tensor.cat([video_latents, mask_t], dim=1)  # [1, 2*z_dim+mask_ch, ...]
+    control = nbxtensor.cat([video_latents, mask_t], dim=1)  # [1, 2*z_dim+mask_ch, ...]
 
     import os as _os
     if _os.environ.get("NBX_DIAG_VACE") == "1":
@@ -121,5 +122,5 @@ def batch_for_cfg(control: Tensor) -> Tensor:
     in batched mode it is repeated [c, c] to match the batch=2 hidden_states.
     """
     if control.shape[0] == 1:
-        return Tensor.cat([control, control], dim=0)
+        return nbxtensor.cat([control, control], dim=0)
     return control

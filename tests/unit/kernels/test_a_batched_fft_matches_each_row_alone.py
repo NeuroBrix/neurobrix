@@ -10,8 +10,8 @@ What each test would do if the code were wrong: a row offset missing from the ba
 every row after the first read the first row's data — the bit-identity assertion fails on row 1; a
 wrong twiddle sign or bit reversal fails the numpy comparison; the inverse without its 1/N scale
 fails the round trip. (Seen red: the row offset removed from `fft_stage_rows_kernel`.)
-The byte identity against the one-row kernels this replaces is `tools/bare_return_bitgate.py`
-(`capture` on main vs on this branch, `compare`), recorded in the commit.
+The byte identity against the one-row kernels this replaces was measured once and recorded in the commit that
+brought the batched kernel.
 """
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ pytestmark = pytest.mark.skipif(DeviceAllocator.device_count() == 0, reason="nee
 
 
 def _nbx(a):
-    from nbxtensor.tensor import NBXTensor
-    return NBXTensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32))
+    from nbxtensor import Tensor
+    return Tensor.from_numpy(np.ascontiguousarray(a, dtype=np.float32))
 
 
 def _np(t):

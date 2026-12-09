@@ -19,11 +19,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import derived_census as D  # noqa: E402
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
 from neurobrix.triton import census as _census  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
+from nbxtensor import DType  # noqa: E402
 
 import pytest  # noqa: E402
 
-F32 = NBXDtype.float32
+F32 = DType.float32
 
 
 def _arch(monkeypatch, correct: bool):

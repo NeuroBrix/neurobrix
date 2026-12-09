@@ -2,7 +2,7 @@
 LAST-POSITION window (`last_pos10`) beside `head10` — the first ten
 elements of the last index along the sequence axis (axis 1 for rank >= 3,
 batch 0; axis 0 for rank 2; None below). Pinned on the triton stats
-producer (a static method on an NBXTensor) and on the CPU differential
+producer (a static method on a Tensor) and on the CPU differential
 tool that walks two dumps on that field.
 """
 import json
@@ -33,17 +33,17 @@ def _gpu():
 
 @pytest.mark.skipif(not _gpu(), reason="needs a CUDA device")
 def test_triton_stats_last_position_window_rank3_and_rank2():
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.triton.sequence import TritonSequence
     a = np.arange(2 * 5 * 4, dtype=np.float32).reshape(2, 5, 4)      # [B, S, D]
-    rec = TritonSequence.nbx_tid_stats(NBXTensor.from_numpy(a))
+    rec = TritonSequence.nbx_tid_stats(Tensor.from_numpy(a))
     assert rec["head10"] == list(a[0, 0])                             # head10 = position 0's row (the producer's rule)
     assert rec["last_pos10"] == list(a[0, -1])                        # the LAST position's row (4 elements)
     b = np.arange(7 * 3, dtype=np.float32).reshape(7, 3)               # [S, D]
-    rec2 = TritonSequence.nbx_tid_stats(NBXTensor.from_numpy(b))
+    rec2 = TritonSequence.nbx_tid_stats(Tensor.from_numpy(b))
     assert rec2["last_pos10"] == list(b[-1])
     c = np.arange(6, dtype=np.float32)                                 # rank 1 → no window
-    assert TritonSequence.nbx_tid_stats(NBXTensor.from_numpy(c))["last_pos10"] is None
+    assert TritonSequence.nbx_tid_stats(Tensor.from_numpy(c))["last_pos10"] is None
 
 
 def test_diff_tool_names_the_first_op_over_the_bound(tmp_path):
@@ -69,11 +69,11 @@ def test_triton_stats_are_fast_and_exact_on_a_video_sized_tensor():
     stalled for 50 minutes after its VAE encoder (2026-09-26). 32M elements must take seconds, not
     minutes, and the norm must equal numpy's float64 one."""
     import time
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.triton.sequence import TritonSequence
     a = (np.random.default_rng(0).standard_normal((2, 16, 1000, 1000)) * 0.1).astype(np.float32)
     t0 = time.time()
-    rec = TritonSequence.nbx_tid_stats(NBXTensor.from_numpy(a))
+    rec = TritonSequence.nbx_tid_stats(Tensor.from_numpy(a))
     assert time.time() - t0 < 3.0, time.time() - t0
     assert rec["l2_norm"] == pytest.approx(float(np.linalg.norm(a.astype(np.float64))), rel=1e-9)
     assert rec["batch_norms"] == pytest.approx([float(np.linalg.norm(a[i].astype(np.float64))) for i in range(2)], rel=1e-9)

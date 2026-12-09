@@ -38,9 +38,9 @@ PROBE = textwrap.dedent("""
     from neurobrix.triton import kv_cache as kvc
     # the interceptor asks its cache to skip (the cache protocol, triton/kv_cache.py): the paged cache's length moves
     from nbxtensor.memory.paged_kv import PagedKVCache
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     w = kvc.TritonAttentionInterceptor.__new__(kvc.TritonAttentionInterceptor)
-    cache = PagedKVCache(2, 2, 8, 8, 1024, NBXDtype.float16, page_tokens=16, async_release=False)
+    cache = PagedKVCache(2, 2, 8, 8, 1024, DType.float16, page_tokens=16, async_release=False)
     cache.length = 5
     w.cache = cache
     w.skip_positions(12)

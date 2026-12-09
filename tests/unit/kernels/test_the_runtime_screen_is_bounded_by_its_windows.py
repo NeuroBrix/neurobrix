@@ -142,7 +142,7 @@ def test_the_full_screen_is_measured_by_its_float64_footprint_not_the_device_byt
     why = L._needs_windowing(small_device_big_reference, budget)
     assert why is not None and "float64 footprint" in why, why
     assert L._needs_windowing([(0, 4096, "float32"), (1, 4096, "float32")], budget) is None
-    # the names `_writable_buffers` actually records are the TRITON dtype names (`NBXTensor.dtype`
+    # the names `_writable_buffers` actually records are the TRITON dtype names (`Tensor.dtype`
     # is the Triton dtype): 62 kernel cells went red when only the enum's spellings were known
     assert S.fp64_footprint([(0, 4096, "fp16"), (1, 4096, "bf16"), (2, 4096, "fp32")]) == 4096 * 4 + 4096 * 4 + 4096 * 2
     with pytest.raises(ValueError, match="not an NBXDtype"):
@@ -187,7 +187,7 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
         if qual == "conv2d.forward":
             monkeypatch.setattr(at, "cache", {})
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     try:
         DeviceAllocator.release_cached()
     except Exception:                                   # noqa: BLE001
@@ -199,8 +199,8 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     L.clear_screened()
     L.SCREEN_WINDOWS.clear()
     rng = np.random.default_rng(7)
-    x = NBXTensor.from_numpy(rng.standard_normal((N_, CIN, H_, W_)).astype(np.float32)).to("cuda").to("bfloat16")
-    w = NBXTensor.from_numpy((rng.standard_normal((COUT, CIN, K_, K_)) * 0.05).astype(np.float32)).to("cuda").to("bfloat16")
+    x = Tensor.from_numpy(rng.standard_normal((N_, CIN, H_, W_)).astype(np.float32)).to("cuda").to("bfloat16")
+    w = Tensor.from_numpy((rng.standard_normal((COUT, CIN, K_, K_)) * 0.05).astype(np.float32)).to("cuda").to("bfloat16")
 
     tracemalloc.start()
     y = _nbx_conv_wrappers.conv2d_wrapper(x, w, padding=1)

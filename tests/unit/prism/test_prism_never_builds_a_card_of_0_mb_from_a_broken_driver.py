@@ -10,13 +10,14 @@ that refuses the read of every card; for the PyTorch Prism, which reads the card
 `mem_get_info` refusing it; no sharing tool (`autodetect.device_sharing` answers None); no device.
 
 What this test does if the code were wrong: a refusing runtime read as 0 MB free (the 2026-11-13 fault), or
-swallowed into a reading, returns a DeviceReading instead of raising DeviceQueryError naming the code - red; a healthy
+swallowed into a reading, returns a DeviceReading instead of raising DeviceQueryFailed naming the code - red; a healthy
 runtime that stopped answering with its real free figure is red too.
 """
 import pytest
 
 from nbxtensor.backend import runtime as R
-from nbxtensor.memory.allocator import DeviceAllocator, DeviceQueryError
+from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.errors import DeviceQueryFailed
 
 _TABLE = {"device_count": "cudaGetDeviceCount", "set_device": "cudaSetDevice", "mem_get_info": "cudaMemGetInfo",
           "no_device_rc": 100}
@@ -78,7 +79,7 @@ def torch_runtime(monkeypatch):
 def test_prism_never_builds_a_card_of_0_mb_from_a_broken_driver(runtime, torch_runtime):
     runtime([5 << 30, 9 << 30], refuse={0: 700, 1: 700})
     from neurobrix.triton.prism import memory_budget as B
-    with pytest.raises(DeviceQueryError, match=r"error 700"):
+    with pytest.raises(DeviceQueryFailed, match=r"error 700"):
         B.read_device_sharing(1)
     torch_runtime([5 << 30, 9 << 30], refuse={0: 700, 1: 700})
     from neurobrix.pytorch.prism import memory_budget as PB

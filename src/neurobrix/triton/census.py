@@ -9,6 +9,7 @@ everything that reaches the library live here.
 """
 from __future__ import annotations
 
+import nbxtensor
 import logging
 import os
 import threading
@@ -163,7 +164,7 @@ def _shadow_params_for(executor, nbx_path, component) -> Dict[str, Any]:
     and buffer shapes, each in the dtype the loader would give it under the component's
     compute dtype (`weight_loader.stored_dtype_in_compute`, the loader's own rule).
     Nothing is opened."""
-    from nbxtensor import Tensor, tuning as _tuning
+    from nbxtensor import tuning as _tuning
     from nbxtensor.dtype import parse_dtype
     _lk = _tuning.launch_keys()
     from neurobrix.triton.weight_loader import stored_dtype_in_compute
@@ -194,9 +195,9 @@ def _shadow_params_for(executor, nbx_path, component) -> Dict[str, Any]:
         dt = stored_dtype_in_compute(parse_dtype(spec["dtype"]), compute)
         if tid in krsc:
             K, Cg, R, S = shape
-            out[name] = Tensor.empty((K, R, S, Cg), dtype=dt, device=f"cuda:{dev}").permute(0, 3, 1, 2)
+            out[name] = nbxtensor.empty((K, R, S, Cg), dtype=dt, device=dev).permute(0, 3, 1, 2)
         else:
-            out[name] = Tensor.empty(shape, dtype=dt, device=f"cuda:{dev}")
+            out[name] = nbxtensor.empty(shape, dtype=dt, device=dev)
     return out
 
 

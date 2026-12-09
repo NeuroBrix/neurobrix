@@ -43,7 +43,7 @@ def _gpu_available() -> bool:
 
 
 def _download(t) -> np.ndarray:
-    """Host copy of a CONTIGUOUS NBXTensor, as float16."""
+    """Host copy of a CONTIGUOUS Tensor, as float16."""
     import ctypes
     from nbxtensor.memory.allocator import DeviceAllocator
     buf = (ctypes.c_char * t._nbytes)()
@@ -72,12 +72,12 @@ def _check(view_np: np.ndarray, view) -> None:
 def test_a_selected_frame_is_upsampled_from_its_own_bytes() -> None:
     if not _gpu_available():
         pytest.skip("no GPU")
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(11)
     # (B, C, T, H, W): two batches so the batch stride is exercised too.
     x_np = rng.standard_normal((2, 5, 3, 6, 7)).astype(np.float16)
-    x = NBXTensor.from_numpy(x_np).to("cuda:0")
+    x = Tensor.from_numpy(x_np).to("cuda:0")
     for frame in (0, 2):   # the first frame (offset 0) and a frame at a storage offset
         view = x.select(2, frame)
         assert not view.is_contiguous()
@@ -87,11 +87,11 @@ def test_a_selected_frame_is_upsampled_from_its_own_bytes() -> None:
 def test_a_transposed_plane_is_upsampled_from_its_own_bytes() -> None:
     if not _gpu_available():
         pytest.skip("no GPU")
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(12)
     x_np = rng.standard_normal((1, 4, 6, 9)).astype(np.float16)
-    x = NBXTensor.from_numpy(x_np).to("cuda:0")
+    x = Tensor.from_numpy(x_np).to("cuda:0")
     view = x.transpose(2, 3)   # H and W strides swapped
     assert not view.is_contiguous()
     _check(np.swapaxes(x_np, 2, 3), view)
@@ -100,11 +100,11 @@ def test_a_transposed_plane_is_upsampled_from_its_own_bytes() -> None:
 def test_a_contiguous_input_is_unchanged() -> None:
     if not _gpu_available():
         pytest.skip("no GPU")
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     rng = np.random.default_rng(13)
     x_np = rng.standard_normal((2, 3, 5, 4)).astype(np.float16)
-    _check(x_np, NBXTensor.from_numpy(x_np).to("cuda:0"))
+    _check(x_np, Tensor.from_numpy(x_np).to("cuda:0"))
 
 
 if __name__ == "__main__":

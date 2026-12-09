@@ -133,56 +133,56 @@ def test_vendor_fp32_pin_does_not_retype_a_complex_op():
 
 
 def test_triton_wrap_op_upcasts_half_at_a_complex_output_op():
-    """The Triton branch carries complex too (NBXDtype.complex64/complex128 —
+    """The Triton branch carries complex too (DType.complex64/complex128 —
     Wan's RoPE freqs are complex128), so the mirror engine needs the same
     floor. Dtype crosses that boundary as a string: no torch here (R33)."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from neurobrix.triton.dtype import TritonDtypeEngine
 
     class _T:
-        """Stand-in for an NBXTensor: a CUDA-less unit test cannot allocate
+        """Stand-in for a Tensor: a CUDA-less unit test cannot allocate
         one, and the policy under test only reads dtype and casts."""
         def __init__(self, dt): self.nbx_dtype = dt
         def is_floating_point(self):
-            return self.nbx_dtype in (NBXDtype.float16, NBXDtype.bfloat16,
-                                      NBXDtype.float32, NBXDtype.float64)
+            return self.nbx_dtype in (DType.float16, DType.bfloat16,
+                                      DType.float32, DType.float64)
         def is_contiguous(self): return True
         def contiguous(self): return self
         def to(self, dt): return _T(dt)
 
-    eng = TritonDtypeEngine(NBXDtype.float16, stores_fp64=False)
+    eng = TritonDtypeEngine(DType.float16, stores_fp64=False)
     seen = {}
     def _kernel(a, b):
         seen["a"] = a.nbx_dtype
         return a
     wrapped = eng.wrap_op("mul", _kernel, op_uid="mul::218",
                           op_record={"output_dtypes": ["complex64"]})
-    wrapped(_T(NBXDtype.float16), _T(NBXDtype.complex64))
-    assert seen["a"] == NBXDtype.float32
+    wrapped(_T(DType.float16), _T(DType.complex64))
+    assert seen["a"] == DType.float32
 
 
 def test_triton_wrap_op_keeps_float64_at_a_complex128_op():
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from neurobrix.triton.dtype import TritonDtypeEngine
 
     class _T:
         def __init__(self, dt): self.nbx_dtype = dt
         def is_floating_point(self):
-            return self.nbx_dtype in (NBXDtype.float16, NBXDtype.bfloat16,
-                                      NBXDtype.float32, NBXDtype.float64)
+            return self.nbx_dtype in (DType.float16, DType.bfloat16,
+                                      DType.float32, DType.float64)
         def is_contiguous(self): return True
         def contiguous(self): return self
         def to(self, dt): return _T(dt)
 
-    eng = TritonDtypeEngine(NBXDtype.float16, stores_fp64=False)
+    eng = TritonDtypeEngine(DType.float16, stores_fp64=False)
     seen = {}
     def _kernel(a):
         seen["a"] = a.nbx_dtype
         return a
     wrapped = eng.wrap_op("view_as_complex", _kernel, op_uid="vac::3",
                           op_record={"output_dtypes": ["complex128"]})
-    wrapped(_T(NBXDtype.float64))
-    assert seen["a"] == NBXDtype.float64
+    wrapped(_T(DType.float64))
+    assert seen["a"] == DType.float64
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -241,7 +241,7 @@ def test_every_dispatch_site_passes_the_op_record():
 def test_both_branches_read_the_container_identically():
     """pytorch/core/dtype/engine.py (the PyTorch branch's rule) and triton/dtype.py (the
     Triton branch's) read `built_output_is_complex` the same way on a plain
-    string, a torch.dtype and an NBXDtype.
+    string, a torch.dtype and a DType.
     """
     from neurobrix.pytorch.core.dtype.engine import built_output_is_complex as core
     from neurobrix.triton.dtype import built_output_is_complex as triton
@@ -251,7 +251,7 @@ def test_both_branches_read_the_container_identically():
         ({"output_dtypes": ["complex128"]}, True),
         ({"output_dtypes": ["complex32"]}, True),
         ({"output_dtypes": ["torch.complex64"]}, True),      # a torch.dtype
-        ({"output_dtypes": ["NBXDtype.complex64"]}, True),   # an NBXDtype
+        ({"output_dtypes": ["DType.complex64"]}, True),   # a DType
         ({"output_dtypes": ["float32", "complex64"]}, True),  # multi-output
         ({"output_dtypes": ["float32"]}, False),
         ({"output_dtypes": ["float64"]}, False),
@@ -342,22 +342,22 @@ def test_triton_pin_does_not_retype_a_complex_op():
     """R30 mirror of test_vendor_fp32_pin_does_not_retype_a_complex_op: the
     complex floor sits ahead of the calibration islands in the Triton engine
     too, so a pinned op keeps its float64 rather than being levelled."""
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from neurobrix.triton.dtype import TritonDtypeEngine
 
     class _T:
         def __init__(self, dt): self.nbx_dtype = dt
         def is_floating_point(self):
-            return self.nbx_dtype in (NBXDtype.float16, NBXDtype.bfloat16,
-                                      NBXDtype.float32, NBXDtype.float64)
+            return self.nbx_dtype in (DType.float16, DType.bfloat16,
+                                      DType.float32, DType.float64)
         def is_contiguous(self): return True
         def contiguous(self): return self
         def to(self, dt): return _T(dt)
 
-    eng = TritonDtypeEngine(NBXDtype.float16, stores_fp64=False)
+    eng = TritonDtypeEngine(DType.float16, stores_fp64=False)
     eng.set_precision_contract(True, fp32_op_uids={"vac::3"}, narrow_op_uids=())
     seen = {}
     wrapped = eng.wrap_op("view_as_complex", lambda a: seen.setdefault("a", a.nbx_dtype),
                           op_uid="vac::3", op_record={"output_dtypes": ["complex128"]})
-    wrapped(_T(NBXDtype.float64))
-    assert seen["a"] == NBXDtype.float64
+    wrapped(_T(DType.float64))
+    assert seen["a"] == DType.float64

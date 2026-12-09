@@ -25,10 +25,10 @@ def bound_profile(monkeypatch):
 
 def test_the_breakpoints_are_the_gemv_bound_every_bucket_step_and_the_units_take_over(bound_profile):
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     bps = LK.row_breakpoints(1, 200)
     assert 5 in bps                                                   # M <= 4: the per-row GEMV, no key
-    half, single = NBXDtype.float16, NBXDtype.float32
+    half, single = DType.float16, DType.float32
     def klass(m):      # the launcher's own class of a row count: GEMV bound, M bucket, the unit's take-over per representation
         return (m <= 4, LK.bucket_of("M", m), LK.matrix_unit_takes(half, half, m), LK.matrix_unit_takes(single, half, m))
     units = [m for m in range(1, 201) if LK.matrix_unit_takes(half, half, m)]

@@ -19,7 +19,7 @@ sys.path.insert(0, str(REPO / "tools"))
 import derived_census as D  # noqa: E402
 from neurobrix.triton import census as _census  # noqa: E402
 from nbxtensor.ops import launch_keys as LK  # noqa: E402
-from nbxtensor.dtype.nbx_dtype import NBXDtype  # noqa: E402
+from nbxtensor import DType  # noqa: E402
 
 S = lambda v: {"type": "scalar", "value": v}       # noqa: E731
 T = lambda t: {"type": "tensor", "tensor_id": t}   # noqa: E731
@@ -45,8 +45,8 @@ def _keys(dtype):
 
 
 def test_a_complex_sum_reduces_its_real_and_imaginary_rows():
-    assert _keys(NBXDtype.complex64) == [k for _q, k in LK.row_reduce_launches("sum", 60, 21, NBXDtype.float32)]
+    assert _keys(DType.complex64) == [k for _q, k in LK.row_reduce_launches("sum", 60, 21, DType.float32)]
 
 
 def test_a_real_sum_is_unchanged():
-    assert _keys(NBXDtype.float32) == [k for _q, k in LK.row_reduce_launches("sum", 30, 21, NBXDtype.float32)]
+    assert _keys(DType.float32) == [k for _q, k in LK.row_reduce_launches("sum", 30, 21, DType.float32)]

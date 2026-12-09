@@ -87,12 +87,12 @@ def test_on_a_real_card_the_ordinals_are_usable_for_an_allocation():
     """The method's activation proof: every ordinal it returns must actually
     take an allocation. A list that merely looks plausible is what the old
     helper produced."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     devs = DeviceAllocator.visible_device_memory()
     assert devs, "a host with a device must report at least one"
     assert len(devs) == DeviceAllocator.device_count()
     for idx, total in devs:
         assert total > 0
-        t = NBXTensor.empty((8,), dtype="float16", device=f"cuda:{idx}")
+        t = Tensor.empty((8,), dtype="float16", device=f"cuda:{idx}")
         assert t.data_ptr() != 0

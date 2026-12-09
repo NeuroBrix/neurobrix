@@ -7,6 +7,9 @@ import pytest
 import yaml
 
 from neurobrix.triton.prism import autodetect as A
+from types import SimpleNamespace
+
+import nbxtensor.device as _nbx_device
 from neurobrix.triton.prism import facts_probe as P
 from neurobrix.triton.prism import other_card_models as O
 
@@ -21,9 +24,10 @@ def hw(tmp_path, monkeypatch):
     import nbxtensor
     from neurobrix.triton.prism import loader
     monkeypatch.setattr(A, "HARDWARE_DIR", tmp_path)
-    monkeypatch.setattr(P, "matmul_tflops", lambda t, *a, **k: {"best": 10.0})
-    monkeypatch.setattr(P, "copies", lambda *a, **k:
-                        {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0, "h2d_pageable_gbps": 5.0})
+    monkeypatch.setattr(_nbx_device, "device_measure", lambda: SimpleNamespace(   # the library measures the Triton engine
+        matmul_tflops=lambda t, *a, **k: {"best": 10.0},
+        copies=lambda *a, **k: {"memory_gbps": 500.0, "h2d_gbps": 10.0, "d2h_gbps": 9.0, "h2d_pageable_gbps": 5.0},
+        gemv_gbps=lambda *a, **k: 100.0))
     monkeypatch.setattr(P, "card_facts_in_a_child", lambda i: {})
     monkeypatch.setattr(P, "ruled_chunk", lambda d, memory_mb: 64 << 20)
     shipped = {"runtime_base_mb": {"triton": 354, "compiled": 187}, "runtime_base_library": nbxtensor.__version__}

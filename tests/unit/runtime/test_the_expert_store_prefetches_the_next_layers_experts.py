@@ -118,7 +118,7 @@ def test_the_triton_store_with_a_two_layer_prefetch_is_byte_for_byte_the_residen
     monkeypatch.setenv("NBX_EXPERT_PREFETCH", "1")
     from tests.unit.runtime.test_the_expert_store_serves_routed_experts import _host, _problem, TOP_K
     from tests.unit.runtime.test_the_expert_store_serves_routed_experts import E as TE, F as TF, H as TH
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from neurobrix.triton.expert_store import NBXExpertStore
     from neurobrix.triton.moe import execute_moe_fused
     probs = {L: _problem(tokens=1, seed=s) for L, s in (("L0", 21), ("L1", 22))}
@@ -127,8 +127,8 @@ def test_the_triton_store_with_a_two_layer_prefetch_is_byte_for_byte_the_residen
 
     def run(L, store_, key):
         h, logits, g, u, d = probs[L]
-        mk = _host if store_ is not None else NBXTensor.from_numpy
-        out = execute_moe_fused(NBXTensor.from_numpy(logits), NBXTensor.from_numpy(h),
+        mk = _host if store_ is not None else Tensor.from_numpy
+        out = execute_moe_fused(Tensor.from_numpy(logits), Tensor.from_numpy(h),
                                 [mk(x) for x in g], [mk(x) for x in u], [mk(x) for x in d],
                                 top_k=TOP_K, num_experts=TE, norm_topk_prob=False, cache_key=key,
                                 expert_store=store_, expert_layer=L if store_ is not None else None)

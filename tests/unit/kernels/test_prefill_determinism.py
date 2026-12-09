@@ -44,7 +44,7 @@ except ModuleNotFoundError:  # script-mode under the pytest-less GPU venv
 
 import numpy as np
 
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import wrappers as W
 from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
@@ -96,11 +96,11 @@ class _pinned_route:
 
 def _mk(B, H, H_kv, T, D, seed=7):
     rng = np.random.default_rng(seed)
-    q = NBXTensor.from_numpy(
+    q = Tensor.from_numpy(
         (rng.standard_normal((B, H, T, D)) * 0.1).astype(np.float16))
-    k = NBXTensor.from_numpy(
+    k = Tensor.from_numpy(
         (rng.standard_normal((B, H_kv, T, D)) * 0.1).astype(np.float16))
-    v = NBXTensor.from_numpy(
+    v = Tensor.from_numpy(
         (rng.standard_normal((B, H_kv, T, D)) * 0.1).astype(np.float16))
     return q, k, v
 
@@ -145,7 +145,7 @@ def test_chunked_matches_float64() -> None:
     qn = (rng.standard_normal((B, H, T, D)) * 0.1).astype(np.float16)
     kn = (rng.standard_normal((B, H_kv, T, D)) * 0.1).astype(np.float16)
     vn = (rng.standard_normal((B, H_kv, T, D)) * 0.1).astype(np.float16)
-    q, k, v = (NBXTensor.from_numpy(x) for x in (qn, kn, vn))
+    q, k, v = (Tensor.from_numpy(x) for x in (qn, kn, vn))
     out = _nbx_attention_wrappers._math_attention_chunked(q, k, v, None, True,
                                     1.0 / np.sqrt(D), chunk_rows=128)
     got = np.frombuffer(_d2h(out), dtype=np.float16).astype(
@@ -258,14 +258,14 @@ def test_budget_composes_with_executing_device_memory() -> None:
 
 
 def test_nbxtensor_device_index_field_reaches_the_cap() -> None:
-    """The call site consumes NBXTensor._device_idx — NOT ._device
+    """The call site consumes Tensor._device_idx — NOT ._device
     (bare type string 'cuda') and NOT .device (returns SELF, engraved
     trap). Guard the field contract the routing depends on."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     # Instance-level field contract: every construction path must stamp
     # a real integer index (bare "cuda" defaults to device 0).
-    t = NBXTensor.__new__(NBXTensor)
-    assert "_device_idx" in NBXTensor.__slots__, \
+    t = Tensor.__new__(Tensor)
+    assert "_device_idx" in Tensor.__slots__, \
         "_device_idx slot is the routing contract"
     del t
     import inspect
@@ -296,7 +296,7 @@ def test_budget_unchanged_without_fraction_key() -> None:
 
 # ---------------------------------------------------------------------------
 # ACTIVATION legs (gardien review 2026-08-31, LAND-BLOCKING conditions):
-# route decisions proven on REAL NBXTensors on REAL devices of each memory
+# route decisions proven on REAL Tensors on REAL devices of each memory
 # class — not on strings the call site can never produce. Spy on the two
 # math entry points; assert the decided route per (device class, shape
 # window). Skipped cleanly off-GPU / on homogeneous rigs.
@@ -390,10 +390,10 @@ def _route_spy(q_shape, kv_shape, device_idx):
     import numpy as np
     import nbxtensor.ops.wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     def mk(shape):
-        t = NBXTensor.empty(shape, dtype="float16",
+        t = Tensor.empty(shape, dtype="float16",
                             device=f"cuda:{device_idx}")
         z = np.zeros(shape, dtype=np.float16)
         from nbxtensor.memory.allocator import DeviceAllocator
@@ -484,7 +484,7 @@ def test_a_refused_chunk_is_named_and_never_retried_smaller() -> None:
     import numpy as np
     import nbxtensor.ops.wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     try:
         DeviceAllocator.set_device(0)
@@ -492,7 +492,7 @@ def test_a_refused_chunk_is_named_and_never_retried_smaller() -> None:
         pytest.skip("no GPU")
     rng = np.random.default_rng(11)
     B, H, T, D = 1, 2, 512, 64
-    mk = lambda: NBXTensor.from_numpy(
+    mk = lambda: Tensor.from_numpy(
         (rng.standard_normal((B, H, T, D)) * 0.1).astype(np.float16))
     q, k, v = mk(), mk(), mk()
 
@@ -501,19 +501,19 @@ def test_a_refused_chunk_is_named_and_never_retried_smaller() -> None:
     _nbx_attention_wrappers._sdpa_math_min_chunk_rows = lambda: 128   # the arch row block (yml), pinned
     state = {"calls": 0, "refused": False}
 
-    from nbxtensor.memory.allocator import DeviceOOMError
+    from nbxtensor.errors import OutOfDeviceMemory
 
     def flaky(*a, **kw):
         state["calls"] += 1
         # refuse the first chunk of the plan's 256 rows; a retry would come back with fewer rows
         if not state["refused"] and a[0].shape[2] == 256:
             state["refused"] = True
-            raise DeviceOOMError("GPU malloc failed (error 2) for 1 bytes [device cuda:0 ...]")
+            raise OutOfDeviceMemory("GPU malloc failed (error 2) for 1 bytes [device cuda:0 ...]")
         return orig(*a, **kw)
 
     _nbx_attention_wrappers._math_attention = flaky
     try:
-        with pytest.raises(DeviceOOMError) as refused:
+        with pytest.raises(OutOfDeviceMemory) as refused:
             _nbx_attention_wrappers._math_attention_chunked(q, k, v, None, True, 1.0 / np.sqrt(D), 256)
     finally:
         _nbx_attention_wrappers._math_attention = orig
@@ -529,14 +529,14 @@ def test_chunk_retry_propagates_non_malloc_errors() -> None:
     import numpy as np
     import nbxtensor.ops.wrappers as W
     from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
     try:
         DeviceAllocator.set_device(0)
     except Exception:
         pytest.skip("no GPU")
     rng = np.random.default_rng(12)
-    mk = lambda: NBXTensor.from_numpy(
+    mk = lambda: Tensor.from_numpy(
         (rng.standard_normal((1, 1, 256, 32)) * 0.1).astype(np.float16))
     q, k, v = mk(), mk(), mk()
     orig = _nbx_attention_wrappers._math_attention

@@ -70,13 +70,13 @@ def test_the_compiled_generator_without_a_bound_flag_runs_its_length():
 def test_the_triton_generator_stops_at_the_next_token(monkeypatch):
     from neurobrix.triton import generator as tg
     # device-touching collaborators replaced; `step`'s own logic runs as shipped
-    monkeypatch.setattr(tg, "NBXTensor", SimpleNamespace(from_numpy=lambda a: a))
+    monkeypatch.setattr(tg, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
     monkeypatch.setattr(tg, "_nbx_device", SimpleNamespace(select=lambda i: None))
     gen = tg.TritonGenerator(dict(_CFG))
     gen._sampler = lambda logits, input_ids=None: SimpleNamespace(item=lambda: 1)
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     # the logits as the Triton head hands them: fp32 (the generator widens any other dtype first, generator.py)
-    logits = SimpleNamespace(ndim=2, shape=(1, _CFG["vocab_size"]), _dtype=NBXDtype.float32)
+    logits = SimpleNamespace(ndim=2, shape=(1, _CFG["vocab_size"]), _dtype=DType.float32)
     steps, honoured = _drive(gen, logits, stop_after=2)
     assert steps == 3 and honoured == 3 and len(gen.get_generated_tokens()) == 3 and gen.is_done
 

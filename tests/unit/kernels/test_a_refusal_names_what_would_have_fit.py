@@ -19,14 +19,14 @@ Injection that turns these red: make `annotate` return its message unchanged.
 from __future__ import annotations
 
 
-from nbxtensor.memory.allocator import DeviceOOMError
+from nbxtensor.errors import OutOfDeviceMemory
 from nbxtensor.memory.oom_advice import annotate, what_would_have_fit
 
 _GB = 1024 ** 3
 
 
 def _oom(requested, free, total=16 * _GB):
-    return DeviceOOMError("GPU malloc failed", requested=requested, device_idx=0,
+    return OutOfDeviceMemory("GPU malloc failed", requested=requested, device_idx=0,
                           live=8242 * 1024 * 1024, pool_cached=0, pool_blocks=0,
                           driver_free=free, driver_total=total)
 
@@ -76,7 +76,7 @@ def test_the_leading_axis_is_named_only_when_a_shape_is_given():
 
 def test_a_driver_that_reported_nothing_produces_no_sentence():
     """Silence beats a sentence built on a figure the driver never gave."""
-    oom = DeviceOOMError("GPU malloc failed", requested=8 * _GB, driver_free=None)
+    oom = OutOfDeviceMemory("GPU malloc failed", requested=8 * _GB, driver_free=None)
     assert what_would_have_fit(oom) == ""
     assert annotate("Failed at op x", oom) == "Failed at op x"
 

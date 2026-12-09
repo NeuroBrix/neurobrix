@@ -24,7 +24,7 @@ because `leaky_relu`, `relu` and `elu` all branch on the sign, and a strictly
 positive probe would run one side of every one of them.
 
 SEEN RED: with the wrapper's `output = out if out is not None else ...` reverted
-to an unconditional `NBXTensor.empty_like(x)`, all 14 fail.
+to an unconditional `Tensor.empty_like(x)`, all 14 fail.
 
 WHAT THIS GATE CANNOT SEE, measured rather than assumed. Shifting `leaky_relu`'s
 kernel to store at `output_ptr + offset + 1` leaves all 14 GREEN, because both
@@ -63,7 +63,7 @@ def _probe():
 # rig-less checkout, and a skip is invisible in a count -- register 67, where
 # five reds became five skips exactly this way. So the import is at module
 # scope and unguarded; only the device is optional.
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.ops import wrappers
 
@@ -76,11 +76,11 @@ def test_in_place_equals_out_of_place_bitwise(op_type, fn_name):
     fn = wrappers.function(fn_name)
     x = _probe()
 
-    fresh = fn(NBXTensor.from_numpy(x.copy()))
+    fresh = fn(Tensor.from_numpy(x.copy()))
     DeviceAllocator.sync_device()
     expected = fresh.numpy().copy()
 
-    target = NBXTensor.from_numpy(x.copy())
+    target = Tensor.from_numpy(x.copy())
     returned = fn(target, out=target)
     DeviceAllocator.sync_device()
     got = returned.numpy().copy()
@@ -103,7 +103,7 @@ def test_the_input_buffer_actually_carries_the_result(op_type, fn_name):
     """
     fn = wrappers.function(fn_name)
     x = _probe()
-    target = NBXTensor.from_numpy(x.copy())
+    target = Tensor.from_numpy(x.copy())
     before = target.data_ptr()
     fn(target, out=target)
     DeviceAllocator.sync_device()
@@ -142,7 +142,7 @@ def test_the_values_match_an_oracle_outside_the_engine(op_type, fn_name):
         pytest.skip(f"{fn_name} has no implementation-independent closed form")
     fn = wrappers.function(fn_name)
     x = _probe()
-    target = NBXTensor.from_numpy(x.copy())
+    target = Tensor.from_numpy(x.copy())
     fn(target, out=target)
     DeviceAllocator.sync_device()
     np.testing.assert_allclose(target.numpy(), oracle(x.astype(np.float64)),

@@ -27,7 +27,7 @@ from nbxtensor.ops import screen_oracle as SO
 
 
 class _T:
-    """The little of NBXTensor the oracle touches."""
+    """The little of Tensor the oracle touches."""
     def __init__(self, arr):
         self._a = np.ascontiguousarray(arr)
         self._device = "cpu"

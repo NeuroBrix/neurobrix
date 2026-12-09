@@ -43,7 +43,7 @@ def test_the_measurement_must_be_stated_true(prof):
 
 def test_the_flash_is_keyed_where_no_hand_table_chooses_its_tile(prof):
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     (kern, key), = LK.flash_launches(4680, 4680, 96, D.bfloat16, D.bfloat16, D.bfloat16)
     assert kern == LK.FLASH
     assert key == (LK.bucket_of("M", 4680), LK.bucket_of("N", 4680), 96,
@@ -54,7 +54,7 @@ def test_the_flash_is_keyed_where_no_hand_table_chooses_its_tile(prof):
 
 def test_a_hand_table_keeps_its_tiles_unkeyed(prof):
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     prof["sdpa_thresholds"] = [{"head_dim_lt": 128, "block_m": 64, "block_n": 64, "num_warps": 4}]
     assert LK.flash_launches(4096, 4096, 64, D.float16, D.float16, D.float16) == []
 

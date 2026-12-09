@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import pytest
 
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from neurobrix.triton import dtype as T
 
 
@@ -56,7 +56,7 @@ def test_the_built_dtype_is_read_from_the_record_s_top_level():
 
 
 class _Fake:
-    """The surface of an NBXTensor the AMP wrappers read — no device."""
+    """The surface of a Tensor the AMP wrappers read — no device."""
 
     def __init__(self, dt):
         self.nbx_dtype = dt
@@ -88,20 +88,20 @@ def flag():
 
 
 def _out(op, built, narrow=()):
-    eng = T.TritonDtypeEngine(NBXDtype.float16, graph_dtype="float16", stores_fp64=False)
+    eng = T.TritonDtypeEngine(DType.float16, graph_dtype="float16", stores_fp64=False)
     eng.set_precision_contract(True, (), narrow)
     rec = {"output_dtypes": [built]}
-    return eng.wrap_op(op, _same, op_uid="op::0", op_record=rec)(_Fake(NBXDtype.float32)).nbx_dtype
+    return eng.wrap_op(op, _same, op_uid="op::0", op_record=rec)(_Fake(DType.float32)).nbx_dtype
 
 
 def test_the_triton_wrapper_keeps_a_built_fp32_op_fp32(flag):
     # the timestep chain: div by a scalar, exp — and any AMP_FP32-class op built fp32
     for op in ("div", "exp", "rsqrt", "layer_norm"):
-        assert _out(op, "float32") == NBXDtype.float32, op
+        assert _out(op, "float32") == DType.float32, op
 
 
 def test_the_triton_wrapper_still_narrows_what_the_vendor_ran_in_fp16(flag):
     for op in ("div", "exp", "rsqrt", "layer_norm"):
-        assert _out(op, "float16") == NBXDtype.float16, op
+        assert _out(op, "float16") == DType.float16, op
     # the narrow set narrows a built fp32 op, like the compiled engine
-    assert _out("exp", "float32", narrow=("op::0",)) == NBXDtype.float16
+    assert _out("exp", "float32", narrow=("op::0",)) == DType.float16

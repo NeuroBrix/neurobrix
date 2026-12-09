@@ -392,7 +392,8 @@ def memory_class_coverage(container: str):
     sys.path.insert(0, str(REPO / "src"))
     import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
-    root = C.directory() / "nvidia" / "volta"
+    from nbxtensor.ops.autotune_settings import directory
+    root = directory() / "nvidia" / "volta"
     files: dict = {}
     out = {"total": 0, "by_class": {}, "served": {16: 0, 32: 0}, "unknown": 0, "absent": 0}
     refused = {cls: C.read_refused(C.refused_path("nvidia", "volta", cls)) for cls in (16, 32)}

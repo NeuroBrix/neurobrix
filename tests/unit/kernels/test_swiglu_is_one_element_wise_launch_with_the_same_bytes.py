@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 
 
 def _has_gpu() -> bool:
@@ -45,20 +45,20 @@ def _chain(gate, up):
                                        (7, 32, True)])
 @pytest.mark.parametrize("dtype", ["float32", "bfloat16"])
 def test_the_element_wise_launch_writes_the_chains_bytes(m, n, split, dtype):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from nbxtensor.ops import elementwise_wrappers as EW
     rng = np.random.default_rng(m * 7 + n)
-    dt = getattr(NBXDtype, dtype)
+    dt = getattr(DType, dtype)
     if split:                                   # the halves of a fused projection: row stride 2N
-        fused = NBXTensor.from_numpy(rng.standard_normal((m, 2 * n)).astype(np.float32)).to_cuda(0).to(dt)
+        fused = Tensor.from_numpy(rng.standard_normal((m, 2 * n)).astype(np.float32)).to_cuda(0).to(dt)
         gate, up = fused[:, :n], fused[:, n:]
     else:
-        gate = NBXTensor.from_numpy(rng.standard_normal((m, n)).astype(np.float32)).to_cuda(0).to(dt)
-        up = NBXTensor.from_numpy(rng.standard_normal((m, n)).astype(np.float32)).to_cuda(0).to(dt)
+        gate = Tensor.from_numpy(rng.standard_normal((m, n)).astype(np.float32)).to_cuda(0).to(dt)
+        up = Tensor.from_numpy(rng.standard_normal((m, n)).astype(np.float32)).to_cuda(0).to(dt)
     fused = EW.swiglu_fused_wrapper(gate, up)
     chain = _chain(gate, up)
     assert fused.nbx_dtype == chain.nbx_dtype
-    new, old = fused.to(NBXDtype.float32).numpy(), chain.to(NBXDtype.float32).numpy()
+    new, old = fused.to(DType.float32).numpy(), chain.to(DType.float32).numpy()
     assert np.array_equal(new.view(np.uint32), old.view(np.uint32)), int((new != old).sum())
 
 
@@ -73,7 +73,7 @@ def test_the_wrapper_launches_at_the_element_wise_class_certificate(monkeypatch)
             return lambda *a, **k: seen.append(k)
 
     monkeypatch.setattr(EW, "silu_mul_split_kernel", Spy())
-    gate = NBXTensor.from_numpy(np.ones((1, 5632), np.float32)).to_cuda(0)
+    gate = Tensor.from_numpy(np.ones((1, 5632), np.float32)).to_cuda(0)
     EW.swiglu_fused_wrapper(gate, gate)
     meta = ew_meta(5632)
     grid, kwargs = seen

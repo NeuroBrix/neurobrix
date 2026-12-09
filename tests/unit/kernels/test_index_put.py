@@ -40,14 +40,14 @@ import numpy as np
 import torch
 
 from nbxtensor.ops.dispatch import dispatch
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from tools.nbx_torch_bridge import nbx_to_torch
 _NP = {"float32": np.float32, "float16": np.float16}
 _TT = {"float32": torch.float32, "float16": torch.float16}
 
 
 def _nbx(arr):
-    return NBXTensor.from_numpy(np.ascontiguousarray(arr))
+    return Tensor.from_numpy(np.ascontiguousarray(arr))
 
 
 def _ref(x_np, idx_np, val_np, tt, accumulate):

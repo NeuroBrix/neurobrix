@@ -21,7 +21,7 @@ HALF = {"input_dtypes": ["bfloat16", "bfloat16"], "output_dtypes": ["bfloat16"]}
 
 def test_the_store_rule_keeps_half_on_native_bf16_and_fp32_without_it():
     from nbxtensor.ops.launch_keys import matmul_out_dtype
-    from nbxtensor.dtype.nbx_dtype import NBXDtype as D
+    from nbxtensor import DType as D
     # a decode row keeps fp32 on every hardware: stored bf16 on the M4 Pro, whisper-large-v3-turbo's Triton decoder
     # drifted from its first tokens (bisected to d4809a47, 2026-10-28); the forced attention GEMM stays bf16 natively
     assert matmul_out_dtype(D.bfloat16, 1, True, True) == D.float32
@@ -35,9 +35,9 @@ def test_the_store_rule_keeps_half_on_native_bf16_and_fp32_without_it():
 
 def test_the_triton_wrap_narrows_a_self_managed_op_to_bf16_unless_it_is_an_island(monkeypatch):
     pytest.importorskip("triton")
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType
     from neurobrix.triton import dtype as T
-    eng = T.TritonDtypeEngine(NBXDtype.bfloat16, has_native_bf16=True, graph_dtype="bfloat16", stores_fp64=False)
+    eng = T.TritonDtypeEngine(DType.bfloat16, has_native_bf16=True, graph_dtype="bfloat16", stores_fp64=False)
     monkeypatch.setattr(eng, "_wrap_fp32", lambda f: "fp32")
     monkeypatch.setattr(eng, "_wrap_lower_precision", lambda f: "lower")
     f = lambda *a: None
@@ -47,7 +47,7 @@ def test_the_triton_wrap_narrows_a_self_managed_op_to_bf16_unless_it_is_an_islan
     # the upsample stays self-managed (it follows its input, which the contract already narrowed)
     assert eng.wrap_op("upsample_nearest2d", f, op_uid="aten.upsample_nearest2d::0", op_record=HALF) is f
     # fp16 compute without native bf16: self-managed as before (the in-kernel widening is the compiled rule there)
-    v100 = T.TritonDtypeEngine(NBXDtype.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
+    v100 = T.TritonDtypeEngine(DType.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
     monkeypatch.setattr(v100, "_wrap_lower_precision", lambda f: "lower")
     assert v100.wrap_op("mm", f, op_uid="aten.mm::1", op_record={"input_dtypes": ["float16", "float16"], "output_dtypes": ["float16"]}) is f
 

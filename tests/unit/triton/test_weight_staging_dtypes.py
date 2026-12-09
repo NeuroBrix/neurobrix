@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 
 
 def _stage(raw, shape, source, target, host_arena=None):
@@ -48,11 +48,11 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.parametrize("source_np,source_dtype,target_dtype", [
-    (np.float32, NBXDtype.float32, NBXDtype.float16),   # Kokoro-82M's decoder
-    (np.float32, NBXDtype.float32, NBXDtype.bfloat16),  # PixArt / CogVideoX T5
-    (np.float16, NBXDtype.float16, NBXDtype.float32),   # the widening direction
-    (np.float32, NBXDtype.float32, NBXDtype.float32),   # no conversion at all
-    (np.int32, NBXDtype.int32, NBXDtype.int64),
+    (np.float32, DType.float32, DType.float16),   # Kokoro-82M's decoder
+    (np.float32, DType.float32, DType.bfloat16),  # PixArt / CogVideoX T5
+    (np.float16, DType.float16, DType.float32),   # the widening direction
+    (np.float32, DType.float32, DType.float32),   # no conversion at all
+    (np.int32, DType.int32, DType.int64),
 ])
 def test_the_staged_buffer_is_exactly_the_target_width(
         source_np, source_dtype, target_dtype):
@@ -68,7 +68,7 @@ def test_the_values_survive_the_conversion():
     pass the size check and produce a silently wrong model."""
     values = (np.arange(256, dtype=np.float32) * 0.25)
     staged = _stage(values.tobytes(), (256,),
-                                 NBXDtype.float32, NBXDtype.float16)
+                                 DType.float32, DType.float16)
     got = np.frombuffer(
         (np.ctypeslib.as_array(
             __import__("ctypes").cast(
@@ -87,9 +87,9 @@ def test_fp32_to_bf16_is_two_bytes_wide_and_rounded_to_nearest_even():
     test_bf16_narrowing_rounds_to_nearest_even.py."""
     values = np.array([1.0, 2.0, -1.0, 0.5, 12345.0], dtype=np.float32)
     staged = _stage(values.tobytes(), (values.size,),
-                                 NBXDtype.float32, NBXDtype.bfloat16)
+                                 DType.float32, DType.bfloat16)
     from nbxtensor.dtype.nbx_dtype import dtype_size
-    assert staged.nbytes() == values.size * dtype_size(NBXDtype.bfloat16)
+    assert staged.nbytes() == values.size * dtype_size(DType.bfloat16)
     import ctypes
     got = np.ctypeslib.as_array(
         ctypes.cast(staged.data_ptr(), ctypes.POINTER(ctypes.c_uint16)),
@@ -102,7 +102,7 @@ def test_bf16_to_fp16_still_takes_its_bit_exact_path():
     must not have displaced them — numpy cannot represent bf16 at all."""
     raw_u16 = np.array([0x3F80, 0x4000, 0xBF80], dtype=np.uint16)  # 1.0, 2.0, -1.0
     staged = _stage(raw_u16.tobytes(), (3,),
-                                 NBXDtype.bfloat16, NBXDtype.float16)
+                                 DType.bfloat16, DType.float16)
     assert staged.nbytes() == 6
     import ctypes
     got = np.ctypeslib.as_array(
@@ -130,4 +130,4 @@ def test_an_unconvertible_pair_refuses_instead_of_overflowing(monkeypatch):
     monkeypatch.setattr(wl, "cast", lambda arr, want, io: arr)
     with pytest.raises(RuntimeError, match="would overflow"):
         _stage(np.zeros(256, np.float16).tobytes(), (256,),
-                            NBXDtype.float16, NBXDtype.float16)
+                            DType.float16, DType.float16)

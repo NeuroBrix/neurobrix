@@ -24,7 +24,7 @@ import torch
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
 from neurobrix.pytorch.core.dtype import engine as DE
-from nbxtensor.dtype.nbx_dtype import NBXDtype
+from nbxtensor import DType
 from neurobrix.triton import dtype as TD
 from nbxtensor.dtype import operands as OP   # the Triton branch's rule
 from neurobrix.pytorch import torch_dtypes as PT   # the PyTorch branch's, which its DtypeEngine reads
@@ -52,11 +52,11 @@ def test_the_two_engines_hold_one_rule():
 
 def test_each_engine_answers_in_its_own_dtype_type():
     aten = DE.DtypeEngine(torch.float16)
-    tri = TD.TritonDtypeEngine(NBXDtype.float16, has_native_bf16=False, stores_fp64=False)
+    tri = TD.TritonDtypeEngine(DType.float16, has_native_bf16=False, stores_fp64=False)
     for name in FLOATS:
         a = aten.accumulation_dtype(getattr(torch, name))
-        t = tri.accumulation_dtype(getattr(NBXDtype, name))
-        assert isinstance(a, torch.dtype) and isinstance(t, NBXDtype)
+        t = tri.accumulation_dtype(getattr(DType, name))
+        assert isinstance(a, torch.dtype) and isinstance(t, DType)
         assert str(a).replace("torch.", "") == t.name == OP.contraction_accumulator_dtype(name)
 
 
@@ -67,9 +67,9 @@ def test_the_executor_asks_the_engine_its_mode_runs(mode):
     ex = S._CpuExecutor(family="image", vendor="nvidia", arch="volta", device="cpu",
                         dtype="bfloat16", mode=mode)
     ex.load_graph_from_dict(S._graph())
-    half = NBXDtype.bfloat16 if mode.startswith("triton") else torch.bfloat16
+    half = DType.bfloat16 if mode.startswith("triton") else torch.bfloat16
     got = ex.accumulation_dtype(half)
-    want = NBXDtype.float32 if mode.startswith("triton") else torch.float32
+    want = DType.float32 if mode.startswith("triton") else torch.float32
     assert got == want and type(got) is type(want), (mode, got)
 
 

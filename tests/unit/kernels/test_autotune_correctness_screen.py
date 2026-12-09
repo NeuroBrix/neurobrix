@@ -41,7 +41,7 @@ def _has_gpu():
     The module may legitimately be absent; a NAME inside it may not — hence the
     split between importorskip and the attribute read."""
     nbx = pytest.importorskip("nbxtensor.tensor")
-    empty, f32 = nbx.NBXTensor.empty, _nbx_dtype.NBXDtype.float32   # renamed symbols raise here
+    empty, f32 = nbx.Tensor.empty, _nbx_dtype.DType.float32   # renamed symbols raise here
     try:
         empty((1,), f32, "cuda:0")
         return True
@@ -111,11 +111,11 @@ def test_a_deliberately_wrong_config_is_excluded_and_recorded():
     Not a mock of the screen: the real `screen_configs`, given real buffers
     and configs whose kernel genuinely writes different bytes.
     """
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     launcher.clear_screened()
 
-    out = NBXTensor.from_numpy(np.zeros(64, dtype=np.float32))
+    out = Tensor.from_numpy(np.zeros(64, dtype=np.float32))
     truth = np.arange(64, dtype=np.float32)
 
     class _Config:
@@ -166,10 +166,10 @@ def test_a_deliberately_wrong_config_is_excluded_and_recorded():
 
 def test_no_consensus_is_refused_rather_than_timed():
     """Two configs that disagree and nothing to break the tie."""
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
 
     launcher.clear_screened()
-    out = NBXTensor.from_numpy(np.zeros(16, dtype=np.float32))
+    out = Tensor.from_numpy(np.zeros(16, dtype=np.float32))
 
     class _Config:
         def __init__(self, v):
@@ -219,7 +219,7 @@ def test_the_screen_saves_fp16_mm_on_this_machine():
     the family we know is broken" — which fails loudly if the screen ever
     starts throwing out configs for the wrong reason.
     """
-    from nbxtensor.tensor import NBXTensor
+    from nbxtensor import Tensor
     from nbxtensor.ops import wrappers
     from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
 
@@ -229,8 +229,8 @@ def test_the_screen_saves_fp16_mm_on_this_machine():
     rng = np.random.default_rng(0)
     a = rng.standard_normal((64, 32)).astype(np.float16)
     b = rng.standard_normal((32, 64)).astype(np.float16)
-    got = np.asarray(_nbx_linalg_wrappers.mm(NBXTensor.from_numpy(a),
-                                 NBXTensor.from_numpy(b)).numpy())
+    got = np.asarray(_nbx_linalg_wrappers.mm(Tensor.from_numpy(a),
+                                 Tensor.from_numpy(b)).numpy())
     reference = a.astype(np.float64) @ b.astype(np.float64)
 
     zero_columns = [c for c in range(64) if (got[:, c] == 0).all()]
