@@ -34,4 +34,3 @@ __all__ = [
 from neurobrix.branch_door import forward  # noqa: E402
 
 __getattr__ = forward(__name__, "pytorch", members={"AutoregressiveFactory": "factory", "AutoregressiveGenerator": "generator", "VQImageGenerator": "generator", "GenerationState": "generator"})
-
