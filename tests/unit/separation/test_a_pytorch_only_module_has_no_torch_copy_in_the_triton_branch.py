@@ -63,6 +63,14 @@ def test_the_triton_executor_builds_triton_handlers_alone():
 
 
 def test_the_autoregressive_package_has_no_branch_forward():
+    import neurobrix.core.module.autoregressive as ar
+
     tree = ast.parse((SRC / "core" / "module" / "autoregressive" / "__init__.py").read_text(encoding="utf-8"))
-    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "forward"]
-    assert calls == [], "core/module/autoregressive/__init__.py should hold only shared pure-Python exports"
+    bound_getattr = [
+        n for n in tree.body
+        if (isinstance(n, ast.FunctionDef) and n.name == "__getattr__")
+        or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__getattr__" for t in n.targets))
+    ]
+    assert bound_getattr == [], "core/module/autoregressive/__init__.py must not bind __getattr__"
+    assert ar.__all__ == ["SamplerConfig"]
+    from neurobrix.core.module.autoregressive import SamplerConfig  # noqa: F401
