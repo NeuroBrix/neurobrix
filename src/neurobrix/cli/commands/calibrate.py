@@ -101,14 +101,14 @@ def cmd_calibrate(args) -> int:
         print("ERROR: --model is required for calibrate.")
         return 2
     from neurobrix.cli.utils import resolve_model_arg
-    args.model = resolve_model_arg(args.model)      # the one name -> its cache entry (nbx/names.py)
+    model_entry = resolve_model_arg(args.model)     # the one name -> its cache entry (nbx/names.py)
     if DaemonClient.is_running():
         print("ERROR: a serving daemon is running — the census must run in this process. "
               "Stop it first (neurobrix stop).")
         return 2
     if (engine := _engine_of(args)) is None:    # the engine the census runs on, and the one its record names
         return 1
-    family, model_name = _identity_of(args.model)
+    family, model_name = _identity_of(model_entry)
     stimulus = _apply_family_stimulus(args, family)
     policy = get_precision_calibration_policy()
 
@@ -119,7 +119,7 @@ def cmd_calibrate(args) -> int:
     if getattr(args, "output", None) is None:
         args.output = str(out_dir / "calibration_output")
         from neurobrix.core.runtime.output_dispatch import resolve_output_path
-        args.output = resolve_output_path(args.output, args.model, family, getattr(args, "mode", None))
+        args.output = resolve_output_path(args.output, model_entry, family, getattr(args, "mode", None))
 
     print("=" * 70)
     print(f"NeuroBrix Calibrate — precision census on the {policy['reference']} path, {engine} engine")
