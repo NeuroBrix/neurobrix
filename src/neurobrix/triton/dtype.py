@@ -436,7 +436,7 @@ class TritonDtypeEngine:
                 cast[tid] = tensor
                 continue
             target = self._target_dtype_for_input(tid, graph_tensors)
-            if target is not None and tensor.dtype != target:
+            if target is not None and tensor.nbx_dtype != target:
                 tensor = tensor.to(target)
             cast[tid] = tensor
         return cast

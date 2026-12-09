@@ -7,7 +7,7 @@ import nbxtensor as nt
 
 def _as_fp32(tensor):
     """Ensure tensor operands are float32 (narrow float64, widen half/int)."""
-    if hasattr(tensor, "dtype") and tensor.dtype != nt.DType.float32:
+    if hasattr(tensor, "nbx_dtype") and tensor.nbx_dtype != nt.DType.float32:
         return tensor.to(nt.DType.float32)
     return tensor
 
