@@ -19,5 +19,4 @@ __all__ = [
     "DiffusionSchedulerBase",
     "FlowSchedulerBase",
     "SchedulerConfig",
-    # Backward compatibility
 ]

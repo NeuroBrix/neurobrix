@@ -106,4 +106,3 @@ def flow_sigma_schedule(decl, num_steps: int):
     const = q_coef * (linear_steps ** 2)
     quad = [q_coef * (i ** 2) + l_coef * i + const for i in range(linear_steps, num_steps)]
     return np.array([1.0 - x for x in lin + quad], dtype=np.float64)
-
