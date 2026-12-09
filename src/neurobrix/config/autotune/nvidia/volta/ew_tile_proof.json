@@ -1,7 +1,17 @@
 {
+ "entries": {},
  "header": "A proof of the TILE on each compiled variant, not of the kernel: no fault, and for a tile-independent kernel the same bits as the agreeing candidates on the same inputs. A defect every candidate shares passes it; the kernel's own tests are the proof of its values. Not an oracle.",
  "stamps": {
   "48b255ef8cc1bb66": {
+   "canary": {
+    "vmm": {
+     "b097e7c1638128b9": {
+      "driver": "cuda 535.309.01 api 12020",
+      "guard_code": "733e4c421547cd20",
+      "seen": true
+     }
+    }
+   },
    "stamp": {
     "assembler": "ptxas: NVIDIA (R) Ptx optimizing assembler Copyright (c) 2005-2025 NVIDIA Corporation Built on Tue_May_27_02:18:05_PDT_2025 Cuda compilation tools, release 12.9, V12.9.86 Build cuda_12.9.r12.9/compiler.36037853_0",
     "generator": {
@@ -1160,6 +1170,98 @@
      "seconds": 1.22,
      "synthetic_bytes": 133824
     },
+    "[\"add.bias_broadcast\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"1\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "add.bias_broadcast",
+     "ladder": [
+      1
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements, bias_ptr=feat_dim)",
+     "refused": null,
+     "seconds": 3.46,
+     "synthetic_bytes": 24
+    },
     "[\"add.bias_broadcast\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -1251,6 +1353,199 @@
      "refused": null,
      "seconds": 1.05,
      "synthetic_bytes": 24
+    },
+    "[\"add.bias_broadcast\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "add.bias_broadcast",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements, bias_ptr=feat_dim)",
+     "refused": null,
+     "seconds": 3.05,
+     "synthetic_bytes": 332304
+    },
+    "[\"add.forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "add.forward",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 5.52,
+     "synthetic_bytes": 100128
     },
     "[\"add.forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -1734,14 +2029,19 @@
      "seconds": 1.59,
      "synthetic_bytes": 497952
     },
-    "[\"add.scalar_dev\", [[\"*fp32\", \"''\"], [\"*fp32\", \"''\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+    "[\"add.scalar\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
      "guard": "vmm",
      "independent": true,
-     "kernel": "add.scalar_dev",
+     "kernel": "add.scalar",
      "ladder": [
-      1
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
      ],
      "method": "synthetic-guarded-2",
      "passed": [
@@ -1821,194 +2121,10 @@
        3
       ]
      ],
-     "recipe": "flat(n_elements, s_ptr=1)",
+     "recipe": "flat(n_elements)",
      "refused": null,
-     "seconds": 0.78,
-     "synthetic_bytes": 12
-    },
-    "[\"add.scalar_dev\", [[\"*fp32\", \"''\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "add.scalar_dev",
-     "ladder": [
-      1
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements, s_ptr=1)",
-     "refused": null,
-     "seconds": 0.81,
-     "synthetic_bytes": 12
-    },
-    "[\"add.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"''\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "add.scalar_dev",
-     "ladder": [
-      1
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements, s_ptr=1)",
-     "refused": null,
-     "seconds": 0.8,
-     "synthetic_bytes": 12
+     "seconds": 4.77,
+     "synthetic_bytes": 82992
     },
     "[\"add.scalar\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -3149,6 +3265,282 @@
      "refused": null,
      "seconds": 0.95,
      "synthetic_bytes": 267008
+    },
+    "[\"add.scalar_dev\", [[\"*fp32\", \"''\"], [\"*fp32\", \"''\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "add.scalar_dev",
+     "ladder": [
+      1
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements, s_ptr=1)",
+     "refused": null,
+     "seconds": 0.78,
+     "synthetic_bytes": 12
+    },
+    "[\"add.scalar_dev\", [[\"*fp32\", \"''\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "add.scalar_dev",
+     "ladder": [
+      1
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements, s_ptr=1)",
+     "refused": null,
+     "seconds": 0.81,
+     "synthetic_bytes": 12
+    },
+    "[\"add.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"''\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "add.scalar_dev",
+     "ladder": [
+      1
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements, s_ptr=1)",
+     "refused": null,
+     "seconds": 0.8,
+     "synthetic_bytes": 12
     },
     "[\"arange\", [[\"*i64\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -4696,6 +5088,102 @@
      "refused": null,
      "seconds": 9.34,
      "synthetic_bytes": 499392
+    },
+    "[\"binary_strided.add_strided_nd\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"5\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "binary_strided.add_strided_nd",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "strided_nd(n_elements, shape_ptr, {'x_ptr': 'x_stride_ptr', 'y_ptr': 'y_stride_ptr'})",
+     "refused": null,
+     "seconds": 13.28,
+     "synthetic_bytes": 401712
     },
     "[\"binary_strided.add_strided_nd\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"2\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -9709,6 +10197,102 @@
      "seconds": 2.66,
      "synthetic_bytes": 1330464
     },
+    "[\"cat.copy_4\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "cat.copy_4",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "cat4(total_elements_a, four live inputs over (pre, dim_size_in, dim_prod_post))",
+     "refused": null,
+     "seconds": 4.72,
+     "synthetic_bytes": 1263712
+    },
     "[\"cat.copy_4\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -10285,6 +10869,102 @@
      "refused": null,
      "seconds": 3.24,
      "synthetic_bytes": 829872
+    },
+    "[\"cat.copy_4\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "cat.copy_4",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "cat4(total_elements_a, four live inputs over (pre, dim_size_in, dim_prod_post))",
+     "refused": null,
+     "seconds": 6.01,
+     "synthetic_bytes": 667590
     },
     "[\"cat.copy_4\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -13071,6 +13751,102 @@
      "refused": null,
      "seconds": 4.69,
      "synthetic_bytes": 2536256
+    },
+    "[\"cat.copy_4\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "cat.copy_4",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "cat4(total_elements_a, four live inputs over (pre, dim_size_in, dim_prod_post))",
+     "refused": null,
+     "seconds": 6.61,
+     "synthetic_bytes": 2536144
     },
     "[\"cat.copy_4\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -16045,6 +16821,199 @@
      "refused": null,
      "seconds": 3.0,
      "synthetic_bytes": 3069952
+    },
+    "[\"cat.copy_4\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "cat.copy_4",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "cat4(total_elements_a, four live inputs over (pre, dim_size_in, dim_prod_post))",
+     "refused": null,
+     "seconds": 6.58,
+     "synthetic_bytes": 5071872
+    },
+    "[\"cat.copy_4\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "cat.copy_4",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "cat4(total_elements_a, four live inputs over (pre, dim_size_in, dim_prod_post))",
+     "refused": null,
+     "seconds": 5.76,
+     "synthetic_bytes": 6304928
     },
     "[\"cat.copy_4\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"constexpr\", \"1\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -24273,103 +25242,6 @@
      "seconds": 0.16,
      "synthetic_bytes": 133504
     },
-    "[\"dft.rfft_matrix\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "dft.rfft_matrix",
-     "ladder": [
-      2,
-      255,
-      4095,
-      4097,
-      4104,
-      8195
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "dft basis: N = count, N_bins 1/2/16, two [N_bins, N] matrices, grid per_tile(N_bins x N)",
-     "refused": null,
-     "seconds": 12.0,
-     "synthetic_bytes": 331968
-    },
     "[\"dft.idft_c2r_matrix\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"fp32\", \"None\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -24562,6 +25434,103 @@
      "refused": null,
      "seconds": 8.29,
      "synthetic_bytes": 267008
+    },
+    "[\"dft.rfft_matrix\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "dft.rfft_matrix",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "dft basis: N = count, N_bins 1/2/16, two [N_bins, N] matrices, grid per_tile(N_bins x N)",
+     "refused": null,
+     "seconds": 12.0,
+     "synthetic_bytes": 331968
     },
     "[\"div.forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"''\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -25040,18 +26009,14 @@
      "seconds": 1.01,
      "synthetic_bytes": 200256
     },
-    "[\"div.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+    "[\"div.int_div\", [[\"*i64\", \"''\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"True\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
      "guard": "vmm",
      "independent": true,
-     "kernel": "div.scalar_dev",
+     "kernel": "div.int_div",
      "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
+      1
      ],
      "method": "synthetic-guarded-2",
      "passed": [
@@ -25131,23 +26096,19 @@
        3
       ]
      ],
-     "recipe": "flat(n_elements, s_ptr=1)",
+     "recipe": "generic",
      "refused": null,
-     "seconds": 1.15,
-     "synthetic_bytes": 133524
+     "seconds": 1.4,
+     "synthetic_bytes": 24
     },
-    "[\"div.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*i32\", \"''\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+    "[\"div.int_div\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"True\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
      "guard": "vmm",
      "independent": true,
-     "kernel": "div.scalar_dev",
+     "kernel": "div.int_div",
      "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
+      1
      ],
      "method": "synthetic-guarded-2",
      "passed": [
@@ -25227,106 +26188,10 @@
        3
       ]
      ],
-     "recipe": "flat(n_elements, s_ptr=1)",
+     "recipe": "generic",
      "refused": null,
-     "seconds": 0.94,
-     "synthetic_bytes": 133524
-    },
-    "[\"div.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*i32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "div.scalar_dev",
-     "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements, s_ptr=1)",
-     "refused": null,
-     "seconds": 4.28,
-     "synthetic_bytes": 133524
+     "seconds": 1.42,
+     "synthetic_bytes": 24
     },
     "[\"div.scalar\", [[\"*bf16\", \"'D'\"], [\"*bf16\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -25709,14 +26574,18 @@
      "seconds": 0.85,
      "synthetic_bytes": 133504
     },
-    "[\"div.int_div\", [[\"*i64\", \"''\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"True\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+    "[\"div.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
      "guard": "vmm",
      "independent": true,
-     "kernel": "div.int_div",
+     "kernel": "div.scalar_dev",
      "ladder": [
-      1
+      16,
+      240,
+      4080,
+      4112,
+      8240
      ],
      "method": "synthetic-guarded-2",
      "passed": [
@@ -25796,19 +26665,23 @@
        3
       ]
      ],
-     "recipe": "generic",
+     "recipe": "flat(n_elements, s_ptr=1)",
      "refused": null,
-     "seconds": 1.4,
-     "synthetic_bytes": 24
+     "seconds": 1.15,
+     "synthetic_bytes": 133524
     },
-    "[\"div.int_div\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"constexpr\", \"True\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+    "[\"div.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*i32\", \"''\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
      "guard": "vmm",
      "independent": true,
-     "kernel": "div.int_div",
+     "kernel": "div.scalar_dev",
      "ladder": [
-      1
+      16,
+      240,
+      4080,
+      4112,
+      8240
      ],
      "method": "synthetic-guarded-2",
      "passed": [
@@ -25888,10 +26761,106 @@
        3
       ]
      ],
-     "recipe": "generic",
+     "recipe": "flat(n_elements, s_ptr=1)",
      "refused": null,
-     "seconds": 1.42,
-     "synthetic_bytes": 24
+     "seconds": 0.94,
+     "synthetic_bytes": 133524
+    },
+    "[\"div.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*i32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "div.scalar_dev",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements, s_ptr=1)",
+     "refused": null,
+     "seconds": 4.28,
+     "synthetic_bytes": 133524
     },
     "[\"dropout.inference\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"''\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -26947,6 +27916,103 @@
      "refused": null,
      "seconds": 1.03,
      "synthetic_bytes": 283696
+    },
+    "[\"eq.scalar\", [[\"*fp16\", \"'D'\"], [\"*u8\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "eq.scalar",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 4.1,
+     "synthetic_bytes": 62244
     },
     "[\"eq.scalar\", [[\"*fp32\", \"'D'\"], [\"*u8\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -32219,6 +33285,103 @@
      "seconds": 1.43,
      "synthetic_bytes": 186732
     },
+    "[\"gt.forward\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*u8\", \"'D'\"], [\"i32\", \"''\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "gt.forward",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "generic",
+     "refused": null,
+     "seconds": 2.34,
+     "synthetic_bytes": 352716
+    },
     "[\"gt.scalar\", [[\"*fp16\", \"'D'\"], [\"*u8\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -33370,6 +34533,102 @@
      "seconds": 3.44,
      "synthetic_bytes": 567442
     },
+    "[\"index_select.mid\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"*i32\", \"'D'\"], [\"constexpr\", \"2\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "index_select.mid",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "index_select_mid(inner, outer x index_len of N, in-range indices)",
+     "refused": null,
+     "seconds": 8.9,
+     "synthetic_bytes": 567452
+    },
     "[\"index_select.mid\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"i32\", \"''\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"0\"], [\"tile\", \"tile\"]], [[\"debug\", \"True\"]]]": {
      "dissent": [],
      "faults": [],
@@ -33562,6 +34821,102 @@
      "seconds": 7.39,
      "synthetic_bytes": 1068682
     },
+    "[\"index_select.mid\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "index_select.mid",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "index_select_mid(inner, outer x index_len of N, in-range indices)",
+     "refused": null,
+     "seconds": 4.71,
+     "synthetic_bytes": 1068692
+    },
     "[\"index_select.mid\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"0\"], [\"tile\", \"tile\"]], [[\"debug\", \"True\"]]]": {
      "dissent": [],
      "faults": [],
@@ -33658,6 +35013,103 @@
      "refused": null,
      "seconds": 8.49,
      "synthetic_bytes": 2655804
+    },
+    "[\"index_select.mid\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"*i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "index_select.mid",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "index_select_mid(inner, outer x index_len of N, in-range indices)",
+     "refused": null,
+     "seconds": 8.08,
+     "synthetic_bytes": 2655816
     },
     "[\"index_select.mid\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"constexpr\", \"1\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"0\"], [\"tile\", \"tile\"]], [[\"debug\", \"True\"]]]": {
      "dissent": [],
@@ -34235,6 +35687,103 @@
      "recipe": "index_select_mid(inner, outer x index_len of N, in-range indices)",
      "refused": null,
      "seconds": 4.7,
+     "synthetic_bytes": 1493976
+    },
+    "[\"index_select.mid\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"*i64\", \"'D'\"], [\"i32\", \"''\"], [\"*i32\", \"'D'\"], [\"constexpr\", \"2\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "index_select.mid",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "index_select_mid(inner, outer x index_len of N, in-range indices)",
+     "refused": null,
+     "seconds": 7.44,
      "synthetic_bytes": 1493976
     },
     "[\"index_select.mid\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i32\", \"''\"], [\"i32\", \"''\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"0\"], [\"tile\", \"tile\"]], [[\"debug\", \"True\"]]]": {
@@ -35486,6 +37035,102 @@
      "recipe": "flat(n_elements)",
      "refused": null,
      "seconds": 0.95,
+     "synthetic_bytes": 66752
+    },
+    "[\"leaky_relu.forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i64\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "leaky_relu.forward",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 3.01,
      "synthetic_bytes": 66752
     },
     "[\"leaky_relu.forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
@@ -38258,198 +39903,6 @@
      "seconds": 4.31,
      "synthetic_bytes": 24
     },
-    "[\"mul.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*fp16\", \"''\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "mul.scalar_dev",
-     "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements, s_ptr=1)",
-     "refused": null,
-     "seconds": 0.9,
-     "synthetic_bytes": 133514
-    },
-    "[\"mul.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "mul.scalar_dev",
-     "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements, s_ptr=1)",
-     "refused": null,
-     "seconds": 2.46,
-     "synthetic_bytes": 133514
-    },
     "[\"mul.scalar\", [[\"*bf16\", \"'D'\"], [\"*bf16\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -39593,6 +41046,198 @@
      "refused": null,
      "seconds": 0.93,
      "synthetic_bytes": 267008
+    },
+    "[\"mul.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*fp16\", \"''\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "mul.scalar_dev",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements, s_ptr=1)",
+     "refused": null,
+     "seconds": 0.9,
+     "synthetic_bytes": 133514
+    },
+    "[\"mul.scalar_dev\", [[\"*fp32\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "mul.scalar_dev",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements, s_ptr=1)",
+     "refused": null,
+     "seconds": 2.46,
+     "synthetic_bytes": 133514
     },
     "[\"nan_to_num.forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"fp32\", \"None\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -47085,198 +48730,6 @@
      "seconds": 5.2,
      "synthetic_bytes": 79808
     },
-    "[\"pixel_shuffle.broadcast_aware\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "pixel_shuffle.broadcast_aware",
-     "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "pixel shuffle through a stride-0 view: n_elements out, input = 1 + largest read",
-     "refused": null,
-     "seconds": 3.79,
-     "synthetic_bytes": 100832
-    },
-    "[\"pixel_shuffle.broadcast_aware\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i64\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i64\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "pixel_shuffle.broadcast_aware",
-     "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "pixel shuffle through a stride-0 view: n_elements out, input = 1 + largest read",
-     "refused": null,
-     "seconds": 3.84,
-     "synthetic_bytes": 100896
-    },
     "[\"pixel_shuffle\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -47468,6 +48921,198 @@
      "refused": null,
      "seconds": 2.8,
      "synthetic_bytes": 140768
+    },
+    "[\"pixel_shuffle.broadcast_aware\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "pixel_shuffle.broadcast_aware",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "pixel shuffle through a stride-0 view: n_elements out, input = 1 + largest read",
+     "refused": null,
+     "seconds": 3.79,
+     "synthetic_bytes": 100832
+    },
+    "[\"pixel_shuffle.broadcast_aware\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i64\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"''\"], [\"i32\", \"''\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"i64\", \"'D'\"], [\"i32\", \"'D'\"], [\"i32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "pixel_shuffle.broadcast_aware",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "pixel shuffle through a stride-0 view: n_elements out, input = 1 + largest read",
+     "refused": null,
+     "seconds": 3.84,
+     "synthetic_bytes": 100896
     },
     "[\"pow.forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"], [\"constexpr\", \"2\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -49482,6 +51127,103 @@
      "refused": null,
      "seconds": 1.54,
      "synthetic_bytes": 16
+    },
+    "[\"remainder.scalar\", [[\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "remainder.scalar",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 7.26,
+     "synthetic_bytes": 331968
     },
     "[\"rsqrt.forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -56796,6 +58538,102 @@
      "seconds": 3.94,
      "synthetic_bytes": 134464
     },
+    "[\"strided_copy.nd\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"''\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"4\"], [\"constexpr\", \"True\"], [\"constexpr\", \"False\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "strided_copy.nd",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "strided_nd(n_elements, shape_ptr, {'src_ptr': 'src_stride_ptr', 'dst_ptr': 'dst_stride_ptr'})",
+     "refused": null,
+     "seconds": 10.09,
+     "synthetic_bytes": 134464
+    },
     "[\"strided_copy.nd\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"4\"], [\"constexpr\", \"False\"], [\"constexpr\", \"False\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -56890,6 +58728,102 @@
      "recipe": "strided_nd(n_elements, shape_ptr, {'src_ptr': 'src_stride_ptr', 'dst_ptr': 'dst_stride_ptr'})",
      "refused": null,
      "seconds": 3.53,
+     "synthetic_bytes": 134464
+    },
+    "[\"strided_copy.nd\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"4\"], [\"constexpr\", \"True\"], [\"constexpr\", \"False\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "strided_copy.nd",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "strided_nd(n_elements, shape_ptr, {'src_ptr': 'src_stride_ptr', 'dst_ptr': 'dst_stride_ptr'})",
+     "refused": null,
+     "seconds": 11.42,
      "synthetic_bytes": 134464
     },
     "[\"strided_copy.nd\", [[\"*fp16\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"2\"], [\"constexpr\", \"False\"], [\"constexpr\", \"False\"]], [[\"debug\", \"False\"]]]": {
@@ -59395,6 +61329,102 @@
      "seconds": 3.26,
      "synthetic_bytes": 267728
     },
+    "[\"strided_copy.nd\", [[\"*i64\", \"''\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"1\"], [\"constexpr\", \"False\"], [\"constexpr\", \"False\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "strided_copy.nd",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "strided_nd(n_elements, shape_ptr, {'src_ptr': 'src_stride_ptr', 'dst_ptr': 'dst_stride_ptr'})",
+     "refused": null,
+     "seconds": 2.67,
+     "synthetic_bytes": 200376
+    },
     "[\"strided_copy.nd\", [[\"*i64\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"''\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"1\"], [\"constexpr\", \"False\"], [\"constexpr\", \"False\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -59686,6 +61716,102 @@
      "seconds": 6.89,
      "synthetic_bytes": 499104
     },
+    "[\"strided_copy.nd\", [[\"*i64\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"1\"], [\"constexpr\", \"False\"], [\"constexpr\", \"False\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "strided_copy.nd",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "strided_nd(n_elements, shape_ptr, {'src_ptr': 'src_stride_ptr', 'dst_ptr': 'dst_stride_ptr'})",
+     "refused": null,
+     "seconds": 4.42,
+     "synthetic_bytes": 200376
+    },
     "[\"strided_copy.nd\", [[\"*i64\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"*i64\", \"'D'\"], [\"tile\", \"tile\"], [\"constexpr\", \"4\"], [\"constexpr\", \"False\"], [\"constexpr\", \"False\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
      "faults": [],
@@ -59975,484 +62101,6 @@
      "refused": null,
      "seconds": 2.54,
      "synthetic_bytes": 374040
-    },
-    "[\"sub.rsub_forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "sub.rsub_forward",
-     "ladder": [
-      2,
-      255,
-      4095,
-      4097,
-      4104,
-      8195
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements)",
-     "refused": null,
-     "seconds": 1.12,
-     "synthetic_bytes": 82992
-    },
-    "[\"sub.rsub_forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "sub.rsub_forward",
-     "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements)",
-     "refused": null,
-     "seconds": 0.84,
-     "synthetic_bytes": 66752
-    },
-    "[\"sub.rsub_forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "sub.rsub_forward",
-     "ladder": [
-      1
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements)",
-     "refused": null,
-     "seconds": 0.78,
-     "synthetic_bytes": 8
-    },
-    "[\"sub.rsub_forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "sub.rsub_forward",
-     "ladder": [
-      2,
-      255,
-      4095,
-      4097,
-      4104,
-      8195
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements)",
-     "refused": null,
-     "seconds": 4.54,
-     "synthetic_bytes": 165984
-    },
-    "[\"sub.rsub_forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
-     "dissent": [],
-     "faults": [],
-     "guard": "vmm",
-     "independent": true,
-     "kernel": "sub.rsub_forward",
-     "ladder": [
-      16,
-      240,
-      4080,
-      4112,
-      8240
-     ],
-     "method": "synthetic-guarded-2",
-     "passed": [
-      [
-       256,
-       2,
-       3
-      ],
-      [
-       256,
-       4,
-       3
-      ],
-      [
-       256,
-       8,
-       3
-      ],
-      [
-       512,
-       2,
-       3
-      ],
-      [
-       512,
-       4,
-       3
-      ],
-      [
-       512,
-       8,
-       3
-      ],
-      [
-       1024,
-       2,
-       3
-      ],
-      [
-       1024,
-       4,
-       3
-      ],
-      [
-       1024,
-       8,
-       3
-      ],
-      [
-       2048,
-       2,
-       3
-      ],
-      [
-       2048,
-       4,
-       3
-      ],
-      [
-       2048,
-       8,
-       3
-      ],
-      [
-       4096,
-       2,
-       3
-      ],
-      [
-       4096,
-       4,
-       3
-      ],
-      [
-       4096,
-       8,
-       3
-      ]
-     ],
-     "recipe": "flat(n_elements)",
-     "refused": null,
-     "seconds": 0.84,
-     "synthetic_bytes": 133504
     },
     "[\"sub.forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -61206,6 +62854,484 @@
      "refused": null,
      "seconds": 1.17,
      "synthetic_bytes": 200256
+    },
+    "[\"sub.rsub_forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "sub.rsub_forward",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 1.12,
+     "synthetic_bytes": 82992
+    },
+    "[\"sub.rsub_forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "sub.rsub_forward",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 0.84,
+     "synthetic_bytes": 66752
+    },
+    "[\"sub.rsub_forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"constexpr\", \"1\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "sub.rsub_forward",
+     "ladder": [
+      1
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 0.78,
+     "synthetic_bytes": 8
+    },
+    "[\"sub.rsub_forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"''\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "sub.rsub_forward",
+     "ladder": [
+      2,
+      255,
+      4095,
+      4097,
+      4104,
+      8195
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 4.54,
+     "synthetic_bytes": 165984
+    },
+    "[\"sub.rsub_forward\", [[\"*fp32\", \"'D'\"], [\"*fp32\", \"'D'\"], [\"i32\", \"'D'\"], [\"fp32\", \"None\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
+     "dissent": [],
+     "faults": [],
+     "guard": "vmm",
+     "independent": true,
+     "kernel": "sub.rsub_forward",
+     "ladder": [
+      16,
+      240,
+      4080,
+      4112,
+      8240
+     ],
+     "method": "synthetic-guarded-2",
+     "passed": [
+      [
+       256,
+       2,
+       3
+      ],
+      [
+       256,
+       4,
+       3
+      ],
+      [
+       256,
+       8,
+       3
+      ],
+      [
+       512,
+       2,
+       3
+      ],
+      [
+       512,
+       4,
+       3
+      ],
+      [
+       512,
+       8,
+       3
+      ],
+      [
+       1024,
+       2,
+       3
+      ],
+      [
+       1024,
+       4,
+       3
+      ],
+      [
+       1024,
+       8,
+       3
+      ],
+      [
+       2048,
+       2,
+       3
+      ],
+      [
+       2048,
+       4,
+       3
+      ],
+      [
+       2048,
+       8,
+       3
+      ],
+      [
+       4096,
+       2,
+       3
+      ],
+      [
+       4096,
+       4,
+       3
+      ],
+      [
+       4096,
+       8,
+       3
+      ]
+     ],
+     "recipe": "flat(n_elements)",
+     "refused": null,
+     "seconds": 0.84,
+     "synthetic_bytes": 133504
     },
     "[\"tanh.forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"i32\", \"'D'\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {
      "dissent": [],
@@ -64845,6 +66971,5 @@
     }
    }
   }
- },
- "entries": {}
+ }
 }
