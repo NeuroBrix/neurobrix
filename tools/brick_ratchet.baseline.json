@@ -23,7 +23,7 @@
     3
    ],
    "src/neurobrix/cli/commands/calibrate.py::cmd_calibrate": [
-    66,
+    65,
     2
    ],
    "src/neurobrix/cli/commands/chat.py::cmd_chat": [
