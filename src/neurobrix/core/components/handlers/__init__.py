@@ -16,12 +16,6 @@ from .text_encoder_handler import TextEncoderComponentHandler  # noqa: E402
 
 __all__ = [
     "DefaultComponentHandler",
-    "VAEComponentHandler",
     "TransformerComponentHandler",
     "TextEncoderComponentHandler",
 ]
-
-# SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
-from neurobrix.branch_door import forward   # noqa: E402
-
-__getattr__ = forward(__name__, "pytorch", members={"VAEComponentHandler": "vae_handler"})
