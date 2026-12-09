@@ -915,8 +915,11 @@ def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = 
     from neurobrix.cli import terminal
     log = logging.getLogger("neurobrix.cli")
     named = None
-    if not isinstance(e, str) and branch_door.side() == "triton":
-        named = branch_door.module("cli_support", mode="triton").compiler_missing(e)
+    if not isinstance(e, str) and branch_door.chosen() in (None, "triton"):
+        try:
+            named = branch_door.module("cli_support", mode="triton").compiler_missing(e)
+        except Exception:
+            named = None
     log.error(f"Error: {named or what + (type(e).__name__ + ': ' if unexpected and not isinstance(e, str) else '') + str(e)}")
     if terminal.tracebacks() and (exc or not isinstance(e, str)):
         log.debug("Traceback:", exc_info=exc or e)

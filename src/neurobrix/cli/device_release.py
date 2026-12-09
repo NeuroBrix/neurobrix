@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import gc
 import logging
-import sys
 import traceback
 from typing import Callable, Optional
 
@@ -53,12 +52,3 @@ def _drop_the_refused_run(exc: Optional[BaseException]) -> None:
             traceback.clear_frames(exc.__traceback__)
         exc = exc.__cause__ or exc.__context__
     gc.collect()
-
-
-def _device_count(device) -> int:
-    """How many devices the library sees; 0 when it cannot tell (nothing is given back then, said)."""
-    try:
-        return int(device.count())
-    except Exception as refused:          # the runtime's refusal of the count: the run goes on, the devices held
-        _log.warning(f"The devices are not given back before the command starts again: {refused}")
-        return 0

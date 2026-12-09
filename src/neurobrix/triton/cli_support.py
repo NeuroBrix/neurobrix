@@ -1,7 +1,10 @@
 """Triton-branch CLI/runtime helpers (no torch, R33)."""
 from __future__ import annotations
 
+import logging
 import sys
+
+_log = logging.getLogger("neurobrix.cli.device_release")
 
 
 def compiler_missing(exc: BaseException) -> str | None:
@@ -26,8 +29,13 @@ def release_all_device_contexts() -> list[tuple[int, str, str]]:
         return []
     from nbxtensor import device as _nbx_device
 
+    try:
+        count = int(_nbx_device.count())
+    except Exception as e:
+        _log.warning(f"Devices not given back before the command starts again: {e}")
+        return []
     out: list[tuple[int, str, str]] = []
-    for index in range(int(_nbx_device.count())):
+    for index in range(count):
         ans = _nbx_device.release_device_context(index)
         out.append((index, str(ans.status), str(getattr(ans, "reason", ""))))
     return out
