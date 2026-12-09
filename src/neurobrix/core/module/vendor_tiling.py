@@ -1,7 +1,9 @@
 """A component's VENDOR tiling: the cut its vendor's own reference makes, declared with its source — the one exception
 to "Prism tiles only where a tile is the untiled component" (decision of 2026-10-16 18:40 / 21:30).
 
-Two vendor tilings exist in the catalogue, each reproduced here as its vendor computes it, from the numbers the
+This shared module holds only the pure-Python `at()` and `ramp()` helpers; `ramp_crop` and `mask_sum` live in the branch copies (`neurobrix.{pytorch,triton}.core.module.vendor_tiling`).
+
+Two vendor tilings exist in the catalogue, each reproduced in the branch copies as its vendor computes it, from the numbers the
 declaration carries (`components/<c>/vendor_tiling.json`, written by the container builder from the registry with the vendor file and
 line) — never from a model name:
 
@@ -23,8 +25,6 @@ Python float (1 - y / blend).
 """
 from __future__ import annotations
 
-from typing import List
-
 import numpy as np
 
 
@@ -34,13 +34,6 @@ def at(rank: int, axis: int, index) -> tuple:
     return tuple(sl)
 
 
-def ramp(n: int, rising: bool) -> List[float]:
+def ramp(n: int, rising: bool) -> list[float]:
     w = np.arange(0, n, dtype=np.float32) / np.float32(n)
     return [float(v) for v in (w if rising else np.float32(1) - w)]
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.module.vendor_tiling, neurobrix.triton.core.module.vendor_tiling),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)
