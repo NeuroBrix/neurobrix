@@ -251,9 +251,7 @@ def test_the_reload_counts_an_nbxtensor_s_bytes():
     """Flex.1-alpha triton, 2026-11-04: `_weights_bytes` took `nbytes` first, a METHOD on Tensor (ATen's API), and died
     on int(method) at the first streamed reload. What this would do if the order came back: TypeError — RED."""
     from neurobrix.triton.strategies import layer_streaming as LS
-    import nbxtensor
     from nbxtensor import Tensor
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
     w = Tensor.__new__(Tensor)
     w._nbytes = 4 * 8 * 4
     ex = type("E", (), {"_weights": {"w": w, "none": None}})()
@@ -265,10 +263,7 @@ def test_the_reload_counts_a_zero_size_nbxtensor_as_zero():
     METHOD and 0.6.3's first launch from PyPI died on int(method) in the arena probe's reload (2026-11-09). Red if a
     count of 0 is read as absent."""
     from neurobrix.triton.strategies import layer_streaming as LS
-    import nbxtensor
     from nbxtensor import Tensor
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
-    f32 = parse_dtype("float32")
     w = Tensor.__new__(Tensor)
     w._nbytes = 4 * 8 * 4
     c = Tensor.__new__(Tensor)

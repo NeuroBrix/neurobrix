@@ -24,10 +24,7 @@ values asserted are profile-independent (token and patch counts); the binding is
 The two site tests read the real containers of the catalogue (`NEUROBRIX_CACHE`, else the configured home): their
 values are measured on those containers, so no fixture stands in for them. A machine without a container skips the
 case by name, the container and the path it looked at, as a test that needs a card skips without one."""
-import ast
-import inspect
 import sys
-import textwrap
 from pathlib import Path
 
 import pytest

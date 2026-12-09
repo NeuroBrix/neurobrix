@@ -318,7 +318,7 @@ def test_zero_fallback_refuses_unrecognised_choice_router_and_norm_mismatch():
 def test_choice_routing_parity_torch_vs_triton_vs_unfused_reference(
     score_func, n_group, topk_group, group_topk_k, norm_topk_prob, norm_eps, scale
 ):
-    from nbxtensor import DType, Tensor
+    from nbxtensor import DType
     from neurobrix.triton.moe import choice_route_triton
 
     gen = torch.Generator().manual_seed(1234 + n_group * 17 + topk_group * 3)

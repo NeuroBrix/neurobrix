@@ -113,17 +113,21 @@ def test_an_arch_that_measured_the_flash_at_every_head_dim_routes_a_non_pow2_hea
     assert LK.sdpa_route(*args) == expected
 
 
-def test_the_sdpa_scores_budget_for_a_device_is_unchanged(monkeypatch):
-    devs = [SimpleNamespace(index=0, memory_mb=16384), SimpleNamespace(index=2, memory_mb=32768)]
-    monkeypatch.setattr(W, "get_hardware_profile", lambda: SimpleNamespace(devices=devs))
-    monkeypatch.setattr(_nbx_attention_wrappers, "_sdpa_math_scores_budget_bytes", lambda: 2 << 30)
-    monkeypatch.setattr(_nbx_attention_wrappers, "_sdpa_math_scores_device_fraction", lambda: 0.066)
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(0) == 1133871366
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(2) == 2147483648
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(None) == 2147483648
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(7) == 2147483648
-    monkeypatch.setattr(_nbx_attention_wrappers, "_sdpa_math_scores_budget_bytes", lambda: 0)
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(0) == 0
+def test_the_sdpa_scores_budget_for_a_device_is_unchanged():
+    from nbxtensor import tuning
+    devs = [
+        SimpleNamespace(index=0, memory_mb=16384, brand="nvidia", architecture="volta"),
+        SimpleNamespace(index=2, memory_mb=32768, brand="nvidia", architecture="volta"),
+    ]
+    with tuning.bind_hardware(SimpleNamespace(devices=devs)):
+        assert tuning.sdpa_math_budget(0).scores_budget_bytes == 1133871366
+        assert tuning.sdpa_math_budget(2).scores_budget_bytes == 2147483648
+        assert tuning.sdpa_math_budget(99).scores_budget_bytes == 2147483648
+        assert tuning.sdpa_math_budget(None).scores_budget_bytes == 1133871366
+        assert tuning.sdpa_math_budget(7).scores_budget_bytes == 2147483648
+    ampere_devs = [SimpleNamespace(index=0, memory_mb=16384, brand="nvidia", architecture="ampere")]
+    with tuning.bind_hardware(SimpleNamespace(devices=ampere_devs)):
+        assert tuning.sdpa_math_budget(0).scores_budget_bytes == 0
 
 
 # --- Prism's op-level band factors and op budget --------------------------------------------------

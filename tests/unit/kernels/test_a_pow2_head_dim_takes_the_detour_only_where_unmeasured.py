@@ -9,10 +9,8 @@ the flag -> the third RED.
 """
 from pathlib import Path
 
-import yaml
 
 from nbxtensor.ops import launch_keys as LK
-from nbxtensor import tuning as _tu
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 import pytest

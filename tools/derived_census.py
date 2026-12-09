@@ -114,7 +114,6 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     cone's ops at each extent `census.bisect_extent` asks for — never at the build's value
     alone, which is one draw of the values the run computes."""
     from neurobrix.kernels import census as _census
-    from neurobrix.triton import census as _triton_census
     g = runtime_graph(model, comp)
     args = (model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_bytes, sdpa_min_rows,
             sdpa_max_chunks, unhandled, tiling, tiled_tf, decode_kv, frozenset(pins))
@@ -2423,7 +2422,6 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
     """Every key class of every value-derived extent, by the census's own bisection
     (`census.bisect_extent`) over the derived keys — nothing runs."""
     from neurobrix.kernels import census as _census
-    from neurobrix.triton import census as _triton_census
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
     found = set()
     for name, lo, hi, chain in extent_sites(model, topo, defaults, plan, prompt, audio_path,
@@ -2523,7 +2521,6 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state import price as P
     from neurobrix.kernels import census as _census
-    from neurobrix.triton import census as _triton_census
     from neurobrix.triton.kernels.autotune_certify import census_tuners
     from nbxtensor.device import device_files
     from nbxtensor.dtype.itemsize import itemsize as _nbx_itemsize
@@ -2609,7 +2606,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     items the derivation cannot place yet (`unhandled`, a Counter: a model with any is not derived)."""
     from neurobrix.triton.prism.loader import load_profile
     from nbxtensor.ops import autotune_certified as C
-    from neurobrix.kernels import census as _census
     from neurobrix.triton import census as _triton_census
     from types import SimpleNamespace
     a = SimpleNamespace(model=model, hardware=hardware, mode=mode)

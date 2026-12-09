@@ -4,7 +4,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import nbxtensor
-from nbxtensor import DType
 
 from neurobrix.triton.flow.iterative_process import _gate_loop_state_finite
 

@@ -126,8 +126,9 @@ def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
     # the card's own profile, as the CLI binds it — for this test only: left bound, it changed the allocator tests
     # that follow in the directory (their pool read the card's profile, 16 red, 2026-11-04)
     keep_compute(monkeypatch)
-    monkeypatch.setattr(CF, "_ACTIVE_PROFILE", {})      # resolved again for the card bound here
-    A._bind_hardware_profile()
+    from nbxtensor import tuning
+    with tuning.bind_hardware_file({}, exact=False):
+        A._bind_hardware_profile()
     if not LK.matrix_unit_takes(D.float16, D.float16, 128):
         pytest.skip("this card's profile declares no matrix unit")
     (_q, key), = LK.mm_launches(128, 256, 256, D.float16, D.float16, native_bf16=False)

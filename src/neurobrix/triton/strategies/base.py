@@ -322,14 +322,14 @@ class ExecutionStrategy(ABC):
         """
         Transfer tensor to target device.
 
-        Tensor → Tensor.to(device) (zero torch, uses
+        Tensor → Tensor.to_device(dev_idx) / Tensor.to_host() (zero torch, uses
         DeviceAllocator under the hood); a value of another type is
         returned unchanged.
 
         Args:
-            tensor: Tensor to transfer (NBXTensor)
+            tensor: Tensor to transfer (nbxtensor.Tensor)
             target_device: Target device string (e.g., "cuda:0")
-            async_transfer: Use non-blocking transfer. Tensor.to(...)
+            async_transfer: Use non-blocking transfer. Tensor.to_device(...)
                 transfers synchronously.
 
         Returns:
@@ -397,9 +397,9 @@ class TritonStrategy(ExecutionStrategy):
     the triton path."""
 
     def transfer_tensor(self, tensor: Any, target_device: str, async_transfer: bool = False) -> Any:
-        """An NBXTensor (or a quantized one: what moves itself) on `target_device`; anything else (a python scalar carried
+        """A library Tensor (or a quantized one: what moves itself) on `target_device`; anything else (a python scalar carried
         in an input dict) unchanged."""
-        return to_named_device(tensor, target_device) if (hasattr(tensor, "to_device") or hasattr(tensor, "to_cuda")) and hasattr(tensor, "_device") \
+        return to_named_device(tensor, target_device) if hasattr(tensor, "to_device") and hasattr(tensor, "_device") \
             else tensor
 
     def transfer_dict(

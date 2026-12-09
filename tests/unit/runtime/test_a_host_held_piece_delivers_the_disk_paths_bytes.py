@@ -347,7 +347,6 @@ def test_triton_gathering_a_piece_never_holds_it_twice(monkeypatch):
     paging the inputs out and back). The weights are real arrays, each with a finalizer marking the moment its buffer
     is dropped; the piece's table samples the piece's bytes each time the gather points a weight at its slice of the
     block, the moment its own buffer is still held, so the sample is the high-water mark."""
-    from neurobrix.triton import weight_loader as W
     n, count = 1 << 20, 6
     alive, peak = set(range(count)), [0]
 
