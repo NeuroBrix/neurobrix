@@ -342,6 +342,51 @@ class GraphLMSession:
 
         return hidden_states
 
+    def _run_stateful_decode_step(self, input_ids: torch.Tensor, inputs_embeds: Optional[torch.Tensor], batch_size: int, device) -> None:
+        """Execute one O(1) decode step using KV cache and/or hybrid recurrent state."""
+        cache_len = self._advance_stateful_decode()
+        seq_len = input_ids.shape[1]
+        if self.uses_absolute_position:
+            position_ids = torch.full((batch_size, seq_len), cache_len, dtype=torch.long, device=device)
+        else:
+            position_ids = torch.zeros((batch_size, seq_len), dtype=torch.long, device=device)
+        if self.uses_embeds:
+            embeds_to_use = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
+            run_inputs = {"inputs_embeds": embeds_to_use}
+            if 'position_ids' in self.graph_inputs:
+                if embeds_to_use.shape[0] != batch_size:
+                    position_ids = torch.zeros((embeds_to_use.shape[0], seq_len), dtype=torch.long, device=device)
+                run_inputs["position_ids"] = self._shape_positions(position_ids)
+        elif 'position_ids' in self.graph_inputs:
+            run_inputs = {"input_ids": input_ids, "position_ids": self._shape_positions(position_ids)}
+        else:
+            run_inputs = {"input_ids": input_ids}
+        self._add_visual_stubs(run_inputs)
+        self.executor.run(run_inputs)
+
+    def _run_unstateful_decode_step(self, input_ids: torch.Tensor, inputs_embeds: Optional[torch.Tensor], device) -> int:
+        """Execute one O(n) fallback decode step over the accumulated context."""
+        if self._accumulated_embeds is not None:
+            embed_to_add = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
+            embed_to_add = to_card(embed_to_add, self._accumulated_embeds.device)
+            if embed_to_add.shape[0] != self._accumulated_embeds.shape[0]:
+                embed_to_add = embed_to_add.expand(self._accumulated_embeds.shape[0], -1, -1).contiguous()
+            self._accumulated_embeds = torch.cat([self._accumulated_embeds, embed_to_add], dim=1)
+            accum, key = self._accumulated_embeds, "inputs_embeds"
+        else:
+            new_tok = to_card(input_ids, self._accumulated_ids.device)
+            if new_tok.dim() == 1:
+                new_tok = new_tok.unsqueeze(0)
+            self._accumulated_ids = torch.cat([self._accumulated_ids, new_tok], dim=1)
+            accum, key = self._accumulated_ids, "input_ids"
+        run_inputs = {key: accum}
+        if 'position_ids' in self.graph_inputs:
+            pos_ids = torch.arange(accum.shape[1], dtype=torch.long, device=device).unsqueeze(0).expand(accum.shape[0], -1)
+            run_inputs["position_ids"] = self._shape_positions(pos_ids)
+        self._add_visual_stubs(run_inputs)
+        self.executor.run(run_inputs)
+        return accum.shape[0]
+
     def decode_step(
         self,
         input_ids: torch.Tensor,
@@ -352,75 +397,9 @@ class GraphLMSession:
         device = input_ids.device
 
         if self.kv_wrapper is not None or self.recurrent_state is not None:
-            # ── O(1) path: KV cache and/or hybrid recurrent state ──
-            cache_len = self._advance_stateful_decode()
-            seq_len = input_ids.shape[1]
-
-            # Position IDs policy:
-            # - Models with FLOAT arange (RoPE via interceptor): relative [[0]]
-            #   The arange interceptor shifts float aranges by cache_len,
-            #   so position_ids=[[0]] indexes row 0 of a shifted table → correct.
-            # - Models with INT arange or image family: absolute [[cache_len]]
-            #   INT aranges are NOT shifted by interceptor → needs explicit position.
-            if self.uses_absolute_position:
-                position_ids = torch.full((batch_size, seq_len), cache_len, dtype=torch.long, device=device)
-            else:
-                position_ids = torch.zeros((batch_size, seq_len), dtype=torch.long, device=device)
-
-            if self.uses_embeds:
-                embeds_to_use = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
-                run_inputs = {"inputs_embeds": embeds_to_use}
-                if 'position_ids' in self.graph_inputs:
-                    embeds_batch = embeds_to_use.shape[0]
-                    if embeds_batch != batch_size:
-                        position_ids = torch.zeros((embeds_batch, seq_len), dtype=torch.long, device=device)
-                    run_inputs["position_ids"] = self._shape_positions(position_ids)
-            elif 'position_ids' in self.graph_inputs:
-                run_inputs = {"input_ids": input_ids,
-                              "position_ids": self._shape_positions(position_ids)}
-            else:
-                run_inputs = {"input_ids": input_ids}
-
-            self._add_visual_stubs(run_inputs)
-
-            self.executor.run(run_inputs)
-
+            self._run_stateful_decode_step(input_ids, inputs_embeds, batch_size, device)
         else:
-            # ── O(n) fallback: re-run full context ──
-            if self._accumulated_embeds is not None:
-                # Accumulate embeds (VQ image path)
-                embed_to_add = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
-                # The new rows join the accumulated context where it lives
-                # (prefill left it on the table's device) — the mirror of
-                # the ids path below.
-                embed_to_add = to_card(embed_to_add, self._accumulated_embeds.device)
-                if embed_to_add.shape[0] != self._accumulated_embeds.shape[0]:
-                    embed_to_add = embed_to_add.expand(self._accumulated_embeds.shape[0], -1, -1).contiguous()
-                self._accumulated_embeds = torch.cat([self._accumulated_embeds, embed_to_add], dim=1)
-                actual_len = self._accumulated_embeds.shape[1]
-                run_inputs = {"inputs_embeds": self._accumulated_embeds}
-                if 'position_ids' in self.graph_inputs:
-                    pos_ids = torch.arange(actual_len, dtype=torch.long, device=device)
-                    pos_ids = pos_ids.unsqueeze(0).expand(self._accumulated_embeds.shape[0], -1)
-                    run_inputs["position_ids"] = self._shape_positions(pos_ids)
-                self._add_visual_stubs(run_inputs)
-                self.executor.run(run_inputs)
-                batch_size = self._accumulated_embeds.shape[0]
-            else:
-                # Accumulate token IDs (text LLM path)
-                new_tok = to_card(input_ids, self._accumulated_ids.device)
-                if new_tok.dim() == 1:
-                    new_tok = new_tok.unsqueeze(0)
-                self._accumulated_ids = torch.cat([self._accumulated_ids, new_tok], dim=1)
-                actual_len = self._accumulated_ids.shape[1]
-                run_inputs = {"input_ids": self._accumulated_ids}
-                if 'position_ids' in self.graph_inputs:
-                    pos_ids = torch.arange(actual_len, dtype=torch.long, device=device)
-                    pos_ids = pos_ids.unsqueeze(0).expand(self._accumulated_ids.shape[0], -1)
-                    run_inputs["position_ids"] = self._shape_positions(pos_ids)
-                self._add_visual_stubs(run_inputs)
-                self.executor.run(run_inputs)
-                batch_size = self._accumulated_ids.shape[0]
+            batch_size = self._run_unstateful_decode_step(input_ids, inputs_embeds, device)
 
         # Extract hidden states
         hidden_states = self.executor.get_hidden_states(
