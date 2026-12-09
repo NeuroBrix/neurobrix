@@ -40,26 +40,21 @@ def register_handler(handler_type: str):
     return decorator
 
 
-def register_door_handler(handler_type: str, sub: str, name: str, mode: Optional[str] = None) -> None:
+def register_door_handler(handler_type: str, sub: str, name: str) -> None:
     """Register a handler whose module lives in an engine branch, by name: the entry is read through the branch
     door (`neurobrix.<side>.core.components.<sub>`) at lookup time, so registering imports no branch."""
-    HANDLER_REGISTRY.setdefault(handler_type, _DoorHandler(sub, name, mode))
+    HANDLER_REGISTRY.setdefault(handler_type, _DoorHandler(sub, name))
 
 
 class _DoorHandler:
     """A registry entry resolved through the branch door at lookup time."""
 
-    def __init__(self, sub: str, name: str, mode: Optional[str] = None):
-        self.sub, self.name, self.mode = sub, name, mode
+    def __init__(self, sub: str, name: str):
+        self.sub, self.name = sub, name
 
     def resolve(self) -> Type[ComponentHandler]:
         from neurobrix import branch_door
-        if self.mode is not None and branch_door.side_of(self.mode) != branch_door.side():
-            raise branch_door.BranchNotInstalled(
-                f"ZERO FALLBACK: component handler {self.name} requires the {branch_door.side_of(self.mode)} "
-                f"branch, but the active branch is {branch_door.side()}"
-            )
-        return getattr(branch_door.module("core.components", self.sub, mode=self.mode), self.name)
+        return getattr(branch_door.module("core.components", self.sub), self.name)
 
 
 def _handler(handler_type: str) -> Type[ComponentHandler]:

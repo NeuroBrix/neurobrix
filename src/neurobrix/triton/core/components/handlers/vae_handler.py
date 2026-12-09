@@ -44,18 +44,6 @@ class VAEComponentHandler(ComponentHandler):
         inputs[latent_key] = latent
         return inputs
 
-    def get_latent_scale(self) -> int:
-        """Return VAE spatial compression factor."""
-        if self.config.vae_scale_factor is not None:
-            return self.config.vae_scale_factor
-        blocks = self.config.block_out_channels
-        if blocks:
-            return 2 ** (len(blocks) - 1)
-        raise RuntimeError(
-            f"ZERO FALLBACK: Cannot determine VAE scale factor for {self.config.class_name}. "
-            "Missing both 'vae_scale_factor' and 'block_out_channels' in profile.json."
-        )
-
     def _find_latent_key(self, inputs: Dict[str, Any]) -> Optional[str]:
         """Find the 4D/5D latent tensor key in inputs."""
         for key in ("z", "latent", "latents", "hidden_states", "args"):
