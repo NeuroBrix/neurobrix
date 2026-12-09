@@ -28,9 +28,9 @@ gen = C.proof_backend({"backend": A._backend()})
 vendor, profile = C.active_profile()
 rows = T.read(T.table_path(vendor, profile, klass, root=tree / "src" / "neurobrix" / "config" / "census"))
 import ast
-from nbxtensor.ops import autotune_cache as atc
+from nbxtensor import tuning
 from one_name import cli_name  # noqa: E402  (the one name a command line passes; tools/one_name.py)
-tuners = dict(atc._autotuners())
+tuners = tuning.autotuners()
 per = {}
 def covered(r):
     # the certifier's own path (`_certify_loop`): the key's output dtype names its file, read once per pass

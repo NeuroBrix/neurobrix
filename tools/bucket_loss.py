@@ -189,10 +189,16 @@ def _cfg_repr(cfg) -> str:
                        "num_stages": cfg.num_stages}, sort_keys=True)
 
 
+def _tuner(suffix: str):
+    from nbxtensor import kernel_names, tuning
+    kernel_names.declared()
+    return next(tuner for qual, tuner in tuning.autotuners().items() if qual.endswith(suffix))
+
+
 def sweep_matmul(M, N, K, dtype, dev):
     import numpy as np
     import nbxtensor
-    from nbxtensor.ops.matmul import matmul_kernel
+    matmul_kernel = _tuner(".matmul_kernel")
     from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(M)
     a = _synth(rng, (M, K), dtype)   # lands on the visible card
@@ -225,7 +231,7 @@ def sweep_bmm(B, M, N, K, dtype):
     scores at the request's length — with N the key length and K the head dim."""
     import numpy as np
     import nbxtensor
-    from nbxtensor.ops.baddbmm_op import baddbmm_kernel
+    baddbmm_kernel = _tuner(".baddbmm_kernel")
     from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(M * 1000 + N)
     a = _synth(rng, (B, M, K), dtype)
@@ -258,7 +264,7 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     Request-dependent: B (frames as batch), H, W (resolution, tile extent, sequence length)."""
     import numpy as np
     import nbxtensor
-    from nbxtensor.ops.conv2d import conv2d_forward_kernel
+    conv2d_forward_kernel = _tuner(".conv2d_forward_kernel")
     from nbxtensor.ops import autotune_cache as atc
     kh = int(kh or k); kw = int(kw or k)
     rng = np.random.default_rng(H * 7919 + W)
@@ -342,8 +348,8 @@ def _loss_tolerance():
     gets no verdict column rather than a made-up one.
     """
     try:
-        from nbxtensor.ops._configs import active_vendor_profile
-        spec = ((active_vendor_profile() or {}).get("autotune") or {}).get("loss_tolerance")
+        from nbxtensor import tuning
+        spec = ((tuning.hardware_file() or {}).get("autotune") or {}).get("loss_tolerance")
         rows = (spec or {}).get("bands")
         if not rows:
             return None

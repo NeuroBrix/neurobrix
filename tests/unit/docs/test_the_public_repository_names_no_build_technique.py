@@ -166,8 +166,6 @@ EXCEPTIONS = (
     ("tools/intel_spirv_census.py", "traced", "(c) the kernel compiler's stage recorder"),
     ("tools/metal_compile_census.py", "tracer", "(c) the kernel compiler's stage recorder"),
     ("tools/metal_compile_census.py", "traced", "(c) the kernel compiler's stage recorder"),
-    ("tools/metal_msl_path_equivalence.py", "tracing the stage", "(c) the kernel compiler's stage recorder"),
-    ("tools/metal_msl_path_equivalence.py", "tracer captures nothing", "(c) the kernel compiler's stage recorder"),
     ("tools/llama_fp64_oracle.py", "trace", "(c) the oracle's residual-norm record of a forward"),
     ("tools/precision_zoo_campaign.py", "left no trace", "(c) English idiom"),
     ("tools/regression_matrix.py", "with no trace", "(c) English idiom"),

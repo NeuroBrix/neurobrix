@@ -400,10 +400,10 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     engine = "triton" if mode == "triton" else "triton_sequential"
     try:
         # The census is bound to its target's profile (the active one): its alignment is that profile's.
-        from nbxtensor.ops._configs import active_vendor_profile
+        from nbxtensor import tuning
         from nbxtensor.dtype.operands import attention_operand_alignment
         reads = _cache_reads(ops, decode_kv)
-        align, fp64 = attention_operand_alignment(active_vendor_profile()), _triton_fp64()
+        align, fp64 = attention_operand_alignment(tuning.hardware_file()), _triton_fp64()
         rt, op_casts = _widths_at(
             (model, comp, str(cdtype), engine, bool(has_native_bf16), str(align), bool(fp64), _tiling_key(tiling),
              _reads_key(reads)), shape,
@@ -2603,11 +2603,12 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     P = None
     unhandled: collections.Counter = collections.Counter()
     derived = set()
-    from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
+    from nbxtensor import tuning
     from neurobrix.triton.dtype import declare_hardware_profile
     declare_hardware_profile(prof)
-    budget = _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(0) or 0
-    min_rows, max_chunks = _nbx_attention_wrappers._sdpa_math_min_chunk_rows(), _nbx_attention_wrappers._sdpa_math_max_chunks()
+    _budget = tuning.sdpa_math_budget(0)
+    budget = _budget.scores_budget_bytes or 0
+    min_rows, max_chunks = _budget.min_chunk_rows, _budget.max_chunks
     topo = json.loads((CACHE / a.model / "topology.json").read_text())
     flow = topo.get("flow") or {}
     gen = flow.get("generation") or {}

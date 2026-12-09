@@ -494,10 +494,10 @@ def directory_idents(vendor_profile: str, idents, memory_class: int) -> set:
     import neurobrix.triton  # noqa: F401
     from nbxtensor.ops import autotune_certified as C
     from nbxtensor import kernel_names
-    from nbxtensor.ops.autotune_cache import _autotuners
+    from nbxtensor import tuning
     vendor, _, profile = vendor_profile.partition("/")
     kernel_names.declared()             # imports every kernel module of the library: every tuner is in the process
-    tuners = {qual: at for qual, at in _autotuners()}
+    tuners = tuning.autotuners()
     out = set()
     for ident in idents:
         qual, _, ktext = ident.partition("::")
@@ -507,7 +507,7 @@ def directory_idents(vendor_profile: str, idents, memory_class: int) -> set:
         key = C.parse_key(ktext)
         if key is None:
             raise SystemExit(f"census key {ident!r} does not parse")
-        entries = C._load(vendor, profile, qual, C.output_dtype(tuner, key), tuner) or {}
+        entries = C.entries(vendor, profile, qual, C.output_dtype(tuner, key), tuner) or {}
         if C.entry_covers(entries, C.key_repr(key), memory_class):
             out.add(ident)
     return out

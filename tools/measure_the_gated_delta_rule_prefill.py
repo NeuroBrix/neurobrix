@@ -146,8 +146,8 @@ class Scan:
         from nbxtensor import DType
         from nbxtensor import device as D
         from nbxtensor import memory as M
-        from nbxtensor.ops import gated_delta_rule as G
-        self.D, self.M, self.G, self.DType = D, M, G, DType
+        from nbxtensor.nn import functional as F
+        self.D, self.M, self.F, self.DType = D, M, F, DType
         self.idx, self.eps, self.scale = device_index(device), eps, scale
         self.ops = self.out = None
         if self.idx is not None:
@@ -159,8 +159,8 @@ class Scan:
         F32 = self.DType.float32
         q, k, v, g, beta = arrays
         if self.idx is None:
-            self.G.gated_delta_rule_shapes(q, k, v, g, beta, None)
-            self.G.gated_delta_rule_dtypes(dt, dt, dt, F32, dt, None, F32)
+            self.F.gated_delta_rule_shapes(q, k, v, g, beta, None)
+            self.F.gated_delta_rule_dtypes(dt, dt, dt, F32, dt, None, F32)
             self.ops = None
             return
         from nbxtensor import Tensor
@@ -172,7 +172,7 @@ class Scan:
                                                   "is cpu (operands formed and accepted by its shape and dtype checks)")
 
     def call(self):
-        self.out = self.G.gated_delta_rule_wrapper(*self.ops, None, qk_l2norm=True, eps=self.eps, scale=self.scale,
+        self.out = self.F.gated_delta_rule_scan(*self.ops, None, qk_l2norm=True, eps=self.eps, scale=self.scale,
                                                    compute_dtype=self.DType.float32)
 
     def sync(self):

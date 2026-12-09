@@ -36,14 +36,17 @@ _BAND = 1 << 62            # no band streaming: a one-row conv cannot be cut in 
 EXIT_EXCEPTION = 3         # some row is EXCEPTION (1 is a wrong invocation)
 
 
+_BOUND_PROFILE_CTX = None
+
+
 def bind_profile(yml):
     """Put the profile file in force for the library (its ladders and its matrix unit) and return the unit."""
+    global _BOUND_PROFILE_CTX
     from nbxtensor import tuning
-    from nbxtensor.ops import _configs
-    path = Path(yml)
-    _configs._ACTIVE_PROFILE.clear()
-    _configs._ACTIVE_PROFILE.update(yaml.safe_load(path.read_text()))
-    _configs._ACTIVE_PROFILE.update({"_vendor": path.parent.name, "_profile": path.stem, "_exact": True})
+    if _BOUND_PROFILE_CTX is not None:
+        _BOUND_PROFILE_CTX.__exit__(None, None, None)
+    _BOUND_PROFILE_CTX = tuning.bind_hardware_file(Path(yml), exact=True)
+    _BOUND_PROFILE_CTX.__enter__()
     return tuning.matrix_unit()
 
 

@@ -89,9 +89,9 @@ def to_nbx(x):
     """Move torch.Tensor to NBXTensor via numpy."""
     import torch
     import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
-    from nbxtensor.tensor import NBXTensor
+    import nbxtensor
     arr = x.detach().cpu().numpy()
-    return NBXTensor.from_numpy(arr)
+    return nbxtensor.tensor(arr)
 
 
 def from_nbx(x):
@@ -123,17 +123,17 @@ def run_microtest(uid: str, kind: str, extra_kw: dict, target_dev: str):
 
     # Invoke NBX wrapper + torch reference.
     if kind == "relu":
-        from nbxtensor.ops.elementwise_wrappers import relu as nbx_relu
+        from nbxtensor.nn.functional import relu as nbx_relu
         nbx_out = nbx_relu(x_nbx)
         ref_out = F.relu(x_torch)
     elif kind == "silu":
-        from nbxtensor.ops.elementwise_wrappers import silu as nbx_silu
+        from nbxtensor.nn.functional import silu as nbx_silu
         nbx_out = nbx_silu(x_nbx)
         ref_out = F.silu(x_torch)
     elif kind == "pixel_shuffle":
-        from nbxtensor.ops.shape_wrappers import pixel_shuffle_wrapper
+        from nbxtensor.nn.functional import pixel_shuffle
         upscale = extra_kw.get("upscale_factor", 2)
-        nbx_out = pixel_shuffle_wrapper(x_nbx, upscale)
+        nbx_out = pixel_shuffle(x_nbx, upscale)
         # Note: graph records NHWC-style (1, 1024, 1024, 1024). Torch's
         # pixel_shuffle expects NCHW. The op_uid records the user-facing
         # ATen op. To match torch's NCHW convention, we permute the
@@ -141,7 +141,7 @@ def run_microtest(uid: str, kind: str, extra_kw: dict, target_dev: str):
         # NCHW means C=1024 H=1024 W=1024 — which is what we have.
         ref_out = F.pixel_shuffle(x_torch, upscale)
     elif kind == "conv2d":
-        from nbxtensor.ops.conv_wrappers import conv2d_wrapper
+        from nbxtensor.nn.functional import conv2d
         # Need weight tensor too (shape from graph input_shapes[1]).
         w_shape = in_shapes[1]
         w_torch = to_torch_cuda(
@@ -157,7 +157,7 @@ def run_microtest(uid: str, kind: str, extra_kw: dict, target_dev: str):
         stride = kwargs.get("stride", [1, 1])
         if isinstance(stride, dict):
             stride = stride.get("value", [1, 1])
-        nbx_out = conv2d_wrapper(x_nbx, w_nbx, stride=stride, padding=padding)
+        nbx_out = conv2d(x_nbx, w_nbx, stride=stride, padding=padding)
         ref_out = F.conv2d(x_torch, w_torch, stride=stride, padding=padding)
     else:
         raise NotImplementedError(kind)

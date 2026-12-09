@@ -95,7 +95,7 @@ def merge_file(src: Path, dst: Path, cls: int, apply: bool, gen: str = None,
         row = {"file": dst.name, **merge_generator(s_entries, d_entries, cls, gen), "entries_after": len(d_entries)}
         d["entries"] = d_entries
         return _written(d, dst, apply, row)
-    slot = C._variant_slot(cls)
+    slot = C.variant_slot(cls)
     moved = added = skipped = kept_newer = other_epoch = 0
     for key, s_entry in s_entries.items():
         cert = class_proof(s_entry, cls)

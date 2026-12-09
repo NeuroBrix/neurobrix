@@ -31,7 +31,7 @@ def main(argv=None) -> int:
     import neurobrix.triton  # noqa: F401 — its start-up installs nbxtensor's host services
     from nbxtensor.ops import autotune_certified as C
     draft = Path(argv[1])
-    engine = C.directory()
+    engine = C.file_for("_", "_", "_", "_").parents[2]
     agree = differ = missing = 0
     rows = []
     for path in sorted(draft.glob("*/*/*.json")):
