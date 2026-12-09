@@ -161,17 +161,16 @@ class _ContextEmbedsBuffer:
     """Pre-allocated `[B, init_len + max_tokens, D]` buffer eliminating O(S^2) cat copies in decode."""
 
     def __init__(self, initial: Tensor, max_tokens: int) -> None:
+        if int(max_tokens) < 0:
+            raise ValueError(f"_ContextEmbedsBuffer max_tokens must be non-negative, got {max_tokens}")
         b, init_len, d = int(initial.shape[0]), int(initial.shape[1]), int(initial.shape[2])
         self._len = init_len
-        self._cap = init_len + max(int(max_tokens), 0)
-        if self._cap > init_len:
-            self._buf = nbxtensor.zeros(
-                [b, self._cap, d], dtype=initial.dtype, device=initial.device
-            )
-            if init_len > 0:
-                self._buf[:, :init_len, :] = initial
-        else:
-            self._buf = initial
+        self._cap = init_len + int(max_tokens)
+        self._buf = nbxtensor.zeros(
+            [b, self._cap, d], dtype=initial.dtype, device=initial.device
+        )
+        if init_len > 0:
+            self._buf[:, :init_len, :] = initial
 
     @property
     def seq_len(self) -> int:
@@ -186,10 +185,9 @@ class _ContextEmbedsBuffer:
     def append(self, token_embed: Tensor) -> None:
         step = int(token_embed.shape[1])
         if self._len + step > self._cap:
-            self._buf = nbxtensor.cat([self.view(), token_embed], dim=1)
-            self._len += step
-            self._cap = self._len
-            return
+            raise ValueError(
+                f"_ContextEmbedsBuffer capacity {self._cap} exceeded by append of {step} at len {self._len}"
+            )
         self._buf[:, self._len:self._len + step, :] = token_embed
         self._len += step
 
@@ -614,7 +612,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 pos_np = base_positions_np
             # A cached step hands the LM the one new token at its absolute position; the prefill
             # (and the recompute oracle) the whole context — triton/flow/decoder_cache.DecodeSteps.
-            S = _ctx_buf.seq_len
             feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             pos_np = _steps.feed(pos_np, pos_np[..., -1:])
             position_ids = Tensor.from_numpy(
@@ -1563,7 +1560,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for _step in range(max_tokens):
-            S = _ctx_buf.seq_len
             n_gen = len(generated_ids)
             if n_gen:
                 gen = np.arange(next_pos, next_pos + n_gen, dtype=np.int64)
