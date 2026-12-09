@@ -364,3 +364,25 @@ def load_record(model_name: Optional[str], component: str) -> Optional[Calibrati
     if not p.exists():
         return None
     return CalibrationRecord.load(p)
+
+
+_ARCH_KEY_CACHE: Dict[str, str] = {}
+
+
+def hardware_arch_key() -> Optional[str]:
+    """Canonical `<vendor>-<architecture>` key from the active Prism hardware profile, cached per process."""
+    hw_id = branch_door.module("prism", "autodetect").ACTIVE_HARDWARE_ID
+    if not hw_id:
+        return None
+    cached = _ARCH_KEY_CACHE.get(hw_id)
+    if cached is not None:
+        return cached
+    profile = branch_door.module("prism", "loader").load_profile(hw_id)
+    for dev in getattr(profile, "devices", None) or ():
+        vendor = getattr(dev, "vendor", None)
+        arch = getattr(dev, "architecture", None)
+        if vendor and arch:
+            key = f"{vendor}-{arch}"
+            _ARCH_KEY_CACHE[hw_id] = key
+            return key
+    return None
