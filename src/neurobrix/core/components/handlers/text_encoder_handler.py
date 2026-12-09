@@ -20,16 +20,8 @@ from neurobrix import branch_door
 
 
 def _cat(tensors, dim):
-    """Universal concatenation across torch.Tensor and NBXTensor.
-
-    NBXTensor exposes a class-level cat() classmethod (see
-    nbxtensor's tensor.py); torch.Tensor does not, so we
-    dispatch on the runtime type of the first tensor: a torch
-    tensor is the PyTorch branch's, joined by that branch.
-    """
-    if hasattr(type(tensors[0]), 'cat'):
-        return type(tensors[0]).cat(tensors, dim=dim)
-    return branch_door.module("core", "components.handlers.text_encoder_handler", mode="compiled").cat(tensors, dim)
+    """Concatenate `tensors` along `dim` through the active branch's handler."""
+    return branch_door.module("core", "components.handlers.text_encoder_handler").cat(tensors, dim)
 
 
 def finalized_text_length(tokenizer_config: Optional[Dict[str, Any]], encoded: int) -> int:
