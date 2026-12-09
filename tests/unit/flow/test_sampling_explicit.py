@@ -23,6 +23,7 @@ def _ctx(family, values):
 
 
 def test_family_default_is_inherited_not_explicit(monkeypatch):
+    pytest.importorskip("torch")
     from neurobrix.core.config import loader
     monkeypatch.setattr(loader, "get_family_config", lambda fam: {"defaults": {"top_k": 50, "temperature": 0.7}})
     defaults = {"temperature": 0.0, "top_k": None}
@@ -31,6 +32,7 @@ def test_family_default_is_inherited_not_explicit(monkeypatch):
 
 
 def test_a_value_matching_neither_rung_is_explicit(monkeypatch):
+    pytest.importorskip("torch")
     from neurobrix.core.config import loader
     monkeypatch.setattr(loader, "get_family_config", lambda fam: {"defaults": {"top_k": 50}})
     cfg, explicit = AL._effective_sampling(_ctx("audio_llm", {"global.top_k": 20}), {"top_k": None})
@@ -38,5 +40,6 @@ def test_a_value_matching_neither_rung_is_explicit(monkeypatch):
 
 
 def test_without_a_resolver_nothing_is_explicit():
+    pytest.importorskip("torch")
     cfg, explicit = AL._effective_sampling(types.SimpleNamespace(), {"top_k": 7})
     assert cfg["top_k"] == 7 and explicit == set()

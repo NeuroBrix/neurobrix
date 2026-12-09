@@ -58,6 +58,7 @@ def huge(tmp_path, monkeypatch):
 
 
 def test_plan_on_the_default_engine_asks_the_consent_for_the_pytorch_cpu_plan(huge):
+    pytest.importorskip("torch")
     nbx_path, started, _ = huge
     out, err, rc = _run_cli(["plan", str(nbx_path)])
     assert rc == EXIT_SLOW_PLAN_CONSENT_REQUIRED, f"exit {rc}; stderr={err}\nstdout={out}"
@@ -66,6 +67,7 @@ def test_plan_on_the_default_engine_asks_the_consent_for_the_pytorch_cpu_plan(hu
 
 
 def test_plan_with_the_consent_starts_again_under_the_pytorch_engine(huge):
+    pytest.importorskip("torch")
     nbx_path, started, _ = huge
     out, err, rc = _run_cli(["plan", str(nbx_path), "--accept-slow"])
     cmd, = started
@@ -74,6 +76,7 @@ def test_plan_with_the_consent_starts_again_under_the_pytorch_engine(huge):
 
 
 def test_plan_json_reports_the_offer_as_data_without_a_prompt(huge):
+    pytest.importorskip("torch")
     nbx_path, started, _ = huge
     out, err, rc = _run_cli(["plan", str(nbx_path), "--json"])
     assert rc == 0, f"exit {rc}; stderr={err}\nstdout={out}"
@@ -92,6 +95,7 @@ def test_plan_json_reports_the_offer_as_data_without_a_prompt(huge):
 
 
 def test_http_plan_reports_the_offer_as_data(huge, monkeypatch):
+    pytest.importorskip("torch")
     from neurobrix.nbx.plan_inputs import extract_plan_inputs
     from neurobrix.serving.openai_api.door import HttpDoor
     from tests.unit.serving.test_plan_route import _FakeDaemon, _http_call

@@ -42,6 +42,7 @@ def _loops():
 
 
 def test_every_decode_loop_opens_the_one_cache_and_walks_its_steps():
+    pytest.importorskip("torch")
     for name, src in _loops():
         for needle in ("open_decoder_cache(", "DecodeSteps(", ".before_run()", ".after_run()", ".feed("):
             assert needle in src, f"{name} decodes without {needle}: it re-forwards its whole context"
@@ -166,6 +167,7 @@ def _ctx(ex):
 
 
 def test_the_opener_registers_the_self_attentions_and_the_positional_op_the_plan_names(monkeypatch):
+    pytest.importorskip("torch")
     monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
     from neurobrix.core.flow.decoder_cache import open_decoder_cache
     ex = _Executor(_decoder_dag("input"))
@@ -182,7 +184,7 @@ def test_the_opener_registers_the_self_attentions_and_the_positional_op_the_plan
 
 
 def test_the_count_interceptor_adds_the_cache_length_at_decode_only():
-    import torch
+    torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
     w = KVCacheAttentionWrapper.__new__(KVCacheAttentionWrapper)
     ones = torch.ones(1, 3, dtype=torch.long)
@@ -194,6 +196,7 @@ def test_the_count_interceptor_adds_the_cache_length_at_decode_only():
 
 # ── the measuring tool of the identity proof: every judged flow writes the per-step top-k record ─────────────
 def test_every_staged_decode_loop_writes_the_topk_record():
+    pytest.importorskip("torch")
     from neurobrix.pytorch.core.flow import audio_llm as CA, dual_ar as CDA, tts_llm as CT
     from neurobrix.triton.flow import audio_llm as TA, dual_ar as TDA, tts_llm as TT
     for mod in (CA, TA, CT, TT, CDA, TDA):
@@ -203,7 +206,7 @@ def test_every_staged_decode_loop_writes_the_topk_record():
 def test_the_topk_record_is_one_format_for_both_engines(tmp_path, monkeypatch):
     import json
     import numpy as np
-    import torch
+    torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.flow.decode_topk import log_topk as torch_log
     from neurobrix.triton.flow.decode_topk import log_topk as np_log
     path = tmp_path / "topk.jsonl"
@@ -240,6 +243,7 @@ def test_a_plan_with_the_declared_key_value_heads_fits_a_graph_whose_keys_are_ex
 
 
 def test_both_interceptors_accept_the_graphs_enable_gqa_kwarg():
+    pytest.importorskip("torch")
     """chatterbox's t3 backbone builds its SDPA with enable_gqa=True; the interceptors are called with the op's kwargs."""
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
     assert "enable_gqa" in inspect.signature(KVCacheAttentionWrapper.intercept_attention).parameters

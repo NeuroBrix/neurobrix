@@ -103,7 +103,7 @@ def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
 
 
 def test_the_compiled_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
-    import torch
+    torch = pytest.importorskip("torch")
     import neurobrix.pytorch.core.flow.audio_llm as flow
     import neurobrix.pytorch.core.flow.audio_utils as utils
     import neurobrix.pytorch.core.module.autoregressive.samplers as samplers
@@ -156,7 +156,7 @@ def test_the_encoder_decoder_decoder_reads_the_reloaded_embedding(branch, monkey
         engine = flow.TritonEncoderDecoderEngine(ctx, run.execute, None, lambda n: None, lambda n: None)
         engine._decoder_kv_interceptor = lambda name, n: None
     else:
-        import torch
+        torch = pytest.importorskip("torch")
         import neurobrix.pytorch.core.flow.encoder_decoder as flow    # the copy of this parameter's branch
         run = Run(ctx, "dec", "embed", old, new, torch.zeros(1, 1, 4))
         engine = flow.EncoderDecoderEngine(ctx, run.execute, None, lambda n: None, lambda n: None)

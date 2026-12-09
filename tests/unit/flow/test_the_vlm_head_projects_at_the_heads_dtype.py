@@ -7,12 +7,11 @@ What each test would do if the code were wrong: a cast of the head weight is rec
 weight's, not the hidden's (red). The compiled one card-less; the Triton one on a card."""
 import numpy as np
 import pytest
-import torch
-
-from neurobrix.pytorch.core.flow.vlm import VLMEngine
 
 
 def test_the_compiled_head_casts_the_hidden_row_never_the_weight(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.flow.vlm import VLMEngine
     weight = torch.randn(64, 16).to(torch.float16)
     hidden = torch.randn(1, 1, 16)
     cast = []
