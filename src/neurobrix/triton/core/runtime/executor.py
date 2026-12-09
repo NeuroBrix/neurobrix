@@ -672,6 +672,38 @@ class RuntimeExecutor:
                     f"interceptors ({len(op_plan.fusion_pairs)} fusion pairs)"
                 )
 
+    @staticmethod
+    def _standard_flow_cls(flow_type: str):
+        """Return the Triton flow handler class for standard 5-arg flows, or None."""
+        if flow_type == "forward_pass":
+            from neurobrix.triton.flow.forward_pass import TritonForwardPassHandler
+            return TritonForwardPassHandler
+        if flow_type == "audio":
+            from neurobrix.triton.flow.audio import TritonAudioEngine
+            return TritonAudioEngine
+        if flow_type == "rnnt":
+            from neurobrix.triton.flow.rnnt import TritonRNNTEngine
+            return TritonRNNTEngine
+        if flow_type == "encoder_decoder":
+            from neurobrix.triton.flow.encoder_decoder import TritonEncoderDecoderEngine
+            return TritonEncoderDecoderEngine
+        if flow_type == "audio_llm":
+            from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
+            return TritonAudioLLMEngine
+        if flow_type == "vlm":
+            from neurobrix.triton.flow.vlm import TritonVLMEngine
+            return TritonVLMEngine
+        if flow_type == "dual_ar":
+            from neurobrix.triton.flow.dual_ar import TritonDualAREngine
+            return TritonDualAREngine
+        if flow_type == "tts_llm":
+            from neurobrix.triton.flow.tts_llm import TritonTTSLLMEngine
+            return TritonTTSLLMEngine
+        if flow_type == "next_token_diffusion":
+            from neurobrix.triton.flow.next_token_diffusion import TritonNextTokenDiffusionEngine
+            return TritonNextTokenDiffusionEngine
+        return None
+
     def _create_flow_handler(self, flow_type: str, ctx: FlowContext):
         """Create appropriate flow handler based on flow type."""
         assert self._output_extractor is not None, "output_extractor must be initialized"
@@ -679,122 +711,39 @@ class RuntimeExecutor:
         assert self._input_synthesizer is not None, "input_synthesizer must be initialized"
 
         if flow_type == "iterative_process":
-            # Triton mode: use TritonCFGEngine (zero torch dependency)
             from neurobrix.triton.cfg.engine import TritonCFGEngine
+            from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
             cfg_engine = TritonCFGEngine.from_topology(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
-                extract_primary_output_fn=self._output_extractor.extract_primary_output
+                extract_primary_output_fn=self._output_extractor.extract_primary_output,
             )
-            from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
             return TritonIterativeProcessHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 extract_primary_output_fn=self._output_extractor.extract_primary_output,
                 cfg_engine=cfg_engine,
                 output_extractor=self._output_extractor,
-                unload_weights_fn=self._unload_component_weights
+                unload_weights_fn=self._unload_component_weights,
             )
-        elif flow_type == "static_graph":
+        if flow_type == "static_graph":
             from neurobrix.triton.flow.static_graph import TritonStaticGraphHandler
-            return TritonStaticGraphHandler(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                unload_weights_fn=self._unload_component_weights
-            )
-        elif flow_type == "forward_pass":
-            from neurobrix.triton.flow.forward_pass import TritonForwardPassHandler
-            return TritonForwardPassHandler(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights
-            )
-        elif flow_type == "autoregressive_generation":
+            return TritonStaticGraphHandler(ctx=ctx, execute_component_fn=self._execute_component, unload_weights_fn=self._unload_component_weights)
+        if flow_type == "autoregressive_generation":
             from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
             return TritonAutoregressiveHandler(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-                input_resolver=self._input_resolver,
-                input_synthesizer=self._input_synthesizer,
-                output_extractor=self._output_extractor
+                ctx=ctx, execute_component_fn=self._execute_component,
+                ensure_weights_fn=self._ensure_weights_loaded, unload_weights_fn=self._unload_component_weights,
+                input_resolver=self._input_resolver, input_synthesizer=self._input_synthesizer,
+                output_extractor=self._output_extractor,
             )
-        elif flow_type == "audio":
-            from neurobrix.triton.flow.audio import TritonAudioEngine
-            return TritonAudioEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
+        flow_cls = self._standard_flow_cls(flow_type)
+        if flow_cls is not None:
+            return flow_cls(
+                ctx=ctx, execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
+                ensure_weights_fn=self._ensure_weights_loaded, unload_weights_fn=self._unload_component_weights,
             )
-        elif flow_type == "rnnt":
-            from neurobrix.triton.flow.rnnt import TritonRNNTEngine
-            return TritonRNNTEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "encoder_decoder":
-            from neurobrix.triton.flow.encoder_decoder import TritonEncoderDecoderEngine
-            return TritonEncoderDecoderEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "audio_llm":
-            from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
-            return TritonAudioLLMEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "vlm":
-            from neurobrix.triton.flow.vlm import TritonVLMEngine
-            return TritonVLMEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "dual_ar":
-            from neurobrix.triton.flow.dual_ar import TritonDualAREngine
-            return TritonDualAREngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "tts_llm":
-            from neurobrix.triton.flow.tts_llm import TritonTTSLLMEngine
-            return TritonTTSLLMEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "next_token_diffusion":
-            from neurobrix.triton.flow.next_token_diffusion import TritonNextTokenDiffusionEngine
-            return TritonNextTokenDiffusionEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-
         raise RuntimeError(
             f"ZERO FALLBACK: Unsupported flow type '{flow_type}'.\n"
             f"Supported: iterative_process, static_graph, forward_pass, "
