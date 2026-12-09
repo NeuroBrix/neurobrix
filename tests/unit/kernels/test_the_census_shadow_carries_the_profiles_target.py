@@ -26,11 +26,11 @@ PROBE = textwrap.dedent("""
     import json, sys
     from neurobrix.triton import census
     census.install(hardware="v100-16g")      # a committed V100 profile (Tesla V100-SXM2-16GB, 7.0), as the run names it
-    from nbxtensor.ops import _configs
+    from nbxtensor import tuning
     from nbxtensor.ops.autotune_bucket import bucket_of
-    prof = _configs.active_vendor_profile()
+    prof = tuning.hardware_file()
     print(json.dumps({"profile": prof.get("_profile"), "bucket_M_226": bucket_of("M", 226),
-                      "smem": _configs.arch_smem_budget()}))
+                      "smem": (prof.get("memory") or {}).get("max_shared_memory_per_block")}))
 """)
 
 

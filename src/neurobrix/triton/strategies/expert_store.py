@@ -69,7 +69,7 @@ def card_residency_applies(is_triton: bool, store: Any, like) -> bool:
         for h in homes.values()
     )
     return bool(is_triton and not store.in_place and not has_file_experts and store.trace is None
-                and getattr(like[0], "dtype", None) in (_D.float16, _D.bfloat16)
+                and like[0].nbx_dtype in (_D.float16, _D.bfloat16)
                 and backend_kernels_read_data_ptr())
 
 

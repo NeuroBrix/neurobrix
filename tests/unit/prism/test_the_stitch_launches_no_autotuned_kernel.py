@@ -33,7 +33,7 @@ import textwrap
 from pathlib import Path
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-from nbxtensor.ops import axis_slices as AX
+from nbxtensor import tuning as _nbx_tuning; AX = _nbx_tuning.axis_slices
 from nbxtensor import Tensor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))

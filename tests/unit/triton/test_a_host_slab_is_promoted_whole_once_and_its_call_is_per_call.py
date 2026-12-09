@@ -31,13 +31,13 @@ _nbx_allocator.DeviceAllocator.set_device = staticmethod(lambda *a, **k: None)
 _nbx_allocator.DeviceAllocator.ensure_launch_device = staticmethod(lambda *a, **k: None)
 _nbx_allocator.DeviceAllocator.free_device = staticmethod(lambda *a, **k: None)
 import neurobrix.triton.moe as M
-from nbxtensor.ops.moe_fused import StackedSlabPromotion
+from nbxtensor.memory import StackedSlabPromotion
 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
 E, H, F = 4, 6, 3
 src = np.arange(E * H * 2 * F, dtype=np.float16).reshape(E, H, 2 * F)
 
 def host(shape):
-    t = Tensor.empty_cpu(shape, DType.float16)
+    t = Tensor.empty_host(shape, DType.float16, pinned=False)
     a = np.arange(int(np.prod(shape)), dtype=np.float16).reshape(shape)
     ctypes.memmove(t.data_ptr(), a.ctypes.data, a.nbytes)
     return t
@@ -66,8 +66,9 @@ seen = []
 def fake_exec(**kw):
     seen.append(kw.get("weights_per_call")); return None
 M.execute_moe_fused = fake_exec
-hs = Tensor.empty((5, H), "float16", 0)
-gs = Tensor.empty((5, E), "float32", 0)
+import nbxtensor as _nbx
+hs = _nbx.empty((5, H), dtype="float16", device=0)
+gs = _nbx.empty((5, E), dtype="float32", device=0)
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 ex = GraphExecutor.__new__(GraphExecutor)
 ex._execute_moe_fused_triton_sequential(attrs, {"in": host((E, H, 2 * F)), "out": host((E, F, H)), "h": hs, "gs": gs})
@@ -95,7 +96,7 @@ def test_a_host_slab_is_promoted_whole_once_and_its_call_is_per_call():
     import sys
     env = dict(os.environ)
     env.update({"CUDA_VISIBLE_DEVICES": "",
-                "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")})
+                "PYTHONPATH": os.pathsep.join([os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")] + [x for x in [os.environ.get("PYTHONPATH")] if x])})
     r = subprocess.run([sys.executable, "-c", _PROMOTE], env=env, capture_output=True, text=True,
                        timeout=600)
     assert r.returncode == 0, (r.stdout[-1500:], r.stderr[-2500:])

@@ -482,7 +482,7 @@ def test_the_mirrors_answer_what_the_engines_execute():
     narrow set. The mirrored SETS are compared above; this compares the RULE."""
     torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.dtype.engine import DtypeEngine
-    from nbxtensor.ops import wrappers as _wr
+    from nbxtensor.dtype import policy as _dp
     from nbxtensor import DType
     from neurobrix.triton.dtype import TritonDtypeEngine
 
@@ -513,8 +513,8 @@ def test_the_mirrors_answer_what_the_engines_execute():
                       contract=k)["y"]
             assert str(got).replace("torch.", "") == want, (op_type, c, k)
         for op_type in ("aten::exp", "custom::rms_norm", "aten::layer_norm"):
-            prev = _wr.get_activations_fp16_safe()
-            _wr.set_activations_fp16_safe(k.safe)
+            prev = _dp.compute().activations_fp16_safe
+            _dp.set_compute(activations_fp16_safe=k.safe)
             try:
                 teng = TritonDtypeEngine(getattr(DType, c), graph_dtype=graph, stores_fp64=False)
                 teng.set_precision_contract(k.safe, k.fp32_op_uids, k.narrow_op_uids)
@@ -522,7 +522,7 @@ def test_the_mirrors_answer_what_the_engines_execute():
                 got = teng.wrap_op(name, lambda x, *a, **kw: Fake(x.nbx_dtype),
                                    op_uid="op::0")(Fake(getattr(DType, c))).nbx_dtype.name
             finally:
-                _wr.set_activations_fp16_safe(prev)
+                _dp.set_compute(activations_fp16_safe=prev)
             want = _w(_one(op_type, graph=graph), "triton", c=c, bf16=c == "bfloat16",
                       contract=k)["y"]
             assert got == want, (op_type, c, k)
@@ -566,10 +566,10 @@ def volta_alignment(monkeypatch):
     in force (`active_vendor_profile` answers {}, as on a host with CUDA_VISIBLE_DEVICES=''): the
     width pass prices the profile it is handed, never the planning process's card."""
     from neurobrix.core.config.loader import get_vendor_config
-    from nbxtensor.ops import _configs
+    from nbxtensor import tuning
     from nbxtensor.dtype.operands import attention_operand_alignment
-    monkeypatch.setattr(_configs, "active_vendor_profile", lambda: {})
-    return attention_operand_alignment(get_vendor_config("nvidia", "volta"))
+    with tuning.bind_hardware_file({}):
+        return attention_operand_alignment(get_vendor_config("nvidia", "volta"))
 
 
 def test_an_attention_over_disagreeing_operands_writes_the_narrowest(volta_alignment):
@@ -629,11 +629,11 @@ def test_an_attention_is_priced_with_the_profile_the_plan_is_for(monkeypatch):
     `DtypeEngine.align_attention_operands`). Injections, each seen RED: the SDPA rule reading
     `active_vendor_profile()` again (raises below); the ATen rule back to q's own dtype
     ('float16' under widest on compiled)."""
-    from nbxtensor.ops import _configs
+    from nbxtensor import tuning
 
     def no_process_profile():
         raise AssertionError("Prism read the process's profile, not the one it plans for")
-    monkeypatch.setattr(_configs, "active_vendor_profile", no_process_profile)
+    monkeypatch.setattr(tuning, "hardware_file", no_process_profile)
     T = {"input::q": _t([1, 2, 8, 4], is_input=True), "input::k": _t([1, 2, 8, 4], is_input=True),
          "input::x": _t([1, 2, 8, 4], is_input=True), "v": _t([1, 2, 8, 4]), "o": _t([1, 2, 8, 4])}
     ops = [_op("exp::0", "aten::exp", ["input::x"], ["v"]),

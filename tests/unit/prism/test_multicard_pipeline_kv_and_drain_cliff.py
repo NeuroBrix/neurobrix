@@ -225,6 +225,10 @@ def test_graph_constant_does_not_hijack_op_device_triton():
             self._device = "cuda"
             self._device_idx = dev_idx
             self._numel = n
+            self.device = type("D", (), {"index": dev_idx, "kind": "cuda"})()
+
+        def numel(self):
+            return self._numel
 
     dag = {
         "tensors": {

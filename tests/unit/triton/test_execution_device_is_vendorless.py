@@ -62,11 +62,18 @@ class _T:
         self._device = "cuda"
         self.moved_to = None
 
-    def to_cuda(self, idx=0):
-        self.moved_to = ("gpu", idx)
+    device = type("_D", (), {"kind": "cpu"})()
+
+    def to_device(self, dev="cuda:0"):
+        s = str(dev)
+        if s == "cpu":
+            self.moved_to = ("cpu", None)
+        else:
+            idx = int(s.split(":")[1]) if ":" in s else (int(s) if s.isdigit() else 0)
+            self.moved_to = ("gpu", idx)
         return self
 
-    def to_cpu(self):
+    def to_host(self):
         self.moved_to = ("cpu", None)
         return self
 

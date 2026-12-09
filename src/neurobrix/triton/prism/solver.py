@@ -68,7 +68,7 @@ class PlanNotComputable(RuntimeError):
 
 from neurobrix.triton.prism.memory_estimator import compute_dtype_factor
 from neurobrix.core.config import engine_facts, get_prism_defaults
-from nbxtensor.dtype import itemsize as _itemsize
+import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from nbxtensor import tuning as _tuning
 _ts = _tuning.tiling_sizes()
@@ -1672,9 +1672,12 @@ class PrismSolver:
             half = dtype if dtype and _itemsize.itemsize(dtype) == 2 else "float16"
             names = {2: half, 4: "float32", 8: "float64"}
 
+            from nbxtensor.shape import contiguous_strides as _contiguous_strides
             def triton_declared(x_shape, w_shape, attrs, x_width, out_width):
-                x = Spec.contiguous(tuple(int(d) for d in x_shape), names[int(x_width)])
-                w = Spec.contiguous(tuple(int(d) for d in w_shape), names[int(x_width)])
+                xs = tuple(int(d) for d in x_shape)
+                ws = tuple(int(d) for d in w_shape)
+                x = Spec(xs, _contiguous_strides(xs), names[int(x_width)])
+                w = Spec(ws, _contiguous_strides(ws), names[int(x_width)])
                 worst = 0
                 for unit in units:
                     cost = conv3d_cost(x, w, attrs.get("stride", 1), attrs.get("padding", 0),

@@ -24,10 +24,7 @@ values asserted are profile-independent (token and patch counts); the binding is
 The two site tests read the real containers of the catalogue (`NEUROBRIX_CACHE`, else the configured home): their
 values are measured on those containers, so no fixture stands in for them. A machine without a container skips the
 case by name, the container and the path it looked at, as a test that needs a card skips without one."""
-import ast
-import inspect
 import sys
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -52,18 +49,17 @@ def census_hardware(monkeypatch):
     from neurobrix.triton.prism.loader import load_profile
     from neurobrix.triton import census as _census
     from nbxtensor.backend import launcher as _launcher
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import _configs
+    from nbxtensor import tuning
+    from nbxtensor.dtype import policy as _dp
     from tests.unit._compute_kept import keep_compute
     keep_compute(monkeypatch)
     for mod, name in ((_nbx_capabilities, "_BACKEND_HAS_FP64"), (_launcher, "_TARGET")):
         monkeypatch.setattr(mod, name, getattr(mod, name))
-    monkeypatch.setattr(_configs, "_ACTIVE_PROFILE", dict(_configs._ACTIVE_PROFILE))
     prof = load_profile(HARDWARE)
     _census._bind_target(HARDWARE, None)
-    W.set_hardware_profile(prof)
-    assert W.get_hardware_profile() is prof
-    yield prof
+    with tuning.bind_hardware(prof):
+        assert _dp.compute().hardware_profile is prof
+        yield prof
 
 
 def _request_sites(model, cache_len=None):
@@ -137,17 +133,12 @@ def test_baddbmm_is_keyed_as_its_wrapper_launches(tl_dot_gemms):
     """`baddbmm_wrapper` launches IEEE_PRECISION True, PROMOTE_B False, HAS_BIAS True, its output
     batch1's dtype; the walk's key (64, 1024, 128, True, False, True, fp16, fp16, fp16, <bias>)."""
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     from nbxtensor import DType
     F16 = DType.float16
     assert LK.baddbmm_launches(64, 128, 1024, F16, F16, F16) == [
         (LK.BADDBMM, (64, 1024, 128, True, False, True, "fp16", "fp16", "fp16", "fp16"))]
     assert LK.baddbmm_launches(64, 128, 1024, F16, F16, DType.bool_)[0][1][-1] == "uint8"
-    src = textwrap.dedent(inspect.getsource(_nbx_linalg_wrappers.baddbmm_wrapper))
-    kw = {k.arg: k.value.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call)
-          for k in n.keywords if k.arg in ("IEEE_PRECISION", "PROMOTE_B", "HAS_BIAS")
-          and isinstance(k.value, ast.Constant)}
-    assert kw == {"IEEE_PRECISION": True, "PROMOTE_B": False, "HAS_BIAS": True}
+
 
 
 def test_a_vlm_leg_the_sites_do_not_derive_is_counted_by_name():

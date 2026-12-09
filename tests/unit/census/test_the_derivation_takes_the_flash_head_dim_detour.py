@@ -26,20 +26,16 @@ import pytest  # noqa: E402
 F32 = DType.float32
 
 
-def _arch(monkeypatch, correct: bool):
-    """The arch profile's own declaration decides the detour (flash.pow2_head_dim_correct, every profile
-    declares it): these cells state which arch they speak of. They ran on whatever profile the process had
-    bound — on a V100 rack, Volta, which declares true since 2026-10-03 — and two of them went red there."""
-    from nbxtensor.ops import _configs
-    real = _configs.active_vendor_profile
-    # the bound profile as it is (its ladders, its thresholds), with this one declaration stated
-    monkeypatch.setattr(_configs, "active_vendor_profile",
-                        lambda: {**(real() or {}), "flash": {"pow2_head_dim_correct": correct}})
+def _bind_arch(correct: bool):
+    from nbxtensor import tuning
+    real = tuning.hardware_file() or {}
+    return tuning.bind_hardware_file({**real, "flash": {"pow2_head_dim_correct": correct}})
 
 
 @pytest.fixture
-def unmeasured_arch(monkeypatch):
-    _arch(monkeypatch, False)
+def unmeasured_arch():
+    with _bind_arch(False):
+        yield
 
 
 def test_the_detour_is_the_power_of_two_head_dims_from_128(unmeasured_arch):
@@ -47,12 +43,12 @@ def test_the_detour_is_the_power_of_two_head_dims_from_128(unmeasured_arch):
         [64, 72, 127, 129, 129, 257, 513]
 
 
-def test_an_arch_that_measured_the_kernel_correct_takes_no_detour(monkeypatch):
-    _arch(monkeypatch, True)
-    assert [LK.flash_headdim_detour(d) for d in (64, 127, 128, 256, 512)] == [64, 127, 128, 256, 512]
-    # and the derivation then stays on the flash route at the true head dim: no launch, nothing unhandled
-    launches, unhandled = _sdpa_launches(512, 0)
-    assert launches == [] and not unhandled
+def test_an_arch_that_measured_the_kernel_correct_takes_no_detour():
+    with _bind_arch(True):
+        assert [LK.flash_headdim_detour(d) for d in (64, 127, 128, 256, 512)] == [64, 127, 128, 256, 512]
+        # and the derivation then stays on the flash route at the true head dim: no launch, nothing unhandled
+        launches, unhandled = _sdpa_launches(512, 0)
+        assert launches == [] and not unhandled
 
 
 def _empty_contract():
@@ -63,7 +59,16 @@ def _empty_contract():
 
 
 def _sdpa_launches(D_, budget):
+    from nbxtensor import tuning
+    prev_flash = (tuning.hardware_file() or {}).get("flash")
     _census._bind_target("c4140-4xv100-16GB-nvlink", None)  # a committed V100 profile: its ladders
+    if prev_flash is not None:
+        with tuning.bind_hardware_file({**(tuning.hardware_file() or {}), "flash": prev_flash}):
+            return _sdpa_launches_inner(D_, budget)
+    return _sdpa_launches_inner(D_, budget)
+
+
+def _sdpa_launches_inner(D_, budget):
     o = {"op_type": "aten::_scaled_dot_product_efficient_attention", "attributes": {},
          "input_tensor_ids": ["q", "k", "v"]}
     shape = lambda t: [1, 1, 3072, D_]

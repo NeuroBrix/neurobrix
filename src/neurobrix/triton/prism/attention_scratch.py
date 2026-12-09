@@ -115,7 +115,7 @@ def compiled_scratch(memory: Optional[Dict[str, Any]], budget: Optional[int]):
     and the stacked ones are held together, twice the gathered keys and values; once stacked, the attention runs beside
     them. Priced at the dearest key length the chunk meets (`keys_met`). The chunk's dense mask is its own reserve
     (`served_prefill.chunk_mask_bytes`), never here; the Triton engines price their own gather (`triton_scratch`)."""
-    from nbxtensor.dtype import itemsize as _itemsize
+    import nbxtensor.dtype.itemsize as _itemsize
 
     def scratch(b, h, tq, tk, D=None, Dv=None, Hk=None, keys_upto=None, key_dtype=None, **_):
         if not keys_upto:
@@ -145,8 +145,10 @@ def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
     over the cached keys (`keys_met`): its explicit mask made dense, the keys and values gathered from the pages as
     buffers of their own, at the dearest key length. Its route is a step function of the key length and, within one
     step, what it holds only grows with the keys: the dearest is the last length of a step, computed once per shape."""
-    from nbxtensor import tuning as _tuning
-    Spec = _tuning.OperandSpec
+    from nbxtensor import shape as _shape, tuning as _tuning
+    def _spec(shape, dt):
+        sh = tuple(shape)
+        return _tuning.OperandSpec(sh, _shape.contiguous_strides(sh), dt)
     takes, dearest = {}, {}                          # (device route, head dim) -> the unit runs its flash; chunk prices
 
     def way(i, b, h, tq, tk, D, Dv):
@@ -159,10 +161,10 @@ def triton_scratch(routes, unit_dtype, native_bf16, dtype: str):
         # the math route's buffers as the wrapper takes them (`attention_wrappers.math_attention_cost` /
         # `chunked_math_attention_cost`: the scores' product, its scale, a mask made dense, the softmax, the casts, the
         # output's product), less the output the walk already counts
-        q = Spec.contiguous((b, h, tq, D), dtype)
-        k = Spec.contiguous((b, hk, tk, D), dtype)
-        v = Spec.contiguous((b, hk, tk, Dv), dtype)
-        m = Spec.contiguous((b, 1, tq, tk), dtype) if mask else None
+        q = _spec((b, h, tq, D), dtype)
+        k = _spec((b, hk, tk, D), dtype)
+        v = _spec((b, hk, tk, Dv), dtype)
+        m = _spec((b, 1, tq, tk), dtype) if mask else None
         worst = 0
         for i in range(len(routes)):
             route, rows = way(i, b, h, tq, tk, D, Dv)

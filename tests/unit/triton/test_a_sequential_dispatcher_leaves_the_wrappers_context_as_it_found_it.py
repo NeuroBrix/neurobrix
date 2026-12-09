@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from nbxtensor.ops import wrappers as W
+from nbxtensor.dtype import policy as P
 from tests.unit._compute_kept import set_for_test
 from nbxtensor import DType
 
@@ -26,13 +26,13 @@ def test_construction_leaves_the_context_and_the_run_restores_it(monkeypatch):
     from neurobrix.triton.sequential import TritonSequentialDispatcher
     set_for_test(monkeypatch, dtype=DType.float32, activations_fp16_safe=False)
     disp = TritonSequentialDispatcher(0, DType.float16, activations_fp16_safe=True, stores_fp64=True)
-    assert W.get_compute_dtype() is DType.float32, "constructing a dispatcher changed the wrappers' compute dtype"
-    assert W.get_activations_fp16_safe() is False
+    assert P.compute().dtype is DType.float32, "constructing a dispatcher changed the wrappers' compute dtype"
+    assert P.compute().activations_fp16_safe is False
     with disp:
-        assert W.get_compute_dtype() is DType.float16
-        assert W.get_activations_fp16_safe() is True
-    assert W.get_compute_dtype() is DType.float32, "the run did not restore the compute dtype it found"
-    assert W.get_activations_fp16_safe() is False
+        assert P.compute().dtype is DType.float16
+        assert P.compute().activations_fp16_safe is True
+    assert P.compute().dtype is DType.float32, "the run did not restore the compute dtype it found"
+    assert P.compute().activations_fp16_safe is False
 
 
 def test_the_context_is_restored_when_the_run_raises(monkeypatch):
@@ -42,5 +42,5 @@ def test_the_context_is_restored_when_the_run_raises(monkeypatch):
     with pytest.raises(RuntimeError, match="op failed"):
         with disp:
             raise RuntimeError("op failed")
-    assert W.get_compute_dtype() is None
-    assert W.get_activations_fp16_safe() is False
+    assert P.compute().dtype is None
+    assert P.compute().activations_fp16_safe is False

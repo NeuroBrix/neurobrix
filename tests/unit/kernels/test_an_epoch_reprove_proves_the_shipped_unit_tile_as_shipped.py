@@ -16,7 +16,7 @@ import pytest
 from nbxtensor.ops import autotune_certified as C
 from neurobrix.triton.kernels import autotune_certify as CF
 
-QUAL = "pkg.mod.toy_kernel"
+QUAL = "toy_kernel"
 T64 = {"block_m": 64, "block_n": 64}
 T128 = {"block_m": 128, "block_n": 64}
 

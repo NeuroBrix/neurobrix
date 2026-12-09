@@ -84,7 +84,7 @@ def test_arguments_only_draws_nothing_and_builds_no_oracle(fp16_out, without_mat
     # them; the certifier's own always draws, its one caller (`certify_key`) needs the values and the oracle.
     qual = "matmul"
     for kernel, key in ((qual, (1 << 16, 4096, 4096, True, False, "fp16", "fp16", "fp16")),
-                        ("neurobrix.triton.kernels.ops.conv.conv2d_forward_kernel",
+                        ("conv2d.forward",
                          (1, 128, 2048, 1024, 128, 2048, 1024, 3, 3, 1, 1, 1, 1, 1, 1, 1, "fp16", "fp16"))):
         tracemalloc.start()
         made = H.synthesize(kernel, _Tuner(), key, _NoDraw(), values=False)
@@ -128,14 +128,13 @@ def test_the_certifying_device_says_whether_its_memory_is_unified(monkeypatch):
     import types
     from nbxtensor import tensor as nbx_tensor
     import nbxtensor.memory.allocator as _nbx_allocator
-    from nbxtensor.ops import wrappers
     monkeypatch.setattr(_nbx_allocator.DeviceAllocator, "get_device", staticmethod(lambda: 0))
     for uni in (True, False):
         # The REAL DeviceSpec, whose has_unified_memory is a property: a SimpleNamespace stub
         # with a method there kept this test green while every real profile raised
         # "'bool' object is not callable" (2026-09-27, the Mac's certify).
-        from neurobrix.pytorch.prism.structure import DeviceSpec
+        from neurobrix.triton.prism.structure import DeviceSpec
         dev = DeviceSpec(index=0, name="d", memory_mb=24576, compute_capability="0",
                          supports_dtypes=["float16"], unified_memory=uni)
-        monkeypatch.setattr(wrappers, "get_hardware_profile", lambda d=dev: types.SimpleNamespace(devices=[d]))
+        monkeypatch.setattr(AC._policy, "compute", lambda d=dev: types.SimpleNamespace(hardware_profile=types.SimpleNamespace(devices=[d])))
         assert AC._read_certifying_device()["unified"] is uni

@@ -32,7 +32,7 @@ def _pytorch(monkeypatch):
 
 def _triton(monkeypatch):
     """The Triton Prism on a host with no GPU runtime: its solver module, its loader, its budget law."""
-    from nbxtensor.device import NoGpuRuntime
+    from nbxtensor.errors import NoGpuRuntime
     from neurobrix.triton.prism import loader, memory_budget, solver
 
     def absent(_index):

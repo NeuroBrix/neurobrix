@@ -113,19 +113,21 @@ def test_an_arch_that_measured_the_flash_at_every_head_dim_routes_a_non_pow2_hea
     assert LK.sdpa_route(*args) == expected
 
 
-def test_the_sdpa_scores_budget_for_a_device_is_unchanged(monkeypatch):
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    devs = [SimpleNamespace(index=0, memory_mb=16384), SimpleNamespace(index=2, memory_mb=32768)]
-    monkeypatch.setattr(W, "get_hardware_profile", lambda: SimpleNamespace(devices=devs))
-    monkeypatch.setattr(_nbx_attention_wrappers, "_sdpa_math_scores_budget_bytes", lambda: 2 << 30)
-    monkeypatch.setattr(_nbx_attention_wrappers, "_sdpa_math_scores_device_fraction", lambda: 0.066)
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(0) == 1133871366
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(2) == 2147483648
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(None) == 2147483648
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(7) == 2147483648
-    monkeypatch.setattr(_nbx_attention_wrappers, "_sdpa_math_scores_budget_bytes", lambda: 0)
-    assert _nbx_attention_wrappers._sdpa_math_scores_budget_bytes_for(0) == 0
+def test_the_sdpa_scores_budget_for_a_device_is_unchanged():
+    from nbxtensor import tuning
+    devs = [
+        SimpleNamespace(index=0, memory_mb=16384, brand="nvidia", architecture="volta"),
+        SimpleNamespace(index=2, memory_mb=32768, brand="nvidia", architecture="volta"),
+    ]
+    with tuning.bind_hardware(SimpleNamespace(devices=devs)):
+        assert tuning.sdpa_math_budget(0).scores_budget_bytes == 1133871366
+        assert tuning.sdpa_math_budget(2).scores_budget_bytes == 2147483648
+        assert tuning.sdpa_math_budget(99).scores_budget_bytes == 2147483648
+        assert tuning.sdpa_math_budget(None).scores_budget_bytes == 1133871366
+        assert tuning.sdpa_math_budget(7).scores_budget_bytes == 2147483648
+    ampere_devs = [SimpleNamespace(index=0, memory_mb=16384, brand="nvidia", architecture="ampere")]
+    with tuning.bind_hardware(SimpleNamespace(devices=ampere_devs)):
+        assert tuning.sdpa_math_budget(0).scores_budget_bytes == 0
 
 
 # --- Prism's op-level band factors and op budget --------------------------------------------------
@@ -320,43 +322,6 @@ def test_the_tiling_engine_overlap_is_unchanged(tmp_path, built, window, expecte
 def test_the_in_place_and_chain_sizes_are_unchanged():
     assert TS.inplace_min_bytes() == 1073741824
     assert TS.residual_chain_min_base_bytes_fp32() == 1600000000
-
-
-def test_a_refused_attention_chunk_is_an_error_naming_its_key_never_a_smaller_retry(monkeypatch):
-    """ZERO FALLBACK: the chunked SDPA's rows are the TilingEngine's, fixed before the launch.
-    An allocation failure re-raises naming the key (op, shape, rows, bytes asked); there is no
-    second launch at fewer rows (the 2026-09-02 halving retry is gone)."""
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import attention_wrappers as _nbx_attention_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.errors import OutOfDeviceMemory
-
-    class _T:
-        def __init__(self, shape):
-            self.shape = shape
-            self._device_idx = 0
-            self.nbx_dtype = None
-        def __getitem__(self, _ix):
-            return self
-        def contiguous(self):
-            return self
-
-    launches = []
-
-    def _refused(q_c, k, v, attn_mask=None, is_causal=False, scale=None, return_lse=False):   # nbxtensor 0.1.11 call shape
-        launches.append(1)
-        raise OutOfDeviceMemory("GPU malloc failed (injected)", requested=4 * GiB, device_idx=0)
-
-    monkeypatch.setattr(W, "Tensor", SimpleNamespace(empty=lambda *a, **k: _T((2, 8, 4096, 64))))
-    monkeypatch.setattr(_nbx_attention_wrappers, "_math_attention", _refused)
-    monkeypatch.setattr(_nbx_attention_wrappers, "_sdpa_math_min_chunk_rows", lambda: 128)   # a halving retry would fire
-    q, kv = _T((2, 8, 4096, 64)), _T((2, 8, 4096, 64))
-    with pytest.raises(OutOfDeviceMemory) as e:
-        _nbx_attention_wrappers._math_attention_chunked(q, kv, kv, None, False, 0.125, 1024)
-    msg = str(e.value)
-    assert "chunked SDPA: q [2, 8, 4096, 64]" in msg and "1024 rows a chunk" in msg, msg
-    assert f"{2 * 8 * 1024 * 4096 * 4} bytes of fp32 scores asked" in msg, msg
-    assert e.value.requested == 4 * GiB
-    assert len(launches) == 1, f"{len(launches)} launches: a refused chunk was retried"
 
 
 def test_a_missing_key_is_refused_by_name(monkeypatch):

@@ -15,8 +15,8 @@ numbers would still be plausible.
 """
 import pytest
 
-from nbxtensor.ops import autotune_certified as AC
-from nbxtensor.ops import _configs as C
+from nbxtensor import tuning
+AC = tuning.certified()
 
 
 def _device_name():
@@ -30,7 +30,7 @@ def _device_name():
 
 @pytest.mark.skipif(_device_name() is None, reason="not an Apple device")
 def test_this_machine_certifies_under_its_own_variant():
-    C.arch_smem_budget()                       # resolve the active profile
+    tuning.hardware_file()                     # resolve the active profile
     ident = AC.active_profile()
     assert ident is not None, (
         "no active profile: the certified directory would have no name and "
@@ -47,8 +47,8 @@ def test_this_machine_certifies_under_its_own_variant():
 
 @pytest.mark.skipif(_device_name() is None, reason="not an Apple device")
 def test_the_active_profile_is_the_exact_one_not_the_family():
-    C.arch_smem_budget()
-    assert C._ACTIVE_PROFILE.get("_exact") is True, (
+    prof = tuning.hardware_file()
+    assert prof.get("_exact") is True, (
         "the family profile is serving this machine. It will run — an unknown "
         "chip must — but a variant that HAS its own file should never reach "
         "the fallback, and the fallback announcement in the log is the only "

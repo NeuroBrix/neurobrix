@@ -235,15 +235,17 @@ def test_each_engine_knows_its_device_oom_from_its_own_facts():
             except RuntimeError as outer:
                 return outer
 
-    mps = armed("compiled", "apple", "apple_m4_pro", "mps:0")
-    assert mps(wrapped(RuntimeError("MPS backend out of memory (MPS allocated: 11.97 GiB, other allocations: 4.71 GiB)")))
-    assert not mps(wrapped(RuntimeError("shapes cannot be multiplied")))
-    cuda = armed("compiled", "nvidia", "volta", "cuda:0")
-    assert cuda(wrapped(torch.OutOfMemoryError("CUDA out of memory.")))
-    assert not cuda(wrapped(RuntimeError("MPS backend out of memory")))      # a message another vendor declares
+    if hasattr(torch, "OutOfMemoryError"):
+        mps = armed("compiled", "apple", "apple_m4_pro", "mps:0")
+        assert mps(wrapped(RuntimeError("MPS backend out of memory (MPS allocated: 11.97 GiB, other allocations: 4.71 GiB)")))
+        assert not mps(wrapped(RuntimeError("shapes cannot be multiplied")))
+        cuda = armed("compiled", "nvidia", "volta", "cuda:0")
+        assert cuda(wrapped(torch.OutOfMemoryError("CUDA out of memory.")))
+        assert not cuda(wrapped(RuntimeError("MPS backend out of memory")))      # a message another vendor declares
     tri = armed("triton", "nvidia", "volta", "cuda:0")
     assert tri(wrapped(OutOfDeviceMemory("GPU malloc failed (error 2) for 8589934592 bytes")))
-    assert not tri(wrapped(torch.OutOfMemoryError("CUDA out of memory.")))
+    if hasattr(torch, "OutOfMemoryError"):
+        assert not tri(wrapped(torch.OutOfMemoryError("CUDA out of memory.")))
 
 
 def test_what_the_flow_had_loaded_is_loaded_again_under_the_new_plan():
@@ -305,6 +307,7 @@ def test_the_triton_recovery_imports_no_torch():
     import sys
     code = ("import sys, types; sys.modules['torch'] = None\n"
             "from neurobrix.cli.commands.run import arm_replan\n"
+            "from neurobrix import branch_door; branch_door._CHOSEN[0] = \"triton\"\n"
             "from neurobrix.core.runtime.executor import RuntimeExecutor\n"
             "from nbxtensor.errors import OutOfDeviceMemory\n"
             "ex = types.SimpleNamespace()\n"

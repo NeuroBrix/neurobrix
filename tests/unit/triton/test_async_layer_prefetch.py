@@ -136,7 +136,7 @@ def test_prefetch_depth_zero_is_synchronous_with_zero_stream_overhead():
     w0 = FakeHostTensor("l0.w", is_cpu=True, pinned=True, log=transfer_log)
     moved = prefetcher.prefetch(0, {"w": w0})
     assert "w" in moved and moved["w"].name == "l0.w@cuda:0"
-    assert transfer_log == [("to_cuda_sync", "l0.w", 0)]
+    assert transfer_log == [("to", "l0.w", "cuda:0", False, 0)]
 
     awaited = prefetcher.await_layer(0)
     assert awaited is moved
@@ -270,7 +270,7 @@ def test_edge_cases_none_nonpinned_device_and_metal():
     assert "missing" not in moved
     assert moved["g"] is gpu_tensor
     assert moved["u"].name == "unpinned.w@cuda:0"
-    assert transfer_log == [("to_cuda_sync", "unpinned.w", 0)]
+    assert transfer_log == [("to", "unpinned.w", "cuda:0", False, 0)]
     # No async DMA was enqueued -> no event recorded
     assert not any(e[0] == "record_event" for e in ops.log)
     p.close()
@@ -365,7 +365,7 @@ def test_resolve_prefetch_depth_and_zero3_ratchet_integration(monkeypatch):
     # Case A: residency_plan absent -> defaults safely to prefetch_depth=0 (sync, no lookahead)
     res_none = _run_zero3_with_plan(None, depth_expected=0)
     assert res_none["cached_after_b0"] == [0]
-    assert all(t[0] == "to_cuda_sync" for t in res_none["transfers"])
+    assert all(t[0] == "to" and t[3] is False for t in res_none["transfers"])
 
     # Case B: residency_plan.prefetch_depth == 2 -> prefetches blocks 1 and 2 ahead asynchronously
     res_d2 = _run_zero3_with_plan(rp_host, depth_expected=2)

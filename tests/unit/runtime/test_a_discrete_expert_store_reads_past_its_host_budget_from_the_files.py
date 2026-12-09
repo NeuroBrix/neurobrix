@@ -437,7 +437,7 @@ def test_triton_card_residency_excludes_stores_with_file_backed_experts(monkeypa
     import nbxtensor.backend.capabilities as cap
 
     monkeypatch.setattr(cap, "backend_kernels_read_data_ptr", lambda: True)
-    like = (SimpleNamespace(_dtype=DType.float16),)
+    like = (SimpleNamespace(nbx_dtype=DType.float16, _dtype=DType.float16),)
     store_pinned = SimpleNamespace(in_place=False, trace=None, host_homes={"L": {0: PINNED, 1: PINNED}})
     store_mixed = SimpleNamespace(in_place=False, trace=None, host_homes={"L": {0: PINNED, 1: FILE}})
     assert tr_es.card_residency_applies(True, store_pinned, like) is True

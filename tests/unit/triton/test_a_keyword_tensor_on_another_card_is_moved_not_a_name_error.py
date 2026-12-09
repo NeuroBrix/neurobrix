@@ -8,8 +8,8 @@ from neurobrix.triton.sequence import TritonSequence
 
 
 def test_a_keyword_tensor_needing_a_move_is_moved(monkeypatch):
-    t = object.__new__(Tensor)                    # a Tensor as the walker sees it, no device needed
-    moved = object.__new__(Tensor)
+    t = Tensor.__new__(Tensor)                    # a Tensor as the walker sees it, no device needed
+    moved = Tensor.__new__(Tensor)
     monkeypatch.setattr(sequence, "needs_move", lambda tensor, dev: tensor is t)      # the names both walkers call
     monkeypatch.setattr(sequence, "transfer_tensor", lambda tensor, dev: moved)
     out = TritonSequence._transfer_kwargs(None, {"x": t, "n": 3}, 1)

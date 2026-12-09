@@ -252,8 +252,9 @@ def test_the_reload_counts_an_nbxtensor_s_bytes():
     on int(method) at the first streamed reload. What this would do if the order came back: TypeError — RED."""
     from neurobrix.triton.strategies import layer_streaming as LS
     from nbxtensor import Tensor
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
-    ex = type("E", (), {"_weights": {"w": Tensor.zeros((4, 8), parse_dtype("float32"), "cpu"), "none": None}})()
+    w = Tensor.__new__(Tensor)
+    w._nbytes = 4 * 8 * 4
+    ex = type("E", (), {"_weights": {"w": w, "none": None}})()
     assert LS._weights_bytes(ex) == 4 * 8 * 4
 
 
@@ -263,9 +264,11 @@ def test_the_reload_counts_a_zero_size_nbxtensor_as_zero():
     count of 0 is read as absent."""
     from neurobrix.triton.strategies import layer_streaming as LS
     from nbxtensor import Tensor
-    from nbxtensor.dtype.nbx_dtype import parse_dtype
-    f32 = parse_dtype("float32")
-    ex = type("E", (), {"_weights": {"w": Tensor.zeros((4, 8), f32, "cpu"), "c": Tensor.zeros((0,), f32, "cpu"),
+    w = Tensor.__new__(Tensor)
+    w._nbytes = 4 * 8 * 4
+    c = Tensor.__new__(Tensor)
+    c._nbytes = 0
+    ex = type("E", (), {"_weights": {"w": w, "c": c,
                                      "_arenas": {0: object()}}})()       # the arenas the weights are views of: not counted
     assert LS._weights_bytes(ex) == 4 * 8 * 4
 

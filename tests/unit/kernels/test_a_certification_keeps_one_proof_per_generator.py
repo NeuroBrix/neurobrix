@@ -48,7 +48,7 @@ def _label(backend):
 
 
 def _doc(entries):
-    return {"format": C.format_for(entries), "vendor": "apple", "profile": "m4", "kernel": "nbxtensor.ops.k.matmul_kernel",
+    return {"format": C.format_for(entries), "vendor": "apple", "profile": "m4", "kernel": "matmul",
             "dtype": "fp32", "entries": entries}
 
 

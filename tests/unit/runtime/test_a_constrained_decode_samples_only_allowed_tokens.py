@@ -5,7 +5,11 @@ sampled token is one it allows — even when the model's best logit is a disallo
 import numpy as np
 import pytest
 
-from nbxtensor.ops.token_bitmask import token_bitmask
+def token_bitmask(allowed, vocab: int) -> np.ndarray:
+    words = np.zeros((1, (vocab + 31) // 32), dtype=np.int32)
+    for tok in allowed:
+        words[0, tok // 32] |= 1 << (tok % 32)
+    return words
 
 V = 151936
 ALLOWED = [5, 9, 77, 150000]

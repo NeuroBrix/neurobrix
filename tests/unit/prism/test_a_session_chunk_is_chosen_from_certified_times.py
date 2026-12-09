@@ -55,7 +55,7 @@ def test_the_cheapest_certified_candidate_is_chosen():
     assert PC.choose(_record([64, 128]), [64, 128], 128, served)[0] == 64
     del times["(64,)"]                                                  # C=64's graph key no longer certified
     C, why = PC.choose(_record([64, 128]), [64, 128], 128, served)
-    assert C == 128 and "C=64: 1 key(s) not certified, first mm (64,)" in why, why
+    assert C == 128 and "C=64: 1 key(s) not certified, first k.mm (64,)" in why, why
     del times["(128,)"]
     C, why = PC.choose(_record([64, 128]), [64, 128], 128, served)
     assert C is None and why.startswith("one chunk per turn: no candidate's keys are all certified"), why

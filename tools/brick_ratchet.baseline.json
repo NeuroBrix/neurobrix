@@ -5,7 +5,6 @@
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.flow.residency",
    "src/neurobrix/pytorch/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion",
-   "src/neurobrix/triton/prism/profiler.py -> nbxtensor.memory.pool",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.base",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.flow.residency",
    "src/neurobrix/triton/prism/solver.py -> neurobrix.core.runtime.graph.moe_fusion"
@@ -56,7 +55,7 @@
     2
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    283,
+    281,
     4
    ],
    "src/neurobrix/cli/commands/run.py::request_input_config": [
@@ -70,30 +69,6 @@
    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._get_encoder_dtype": [
     21,
     5
-   ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains": [
-    98,
-    4
-   ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine._detect_residual_chains": [
-    139,
-    4
-   ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor": [
-    350,
-    3
-   ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor": [
-    130,
-    0
-   ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node": [
-    112,
-    5
-   ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::TilingEngine.tiled_execute": [
-    68,
-    3
    ],
    "src/neurobrix/core/module/tokenizer/json_bpe.py::_Decoder._decode_step": [
     67,
@@ -188,27 +163,23 @@
     7
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._compute_computable_buffers": [
-    72,
+    70,
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_all_ops": [
-    68,
+    48,
     5
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_compiled_graph": [
     74,
     4
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._execute_moe_fused_native": [
-    122,
-    3
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
     110,
     2
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed": [
-    85,
+    75,
     3
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._normalize_sdpa_scaling": [
@@ -231,10 +202,6 @@
     304,
     7
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._store_op_outputs": [
-    100,
-    6
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.bind_weight_keys": [
     98,
     4
@@ -256,7 +223,7 @@
     7
    ],
    "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs": [
-    165,
+    154,
     3
    ],
    "src/neurobrix/core/runtime/resolution/output_extractor.py::OutputExtractor.produces_encoder_hidden_states": [
@@ -264,8 +231,8 @@
     5
    ],
    "src/neurobrix/core/runtime/resolution/variable_resolver.py::VariableResolver._resolve_single": [
-    120,
-    4
+    73,
+    3
    ],
    "src/neurobrix/core/runtime/shape_resolver.py::SymbolicShapeResolver.bind_from_inputs": [
     77,
@@ -352,7 +319,7 @@
     2
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
-    380,
+    379,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
@@ -448,11 +415,11 @@
     7
    ],
    "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver._resolve_arg_info": [
-    172,
+    169,
     9
    ],
    "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver.get_input_dtype": [
-    17,
+    16,
     6
    ],
    "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve_normalized": [
@@ -700,8 +667,32 @@
     2
    ],
    "src/neurobrix/triton/cli_commands/autotune.py::cmd_autotune": [
-    130,
+    131,
     4
+   ],
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains": [
+    98,
+    4
+   ],
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine._detect_residual_chains": [
+    139,
+    4
+   ],
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor": [
+    278,
+    3
+   ],
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor": [
+    96,
+    0
+   ],
+   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node": [
+    84,
+    4
+   ],
+   "src/neurobrix/triton/core/module/tiling_engine.py::TilingEngine.tiled_execute": [
+    68,
+    3
    ],
    "src/neurobrix/triton/flow/audio.py::TritonAudioEngine._execute_forward_stage": [
     40,
@@ -768,7 +759,7 @@
     6
    ],
    "src/neurobrix/triton/flow/next_token_diffusion.py::TritonNextTokenDiffusionEngine._generate_kv": [
-    98,
+    93,
     4
    ],
    "src/neurobrix/triton/flow/next_token_diffusion.py::TritonNextTokenDiffusionEngine._generate_reprefill": [
@@ -792,7 +783,7 @@
     4
    ],
    "src/neurobrix/triton/flow/speech_cfm.py::SpeechCFMLeg.run": [
-    235,
+    234,
     2
    ],
    "src/neurobrix/triton/flow/tts_llm.py::TritonTTSLLMEngine.execute": [
@@ -824,7 +815,7 @@
     1
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::certify_key": [
-    160,
+    163,
     4
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::certify_key.certifying_run": [
@@ -1092,11 +1083,11 @@
     6
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence.compute_op_devices": [
-    63,
+    61,
     5
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence.run": [
-    69,
+    72,
     3
    ],
    "src/neurobrix/triton/strategies/chunked_piece.py::ChunkedPiece._run_pass": [
@@ -1104,7 +1095,7 @@
     5
    ],
    "src/neurobrix/triton/strategies/expert_store.py::build_expert_store_state": [
-    93,
+    92,
     3
    ],
    "src/neurobrix/triton/strategies/layer_streaming.py::LayerStreamingStrategy._run_pieces": [
@@ -1121,13 +1112,13 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 3124,
+   "src/neurobrix/core/runtime/graph_executor.py": 2723,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
-   "src/neurobrix/triton/prism/autodetect.py": 1807,
-   "src/neurobrix/triton/prism/solver.py": 6091,
-   "src/neurobrix/triton/sequence.py": 2445
+   "src/neurobrix/triton/prism/autodetect.py": 1810,
+   "src/neurobrix/triton/prism/solver.py": 6094,
+   "src/neurobrix/triton/sequence.py": 2443
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",
@@ -1149,8 +1140,6 @@
    "src/neurobrix/pytorch/prism/profiler.py <- neurobrix.pytorch.prism.runtime_widths._SDPA",
    "src/neurobrix/pytorch/prism/solver.py <- neurobrix.pytorch.prism.profiler._is_attention",
    "src/neurobrix/pytorch/strategies/expert_store.py <- neurobrix.pytorch.prism.expert_topology._block_of",
-   "src/neurobrix/pytorch/strategies/layer_streaming.py <- neurobrix.core.runtime.graph_executor._reset_cuda_peak",
-   "src/neurobrix/pytorch/strategies/zero3.py <- neurobrix.core.runtime.graph_executor._reset_cuda_peak",
    "src/neurobrix/serving/engine.py <- neurobrix.core.runtime.prompt_length._flatten_tokenizer_output",
    "src/neurobrix/serving/session.py <- neurobrix.core.runtime.prompt_length._flatten_tokenizer_output",
    "src/neurobrix/triton/audio_frontend.py <- neurobrix.core.module.audio.mel_dsp._conformer_mel",
@@ -1180,22 +1169,13 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 467,
+  "reach": 424,
   "sep_c_copy": {
    "direction": [
-    "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py -> nbxtensor.ops.fused_upsample_conv",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.commands.upscale",
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.engine_choice",
-    "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.utils",
-    "src/neurobrix/triton/core/flow/audio_utils.py -> torch",
-    "src/neurobrix/triton/core/module/audio/output_processor.py -> torch",
-    "src/neurobrix/triton/core/module/text/processor.py -> torch",
-    "src/neurobrix/triton/core/module/vendor_tiling.py -> torch",
-    "src/neurobrix/triton/core/runtime/executor.py -> torch",
-    "src/neurobrix/triton/core/runtime/output_dispatch.py -> torch",
-    "src/neurobrix/triton/kernels/ops/fused_upsample_conv_torch.py -> torch",
-    "src/neurobrix/triton/kernels/ops/fused_upsample_conv_torch.py -> torch.nn.functional"
+    "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.utils"
    ],
    "functions": {
     "src/neurobrix/pytorch/cli/commands/upscale.py::cmd_upscale": [
@@ -1283,28 +1263,20 @@
      1
     ],
     "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py::_fused_upsample_conv2d_torch": [
-     82,
+     74,
      2
     ],
     "src/neurobrix/triton/cli/commands/upscale.py::cmd_upscale": [
      76,
      1
     ],
-    "src/neurobrix/triton/core/flow/audio_utils.py::preprocess_audio_input": [
-     100,
-     3
-    ],
     "src/neurobrix/triton/core/module/vendor_tiling.py::mask_sum": [
      38,
      6
     ],
     "src/neurobrix/triton/core/runtime/executor.py::RuntimeExecutor._create_flow_handler": [
-     240,
-     2
-    ],
-    "src/neurobrix/triton/kernels/ops/fused_upsample_conv_torch.py::_fused_upsample_conv2d_torch": [
-     82,
-     2
+     125,
+     1
     ]
    }
   },

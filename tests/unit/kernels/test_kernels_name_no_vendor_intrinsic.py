@@ -29,8 +29,9 @@ import pathlib
 import pytest
 
 #: the kernel files: the engine's still to move and the tensor library's (nbxtensor/ops, M1)
-OPS_DIRS = (pathlib.Path(__file__).resolve().parents[3] / "src" / "neurobrix" / "kernels" / "ops",
-            pathlib.Path(importlib.util.find_spec("nbxtensor").origin).parent / "ops")
+import nbxtensor as _nt
+OPS_DIRS = (pathlib.Path(_nt.__file__).resolve().parent / "_impl" / "ops",
+            pathlib.Path(importlib.util.find_spec("nbxtensor").origin).parent / "_impl" / "_impl" / "ops")
 
 
 def _ops_files(pattern="*.py"):

@@ -15,7 +15,7 @@ def test_numpy_reads_back_the_values_and_never_a_bytes_copy(monkeypatch):
     a = (np.arange(3 * 5 * 7, dtype=np.float32).reshape(3, 5, 7) * 0.5)
     t = Tensor.from_numpy(a)
     if t._device != "cpu":
-        t = t.to_cpu()
+        t = t.to_host()
     monkeypatch.setattr(ctypes, "string_at", lambda *a, **k: (_ for _ in ()).throw(AssertionError("string_at must not be used")))
     b = t.numpy()
     assert b.dtype == np.float32 and b.shape == (3, 5, 7) and np.array_equal(a, b)
@@ -26,7 +26,7 @@ def test_numpy_reads_back_the_values_and_never_a_bytes_copy(monkeypatch):
 def test_an_empty_tensor_reads_back_empty():
     t = Tensor.from_numpy(np.zeros((0, 4), dtype=np.float16))
     if t._device != "cpu":
-        t = t.to_cpu()
+        t = t.to_host()
     assert t.numpy().shape == (0, 4)
 
 

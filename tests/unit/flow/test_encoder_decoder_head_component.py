@@ -15,6 +15,7 @@ class _HostNBXTensor:
         self.dtype = self._arr.dtype
         self._dtype = self._arr.dtype
         self._device_idx = device_idx
+        self.device = SimpleNamespace(index=device_idx, kind="cpu" if device_idx == 0 else "cuda")
         self.ndim = self._arr.ndim
 
     def select(self, dim: int, idx: int):
@@ -259,7 +260,7 @@ def test_tied_and_self_logits_sources_preserved(monkeypatch):
     import torch
     import neurobrix.core.flow.encoder_decoder as core_flow
     import neurobrix.triton.flow.encoder_decoder as triton_flow
-    import nbxtensor.ops.dispatch as nbx_dispatch
+    import nbxtensor
 
     ctx = _make_ctx({"component": "model.decoder", "execution": "autoregressive"})
     core_eng = core_flow.EncoderDecoderEngine(ctx, lambda *a: None, None, lambda n: None, lambda n: None)
@@ -273,8 +274,8 @@ def test_tied_and_self_logits_sources_preserved(monkeypatch):
 
     mm_calls = []
     monkeypatch.setattr(
-        nbx_dispatch, "dispatch",
-        lambda op: (lambda a, b: (mm_calls.append(op), _HostNBXTensor(np.matmul(a.numpy(), b.numpy())))[1]),
+        nbxtensor, "mm",
+        lambda a, b: (mm_calls.append("mm"), _HostNBXTensor(np.matmul(a.numpy(), b.numpy())))[1],
     )
     h_nbx = _HostNBXTensor(np.array([[[1.0, 2.0], [3.0, 4.0]]], dtype=np.float32))
     e_nbx = _HostNBXTensor(np.array([[1.0, 0.0], [0.0, 2.0], [1.0, 1.0]], dtype=np.float32))

@@ -144,8 +144,8 @@ ACTIVE_ARCHES = ("7.0", "8.0", "9.0", "apple-m4-pro")
 def _active_fingerprint(arch):
     import copy
     import neurobrix.core.config.loader  # noqa: F401 — the application's vendor directory, given to the library
-    from nbxtensor.ops import _configs
-    cfg = copy.deepcopy(_configs.vendor_profile_for_arch(arch))
+    from nbxtensor import device as _nbx_device
+    cfg = copy.deepcopy(_nbx_device.device_files().for_arch(arch))
     for key in _DEAD_KEYS + ("memory.state_page_granule_bytes",) + _VOLTA_COPIES_DELETED_ARCH.get(arch, ()):
         _drop(cfg, key)
     _one_figure_per_engine(cfg)
@@ -204,6 +204,13 @@ def fingerprints() -> dict:
 #: main's fingerprints, written by running `fingerprints()` on main (beside this file)
 MAIN_FILE = __import__("pathlib").Path(__file__).with_name("every_class_that_runs_today.main.yml")
 MAIN = yaml.safe_load(MAIN_FILE.read_text()) if MAIN_FILE.exists() else {}
+
+
+@pytest.fixture(autouse=True)
+def _restore_hardware_file():
+    from nbxtensor import tuning
+    with tuning.bind_hardware_file(tuning.hardware_file(), exact=False):
+        yield
 
 
 @pytest.mark.parametrize("what", sorted(MAIN))

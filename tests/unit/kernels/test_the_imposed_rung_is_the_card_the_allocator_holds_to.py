@@ -50,7 +50,7 @@ def rt(monkeypatch):
         monkeypatch.setattr(DA, name, value)
     monkeypatch.setattr(DA, "get_device", staticmethod(lambda: 0))
     monkeypatch.setattr(DA, "clear_last_error", staticmethod(lambda: None))
-    monkeypatch.setattr(DA, "mem_get_info", staticmethod(
+    monkeypatch.setattr(DA, "_mem_get_info", staticmethod(
         lambda dev=None: (32768 * MB - 300 * MB - sum(fake.live.values()), 32768 * MB)))
     return fake
 

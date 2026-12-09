@@ -55,7 +55,7 @@ def chunk_mask_bytes(input_config, mode: str) -> int:
     rows, keys = (int(getattr(input_config, f, 0) or 0) for f in ("seq_len", "prefill_keys"))
     from neurobrix.triton.prism.host_footprint import engine_of
     from neurobrix.core.state.price import session_chunk_attention_bytes
-    from nbxtensor.dtype import itemsize
+    from nbxtensor.dtype.itemsize import itemsize
     return (session_chunk_attention_bytes(rows, keys, input_config.prefill_key_dtype, engine_of(mode), itemsize)
             if rows and keys else 0)
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import nbxtensor
 import pytest
-from nbxtensor.ops import _configs
+from nbxtensor import tuning
 
 TOOLS = Path(__file__).resolve().parents[3] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -23,10 +23,10 @@ VOLTA = Path(nbxtensor.__file__).parent / "backend" / "devices" / "nvidia" / "vo
 
 @pytest.fixture
 def unit():
-    saved = dict(_configs._ACTIVE_PROFILE)
+    saved = dict(tuning.hardware_file())
     yield T.bind_profile(VOLTA)
-    _configs._ACTIVE_PROFILE.clear()
-    _configs._ACTIVE_PROFILE.update(saved)
+    tuning.hardware_file().clear()
+    tuning.hardware_file().update(saved)
 
 
 def _k(in_c, in_w, out_c, out_w, pw=1):

@@ -31,11 +31,13 @@ class _NBX:
         self._device = "cuda"
         self.moved = None
 
-    def to_cuda(self, idx=0):
+    def to_device(self, dev="cuda:0"):
+        s = str(dev)
+        idx = int(s.split(":")[1]) if ":" in s else (int(s) if s.isdigit() else 0)
         self.moved = ("gpu", idx)
         return self
 
-    def to_cpu(self):
+    def to_host(self):
         self.moved = ("cpu", None)
         return self
 

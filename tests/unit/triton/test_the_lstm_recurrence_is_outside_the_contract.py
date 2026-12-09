@@ -5,10 +5,10 @@ store fp16 and the outputs differ from the flag-off run — RED; and a flag left
 import os
 import numpy as np
 import pytest
+import nbxtensor
 from nbxtensor import Tensor
 from nbxtensor import DType
-from nbxtensor.ops import wrappers as W
-from nbxtensor.ops import elementwise_wrappers as _nbx_elementwise_wrappers  # the family the moved names live in (M2 split)
+from nbxtensor.dtype import policy as P
 
 pytestmark = pytest.mark.skipif(not os.environ.get("CUDA_VISIBLE_DEVICES"), reason="needs a card")
 
@@ -24,9 +24,9 @@ def test_the_flag_does_not_reach_the_recurrence():
     h, c = _t(np.zeros((B, H))), _t(np.zeros((B, H)))
     outs = []
     for flag in (False, True):
-        W.set_activations_fp16_safe(flag)
-        o, _h, _c = _nbx_elementwise_wrappers._lstm_run_direction(x, wi, wh, None, None, h, c, H, False)
-        assert W.get_activations_fp16_safe() is flag
+        P.set_compute(activations_fp16_safe=flag)
+        o, _h, _c = nbxtensor.nn.functional.lstm_direction(x, wi, wh, None, None, h, c, H, False)
+        assert P.compute().activations_fp16_safe is flag
         outs.append(o.to(DType.float32).numpy() if hasattr(o, "numpy") else o)
-    W.set_activations_fp16_safe(False)
+    P.set_compute(activations_fp16_safe=False)
     assert np.array_equal(np.asarray(outs[0]), np.asarray(outs[1]))

@@ -73,11 +73,11 @@ def test_another_op_is_not_told_a_weight_dtype():
 def test_the_tiled_rms_norm_forwards_the_declared_weight_dtype(monkeypatch):
     """The op-level tiling interceptor of rms_norm (Triton branch: a Tensor input) reaches the library's rms_norm
     with the declared dtype the wrap gave it."""
-    import nbxtensor.ops.norm_wrappers as NW
+    import nbxtensor.nn.functional as F
     from nbxtensor import Tensor
     from neurobrix.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
     seen = {}
-    monkeypatch.setattr(NW, "rms_norm", lambda x, w, eps, **kw: seen.update(kw) or x)
-    x = Tensor.__new__(Tensor)          # a Tensor instance, no device needed: the recorder never reads it
+    monkeypatch.setattr(F, "rms_norm", lambda x, w, eps, **kw: seen.update(kw) or x)
+    x = Tensor.__new__(Tensor); x._device = "cuda"; x._device_idx = 0
     tiled_rms_norm_spatial(x, "w", 1e-5, tile_factor=2, weight_dtype=DType.bfloat16)
     assert seen["weight_dtype"] == DType.bfloat16

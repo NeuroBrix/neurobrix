@@ -21,8 +21,8 @@ from neurobrix.pytorch import tiling_sizes as C3      # the PyTorch branch's siz
 
 
 def test_the_wrapper_no_longer_reads_the_drivers_free_bytes():
-    from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
-    assert "device_free_bytes" not in inspect.getsource(_nbx_conv_wrappers._conv3d_via_conv2d)
+    import nbxtensor
+    assert "device_free_bytes" not in inspect.getsource(nbxtensor.conv3d)
 
 
 def test_the_plan_lists_exactly_the_conv3d_over_its_budget():

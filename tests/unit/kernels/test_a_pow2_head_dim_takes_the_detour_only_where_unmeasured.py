@@ -9,10 +9,8 @@ the flag -> the third RED.
 """
 from pathlib import Path
 
-import yaml
 
 from nbxtensor.ops import launch_keys as LK
-from nbxtensor.ops import _configs as K
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 import pytest
@@ -22,15 +20,17 @@ pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a 
 REPO = Path(__file__).resolve().parents[3]
 
 
-def test_a_measured_arch_runs_the_dim_as_it_is(monkeypatch):
-    monkeypatch.setattr(K, "active_vendor_profile", lambda: {"flash": {"pow2_head_dim_correct": True}})
-    assert [LK.flash_headdim_detour(d) for d in (64, 96, 128, 256)] == [64, 96, 128, 256]
+def test_a_measured_arch_runs_the_dim_as_it_is():
+    from nbxtensor import tuning
+    with tuning.bind_hardware_file({"flash": {"pow2_head_dim_correct": True}}):
+        assert [LK.flash_headdim_detour(d) for d in (64, 96, 128, 256)] == [64, 96, 128, 256]
 
 
-def test_an_unmeasured_arch_keeps_the_detour(monkeypatch):
+def test_an_unmeasured_arch_keeps_the_detour():
+    from nbxtensor import tuning
     for prof in ({}, {"flash": {}}, {"flash": {"pow2_head_dim_correct": "yes"}}):
-        monkeypatch.setattr(K, "active_vendor_profile", lambda prof=prof: prof)
-        assert [LK.flash_headdim_detour(d) for d in (96, 128, 256)] == [96, 129, 257]
+        with tuning.bind_hardware_file(prof, exact=False):
+            assert [LK.flash_headdim_detour(d) for d in (96, 128, 256)] == [96, 129, 257]
 
 
 def test_the_measured_archs_state_it_and_every_other_arch_declares_it_unmeasured():

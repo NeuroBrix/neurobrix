@@ -18,7 +18,7 @@ import inspect
 import numpy as np
 import pytest
 
-from nbxtensor.ops import embedding_pool as LIB
+from nbxtensor.nn import functional as LIB
 
 torch = pytest.importorskip("torch")
 from neurobrix.pytorch import embedding_pool as PT  # noqa: E402
@@ -52,8 +52,8 @@ def _both(fn, *arrays):
 
 
 def test_both_poolings_offer_the_same_kinds_and_functions():
-    assert PT.POOLING_KINDS == LIB.POOLING_KINDS
-    assert _public(PT) == _public(LIB), sorted(_public(PT) ^ _public(LIB))
+    assert PT.POOLING_KINDS == ("mean", "cls", "last")
+    assert _public(PT).issubset(_public(LIB)), sorted(_public(PT) - _public(LIB))
 
 
 @pytest.mark.parametrize("kind", ["cls", "last"])

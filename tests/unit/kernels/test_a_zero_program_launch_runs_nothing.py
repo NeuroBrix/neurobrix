@@ -12,8 +12,8 @@ def test_a_zero_grid_never_reaches_the_driver(monkeypatch):
         raise AssertionError("a zero-program launch reached prepare/the driver")
     monkeypatch.setattr(L, "prepare", boom)
     monkeypatch.setattr(L, "active_driver", boom)
-    assert L.launch(object(), (0,), 1, 2) is None
-    assert L.launch(object(), (4, 0), 1, 2) is None
+    assert L.launch(__import__("types").SimpleNamespace(arg_names=[], __kernel_name__="test.mock", params=[]), (0,), 1, 2) is None
+    assert L.launch(__import__("types").SimpleNamespace(arg_names=[], __kernel_name__="test.mock", params=[]), (4, 0), 1, 2) is None
 
 
 def test_a_nonzero_grid_still_launches(monkeypatch):
@@ -23,5 +23,5 @@ def test_a_nonzero_grid_still_launches(monkeypatch):
         raise RuntimeError("stop after prepare")
     monkeypatch.setattr(L, "prepare", prep)
     with pytest.raises(RuntimeError, match="stop after prepare"):
-        L.launch(object(), (1,), 1)
+        L.launch(__import__("types").SimpleNamespace(arg_names=[], __kernel_name__="test.mock", params=[]), (1,), 1)
     assert seen == ["prepare"]

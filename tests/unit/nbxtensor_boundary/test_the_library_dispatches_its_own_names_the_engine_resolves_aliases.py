@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 _LIBRARY_ALONE = r"""
 import sys
-from nbxtensor.ops.dispatch import dispatch
+from nbxtensor import tuning; dispatch = tuning.resolve_op
 assert "neurobrix" not in sys.modules, sorted(m for m in sys.modules if m.startswith("neurobrix"))
 mul = dispatch("mul")
 print("MUL", mul is not None, "ATEN_MUL", dispatch("aten::mul") is mul, "ALIAS", dispatch("aten::multiply"))
@@ -34,7 +34,7 @@ def test_the_library_dispatches_its_own_names_with_nothing_provided():
 
 
 def test_the_engine_resolves_an_alias_before_it_asks():
-    from nbxtensor.ops.dispatch import dispatch
+    from nbxtensor import tuning; dispatch = tuning.resolve_op
     from neurobrix.triton.kernels.classification import kernel_for
     assert kernel_for("aten::multiply") is dispatch("mul") is not None
     assert kernel_for("aten::greater_equal") is dispatch("ge") is not None

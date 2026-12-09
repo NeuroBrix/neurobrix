@@ -45,7 +45,7 @@ class _Reader:
 
 @pytest.fixture
 def fresh(monkeypatch):
-    import nbxtensor.io.reader as R
+    import nbxtensor.io as R
     monkeypatch.setattr(W, "_LOAD_CEILING", None)
     monkeypatch.setattr(W, "_READER", None)
     monkeypatch.setattr(R, "Reader", _Reader)

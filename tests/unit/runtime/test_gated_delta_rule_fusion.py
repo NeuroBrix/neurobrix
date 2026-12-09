@@ -15,6 +15,20 @@ import torch.nn.functional as F
 from nbxtensor import DType
 from nbxtensor.ops.oracles.fp64 import delta_rule_oracle
 from nbxtensor import Tensor
+
+def _cpu_tensor(shape, dtype="float32"):
+    arr = np.empty(shape, dtype=np.float32)
+    t = Tensor.__new__(Tensor)
+    t._base = arr
+    t._shape = tuple(arr.shape)
+    t._strides = tuple(s // arr.itemsize for s in arr.strides)
+    t._dtype = dtype
+    t._device = "cpu"
+    t._device_idx = 0
+    t._numel = int(arr.size)
+    t._nbytes = int(arr.nbytes)
+    return t
+
 from neurobrix.core.runtime.graph.gated_delta_rule_fusion import (
     FUSED_OP,
     detect_and_fuse_gated_delta_rule,
@@ -188,11 +202,11 @@ def test_recurrent_state_continuity_prefill_plus_decode():
 
 def test_triton_refuses_cpu_nbxtensor_and_numpy_zero_fallback():
     """Triton branch must explicitly refuse CPU Tensor and NumPy ndarray (ZERO FALLBACK)."""
-    q_cpu = Tensor.empty_cpu((1, 4, 2, 16))
-    k_cpu = Tensor.empty_cpu((1, 4, 2, 16))
-    v_cpu = Tensor.empty_cpu((1, 4, 4, 16))
-    g_cpu = Tensor.empty_cpu((1, 4, 4))
-    b_cpu = Tensor.empty_cpu((1, 4, 4))
+    q_cpu = _cpu_tensor((1, 4, 2, 16))
+    k_cpu = _cpu_tensor((1, 4, 2, 16))
+    v_cpu = _cpu_tensor((1, 4, 4, 16))
+    g_cpu = _cpu_tensor((1, 4, 4))
+    b_cpu = _cpu_tensor((1, 4, 4))
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         execute_gated_delta_rule(q_cpu, k_cpu, v_cpu, g_cpu, b_cpu)
@@ -207,13 +221,13 @@ def test_triton_refuses_cpu_nbxtensor_and_numpy_zero_fallback():
     gpu_v = SimpleNamespace(shape=(1, 4, 4, 16), is_cpu=False, _device="cuda")
     gpu_g = SimpleNamespace(shape=(1, 4, 4), is_cpu=False, _device="cuda")
     gpu_b = SimpleNamespace(shape=(1, 4, 4), is_cpu=False, _device="cuda")
-    s_cpu = Tensor.empty_cpu((1, 4, 16, 16))
+    s_cpu = _cpu_tensor((1, 4, 16, 16))
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         execute_gated_delta_rule(gpu_q, gpu_k, gpu_v, gpu_g, gpu_b, s_cpu)
 
 
 def test_triton_delegates_to_nbxtensor_gated_delta_rule_op(monkeypatch):
-    """Verify Triton branch delegates directly to ``nbxtensor.ops.gated_delta_rule.gated_delta_rule_op``."""
+    """Verify Triton branch delegates directly to ``nbxtensor.nn.functional.gated_delta_rule``."""
     calls = []
     sentinel_out = object()
     sentinel_state = object()
@@ -222,7 +236,7 @@ def test_triton_delegates_to_nbxtensor_gated_delta_rule_op(monkeypatch):
         calls.append(((q, k, v, g, beta, state), kwargs))
         return sentinel_out, sentinel_state
 
-    monkeypatch.setattr("nbxtensor.ops.gated_delta_rule.gated_delta_rule_op", spy_op)
+    monkeypatch.setattr("nbxtensor.nn.functional.gated_delta_rule", spy_op)
 
     gpu_q = SimpleNamespace(shape=(2, 19, 2, 16), is_cpu=False, _device="cuda")
     gpu_k = SimpleNamespace(shape=(2, 19, 2, 16), is_cpu=False, _device="cuda")

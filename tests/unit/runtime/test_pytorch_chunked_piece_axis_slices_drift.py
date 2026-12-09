@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from nbxtensor.ops import axis_slices as NBX
+from nbxtensor import tuning as _nbx_tuning; NBX = _nbx_tuning.axis_slices
 from neurobrix.pytorch.strategies import chunked_piece as CP
 from neurobrix.pytorch.strategies.utils import axis_slices as PT
 

@@ -19,6 +19,22 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+
+def _cpu_tensor(shape, dtype="float32"):
+    from nbxtensor import Tensor
+    arr = np.empty(shape, dtype=np.float32)
+    t = Tensor.__new__(Tensor)
+    t._base = arr
+    t._data_ptr = int(arr.ctypes.data)
+    t._shape = tuple(arr.shape)
+    t._strides = tuple(s // arr.itemsize for s in arr.strides)
+    t._dtype = dtype
+    t._device = "cpu"
+    t._device_idx = 0
+    t._numel = int(arr.size)
+    t._nbytes = int(arr.nbytes)
+    return t
+
 import torch
 import torch.nn.functional as F
 
@@ -302,7 +318,7 @@ def test_zero_fallback_refuses_unrecognised_choice_router_and_norm_mismatch():
 def test_choice_routing_parity_torch_vs_triton_vs_unfused_reference(
     score_func, n_group, topk_group, group_topk_k, norm_topk_prob, norm_eps, scale
 ):
-    from nbxtensor import DType, Tensor
+    from nbxtensor import DType
     from neurobrix.triton.moe import choice_route_triton
 
     gen = torch.Generator().manual_seed(1234 + n_group * 17 + topk_group * 3)
@@ -331,9 +347,9 @@ def test_choice_routing_parity_torch_vs_triton_vs_unfused_reference(
 
     # Triton branch (pure numpy AND CPU Tensor, ZERO Torch)
     w_tr_np, i_tr_np = choice_route_triton(logits.numpy(), top_k, norm_topk_prob, spec, choice_bias=bias.numpy())
-    nbx_logits = Tensor.empty_cpu(logits.shape, dtype=DType.float32)
+    nbx_logits = _cpu_tensor(logits.shape, dtype=DType.float32)
     nbx_logits._base[...] = logits.numpy()
-    nbx_bias = Tensor.empty_cpu(bias.shape, dtype=DType.float32)
+    nbx_bias = _cpu_tensor(bias.shape, dtype=DType.float32)
     nbx_bias._base[...] = bias.numpy()
     w_tr_nbx, i_tr_nbx = choice_route_triton(nbx_logits, top_k, norm_topk_prob, spec, choice_bias=nbx_bias)
 

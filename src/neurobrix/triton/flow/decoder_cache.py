@@ -42,10 +42,11 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
         kv = decoder_cache_from_plan(getattr(ctx.plan, "kv_cache_plan", None),
                                      decoder_cache_facts(dag), max_tokens, dec_name)
         from neurobrix.triton.flow.autoregressive import paged_kv_cache
+        hw = (executor.vendor, executor.arch) if getattr(executor, "vendor", None) and getattr(executor, "arch", None) else None
         cache = paged_kv_cache(dict(num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
                                     k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
                                     max_cache_len=int(kv.max_cache_len), dtype=dtype),
-                               getattr(ctx.plan, "kv_cache_plan", None))
+                               getattr(ctx.plan, "kv_cache_plan", None), hardware=hw)
         interceptor = TritonAttentionInterceptor(cache=cache, num_heads=plan["num_heads"])
         variant = {
             "aten::_scaled_dot_product_efficient_attention": interceptor.intercept_efficient,

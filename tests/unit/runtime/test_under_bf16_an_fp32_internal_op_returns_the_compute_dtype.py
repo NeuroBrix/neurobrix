@@ -170,10 +170,10 @@ _widening._nbx_widens_on_load = True
 @pytest.fixture
 def flag():
     """Set `Compute.activations_fp16_safe` for one test and restore it."""
-    from nbxtensor.ops import wrappers as _w
-    prev = _w.get_activations_fp16_safe()
-    yield _w.set_activations_fp16_safe
-    _w.set_activations_fp16_safe(prev)
+    from nbxtensor.dtype import policy as _dp
+    prev = _dp.compute().activations_fp16_safe
+    yield lambda v: _dp.set_compute(activations_fp16_safe=v)
+    _dp.set_compute(activations_fp16_safe=prev)
 
 
 def _out(c, op, func, x_dtype=None, graph="same", **contract):

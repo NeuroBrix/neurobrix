@@ -293,7 +293,8 @@ def triton(monkeypatch, tmp_path):
         pins.append((at, view.nbytes))
         return HostPin(pin_answer[0], "cuda", at, view.nbytes, reason=f"stand-in: {pin_answer[0]}")
     pin_answer = [PINNED]
-    monkeypatch.setattr(W, "pin_host_buffer", pin_host_buffer)
+    import nbxtensor.memory.gathered_pin as _gp
+    monkeypatch.setattr(_gp, "pin_host_buffer", pin_host_buffer)
     return SimpleNamespace(W=W, root=str(root), landed=landed, reads=reads, sources=sources, pins=pins,
                            answer=pin_answer)
 
@@ -346,7 +347,6 @@ def test_triton_gathering_a_piece_never_holds_it_twice(monkeypatch):
     paging the inputs out and back). The weights are real arrays, each with a finalizer marking the moment its buffer
     is dropped; the piece's table samples the piece's bytes each time the gather points a weight at its slice of the
     block, the moment its own buffer is still held, so the sample is the high-water mark."""
-    from neurobrix.triton import weight_loader as W
     n, count = 1 << 20, 6
     alive, peak = set(range(count)), [0]
 
@@ -365,9 +365,11 @@ def test_triton_gathering_a_piece_never_holds_it_twice(monkeypatch):
         dict.__setitem__(held, f"w{i}", (raw, (n,), DType.float16))
     del raw
     answers = []
-    monkeypatch.setattr(W, "pin_host_buffer",
+    import nbxtensor.memory.gathered_pin as _gp
+    monkeypatch.setattr(_gp, "pin_host_buffer",
                         lambda buf: answers.append(memoryview(buf).nbytes) or HostPin(PINNED, "cuda", 0, 0))
-    W.page_lock_held(held)
+    import nbxtensor.memory as _m
+    _m.gather_and_pin(held)
     assert answers and answers[0] >= n * count
     assert all(bytes(held[f"w{i}"][0][:4]) == bytes([i + 1]) * 4 for i in range(count))
     assert Piece.written == count, Piece.written

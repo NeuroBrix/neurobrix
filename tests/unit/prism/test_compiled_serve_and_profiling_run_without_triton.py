@@ -60,12 +60,12 @@ branch_door.choose("compiled")
 from neurobrix.pytorch.prism import autodetect, facts_probe, kept_launch_facts, loader, solver
 from nbxtensor.memory import chunk_rule
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import _configs
+from nbxtensor import tuning
 
 assert DeviceAllocator._stashed_hardware_profile() is None
 assert DeviceAllocator._vmm_chunk_fact(0) == 0
 assert facts_probe is not None and kept_launch_facts is not None
-assert chunk_rule is not None and _configs is not None
+assert chunk_rule is not None and tuning is not None
 assert autodetect is not None and loader is not None
 assert solver.PrismSolver is not None
 print("PRISM_IMPORT_NO_TRITON_OK")

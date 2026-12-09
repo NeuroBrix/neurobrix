@@ -33,8 +33,7 @@ import neurobrix  # noqa: E402,F401 — the engine provides nbxtensor's host ser
 from nbxtensor import kernel_names  # noqa: E402
 
 #: the conv kernel's rows and files carry the name it declares (read from the library, never written here)
-KERNEL = next(n for n, where in kernel_names.declared().items()
-            if where == "nbxtensor.ops.conv2d.conv2d_forward_kernel")
+KERNEL = next(n for n in kernel_names.declared() if n == "conv2d.forward")
 FLAG, INPUT_TAG = 16, 17          # positions in the key: 'fp16', then the input's dtype tag
 
 

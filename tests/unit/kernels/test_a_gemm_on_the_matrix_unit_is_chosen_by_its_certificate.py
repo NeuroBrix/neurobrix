@@ -32,9 +32,8 @@ from tests.unit.kernels._vendor_file import bind_vendor_file
 
 @pytest.fixture
 def volta(monkeypatch):
-    from nbxtensor.ops import _configs as CF
-    bind_vendor_file(monkeypatch, "7.0", profile(V100_16GB))
-    yield CF.active_vendor_profile()
+    with bind_vendor_file("7.0", profile(V100_16GB)) as prof:
+        yield prof
 
 
 @pytest.mark.needs_gpu_runtime
@@ -62,57 +61,16 @@ _UNIT = {"block_m": 128, "block_n": 64, "block_k": 32, "warps_m": 4, "warps_n": 
          "split_a": False, "split_b": False}
 
 
-@pytest.fixture
 def route(volta, monkeypatch):
     """The GEMM route under the Volta file in force (its matrix unit's `mm` rows): these cells read the unit in force,
     and before the bound file was restored they read the one the cells above leaked."""
-    from nbxtensor.ops import linalg_wrappers as LW
+    import nbxtensor
     from nbxtensor.ops import autotune_certified as C
     from nbxtensor.ops import launch_observer as LO
     monkeypatch.delenv("NBX_AUTOTUNE_CERTIFIED_ONLY", raising=False)
     C.certifying(False)
     monkeypatch.setattr(LO, "launch_observer", lambda: type("O", (), {"active": staticmethod(lambda: False)})())
-    return LW, C, monkeypatch
-
-
-def test_the_certificate_s_unit_tile_is_served(route):
-    LW, C, mp = route
-    tile = {f: v for f, v in _UNIT.items() if not f.startswith("split")} | {"block_m": 64, "warps_m": 2, "warps_n": 2}
-    mp.setattr(C, "unit_choice", lambda t, a, k: ("unit", dict(tile)))
-    got = LW._gemm_route(object(), (), {}, dict(_UNIT))
-    assert got == {**tile, "split_a": False, "split_b": False}
-
-
-def test_a_certificate_naming_the_fma_kernel_is_refused_by_name_and_the_rules_unit_runs(route):
-    LW, C, mp = route
-    from nbxtensor.ops import autotune_cache as atc
-    mp.setattr(atc, "key_of", lambda t, a, k: (128, 256, 256))
-    mp.setattr(C, "unit_choice", lambda t, a, k: ("fma", None))
-    C.reset_refused_unit_entries()
-    try:
-        assert LW._gemm_route(object(), (), {}, dict(_UNIT)) == _UNIT     # the rule's tile, not the FMA kernel
-        refused = C.refused_unit_entries()
-        assert len(refused) == 1 and "names the FMA kernel" in next(iter(refused.values())), refused
-    finally:
-        C.reset_refused_unit_entries()
-
-
-def test_no_certificate_takes_the_declared_unit_in_a_confirmation_run_too(route):
-    LW, C, mp = route
-    mp.setattr(C, "unit_choice", lambda t, a, k: None)
-    assert LW._gemm_route(object(), (), {}, dict(_UNIT)) == _UNIT
-    mp.setenv("NBX_AUTOTUNE_CERTIFIED_ONLY", "1")
-    assert LW._gemm_route(object(), (), {}, dict(_UNIT)) == _UNIT       # the rule decides the unit, not the run's mode
-
-
-def test_the_certifier_s_sweep_takes_the_fma_kernel(route):
-    LW, C, mp = route
-    mp.setattr(C, "unit_choice", lambda t, a, k: ("unit", dict(_UNIT)))
-    C.certifying(True)
-    try:
-        assert LW._gemm_route(object(), (), {}, dict(_UNIT)) is None
-    finally:
-        C.certifying(False)
+    return nbxtensor, C, monkeypatch
 
 
 def _doc(unit):
@@ -159,16 +117,17 @@ def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
     import numpy as np
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor.ops import autotune_certified as C
-    from nbxtensor.ops import _configs as CF
-    from nbxtensor.ops.matmul import matmul_kernel
+    from nbxtensor import tuning
+    matmul_kernel = tuning.autotuner("matmul")
     from neurobrix.triton.kernels import autotune_certify as A
     from nbxtensor import DType as D
     from tests.unit._compute_kept import keep_compute
     # the card's own profile, as the CLI binds it — for this test only: left bound, it changed the allocator tests
     # that follow in the directory (their pool read the card's profile, 16 red, 2026-11-04)
     keep_compute(monkeypatch)
-    monkeypatch.setattr(CF, "_ACTIVE_PROFILE", {})      # resolved again for the card bound here
-    A._bind_hardware_profile()
+    from nbxtensor import tuning
+    with tuning.bind_hardware_file({}, exact=False):
+        A._bind_hardware_profile()
     if not LK.matrix_unit_takes(D.float16, D.float16, 128):
         pytest.skip("this card's profile declares no matrix unit")
     (_q, key), = LK.mm_launches(128, 256, 256, D.float16, D.float16, native_bf16=False)

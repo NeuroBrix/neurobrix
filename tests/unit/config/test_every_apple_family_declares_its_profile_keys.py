@@ -28,7 +28,6 @@ READ_MEMORY_KEYS = (
     "compiled_allocator_memory_fraction",         # core/runtime/torch_allocator.py
     "compiled_allocator_low_watermark_ratio",     # core/runtime/torch_allocator.py (absent = torch's own 1.4)
     "compiled_private_reserve_mb",                # pytorch|triton/prism/solver.py (absent = 0)
-    "state_page_granule_bytes",                   # core/state/price.paged_cache_params (absent = refused)
     "async_release",                              # core/state/price.paged_cache_params (absent = refused)
     "alloc_pool_fit_slack_fraction",
     "deferred_drain_cliff_bytes",
@@ -37,18 +36,16 @@ READ_MEMORY_KEYS = (
     "deferred_drain_freecheck_interval",
 )
 #: Top-level keys read on the Apple platform (engine and library).
-READ_TOP_KEYS = ("device_prefix", "sdpa_smem_safety", "block_sizes", "shader", "precision", "tiling")
+READ_TOP_KEYS = ("device_prefix", "block_sizes", "shader", "precision", "tiling")
 #: Provenance keys that the M4 Pro file declares beside its values: the GPU family (Metal Feature Set Tables) and where
 #: the conv3d workspace figures come from.
-PROVENANCE = {"top": ("gpu_family",), "memory": ("compiled_conv3d_workspace_source",)}
+PROVENANCE = {"top": (), "memory": ()}
 
 #: OPEN: (file stem, or "chips" for every apple_m* chip file, key) -> what is missing. No document gives the value for the chip and no derivation holds.
 OPEN = {
     ("chips", "memory.compiled_private_reserve_mb"):
         "MPS's allocations outside torch's, measured only on the M4 Pro (3 900 MB, VACE); an absolute reserve "
         "that no Apple document gives per chip and that does not scale with a chip's memory",
-    ("apple_silicon", "gpu_family"):
-        "the family file covers M1 to M4, that is Apple7, Apple8 and Apple9: no single GPU family",
 }
 
 

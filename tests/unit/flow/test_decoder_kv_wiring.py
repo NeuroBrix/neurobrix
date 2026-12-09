@@ -26,11 +26,11 @@ class _Executor:
 
 def _handler(executor, with_plan=True, max_cache_len=448):
     from neurobrix import branch_door
-    ED = branch_door.module("core.flow.encoder_decoder")    # the copy of the side the `branch_side` fixture chose
+    ED = branch_door.module("flow.encoder_decoder" if branch_door.side() == "triton" else "core.flow.encoder_decoder")    # the copy of the side the `branch_side` fixture chose
     h = ED.EncoderDecoderHandler.__new__(ED.EncoderDecoderHandler) \
         if hasattr(ED, "EncoderDecoderHandler") else None
     if h is None:
-        cls = next(c for c in vars(ED).values() if isinstance(c, type) and hasattr(c, "_decoder_kv_wrapper"))
+        cls = next(c for c in vars(ED).values() if isinstance(c, type) and (hasattr(c, "_decoder_kv_wrapper") or hasattr(c, "_decoder_kv_interceptor")))
         h = cls.__new__(cls)
     # The flow takes the decoder's cache from the PLAN and checks it against the graph (lm_facts.
     # decoder_cache_from_plan, 2026-09-29: Prism prices the cache of every decoding flow): the
@@ -44,23 +44,27 @@ def _handler(executor, with_plan=True, max_cache_len=448):
     return h
 
 
+def _kv(h, *a, **kw):
+    return (getattr(h, "_decoder_kv_wrapper", None) or getattr(h, "_decoder_kv_interceptor"))(*a, **kw)
+
+
 def test_kv_is_registered_on_self_attentions_and_arange_only(monkeypatch):
     monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
     ex = _Executor()
-    kv = _handler(ex)._decoder_kv_wrapper("dec", max_tokens=64)
+    kv = _kv(_handler(ex), "dec", max_tokens=64)
     assert kv is not None
     assert set(ex.registered) == {"aten._scaled_dot_product_efficient_attention::0",
                                   "aten._scaled_dot_product_efficient_attention::2",
                                   "aten.arange::0"}
     assert "aten._scaled_dot_product_efficient_attention::1" not in ex.registered   # cross-attention stays native
     # a second window reuses the registered wrapper and resets it
-    assert _handler(ex)._decoder_kv_wrapper("dec", max_tokens=64) is kv
+    assert _kv(_handler(ex), "dec", max_tokens=64) is kv
 
 
 def test_recompute_oracle_switch_disables_the_cache(monkeypatch):
     monkeypatch.setenv("NBX_KV_RECOMPUTE", "1")
     ex = _Executor()
-    assert _handler(ex)._decoder_kv_wrapper("dec", max_tokens=64) is None
+    assert _kv(_handler(ex), "dec", max_tokens=64) is None
     assert ex.registered == {}
 
 
@@ -69,7 +73,7 @@ def test_a_positional_table_slice_is_registered_like_the_arange(monkeypatch):
     monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
     ex = _Executor()
     ex._dag = _dag_with_positional_table_slice()
-    kv = _handler(ex)._decoder_kv_wrapper("dec", max_tokens=64)
+    kv = _kv(_handler(ex), "dec", max_tokens=64)
     assert kv is not None
     assert "aten.slice::0" in ex.registered and ex.registered["aten.slice::0"] == kv.intercept_position_slice
     assert "aten.slice::1" not in ex.registered
@@ -82,7 +86,7 @@ def test_a_decoder_with_no_positional_mechanism_refuses_the_cache(monkeypatch, e
     monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
     ex = _Executor()
     del ex._dag["ops"]["aten.arange::0"]
-    assert _handler(ex)._decoder_kv_wrapper("dec", max_tokens=64) is None
+    assert _kv(_handler(ex), "dec", max_tokens=64) is None
     assert ex.registered == {}
     assert "KV cache REFUSED" in engine_log()
 
@@ -93,6 +97,6 @@ def test_a_plan_without_the_decoders_cache_is_refused_by_name(monkeypatch):
     import pytest
     monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
     with pytest.raises(RuntimeError, match="the plan carries no KV cache for the decoder 'dec'"):
-        _handler(_Executor(), with_plan=False)._decoder_kv_wrapper("dec", max_tokens=64)
+        (getattr(_handler(_Executor(), with_plan=False), "_decoder_kv_wrapper", None) or getattr(_handler(_Executor(), with_plan=False), "_decoder_kv_interceptor"))("dec", max_tokens=64)
     with pytest.raises(RuntimeError, match="holds 8 positions"):
-        _handler(_Executor(), max_cache_len=8)._decoder_kv_wrapper("dec", max_tokens=64)
+        (getattr(_handler(_Executor(), max_cache_len=8), "_decoder_kv_wrapper", None) or getattr(_handler(_Executor(), max_cache_len=8), "_decoder_kv_interceptor"))("dec", max_tokens=64)

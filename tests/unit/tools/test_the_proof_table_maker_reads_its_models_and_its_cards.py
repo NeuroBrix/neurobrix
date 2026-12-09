@@ -150,11 +150,11 @@ def test_a_triton_run_declares_its_cards_from_the_place_it_declares_its_profile(
     in the Triton modes; without a plan (upscale), nothing is declared and the library keeps the launch's card alone."""
     from types import SimpleNamespace as NS
     import neurobrix.triton.dtype as tdt
-    from nbxtensor.ops import ew_proof_child
+    from nbxtensor import tuning
     from neurobrix.cli.engine_choice import declare_for
     seen = []
     monkeypatch.setattr(tdt, "declare_hardware_profile", lambda profile: seen.append(("profile", profile)))
-    monkeypatch.setattr(ew_proof_child, "declare_proof_cards", lambda cards: seen.append(("cards", list(cards))))
+    monkeypatch.setattr(tuning, "declare_proof_cards", lambda cards: seen.append(("cards", list(cards))))
     plan = NS(components={"llm": NS(devices=["cuda:0", "cuda:1"], expert_cards={})})
     declare_for("triton", "p", plan=plan, proof_card=2)
     declare_for("triton", "q")

@@ -14,15 +14,15 @@ from tests.unit.kernels._vendor_file import bind_vendor_file
 
 
 @pytest.fixture
-def bound_profile(monkeypatch):
-    """The Volta vendor file in force (`_configs.vendor_profile_for_arch("7.0")`, the compute capability): the ladders are DATA on it."""
-    from nbxtensor.ops import _configs as CF
-    bind_vendor_file(monkeypatch, "7.0", profile(V100_16GB))
-    yield CF.active_vendor_profile()
+def bound_profile():
+    """The Volta vendor file in force: the ladders are DATA on it."""
+    with bind_vendor_file("7.0", profile(V100_16GB)) as prof:
+        yield prof
 
 
 def test_m_is_keyed_in_classes_of_eight_below_the_unit_and_as_default_above(bound_profile):
-    from nbxtensor.ops.autotune_bucket import bucket_of
+    from nbxtensor import tuning
+    bucket_of = tuning.autotune_bucket().bucket_of
     assert [bucket_of("M", m) for m in (5, 8, 9, 31, 32, 57, 64)] == [8, 8, 16, 32, 32, 64, 64]
     assert bucket_of("M", 65) == 80 and bucket_of("M", 257) == 288
     assert bucket_of("N", 31) == 31 and bucket_of("K", 57) == 57        # the other dimensions: the measured ladder

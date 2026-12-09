@@ -7,7 +7,7 @@ Dtype widths come from the tensor library's dtype table (`nbxtensor.dtype.itemsi
 
 from typing import List, Optional
 
-from nbxtensor.dtype import itemsize, known_dtypes
+from nbxtensor.dtype.itemsize import itemsize, known_dtypes
 
 def estimate_op_workspace_bytes(
     mode: str,

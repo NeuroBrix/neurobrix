@@ -188,7 +188,7 @@ def two_class_rig(tmp_path, monkeypatch):
     """A profile with a 16 GB card at ordinal 0 and a 32 GB card at ordinal 1,
     and a directory whose only entry was proven on the 16 GB card."""
     import dataclasses
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor import tuning
     from nbxtensor.dtype import policy as P
     from nbxtensor import tensor as T
     import nbxtensor.backend.capabilities as _nbx_capabilities
@@ -198,7 +198,7 @@ def two_class_rig(tmp_path, monkeypatch):
                            "brand": "nvidia", "architecture": "volta"})()
     d32 = type("Dev", (), {"index": 1, "name": "Tesla V100-SXM2-32GB", "memory_mb": 32768,
                            "brand": "nvidia", "architecture": "volta"})()
-    W.set_hardware_profile(type("Prof", (), {"devices": [d16, d32], "has_native_bf16": False})())
+    tuning.bind_hardware(type("Prof", (), {"devices": [d16, d32], "has_native_bf16": False})())
     from nbxtensor.backend import device_facts as DF
     monkeypatch.setattr(DF, "_DECLARED_MEMORY", {0: 16384 << 20, 1: 32768 << 20})   # as the application declares them
     monkeypatch.setenv("NEUROBRIX_AUTOTUNE_CERTIFIED_DIR", str(tmp_path))

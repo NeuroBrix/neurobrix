@@ -27,7 +27,8 @@ def test_the_paged_cache_resolves_on_an_arm64_host():
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state.price import paged_cache_params
     from neurobrix.pytorch.torch_dtypes import itemsize
-    from nbxtensor.ops.paged_decode_attn import PAGED_DECODE_TILE_CANDIDATES
+    from nbxtensor import tuning
+    PAGED_DECODE_TILE_CANDIDATES = tuning.tiling_sizes().PAGED_DECODE_TILE_CANDIDATES
     tokens, async_release = paged_cache_params(4, 64, 64, "float32", get_vendor_config("cpu", "arm64").get("memory"),
                                                64 << 20, PAGED_DECODE_TILE_CANDIDATES, itemsize)
     assert tokens > 0 and async_release is False

@@ -13,6 +13,7 @@ Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
 from typing import Callable, FrozenSet, Optional
 
 from nbxtensor import DType, Tensor
+import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.dtype import (  # noqa: F401 — re-exported for runtime_widths and dtype callers
     amp_fp32_output_dtype,
     attention_operand_alignment,
@@ -21,7 +22,6 @@ from nbxtensor.dtype import (  # noqa: F401 — re-exported for runtime_widths a
     contraction_accumulator_dtype,
     get_activations_fp16_safe,
     get_compute_dtype,
-    itemsize as _itemsize,
     parse_dtype,
     promoted as _promoted,
     saturate_scalar,
@@ -166,7 +166,9 @@ def _is_float_tensor(a) -> bool:
 
 def _get_nbx_dtype(a) -> DType:
     """Get DType from tensor."""
-    if hasattr(a, 'dtype'):
+    if hasattr(a, 'nbx_dtype'):
+        return a.nbx_dtype
+    if hasattr(a, 'dtype') and isinstance(a.dtype, DType):
         return a.dtype
     return DType.float32
 
@@ -495,7 +497,7 @@ class TritonDtypeEngine:
         """Mirror of `DtypeEngine.convert_constant` via `core/dtype/config.compiled_constant_dtype`:
         narrow fp64/complex128 if the branch holds no fp64, then convert a graph-dtype floating
         constant to `compute_dtype` while preserving constants in any other dtype."""
-        cur = tensor.dtype
+        cur = _get_nbx_dtype(tensor)
         stored = self.storage_dtype(cur)
         if stored != cur:
             tensor = tensor.to(stored)

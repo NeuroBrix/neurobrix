@@ -19,14 +19,14 @@ from tests.unit.kernels._vendor_file import bind_vendor_file
 
 
 @pytest.fixture
-def bound_profile(monkeypatch):
-    from nbxtensor.ops import _configs as CF
-    bind_vendor_file(monkeypatch, "7.0", profile(V100_16GB))
-    yield CF.active_vendor_profile()
+def bound_profile():
+    with bind_vendor_file("7.0", profile(V100_16GB)) as prof:
+        yield prof
 
 
 def test_every_keyed_bucket_s_representative_forms_its_key(bound_profile):
-    from nbxtensor.ops import launch_keys as LK
+    from nbxtensor import tuning
+    LK = tuning.launch_keys()
     from nbxtensor import DType as D
     checked = 0
     for a, b in ((D.float32, D.float32), (D.float16, D.float16), (D.float32, D.float16)):
@@ -44,27 +44,30 @@ def test_every_keyed_bucket_s_representative_forms_its_key(bound_profile):
 
 
 def test_the_volta_fp32_class_below_the_unit_is_certified_at_63(bound_profile):
-    from nbxtensor.ops import autotune_harness as H
+    from nbxtensor import tuning
+    H = tuning.autotune_harness()
     assert H.gemm_rows((64, 128, 57, True, False, False, "fp32", "fp32", "fp32", "fp32"), ["fp32"] * 4) == 63
 
 
 
 @pytest.fixture
-def apple_profile(monkeypatch):
+def apple_profile():
     """The Mac's M ladder keys every row count below five on its own (buckets 1, 2, 3, 4)."""
+    from pathlib import Path
+    import nbxtensor
+    from nbxtensor import tuning
     from tests.unit.prism._pinned_machine import APPLE_M4_PRO
-    from nbxtensor.ops import _configs as CF
-    bind_vendor_file(monkeypatch, "apple-m4-pro", profile(APPLE_M4_PRO))
-    bound = CF.active_vendor_profile()
-    assert bound.get("compute_capability") == "apple-m4-pro", "the Apple profile is not the one in force"
-    yield bound
-
+    apple_yml = Path(nbxtensor.__file__).resolve().parent / "backend" / "devices" / "apple" / "apple_m4_pro.yml"
+    with tuning.bind_hardware(profile(APPLE_M4_PRO)), tuning.bind_hardware_file(apple_yml) as bound:
+        assert bound.get("compute_capability") == "apple-m4-pro", "the Apple profile is not the one in force"
+        yield bound
 
 def test_a_batched_gemm_of_a_few_rows_is_certified_at_its_own_rows(apple_profile):
     """A decode step's attention is a bmm of one query row per head: `bmm_launches` keys it at M_BUCKET 1 (no GEMV
     route for a batched GEMM). The representative stopped at five rows and refused those keys as census defects (80
     on the Mac, 2026-10-20) — red here with the old bound."""
-    from nbxtensor.ops import launch_keys as LK
+    from nbxtensor import tuning
+    LK = tuning.launch_keys()
     from nbxtensor import DType as D
     for m in (1, 2, 3, 4):
         for d in (D.float32, D.bfloat16, D.float16):

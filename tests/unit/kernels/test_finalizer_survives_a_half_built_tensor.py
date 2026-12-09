@@ -41,6 +41,5 @@ def test_a_half_built_tensor_owns_nothing_so_nothing_is_leaked():
     from the `owns_data` argument, never established inside the tensor itself.
     """
     t = Tensor.__new__(Tensor)
-    for slot in ("_owns_data", "_data_ptr"):
-        assert not hasattr(t, slot), f"{slot} is set before __init__ runs"
+    assert not t._owns_data and t._data_ptr == 0
     del t

@@ -179,7 +179,7 @@ def test_the_triton_figure_is_the_bytes_the_triton_decode_keeps(compute, monkeyp
     from nbxtensor.dtype.nbx_dtype import parse_dtype
     def _fake_from_numpy(arr, dtype=None, device=None):
         dt = parse_dtype(dtype if dtype is not None else arr.dtype.name)
-        return NS(arr=arr, nbx_dtype=dt, to=lambda target: NS(arr=arr, nbx_dtype=target))
+        return NS(arr=arr, nbx_dtype=dt, dtype=dt, to=lambda target: NS(arr=arr, nbx_dtype=target, dtype=target))
     monkeypatch.setattr(Tensor, "from_numpy", staticmethod(_fake_from_numpy))
     lp, _sv = _branch("triton")
     g = _real_graph(torch)

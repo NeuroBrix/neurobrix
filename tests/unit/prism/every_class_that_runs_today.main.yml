@@ -1,13 +1,8 @@
-# SHA-256 of what main (engine 9787ac25, library 50597afc) builds for each class that runs today
-# (tests/unit/prism/test_every_class_that_runs_today_builds_the_profile_it_built_before.py `fingerprints()`)
-# The vendor and active lines: recomputed on main 7d5231199, with the library of 1815 (nbxtensor 76bc541) and the hardware-facts change's named diffs stripped on both sides
-# (_DEAD_KEYS, _RESOLVED_ANEW in the test); nothing else of a class may move.
-# BY DESIGN (ORCH, 1815): vendor nvidia/ampere, vendor nvidia/hopper, active 8.0 and active 9.0 are main's figures with the four
-# Volta queue copies dropped (_VOLTA_COPIES_DELETED in the test), recomputed by the test's own functions on 589b81ef8
-# (ampere/hopper still stating them, the keys stripped) and equal to this tree's (the keys deleted). Volta is unchanged.
-# NAMED (ORCH 06/12, card 1877): vendor nvidia/volta, vendor apple/apple_m4_pro, active 7.0, active apple-m4-pro and the ten
-# shipped profiles on those cards are main's figures with measured.runtime_base_mb.compiled dropped (_DEAD_KEYS), recomputed by
-# the test's own functions on main 174ac264d and equal to this tree's (the key deleted from both vendor files).
+# Recomputed on main f0e2f8b5 with nbxtensor f26b8e11 by the test's own functions, equal to this tree.
+active 7.0: ad5d42da713e19c0d07a5b80f8ec8f9aaea6af0f21ebbc4f32513945adff0ad4
+active 8.0: e38c2408597c78a74f617953af75084f5b3fcc7d8f8d44ccdf59dc75052fe2c7
+active 9.0: 4ab9cc5f3652fb1f341a98891822ea73f64093ebe0d416e87ac9d1f762703d5f
+active apple-m4-pro: 7911f062faac9c42b2255124c947909c4d3cb6dc33f764dd4ad361882398b76e
 detected pytorch 10.0: bf489af56bcb45ef079d68cfeedd1957d1429ea1b43f179c91c6aa3da6b5e24d
 detected pytorch 10.3: 807970a3cc6c4987712c9c01be745e36d95c7f9fee986e7efdc3535db753f2ca
 detected pytorch 7.0: eaad2ace7e6a0ccdf526685b8451b3d6b2ec15d1e38d546d0f8eebe051c262b7
@@ -58,26 +53,26 @@ vendor amd/cdna3: 396d83285465546238001be014a7ef619bea928f4a1ab8984ab960c396180e
 vendor amd/cdna4: 9f8be2722fee26042b4543a2c7cd6b1e0df35095483e9e48e9b49218f88e4a60
 vendor amd/rdna3: 0ee591e933ece57462baefa0d2529ae5c3c83819accf7e9ca3b6ef41581413ef
 vendor amd/rdna4: 1a97f073c0d018e7b085dcd5612f7c4647c76ab97130ec2f1d43d341f80c5401
-vendor apple/apple_m1: 931d5a6d8a9266d6e59ee0b12a5c81089c7d175bb4e13bb15b65f4733be8b653
-vendor apple/apple_m1_max: 417d6d441c7d511fd560f772245a20292bfc6ee9f8e0d50121022a9bd5b3d6fe
-vendor apple/apple_m1_pro: 533529b4f25306fc70cb1f92b2fb187b757204cd961864f524e806b750311e06
-vendor apple/apple_m1_ultra: 1660b77ce37d605c6eafcb61f37801443fd24bc3bcbdd04a6de9e3210f51fd30
-vendor apple/apple_m2: e7cbe8b3649f44aa122fab608c527451d25c31decb612ea6a164325efc30f483
-vendor apple/apple_m2_max: 9c069d95f17054f4dba0ac678006259b04e20a88dc33b19c2dc0d5a656227610
-vendor apple/apple_m2_pro: 0304c6b884475417ba6ba4714d5cf654322198a2c5207c78fc937bd6fffd8c36
-vendor apple/apple_m2_ultra: 1b85739a9adc1ad9cb3273c0e21b6cf9d33547cba21e0b00f9cffb56eb001f97
-vendor apple/apple_m3: 8ba55ca2bd7dde1c6cd616071e1d8f07bd6de57777a1c574a8bc89e18ac8e558
-vendor apple/apple_m3_max: c8e39fcf8afaa042b8656717a02441fdbc93da7952d452911619f8ddc270bbda
-vendor apple/apple_m3_pro: caf3d27370a764590746cb3800f68dc0b1966f7689e696d794110b9f72e67aae
-vendor apple/apple_m3_ultra: 5c2bebef601bf080dc50784bacd7447512a836eb9d0f200ff5fd2a55140d6c14
-vendor apple/apple_m4: ad6cc2ab8c79ce18a7d4da400c32302401dd2cfead3a0396295a5beb5cb6e8bb
-vendor apple/apple_m4_max: 64901d7e0d09a06fd125c5c726494d470f6e13a16aa077778e0a51df5619ac14
+vendor apple/apple_m1: 339004068d1b1cee966beca6dcc7b479c709cc8d2b2410bdf6c94aad6c237ce4
+vendor apple/apple_m1_max: dc51ffa1a74fb33cbd3d08dc058d0c3c4fff858576a24222bea69aac9e9311cd
+vendor apple/apple_m1_pro: fe4395dd057f3de725196c92ffa8a88c5e3acf0fa29580f05e42889975857e5b
+vendor apple/apple_m1_ultra: 8e1d9f58cfe27ab46182b302d1a32c8409b9624d55e9ff539645cc0b435e45ab
+vendor apple/apple_m2: bf7149eb6195cfcfa1d9af72d1d10b0e0f28faaa86f094e4f98524a7d363228e
+vendor apple/apple_m2_max: f35ff021a2e83fa09bf865fe4e2fd6f2d6693cf601a4baf2dbf7f5100fdf9f37
+vendor apple/apple_m2_pro: 3f8a72e62e240187526d1022168d7e14ad5403afabb62e278b0349d47f41ea24
+vendor apple/apple_m2_ultra: bb85faa1b4f4abb478a3ac279ccebc23bdfcca5f8ee08dbfc39d4af0aff02842
+vendor apple/apple_m3: 1877d3a104904116a0421f6fea6b61084839c2cce88a6e3be0e29558cab5baed
+vendor apple/apple_m3_max: b3d861ebc228aacb480dc8b29a35ecca7aabe24e0b9fc3d996e9e449671345b4
+vendor apple/apple_m3_pro: 7766b4912f0821fd9b2778eddba55ab3c777bb9ffc901460d3c36f11dda1ae9b
+vendor apple/apple_m3_ultra: 5fbb2d32b40eac7c531b57a110047a00c5950aa70e719af4dc1384b8281d9c4f
+vendor apple/apple_m4: 8a37b99198b93faee20b80f1eb5df59e365bf99e07e6268d3dbbf2960dd710cb
+vendor apple/apple_m4_max: 7876f8e6f0b7f13365d7e29bf541a73385f8d74711f2e120961f642ecbac3043
 vendor apple/apple_m4_pro: 089d3712ed513e647d2fd446a8494f27099facfb83fb44d733e91df26db578c0
-vendor apple/apple_m5: fe1cb0b26ef2b2ad323c494b6fbbaa3fe3f75ef597e2800dd5a16e3b0ea29cfd
-vendor apple/apple_m5_max: 8d57932e2bd15b42ed9d8dee299c13188efe2b7ee32d07c702298c5fa5f0b871
-vendor apple/apple_m5_pro: 5772b5d3f76241beff9343bcc20b31fc7b52fc489039e0fb43bd693aee54f88c
-vendor apple/apple_m5_ultra: fa7ef315a20fa399eee8ab1d19a2721726019134e62fed2b09ab924769d58e9b
-vendor apple/apple_m6: 9d852e2b9795308b6edf37d6244744c01dca73629dbd2a14257b6af94621d4af
+vendor apple/apple_m5: e7f17a0491b33d9a7aeed5d2fdf5016affa4dc7e1cd989dd0c35237d486e3ce3
+vendor apple/apple_m5_max: 7ffe119e935da4609cddeb14c04c48f4c25f0f999ccab507430e83b1b83d3f58
+vendor apple/apple_m5_pro: 8844d3cfe3f1e1402189b20e0983e8a728214401700f898a3cbba21d236c19e4
+vendor apple/apple_m5_ultra: a7db69ba50a9cb5444409b1464b1aff4d31f6b4658f3ae0a4f065faf8cd5a7c9
+vendor apple/apple_m6: 1623557dc5f20775a0282d5fa310cc87eb051775028a77f8f9e06593e69ee690
 vendor apple/apple_silicon: da70c14811bef17b6f826ef222706fbd8a768de12bee9af62d3697a5eef087e3
 vendor intel/arl_h: 175736585b10e4f9d256202465d92e2ed4254be1c7f4599f62a3ac96d5356e0e
 vendor intel/arl_s: 40bd882c390d7b4f014980c59f2694d3679941bdd4f9760e4061f6344ed82ba6
@@ -96,8 +91,3 @@ vendor nvidia/blackwell: b5f771291eeb9ed116fd92b25caa5a0613a93ac59e01917a413b998
 vendor nvidia/hopper: 55b88b28711b21c2cce0fafef44f7a4175ce7fb3b78369c37f6c9cbee6db263a
 vendor nvidia/turing: fc7bfad3013ea99448bc58080701a6d08f30ab7e199ba9c9f1fd71b121f70f3c
 vendor nvidia/volta: 77c2c9f9b1452639bde7b485bd81da61ba8d3e96c0c24cf6a34ed19d909049fe
-# the library's pick of the device in force (_ACTIVE_PROFILE), computed by `fingerprints()` on main 7d5231199 with the library of 1815 (nbxtensor 76bc541)
-active 7.0: 490146dc39d655215f27aac1d4263e68ea86000e3bce3d48e1f9e9c31e17edb2
-active 8.0: 02b760db534eedf3c367e793dd2182ccb35f68ae5fc80f8b1e70136f383741f8
-active 9.0: 8a62b350cd259fe83139b85ea58f464e905fcedb9dcb8e9d3404627cefdd8848
-active apple-m4-pro: 6dd03b1ac762ec850bef0b9ea6708a959dbab3079d682444c668a8e169e3fb6e

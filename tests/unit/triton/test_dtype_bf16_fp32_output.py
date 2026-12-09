@@ -209,11 +209,10 @@ REAL_G_PRODUCER_DAG = {
 
 
 def _run_triton_g_chain(compute: DType, safe: bool = False) -> dict[str, DType]:
-    from nbxtensor.ops import wrappers as _w
     from nbxtensor.dtype import policy as P
 
     prev = P.compute().activations_fp16_safe
-    _w.set_activations_fp16_safe(safe)
+    P.set_compute(activations_fp16_safe=safe)
     try:
         eng = T.TritonDtypeEngine(
             compute,
@@ -250,7 +249,7 @@ def _run_triton_g_chain(compute: DType, safe: bool = False) -> dict[str, DType]:
             env[rec["output_tensor_ids"][0]] = fn(*args)
         return {k: v.nbx_dtype for k, v in env.items()}
     finally:
-        _w.set_activations_fp16_safe(prev)
+        P.set_compute(activations_fp16_safe=prev)
 
 
 def _run_referee_g_chain(compute_name: str, mode: str, safe: bool = False) -> dict[str, object]:

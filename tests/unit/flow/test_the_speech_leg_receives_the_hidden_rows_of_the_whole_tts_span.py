@@ -163,7 +163,9 @@ def test_the_triton_branch_hands_the_speech_leg_the_rows_of_every_position(cache
     monkeypatch.setattr(tvlm, "CombinedSampler", lambda cfg: None)
     monkeypatch.setattr(tvlm, "_effective_sampling", lambda ctx, defaults: ({}, set()))
     monkeypatch.setattr(tvlm, "enforce_sampling_support", lambda *a, **k: None)
+    import nbxtensor
     monkeypatch.setattr(tvlm, "Tensor", _T)
+    monkeypatch.setattr(nbxtensor, "cat", _T.cat)
     _sampled(monkeypatch, tvlm)
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: _Cache() if cached else None)
 

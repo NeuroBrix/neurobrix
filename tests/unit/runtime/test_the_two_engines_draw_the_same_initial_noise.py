@@ -25,7 +25,7 @@ import torch
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.pytorch import run_stream
 from nbxtensor.random import rng_stream
-from nbxtensor.random.mt_randn import mt_randn
+from nbxtensor.random.mt19937 import mt_randn
 
 SPEC = {"type": "tensor", "role": "state_tensor",
         "resolver": {"method": "allocate", "init": "randn",

@@ -17,7 +17,7 @@ import pytest
 from nbxtensor.ops import autotune_certified as C
 from neurobrix.triton.kernels import autotune_certify as CF
 
-QUAL = "pkg.mod.toy_kernel"
+QUAL = "toy_kernel"
 
 
 def _proof(mb, epoch=None):

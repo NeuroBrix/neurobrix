@@ -16,15 +16,15 @@ from tests.unit.kernels._vendor_file import bind_vendor_file
 
 
 @pytest.fixture
-def bound_profile(monkeypatch):
-    """The Volta vendor file in force (`_configs.vendor_profile_for_arch("7.0")`, the compute capability): the ladders and the matrix unit are DATA on it."""
-    from nbxtensor.ops import _configs as CF
-    bind_vendor_file(monkeypatch, "7.0", profile(V100_16GB))
-    yield CF.active_vendor_profile()
+def bound_profile():
+    """The Volta vendor file in force: the ladders and the matrix unit are DATA on it."""
+    with bind_vendor_file("7.0", profile(V100_16GB)) as prof:
+        yield prof
 
 
 def test_the_breakpoints_are_the_gemv_bound_every_bucket_step_and_the_units_take_over(bound_profile):
-    from nbxtensor.ops import launch_keys as LK
+    from nbxtensor import tuning
+    LK = tuning.launch_keys()
     from nbxtensor import DType
     bps = LK.row_breakpoints(1, 200)
     assert 5 in bps                                                   # M <= 4: the per-row GEMV, no key
