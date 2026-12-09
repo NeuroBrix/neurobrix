@@ -247,6 +247,7 @@ MEASURED_FAMILIES = {("nvidia", "volta"), ("apple", "apple_m4_pro"), ("apple", "
 
 
 def test_a_readable_fact_is_stated_only_where_it_was_measured():
+    pytest.importorskip("torch")
     import yaml
     from nbxtensor.backend import backend_constants
     from neurobrix.core.config.loader import CONFIG_ROOT
