@@ -144,7 +144,7 @@ def _missing_windows_vc_dlls() -> list[str]:
         return []
 
 
-def _handle_torch_load_error(exc: OSError, triton_ready: bool, triton_says: str) -> list[str]:
+def _handle_torch_load_error(exc: OSError | ImportError, triton_ready: bool, triton_says: str) -> list[str]:
     winerror = getattr(exc, "winerror", None)
     if is_windows_vcredist_error(str(exc), winerror=winerror):
         remedy = windows_vcredist_remedy(_missing_windows_vc_dlls())
@@ -194,7 +194,7 @@ def check_compute_environment() -> list[str]:
         return problems
     try:
         torch = _branch_door.library("torch")
-    except OSError as exc:
+    except (OSError, ImportError) as exc:
         return _handle_torch_load_error(exc, triton_ready, triton_says)
 
     cuda_build = getattr(torch.version, "cuda", None)
