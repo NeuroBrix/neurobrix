@@ -179,7 +179,7 @@ class TritonEulerAncestralDiscreteScheduler(_EulerBase):
         prev = sample + d * (sigma_down - sigma)
         if sigma_next > 0:
             noise = nbxtensor.randn_like(_noise_ref)
-            if noise.dtype != DType.float32:
+            if noise.nbx_dtype != DType.float32:
                 noise = noise.to(DType.float32)
             prev = prev + noise * sigma_up
         if _out_dtype != DType.float32:

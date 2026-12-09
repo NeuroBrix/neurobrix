@@ -48,7 +48,7 @@ _log = logging.getLogger(__name__)
 
 def _to_numpy(t) -> np.ndarray:
     if isinstance(t, Tensor):
-        return t.to(DType.float32).numpy() if t.dtype != DType.float32 else t.numpy()
+        return t.to(DType.float32).numpy() if t.nbx_dtype != DType.float32 else t.numpy()
     if hasattr(t, "numpy"):
         return t.numpy()
     return np.asarray(t)

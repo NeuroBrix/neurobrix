@@ -962,7 +962,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 f"ZERO FALLBACK: the latent has {state.shape[1]} channels and the decoder "
                 f"declares statistics for {len(std)}: the affine cannot be applied.")
         view = [1, len(std)] + [1] * (state.dim() - 2)
-        np_dtype = np.float16 if state.dtype == DType.float16 else np.float32
+        np_dtype = np.float16 if state.nbx_dtype == DType.float16 else np.float32
         std_t = Tensor.from_numpy(np.asarray(std, dtype=np_dtype).reshape(view))
         mean_t = Tensor.from_numpy(np.asarray(mean, dtype=np_dtype).reshape(view))
         self.ctx.variable_resolver.set(state_key, nbxtensor.add(nbxtensor.mul(state, std_t), mean_t))

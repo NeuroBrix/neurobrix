@@ -199,7 +199,7 @@ def choice_route_triton(
         choice_scores = nt.fill_where(choice_scores, inv_mask, mask_fill_value)
 
     _, indices = nt.topk(choice_scores, top_k, dim=-1, largest=True, sorted=False)
-    if indices.dtype != DType.int64:
+    if indices.nbx_dtype != DType.int64:
         indices = indices.to(DType.int64)
     weights = nt.gather(scores, 1, indices)
 

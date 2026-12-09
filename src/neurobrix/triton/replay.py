@@ -328,10 +328,9 @@ def _output_hashes(seq) -> Dict[str, str]:
     return out
 
 
-def _slot_dtype_key(t):
-    dt = getattr(t, "nbx_dtype", None)
-    dt = t.dtype if dt is None else dt
-    return int(dt) if isinstance(dt, int) else str(dt)
+def _slot_dtype_key(t) -> int:
+    """Return the integer DType code of an input-slot tensor."""
+    return int(t.nbx_dtype)
 
 
 def signature(seq) -> Optional[tuple]:

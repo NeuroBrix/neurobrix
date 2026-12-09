@@ -517,7 +517,7 @@ def _to_numpy_f32(tensor) -> np.ndarray:
     """
     from nbxtensor.dtype import bf16_bits_to_f32
     arr = _to_numpy(tensor)
-    if isinstance(tensor, Tensor) and tensor.dtype == DType.bfloat16:
+    if isinstance(tensor, Tensor) and tensor.nbx_dtype == DType.bfloat16:
         arr = bf16_bits_to_f32(arr)
     if arr.dtype in (np.float16, np.float64):
         arr = arr.astype(np.float32)
