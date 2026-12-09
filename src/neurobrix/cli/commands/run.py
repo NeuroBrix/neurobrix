@@ -59,6 +59,47 @@ def explicit_engine_mode(args):
 _explicit_engine_mode = explicit_engine_mode
 
 
+def _has_windowless_kv_state(model_arg: Optional[str]) -> bool:
+    """True when `model_arg` resolves to a local container whose KV state declares no `window`."""
+    if not model_arg:
+        return False
+    from neurobrix.cli.utils import get_cache_dir
+    from neurobrix.core.paths import PathNotConfigured
+    from neurobrix.core.state.price import StateUndeclared, kv_declaration
+    from neurobrix.nbx.loader import FastNBXLoader
+    from neurobrix.nbx.names import NameRefused, resolve as resolve_name
+
+    target = Path(model_arg)
+    if not target.exists():
+        try:
+            cache_dir = get_cache_dir()
+            entry_name, _ = resolve_name(cache_dir, model_arg)
+            target = find_model(entry_name)
+        except (PathNotConfigured, NameRefused, FileNotFoundError, OSError):
+            return False
+
+    try:
+        if target.is_dir():
+            topo_file = target / "topology.json"
+            if not topo_file.is_file():
+                return False
+            topology = json.loads(topo_file.read_text(encoding="utf-8"))
+        elif target.is_file() and target.suffix == ".nbx":
+            if (target.parent / "topology.json").is_file():
+                topology = json.loads((target.parent / "topology.json").read_text(encoding="utf-8"))
+            else:
+                topology = FastNBXLoader(target).load_topology()
+        else:
+            return False
+        comps = topology.get("components")
+        if not isinstance(comps, dict) or not comps:
+            return False
+        decl = kv_declaration(topology, list(comps.keys()))
+    except (StateUndeclared, OSError, ValueError, KeyError):
+        return False
+    return decl is not None and not decl[1].get("window")
+
+
 def _should_use_ephemeral(args, *, turns=None) -> bool:
     """True when `run` must execute in-process rather than through the serving daemon."""
     return bool(
@@ -80,6 +121,10 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or _os_dbg.environ.get("NBX_CENSUS") == "1"
         or _os_dbg.environ.get("NBX_EPHEMERAL") == "1"
         or _os_dbg.environ.get("NBX_AUTOTUNE_CERTIFIED_ONLY") == "1"
+        or (
+            getattr(args, "max_context", None) is None
+            and _has_windowless_kv_state(getattr(args, "model", None))
+        )
     )
 
 
