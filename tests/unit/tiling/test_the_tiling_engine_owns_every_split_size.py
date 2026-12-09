@@ -310,7 +310,7 @@ def test_the_encode_tile_overlaps_are_unchanged(tmp_path):
 
 @pytest.mark.parametrize("built,window,expected", [(64, 1, 8), (16, 1, 4), (64, 6, 16), (200, 1, 25)])
 def test_the_tiling_engine_overlap_is_unchanged(tmp_path, built, window, expected):
-    from neurobrix.core.module.tiling_engine import TilingEngine
+    from neurobrix.triton.core.module.tiling_engine import TilingEngine
     graph = {"input_tensor_ids": ["x"], "output_tensor_ids": ["y"],
              "tensors": {"x": {"shape": [1, 3, built, built]}, "y": {"shape": [1, 3, 4 * built, 4 * built]}}}
     (tmp_path / "graph.json").write_text(json.dumps(graph))

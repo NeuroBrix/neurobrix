@@ -110,10 +110,3 @@ class OpLevelTilingPlan:
             f"tiled_ops={len(self.tiled_ops)}, "
             f"residual_chains={len(self.residual_chains)})"
         )
-
-
-# SEP-b scaffold: the tiling engines live in their branch copies (neurobrix.pytorch.core.module.tiling_engine,
-# neurobrix.triton.core.module.tiling_engine), read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)
