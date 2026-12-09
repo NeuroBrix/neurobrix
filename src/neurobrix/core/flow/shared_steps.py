@@ -485,10 +485,3 @@ def inject_tied_embed_weight(ctx: Any, dec_name: str, embed_weight: Any) -> None
     for tied_name in ("head.weight", "model.token_embed.weight"):
         if tied_name not in weights and f"param::{tied_name}" in tensors:
             weights[tied_name] = embed_weight
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.flow.shared_steps, neurobrix.triton.core.flow.shared_steps),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)
