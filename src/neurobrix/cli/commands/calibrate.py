@@ -20,7 +20,6 @@ import os
 import sys
 from pathlib import Path
 from typing import Any, Dict
-from neurobrix import branch_door
 
 # The request fields that describe the stimulus in the record.
 _STIMULUS_FIELDS = ("prompt", "audio", "input_image", "input_video", "reference_audio",
