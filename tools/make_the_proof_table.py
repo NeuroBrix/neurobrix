@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make the SHIPPED element-wise tile proof table, once, on a machine of the class (the project lead, 24/11/2026).
 
-The library proves each element-wise variant at its first launch in a worker process (nbxtensor `ops/ew_proof.py`),
+The library proves each element-wise variant at its first launch in a worker process (nbxtensor's element-wise tile proof worker),
 and keeps the proof in the replay cache. A model that fills its card leaves no room for that worker's context
 (deepseek-moe-16b-chat on two full V100 32 GB, register row 444): the cure is a shipped table, made here by running
 each model's first launch with a SPARE card of the same class in sight. The library's worker runs on the freest
@@ -11,7 +11,7 @@ the spare card hosts the proofs while the model runs on its own cards.
     python tools/make_the_proof_table.py <models file> <draft dir> [--proof-card N] [--cards 0,1] [--hardware ID]
 
 `--proof-card` is OPTIONAL. Without it (a one-card run: a Mac, one board) the proofs run on the LAUNCH CARD, as the
-library's own rule says (`nbxtensor.ops.ew_proof_child.proof_device`: a run that declared no card, or a process that
+library's own rule says (a run that declared no card, or a process that
 sees one device, has the launch's own card alone): the run is not given `--proof-card`, CUDA_VISIBLE_DEVICES is the
 model's cards (`--cards`) or the machine's as given, and each model's line says which card proved.
 
@@ -27,7 +27,7 @@ For each model, in order:
   * one first launch through the entry point (`python -m neurobrix run --model M <request> --triton --proof-card K`),
     with CUDA_VISIBLE_DEVICES naming the model's cards (`--cards`) and the proof card, and K the proof card's visible
     ordinal in that list: the run declares its plan's cards and K to the library
-    (`cli/engine_choice.run_cards` -> `nbxtensor.ops.ew_proof_child.declare_proof_cards`), the only cards the proof's
+    (`cli/engine_choice.run_cards` -> `nbxtensor.tuning.declare_proof_cards`), the only cards the proof's
     worker may run on; a plan that places the model on the proof card is refused by name by the run;
   * the run's kept proofs merged into the draft (`python -m nbxtensor.tuning export-ew-proofs <home>/replay_cache/
     ew_tile_proof.json <draft>/<vendor>/<profile>/ew_tile_proof.json`), stamp by stamp; a disagreement stops the
