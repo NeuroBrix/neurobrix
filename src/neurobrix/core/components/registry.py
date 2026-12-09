@@ -40,34 +40,32 @@ def register_handler(handler_type: str):
     return decorator
 
 
-def register_door_handler(handler_type: str, sub: str, name: str, mode: str) -> None:
-    """Register a handler whose module lives in one engine branch, by name: the entry is read through the branch
-    door (`neurobrix.<side>.core.components.<sub>`, side of `mode`) at lookup time, so registering imports no
-    branch (SEP-b); the class's own `register_handler` replaces the entry in place once its module is imported."""
+def register_door_handler(handler_type: str, sub: str, name: str, mode: Optional[str] = None) -> None:
+    """Register a handler whose module lives in an engine branch, by name: the entry is read through the branch
+    door (`neurobrix.<side>.core.components.<sub>`) at lookup time, so registering imports no branch."""
     HANDLER_REGISTRY.setdefault(handler_type, _DoorHandler(sub, name, mode))
 
 
 class _DoorHandler:
     """A registry entry resolved through the branch door at lookup time."""
 
-    def __init__(self, sub: str, name: str, mode: str):
+    def __init__(self, sub: str, name: str, mode: Optional[str] = None):
         self.sub, self.name, self.mode = sub, name, mode
-
-    def applies_to_active_branch(self) -> bool:
-        """Return True when this handler's branch matches the active process branch."""
-        from neurobrix import branch_door
-        return branch_door.side_of(self.mode) == branch_door.side()
 
     def resolve(self) -> Type[ComponentHandler]:
         from neurobrix import branch_door
+        if self.mode is not None and branch_door.side_of(self.mode) != branch_door.side():
+            raise branch_door.BranchNotInstalled(
+                f"ZERO FALLBACK: component handler {self.name} requires the {branch_door.side_of(self.mode)} "
+                f"branch, but the active branch is {branch_door.side()}"
+            )
         return getattr(branch_door.module("core.components", self.sub, mode=self.mode), self.name)
 
 
 def _handler(handler_type: str) -> Type[ComponentHandler]:
     entry = HANDLER_REGISTRY[handler_type]
     if isinstance(entry, _DoorHandler):
-        entry = entry.resolve()
-        HANDLER_REGISTRY[handler_type] = entry
+        return entry.resolve()
     return entry
 
 
@@ -99,23 +97,20 @@ def get_component_handler(
     # Load normalized config from cache
     config = load_component_config(cache_path, component_name)
 
-    # Strategy 1: Check can_handle() for each registered handler on the active branch
+    # Strategy 1: Check can_handle() for each registered handler
     for handler_type in list(HANDLER_REGISTRY):
-        entry = HANDLER_REGISTRY[handler_type]
-        if isinstance(entry, _DoorHandler) and not entry.applies_to_active_branch():
-            continue
         handler_class = _handler(handler_type)
         if handler_class.can_handle(config.class_name, config.component_type):
             return handler_class(config, cache_path)
 
-    # Strategy 2 & 3: Direct match by component_type or inferred component_type
-    for candidate_type in (component_type, config.component_type):
-        entry = HANDLER_REGISTRY.get(candidate_type)
-        if entry is None:
-            continue
-        if isinstance(entry, _DoorHandler) and not entry.applies_to_active_branch():
-            continue
-        handler_class = _handler(candidate_type)
+    # Strategy 2: Direct match by component_type
+    if component_type in HANDLER_REGISTRY:
+        handler_class = _handler(component_type)
+        return handler_class(config, cache_path)
+
+    # Strategy 3: Match by inferred component_type from config
+    if config.component_type in HANDLER_REGISTRY:
+        handler_class = _handler(config.component_type)
         return handler_class(config, cache_path)
 
     # Strategy 4: Fall back to DefaultComponentHandler

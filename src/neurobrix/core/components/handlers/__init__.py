@@ -10,7 +10,7 @@ from .default_handler import DefaultComponentHandler
 from ..registry import register_door_handler
 
 # the VAE handler lives in the PyTorch branch: registered by name, read through the branch door at lookup (SEP-b)
-register_door_handler("vae", "handlers.vae_handler", "VAEComponentHandler", mode="compiled")
+register_door_handler("vae", "handlers.vae_handler", "VAEComponentHandler")
 from .transformer_handler import TransformerComponentHandler  # noqa: E402
 from .text_encoder_handler import TextEncoderComponentHandler  # noqa: E402
 
