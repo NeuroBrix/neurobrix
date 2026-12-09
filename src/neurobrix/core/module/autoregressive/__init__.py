@@ -1,36 +1,11 @@
 # core/module/autoregressive/__init__.py
-"""
-Autoregressive Generation Module.
+"""Autoregressive Generation Module — shared config (`SamplerConfig`).
 
-Token-by-token generation for LLMs and VQ image generation.
-NOT a scheduler - fundamentally different execution paradigm.
-
-Classes:
-- AutoregressiveGenerator: Generic autoregressive token generation
-- VQImageGenerator: VQ codebook token generation for images
-- GenerationState: State container for autoregressive generation
-
-Samplers:
-- CombinedSampler: Full-featured sampler with all strategies
-- TopPSampler: Nucleus sampling
-- TopKSampler: Top-K sampling
-- TemperatureSampler: Temperature-scaled sampling
-- GreedySampler: Deterministic greedy decoding
+PyTorch implementations live in `neurobrix.pytorch.core.module.autoregressive`.
 """
 
 from neurobrix.core.module.autoregressive.samplers import SamplerConfig
 
 __all__ = [
-    # Generators
-    "AutoregressiveGenerator",
-    "VQImageGenerator",
-    "GenerationState",
-    # Factory
-    "AutoregressiveFactory",
     "SamplerConfig",
 ]
-
-# SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__, "pytorch", members={"AutoregressiveFactory": "factory", "AutoregressiveGenerator": "generator", "VQImageGenerator": "generator", "GenerationState": "generator"})
