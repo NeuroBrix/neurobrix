@@ -19,19 +19,34 @@ line) — never from a model name:
 
 The Triton branch's copy: it tiles the library's tensors only (the PyTorch branch's copy tiles torch's). The weights are computed as the
 vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
-Python float (1 - y / blend).
+Python float (1 - y / blend), applied as vectorized 1D broadcast tensors along the overlap axis.
 """
 from __future__ import annotations
-from typing import Any, Callable, Dict, List, Sequence
+from typing import Any, Callable, Dict, List, Sequence, Tuple
+import numpy as np
 import nbxtensor
 from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx  # noqa: E402 — the one NBXTensor test
-from neurobrix.core.module.vendor_tiling import at, ramp  # this file's pure names: one object, shared state
+from neurobrix.core.module.vendor_tiling import at  # this file's pure names: one object, shared state
 
 
 def _zeros(ref: Any, shape: Sequence[int]) -> Any:
     if not _is_nbx(ref):
         raise TypeError(f"ZERO FALLBACK: the Triton branch tiles the library's tensors, not {type(ref).__name__}")
     return nbxtensor.zeros(list(shape), dtype=ref.dtype, device=ref.device)
+
+
+def _ramp_tensor(ref: Any, rank: int, axis: int, n: int, rising: bool) -> Any:
+    """1D linear ramp of length `n` reshaped to broadcast along `axis` of a `rank`-D tensor."""
+    w = np.arange(0, n, dtype=np.float32) / np.float32(n)
+    if not rising:
+        w = np.float32(1) - w
+    shape = [1] * rank
+    shape[axis] = n
+    arr = np.ascontiguousarray(w.reshape(shape))
+    t = nbxtensor.Tensor.from_numpy(arr, device=ref.device)
+    if t.dtype != ref.dtype:
+        t = t.to(ref.dtype)
+    return t
 
 
 def _cat(parts: List[Any], axis: int) -> Any:
@@ -64,9 +79,22 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
         for j in range(0, W, sw):
             sl = [slice(None)] * rank_in
             sl[iy], sl[ix] = slice(i, i + th), slice(j, j + tw)
+            tile_in = z[tuple(sl)]
+            if hasattr(tile_in, "is_contiguous") and not tile_in.is_contiguous():
+                tile_in = tile_in.contiguous()
             # copied out of the run that made it: an engine's arena may reuse that memory at the next tile
-            row.append(run_tile(z[tuple(sl)].contiguous()).clone())
+            row.append(run_tile(tile_in).clone())
         rows.append(row)
+    ramp_cache: Dict[Tuple[int, int, bool], Any] = {}
+
+    def _get_ramp(ref: Any, rank: int, axis: int, n: int, rising: bool) -> Any:
+        key = (axis, n, rising)
+        t = ramp_cache.get(key)
+        if t is None:
+            t = _ramp_tensor(ref, rank, axis, n, rising)
+            ramp_cache[key] = t
+        return t
+
     result_rows = []
     for i, row in enumerate(rows):
         result_row = []
@@ -74,17 +102,28 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
             r = len(tile.shape)
             if i > 0:
                 a = rows[i - 1][j]
-                e = min(int(a.shape[oy]), int(tile.shape[oy]), bh)
-                for y in range(e):
-                    tile[at(r, oy, y)] = a[at(r, oy, y - e)] * (1 - y / e) + tile[at(r, oy, y)] * (y / e)
+                a_len = int(a.shape[oy])
+                e = min(a_len, int(tile.shape[oy]), bh)
+                if e > 0:
+                    w_a = _get_ramp(tile, r, oy, e, False)
+                    w_b = _get_ramp(tile, r, oy, e, True)
+                    dst = at(r, oy, slice(0, e))
+                    tile[dst] = a[at(r, oy, slice(a_len - e, a_len))] * w_a + tile[dst] * w_b
             if j > 0:
                 a = row[j - 1]
-                e = min(int(a.shape[ox]), int(tile.shape[ox]), bw)
-                for x in range(e):
-                    tile[at(r, ox, x)] = a[at(r, ox, x - e)] * (1 - x / e) + tile[at(r, ox, x)] * (x / e)
+                a_len = int(a.shape[ox])
+                e = min(a_len, int(tile.shape[ox]), bw)
+                if e > 0:
+                    w_a = _get_ramp(tile, r, ox, e, False)
+                    w_b = _get_ramp(tile, r, ox, e, True)
+                    dst = at(r, ox, slice(0, e))
+                    tile[dst] = a[at(r, ox, slice(a_len - e, a_len))] * w_a + tile[dst] * w_b
             sl = [slice(None)] * r
             sl[oy], sl[ox] = slice(0, ch), slice(0, cw)
-            result_row.append(tile[tuple(sl)].contiguous())
+            cropped = tile[tuple(sl)]
+            if hasattr(cropped, "is_contiguous") and not cropped.is_contiguous():
+                cropped = cropped.contiguous()
+            result_row.append(cropped)
         result_rows.append(_cat(result_row, ox))
     return _cat(result_rows, oy)
 
@@ -102,6 +141,16 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
     overlap = [k - s for k, s in zip(ko, so)]
     out = None
     rank_in = len(x.shape)
+    ramp_cache: Dict[Tuple[int, int, bool], Any] = {}
+
+    def _get_ramp(ref: Any, rank: int, axis: int, n: int, rising: bool) -> Any:
+        key = (axis, n, rising)
+        t = ramp_cache.get(key)
+        if t is None:
+            t = _ramp_tensor(ref, rank, axis, n, rising)
+            ramp_cache[key] = t
+        return t
+
     for n in range(counts[0]):
         for h in range(counts[1]):
             for w in range(counts[2]):
@@ -109,7 +158,10 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
                 sl = [slice(None)] * rank_in
                 for a, k, s, p in zip(in_axes, ki, si, idx):
                     sl[a] = slice(p * s, p * s + k)
-                y = run_tile(x[tuple(sl)].contiguous()).clone()
+                tile_in = x[tuple(sl)]
+                if hasattr(tile_in, "is_contiguous") and not tile_in.is_contiguous():
+                    tile_in = tile_in.contiguous()
+                y = run_tile(tile_in).clone()
                 r = len(y.shape)
                 if out is None:
                     shape = list(y.shape)
@@ -120,11 +172,12 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
                     if ov <= 0:
                         continue
                     if p > 0:
-                        for t, wgt in enumerate(ramp(ov, True)):
-                            y[at(r, ax, t)] = y[at(r, ax, t)] * wgt
+                        head = at(r, ax, slice(0, ov))
+                        y[head] = y[head] * _get_ramp(y, r, ax, ov, True)
                     if p < cnt - 1:
-                        for t, wgt in enumerate(ramp(ov, False)):
-                            y[at(r, ax, t - ov)] = y[at(r, ax, t - ov)] * wgt
+                        ax_len = int(y.shape[ax])
+                        tail = at(r, ax, slice(ax_len - ov, ax_len))
+                        y[tail] = y[tail] * _get_ramp(y, r, ax, ov, False)
                 osl = [slice(None)] * r
                 for a, k, s, p in zip(out_axes, ko, so, idx):
                     osl[a] = slice(p * s, p * s + k)
