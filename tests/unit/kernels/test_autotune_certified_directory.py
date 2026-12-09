@@ -63,7 +63,6 @@ def _one_16g_card(monkeypatch):
     a launch that does not name its card — that case has its own file
     (`test_an_entry_serves_only_the_memory_class_it_covered.py`)."""
     import dataclasses
-    from nbxtensor.ops import wrappers as W
     from nbxtensor.dtype import policy as P
     from nbxtensor import tensor as T
     import nbxtensor.backend.capabilities as _nbx_capabilities
@@ -72,7 +71,8 @@ def _one_16g_card(monkeypatch):
     dev = type("Dev", (), {"index": 0, "name": "Tesla V100-SXM2-16GB", "memory_mb": 16384,
                            "brand": "nvidia", "architecture": "volta"})()
     prof = type("Prof", (), {"devices": [dev], "has_native_bf16": False, "id": "auto-v100-16gb-16g"})()
-    W.set_hardware_profile(prof)
+    from nbxtensor import tuning
+    _hw_ctx = tuning.bind_hardware(prof); _hw_ctx.__enter__()
     # the card's memory, declared as the application does (NeuroBrix: `triton.dtype.declare_hardware_profile`) — the
     # store serves an entry only to the memory a launch executes on, and the library reads no profile for it
     from nbxtensor.backend import device_facts as DF
@@ -153,7 +153,7 @@ def test_a_missing_setting_is_said_once_and_swept(root, engine_log):
     C.announce_missing(KERNEL, t, KEY)
     C.announce_missing(KERNEL, t, KEY)
     out = engine_log()
-    assert out.count("no certified setting for matmul_kernel fp32") == 1
+    assert out.count("no certified setting for matmul fp32") == 1
     assert "sweeping at runtime with the consensus screen" in out and "never in the engine's directory" in out
     assert C.served()["swept"] == 1
 
@@ -370,7 +370,7 @@ def test_the_validated_file_is_read_from_its_compiled_index_until_its_sources_ch
     # and writes a binary index per memory class keyed by the fingerprint of what it read; later launches read the index.
     # What this does if the index were wrong: a second parse of the source, an index served after its source changed,
     # one class's index read for another, a corrupt index read — red.
-    from nbxtensor.ops import certified_index as CI
+    from nbxtensor.ops import autotune_certified as CI
     path = _write(root, {C.key_repr(KEY): _entry()})
     assert C.lookup(KERNEL, _Tuner(), KEY, memory_gb=16) is not None
     built = sorted(CI.directory().rglob("*.idx"))

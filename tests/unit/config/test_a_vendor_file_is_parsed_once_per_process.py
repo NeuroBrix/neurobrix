@@ -10,7 +10,7 @@ import yaml
 
 from neurobrix import branch_door
 from neurobrix.core.config import loader
-from nbxtensor.ops import wrappers as w
+from nbxtensor import tuning
 
 
 @pytest.fixture(autouse=True)
@@ -30,8 +30,8 @@ def test_a_thousand_per_op_reads_parse_the_vendor_file_once(monkeypatch):
     monkeypatch.setattr(loader.yaml, "safe_load", lambda f: (parses.append(getattr(f, "name", "?")), real(f))[1])
     if hasattr(loader, "_parsed_vendor_file"):
         loader._parsed_vendor_file.cache_clear()
-    monkeypatch.setattr(w, "get_hardware_profile", _volta_profile)
-    values = {w._arch_memory_param("sdpa_math_max_chunks", None) for _ in range(1000)}
+    with tuning.bind_hardware(_volta_profile()):
+        values = {tuning.sdpa_math_budget(0).max_chunks for _ in range(1000)}
     assert len(values) == 1 and None not in values, values          # the file's value, read, not the default
     # the device is two halves (the library's device file and the engine's vendor file, 2026-11-04): each parsed once
     assert len(parses) == len(set(parses)) <= 2, f"{len(parses)} parses for 1000 reads: {parses}"

@@ -69,6 +69,7 @@ PYTORCH_BRANCH_FILES = {"pytorch/kernels/metadata_ops.py", "pytorch/core/runtime
 NOT_SEMANTIC = {
     ("pytorch/prism/chunked_region.py", "region_carriers"): "a region's carrier tensors, Prism's tiling plan",
     ("core/module/tiling_engine.py", "_detect_pixel_shuffle_broadcast_chains"): "graph pattern detection",
+    ("triton/core/module/tiling_engine.py", "_detect_pixel_shuffle_broadcast_chains"): "graph pattern detection",
     ("core/runtime/graph/promotion.py", "_promote_int"): "symbolic seq_len promotion of build constants (a graph pass)",
     ("core/runtime/graph/promotion.py", "_promote_int_value"): "symbolic seq_len promotion of build constants (a graph pass)",
     ("pytorch/prism/solver.py", "_arena_over_allocation"): "Prism's decision on a fact of the library (the arena's "

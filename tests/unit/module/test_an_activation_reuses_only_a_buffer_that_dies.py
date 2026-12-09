@@ -181,11 +181,11 @@ def test_the_interceptor_decides_size_at_call_time(monkeypatch):
 
 def test_every_op_in_the_map_names_a_real_wrapper():
     """A map entry pointing at nothing would raise only when the op is met."""
-    from nbxtensor.ops import wrappers
+    from nbxtensor import tuning
     import inspect
     for op_type, fn_name in OpLevelTilingEngine.INPLACE_SAFE_UNARY.items():
-        fn = wrappers.function(fn_name, None)
-        assert fn is not None, f"{op_type} -> wrappers.{fn_name} does not exist"
+        fn = tuning.resolve_op(fn_name)
+        assert fn is not None, f"{op_type} -> tuning.resolve_op({fn_name!r}) returned None"
         assert "out" in inspect.signature(fn).parameters, (
             f"wrappers.{fn_name} has no `out` parameter, so the interceptor "
             f"cannot make it write in place and would silently allocate")

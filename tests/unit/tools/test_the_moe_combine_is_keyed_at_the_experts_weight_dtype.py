@@ -26,12 +26,11 @@ from nbxtensor import DType  # noqa: E402
 @pytest.fixture(autouse=True)
 def _the_bound_target_is_restored():
     from nbxtensor.backend import launcher
-    from nbxtensor.ops import _configs
-    target, active = getattr(launcher, "_TARGET", None), dict(_configs._ACTIVE_PROFILE)
-    yield
+    from nbxtensor import tuning
+    target = getattr(launcher, "_TARGET", None)
+    with tuning.bind_hardware_file(tuning.hardware_file() or {}):
+        yield
     launcher._TARGET = target
-    _configs._ACTIVE_PROFILE.clear()
-    _configs._ACTIVE_PROFILE.update(active)
 
 
 def test_the_combine_reads_the_weights_dtype_not_the_islands():

@@ -28,7 +28,7 @@ TOOLS = Path(__file__).resolve().parents[3] / "tools"
 sys.path.insert(0, str(TOOLS))
 import certified_epoch_stamp as S  # noqa: E402
 
-QUAL = "pkg.mod.toy_kernel"
+QUAL = "toy_kernel"
 K1, K2 = C.key_repr((1, "fp32")), C.key_repr((2, "fp32"))
 
 

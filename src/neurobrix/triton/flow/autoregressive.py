@@ -119,21 +119,28 @@ def session_kv_params(kv_plan, window: int, decode_budget: int) -> Dict[str, Any
     )
 
 
-def paged_kv_cache(kv_params: Dict[str, Any], kv_plan):
+def paged_kv_cache(kv_params: Dict[str, Any], kv_plan, hardware=None):
     """The session's KV cache: the state engine's paged cache (step 2, nbxtensor.memory.paged_kv) over the plan's cache,
     its page size and release rule derived by core/state/price.paged_cache_params from the executing card's vendor
     file (the derivation the compiled engine takes too); a reallocation of its pools retires the replay plans
     recorded against the old addresses (`triton/replay`)."""
+    from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state.price import paged_cache_params
-    from nbxtensor.dtype import itemsize
+    from nbxtensor.dtype.itemsize import itemsize
     from nbxtensor.device import device_files
     from nbxtensor import tuning as _tuning
-    in_force = device_files().in_force
+    if hardware is not None:
+        vendor_memory = get_vendor_config(*hardware).get("memory")
+    else:
+        prof = device_files().in_force() or {}
+        vendor_memory = prof.get("memory") or {}
+        if ("state_page_granule_bytes" not in vendor_memory or "async_release" not in vendor_memory) and prof.get("_vendor") and prof.get("_profile"):
+            vendor_memory = get_vendor_config(prof["_vendor"], prof["_profile"]).get("memory")
     PAGED_DECODE_TILE_CANDIDATES = _tuning.tiling_sizes().PAGED_DECODE_TILE_CANDIDATES
     from nbxtensor.memory import PagedKVCache
     tokens, async_release = paged_cache_params(
         kv_params["num_kv_heads"], kv_params["k_head_dim"], kv_params["v_head_dim"], kv_params["dtype"].name,
-        (in_force() or {}).get("memory"), int(getattr(kv_plan, "memory_bytes", 0) or 0),
+        vendor_memory, int(getattr(kv_plan, "memory_bytes", 0) or 0),
         PAGED_DECODE_TILE_CANDIDATES, itemsize)
     cache = PagedKVCache(page_tokens=tokens, async_release=async_release, **kv_params)
     cache.on_reallocate = retire_replay_plans

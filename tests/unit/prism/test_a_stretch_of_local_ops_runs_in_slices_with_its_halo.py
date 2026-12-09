@@ -76,7 +76,7 @@ def _run_sliced(torch, x, ws, margin, total, count, ax):
     import torch.nn.functional as F
     f = lambda v: F.conv2d(F.conv2d(F.interpolate(F.silu(F.conv2d(v, ws[0], padding=1)), scale_factor=2,
                                                   mode="nearest"), ws[1], padding=1), ws[2], padding=1)
-    from nbxtensor.ops import axis_slices as AX
+    from nbxtensor import tuning as _nbx_tuning; AX = _nbx_tuning.axis_slices
     a_in, a_out = ax.layout["input::x"].axis, ax.layout["t::y"].axis
     out = None
     for start, length in CR.chunk_extents(total, count):

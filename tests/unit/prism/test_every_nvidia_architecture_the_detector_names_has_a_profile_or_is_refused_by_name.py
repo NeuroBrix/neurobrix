@@ -96,8 +96,12 @@ def _plan(monkeypatch, arch, mode, serve):
     pin_dedicated_card(monkeypatch, usable, 306, f"a dedicated {name}")
     pin_no_calibration(monkeypatch)
     c = NBXContainer.load(str(container_root("TinyLlama-1.1B-Chat-v1.0")))
-    return PrismSolver().solve_smart(c, profile(spec), InputConfig(batch_size=1, dtype="float16"),
-                                     serve_mode=serve, mode=mode)
+    solver_cls = PrismSolver
+    if mode == "triton":
+        from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver
+        solver_cls = TritonPrismSolver
+    return solver_cls().solve_smart(c, profile(spec), InputConfig(batch_size=1, dtype="float16"),
+                                    serve_mode=serve, mode=mode)
 
 
 @pytest.mark.parametrize("serve", [False, True], ids=["run", "serve"])
@@ -126,10 +130,11 @@ def test_a_card_between_two_profiles_of_its_major_takes_the_one_below_on_both_si
     2026-11-19: 8.6 99 KB, 8.7 163 KB), not the 8.0 figure of the file."""
     import types
     from nbxtensor.backend import launcher
-    from nbxtensor.ops import _configs
+    from nbxtensor import tuning
     from neurobrix.core.config.loader import vendor_profile_for_device
     assert vendor_profile_for_device("nvidia", "ampere", cc, model=card) == "ampere", card
     monkeypatch.setattr(launcher, "target", lambda: types.SimpleNamespace(arch=int(cc.replace(".", "")), backend="cuda"))
-    monkeypatch.setattr(_configs, "_ACTIVE_PROFILE", {})
-    assert _configs.arch_smem_budget() == {"8.6": 99 * 1024, "8.7": 163 * 1024}[cc], card
-    assert _configs.active_vendor_profile().get("_profile") == "ampere", card
+    with tuning.bind_hardware_file({}, exact=False):
+        prof = tuning.hardware_file()
+        assert prof.get("_profile") == "ampere", card
+        assert (prof.get("memory") or {}).get("max_shared_memory_per_block") == {"8.6": 99 * 1024, "8.7": 163 * 1024}[cc], card

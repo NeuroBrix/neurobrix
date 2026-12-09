@@ -128,7 +128,7 @@ def _torch_dtype(name: str):
 
 
 def _nbx_dtype(name: str):
-    from nbxtensor.dtype.nbx_dtype import NBXDtype
+    from nbxtensor import DType as NBXDtype
     return getattr(NBXDtype, name)
 
 

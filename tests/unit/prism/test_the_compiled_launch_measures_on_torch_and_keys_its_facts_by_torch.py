@@ -101,12 +101,11 @@ def test_the_host_facts_are_torch_s(tmp_path, monkeypatch):
 
 def test_a_compiled_first_launch_reads_no_chunk_rule_and_sweeps_no_chunk(tmp_path, monkeypatch):
     import torch
-    from nbxtensor.memory import chunk_rule, trace_replay
+    from nbxtensor.memory import chunk_rule
 
     def library(*a, **k):
         raise AssertionError("a compiled first launch reached the Triton expandable pool's chunk")
-    for mod, name in ((chunk_rule, "vmm_chunk_bytes"), (trace_replay, "vmm_granularity"),
-                      (trace_replay, "first_replay"), (trace_replay, "chunk_by_replay")):
+    for mod, name in ((chunk_rule, "vmm_chunk_bytes"),):
         monkeypatch.setattr(mod, name, library)
     monkeypatch.setattr(A, "HARDWARE_DIR", tmp_path)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)

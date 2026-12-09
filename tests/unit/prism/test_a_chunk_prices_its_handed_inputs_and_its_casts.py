@@ -148,9 +148,8 @@ def test_the_triton_conv3d_is_priced_with_its_folds():
     from neurobrix.triton.prism import PrismSolver
     from neurobrix.triton.prism.profiler import ActivationProfiler as TritonActivationProfiler
     from neurobrix.core.config.loader import vendor_config_for_device
-    from nbxtensor.ops import conv_wrappers as _cw
-    from nbxtensor.ops.matrix_units import matrix_unit
-    from nbxtensor.ops.operand import Spec
+    from nbxtensor.shape import contiguous_strides
+    from nbxtensor.tuning import OperandSpec as Spec, conv3d_cost, matrix_unit
     from types import SimpleNamespace
     T = {"input::x": _t([1, 4, 6, 8, 8], is_input=True, seam_alias_of="test"), "param::w": _t([4, 4, 3, 3, 3]),
          "c": _t([1, 4, 4, 6, 6])}
@@ -165,7 +164,7 @@ def test_the_triton_conv3d_is_priced_with_its_folds():
     priced = TritonActivationProfiler(g).estimate_peak_memory(dtype_bytes=2, widths=w, conv3d_workspace=hook)
     x_width = dict(w.casts.get("conv::0", [])).get("input::x", w["input::x"])                 # the conv reads its cast copy's width
     names = {2: "float16", 4: "float32"}
-    cost = _cw.conv3d_cost(Spec.contiguous((1, 4, 6, 8, 8), names[x_width]), Spec.contiguous((4, 4, 3, 3, 3), names[x_width]),
+    cost = conv3d_cost(Spec((1, 4, 6, 8, 8), contiguous_strides((1, 4, 6, 8, 8)), names[x_width]), Spec((4, 4, 3, 3, 3), contiguous_strides((4, 4, 3, 3, 3)), names[x_width]),
                            [1, 1, 1], [0, 0, 0], [1, 1, 1], 1, False, names[w["c"]],
                            matrix_unit(vendor_config_for_device("nvidia", "volta", None, model=None)))
     expect = cost.peak_bytes - sum(b.nbytes for b in cost.outputs)

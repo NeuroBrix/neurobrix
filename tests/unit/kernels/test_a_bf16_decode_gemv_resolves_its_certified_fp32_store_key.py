@@ -27,9 +27,10 @@ def _keys(name):
 def apple(monkeypatch):
     """The M4 Pro's own device file in force: its buckets, natively bf16."""
     import nbxtensor
-    from nbxtensor.ops import _configs
+    from nbxtensor import tuning
     path = pathlib.Path(nbxtensor.__file__).parent / "backend" / "devices" / "apple" / "apple_m4_pro.yml"
-    monkeypatch.setattr(_configs, "active_vendor_profile", lambda: yaml.safe_load(path.read_text()))
+    with tuning.bind_hardware_file(yaml.safe_load(path.read_text())):
+        yield
 
 
 def test_every_bf16_decode_addmv_resolves_a_certified_fp32_store_key(apple):

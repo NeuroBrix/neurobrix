@@ -19,7 +19,7 @@ from __future__ import annotations
 import pytest
 
 from neurobrix.triton import census
-from nbxtensor.ops import _configs
+from nbxtensor import tuning
 from nbxtensor.ops.autotune_bucket import bucket_of, ladder_for
 
 
@@ -33,9 +33,9 @@ APPLE_HW = {
 
 @pytest.fixture(autouse=True)
 def _clear_profile():
-    _configs._ACTIVE_PROFILE.clear()
+    tuning.hardware_file().clear()
     yield
-    _configs._ACTIVE_PROFILE.clear()
+    tuning.hardware_file().clear()
 
 
 def test_without_a_bind_the_ladder_is_unread(monkeypatch):
@@ -45,16 +45,22 @@ def test_without_a_bind_the_ladder_is_unread(monkeypatch):
     `active_vendor_profile` calls to resolve, and behind the door it answers nothing. This
     models that rather than depending on a machine with no device.
     """
-    monkeypatch.setattr(_configs, "arch_smem_budget", lambda: None)
-    assert list(ladder_for("M")) == [(None, 1)]
-    assert bucket_of("M", 8664) == 8664
+    from nbxtensor import tuning
+    from nbxtensor.backend import launcher
+    monkeypatch.setattr(launcher, "target", lambda: None)
+    with tuning.bind_hardware_file({}, exact=False):
+        assert list(ladder_for("M")) == [(None, 1)]
+        assert bucket_of("M", 8664) == 8664
 
 
 def test_the_bind_does_not_need_the_driver(monkeypatch):
     """The fix must work with the driver silenced, which is the only case that matters."""
-    monkeypatch.setattr(_configs, "arch_smem_budget", lambda: None)
-    census._bind_target(None, APPLE_HW)
-    assert bucket_of("M", 8664) == 8704
+    from nbxtensor import tuning
+    from nbxtensor.backend import launcher
+    monkeypatch.setattr(launcher, "target", lambda: None)
+    with tuning.bind_hardware_file({}, exact=False):
+        census._bind_target(None, APPLE_HW)
+        assert bucket_of("M", 8664) == 8704
 
 
 def test_a_device_with_no_model_is_refused():

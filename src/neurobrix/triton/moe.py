@@ -120,14 +120,18 @@ def _choice_route_numpy(
     return weights, indices
 
 
+def _wrap_host_tensor(arr: np.ndarray, dtype: DType) -> Tensor:
+    """Wrap a contiguous NumPy array in a host-backed Tensor via the public CPU door."""
+    import nbxtensor
+    return nbxtensor.from_numpy(np.ascontiguousarray(arr), device="cpu", dtype=dtype)
+
+
 def _choice_route_cpu_tensor(gate_scores, top_k, norm_topk_prob, choice_routing, choice_bias):
     """Run choice-score routing on a CPU Tensor via NumPy and wrap results back as CPU Tensors."""
     logits_np = host_values(gate_scores).reshape(gate_scores.shape)
     bias_np = None if choice_bias is None else host_values(choice_bias).reshape(choice_bias.shape)
     w_np, i_np = _choice_route_numpy(logits_np, top_k, norm_topk_prob, choice_routing, bias_np)
-    w_t = Tensor.from_numpy(np.ascontiguousarray(w_np), dtype=DType.float32, device="cpu")
-    i_t = Tensor.from_numpy(np.ascontiguousarray(i_np), dtype=DType.int64, device="cpu")
-    return w_t, i_t
+    return _wrap_host_tensor(w_np, DType.float32), _wrap_host_tensor(i_np, DType.int64)
 
 
 def _device_choice_scores(logits, choice_routing: dict, choice_bias, target_device):

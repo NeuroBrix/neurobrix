@@ -46,8 +46,7 @@ _nbx_allocator.DeviceAllocator.malloc_host_pinned = staticmethod(malloc)
 
 E, H, F = 3, 5, 4
 src = np.arange(E * H * 2 * F, dtype=np.float32).reshape(E, H, 2 * F)
-slab = Tensor.empty_cpu((E, H, 2 * F), DType.float32)
-ctypes.memmove(slab.data_ptr(), src.ctypes.data, src.nbytes)
+slab = Tensor(src.ctypes.data, src.shape, tuple(st // src.itemsize for st in src.strides), DType.float32, device="cpu", device_idx=-1, base=src)
 
 def read(t):
     """The device copy's elements, read through its own strides."""
@@ -65,12 +64,12 @@ cases = {
     "contiguous expert": (slab.select(0, 1), src[1]),
 }
 for name, (view, want) in cases.items():
-    got = read(view.to_cuda(0))
+    got = read(view.to_device(0))
     assert np.array_equal(got, want), (name, got, want)
-    got = read(view.to_cuda_async(0))
+    got = read(view.to_device_async(0))
     assert np.array_equal(got, want), ("async", name, got, want)
     # to_cpu: the host re-pack (pinned) of a host view, the D2H's sibling copy
-    got = read(view.to_cpu(pinned=True))
+    got = read(view.to_host(pinned=True))
     assert np.array_equal(got, want), ("to_cpu", name, got, want)
     print("OK", name)
 assert slab.select(0, 0).t().spans_densely()
@@ -84,7 +83,7 @@ os._exit(0)          # the host buffers posing as device memory are not freed th
 def test_a_non_dense_view_crosses_as_its_own_elements():
     env = dict(os.environ)
     env.update({"CUDA_VISIBLE_DEVICES": "",
-                "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")})
+                "PYTHONPATH": os.pathsep.join([os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")] + [p for p in [os.environ.get("PYTHONPATH")] if p])})
     r = subprocess.run([sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True,
                        timeout=600)
     assert r.returncode == 0, (r.stdout[-1500:], r.stderr[-2500:])

@@ -141,7 +141,7 @@ def test_EVERY_op_failure_seam_goes_through_it():
         assert seams, f"no op-failure seam found in {path.name} — has it moved?"
         for pos in seams:
             window = text[pos:pos + 400]
-            assert "_oom_annotate" in window, (
+            assert "_oom_advice.annotate" in window, (
                 f"{path.name}: an op-failure seam near offset {pos} does not pass "
                 f"its message through _oom_annotate:\n{window[:220]}")
         assert "GPU malloc failed" not in text, (
@@ -155,8 +155,8 @@ def test_the_three_triton_seams_are_all_there():
 
     root = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
     triton = (root / "triton" / "sequence.py").read_text()
-    count = len([m for m in re.finditer(r'raise RuntimeError\(_oom_annotate\(', triton)])
+    count = len([m for m in re.finditer(r'raise RuntimeError\(_oom_advice\.annotate\(', triton)])
     assert count == 2, count
     # The third triton seam builds its message into `_msg` first, so it is counted
     # separately rather than pretending the shapes are uniform.
-    assert "_msg = _oom_annotate(" in triton and "raise RuntimeError(_msg)" in triton
+    assert "_msg = _oom_advice.annotate(" in triton and "raise RuntimeError(_msg)" in triton

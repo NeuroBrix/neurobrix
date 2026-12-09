@@ -19,7 +19,7 @@ pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a 
 
 
 def test_the_profile_declares_the_measured_unit():
-    from nbxtensor.ops._configs import active_vendor_profile
+    from nbxtensor.tuning import hardware_file as active_vendor_profile
     prof = active_vendor_profile()
     if not prof or "apple" not in str(prof.get("architecture", "")).lower():
         pytest.skip("this cell reads the ACTIVE Apple profile; not on Apple")

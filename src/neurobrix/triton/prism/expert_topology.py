@@ -124,7 +124,7 @@ def _tensor_bytes(tid: str, tensors: Dict[str, Any], sizes: Optional[Dict[str, A
             raise RuntimeError(f"ZERO FALLBACK: expert weight {tid!r} has a symbolic shape {t.get('shape')} "
                                "and no weights_index entry — its bytes cannot be read")
         n *= d
-    from nbxtensor.dtype import itemsize as _itemsize   # the one table (nbxtensor/dtype/dtypes.yml)
+    import nbxtensor.dtype.itemsize as _itemsize   # the one table (nbxtensor/dtype/dtypes.yml)
     try:
         width = _itemsize.itemsize(t.get("dtype"))
     except (KeyError, ValueError) as e:

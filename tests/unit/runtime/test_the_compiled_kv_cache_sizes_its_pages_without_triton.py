@@ -3,7 +3,7 @@ the PyTorch branch's own neurobrix/pytorch/tiling_sizes.py (torch- and triton-fr
 (the library's tiles, which the Triton branch reads, are the same values: tests/unit/tiling/
 test_the_pytorch_tiling_sizes_equal_the_librarys.py). Seen on 2026-11-02: the
 compiled TinyLlama failed in an environment with torch and no triton (`core/module/cache/factory.paged_params`
-imported `nbxtensor.ops.paged_decode_attn`, whose first line is `import triton`) — the benchmark's torch side runs
+imported `nbxtensor.ops.tiling_sizes`, whose first line is `import triton`) — the benchmark's torch side runs
 there."""
 import subprocess
 import sys
@@ -35,5 +35,5 @@ def test_the_compiled_paged_cache_params_import_no_triton():
 
 def test_the_kernel_module_reads_the_same_tiles():
     from nbxtensor.ops import tiling_sizes
-    from nbxtensor.ops.paged_decode_attn import PAGED_DECODE_TILE_CANDIDATES
+    from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES
     assert PAGED_DECODE_TILE_CANDIDATES is tiling_sizes.PAGED_DECODE_TILE_CANDIDATES

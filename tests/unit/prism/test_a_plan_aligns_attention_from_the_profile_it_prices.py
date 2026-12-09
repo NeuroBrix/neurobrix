@@ -17,15 +17,16 @@ import copy
 
 import pytest
 
-from nbxtensor.ops import _configs
+from nbxtensor import tuning
 from neurobrix.triton.dtype import profile_attention_operand_alignment
 from tests.unit.prism._pinned_machine import APPLE_M4_PRO, V100_16GB, profile
 
 
 @pytest.fixture(autouse=True)
-def no_card(monkeypatch):
+def no_card():
     """No card in force, whatever this host carries: the answer must come from the profile."""
-    monkeypatch.setattr(_configs, "active_vendor_profile", lambda: {})
+    with tuning.bind_hardware_file({}):
+        yield
 
 
 @pytest.mark.parametrize("spec", [V100_16GB, APPLE_M4_PRO], ids=["v100-16gb", "apple-m4-pro"])

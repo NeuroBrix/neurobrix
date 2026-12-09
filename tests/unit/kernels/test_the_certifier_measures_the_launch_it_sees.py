@@ -35,7 +35,8 @@ def test_the_launch_oracle_is_computed_from_the_launch_operands_not_the_whole(mo
     """A band of 8 rows out of a 64-row product: the oracle covers the 8 rows the launch carries."""
     import types
     from nbxtensor import Tensor
-    from nbxtensor.ops.matmul import matmul_kernel
+    from nbxtensor import tuning
+    matmul_kernel = tuning.autotuner("matmul")
     rng = np.random.default_rng(0)
     a = rng.standard_normal((64, 16)).astype(np.float32)
     b = rng.standard_normal((16, 32)).astype(np.float32)
@@ -76,8 +77,7 @@ def test_a_key_the_wrapper_streams_in_bands_is_certified_on_its_launches(monkeyp
     if _cuda_free_bytes() < (1 << 30):
         pytest.skip("needs a card with 1 GB free")
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay_cache"))
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
+    import nbxtensor
     from nbxtensor.ops import autotune_cache as atc
     monkeypatch.setattr(_nbx_linalg_wrappers, "_NBX_MM_MAX_OUTPUT_ELEMS", 4096)
     AC._bind_hardware_profile()
@@ -89,7 +89,7 @@ def test_a_key_the_wrapper_streams_in_bands_is_certified_on_its_launches(monkeyp
     tuner.run = lambda *a, **k: captured.setdefault("key", tuple(atc.key_of(tuner, a, k)))
     try:
         from nbxtensor import Tensor
-        _nbx_linalg_wrappers.mm(Tensor.from_numpy(np.ones((256, 16), np.float32)).to("cuda"),
+        nbxtensor.matmul(Tensor.from_numpy(np.ones((256, 16), np.float32)).to("cuda"),
              Tensor.from_numpy(np.ones((16, 32), np.float32)).to("cuda").to("float16"))
     finally:
         tuner.run = saved
@@ -109,8 +109,7 @@ def test_a_later_band_that_writes_nothing_is_REFUSED_not_counted(monkeypatch, tm
     if _cuda_free_bytes() < (1 << 30):
         pytest.skip("needs a card with 1 GB free")
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay_cache"))
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
+    import nbxtensor
     from nbxtensor.ops import autotune_cache as atc
     monkeypatch.setattr(_nbx_linalg_wrappers, "_NBX_MM_MAX_OUTPUT_ELEMS", 4096)
     AC._bind_hardware_profile()
@@ -121,7 +120,7 @@ def test_a_later_band_that_writes_nothing_is_REFUSED_not_counted(monkeypatch, tm
     tuner.run = lambda *a, **k: captured.setdefault("key", tuple(atc.key_of(tuner, a, k)))
     try:
         from nbxtensor import Tensor
-        _nbx_linalg_wrappers.mm(Tensor.from_numpy(np.ones((256, 16), np.float32)).to("cuda"),
+        nbxtensor.matmul(Tensor.from_numpy(np.ones((256, 16), np.float32)).to("cuda"),
              Tensor.from_numpy(np.ones((16, 32), np.float32)).to("cuda").to("float16"))
     finally:
         tuner.run = saved
@@ -154,15 +153,14 @@ def test_a_batched_key_with_a_bias_is_certified_by_its_synthesized_oracle(monkey
     AC._bind_hardware_profile()
     qual = "baddbmm"
     tuner = dict(atc._autotuners())[qual]
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
+    import nbxtensor
     from nbxtensor import Tensor
     captured = {}
     saved = tuner.run
     tuner.run = lambda *a, **k: captured.setdefault("key", tuple(atc.key_of(tuner, a, k)))
     try:
         B, M, N, K = 2, 64, 32, 16
-        _nbx_linalg_wrappers.baddbmm_wrapper(Tensor.from_numpy(np.ones((B, M, N), np.float32)).to("cuda"),
+        nbxtensor.baddbmm(Tensor.from_numpy(np.ones((B, M, N), np.float32)).to("cuda"),
                           Tensor.from_numpy(np.ones((B, M, K), np.float32)).to("cuda"),
                           Tensor.from_numpy(np.ones((B, K, N), np.float32)).to("cuda"))
     finally:

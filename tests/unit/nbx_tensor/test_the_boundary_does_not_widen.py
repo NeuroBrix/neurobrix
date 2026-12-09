@@ -23,7 +23,7 @@ NBX_TENSOR = Path(importlib.util.find_spec("nbxtensor").origin).parent / "tensor
 # Every engine-or-torch import nbx_tensor.py carried on 2026-09-14, by the scope
 # that carries it. Each is a debt of the separation; none may be joined by another.
 RECORDED: set = set()   # empty since nbx_tensor.py entered nbxtensor (M1, 2026-10-29): no engine or torch import left
-ALLOWED_ROOTS = {"triton", "numpy", "nbxtensor"}   # the library's own dependencies, and the library itself (its siblings)
+ALLOWED_ROOTS = {"triton", "numpy", "nbxtensor", "objc"}   # the library's own dependencies, and the library itself (its siblings)
 
 
 def boundary_imports(path: Path = NBX_TENSOR):

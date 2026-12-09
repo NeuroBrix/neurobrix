@@ -33,8 +33,8 @@ PROBE = r"""
 import sys
 # nothing imports yaml first: this is the cold order the engine really takes
 import neurobrix  # the application: nbxtensor's host services
-from nbxtensor.ops._configs import arch_smem_budget, active_vendor_profile
-arch_smem_budget()
+from nbxtensor.tuning import hardware_file as active_vendor_profile
+active_vendor_profile()
 p = active_vendor_profile()
 print("KEYS", len(p))
 print("VENDOR", p.get("_vendor", "<none>"))
@@ -52,8 +52,8 @@ def _run():
 def _has_profile():
     """Does this machine have a vendor profile at all? (Warm interpreter.)"""
     import yaml                                    # noqa: F401  (warm it first)
-    from nbxtensor.ops._configs import arch_smem_budget, active_vendor_profile
-    arch_smem_budget()
+    from nbxtensor.tuning import hardware_file as active_vendor_profile
+    active_vendor_profile()
     return bool(active_vendor_profile())
 
 

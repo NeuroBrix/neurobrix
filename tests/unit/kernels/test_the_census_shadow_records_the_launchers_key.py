@@ -23,13 +23,12 @@ SCRIPT = r'''
 import os
 from neurobrix.triton import census
 census.install()
+import nbxtensor
 from nbxtensor import Tensor; from nbxtensor.memory.allocator import DeviceAllocator as DA
-from nbxtensor.ops import wrappers as W
-import nbxtensor.ops.linalg_wrappers as _nbx_linalg_wrappers
 DA.device_synchronize()               # the shadow answers the whole driver surface
-a = Tensor.empty((19, 2048), "float16", 2)
-b = Tensor.empty((2048, 2048), "float16", 2)
-out = _nbx_linalg_wrappers.mm(a, b)
+a = nbxtensor.empty((19, 2048), dtype="float16", device=2)
+b = nbxtensor.empty((2048, 2048), dtype="float16", device=2)
+out = nbxtensor.matmul(a, b)
 print("OUT", tuple(out.shape), out.dtype)
 '''
 
@@ -69,7 +68,7 @@ def test_without_the_census_the_engine_is_not_a_shadow(tmp_path):
     launcher and the kernels' `run` are the engine's own."""
     script = r'''
 from neurobrix.kernels import census
-from nbxtensor.ops import wrappers  # defines the autotuned kernels
+from nbxtensor import tuning; tuning.autotuners()
 from nbxtensor.memory.allocator import DeviceAllocator as DA
 from nbxtensor.backend import launcher
 assert census.active() is False

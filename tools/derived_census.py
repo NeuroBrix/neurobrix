@@ -114,6 +114,7 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     cone's ops at each extent `census.bisect_extent` asks for — never at the build's value
     alone, which is one draw of the values the run computes."""
     from neurobrix.kernels import census as _census
+    from neurobrix.triton import census as _triton_census
     g = runtime_graph(model, comp)
     args = (model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_bytes, sdpa_min_rows,
             sdpa_max_chunks, unhandled, tiling, tiled_tf, decode_kv, frozenset(pins))
@@ -1187,11 +1188,17 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             if decode_kv is not None and not decode_kv.get("prefill") and Tq == 1:
                 # a cached decode step: the interceptor reads the paged cache (`kv_cache.intercept` ->
                 # `paged_kv_cache.decode`), its page derived as the session derives it (core/state/price)
+                from neurobrix.core.config.loader import get_vendor_config
                 from neurobrix.core.state.price import paged_cache_params
                 from nbxtensor.dtype.itemsize import itemsize as _nbx_itemsize
-                from nbxtensor.backend.device_files import in_force as _in_force
-                from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES as _tiles
-                _pt, _ = paged_cache_params(int(Hk), int(D), int(Dv), kd.name, (_in_force() or {}).get("memory"),
+                from nbxtensor.device import device_files
+                from nbxtensor import tuning as _tuning
+                _tiles = _tuning.tiling_sizes().PAGED_DECODE_TILE_CANDIDATES
+                _prof = device_files().in_force() or {}
+                _vmem = _prof.get("memory") or {}
+                if ("state_page_granule_bytes" not in _vmem or "async_release" not in _vmem) and _prof.get("_vendor") and _prof.get("_profile"):
+                    _vmem = get_vendor_config(_prof["_vendor"], _prof["_profile"]).get("memory")
+                _pt, _ = paged_cache_params(int(Hk), int(D), int(Dv), kd.name, _vmem,
                                             1 << 62, _tiles, _nbx_itemsize)  # the cache's bytes bound only a refusal
                 return LK.paged_decode_launches(H, Hk, Tk, D, Dv, q_vec, kd, _pt)
             route, rows = LK.sdpa_route(B, H, Tq, Tk, D, Dv, sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks,
@@ -2416,6 +2423,7 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
     """Every key class of every value-derived extent, by the census's own bisection
     (`census.bisect_extent`) over the derived keys — nothing runs."""
     from neurobrix.kernels import census as _census
+    from neurobrix.triton import census as _triton_census
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
     found = set()
     for name, lo, hi, chain in extent_sites(model, topo, defaults, plan, prompt, audio_path,
@@ -2512,17 +2520,24 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, graph_at, has_
       choose C (a turn running its own rows in one chunk crosses every length with every Tk: not derived, said below).
     - The record, for every candidate (`price.prefill_chunk_candidates`): the graph's keys at its rows (attention
       apart) and its attention at every Tk, each with its op count and the certified file dtype it is served from."""
+    from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state import price as P
     from neurobrix.kernels import census as _census
+    from neurobrix.triton import census as _triton_census
     from neurobrix.triton.kernels.autotune_certify import census_tuners
-    from nbxtensor.backend.device_files import in_force as _in_force
+    from nbxtensor.device import device_files
     from nbxtensor.dtype.itemsize import itemsize as _nbx_itemsize
-    from nbxtensor.ops import autotune_certified as AC
-    from nbxtensor.ops.tiling_sizes import PAGED_DECODE_TILE_CANDIDATES as _tiles
+    from nbxtensor import tuning as _tuning
+    AC = _tuning.certified()
+    _tiles = _tuning.tiling_sizes().PAGED_DECODE_TILE_CANDIDATES
+    _prof = device_files().in_force() or {}
+    _vmem = _prof.get("memory") or {}
+    if ("state_page_granule_bytes" not in _vmem or "async_release" not in _vmem) and _prof.get("_vendor") and _prof.get("_profile"):
+        _vmem = get_vendor_config(_prof["_vendor"], _prof["_profile"]).get("memory")
     kv = plan["kv_cache"]
     lm, feed, reach = session["lm"], session["feed"], int(session["reach"])
     page, _ = P.paged_cache_params(int(kv["num_kv_heads"]), int(kv["k_head_dim"]), int(kv["v_head_dim"]),
-                                   str(kv["dtype"]).replace("torch.", ""), (_in_force() or {}).get("memory"),
+                                   str(kv["dtype"]).replace("torch.", ""), _vmem,
                                    int(kv["memory_bytes"]), _tiles, _nbx_itemsize)
     pages = -(-reach // page)
     cont = {}
@@ -2594,12 +2609,13 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     items the derivation cannot place yet (`unhandled`, a Counter: a model with any is not derived)."""
     from neurobrix.triton.prism.loader import load_profile
     from nbxtensor.ops import autotune_certified as C
-    from neurobrix.triton import census as _census
+    from neurobrix.kernels import census as _census
+    from neurobrix.triton import census as _triton_census
     from types import SimpleNamespace
     a = SimpleNamespace(model=model, hardware=hardware, mode=mode)
     plan = plan_record(a.model, request, a.mode, a.hardware, rung)
     prof = load_profile(a.hardware)
-    _census._bind_target(a.hardware, None)     # the vendor ladders the keys are bucketed with
+    _triton_census._bind_target(a.hardware, None)     # the vendor ladders the keys are bucketed with
     P = None
     unhandled: collections.Counter = collections.Counter()
     derived = set()

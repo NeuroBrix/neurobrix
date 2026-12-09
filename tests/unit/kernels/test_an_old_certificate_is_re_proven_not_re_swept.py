@@ -35,13 +35,13 @@ def root(tmp_path, monkeypatch):
 
 def _matmul_key():
     from nbxtensor import Tensor
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
-    from nbxtensor.ops.matmul import matmul_kernel
+    import nbxtensor
+    from nbxtensor import tuning
+    matmul_kernel = tuning.autotuner("matmul")
     rng = np.random.default_rng(7)
     a = (rng.standard_normal((96, 64)) * 0.1).astype(np.float16)
     b = (rng.standard_normal((64, 80)) * 0.1).astype(np.float16)
-    key = _recorded_key(matmul_kernel, lambda: _nbx_linalg_wrappers.mm(Tensor.from_numpy(a), Tensor.from_numpy(b)))
+    key = _recorded_key(matmul_kernel, lambda: nbxtensor.matmul(Tensor.from_numpy(a), Tensor.from_numpy(b)))
     matmul_kernel.cache.pop(key, None)
     return matmul_kernel, key
 
@@ -49,7 +49,8 @@ def _matmul_key():
 def _certify_once(root, monkeypatch, stored_proof_backend):
     """One `certify(reprove_generator=True)` over a one-key census whose directory already holds the
     key under `stored_proof_backend`; returns (summary, entry after, benches counted)."""
-    from nbxtensor.ops.matmul import matmul_kernel
+    from nbxtensor import tuning
+    matmul_kernel = tuning.autotuner("matmul")
     qual = "matmul"
     tuner, key = _matmul_key()
     vendor, profile = C.active_profile()
@@ -100,7 +101,8 @@ def test_a_stored_configuration_that_fails_the_oracle_is_swept_and_the_reason_co
     membership gate; a configuration inside the space that computes wrongly is what a compiler change
     would produce — here the stored kwargs are replaced by ones the kernel's own configs do not carry, so
     the single-candidate re-prove cannot pass)."""
-    from nbxtensor.ops.matmul import matmul_kernel
+    from nbxtensor import tuning
+    matmul_kernel = tuning.autotuner("matmul")
     qual = "matmul"
     tuner, key = _matmul_key()
     vendor, profile = C.active_profile()
@@ -138,7 +140,8 @@ def test_a_drift_on_the_single_re_prove_timing_is_a_refusal_for_the_retry_never_
     """Inbox 60 and 65 together: a key is never certified on a drifting witness and never left without its
     retry — and a drift is not an oracle failure, so it must not open a sweep. Injection: the witness
     reads two values 30 % apart around the single timing."""
-    from nbxtensor.ops.matmul import matmul_kernel
+    from nbxtensor import tuning
+    matmul_kernel = tuning.autotuner("matmul")
     qual = "matmul"
     tuner, key = _matmul_key()
     vendor, profile = C.active_profile()

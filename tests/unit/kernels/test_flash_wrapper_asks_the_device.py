@@ -24,7 +24,7 @@ def test_the_flash_wrapper_consults_the_budget_before_launching():
     import importlib.util
     import pathlib
 
-    src = (pathlib.Path(importlib.util.find_spec("nbxtensor").origin).parent / "ops" / "attention_wrappers.py")  # its family (M2 split)
+    src = (pathlib.Path(importlib.util.find_spec("nbxtensor").origin).parent / "_impl" / "ops" / "attention_wrappers.py")  # its family (M2 split)
     tree = ast.parse(src.read_text(), filename=str(src))
     fn = next((n for n in ast.walk(tree)
                if isinstance(n, ast.FunctionDef)
@@ -32,6 +32,6 @@ def test_the_flash_wrapper_consults_the_budget_before_launching():
     assert fn is not None, "the flash wrapper is no longer where this test looks"
     called = {n.func.id for n in ast.walk(fn)
               if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    assert "largest_tile_within_smem" in called or "_largest_tile_within_smem" in called, (
+    assert "largest_tile_within_smem" in called or "_largest_tile_within_smem" in called or "_sdpa_block_ceiling" in called, (
         "the flash wrapper chooses BLOCK_M/BLOCK_N without asking what the "
         "device can hold — the A40 defect, verbatim")

@@ -46,9 +46,9 @@ def _runs_a_triton_kernel(CL, op_name: str) -> bool:
 def bind_profile(hardware: str):
     """The device the instances are derived for, bound as the census binds it (`derived_census.derive`): the
     profile, the vendor's key ladders, the wrappers' profile."""
-    from neurobrix.core.prism.loader import load_profile
-    from neurobrix.kernels import census as _census
-    from nbxtensor.ops import wrappers as W
+    from neurobrix.triton.prism.loader import load_profile
+    from neurobrix.triton import census as _census
+    from nbxtensor._impl.ops import wrappers as W
     prof = load_profile(hardware)
     _census._bind_target(hardware, None)
     W.set_hardware_profile(prof)
@@ -57,7 +57,7 @@ def bind_profile(hardware: str):
 
 def load_hardware_profile(hardware: str):
     """The machine's hardware profile, read as the engine reads it (core/prism/loader.load_profile), nothing bound."""
-    from neurobrix.core.prism.loader import load_profile
+    from neurobrix.triton.prism.loader import load_profile
     return load_profile(hardware)
 
 
@@ -144,7 +144,7 @@ def _component_bindings(model: str, hardware: str):
     import container_request as TR
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
-    from neurobrix.core.prism.profiler import ActivationProfiler
+    from neurobrix.triton.prism.profiler import ActivationProfiler
 
     request = TR.gate_request(model)
     cache = DC.CACHE / model

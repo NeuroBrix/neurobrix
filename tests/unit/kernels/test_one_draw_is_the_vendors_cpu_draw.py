@@ -19,7 +19,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nbxtensor.random.mt_randn import MT19937, mt_randn
+from nbxtensor.random.mt19937 import MT19937, mt_randn
 
 torch = pytest.importorskip("torch")
 

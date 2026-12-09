@@ -105,14 +105,14 @@ def test_a_ruled_key_is_drawn_at_its_bucket_top_on_the_unit_route(monkeypatch, p
     """(b): the key is drawn at the top of its bucket under the BOUND ladder, where the rule gives it to the unit, and
     the launch there has unit runs (the route `keep_ruled_unit` reads)."""
     from nbxtensor import DType
-    from nbxtensor.ops import _configs as K
+    from nbxtensor import tuning as K
     from nbxtensor.ops import autotune_bucket as B
     from nbxtensor.ops import autotune_harness as H
     from nbxtensor.ops import launch_keys as LK
-    monkeypatch.setattr(K, "_ACTIVE_PROFILE", dict(prof))
-    tile_m = max(int(r["block_m"]) for r in prof["matrix_unit"]["mm"])
-    top = B.bucket_of("M", tile_m + 1)
-    assert B.bucket_of("M", top) == top
-    key = (top, 256, 256, False, False, "fp16", "fp16", "fp16")
-    m = H.gemm_rows(key, ["fp16", "fp16", "fp16"], unit_keyed=True)
-    assert m == top and LK.matrix_unit_operands(DType.float16, DType.float16, m) is not None
+    with K.bind_hardware_file(dict(prof)):
+        tile_m = max(int(r["block_m"]) for r in prof["matrix_unit"]["mm"])
+        top = B.bucket_of("M", tile_m + 1)
+        assert B.bucket_of("M", top) == top
+        key = (top, 256, 256, False, False, "fp16", "fp16", "fp16")
+        m = H.gemm_rows(key, ["fp16", "fp16", "fp16"], unit_keyed=True)
+        assert m == top and LK.matrix_unit_operands(DType.float16, DType.float16, m) is not None

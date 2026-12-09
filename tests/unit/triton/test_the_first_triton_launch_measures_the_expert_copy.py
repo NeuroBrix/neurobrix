@@ -2,7 +2,7 @@
 supervisor 2026-11-03 10:32: the copy is 75-93 % of a mixture-of-experts decode's GPU time on the V100s): the profile's
 `measured.expert_copy` (block, warps), written by the Triton twin's `autodetect.ensure_measured_facts` (the PyTorch twin
 measures no Triton copy) from
-`nbxtensor.ops.moe_device_residency.measure_miss_copy`. What the store does with the fact — launch it, refuse without
+`nbxtensor.inspect.measure_miss_copy`. What the store does with the fact — launch it, refuse without
 it — is the library's test (`the library's tests/test_the_expert_slots_copy_with_the_measured_launch.py`). What this test
 would do if the code were wrong: a first launch that measures again what the profile carries, or never measures — RED;
 a unified device probed — RED. No card."""
@@ -17,7 +17,7 @@ def test_the_first_triton_launch_measures_the_copy_only_where_the_profile_has_no
     monkeypatch.setattr("neurobrix.core.config.loader.vendor_config_for_device",
                         lambda *a, **k: {"memory": {"triton_arena_activation_factor": 1.35}})
     probed = []
-    monkeypatch.setattr("nbxtensor.ops.moe_device_residency.measure_miss_copy", lambda *a, **k: probed.append(a) or {"block": 8192, "warps": 2, "gbps": 3.6,
+    monkeypatch.setattr("nbxtensor.inspect.measure_miss_copy", lambda *a, **k: probed.append(a) or {"block": 8192, "warps": 2, "gbps": 3.6,
                                                                                 "grid": {"8192x2": 3.6}})
     for carried, expect in (({"block": 4096, "warps": 4}, 0), (None, 1)):
         measured = {"source": "s", "vmm_chunk_bytes": 1, "gemv_gbps": {"triton": {}},   # the Triton engine's own
@@ -46,7 +46,7 @@ def test_a_unified_device_is_not_probed(monkeypatch, tmp_path):
     monkeypatch.setattr("neurobrix.core.config.loader.vendor_config_for_device",
                         lambda *a, **k: {"memory": {"triton_arena_activation_factor": 1.19}})
     probed = []
-    monkeypatch.setattr("nbxtensor.ops.moe_device_residency.measure_miss_copy", lambda *a, **k: probed.append(a) or {"block": 1, "warps": 1, "gbps": 1})
+    monkeypatch.setattr("nbxtensor.inspect.measure_miss_copy", lambda *a, **k: probed.append(a) or {"block": 1, "warps": 1, "gbps": 1})
     spec = {"id": "default-m", "devices": [{"index": 0, "brand": "apple", "architecture": "apple_silicon", "model": "M4",
                                             "unified_memory": True,
                                             "measured": {"source": "s", "vmm_chunk_bytes": 0, "gemv_gbps": {"triton": {}},

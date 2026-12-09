@@ -30,7 +30,8 @@ CONFIG = {"kwargs": {"BLOCK_M": 64, "BLOCK_N": 64, "BLOCK_K": 32, "GROUP_M": 8},
 
 @pytest.fixture
 def volta(monkeypatch):
-    bind_vendor_file(monkeypatch, "7.0", profile(V100_16GB))
+    with bind_vendor_file("7.0", profile(V100_16GB)):
+        yield
 
 
 def _entry(measured: bool):

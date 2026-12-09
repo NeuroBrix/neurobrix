@@ -29,7 +29,7 @@ def _library_imports(source: str) -> set:
 
 
 def test_the_engines_store_reaches_the_library_only_through_the_slot_store():
-    assert _library_imports(STORE.read_text()) == {"nbxtensor.memory.expert_slots"}
+    assert _library_imports(STORE.read_text()) == {"nbxtensor.memory"}
 
 
 def test_the_door_sees_a_store_that_allocates():

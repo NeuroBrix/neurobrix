@@ -86,7 +86,7 @@ def nbx_to_torch(tensor: 'Any'):
             f"allocator's pointer on a guess is how this crashed.")
 
     if shares_heap:
-        t = torch.empty(tensor.shape, dtype=nbx_dtype_to_torch(tensor.dtype),
+        t = torch.empty(tensor.shape, dtype=nbx_dtype_to_torch(tensor.nbx_dtype),
                         device=device)
         copy_to_address(tensor, t.data_ptr())   # C order into torch's buffer: the library's copy
         return t
@@ -99,7 +99,7 @@ def nbx_to_torch(tensor: 'Any'):
     # tensor would arrive as something torch cannot take — on the dtype most
     # of the hub runs in. `torch.frombuffer` knows bfloat16, so the bytes
     # are typed once, correctly, by the same table that named the device.
-    torch_dtype = nbx_dtype_to_torch(tensor.dtype)
+    torch_dtype = nbx_dtype_to_torch(tensor.nbx_dtype)
     if tensor.nbytes == 0:
         return torch.empty(tuple(tensor.shape), dtype=torch_dtype,
                            device=device)

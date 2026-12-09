@@ -64,19 +64,18 @@ def test_the_two_engines_take_the_same_decision():
 
 def test_the_launch_keys_read_the_profile_in_force(monkeypatch):
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.ops import _configs
-    from nbxtensor import DType
+    from nbxtensor import DType, tuning
     F16, F32 = DType.float16, DType.float32
     volta = _profile("nvidia/volta.yml")
-    monkeypatch.setattr(_configs, "active_vendor_profile", lambda: volta)
-    assert LK.sdpa_operand_dtypes(F16, F16, F32) == (F16, F16, F16, None)
+    with tuning.bind_hardware_file(volta):
+        assert LK.sdpa_operand_dtypes(F16, F16, F32) == (F16, F16, F16, None)
     wide = dict(volta, precision=dict(volta["precision"], attention_operands="widest"))
-    monkeypatch.setattr(_configs, "active_vendor_profile", lambda: wide)
-    assert LK.sdpa_operand_dtypes(F16, F16, F32) == (F32, F32, F32, None)
-    monkeypatch.setattr(_configs, "active_vendor_profile", lambda: {"architecture": "none"})
-    with pytest.raises(ValueError, match="precision.attention_operands"):
-        LK.sdpa_operand_dtypes(F16, F16, F32)
-    assert LK.sdpa_operand_dtypes(F16, F16, F16) == (F16, F16, F16, None)   # agreement asks nothing
+    with tuning.bind_hardware_file(wide):
+        assert LK.sdpa_operand_dtypes(F16, F16, F32) == (F32, F32, F32, None)
+    with tuning.bind_hardware_file({"architecture": "none"}):
+        with pytest.raises(ValueError, match="precision.attention_operands"):
+            LK.sdpa_operand_dtypes(F16, F16, F32)
+        assert LK.sdpa_operand_dtypes(F16, F16, F16) == (F16, F16, F16, None)   # agreement asks nothing
 
 
 def test_the_compiled_engine_aligns_from_its_hardware_profile():

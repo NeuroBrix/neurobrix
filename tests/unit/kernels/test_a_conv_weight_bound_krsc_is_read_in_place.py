@@ -35,17 +35,17 @@ def test_every_profile_states_its_conv_weight_layout_and_only_the_measured_arch_
 
 def test_the_layout_is_read_from_the_profile_and_a_profile_without_one_is_refused(monkeypatch):
     from nbxtensor.ops import launch_keys as LK
-    from nbxtensor.ops import _configs as K
-    monkeypatch.setattr(K, "active_vendor_profile", lambda: {"conv": {"weight_layout": "KRSC"}})
-    assert LK.conv_weight_layout() == "KRSC"
-    monkeypatch.setattr(K, "active_vendor_profile", lambda: {"flash": {}})
-    with pytest.raises(ValueError, match="weight_layout"):
-        LK.conv_weight_layout()
-    monkeypatch.setattr(K, "active_vendor_profile", lambda: {"conv": {"weight_layout": "KSRC"}})
-    with pytest.raises(ValueError, match="weight_layout"):
-        LK.conv_weight_layout()
-    monkeypatch.setattr(K, "active_vendor_profile", lambda: {})
-    assert LK.conv_weight_layout() == "KCRS"          # no profile: the container's own order
+    from nbxtensor import tuning
+    with tuning.bind_hardware_file({"conv": {"weight_layout": "KRSC"}}):
+        assert LK.conv_weight_layout() == "KRSC"
+    with tuning.bind_hardware_file({"flash": {}}):
+        with pytest.raises(ValueError, match="weight_layout"):
+            LK.conv_weight_layout()
+    with tuning.bind_hardware_file({"conv": {"weight_layout": "KSRC"}}):
+        with pytest.raises(ValueError, match="weight_layout"):
+            LK.conv_weight_layout()
+    with tuning.bind_hardware_file({}, exact=False):
+        assert LK.conv_weight_layout() == "KCRS"          # no profile: the container's own order
 
 
 @pytest.mark.parametrize("w_shape, groups, transposed, expected", [
@@ -106,13 +106,12 @@ def _dev_ok():
 ])
 def test_the_wrapper_reads_a_krsc_weight_in_place_and_gives_the_same_bytes(
         monkeypatch, N, C, H, W, K, kh, kw, groups, stride, pad):
-    from nbxtensor.ops import wrappers as Wr
-    from nbxtensor.ops import conv_wrappers as _nbx_conv_wrappers  # the family the moved names live in (M2 split)
+    import nbxtensor
     from nbxtensor import Tensor
     rng = np.random.default_rng(0)
     x = rng.standard_normal((N, C, H, W)).astype(np.float32)
     w = rng.standard_normal((K, C // groups, kh, kw)).astype(np.float32)
-    ref = _nbx_conv_wrappers.conv2d_wrapper(Tensor.from_numpy(x), Tensor.from_numpy(w),
+    ref = nbxtensor.conv2d(Tensor.from_numpy(x), Tensor.from_numpy(w),
                             stride=stride, padding=pad, groups=groups).numpy()
     wk = Tensor.from_numpy(np.ascontiguousarray(w.transpose(0, 2, 3, 1))).permute(0, 3, 1, 2)
     assert tuple(wk.shape) == w.shape and not wk.is_contiguous()
@@ -120,7 +119,7 @@ def test_the_wrapper_reads_a_krsc_weight_in_place_and_gives_the_same_bytes(
     real = type(wk).contiguous
     monkeypatch.setattr(type(wk), "contiguous",
                         lambda self: (copied.append(tuple(self.shape)), real(self))[1])
-    got = _nbx_conv_wrappers.conv2d_wrapper(Tensor.from_numpy(x), wk, stride=stride, padding=pad,
+    got = nbxtensor.conv2d(Tensor.from_numpy(x), wk, stride=stride, padding=pad,
                             groups=groups).numpy()
     assert w.shape not in copied                      # the weight was not copied back to KCRS
     assert np.array_equal(got, ref)

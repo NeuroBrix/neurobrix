@@ -23,6 +23,7 @@ import pytest
 
 SCRIPT = r'''
 from neurobrix.triton import census; census.install()
+import nbxtensor
 from nbxtensor import Tensor
 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
 E, F, H = 3, 4, 5
@@ -36,8 +37,8 @@ def attrs(in_axis, g_off, out_in_axis):
             "expert_gate_weight_ids": [], "expert_up_weight_ids": [], "expert_down_weight_ids": []}
 
 # granite: W_in [E, 2F, H] rows, W_out [E, H, F]
-w_in = Tensor.empty((E, 2 * F, H), "float16", 0)
-w_out = Tensor.empty((E, H, F), "float16", 0)
+w_in = nbxtensor.empty((E, 2 * F, H), dtype="float16", device=0)
+w_out = nbxtensor.empty((E, H, F), dtype="float16", device=0)
 for g_off in (0, F):
     gate, up, down = expert_weight_lists(attrs(1, g_off, 1), {"in": w_in, "out": w_out}.get)
     assert len(gate) == len(up) == len(down) == E
@@ -52,8 +53,8 @@ for g_off in (0, F):
 print("GRANITE OK")
 
 # Qwen3-VL (transformers 4.57): W_in [E, H, 2F] columns, W_out [E, F, H]
-w_in = Tensor.empty((E, H, 2 * F), "float16", 0)
-w_out = Tensor.empty((E, F, H), "float16", 0)
+w_in = nbxtensor.empty((E, H, 2 * F), dtype="float16", device=0)
+w_out = nbxtensor.empty((E, F, H), dtype="float16", device=0)
 for g_off in (0, F):
     gate, up, down = expert_weight_lists(attrs(0, g_off, 0), {"in": w_in, "out": w_out}.get)
     for e in range(E):

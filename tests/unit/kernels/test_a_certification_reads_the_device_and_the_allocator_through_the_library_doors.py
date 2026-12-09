@@ -20,11 +20,10 @@ def test_the_machine_s_target_is_the_device_door_s(monkeypatch):
 
 def test_the_certifying_card_is_the_device_door_s_current(monkeypatch):
     from nbxtensor import device
-    from nbxtensor.ops import wrappers as W
     from neurobrix.triton.kernels import autotune_certify as AC
     monkeypatch.setattr(device, "current", lambda: 1)
     cards = [SimpleNamespace(index=i, name=f"card{i}", memory_gb=16 * (i + 1)) for i in (0, 1)]
-    monkeypatch.setattr(W, "get_hardware_profile", lambda: SimpleNamespace(devices=cards))
+    monkeypatch.setattr(AC._policy, "compute", lambda: SimpleNamespace(hardware_profile=SimpleNamespace(devices=cards)))
     got = AC._read_certifying_device()
     assert got is not None and got["ordinal"] == 1
 

@@ -19,7 +19,7 @@ import nbxtensor.dtype.nbx_dtype as _nbx_dtype  # the module the moved names liv
 
 def _gpu():
     nbx = pytest.importorskip("nbxtensor.tensor")
-    empty, f32 = nbx.Tensor.empty, _nbx_dtype.DType.float32   # renamed symbols raise here
+    empty, f32 = nbx.empty, _nbx_dtype.DType.float32   # renamed symbols raise here
     try:
         empty((1,), f32, "cuda:0")
         return True

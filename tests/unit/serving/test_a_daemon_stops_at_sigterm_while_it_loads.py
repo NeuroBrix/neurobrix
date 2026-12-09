@@ -83,6 +83,7 @@ def _wait_for(path: Path, proc: subprocess.Popen, within_s: float) -> None:
 def test_a_sigterm_during_the_load_ends_the_daemon_promptly_and_says_so(scratch):
     started, finished, ready = scratch / "started", scratch / "finished", scratch / "ready.json"
     home = scratch / "home"
+    home.mkdir()
     env = {**os.environ, "NEUROBRIX_HOME": str(home), "NBX_SOCKET_PATH": str(scratch / "d.sock"),
            "CUDA_VISIBLE_DEVICES": ""}
     proc = subprocess.Popen([sys.executable, "-c", _CHILD, str(started), str(finished), str(ready), str(LOAD_S)],

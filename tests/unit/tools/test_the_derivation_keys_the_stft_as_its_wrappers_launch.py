@@ -33,12 +33,11 @@ def _the_bound_target_is_restored():
     """The binding is process state (`launcher._TARGET`, the active vendor profile): a test that
     binds a profile leaves the next test file the target it found."""
     from nbxtensor.backend import launcher
-    from nbxtensor.ops import _configs
-    target, active = getattr(launcher, "_TARGET", None), dict(_configs._ACTIVE_PROFILE)
-    yield
+    from nbxtensor import tuning
+    target = getattr(launcher, "_TARGET", None)
+    with tuning.bind_hardware_file(tuning.hardware_file() or {}):
+        yield
     launcher._TARGET = target
-    _configs._ACTIVE_PROFILE.clear()
-    _configs._ACTIVE_PROFILE.update(active)
 
 
 def _launches(kind, args, x_shape):

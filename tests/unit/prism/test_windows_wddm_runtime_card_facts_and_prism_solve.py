@@ -28,7 +28,7 @@ def _wddm_card(monkeypatch, branch, free_b, total_b, child_out, device_nvml=True
         from nbxtensor.memory.allocator import DeviceAllocator
         monkeypatch.setattr(pm.subprocess, "run", fake_run)
         monkeypatch.setattr(pm, "device_memory_info", used)
-        monkeypatch.setattr(DeviceAllocator, "mem_get_info", classmethod(lambda cls, d=None: (free_b, total_b)))
+        monkeypatch.setattr(DeviceAllocator, "_mem_get_info", classmethod(lambda cls, d=None: (free_b, total_b)))
         monkeypatch.setattr(pm, "process_device_bytes", lambda d: None)
         return
     import torch

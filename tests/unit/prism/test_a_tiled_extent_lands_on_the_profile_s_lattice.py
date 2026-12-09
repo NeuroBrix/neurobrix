@@ -37,13 +37,13 @@ class _Prof:
 def _lattice(monkeypatch, *vendor_docs):
     """The planned profile's devices carry `vendor_docs`; the PROCESS profile raises if read."""
     import neurobrix.core.config.loader as L
-    import nbxtensor.ops._configs as C
+    from nbxtensor import tuning as T
     docs = {f"arch{i}": d for i, d in enumerate(vendor_docs)}
     monkeypatch.setattr(L, "get_vendor_config", lambda brand, arch: docs[arch])
 
     def _process_profile():
         raise AssertionError("the planning process's profile was read")
-    monkeypatch.setattr(C, "active_vendor_profile", _process_profile)
+    monkeypatch.setattr(T, "hardware_file", _process_profile)
     s = S.PrismSolver.__new__(S.PrismSolver)
     s._planned_profile = _Prof(*docs)
     return s

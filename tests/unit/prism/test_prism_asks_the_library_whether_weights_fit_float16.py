@@ -53,7 +53,7 @@ def test_prism_imports_the_library_range_scan(side):
     expected = (
         ("neurobrix.nbx.safetensors_scan", "fp16_range_scan")
         if side == "pytorch"
-        else ("nbxtensor.io.safetensors", "fp16_range_scan")
+        else ("nbxtensor.io", "fp16_range_scan")
     )
     assert expected in imported
 

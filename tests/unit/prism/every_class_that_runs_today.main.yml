@@ -1,13 +1,7 @@
-# SHA-256 of what main (engine 9787ac25, library 50597afc) builds for each class that runs today
-# (tests/unit/prism/test_every_class_that_runs_today_builds_the_profile_it_built_before.py `fingerprints()`)
-# The vendor and active lines: recomputed on main 7d5231199, with the library of 1815 (nbxtensor 76bc541) and the hardware-facts change's named diffs stripped on both sides
-# (_DEAD_KEYS, _RESOLVED_ANEW in the test); nothing else of a class may move.
-# BY DESIGN (ORCH, 1815): vendor nvidia/ampere, vendor nvidia/hopper, active 8.0 and active 9.0 are main's figures with the four
-# Volta queue copies dropped (_VOLTA_COPIES_DELETED in the test), recomputed by the test's own functions on 589b81ef8
-# (ampere/hopper still stating them, the keys stripped) and equal to this tree's (the keys deleted). Volta is unchanged.
-# NAMED (ORCH 06/12, card 1877): vendor nvidia/volta, vendor apple/apple_m4_pro, active 7.0, active apple-m4-pro and the ten
-# shipped profiles on those cards are main's figures with measured.runtime_base_mb.compiled dropped (_DEAD_KEYS), recomputed by
-# the test's own functions on main 174ac264d and equal to this tree's (the key deleted from both vendor files).
+active 7.0: ad5d42da713e19c0d07a5b80f8ec8f9aaea6af0f21ebbc4f32513945adff0ad4
+active 8.0: e38c2408597c78a74f617953af75084f5b3fcc7d8f8d44ccdf59dc75052fe2c7
+active 9.0: 4ab9cc5f3652fb1f341a98891822ea73f64093ebe0d416e87ac9d1f762703d5f
+active apple-m4-pro: 7911f062faac9c42b2255124c947909c4d3cb6dc33f764dd4ad361882398b76e
 detected pytorch 10.0: bf489af56bcb45ef079d68cfeedd1957d1429ea1b43f179c91c6aa3da6b5e24d
 detected pytorch 10.3: 807970a3cc6c4987712c9c01be745e36d95c7f9fee986e7efdc3535db753f2ca
 detected pytorch 7.0: eaad2ace7e6a0ccdf526685b8451b3d6b2ec15d1e38d546d0f8eebe051c262b7
@@ -96,8 +90,3 @@ vendor nvidia/blackwell: b5f771291eeb9ed116fd92b25caa5a0613a93ac59e01917a413b998
 vendor nvidia/hopper: 55b88b28711b21c2cce0fafef44f7a4175ce7fb3b78369c37f6c9cbee6db263a
 vendor nvidia/turing: fc7bfad3013ea99448bc58080701a6d08f30ab7e199ba9c9f1fd71b121f70f3c
 vendor nvidia/volta: 77c2c9f9b1452639bde7b485bd81da61ba8d3e96c0c24cf6a34ed19d909049fe
-# the library's pick of the device in force (_ACTIVE_PROFILE), computed by `fingerprints()` on main 7d5231199 with the library of 1815 (nbxtensor 76bc541)
-active 7.0: 490146dc39d655215f27aac1d4263e68ea86000e3bce3d48e1f9e9c31e17edb2
-active 8.0: 02b760db534eedf3c367e793dd2182ccb35f68ae5fc80f8b1e70136f383741f8
-active 9.0: 8a62b350cd259fe83139b85ea58f464e905fcedb9dcb8e9d3404627cefdd8848
-active apple-m4-pro: 6dd03b1ac762ec850bef0b9ea6708a959dbab3079d682444c668a8e169e3fb6e

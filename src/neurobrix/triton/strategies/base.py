@@ -322,15 +322,15 @@ class ExecutionStrategy(ABC):
         """
         Transfer tensor to target device.
 
-        NBXTensor → NBXTensor.to_cuda(device_idx) (zero torch, uses
+        Tensor → Tensor.to(device) (zero torch, uses
         DeviceAllocator under the hood); a value of another type is
         returned unchanged.
 
         Args:
             tensor: Tensor to transfer (NBXTensor)
             target_device: Target device string (e.g., "cuda:0")
-            async_transfer: Use non-blocking transfer. NBXTensor.to_cuda
-                queues on the default stream synchronously.
+            async_transfer: Use non-blocking transfer. Tensor.to(...)
+                transfers synchronously.
 
         Returns:
             Tensor on target device (same type as input).
@@ -371,10 +371,10 @@ class ExecutionStrategy(ABC):
         """
         result = {}
         for key, value in tensors.items():
-            # NBXTensor (duck-typed: exposes to_cuda + _device). For single-GPU
+            # Library Tensor (duck-typed: exposes to_device + to_host). For single-GPU
             # (target == current device) transfer_tensor is a no-op
-            # (NBXTensor.to_cuda returns self).
-            if hasattr(value, 'to_cuda') and hasattr(value, '_device'):
+            # (Tensor.to_device returns self when already on device).
+            if hasattr(value, 'to_device') and hasattr(value, 'to_host'):
                 result[key] = self.transfer_tensor(value, target_device, async_transfer)
             elif isinstance(value, dict):
                 result[key] = self.transfer_dict(value, target_device, async_transfer)
@@ -399,7 +399,7 @@ class TritonStrategy(ExecutionStrategy):
     def transfer_tensor(self, tensor: Any, target_device: str, async_transfer: bool = False) -> Any:
         """An NBXTensor (or a quantized one: what moves itself) on `target_device`; anything else (a python scalar carried
         in an input dict) unchanged."""
-        return to_named_device(tensor, target_device) if hasattr(tensor, "to_cuda") and hasattr(tensor, "_device") \
+        return to_named_device(tensor, target_device) if (hasattr(tensor, "to_device") or hasattr(tensor, "to_cuda")) and hasattr(tensor, "_device") \
             else tensor
 
     def transfer_dict(

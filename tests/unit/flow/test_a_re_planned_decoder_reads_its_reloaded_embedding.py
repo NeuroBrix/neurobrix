@@ -84,7 +84,9 @@ def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
     monkeypatch.setattr(frontend, "postprocess_text_output_np", lambda *a: None)
     monkeypatch.setattr(cache, "open_decoder_cache", lambda *a: None)
     monkeypatch.setattr(topk, "log_topk", lambda *a: None)
+    import nbxtensor
     monkeypatch.setattr(flow, "Tensor", T)
+    monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: T((1, sum(t.shape[dim] for t in ts), ts[0].shape[-1])))
     monkeypatch.setattr(flow, "_effective_sampling", lambda ctx, d: ({}, set()))
     _sampling(monkeypatch, samplers, [1, 0])
     ctx = _ctx(AUDIO_STAGES, AUDIO_DEFAULTS)
@@ -143,7 +145,9 @@ def test_the_encoder_decoder_decoder_reads_the_reloaded_embedding(branch, monkey
     if branch == "triton":
         import neurobrix.triton.flow.encoder_decoder as flow
         run = Run(ctx, "dec", "embed", old, new, T())
+        import nbxtensor
         monkeypatch.setattr(flow, "Tensor", T)
+        monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: T((1, sum(t.shape[dim] for t in ts), ts[0].shape[-1])))
         monkeypatch.setattr(flow, "_nbx_device", SimpleNamespace(select=lambda i: None))
         monkeypatch.setattr(flow, "_get_embed_weight", lambda c, n: c.executors[n]._weights["embed"])
         monkeypatch.setattr(flow, "_get_component_output", lambda c, n: c.variable_resolver.resolved[f"{n}.output_0"])

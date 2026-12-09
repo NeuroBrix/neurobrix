@@ -95,14 +95,16 @@ def test_accelerator_index_matches_nbxtensor_across_edge_cases():
             self.moved.append(target)
             return ("pt_moved", target)
 
+    from types import SimpleNamespace
+
     class _TritonTensorDouble:
         def __init__(self):
-            self.is_cuda = False
+            self.device = SimpleNamespace(kind="cpu")
             self.moved = []
 
-        def to_cuda(self, index):
-            self.moved.append(index)
-            return ("tr_moved", index)
+        def to_device(self, target):
+            self.moved.append(target)
+            return ("tr_moved", target)
 
     pt_tensor = _TorchTensorDouble()
     assert pt_vp.to_device(pt_tensor, "cpu") is pt_tensor and pt_tensor.moved == []
@@ -111,9 +113,9 @@ def test_accelerator_index_matches_nbxtensor_across_edge_cases():
 
     tr_tensor = _TritonTensorDouble()
     assert tr_vp.to_device(tr_tensor, "cpu") is tr_tensor and tr_tensor.moved == []
-    assert tr_vp.to_device(tr_tensor, "cuda:2") == ("tr_moved", 2)
-    assert tr_vp.to_device(tr_tensor, "hip:3") == ("tr_moved", 3)
-    assert tr_tensor.moved == [2, 3]
+    assert tr_vp.to_device(tr_tensor, "cuda:2") == ("tr_moved", "cuda:2")
+    assert tr_vp.to_device(tr_tensor, "hip:3") == ("tr_moved", "hip:3")
+    assert tr_tensor.moved == ["cuda:2", "hip:3"]
 
 
 def test_memory_class_gb_matches_nbxtensor_device_facts_memory_gb():

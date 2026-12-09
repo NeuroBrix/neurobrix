@@ -78,7 +78,7 @@ def _gate_loop_state_finite(state: Any, step_idx: int, timestep: Any,
                    f"absmax {_np.abs(_f).max():.3f} ch-mean[:4] {_np.round(_f.mean(axis=_ax)[:4], 3).tolist()} "
                    f"ch-std[:4] {_np.round(_f.std(axis=_ax)[:4], 3).tolist()}")
 
-    if not isinstance(state, Tensor) or state.dtype not in _FLOAT_NBX_DTYPES:
+    if not isinstance(state, Tensor) or state.nbx_dtype not in _FLOAT_NBX_DTYPES:
         return
     if bool(nbxtensor.all(nbxtensor.isfinite(state)).item()):
         return

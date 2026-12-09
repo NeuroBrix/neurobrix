@@ -108,8 +108,6 @@ READ_WITH_A_DEFAULT: Tuple[Tuple[str, str, str], ...] = (
     ("memory.compiled_stream_driver_over_price", "neurobrix/pytorch/prism/solver.py:_stream_driver_limit",
      "a stream chunk priced at its tensors"),
     ("tiling.extent_lattice", "neurobrix/pytorch/prism/structure.py:tile_extent_lattice", "0: the extent as computed"),
-    ("pipelining.max_num_stages", "nbxtensor/ops/_configs.py:_safe_num_stages", "the Triton target's own cap"),
-    ("memory.max_shared_memory_per_block", "nbxtensor/ops/_configs.py:_profiles_for", "no tile filtering"),
     ("device_prefix", "neurobrix/core/config/loader.py:get_device_prefix", "cuda"),
     ("autotune_screen_max_bytes", "nbxtensor/backend/launcher.py:_screen_max_bytes",
      "the library's policy, the smallest stated size (a smaller screen screens fewer bytes, never a wrong result)"),

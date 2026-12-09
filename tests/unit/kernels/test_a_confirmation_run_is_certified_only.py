@@ -35,10 +35,9 @@ logging.basicConfig(stream=sys.stdout, level=logging.DEBUG, format="%(message)s"
 import neurobrix  # the application: nbxtensor's host services
 import nbxtensor.ops.linalg_wrappers as _nbx_linalg_wrappers
 from nbxtensor import Tensor
-from nbxtensor.ops import wrappers as W
 a = Tensor.empty((19, 2048), "float16", 0)
 b = Tensor.empty((2048, 2048), "float16", 0)
-out = _nbx_linalg_wrappers.mm(a, b)
+out = nbxtensor.matmul(a, b)
 print("OUT", tuple(out.shape))
 '''
 

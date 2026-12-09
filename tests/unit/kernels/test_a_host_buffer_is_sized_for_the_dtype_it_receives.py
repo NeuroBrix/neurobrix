@@ -61,11 +61,9 @@ def test_the_backing_map_has_an_entry_for_every_dtype_it_can_receive():
     is not a theoretical gap -- it is a wrong-sized allocation waiting for that
     dtype to arrive.
     """
-    import inspect
-    from nbxtensor import tensor as nt
+    from nbxtensor.dtype.nbx_dtype import _DTYPE_TYPESTR
 
-    src = inspect.getsource(nt.Tensor.empty_cpu)
-    missing = [d.name for d in DType if f"DType.{d.name}" not in src]
+    missing = [d.name for d in DType if d not in _DTYPE_TYPESTR]
     assert not missing, (
         f"empty_cpu's numpy backing map has no entry for {missing}; the "
         f"`.get(..., np.float32)` default will size the host buffer as float32 "

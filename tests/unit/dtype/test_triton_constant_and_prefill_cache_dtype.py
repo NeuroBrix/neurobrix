@@ -14,6 +14,7 @@ def test_triton_convert_constant_matches_compiled_constant_dtype():
     class _FakeTensor:
         def __init__(self, dt):
             self.nbx_dtype = dt
+            self.dtype = dt
 
         def to(self, target):
             return _FakeTensor(target)
@@ -39,6 +40,7 @@ def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
     class _FakeLoaded:
         def __init__(self, dt):
             self.nbx_dtype = dt
+            self.dtype = dt
 
         def to(self, target):
             return _FakeLoaded(target)
@@ -72,6 +74,7 @@ def test_triton_prefill_sdpa_aligns_qkv_to_cache_dtype(monkeypatch):
     class _FakeTensor:
         def __init__(self, dt, shape=(1, 4, 8, 64)):
             self._dtype = dt
+            self.dtype = dt
             self.shape = shape
 
         def to(self, dt):
@@ -93,11 +96,8 @@ def test_triton_prefill_sdpa_aligns_qkv_to_cache_dtype(monkeypatch):
         def prefill(self, layer_idx, k, v):
             seen["prefill"] = (layer_idx, k._dtype, v._dtype)
 
-    monkeypatch.setitem(
-        sys.modules,
-        "nbxtensor.ops.attention_wrappers",
-        SimpleNamespace(scaled_dot_product_attention_wrapper=_fake_sdpa),
-    )
+    import nbxtensor.nn.functional as _nf
+    monkeypatch.setattr(_nf, "scaled_dot_product_attention", _fake_sdpa)
     monkeypatch.setitem(
         sys.modules,
         "nbxtensor.memory.paged_kv",

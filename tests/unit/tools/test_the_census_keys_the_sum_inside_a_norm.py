@@ -29,12 +29,11 @@ T = lambda t: {"type": "tensor", "tensor_id": t}   # noqa: E731
 @pytest.fixture(autouse=True)
 def _the_bound_target_is_restored():
     from nbxtensor.backend import launcher
-    from nbxtensor.ops import _configs
-    target, active = getattr(launcher, "_TARGET", None), dict(_configs._ACTIVE_PROFILE)
-    yield
+    from nbxtensor import tuning
+    target = getattr(launcher, "_TARGET", None)
+    with tuning.bind_hardware_file(tuning.hardware_file() or {}):
+        yield
     launcher._TARGET = target
-    _configs._ACTIVE_PROFILE.clear()
-    _configs._ACTIVE_PROFILE.update(active)
 
 
 def test_a_norm_is_the_sum_of_its_input_over_its_dims():

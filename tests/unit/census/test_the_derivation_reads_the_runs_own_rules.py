@@ -29,12 +29,12 @@ def volta_profile(monkeypatch):
     alignment is the profile's (`precision.attention_operands`), read by the function the run calls."""
     import os
     import yaml
-    from nbxtensor.ops import _configs
+    from nbxtensor import tuning
     path = os.path.join(str(__import__("neurobrix.core.config.loader", fromlist=["CONFIG_ROOT"]).CONFIG_ROOT), "vendors", "nvidia", "volta.yml")
     from neurobrix.core.config.loader import vendor_file
     prof = vendor_file(path)                  # the device whole: engine file + library half
-    monkeypatch.setattr(_configs, "active_vendor_profile", lambda: prof)
-    return prof
+    with tuning.bind_hardware_file(prof):
+        yield prof
 
 
 def test_the_text_axis_is_finalized_as_the_handler_finalizes_it():
@@ -138,7 +138,7 @@ def test_the_torch_fused_upsample_conv_equals_upsample_then_conv(sh, kh):
     the upsampled extent: equal to upsample-then-conv at stride 1 and 2 (the halo rounded to whole
     strides, 2026-09-29). Injection: the halo left unrounded -> the stride-2 case, RED."""
     torch = pytest.importorskip("torch")
-    from nbxtensor.ops.fused_upsample_conv import FusionUpsampleProxy
+    from neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch import FusionUpsampleProxy
     from neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch import _fused_upsample_conv2d_torch
     g = torch.Generator().manual_seed(2)
     x = torch.randn(1, 3, 13, 7, generator=g, dtype=torch.float64)

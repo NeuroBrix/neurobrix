@@ -31,18 +31,17 @@ PROBE = textwrap.dedent("""
     import json, os
     from neurobrix.triton import census
     census.install(hardware="v100-16g")      # a committed V100 profile (Tesla V100-SXM2-16GB, 7.0), as the run names it
+    import nbxtensor
     from nbxtensor import Tensor
-    from nbxtensor.ops import wrappers as W
-    import nbxtensor.ops.conv_wrappers as _nbx_conv_wrappers
-    from nbxtensor.ops import matrix_units as MU
-    MU.matrix_unit = W._matrix_unit = lambda: {}     # the tl.dot convolution's keys (the unit's have none)
-    x1 = Tensor.empty((1, 64, 1, 4021), "float16", 0)
-    w1 = Tensor.empty((64, 64, 1, 3), "float16", 0)
-    _nbx_conv_wrappers.conv2d_wrapper(x1, w1, None, (1, 1), (0, 1), (1, 1), False, 0, 1)
-    wd = Tensor.empty((64, 1, 1, 3), "float16", 0)
-    _nbx_conv_wrappers.conv2d_wrapper(x1, wd, None, (1, 1), (0, 1), (1, 1), False, 0, 64)
-    x2 = Tensor.empty((1, 64, 37, 4021), "float16", 0)
-    _nbx_conv_wrappers.conv2d_wrapper(x2, w1, None, (1, 1), (0, 1), (1, 1), False, 0, 1)
+    from nbxtensor import tuning as _tu
+    _tu_ctx = _tu.without_matrix_unit(); _tu_ctx.__enter__()
+    x1 = nbxtensor.empty((1, 64, 1, 4021), dtype="float16", device=0)
+    w1 = nbxtensor.empty((64, 64, 1, 3), dtype="float16", device=0)
+    nbxtensor.conv2d(x1, w1, None, (1, 1), (0, 1), (1, 1), 1)
+    wd = nbxtensor.empty((64, 1, 1, 3), dtype="float16", device=0)
+    nbxtensor.conv2d(x1, wd, None, (1, 1), (0, 1), (1, 1), 64)
+    x2 = nbxtensor.empty((1, 64, 37, 4021), dtype="float16", device=0)
+    nbxtensor.conv2d(x2, w1, None, (1, 1), (0, 1), (1, 1), 1)
     print("DONE")
 """)
 

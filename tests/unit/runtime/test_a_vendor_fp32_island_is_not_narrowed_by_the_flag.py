@@ -80,11 +80,11 @@ def _same(*args, **kwargs):
 
 @pytest.fixture
 def flag():
-    from nbxtensor.ops import wrappers as _w
-    prev = _w.get_activations_fp16_safe()
-    _w.set_activations_fp16_safe(True)
+    from nbxtensor.dtype import policy as _dp
+    prev = _dp.compute().activations_fp16_safe
+    _dp.set_compute(activations_fp16_safe=True)
     yield
-    _w.set_activations_fp16_safe(prev)
+    _dp.set_compute(activations_fp16_safe=prev)
 
 
 def _out(op, built, narrow=()):

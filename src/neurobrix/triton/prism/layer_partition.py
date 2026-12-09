@@ -40,7 +40,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
-from nbxtensor.dtype import itemsize as _itemsize
+import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel as _numel
 
 

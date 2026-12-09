@@ -1,51 +1,274 @@
 {
- "measured": "2026-11-10, main 84652bf6b: the limits are each package's 95th percentile that day (tools/brick_ratchet.py --stats); nbxtensor 36 -> 35 on 2026-11-12 (its p95 fell when the certification harness came in as short bricks); neurobrix 64 -> 62 on 2026-11-22 at 1834306d4, its measured p95 (the supervisor's ruling of 23:00: the 16 functions of 63-64 lines then outside the baseline were written into it at their measured size, by hand, down only)",
- "packages": {
-  "neurobrix": {"root": "src/neurobrix", "top": "neurobrix", "max_code_lines": 62, "max_depth": 4}
- },
- "max_module_code_lines": 1500,
- "direction": [
-  {"in": "src/neurobrix/core/", "never": ["neurobrix.cli", "neurobrix.serving"], "why": "the engine's core never knows its doors"},
-  {"in": "src/neurobrix/pytorch/prism/", "never": ["neurobrix.cli", "neurobrix.serving"], "why": "the engine's core never knows its doors (Prism, out of core/ since 23/11/2026: its rules go with it)"},
-  {"in": "src/neurobrix/triton/prism/", "never": ["neurobrix.cli", "neurobrix.serving"], "why": "the engine's core never knows its doors (Prism, out of core/ since 23/11/2026: its rules go with it)"},
-  {"in": "src/neurobrix/triton/", "never": ["neurobrix.cli", "neurobrix.serving", "torch"], "why": "the Triton branch never knows the doors, and is torch-free (R33)"},
-  {"in": "src/neurobrix/kernels/", "never": ["neurobrix.cli", "neurobrix.serving", "torch"], "why": "kernels are torch-free (R33)"},
-  {"in": "src/neurobrix/pytorch/", "never": ["neurobrix.triton", "neurobrix.kernels", "nbxtensor"], "why": "the PyTorch branch never imports the Triton branch, kernels, or nbxtensor (R34)"},
-  {"in": "src/neurobrix/pytorch/prism/", "never": ["neurobrix.core.flow", "neurobrix.triton.flow", "neurobrix.core.runtime.graph", "neurobrix.triton.sequence"], "why": "the planner decides; it never reaches into what executes"},
-  {"in": "src/neurobrix/triton/prism/", "never": ["neurobrix.core.flow", "neurobrix.triton.flow", "neurobrix.core.runtime.graph", "neurobrix.triton.sequence"], "why": "the planner decides; it never reaches into what executes"},
-  {"in": "src/neurobrix/core/", "never": ["triton", "nbxtensor.memory.allocator", "nbxtensor.memory.arena", "nbxtensor.memory.memory_pool", "nbxtensor.memory.pool", "nbxtensor.memory.pages", "nbxtensor.memory.paged_kv", "nbxtensor.memory.kv_host_pages", "nbxtensor.memory.slab", "nbxtensor.memory.vmm", "nbxtensor.memory.device_memory", "nbxtensor.memory.device_transfer", "nbxtensor.memory.pointer_tables", "nbxtensor.memory.shadow", "nbxtensor.memory.metal", "nbxtensor.backend.launcher", "nbxtensor.backend.replay_graph", "nbxtensor.backend.runtime", "nbxtensor.backend.level_zero_driver", "nbxtensor.backend.metal_device", "nbxtensor.backend.triton_ext_driver"], "why": "the engine's core keeps policy and computes with torch; it never imports the library's tensor mechanics (allocator, arenas, pools, copies, launches, replay) directly (owner rule 2026-11-12)"},
-  {"in": "src/neurobrix/pytorch/prism/", "never": ["triton", "nbxtensor.memory.allocator", "nbxtensor.memory.arena", "nbxtensor.memory.memory_pool", "nbxtensor.memory.pool", "nbxtensor.memory.pages", "nbxtensor.memory.paged_kv", "nbxtensor.memory.kv_host_pages", "nbxtensor.memory.slab", "nbxtensor.memory.vmm", "nbxtensor.memory.device_memory", "nbxtensor.memory.device_transfer", "nbxtensor.memory.pointer_tables", "nbxtensor.memory.shadow", "nbxtensor.memory.metal", "nbxtensor.backend.launcher", "nbxtensor.backend.replay_graph", "nbxtensor.backend.runtime", "nbxtensor.backend.level_zero_driver", "nbxtensor.backend.metal_device", "nbxtensor.backend.triton_ext_driver"], "why": "the engine's core keeps policy and computes with torch; it never imports the library's tensor mechanics (allocator, arenas, pools, copies, launches, replay) directly (owner rule 2026-11-12) (Prism, out of core/ since 23/11/2026: its rules go with it)"},
-  {"in": "src/neurobrix/triton/prism/", "never": ["triton", "nbxtensor.memory.allocator", "nbxtensor.memory.arena", "nbxtensor.memory.memory_pool", "nbxtensor.memory.pool", "nbxtensor.memory.pages", "nbxtensor.memory.paged_kv", "nbxtensor.memory.kv_host_pages", "nbxtensor.memory.slab", "nbxtensor.memory.vmm", "nbxtensor.memory.device_memory", "nbxtensor.memory.device_transfer", "nbxtensor.memory.pointer_tables", "nbxtensor.memory.shadow", "nbxtensor.memory.metal", "nbxtensor.backend.launcher", "nbxtensor.backend.replay_graph", "nbxtensor.backend.runtime", "nbxtensor.backend.level_zero_driver", "nbxtensor.backend.metal_device", "nbxtensor.backend.triton_ext_driver"], "why": "the engine's core keeps policy and computes with torch; it never imports the library's tensor mechanics (allocator, arenas, pools, copies, launches, replay) directly (owner rule 2026-11-12) (Prism, out of core/ since 23/11/2026: its rules go with it)"}
- ],
- "tensor_logic": {
-  "why": "Owner rule 2026-11-12: nbxtensor is the ecosystem's torch. Everything that touches tensors or follows torch's logic (tensors, device, memory, arenas, copies, compute kernels, replay, the experts store's tensor side) lives in nbxtensor, never in the engine; the engine keeps policy. Per engine file, the count of the hits below only goes down; a file that has none gains none. The PyTorch engine's torch calls are not counted: torch is its library.",
-  "how": "Read with the AST, never as text: a comment, a docstring or a string is no hit. An imported name is resolved through its import (`import ctypes as _ct`, `from x import Y as Z`). Kinds: `names` = every use of a dotted name matching a pattern (fnmatch, `*` crosses dots; the name itself or any attribute under it); `methods` = a call `x.m(...)` on any receiver; `attribute_tails` = an attribute chain ending so on an object (`a.ctypes.data`); `driver_call` = a called identifier matching the regex; `launch` = a call `k[g](...)` whose subscript is a tuple, a lambda or a name in `grid_names`, or whose `k` ends in `kernel_suffix`; `arena_receiver` = a call `r.m(...)` whose receiver's last name matches the regex. A methods, driver or arena hit is not counted when its receiver is reached from `torch_library` or through one of `torch_only_attributes`, or is a local name assigned from such an expression, or when the call is an argument of a torch call.",
-  "packages": ["neurobrix"],
-  "names": {
-   "the library's allocator, arenas and pools": ["nbxtensor.*.DeviceAllocator", "nbxtensor.*.ComponentArena", "nbxtensor.*.HostPinnedArena", "nbxtensor.*.Arena", "nbxtensor.*.SlabAllocator", "nbxtensor.*.SegmentPool", "nbxtensor.*.PagePool", "nbxtensor.*.HostPagePool", "nbxtensor.memory.vmm", "nbxtensor.memory.slab", "nbxtensor.memory.pointer_tables", "nbxtensor.memory.shadow", "nbxtensor.backend.launcher", "nbxtensor.backend.replay_graph"],
-   "ctypes pointers and buffers": ["ctypes.c_void_p", "ctypes.c_char_p", "ctypes.c_char", "ctypes.addressof", "ctypes.cast", "ctypes.memmove", "ctypes.memset", "ctypes.string_at", "ctypes.wstring_at", "ctypes.create_string_buffer"],
-   "kernel definitions": ["triton.jit", "triton.autotune", "triton.heuristics"]
+  "measured": "2026-11-10, main 84652bf6b: the limits are each package's 95th percentile that day (tools/brick_ratchet.py --stats); nbxtensor 36 -> 35 on 2026-11-12 (its p95 fell when the certification harness came in as short bricks); neurobrix 64 -> 62 on 2026-11-22 at 1834306d4, its measured p95 (the supervisor's ruling of 23:00: the 16 functions of 63-64 lines then outside the baseline were written into it at their measured size, by hand, down only)",
+  "packages": {
+    "neurobrix": {
+      "root": "src/neurobrix",
+      "top": "neurobrix",
+      "max_code_lines": 62,
+      "max_depth": 4
+    }
   },
-  "methods": {"raw copies and pointers": ["memcpy", "memcpy_async", "memset", "memset_cuda", "memmove", "data_ptr", "from_raw", "from_address", "from_buffer", "from_buffer_copy"]},
-  "attribute_tails": {"array buffer addresses": ["ctypes.data", "ctypes.data_as"]},
-  "driver_call": {"driver calls": "^(cu|cuda|hip|hsa|ze|nvrtc)[A-Z]"},
-  "launch": {"kernel launches": {"grid_names": ["grid"], "kernel_suffix": "_kernel"}},
-  "arena_receiver": {"arena calls": "(?i)arena$"},
-  "torch_library": ["torch"],
-  "torch_only_attributes": ["untyped_storage"],
-  "justified": [
-   {"path": "src/neurobrix/pytorch/prism/autodetect.py", "what": "ctypes.create_string_buffer", "count": 1,
-    "reason": "hardware detection, not tensor work: the buffer Windows' GetLogicalProcessorInformationEx fills with the cores' efficiency classes, for the machine profile (Orchestrateur 2026-11-13 04:00, (d))"},
-   {"path": "src/neurobrix/triton/kernels/__init__.py", "what": "nbxtensor.backend.launcher.install", "count": 1,
-    "reason": "one call into nbxtensor's public launcher API at import; the engine holds no launcher state (Orchestrateur 2026-11-13 04:00, (d))"},
-   {"path": "src/neurobrix/cli/commands/run.py", "what": "nbxtensor.backend.launcher.prewarm_compiler", "count": 1,
-    "reason": "one call into nbxtensor's public launcher API at run start; the engine drives no compiler (Orchestrateur 2026-11-13 04:00, (d))"},
-   {"path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py", "what": "_arena.clear_intermediates(", "count": 1,
-    "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"},
-   {"path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py", "what": "_arena.clear_inputs(", "count": 1,
-    "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"},
-   {"path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py", "what": "_arena.clear_all(", "count": 1,
-    "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"}
-  ]
- }
+  "max_module_code_lines": 1500,
+  "direction": [
+    {
+      "in": "src/neurobrix/core/",
+      "never": [
+        "neurobrix.cli",
+        "neurobrix.serving"
+      ],
+      "why": "the engine's core never knows its doors"
+    },
+    {
+      "in": "src/neurobrix/pytorch/prism/",
+      "never": [
+        "neurobrix.cli",
+        "neurobrix.serving"
+      ],
+      "why": "the engine's core never knows its doors (Prism, out of core/ since 23/11/2026: its rules go with it)"
+    },
+    {
+      "in": "src/neurobrix/triton/prism/",
+      "never": [
+        "neurobrix.cli",
+        "neurobrix.serving"
+      ],
+      "why": "the engine's core never knows its doors (Prism, out of core/ since 23/11/2026: its rules go with it)"
+    },
+    {
+      "in": "src/neurobrix/triton/",
+      "never": [
+        "neurobrix.cli",
+        "neurobrix.serving",
+        "torch"
+      ],
+      "why": "the Triton branch never knows the doors, and is torch-free (R33)"
+    },
+    {
+      "in": "src/neurobrix/kernels/",
+      "never": [
+        "neurobrix.cli",
+        "neurobrix.serving",
+        "torch"
+      ],
+      "why": "kernels are torch-free (R33)"
+    },
+    {
+      "in": "src/neurobrix/pytorch/",
+      "never": [
+        "neurobrix.triton",
+        "neurobrix.kernels",
+        "nbxtensor"
+      ],
+      "why": "the PyTorch branch never imports the Triton branch, kernels, or nbxtensor (R34)"
+    },
+    {
+      "in": "src/neurobrix/pytorch/prism/",
+      "never": [
+        "neurobrix.core.flow",
+        "neurobrix.triton.flow",
+        "neurobrix.core.runtime.graph",
+        "neurobrix.triton.sequence"
+      ],
+      "why": "the planner decides; it never reaches into what executes"
+    },
+    {
+      "in": "src/neurobrix/triton/prism/",
+      "never": [
+        "neurobrix.core.flow",
+        "neurobrix.triton.flow",
+        "neurobrix.core.runtime.graph",
+        "neurobrix.triton.sequence"
+      ],
+      "why": "the planner decides; it never reaches into what executes"
+    },
+    {
+      "in": "src/neurobrix/core/",
+      "never": [
+        "triton",
+        "nbxtensor.memory.allocator",
+        "nbxtensor.memory.arena",
+        "nbxtensor.memory.memory_pool",
+        "nbxtensor.memory.pool",
+        "nbxtensor.memory.pages",
+        "nbxtensor.memory.paged_kv",
+        "nbxtensor.memory.kv_host_pages",
+        "nbxtensor.memory.slab",
+        "nbxtensor.memory.vmm",
+        "nbxtensor.memory.device_memory",
+        "nbxtensor.memory.device_transfer",
+        "nbxtensor.memory.pointer_tables",
+        "nbxtensor.memory.shadow",
+        "nbxtensor.memory.metal",
+        "nbxtensor.backend.launcher",
+        "nbxtensor.backend.replay_graph",
+        "nbxtensor.backend.runtime",
+        "nbxtensor.backend.level_zero_driver",
+        "nbxtensor.backend.metal_device",
+        "nbxtensor.backend.triton_ext_driver"
+      ],
+      "why": "the engine's core keeps policy and computes with torch; it never imports the library's tensor mechanics (allocator, arenas, pools, copies, launches, replay) directly (owner rule 2026-11-12)"
+    },
+    {
+      "in": "src/neurobrix/pytorch/prism/",
+      "never": [
+        "triton",
+        "nbxtensor.memory.allocator",
+        "nbxtensor.memory.arena",
+        "nbxtensor.memory.memory_pool",
+        "nbxtensor.memory.pool",
+        "nbxtensor.memory.pages",
+        "nbxtensor.memory.paged_kv",
+        "nbxtensor.memory.kv_host_pages",
+        "nbxtensor.memory.slab",
+        "nbxtensor.memory.vmm",
+        "nbxtensor.memory.device_memory",
+        "nbxtensor.memory.device_transfer",
+        "nbxtensor.memory.pointer_tables",
+        "nbxtensor.memory.shadow",
+        "nbxtensor.memory.metal",
+        "nbxtensor.backend.launcher",
+        "nbxtensor.backend.replay_graph",
+        "nbxtensor.backend.runtime",
+        "nbxtensor.backend.level_zero_driver",
+        "nbxtensor.backend.metal_device",
+        "nbxtensor.backend.triton_ext_driver"
+      ],
+      "why": "the engine's core keeps policy and computes with torch; it never imports the library's tensor mechanics (allocator, arenas, pools, copies, launches, replay) directly (owner rule 2026-11-12) (Prism, out of core/ since 23/11/2026: its rules go with it)"
+    },
+    {
+      "in": "src/neurobrix/triton/prism/",
+      "never": [
+        "triton",
+        "nbxtensor.memory.allocator",
+        "nbxtensor.memory.arena",
+        "nbxtensor.memory.memory_pool",
+        "nbxtensor.memory.pool",
+        "nbxtensor.memory.pages",
+        "nbxtensor.memory.paged_kv",
+        "nbxtensor.memory.kv_host_pages",
+        "nbxtensor.memory.slab",
+        "nbxtensor.memory.vmm",
+        "nbxtensor.memory.device_memory",
+        "nbxtensor.memory.device_transfer",
+        "nbxtensor.memory.pointer_tables",
+        "nbxtensor.memory.shadow",
+        "nbxtensor.memory.metal",
+        "nbxtensor.backend.launcher",
+        "nbxtensor.backend.replay_graph",
+        "nbxtensor.backend.runtime",
+        "nbxtensor.backend.level_zero_driver",
+        "nbxtensor.backend.metal_device",
+        "nbxtensor.backend.triton_ext_driver"
+      ],
+      "why": "the engine's core keeps policy and computes with torch; it never imports the library's tensor mechanics (allocator, arenas, pools, copies, launches, replay) directly (owner rule 2026-11-12) (Prism, out of core/ since 23/11/2026: its rules go with it)"
+    }
+  ],
+  "tensor_logic": {
+    "why": "Owner rule 2026-11-12: nbxtensor is the ecosystem's torch. Everything that touches tensors or follows torch's logic (tensors, device, memory, arenas, copies, compute kernels, replay, the experts store's tensor side) lives in nbxtensor, never in the engine; the engine keeps policy. Per engine file, the count of the hits below only goes down; a file that has none gains none. The PyTorch engine's torch calls are not counted: torch is its library.",
+    "how": "Read with the AST, never as text: a comment, a docstring or a string is no hit. An imported name is resolved through its import (`import ctypes as _ct`, `from x import Y as Z`). Kinds: `names` = every use of a dotted name matching a pattern (fnmatch, `*` crosses dots; the name itself or any attribute under it); `methods` = a call `x.m(...)` on any receiver; `attribute_tails` = an attribute chain ending so on an object (`a.ctypes.data`); `driver_call` = a called identifier matching the regex; `launch` = a call `k[g](...)` whose subscript is a tuple, a lambda or a name in `grid_names`, or whose `k` ends in `kernel_suffix`; `arena_receiver` = a call `r.m(...)` whose receiver's last name matches the regex. A methods, driver or arena hit is not counted when its receiver is reached from `torch_library` or through one of `torch_only_attributes`, or is a local name assigned from such an expression, or when the call is an argument of a torch call.",
+    "packages": [
+      "neurobrix"
+    ],
+    "names": {
+      "the library's allocator, arenas and pools": [
+        "nbxtensor.*.DeviceAllocator",
+        "nbxtensor.*.ComponentArena",
+        "nbxtensor.*.HostPinnedArena",
+        "nbxtensor.*.Arena",
+        "nbxtensor.*.SlabAllocator",
+        "nbxtensor.*.SegmentPool",
+        "nbxtensor.*.PagePool",
+        "nbxtensor.*.HostPagePool",
+        "nbxtensor.memory.vmm",
+        "nbxtensor.memory.slab",
+        "nbxtensor.memory.pointer_tables",
+        "nbxtensor.memory.shadow",
+        "nbxtensor.backend.launcher",
+        "nbxtensor.backend.replay_graph"
+      ],
+      "ctypes pointers and buffers": [
+        "ctypes.c_void_p",
+        "ctypes.c_char_p",
+        "ctypes.c_char",
+        "ctypes.addressof",
+        "ctypes.cast",
+        "ctypes.memmove",
+        "ctypes.memset",
+        "ctypes.string_at",
+        "ctypes.wstring_at",
+        "ctypes.create_string_buffer"
+      ],
+      "kernel definitions": [
+        "triton.jit",
+        "triton.autotune",
+        "triton.heuristics"
+      ]
+    },
+    "methods": {
+      "raw copies and pointers": [
+        "memcpy",
+        "memcpy_async",
+        "memset",
+        "memset_cuda",
+        "memmove",
+        "data_ptr",
+        "from_raw",
+        "from_address",
+        "from_buffer",
+        "from_buffer_copy"
+      ]
+    },
+    "attribute_tails": {
+      "array buffer addresses": [
+        "ctypes.data",
+        "ctypes.data_as"
+      ]
+    },
+    "driver_call": {
+      "driver calls": "^(cu|cuda|hip|hsa|ze|nvrtc)[A-Z]"
+    },
+    "launch": {
+      "kernel launches": {
+        "grid_names": [
+          "grid"
+        ],
+        "kernel_suffix": "_kernel"
+      }
+    },
+    "arena_receiver": {
+      "arena calls": "(?i)arena$"
+    },
+    "torch_library": [
+      "torch"
+    ],
+    "torch_only_attributes": [
+      "untyped_storage"
+    ],
+    "justified": [
+      {
+        "path": "src/neurobrix/pytorch/prism/autodetect.py",
+        "what": "ctypes.create_string_buffer",
+        "count": 1,
+        "reason": "hardware detection, not tensor work: the buffer Windows' GetLogicalProcessorInformationEx fills with the cores' efficiency classes, for the machine profile (Orchestrateur 2026-11-13 04:00, (d))"
+      },
+      {
+        "path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py",
+        "what": "_arena.clear_intermediates(",
+        "count": 1,
+        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"
+      },
+      {
+        "path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py",
+        "what": "_arena.clear_inputs(",
+        "count": 1,
+        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"
+      },
+      {
+        "path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py",
+        "what": "_arena.clear_all(",
+        "count": 1,
+        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"
+      }
+    ]
+  }
 }

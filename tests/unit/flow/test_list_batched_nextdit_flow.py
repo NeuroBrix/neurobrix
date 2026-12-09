@@ -22,6 +22,7 @@ from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandle
 from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
+from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import _repeat_timestep as _triton_repeat_timestep
 from neurobrix.core.runtime.resolution.list_batched_denoiser import (
     apply_model_timestep_convention,
     apply_velocity_sign,
@@ -80,10 +81,15 @@ def _make_ctx(dag: dict, loop_extra: dict | None = None, comp_attrs: dict | None
     return SimpleNamespace(pkg=pkg, executors={"transformer": exec_obj})
 
 
-class _FakeTensor:
+from nbxtensor import Tensor as _NBXTensor
+
+
+class _FakeTensor(_NBXTensor):
     """Minimal pure-numpy tensor mimicking Tensor methods (no torch)."""
 
     nbx_dtype = "bfloat16"
+    _device = "cuda"
+    _device_idx = 0
 
     def __init__(self, arr: np.ndarray):
         self._arr = np.ascontiguousarray(arr)
@@ -91,6 +97,10 @@ class _FakeTensor:
     @property
     def shape(self):
         return self._arr.shape
+
+    @classmethod
+    def from_numpy(cls, arr, dtype=None, device=None):
+        return cls(arr)
 
     def numpy(self):
         return self._arr
@@ -596,7 +606,7 @@ def test_repeat_timestep_scalar_on_torch_and_nbx(monkeypatch, count):
 
     # Fake Tensor state (pure numpy, no GPU)
     nbx_state = _FakeTensor(np.zeros((1, 4, 4, 4), dtype=np.float32))
-    t_nbx = _repeat_timestep(0.25, count, state=nbx_state)
+    t_nbx = _triton_repeat_timestep(0.25, count, state=nbx_state)
     assert isinstance(t_nbx, _FakeTensor)
     assert tuple(t_nbx.shape) == (count,)
     assert t_nbx.numpy().dtype == np.float32
@@ -609,8 +619,14 @@ def test_repeat_timestep_scalar_on_torch_and_nbx(monkeypatch, count):
         calls.append((arr.copy(), arr.dtype, device))
         return _FakeTensor(arr)
     monkeypatch.setattr(nbx_mod.Tensor, "from_numpy", staticmethod(_fake_from_numpy))
-    nbx_like = SimpleNamespace(nbx_dtype="bfloat16", _device="cuda", _device_idx=1, shape=(1, 4, 4, 4))
-    t_mock = _repeat_timestep(0.75, count, state=nbx_like)
+    class _NBXLike(_NBXTensor):
+        def __init__(self):
+            self._dtype = "bfloat16"
+            self._device = "cuda"
+            self._device_idx = 1
+            self._shape = (1, 4, 4, 4)
+    nbx_like = _NBXLike()
+    t_mock = _triton_repeat_timestep(0.75, count, state=nbx_like)
     assert tuple(t_mock.shape) == (count,)
     assert len(calls) == 1
     assert calls[0][1] == np.float32 and calls[0][2] == 1
