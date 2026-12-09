@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
+from neurobrix.core.optim.passes.algebraic import _scalar as _arg_scalar
+
 
 class ChainSentinel:
     """Zero-allocation sentinel returned by chain intermediate interceptors. Carries no real data — the merge
@@ -49,13 +51,6 @@ def _arg_ints(arg) -> Optional[List[int]]:
     """The ints of a `list` argument of the DAG, None for any other argument."""
     if isinstance(arg, dict) and arg.get("type") == "list":
         return [int(v) if isinstance(v, int) else int(v.get("value", 1)) for v in arg.get("value", [])]
-    return None
-
-
-def _arg_scalar(arg) -> Any:
-    """The value of a `scalar` argument of the DAG, None for any other argument."""
-    if isinstance(arg, dict) and arg.get("type") == "scalar":
-        return arg.get("value")
     return None
 
 
