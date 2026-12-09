@@ -69,3 +69,30 @@ def test_the_record_names_the_engine_that_ran(census, flags, engine):
     assert _calibrate(*flags) == 0
     assert census.ran == [engine]                      # what the run took
     assert census.built == [reference if engine == "compiled" else f"{reference}:{engine}"]   # what the record says
+
+
+def test_hardware_arch_key_reads_device_spec_brand_and_architecture(monkeypatch):
+    from types import SimpleNamespace
+    from neurobrix import branch_door
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.triton.prism.structure import DeviceBrand, DeviceSpec
+
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
+    monkeypatch.setattr(cal, "_ARCH_KEY_CACHE", {})
+    autodetect = branch_door.module("prism", "autodetect")
+    loader = branch_door.module("prism", "loader")
+
+    monkeypatch.setattr(autodetect, "ACTIVE_HARDWARE_ID", None)
+    assert cal.hardware_arch_key() is None
+
+    dev_nv = DeviceSpec(index=0, name="V100", memory_mb=16384, compute_capability="7.0",
+                        supports_dtypes=["float16", "float32"], architecture="volta", brand=DeviceBrand.NVIDIA)
+    monkeypatch.setattr(autodetect, "ACTIVE_HARDWARE_ID", "default-nv")
+    monkeypatch.setattr(loader, "load_profile", lambda hw_id: SimpleNamespace(devices=[dev_nv]))
+    assert cal.hardware_arch_key() == "nvidia-volta"
+
+    dev_ap = DeviceSpec(index=0, name="M4", memory_mb=16384, compute_capability="0.0",
+                        supports_dtypes=["float16", "float32"], architecture="m4", brand=DeviceBrand.APPLE)
+    monkeypatch.setattr(autodetect, "ACTIVE_HARDWARE_ID", "default-ap")
+    monkeypatch.setattr(loader, "load_profile", lambda hw_id: SimpleNamespace(devices=[dev_ap]))
+    assert cal.hardware_arch_key() == "apple-m4"
