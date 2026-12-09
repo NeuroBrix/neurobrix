@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import torch
 
-from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
+from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 from neurobrix.core.module.scheduler.config import SchedulerConfigError
 
 MOCHI = {"_class_name": "FlowMatchEulerDiscreteScheduler", "_diffusers_version": "0.32.0.dev0",
