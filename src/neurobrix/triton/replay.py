@@ -623,6 +623,11 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
         _decline(seq, "a per-op callback runs beside its ops (a zero3 ratchet, a calibration), which a frozen launch "
                       "plan cannot call")
         return False
+    from neurobrix.core.dtype import calibration as _cal
+    if _cal.active_census((seq.dag or {}).get("component_name")) is not None:
+        _decline(seq, "a precision calibration census is active for this component, which a frozen launch plan "
+                      "cannot observe")
+        return False
     _seed_autotune_once()
     sig = signature(seq)
     if sig is None:
