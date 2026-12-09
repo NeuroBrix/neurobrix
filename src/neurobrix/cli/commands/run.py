@@ -63,23 +63,15 @@ def _has_windowless_kv_state(model_arg: Optional[str]) -> bool:
     """True when `model_arg` resolves to a local container whose KV state declares no `window`."""
     if not model_arg:
         return False
-    from neurobrix.cli.utils import get_cache_dir
     from neurobrix.core.paths import PathNotConfigured
     from neurobrix.core.state.price import StateUndeclared, kv_declaration
     from neurobrix.nbx.loader import FastNBXLoader
-    from neurobrix.nbx.names import NameRefused, resolve as resolve_name
 
     target = Path(model_arg)
     if not target.exists():
         try:
             target = Path(find_model(model_arg))
-        except FileNotFoundError:
-            try:
-                entry_name, _ = resolve_name(get_cache_dir(), model_arg)
-                target = Path(find_model(entry_name))
-            except (PathNotConfigured, NameRefused, FileNotFoundError, OSError):
-                return False
-        except (PathNotConfigured, OSError):
+        except (PathNotConfigured, FileNotFoundError, OSError):
             return False
 
     try:
