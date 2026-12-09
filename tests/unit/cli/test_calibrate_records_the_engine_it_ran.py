@@ -78,7 +78,7 @@ def test_hardware_arch_key_reads_device_spec_brand_and_architecture(monkeypatch)
     from neurobrix.triton.prism.structure import DeviceBrand, DeviceSpec
 
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
-    cal._ARCH_KEY_CACHE.clear()
+    monkeypatch.setattr(cal, "_ARCH_KEY_CACHE", {})
     autodetect = branch_door.module("prism", "autodetect")
     loader = branch_door.module("prism", "loader")
 
