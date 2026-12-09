@@ -40,29 +40,27 @@ def register_handler(handler_type: str):
     return decorator
 
 
-def register_door_handler(handler_type: str, sub: str, name: str, mode: str) -> None:
-    """Register a handler whose module lives in one engine branch, by name: the entry is read through the branch
-    door (`neurobrix.<side>.core.components.<sub>`, side of `mode`) at lookup time, so registering imports no
-    branch (SEP-b); the class's own `register_handler` replaces the entry in place once its module is imported."""
-    HANDLER_REGISTRY.setdefault(handler_type, _DoorHandler(sub, name, mode))
+def register_door_handler(handler_type: str, sub: str, name: str) -> None:
+    """Register a handler whose module lives in an engine branch, by name: the entry is read through the branch
+    door (`neurobrix.<side>.core.components.<sub>`) at lookup time, so registering imports no branch."""
+    HANDLER_REGISTRY.setdefault(handler_type, _DoorHandler(sub, name))
 
 
 class _DoorHandler:
     """A registry entry resolved through the branch door at lookup time."""
 
-    def __init__(self, sub: str, name: str, mode: str):
-        self.sub, self.name, self.mode = sub, name, mode
+    def __init__(self, sub: str, name: str):
+        self.sub, self.name = sub, name
 
     def resolve(self) -> Type[ComponentHandler]:
         from neurobrix import branch_door
-        return getattr(branch_door.module("core.components", self.sub, mode=self.mode), self.name)
+        return getattr(branch_door.module("core.components", self.sub), self.name)
 
 
 def _handler(handler_type: str) -> Type[ComponentHandler]:
     entry = HANDLER_REGISTRY[handler_type]
     if isinstance(entry, _DoorHandler):
-        entry = entry.resolve()
-        HANDLER_REGISTRY[handler_type] = entry
+        return entry.resolve()
     return entry
 
 
