@@ -70,7 +70,6 @@ def route(volta, monkeypatch):
     monkeypatch.delenv("NBX_AUTOTUNE_CERTIFIED_ONLY", raising=False)
     C.certifying(False)
     monkeypatch.setattr(LO, "launch_observer", lambda: type("O", (), {"active": staticmethod(lambda: False)})())
-    import nbxtensor
     return nbxtensor, C, monkeypatch
 
 

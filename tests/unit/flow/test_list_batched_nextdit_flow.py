@@ -98,10 +98,6 @@ class _FakeTensor(_NBXTensor):
     def shape(self):
         return self._arr.shape
 
-    @classmethod
-    def from_numpy(cls, arr, dtype=None, device=None):
-        return cls(arr)
-
     def numpy(self):
         return self._arr
 

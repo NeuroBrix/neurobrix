@@ -33,9 +33,8 @@ APPLE_HW = {
 
 @pytest.fixture(autouse=True)
 def _clear_profile():
-    tuning.hardware_file().clear()
-    yield
-    tuning.hardware_file().clear()
+    with tuning.bind_hardware_file(tuning.hardware_file(), exact=False):
+        yield
 
 
 def test_without_a_bind_the_ladder_is_unread(monkeypatch):
