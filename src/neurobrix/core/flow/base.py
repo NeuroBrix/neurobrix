@@ -206,7 +206,11 @@ class _FlowRegistry(dict):
         if getattr(door, "__module__", None) != "neurobrix.branch_door":
             raise KeyError(flow_type)
         from neurobrix import branch_door
-        branch_door.library(f"neurobrix.{branch_door.side()}.{name[len('neurobrix.'):]}")
+        sub = name[len("neurobrix."):]
+        if sub.startswith("core."):
+            branch_door.module("core", sub[len("core."):])
+        else:
+            branch_door.module(sub)
         if not dict.__contains__(self, flow_type):
             raise KeyError(flow_type)
         return dict.__getitem__(self, flow_type)

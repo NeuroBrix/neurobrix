@@ -38,13 +38,9 @@ def give_back(exc: Optional[BaseException]) -> None:
     from neurobrix import branch_door
     if branch_door.side() != "triton":          # the PyTorch branch never uses the tensor library
         return
-    if "nbxtensor" not in sys.modules:          # never loaded: no device held through it
-        return
-    device = branch_door.library("nbxtensor", "device")
-    for index in range(_device_count(device)):
-        answer = device.release_device_context(index)
-        if answer.status == "refused":
-            _log.warning(f"Device {index} is not given back before the command starts again: {answer.reason}")
+    for index, status, reason in branch_door.module("cli_support", mode="triton").release_all_device_contexts():
+        if status == "refused":
+            _log.warning(f"Device {index} is not given back before the command starts again: {reason}")
 
 
 def _drop_the_refused_run(exc: Optional[BaseException]) -> None:
