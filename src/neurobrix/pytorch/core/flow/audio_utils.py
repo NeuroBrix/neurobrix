@@ -247,7 +247,7 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
         if "codec.decoder" in ctx.executors:
             return
 
-        # SNAC is a neural network: only the container's traced codec runs it, never a vendor package.
+        # SNAC is a neural network: only the container's built-in codec runs it, never a vendor package.
         raise RuntimeError(
             "ZERO FALLBACK: this container declares SNAC audio tokens but carries no `codec.decoder` component; the "
             "PyTorch branch decodes audio tokens only with the codec built into the container. Remedy: the corrected "
