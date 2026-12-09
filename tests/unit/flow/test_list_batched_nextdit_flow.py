@@ -19,7 +19,7 @@ from neurobrix.core.components.base import ComponentConfig
 from neurobrix.pytorch.core.components.handlers.vae_handler import VAEComponentHandler
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
-from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
+from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import _repeat_timestep as _triton_repeat_timestep

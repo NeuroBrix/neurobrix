@@ -15,14 +15,9 @@ from neurobrix.core.module.scheduler.base import Scheduler, DiffusionSchedulerBa
 from neurobrix.core.module.scheduler.config import SchedulerConfig
 
 __all__ = [
-    "SchedulerFactory",
     "Scheduler",
     "DiffusionSchedulerBase",
     "FlowSchedulerBase",
     "SchedulerConfig",
     # Backward compatibility
 ]
-
-# the factory lives in the PyTorch branch: read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-__getattr__ = forward(__name__, "pytorch", members={"SchedulerFactory": "factory"})

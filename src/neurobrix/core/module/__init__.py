@@ -20,12 +20,10 @@ CRITICAL: Autoregressive is NOT a scheduler. They are fundamentally different:
 # grep cannot see a package init. The factories resolve on first attribute
 # access; a plain submodule import no longer touches torch.
 __all__ = [
-    "SchedulerFactory",
     "AutoregressiveFactory",
 ]
 
 _LAZY = {
-    "SchedulerFactory": "neurobrix.core.module.scheduler",
     "AutoregressiveFactory": "neurobrix.core.module.autoregressive",
 }
 

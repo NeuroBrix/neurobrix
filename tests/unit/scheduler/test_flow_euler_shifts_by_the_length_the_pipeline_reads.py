@@ -15,7 +15,7 @@ import pytest
 import torch
 
 from neurobrix.core.module.scheduler.config import SchedulerConfigError
-from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
+from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 
 # Open-Sora-v2's scheduler_config.json, as the container carries it
 OSORA = {"_class_name": "FlowMatchEulerDiscreteScheduler", "base_image_seq_len": 256, "base_shift": 1.0,
