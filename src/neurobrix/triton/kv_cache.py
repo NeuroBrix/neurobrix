@@ -139,8 +139,8 @@ class TritonAttentionInterceptor:
             # GQA: un-expand to KV heads for cache storage
             k_for_cache, v_for_cache = k, v
             if self._expanded_heads(q, k):
-                k_for_cache = one_head_per_group(k, self._num_kv_heads, self._gqa_group_size).contiguous()
-                v_for_cache = one_head_per_group(v, self._num_kv_heads, self._gqa_group_size).contiguous()
+                k_for_cache = one_head_per_group(k, self._num_kv_heads, self._gqa_group_size)
+                v_for_cache = one_head_per_group(v, self._num_kv_heads, self._gqa_group_size)
 
             if self._whole_pages:
                 return self._prefill_over_pages(q, k, v, k_for_cache, v_for_cache,
