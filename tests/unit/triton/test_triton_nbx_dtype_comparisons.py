@@ -40,3 +40,20 @@ def test_rnnt_to_numpy_f32_decodes_bf16_nbxtensor():
     out = rnnt._to_numpy_f32(bf16_one)
     assert out.dtype == np.float32
     np.testing.assert_allclose(out, np.array([1.0], dtype=np.float32))
+
+
+def test_graph_executor_fp32_constant_binding_uses_nbx_dtype():
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+
+    w = Tensor.from_numpy(np.ones((2, 2), dtype=np.float16), device="cpu")
+    w._device = "cuda"
+    ex = GraphExecutor.__new__(GraphExecutor)
+    ex.mode = "triton"
+    ex._fp32_constants_bound = False
+    ex._fp32_bound_names = None
+    ex._weights = {"const.fp16": w}
+    ex._dag = {"ops": []}
+
+    ex._bind_fp32_constants(names={"const.fp16"})
+    assert ex._fp32_bound_names == frozenset({"const.fp16"})
+    assert ex._weights["const.fp16"].nbx_dtype == DType.float32

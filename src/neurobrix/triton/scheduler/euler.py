@@ -137,7 +137,7 @@ class TritonEulerDiscreteScheduler(_EulerBase):
         # fp32 step arithmetic — VENDOR PARITY / R30 mirror of the core Euler
         # fix: the fp16 derivative (sample - denoised)/sigma cancels
         # catastrophically at low sigma. Cast back to the model dtype at exit.
-        _out_dtype = model_output.dtype
+        _out_dtype = model_output.nbx_dtype
         if _out_dtype != DType.float32:
             sample = sample.to(DType.float32)
             model_output = model_output.to(DType.float32)
@@ -165,7 +165,7 @@ class TritonEulerAncestralDiscreteScheduler(_EulerBase):
         # EulerAncestral fix (see pytorch/core/module/scheduler/diffusion/euler.py).
         # Noise stays generated at the MODEL dtype (vendor randn_tensor
         # semantics), then joins the fp32 accumulation.
-        _out_dtype = model_output.dtype
+        _out_dtype = model_output.nbx_dtype
         _noise_ref = sample  # model-dtype reference for randn_like
         if _out_dtype != DType.float32:
             sample = sample.to(DType.float32)

@@ -18,6 +18,11 @@ class _HostNBXTensor:
         self.device = SimpleNamespace(index=device_idx, kind="cpu" if device_idx == 0 else "cuda")
         self.ndim = self._arr.ndim
 
+    @property
+    def nbx_dtype(self):
+        from nbxtensor.dtype import parse_dtype
+        return parse_dtype(str(self._arr.dtype))
+
     def select(self, dim: int, idx: int):
         return _HostNBXTensor(np.take(self._arr, idx, axis=dim), device_idx=self._device_idx)
 
