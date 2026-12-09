@@ -501,6 +501,7 @@ def _widening_check_rows(g, ops, shape, dt, skip, only, LK) -> list:
     division (`aten::floor_divide`, `aten::div` with a floor or trunc rounding mode), for its integer operand(s)."""
     if _triton_fp64():
         return []
+    from nbxtensor.dtype import kind as dtype_kind
     rows = []
     for uid in g["execution_order"]:
         if uid in skip or (only is not None and uid not in only):
@@ -513,8 +514,7 @@ def _widening_check_rows(g, ops, shape, dt, skip, only, LK) -> list:
         if not (kind == "aten::floor_divide" or (kind == "aten::div" and mode in ("floor", "trunc"))):
             continue
         ins = list(o.get("input_tensor_ids") or ())
-        from nbxtensor.dtype import kind
-        ints = [t for t in ins if kind(dt(t)) != "float"]
+        ints = [t for t in ins if dtype_kind(dt(t)) != "float"]
         if not ints or len(ints) == len(ins):            # all integer: divided in the integers, no widening
             continue
         for t in ints:

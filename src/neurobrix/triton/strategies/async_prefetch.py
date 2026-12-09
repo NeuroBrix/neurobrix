@@ -193,7 +193,7 @@ class AsyncLayerPrefetcher:
                 moved[name] = _transfer_sync(tensor, target_str, target_idx)
         self._buffers[key] = moved
         if enqueued_async and self._copy_stream is not None:
-            self._events[key] = self._copy_stream.record_event()
+            self._events[key] = self._copy_stream.mark()
         return moved
 
     def await_layer(self, key: Hashable, compute_stream: Any = None) -> Dict[str, Any]:

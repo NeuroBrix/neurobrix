@@ -79,7 +79,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         # Long-form (D-AUDIOLLM-LONGFORM) — R30 mirror of the compiled flow:
         # every fixed 30 s window on ctx._audio_windows runs the unchanged
         # single-window stages; the last stage's outputs are concatenated
-        # along the sequence axis (Tensor.cat, R33). One window = the
+        # along the sequence axis (nbxtensor.cat, R33). One window = the
         # classic path, byte for byte.
         _windows = getattr(self.ctx, "_audio_windows", None) or [None]
         _audio_variable = audio_config.get("input", {}).get(

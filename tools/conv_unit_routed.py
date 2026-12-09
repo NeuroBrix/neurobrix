@@ -24,7 +24,6 @@ import ast
 import sys
 from pathlib import Path
 
-import yaml
 from nbxtensor import kernel_names
 
 COLS = ["file", "memory_class", "outcome", "reason_class", "unit_routed", "verdict", "M", "N", "kh", "kw", "x", "w",

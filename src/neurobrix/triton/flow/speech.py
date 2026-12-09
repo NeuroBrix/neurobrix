@@ -12,7 +12,7 @@ Structure is the compiled leg's, section for section:
   2. tts-special projections (embedding gather + text_projection run)
   3. chatml segmentation; the user-part modal/text splice is rebuilt
      as index_select over the mm/text position lists + position-order
-     reassembly (ONE Tensor.cat) — the compiled leg's boolean
+     reassembly (ONE nbxtensor.cat) — the compiled leg's boolean
      masked-scatter has no NBX form and needs none: the mask is python
      data derived from token ids.
   4. talker outer AR + mono-step MTP inner AR — component invocations
