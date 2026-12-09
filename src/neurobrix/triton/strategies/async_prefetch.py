@@ -201,9 +201,8 @@ class AsyncLayerPrefetcher:
         event = self._events.pop(key, None)
         if event is not None:
             try:
-                wait_fn = getattr(compute_stream, "wait_event", None) if compute_stream is not None else None
-                if callable(wait_fn):
-                    wait_fn(event)
+                if compute_stream is not None:
+                    compute_stream.after(event)
                 else:
                     event.synchronize()
             finally:
