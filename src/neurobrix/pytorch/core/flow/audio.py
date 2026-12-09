@@ -367,7 +367,7 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
                     "ZERO FALLBACK: vocab_size missing from defaults.json.\n"
                     "Required for SNAC token decoding."
                 )
-            # SNAC is a neural network: only the container's traced codec (`codec.decoder`, run as a stage) decodes
+            # SNAC is a neural network: only the container's built-in codec (`codec.decoder`, run as a stage) decodes
             # the tokens, never a vendor package; its waveform is read below with the raw outputs.
             if "codec.decoder" not in self.ctx.executors:
                 raise RuntimeError(
