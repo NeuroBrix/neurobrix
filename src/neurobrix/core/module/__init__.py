@@ -24,7 +24,7 @@ __all__ = [
 ]
 
 _LAZY = {
-    "AutoregressiveFactory": "neurobrix.core.module.autoregressive",
+    "AutoregressiveFactory": "neurobrix.pytorch.core.module.autoregressive.factory",
 }
 
 

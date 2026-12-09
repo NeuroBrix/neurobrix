@@ -62,7 +62,7 @@ def test_the_triton_executor_builds_triton_handlers_alone():
     assert 'mode in ("triton", "triton_sequential")' not in text and 'mode not in ("triton", "triton_sequential")' not in text
 
 
-def test_the_autoregressive_package_reexports_the_samplers_of_the_pytorch_branch():
+def test_the_autoregressive_package_has_no_branch_forward():
     tree = ast.parse((SRC / "core" / "module" / "autoregressive" / "__init__.py").read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "forward"]
-    assert calls and all(len(c.args) >= 2 and getattr(c.args[1], "value", None) == "pytorch" for c in calls)
+    assert calls == [], "core/module/autoregressive/__init__.py should hold only shared pure-Python exports"
