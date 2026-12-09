@@ -30,5 +30,6 @@ def release_all_device_contexts() -> list[tuple[int, str, str]]:
     out: list[tuple[int, str, str]] = []
     for index in range(count):
         ans = _nbx_device.release_device_context(index)
-        out.append((index, str(ans.status), str(getattr(ans, "reason", ""))))
+        status = str(ans.status)
+        out.append((index, status, str(ans.reason) if status == "refused" else ""))
     return out
