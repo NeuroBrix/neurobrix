@@ -944,7 +944,7 @@ class GraphExecutor:
                 src_np = built_embed
             else:  # a loaded NBXTensor weight
                 src_np = (built_embed.to(DType.float32)
-                          if built_embed.dtype != DType.float32 else built_embed).numpy()
+                          if built_embed.nbx_dtype != DType.float32 else built_embed).numpy()
             src_np = np.ascontiguousarray(
                 src_np.reshape(built_grid_h, built_grid_w, embed_dim).transpose(2, 0, 1)[None].astype(np.float32))
             scaled = _nbx_F.interpolate(
@@ -2241,7 +2241,7 @@ class GraphExecutor:
             if key is None:
                 continue
             w = self._weights.get(key)
-            if isinstance(w, Tensor) and w.dtype in (DType.float16, DType.bfloat16) \
+            if isinstance(w, Tensor) and w.nbx_dtype in (DType.float16, DType.bfloat16) \
                     and getattr(w, "_device", "cuda") == "cuda":
                 self._weights[key] = w.to(DType.float32)
                 n += 1

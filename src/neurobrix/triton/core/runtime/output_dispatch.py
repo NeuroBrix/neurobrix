@@ -73,7 +73,7 @@ def final_as_array(final, batch_axis: Optional[int]):
         raise TypeError("ZERO FALLBACK: a torch tensor reached the Triton branch's output boundary")
     if is_nbx_tensor(final):
         from nbxtensor import DType
-        arr = final.to(DType.float32).numpy() if final.dtype != DType.float32 else final.numpy()
+        arr = final.to(DType.float32).numpy() if final.nbx_dtype != DType.float32 else final.numpy()
     else:
         arr = np.asarray(final)
     return np.ascontiguousarray(arr if batch_axis is None else np.take(arr, 0, axis=batch_axis), dtype=np.float32)

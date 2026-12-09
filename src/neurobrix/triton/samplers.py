@@ -236,7 +236,7 @@ def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids) -> int
     whatever the head stored (the TritonGenerator's rule, as vLLM: never computed in half) and copied when it already
     is fp32 — the penalty scales in place and the logits stay the model's. `context_ids`: the ids the penalty reads."""
     row = logits[:, -1, :] if logits.ndim == 3 else logits
-    row = row.to(DType.float32) if row.dtype != DType.float32 else row.clone()
+    row = row.to(DType.float32) if row.nbx_dtype != DType.float32 else row.clone()
     ids = None
     if context_ids:
         ids = Tensor.from_numpy(np.array([list(context_ids)], dtype=np.int64), device=row.device)

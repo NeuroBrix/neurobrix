@@ -370,7 +370,7 @@ class TritonCFGEngine(CFGSteps):
                                                  [_vace.CONTROL_VAR] if _vace_restore is not None else [], list(extra_restore))
 
         # CFG in float32 for stability
-        if noise_pred_batched.dtype != DType.float32:
+        if noise_pred_batched.nbx_dtype != DType.float32:
             noise_pred_batched = noise_pred_batched.to(DType.float32)
 
         # Pre-combine batch=2 capture (NBX_DUMP_CFG_BATCH): raw transformer

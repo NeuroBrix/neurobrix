@@ -328,6 +328,11 @@ def _output_hashes(seq) -> Dict[str, str]:
     return out
 
 
+def _slot_dtype_key(t) -> int:
+    """Return the integer DType code of an input-slot tensor."""
+    return int(t.nbx_dtype)
+
+
 def signature(seq) -> Optional[tuple]:
     # A tail replayed after a head that runs directly (`TritonSequence._run_expert_tail`): the sequence is multi-device
     # for its head's host experts only, the tail's ops run on their own cards and its cross-card copies are recorded.
@@ -403,7 +408,7 @@ def signature(seq) -> Optional[tuple]:
         if t is None:
             parts.append((s, None))
         else:
-            parts.append((s, tuple(t.shape), int(t.dtype)))
+            parts.append((s, tuple(t.shape), _slot_dtype_key(t)))
     # Every symbol's bound value: a launch bakes the extents its symbols resolved to, so two runs whose bindings differ
     # are two plans. The Triton resolver's are `bindings` (`triton/symbols.SymbolResolver`); this line read a
     # `resolved` it never had, so no symbol ever entered the signature — deepseek-moe-16b-chat's rotary table,

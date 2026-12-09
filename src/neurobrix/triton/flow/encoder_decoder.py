@@ -435,7 +435,7 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
 
     # Transfer to CPU via numpy for sampling: read at its width once, then penalty, rules, temperature and draw in fp32
     # whatever the head stored, as vLLM (the owner, 2026-10-26 19:21) — never computed in half.
-    if isinstance(last_logits_tensor, Tensor) and last_logits_tensor.dtype != DType.float32:
+    if isinstance(last_logits_tensor, Tensor) and last_logits_tensor.nbx_dtype != DType.float32:
         last_logits_tensor = last_logits_tensor.to(DType.float32)   # bf16 has no numpy type: widened on the device
     last_logits_np = np.array(_to_numpy(last_logits_tensor), dtype=np.float32, copy=True)
 

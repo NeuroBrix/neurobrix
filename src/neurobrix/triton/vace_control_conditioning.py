@@ -89,7 +89,7 @@ def build_control(ctx: Any, spec: dict) -> Optional[Tensor]:
 
     import os as _os
     if _os.environ.get("NBX_DIAG_VACE") == "1":
-        _ln = latent.to(DType.float32) if latent.dtype != DType.float32 else latent
+        _ln = latent.to(DType.float32) if latent.nbx_dtype != DType.float32 else latent
         _ln_np = _ln.numpy()
         _log.debug(f"   [NBX-DIAG-VACE-TRITON] vae_latent shape={list(latent.shape)} "
                    f"norm mean={float(_ln_np.mean()):.3f} std={float(_ln_np.std()):.3f} | "

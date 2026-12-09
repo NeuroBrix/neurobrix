@@ -3332,7 +3332,7 @@ class TritonSequence(SequenceSteps):
                 continue
             try:
                 _host = tensor.numpy()
-                _np_r.save(fn, bf16_bits_to_f32(_host) if tensor.dtype == DType.bfloat16 else _host)
+                _np_r.save(fn, bf16_bits_to_f32(_host) if tensor.nbx_dtype == DType.bfloat16 else _host)
                 _log.debug(f"[NBX_DUMP_RAW triton] {tid} {list(tensor.shape)} "
                            f"-> {fn}")
             except Exception as e:

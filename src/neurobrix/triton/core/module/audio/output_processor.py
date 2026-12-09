@@ -48,7 +48,7 @@ class AudioOutputProcessor:
             raise TypeError("ZERO FALLBACK: a torch waveform reached the Triton branch's audio output")
         if is_nbx_tensor(waveform):
             from nbxtensor import DType
-            audio_np = (waveform.to(DType.float32) if waveform.dtype != DType.float32 else waveform).numpy()
+            audio_np = (waveform.to(DType.float32) if waveform.nbx_dtype != DType.float32 else waveform).numpy()
         else:
             audio_np = np.asarray(waveform, dtype=np.float32)
 
