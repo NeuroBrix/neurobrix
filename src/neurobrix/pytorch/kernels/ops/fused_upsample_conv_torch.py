@@ -128,6 +128,15 @@ def fused_upsample_conv2d(
     materializing the full upsampled tensor. The conv output IS materialized
     in full because downstream consumers in the DAG read it as a whole.
     """
+    if not isinstance(proxy_or_tensor, FusionUpsampleProxy):
+        sh_st, sw_st = pair(stride)
+        pad_h, pad_w = pair(padding)
+        dh, dw = pair(dilation)
+        return F.conv2d(
+            proxy_or_tensor, weight, bias=bias,
+            stride=(sh_st, sw_st), padding=(pad_h, pad_w),
+            dilation=(dh, dw), groups=groups,
+        )
     return _fused_upsample_conv2d_torch(
         proxy_or_tensor, weight, bias, stride, padding, dilation,
         transposed, output_padding, groups, tile_factor,
@@ -155,13 +164,6 @@ def _fused_upsample_conv2d_torch(
     sh_st, sw_st = pair(stride)
     pad_h, pad_w = pair(padding)
     dh, dw = pair(dilation)
-
-    if not isinstance(proxy_or_tensor, FusionUpsampleProxy):
-        return F.conv2d(
-            proxy_or_tensor, weight, bias=bias,
-            stride=(sh_st, sw_st), padding=(pad_h, pad_w),
-            dilation=(dh, dw), groups=groups,
-        )
 
     proxy = proxy_or_tensor
     pre_input = proxy.pre_input

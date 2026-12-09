@@ -699,7 +699,7 @@ def _residual_chain_at(fork_uid: str, dag_view: Dict[str, Any], threshold_bytes:
 
 # --- the interceptors the plan wires ----------------------------------------------------------------------------------
 
-def _fusion_conv_interceptor(tile_factor: int) -> Callable:
+def make_conv_interceptor(tile_factor: int) -> Callable:
     """The conv of a fusion pair: reads the upsample's proxy and runs the band-streamed fused kernel."""
     def _conv(input_or_proxy, weight, bias=None, stride=1, padding=0, dilation=1,
               transposed=False, output_padding=0, groups=1, *args, **kwargs):
@@ -712,7 +712,7 @@ def _fusion_conv_interceptor(tile_factor: int) -> Callable:
     return _conv
 
 
-def _tiled_conv_interceptor(tile_factor: int) -> Callable:
+def make_tiled_conv(tile_factor: int) -> Callable:
     """A standalone conv run in bands of its output rows (its input already materialized; its workspace would OOM)."""
     def _tiled(input_tensor, weight, bias=None, stride=1, padding=0, dilation=1,
                transposed=False, output_padding=0, groups=1, *args, **kwargs):
@@ -725,7 +725,7 @@ def _tiled_conv_interceptor(tile_factor: int) -> Callable:
     return _tiled
 
 
-def _tiled_rms_interceptor(tile_factor: int) -> Callable:
+def make_tiled_rms(tile_factor: int) -> Callable:
     """An rms_norm run in bands of rows."""
     def _tiled(x, weight=None, eps=1e-6, *args, **kwargs):
         return tiled_rms_norm_spatial(x, weight, eps, tile_factor=tile_factor, weight_dtype=kwargs.get("weight_dtype"))
@@ -1172,7 +1172,7 @@ class OpLevelTilingEngine:
         and runs the band-streaming fused kernel."""
         for upsample_uid, conv_uid, tile_factor in self.plan.fusion_pairs:
             interceptors[upsample_uid] = make_upsample_proxy_interceptor()
-            interceptors[conv_uid] = _fusion_conv_interceptor(tile_factor)
+            interceptors[conv_uid] = make_conv_interceptor(tile_factor)
 
     def _wire_tiled_ops(self, interceptors: Dict[str, Callable]) -> None:
         """The chunked rank-5 convolutions, then the standalone tiled ops (no fusion: the input is materialized but
@@ -1183,9 +1183,9 @@ class OpLevelTilingEngine:
         for op_uid, op_type, tile_factor in self.plan.tiled_ops:
             cl = op_type.split("::")[-1]
             if cl in ("convolution", "conv2d", "_convolution"):
-                interceptors[op_uid] = _tiled_conv_interceptor(tile_factor)
+                interceptors[op_uid] = make_tiled_conv(tile_factor)
             elif cl == "rms_norm":
-                interceptors[op_uid] = _tiled_rms_interceptor(tile_factor)
+                interceptors[op_uid] = make_tiled_rms(tile_factor)
             else:
                 raise RuntimeError(
                     f"[OpLevelTilingEngine] '{self.plan.component_name}': the plan tiles "
