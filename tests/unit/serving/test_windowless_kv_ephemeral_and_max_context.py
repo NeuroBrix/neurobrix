@@ -152,6 +152,7 @@ def test_should_use_ephemeral_for_local_windowless_kv_containers(tmp_path: Path,
     cached_nbx_dir.mkdir()
     _write_dir_container(cached_nbx_dir, model_name="windowless-cached-nbx", window=None)
     _write_nbx_archive(cached_nbx_dir / "model.nbx", model_name="windowless-cached-nbx", window=None)
+    (cached_nbx_dir / ".cache_meta.json").write_text(json.dumps({"source": str(cached_nbx_dir / "model.nbx")}), encoding="utf-8")
     assert run_mod._should_use_ephemeral(_make_args(model="windowless-cached-nbx")) is True
     assert run_mod._should_use_ephemeral(_make_args(model="windowless-cached-nbx", max_context=4096)) is False
 
@@ -177,3 +178,27 @@ def test_should_use_ephemeral_for_local_windowless_kv_containers(tmp_path: Path,
 
     # 6. Model not installed on disk -> False
     assert run_mod._should_use_ephemeral(_make_args(model="not-installed-model")) is False
+
+
+def test_should_use_ephemeral_for_bare_post_resolve_entry_name(tmp_path: Path, monkeypatch) -> None:
+    """_should_use_ephemeral resolves bare post-resolve_model_arg entry names like 'chatterbox'."""
+    for env_key in ("NBX_CENSUS", "NBX_EPHEMERAL", "NBX_AUTOTUNE_CERTIFIED_ONLY"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    home_root = tmp_path / "home"
+    cache_root = home_root / "cache"
+    cache_root.mkdir(parents=True)
+    monkeypatch.setenv("NEUROBRIX_HOME", str(home_root))
+    monkeypatch.setenv("NEUROBRIX_CACHE_DIR", str(cache_root))
+    monkeypatch.setattr("neurobrix.cli.utils.get_cache_dir", lambda: cache_root)
+    import neurobrix.nbx.cache as cache_mod
+    monkeypatch.setattr(cache_mod._cache, "cache_dir", cache_root)
+
+    chatterbox_dir = cache_root / "chatterbox"
+    chatterbox_dir.mkdir()
+    _write_dir_container(chatterbox_dir, model_name="chatterbox", window=None)
+    from neurobrix.nbx.names import record_name
+    record_name(chatterbox_dir, "ResembleAI/chatterbox")
+
+    assert run_mod._should_use_ephemeral(_make_args(model="chatterbox")) is True
+    assert run_mod._should_use_ephemeral(_make_args(model="chatterbox", max_context=4096)) is False
