@@ -109,12 +109,18 @@ def _ref_ramp_crop(z: np.ndarray, decl: Dict[str, Any], run_tile) -> np.ndarray:
                 a = rows[i - 1][j]
                 e = min(int(a.shape[oy]), int(tile.shape[oy]), bh)
                 for y in range(e):
-                    tile[at(r, oy, y)] = a[at(r, oy, y - e)] * (1 - y / e) + tile[at(r, oy, y)] * (y / e)
+                    wa, wb = np.float32(1 - y / e), np.float32(y / e)
+                    lhs = (a[at(r, oy, y - e)].astype(np.float32) * wa).astype(tile.dtype)
+                    rhs = (tile[at(r, oy, y)].astype(np.float32) * wb).astype(tile.dtype)
+                    tile[at(r, oy, y)] = lhs + rhs
             if j > 0:
                 a = row[j - 1]
                 e = min(int(a.shape[ox]), int(tile.shape[ox]), bw)
                 for x in range(e):
-                    tile[at(r, ox, x)] = a[at(r, ox, x - e)] * (1 - x / e) + tile[at(r, ox, x)] * (x / e)
+                    wa, wb = np.float32(1 - x / e), np.float32(x / e)
+                    lhs = (a[at(r, ox, x - e)].astype(np.float32) * wa).astype(tile.dtype)
+                    rhs = (tile[at(r, ox, x)].astype(np.float32) * wb).astype(tile.dtype)
+                    tile[at(r, ox, x)] = lhs + rhs
             sl = [slice(None)] * r
             sl[oy], sl[ox] = slice(0, ch), slice(0, cw)
             result_row.append(np.ascontiguousarray(tile[tuple(sl)]))
@@ -149,10 +155,10 @@ def _ref_mask_sum(x: np.ndarray, decl: Dict[str, Any], run_tile) -> np.ndarray:
                         continue
                     if p > 0:
                         for t, wgt in enumerate(ramp(ov, True)):
-                            y[at(r, ax, t)] = y[at(r, ax, t)] * wgt
+                            y[at(r, ax, t)] = (y[at(r, ax, t)].astype(np.float32) * np.float32(wgt)).astype(y.dtype)
                     if p < cnt - 1:
                         for t, wgt in enumerate(ramp(ov, False)):
-                            y[at(r, ax, t - ov)] = y[at(r, ax, t - ov)] * wgt
+                            y[at(r, ax, t - ov)] = (y[at(r, ax, t - ov)].astype(np.float32) * np.float32(wgt)).astype(y.dtype)
                 osl = [slice(None)] * r
                 for a, k, s, p in zip(out_axes, ko, so, idx):
                     osl[a] = slice(p * s, p * s + k)
@@ -180,22 +186,25 @@ def patched_nbx(monkeypatch):
     return counter
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float16])
 @pytest.mark.parametrize(
     "shape,decl",
     [
         ((1, 3, 2, 40, 56), {"tile": [16, 16], "stride": [12, 12], "blend": [4, 4], "crop": [12, 12], "in_axes": [3, 4], "out_axes": [3, 4]}),
         ((1, 2, 1, 37, 45), {"tile": [16, 16], "stride": [12, 12], "blend": [5, 7], "crop": [12, 12], "in_axes": [3, 4], "out_axes": [3, 4]}),
+        ((1, 2, 1, 23, 21), {"tile": [10, 10], "stride": [7, 7], "blend": [3, 5], "crop": [7, 7], "in_axes": [3, 4], "out_axes": [3, 4]}),
         ((1, 3, 25, 29), {"tile": [12, 14], "stride": [12, 14], "blend": [0, 0], "crop": [12, 14], "in_axes": [2, 3], "out_axes": [2, 3]}),
-        ((1, 2, 23, 21), {"tile": [10, 10], "stride": [8, 8], "blend": [32, 32], "crop": [8, 8], "in_axes": [2, 3], "out_axes": [2, 3]}),
+        ((1, 2, 70, 70), {"tile": [40, 40], "stride": [32, 32], "blend": [32, 32], "crop": [32, 32], "in_axes": [2, 3], "out_axes": [2, 3]}),
     ],
 )
-def test_ramp_crop_matches_pixel_loop_reference(patched_nbx, shape, decl) -> None:
-    z = np.random.default_rng(42).standard_normal(shape).astype(np.float32)
-    ref = _ref_ramp_crop(z, decl, lambda t: t * 1.25 + 0.5)
-    got = vt.ramp_crop(_CountingTensor(z, patched_nbx), decl, lambda t: t * 1.25 + 0.5).numpy()
-    np.testing.assert_allclose(got, ref, rtol=1e-6, atol=1e-6)
+def test_ramp_crop_matches_pixel_loop_reference(patched_nbx, shape, decl, dtype) -> None:
+    z = np.random.default_rng(42).standard_normal(shape).astype(dtype)
+    ref = _ref_ramp_crop(z, decl, lambda t: (t.astype(np.float32) * 1.25 + 0.5).astype(dtype))
+    got = vt.ramp_crop(_CountingTensor(z, patched_nbx), decl, lambda t: (t.to(np.float32) * 1.25 + 0.5).to(dtype)).numpy()
+    np.testing.assert_array_equal(got, ref)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float16])
 @pytest.mark.parametrize(
     "shape,decl",
     [
@@ -204,11 +213,11 @@ def test_ramp_crop_matches_pixel_loop_reference(patched_nbx, shape, decl) -> Non
         ((1, 2, 8, 16, 16), {"tile_in": [4, 8, 8], "stride_in": [4, 8, 8], "tile_out": [4, 8, 8], "stride_out": [4, 8, 8], "in_axes": [2, 3, 4], "out_axes": [2, 3, 4], "out_scale": [[1, 1], [1, 1], [1, 1]]}),
     ],
 )
-def test_mask_sum_matches_pixel_loop_reference(patched_nbx, shape, decl) -> None:
-    x = np.random.default_rng(7).standard_normal(shape).astype(np.float32)
-    ref = _ref_mask_sum(x, decl, lambda t: t * 0.75 - 0.25)
-    got = vt.mask_sum(_CountingTensor(x, patched_nbx), decl, lambda t: t * 0.75 - 0.25).numpy()
-    np.testing.assert_allclose(got, ref, rtol=1e-6, atol=1e-6)
+def test_mask_sum_matches_pixel_loop_reference(patched_nbx, shape, decl, dtype) -> None:
+    x = np.random.default_rng(7).standard_normal(shape).astype(dtype)
+    ref = _ref_mask_sum(x, decl, lambda t: (t.astype(np.float32) * 0.75 - 0.25).astype(dtype))
+    got = vt.mask_sum(_CountingTensor(x, patched_nbx), decl, lambda t: (t.to(np.float32) * 0.75 - 0.25).to(dtype)).numpy()
+    np.testing.assert_array_equal(got, ref)
 
 
 def test_ramp_crop_launch_count_is_o1_independent_of_blend(patched_nbx) -> None:
