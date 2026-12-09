@@ -23,8 +23,6 @@ Python float (1 - y / blend).
 """
 from __future__ import annotations
 
-from typing import List
-
 import numpy as np
 
 
@@ -34,13 +32,6 @@ def at(rank: int, axis: int, index) -> tuple:
     return tuple(sl)
 
 
-def ramp(n: int, rising: bool) -> List[float]:
+def ramp(n: int, rising: bool) -> list[float]:
     w = np.arange(0, n, dtype=np.float32) / np.float32(n)
     return [float(v) for v in (w if rising else np.float32(1) - w)]
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.module.vendor_tiling, neurobrix.triton.core.module.vendor_tiling),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)
