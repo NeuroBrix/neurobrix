@@ -40,7 +40,6 @@
     "why": "Each door binding (`x = branch_door.library(...)`) written where the function's own import stood: it is that function's body, as the import was (the slim scanner reads it so). Step c moves each read into its branch, to empty.",
     "items": [
       "src/neurobrix/branch_door.py::choose::_nbxtensor_host = library('neurobrix.triton._nbxtensor_host')",
-      "src/neurobrix/cli/__init__.py::fail::compiler_missing = branch_door.library('nbxtensor.backend.install_help', 'compiler_missing')",
       "src/neurobrix/cli/commands/doctor.py::_apple_silicon::is_apple_silicon = _branch_door.library('nbxtensor.backend.metal_backend', 'is_apple_silicon')",
       "src/neurobrix/cli/commands/doctor.py::_triton_engine::triton_floor = _branch_door.library('nbxtensor.backend', 'triton_floor')",
       "src/neurobrix/cli/commands/doctor.py::_triton_engine::triton_cpu_installed = _branch_door.library('nbxtensor.backend.cpu_backend', 'triton_cpu_installed')",
@@ -58,7 +57,6 @@
       "src/neurobrix/cli/commands/run.py::_execute::profile = _branch_door.library('nbxtensor', 'profile')",
       "src/neurobrix/cli/commands/run.py::cmd_run::prewarm_compiler = _branch_door.library('nbxtensor.device', 'prewarm_compiler')",
       "src/neurobrix/cli/commands/run.py::cmd_run._drain_device::drain_current = _branch_door.library('neurobrix.triton.device_ops', 'drain_current')",
-      "src/neurobrix/cli/device_release.py::give_back::device = branch_door.library('nbxtensor', 'device')",
       "src/neurobrix/cli/engine_choice.py::triton_backend_refusal::TritonCPUNotInstalledError, ensure_triton_cpu_or_raise = _branch_door.library('nbxtensor.backend.cpu_backend', 'TritonCPUNotInstalledError', 'ensure_triton_cpu_or_raise')",
       "src/neurobrix/cli/engine_choice.py::triton_backend_refusal::TritonMetalNotInstalledError, ensure_triton_metal_or_raise = _branch_door.library('nbxtensor.backend.metal_backend', 'TritonMetalNotInstalledError', 'ensure_triton_metal_or_raise')",
       "src/neurobrix/cli/engine_choice.py::declare_for::declare_hardware_profile = _branch_door.library('neurobrix.triton.dtype', 'declare_hardware_profile')",
@@ -122,23 +120,19 @@
       "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs::Tensor = branch_door.library('nbxtensor', 'Tensor')",
       "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs::_nbx_dtype = branch_door.library('nbxtensor.dtype', 'parse_dtype')",
       "src/neurobrix/core/runtime/tensor_compat.py::is_nbx_tensor::NBXTensor = branch_door.library('nbxtensor.tensor', 'NBXTensor')",
-      "src/neurobrix/kernels/torch_interop.py::torch_to_nbx::from_dlpack = branch_door.library('nbxtensor.interop', 'from_dlpack')",
-      "src/neurobrix/serving/engine.py::InferenceEngine.load::declare_hardware_profile = _branch_door.library('neurobrix.triton.dtype', 'declare_hardware_profile')"
+      "src/neurobrix/kernels/torch_interop.py::torch_to_nbx::from_dlpack = branch_door.library('nbxtensor.interop', 'from_dlpack')"
     ]
   },
   "rule_common_hidden_routes": {
     "reason": "SEP-2 common hidden-route cleanup",
     "why": "common code still reaching torch, triton, or nbxtensor via branch_door.library, aten()/is_*_tensor helpers, sys.modules, import_module/find_spec, or embedded imports; SEP-2 removes them",
     "items": [
-      "cli/__init__.py",
       "cli/commands/doctor.py",
       "cli/commands/run.py",
       "cli/commands/setup.py",
-      "cli/device_release.py",
       "cli/engine_choice.py",
       "core/device_utils.py",
       "core/dtype/calibration.py",
-      "core/flow/base.py",
       "core/flow/shared_steps.py",
       "core/runtime/engines.py",
       "core/runtime/graph_executor.py",
@@ -146,8 +140,7 @@
       "core/runtime/resolution/list_batched_denoiser.py",
       "core/runtime/resolution/output_extractor.py",
       "core/runtime/tensor_compat.py",
-      "kernels/torch_interop.py",
-      "serving/engine.py"
+      "kernels/torch_interop.py"
     ]
   }
 }

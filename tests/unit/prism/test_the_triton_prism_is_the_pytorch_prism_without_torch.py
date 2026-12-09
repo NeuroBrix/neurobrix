@@ -46,8 +46,8 @@ TRITON_ONLY = {
     "facts_probe.py": {"_triton_loader", "best_of_unconcluded", "ruled_chunk", "sweep_chunk", "vmm_first_replay"},
     "kept_launch_facts.py": {"_models_to_sweep", "chunk_owed", "set_chunk", "sweep_chunks"},
     # the Triton branch reads its hardware facts through the library (its reader, its backend table, its version, its
-    # named refusal)
-    "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal"},
+    # named refusal); the library half merge exists only on the Triton side
+    "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal", "merge_vendor_file"},
     # a Level Zero refusal is a verdict on the Triton kernels, which torch XPU never builds: the PyTorch side meets
     # none, so it says, records, applies and drops none (R34, card 1877)
     "intel_refusal.py": {"_versions", "refused_devices", "sentence", "record", "recorded", "stale"},

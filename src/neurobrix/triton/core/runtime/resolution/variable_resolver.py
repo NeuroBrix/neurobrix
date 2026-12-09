@@ -26,7 +26,12 @@ def allocate_nbx(
     dump_fn: Callable[[str, Any], None],
     resolver_node: dict[str, Any],
 ) -> nbxtensor.Tensor:
-    """Allocate or draw an NBXTensor variable for the Triton branch."""
+    """The Triton branch's `allocate`: NBXTensor end-to-end. The random
+    inits are drawn by the house random kernels from the branch's own
+    run-scoped seeded stream (`nbxtensor/random/rng_stream`, armed by the flow
+    from the same data-driven seed) — never torch's generator (R33).
+    The engines' noise streams are therefore distinct by construction;
+    each is reproducible per (seed, draw order)."""
     dt = parse_dtype(str(dtype_str).replace("torch.", ""))
     dev = device if isinstance(device, str) else "cuda"
     if init_type == "empty":
@@ -36,12 +41,21 @@ def allocate_nbx(
     if init_type == "ones":
         return nbxtensor.ones(shape, dtype=dt, device=dev)
     if init_type == "randn":
+        # Diagnostic, read-only (default off): NBX_FIXED_LATENT=<path.npy>
+        # loads the initial noise from an array of the same shape so the
+        # two engines (or a vendor pipeline) start from a bit-identical
+        # latent for an op-by-op divergence diff.
         fixed = os.environ.get("NBX_FIXED_LATENT")
         if fixed and fixed.endswith(".npy") and os.path.exists(fixed):
             arr = np.load(fixed)
             if tuple(arr.shape) == tuple(shape):
                 return nbxtensor.Tensor.from_numpy(np.ascontiguousarray(arr)).to(dt)
+        # THE ONE DRAW (owner 2026-10-13): the seeded run's initial noise is the shared run stream's
+        # draw (`nbxtensor.random.init_draw`, the vendor's CPU draw), the same bytes as the compiled
+        # branch; the house randn kernel serves a seedless run and the hot loop's own draws.
         if _nbx_random.active():
+            # from_numpy lands on the process's card (the Triton branch's one device); the dtype
+            # follows the variable's declared one.
             t = nbxtensor.Tensor.from_numpy(np.ascontiguousarray(_nbx_random.init_draw(shape))).to(dt)
         elif defaults.get("seed") is not None:
             raise RuntimeError(
