@@ -5,10 +5,10 @@ Diffusion Scheduler Module.
 Iterative denoising schedulers for diffusion models ONLY.
 NOT for autoregressive generation.
 
-Scheduler Types:
-- diffusion/: DDIM, DPM-Solver, UniPC, Euler, etc.
-- consistency/: Consistency models
-- flow/: Flow matching schedulers
+Branch Implementations:
+- PyTorch branch (`neurobrix.pytorch.core.module.scheduler`): `diffusion/`, `consistency/`, `flow/`, `utils/`
+- Triton branch: `neurobrix.triton.scheduler`
+- Shared base/config in `core`: `base.py`, `config.py`
 """
 
 from neurobrix.core.module.scheduler.base import Scheduler, DiffusionSchedulerBase, FlowSchedulerBase

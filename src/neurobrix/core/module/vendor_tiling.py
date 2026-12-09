@@ -1,7 +1,9 @@
 """A component's VENDOR tiling: the cut its vendor's own reference makes, declared with its source — the one exception
 to "Prism tiles only where a tile is the untiled component" (decision of 2026-10-16 18:40 / 21:30).
 
-Two vendor tilings exist in the catalogue, each reproduced here as its vendor computes it, from the numbers the
+This shared module holds only the pure-Python `at()` and `ramp()` helpers; `ramp_crop` and `mask_sum` live in the branch copies (`neurobrix.{pytorch,triton}.core.module.vendor_tiling`).
+
+Two vendor tilings exist in the catalogue, each reproduced in the branch copies as its vendor computes it, from the numbers the
 declaration carries (`components/<c>/vendor_tiling.json`, written by the container builder from the registry with the vendor file and
 line) — never from a model name:
 
