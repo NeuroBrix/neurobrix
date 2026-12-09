@@ -8,10 +8,8 @@ Implements: greedy, temperature, top-k, top-p, repetition penalty, combined.
 
 from typing import Any, Dict, Optional
 
-
 import nbxtensor as nt
 from nbxtensor import DType, Tensor, outside_nucleus, penalize_repeats
-
 
 # =============================================================================
 # Config (pure Python — shared with native mode)
