@@ -379,7 +379,8 @@ def hardware_arch_key() -> Optional[str]:
         return cached
     profile = branch_door.module("prism", "loader").load_profile(hw_id)
     for dev in getattr(profile, "devices", None) or ():
-        vendor = getattr(dev, "vendor", None)
+        brand = getattr(dev, "brand", None)
+        vendor = brand.value if hasattr(brand, "value") else (brand or getattr(dev, "vendor", None))
         arch = getattr(dev, "architecture", None)
         if vendor and arch:
             key = f"{vendor}-{arch}"
