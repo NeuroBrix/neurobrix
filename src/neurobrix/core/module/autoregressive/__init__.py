@@ -27,17 +27,7 @@ __all__ = [
     "GenerationState",
     # Factory
     "AutoregressiveFactory",
-    # Samplers
-    "SamplerBase",
     "SamplerConfig",
-    "CombinedSampler",
-    "TopPSampler",
-    "TopKSampler",
-    "TemperatureSampler",
-    "GreedySampler",
-    "RepetitionPenaltySampler",
-    "sample_top_k",
-    "sample_top_p",
 ]
 
 # SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
@@ -45,8 +35,3 @@ from neurobrix.branch_door import forward  # noqa: E402
 
 __getattr__ = forward(__name__, "pytorch", members={"AutoregressiveFactory": "factory", "AutoregressiveGenerator": "generator", "VQImageGenerator": "generator", "GenerationState": "generator"})
 
-# SEP-b scaffold: the sampler names live in the PyTorch branch's copy of `samplers` (the Triton branch draws with its
-# own `neurobrix.triton.samplers`), read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__, "pytorch", members={"SamplerBase": "samplers", "CombinedSampler": "samplers", "TopPSampler": "samplers", "TopKSampler": "samplers", "TemperatureSampler": "samplers", "GreedySampler": "samplers", "RepetitionPenaltySampler": "samplers", "sample_top_k": "samplers", "sample_top_p": "samplers"}, fallback=__getattr__)
