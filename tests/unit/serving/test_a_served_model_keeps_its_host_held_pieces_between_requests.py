@@ -105,7 +105,8 @@ def test_a_one_shot_run_still_gives_them_back_with_the_component(side):
 
 
 def test_release_host_tiers_gives_back_every_component_s(side):
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    from neurobrix import branch_door as _branch_door
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     released = []
     ex.strategy = SimpleNamespace(release_host_tier=released.append)
@@ -119,7 +120,8 @@ def test_release_host_tiers_gives_back_every_component_s(side):
 def test_a_re_plan_gives_the_host_tier_back_before_prism_reads_the_free_ram():
     """A device out-of-memory at a component re-plans (`_replan_after_oom`: every component unloaded, Prism asked
     again, the strategy replaced): the old plan's host-held pieces are given back first."""
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    from neurobrix import branch_door as _branch_door
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     from neurobrix.core.runtime.replan import Replan
     log, calls = [], []
     ex = RuntimeExecutor.__new__(RuntimeExecutor)

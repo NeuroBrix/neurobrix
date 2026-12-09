@@ -21,7 +21,8 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door
+RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
 BUILD_EXTENT, N = 23, 67
 

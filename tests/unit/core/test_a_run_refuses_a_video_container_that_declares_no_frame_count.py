@@ -72,7 +72,7 @@ def test_the_video_family_file_holds_no_frame_rate():
 
 
 def test_the_video_writer_refuses_by_name_a_container_that_declares_no_frame_rate(tmp_path):
-    from neurobrix.core.runtime.output_dispatch import save_video
+    from neurobrix.triton.core.runtime.output_dispatch import save_video
     from neurobrix.core.runtime_values import MissingRuntimeValue
     executor = NS(get_final_output=lambda outputs: object(), variable_resolver=NS(resolved={}))
     pkg = NS(defaults={}, manifest={"model_name": "a video model"})

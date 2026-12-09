@@ -28,7 +28,8 @@ def _executor(defaults=None):
     """A stand-in carrying what the method reads: topology, manifest, and the
     container's own runtime defaults — the VAE scale is looked for there before
     the guess, so a stub without `defaults` no longer models the real object."""
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    from neurobrix import branch_door as _branch_door
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
     ex = object.__new__(RuntimeExecutor)
     ex.pkg = types.SimpleNamespace(
@@ -71,7 +72,8 @@ def test_a_model_without_frames_gains_nothing():
 
 
 def test_an_autoregressive_model_is_still_skipped_entirely():
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    from neurobrix import branch_door as _branch_door
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
     ex = object.__new__(RuntimeExecutor)
     ex.pkg = types.SimpleNamespace(

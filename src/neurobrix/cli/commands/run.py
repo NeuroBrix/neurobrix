@@ -986,7 +986,7 @@ def cmd_run(args):
     # the runtime this run builds, imported only now: the executor resolves to the chosen branch's (nothing
     # branch-bound is imported before the choice)
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     if execution_mode in ("triton", "triton_sequential"):
         prewarm_compiler = _branch_door.library("nbxtensor.device", "prewarm_compiler")
         prewarm_compiler()          # Triton's 1.3 s cache key, computed while the model loads
@@ -1312,8 +1312,8 @@ def cmd_run(args):
     from neurobrix.core.runtime.output_dispatch import (
         get_output_format,
         resolve_output_path,
-        save_output,
     )
+    save_output = _branch_door.module("core.runtime", "output_dispatch").save_output
 
     from neurobrix.kernels import census as _census_out
     if _census_out.active():
