@@ -23,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import torch
+torch = pytest.importorskip("torch")
 
 from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderComponentHandler
 from neurobrix.core.runtime.resolution.negative_text_mask import finalized_mask, negative_mask_for

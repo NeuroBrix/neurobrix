@@ -24,6 +24,7 @@ def allocate_nbx(
     device: Any,
     defaults: dict[str, Any],
     dump_fn: Callable[[str, Any], None],
+    resolver_node: dict[str, Any],
 ) -> nbxtensor.Tensor:
     """Allocate or draw an NBXTensor variable for the Triton branch."""
     dt = parse_dtype(str(dtype_str).replace("torch.", ""))
@@ -52,4 +53,15 @@ def allocate_nbx(
             t = nbxtensor.randn(list(shape), dtype=dt, device=dev)
         dump_fn(name, t.numpy)
         return t
-    raise ValueError(f"ZERO FALLBACK: unknown NBX init_type {init_type!r} for {name!r}")
+    if init_type == "uniform":
+        return nbxtensor.rand(list(shape), dtype=dt, device=dev)
+    if init_type == "full":
+        fill_value = resolver_node.get("fill_value")
+        if fill_value is None:
+            raise RuntimeError(f"Variable '{name}' uses init='full' but no 'fill_value' specified")
+        np_dt = np.float32 if str(dt).endswith("bfloat16") else np.dtype(str(dt).split(".")[-1].rstrip("_"))
+        return nbxtensor.Tensor.from_numpy(np.full(tuple(shape), fill_value, dtype=np_dt)).to(dt)
+    raise RuntimeError(
+        f"Variable '{name}' has unknown init type '{init_type}'.\n"
+        f"Supported: empty, zeros, ones, randn, uniform, full"
+    )

@@ -76,7 +76,7 @@ def install() -> None:
     # the certification census: the library's launch observer (a dry run that records every key) and the account of a
     # confirmation run's miss (the census row that should hold it) — both the library's optional hooks, read at call time
     launch_observer().set_launch_observer(_CensusObserver())
-    _ats.set_miss_explainer(_call("neurobrix.kernels.census_table", "census_row"))
+    _ats.set_miss_explainer(_call("neurobrix.triton.kernels.census_table", "census_row"))
     # A rung imposed on this process holds the Triton allocator to that card, through the library's public limit;
     # without one the library's default (the physical card) is already in force, and the allocator is not imported.
     # (the variable is the branch Prism memory_budget.door_mb's; read here on Triton entry so a process without a rung

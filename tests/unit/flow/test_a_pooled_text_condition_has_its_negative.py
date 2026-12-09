@@ -24,7 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import torch
+torch = pytest.importorskip("torch")
 
 from neurobrix.core.runtime.resolution.negative_pooled_condition import (
     negative_port, negative_swaps, pooled_text_outputs)

@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from neurobrix.core.runtime import runtime_growth as RG
+from neurobrix.triton.core.runtime import runtime_growth as RG
 
 pytestmark = pytest.mark.usefixtures("needs_device")
 

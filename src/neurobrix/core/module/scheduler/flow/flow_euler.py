@@ -106,11 +106,3 @@ def flow_sigma_schedule(decl, num_steps: int):
     const = q_coef * (linear_steps ** 2)
     quad = [q_coef * (i ** 2) + l_coef * i + const for i in range(linear_steps, num_steps)]
     return np.array([1.0 - x for x in lin + quad], dtype=np.float64)
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its PyTorch branch copy
-# (neurobrix.pytorch.core.module.scheduler.flow.flow_euler; the Triton branch runs neurobrix.triton.scheduler),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__, "pytorch")

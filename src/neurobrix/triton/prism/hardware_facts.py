@@ -406,5 +406,6 @@ def resolve(vendor: str, stem: str, cfg: Dict[str, Any], platform: Optional[str]
 
 def merge_vendor_file(vendor: str, stem: str, engine_half: Dict[str, Any]) -> Dict[str, Any]:
     """Merge the library's device YAML half with `engine_half` for `vendor/stem`."""
-    df = _device_files()
+    from nbxtensor import device as _nbx_device
+    df = _nbx_device.device_files()
     return df.merge(df.read(vendor, stem), engine_half, f"{vendor}/{stem}: ")

@@ -23,7 +23,7 @@ import pytest
 torch = pytest.importorskip("torch")
 diffusers = pytest.importorskip("diffusers")
 
-from neurobrix.core.module.vendor_tiling import mask_sum, ramp_crop  # noqa: E402
+from neurobrix.pytorch.core.module.vendor_tiling import mask_sum, ramp_crop  # noqa: E402
 
 
 def test_ramp_crop_is_cogvideox_tiled_decode():

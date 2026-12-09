@@ -125,6 +125,7 @@ def test_every_schema_is_versioned_and_named():
 
 @pytest.mark.skipif(not (CACHE / "TinyLlama-1.1B-Chat-v1.0" / "manifest.json").exists(), reason="TinyLlama not installed")
 def test_explain_plan_speaks_one_record():
+    pytest.importorskip("torch")
     from one_name import cli_name                    # the model's one name (tools/one_name.py)
     with the_workshop_configuration():
         rec, _, _ = _record(["run", "--model", cli_name("TinyLlama-1.1B-Chat-v1.0"), "--prompt", "Hello", "--max-tokens", "4",

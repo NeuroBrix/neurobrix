@@ -17,10 +17,8 @@ from __future__ import annotations
 
 import contextlib
 import os
-import sys
 from pathlib import Path
 from typing import Any, Dict
-from neurobrix import branch_door
 
 # The request fields that describe the stimulus in the record.
 _STIMULUS_FIELDS = ("prompt", "audio", "input_image", "input_video", "reference_audio",
@@ -94,7 +92,6 @@ def _engine_of(args):
 def cmd_calibrate(args) -> int:
     from neurobrix.core.dtype import calibration as cal
     from neurobrix.core.config.loader import get_precision_calibration_policy
-    from neurobrix.core.runtime.precision_contract import FLAG_ENV
     from neurobrix.serving.client import DaemonClient
 
     if args.model is None:
@@ -177,14 +174,11 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
     import contextlib
     import io
     import re
-    from pathlib import Path
     from neurobrix.core.dtype import calibration as cal
-    from neurobrix.core.runtime.precision_contract import FLAG_ENV
     from neurobrix.cli.commands.run import cmd_run
     try:
-        arch_fingerprint = branch_door.library("nbxtensor.tuning", "arch_fingerprint")
-        arch = arch_fingerprint()
-    except Exception:
+        arch = cal.hardware_arch_key()
+    except (ImportError, RuntimeError, OSError):
         arch = None
     if not arch:
         print("[calibrate] --time-arms: no hardware profile fingerprint — arms not timed")

@@ -73,7 +73,8 @@ def test_the_arange_form_reports_no_positional_slice():
 
 
 def test_position_slice_interceptor_shifts_the_window_by_the_cache_length():
-    import torch
+    import pytest
+    torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
     w = KVCacheAttentionWrapper.__new__(KVCacheAttentionWrapper)
     table = torch.arange(10, dtype=torch.float32).unsqueeze(1)   # row i holds value i

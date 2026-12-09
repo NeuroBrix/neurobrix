@@ -286,13 +286,13 @@ class TritonCFGEngine(CFGSteps):
 
         # Cast to encoder dtype
         if isinstance(encoder_dtype, DType):
-            if batched_state.dtype != encoder_dtype:
+            if batched_state.nbx_dtype != encoder_dtype:
                 batched_state = batched_state.to(encoder_dtype)
         else:
             # encoder_dtype may be a torch dtype or string — convert via parse
             encoder_dtype_str = str(encoder_dtype).replace("torch.", "")
             target_dt = parse_dtype(encoder_dtype_str)
-            if batched_state.dtype != target_dt:
+            if batched_state.nbx_dtype != target_dt:
                 batched_state = batched_state.to(target_dt)
 
         # I2V channel-concat conditioning on the batched (uncond+cond) state: the

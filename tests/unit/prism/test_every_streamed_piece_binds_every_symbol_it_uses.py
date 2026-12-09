@@ -41,7 +41,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from neurobrix.core.optim.passes.normalize import normalize_for_branch
+from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
 from neurobrix.pytorch.prism.layer_partition import Segment, build_segment_graph
 from neurobrix.nbx import NBXContainer

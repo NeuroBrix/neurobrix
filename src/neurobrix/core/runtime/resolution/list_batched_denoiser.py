@@ -507,10 +507,3 @@ def unpack_list_batched_output(
     if cfg_formula == "pos_plus_scale_diff":
         return pos + diff * float(guidance_scale)
     return neg + diff * float(guidance_scale)
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.resolution.list_batched_denoiser, neurobrix.triton.core.runtime.resolution.list_batched_denoiser),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

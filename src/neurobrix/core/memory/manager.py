@@ -14,7 +14,7 @@ from __future__ import annotations
 import gc
 from typing import Dict, Optional, Any
 
-from neurobrix.core.device_utils import device_empty_cache, device_sync, device_memory_stats
+from neurobrix.core.device_utils import device_empty_cache, device_sync
 from neurobrix import branch_door
 
 
@@ -41,10 +41,8 @@ class MemoryManager:
         also drops the library's caches that hold weights (attention-bias tables, the pointer tables pinning experts).
         The PyTorch engine's weights are torch's: synchronised, dropped and its cache emptied per device here.
         """
-        import sys
-        if "nbxtensor" in sys.modules:       # the library's weights exist only once it is loaded
-            release_weights = branch_door.library("nbxtensor.memory", "release_weights")
-            if release_weights(weights_dict):
+        if branch_door.side() == "triton":
+            if branch_door.module("device_ops").release_weights(weights_dict):
                 return
         devices = {str(v.device) for v in weights_dict.values()
                    if getattr(getattr(v, "device", None), "type", None) in ("cuda", "mps")}

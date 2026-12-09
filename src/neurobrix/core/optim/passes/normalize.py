@@ -124,10 +124,3 @@ def graph_fingerprint(graph: Dict[str, Any]) -> str:
     boundaries of a 2-piece plan on untouched ops, and the presence check passed)."""
     order = list(graph.get("execution_order") or [])
     return f"{len(order)}:" + hashlib.sha256("\n".join(order).encode()).hexdigest()[:16]
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.optim.passes.normalize, neurobrix.triton.core.optim.passes.normalize),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

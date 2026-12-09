@@ -272,18 +272,16 @@ def _side() -> str:
 
 
 @lru_cache(maxsize=256)
-def _resolved_vendor_file(path: str, twin: str, side: str, facts_token: int) -> Dict[str, Any]:
+def _resolved_vendor_file(path: str, twin: Any, side: str, facts_token: int) -> Dict[str, Any]:
     """One vendor file as the engine reads it: stated (`_parsed_vendor_file`, the side's) > read from this machine >
-    measured once > launch > documented (Triton) > policy (the branch's `hardware_facts.resolve`, module `twin`: the
-    library's `device_files.merged` on the Triton branch, torch's twin of it on the PyTorch branch), once per file,
+    measured once > launch > documented (Triton) > policy (`twin.resolve`, the active branch's `hardware_facts` module:
+    the library's `device_files.merged` on the Triton branch, torch's twin of it on the PyTorch branch), once per file,
     branch and set of facts in force.
     Never handed out, like the parse."""
-    from neurobrix import branch_door
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     p = Path(path)
-    facts_mod = branch_door.module("prism", "hardware_facts", mode="triton" if side == "triton" else "compiled")
-    return facts_mod.resolve(p.parent.name, p.stem, _parsed_vendor_file(path, side),
-                             PLATFORM_OF_VENDOR.get(p.parent.name))
+    return twin.resolve(p.parent.name, p.stem, _parsed_vendor_file(path, side),
+                        PLATFORM_OF_VENDOR.get(p.parent.name))
 
 
 def _vendor_file_in_force(path: str, side: Optional[str] = None) -> Dict[str, Any]:
@@ -292,7 +290,7 @@ def _vendor_file_in_force(path: str, side: Optional[str] = None) -> Dict[str, An
     else:                                # a caller that knows its side reads it with that side's facts twin
         from neurobrix import branch_door
         twin = branch_door.module("prism", "hardware_facts", mode="triton" if side == "triton" else "compiled")
-    return _resolved_vendor_file(path, twin.__name__, side, twin.token())
+    return _resolved_vendor_file(path, twin, side, twin.token())
 
 
 _ABSENT = object()

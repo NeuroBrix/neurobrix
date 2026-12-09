@@ -29,7 +29,8 @@ import types
 import numpy as np
 import pytest
 
-from neurobrix.core.optim.passes.normalize import graph_fingerprint, normalize_for_branch
+from neurobrix.core.optim.passes.normalize import graph_fingerprint
+from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
 from neurobrix.core.runtime.graph_executor import GraphExecutor, output_key
 from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 

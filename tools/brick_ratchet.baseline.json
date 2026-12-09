@@ -23,7 +23,7 @@
     3
    ],
    "src/neurobrix/cli/commands/calibrate.py::cmd_calibrate": [
-    66,
+    65,
     2
    ],
    "src/neurobrix/cli/commands/chat.py::cmd_chat": [
@@ -795,7 +795,7 @@
     2
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_mrope_masked_splice": [
-    368,
+    367,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_staged_splice": [

@@ -62,6 +62,8 @@ def _calibrate(*flags):
 @pytest.mark.parametrize("flags, engine", [((), "triton"), (("--compiled",), "compiled"),
                                            (("--triton-sequential",), "triton_sequential")])
 def test_the_record_names_the_engine_that_ran(census, flags, engine):
+    if engine == "compiled":
+        pytest.importorskip("torch")
     from neurobrix.core.config.loader import get_precision_calibration_policy
     reference = str(get_precision_calibration_policy()["reference"])
     assert _calibrate(*flags) == 0

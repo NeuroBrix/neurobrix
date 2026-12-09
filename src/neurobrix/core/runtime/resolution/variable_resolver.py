@@ -127,19 +127,7 @@ class VariableResolver:
                       resolver_node: Dict[str, Any]):
         """Delegate Triton-branch tensor allocation and seeded draws to `triton.core.runtime.resolution.variable_resolver`."""
         return branch_door.module("core", "runtime.resolution.variable_resolver", mode="triton").allocate_nbx(
-            name, init_type, shape, dtype_str, self.device, self.defaults, dump_init_latent
-        )
-        if init_type == "uniform":
-            return nt.rand(list(shape), dtype=dt, device=dev)
-        if init_type == "full":
-            fill_value = resolver_node.get("fill_value")
-            if fill_value is None:
-                raise RuntimeError(f"Variable '{name}' uses init='full' but no 'fill_value' specified")
-            np_dt = np.float32 if str(dt).endswith("bfloat16") else np.dtype(str(dt).split(".")[-1].rstrip("_"))
-            return nt.Tensor.from_numpy(np.full(tuple(shape), fill_value, dtype=np_dt)).to(dt)
-        raise RuntimeError(
-            f"Variable '{name}' has unknown init type '{init_type}'.\n"
-            f"Supported: empty, zeros, ones, randn, uniform, full"
+            name, init_type, shape, dtype_str, self.device, self.defaults, dump_init_latent, resolver_node
         )
 
     def register_module_handler(self, module_name: str, handler: Any):
