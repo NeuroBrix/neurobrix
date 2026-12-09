@@ -194,7 +194,7 @@ class CombinedSampler:
         return nt.gather(cand_ids, -1, pos)
 
     def __call__(self, logits: Tensor,
-                 input_ids: Optional[Tensor] = None, **kwargs) -> Tensor:
+                 input_ids: Optional[Any] = None, **kwargs) -> Tensor:
         # 1. Repetition penalty (in place: the caller hands a row of its own)
         logits = penalize_repeats(logits, input_ids, self.repetition_penalty)
 
@@ -231,46 +231,12 @@ class CombinedSampler:
 # =============================================================================
 
 
-class _ContextIdsHostBuffer:
-    """Reusable host int64 buffer avoiding per-token list() and array reallocations."""
-
-    def __init__(self) -> None:
-        self._buf = np.empty((1, 64), dtype=np.int64)
-        self._len = 0
-
-    def view_for(self, context_ids) -> np.ndarray:
-        n = len(context_ids)
-        if n > self._buf.shape[1]:
-            cap = max(n, self._buf.shape[1] * 2)
-            grown = np.empty((1, cap), dtype=np.int64)
-            if self._len:
-                grown[0, :self._len] = self._buf[0, :self._len]
-            self._buf = grown
-        if (n > self._len and isinstance(context_ids, (list, tuple))
-                and (self._len == 0 or (
-                    context_ids[0] == int(self._buf[0, 0])
-                    and context_ids[self._len - 1] == int(self._buf[0, self._len - 1])))):
-            for i in range(self._len, n):
-                self._buf[0, i] = context_ids[i]
-        else:
-            for i, tok in enumerate(context_ids):
-                self._buf[0, i] = tok
-        self._len = n
-        return np.ascontiguousarray(self._buf[:, :n])
-
-
 def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids) -> int:
     """One token id from a decode step's logits ([1, S, V] or [1, V]) through `sampler`. The row is read in fp32 once
     whatever the head stored (the TritonGenerator's rule, as vLLM: never computed in half) and copied when it already
-    is fp32 — the penalty scales in place and the logits stay the model's. `context_ids`: the ids the penalty reads."""
+    is fp32 — the penalty scales in place and the logits stay the model's. `context_ids`: host sequence passed directly
+    to `penalize_repeats` (no host->device->host round trip; skipped inside the library when penalty == 1.0)."""
     row = logits[:, -1, :] if logits.ndim == 3 else logits
     row = row.to(DType.float32) if row.nbx_dtype != DType.float32 else row.clone()
-    ids = None
-    if context_ids and getattr(sampler, "repetition_penalty", 1.0) != 1.0:
-        buf = getattr(sampler, "_ctx_ids_buf", None)
-        if buf is None:
-            buf = _ContextIdsHostBuffer()
-            sampler._ctx_ids_buf = buf
-        ids = Tensor.from_numpy(buf.view_for(context_ids), device=row.device)
-    return int(sampler(row, input_ids=ids).item())
+    return int(sampler(row, input_ids=context_ids or None).item())
 

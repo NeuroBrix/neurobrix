@@ -1009,15 +1009,14 @@ class TritonImageStrategy:
     def get_logits(self, hidden: Tensor, step_idx: int) -> Tensor:
         """Run gen_head on last hidden position, CFG-combine if enabled.
 
-        Head was built with batch=2 (CFG), so when CFG is active we run the
-        batched [2, 1, D] slice in a single _run_head pass and narrow the
-        cond/uncond logits for TritonCFGEngine.apply_guidance.
+        Head was built with batch=2 (CFG). Unlike the PyTorch mirror (which
+        still splits cond/uncond into two batch=1 calls), the Triton branch
+        intentionally runs the batched [2, 1, D] slice in a single _run_head
+        pass and narrows cond/uncond logits for TritonCFGEngine.apply_guidance.
         """
         last = hidden.select(1, hidden.shape[1] - 1).unsqueeze(1)  # (B, 1, D)
         if self._use_cfg and last.shape[0] >= 2:
-            head_in = last if last.shape[0] == 2 else last.narrow(0, 0, 2)
-            if hasattr(head_in, "is_contiguous") and not head_in.is_contiguous():
-                head_in = head_in.contiguous()
+            head_in = (last if last.shape[0] == 2 else last.narrow(0, 0, 2)).contiguous()
             logits = self._run_head(head_in)
             l_cond = logits.narrow(0, 0, 1)
             l_uncond = logits.narrow(0, 1, 1)

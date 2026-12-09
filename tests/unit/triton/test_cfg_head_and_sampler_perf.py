@@ -1,4 +1,4 @@
-"""Card-less unit tests for batched CFG gen_head and sampler context_ids upload skip/cache."""
+"""Card-less unit tests for batched CFG gen_head and direct host context_ids forwarding."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -22,9 +22,6 @@ class _MiniTensor:
     @property
     def ndim(self) -> int:
         return self._arr.ndim
-
-    def is_contiguous(self) -> bool:
-        return bool(self._arr.flags["C_CONTIGUOUS"])
 
     def contiguous(self) -> "_MiniTensor":
         return _MiniTensor(np.ascontiguousarray(self._arr))
@@ -57,7 +54,6 @@ def test_cfg_get_logits_batches_head_into_single_run(monkeypatch) -> None:
         def run(self, inputs):
             x = inputs["x"]
             head_calls.append(x.shape)
-            # Linear projection stub: scale by 2.0 + 0.5
             return {"logits": _MiniTensor(x.numpy() * 2.0 + 0.5)}
 
     strat._head = _FakeHead()
@@ -70,7 +66,6 @@ def test_cfg_get_logits_batches_head_into_single_run(monkeypatch) -> None:
     hidden = _MiniTensor(np.arange(2 * 4 * 6, dtype=np.float32).reshape(2, 4, 6))
     got = strat.get_logits(hidden, step_idx=0).numpy()
 
-    # Reference: two separate batch=1 calls
     last = hidden.select(1, 3).unsqueeze(1)
     l_c = (last.narrow(0, 0, 1).numpy() * 2.0 + 0.5)
     l_u = (last.narrow(0, 1, 1).numpy() * 2.0 + 0.5)
@@ -80,14 +75,14 @@ def test_cfg_get_logits_batches_head_into_single_run(monkeypatch) -> None:
     np.testing.assert_allclose(got, ref, rtol=1e-6, atol=1e-6)
 
 
-def test_sample_next_id_skips_from_numpy_when_repetition_penalty_is_one(monkeypatch) -> None:
-    """sample_next_id skips Tensor.from_numpy upload when repetition_penalty == 1.0."""
+def test_sample_next_id_passes_context_ids_directly_without_from_numpy(monkeypatch) -> None:
+    """sample_next_id forwards context_ids or None directly without Tensor.from_numpy."""
     uploads = []
 
     class _FakeTensorCls:
         @staticmethod
         def from_numpy(arr, device=None):
-            uploads.append(arr.copy())
+            uploads.append(arr)
             return arr
 
     monkeypatch.setattr(samplers_mod, "Tensor", _FakeTensorCls)
@@ -106,40 +101,7 @@ def test_sample_next_id_skips_from_numpy_when_repetition_penalty_is_one(monkeypa
         seen_input_ids.append(input_ids)
         return SimpleNamespace(item=lambda: 7)
 
-    _sampler.repetition_penalty = 1.0
-
-    tok = samplers_mod.sample_next_id(_sampler, _FakeRow(), [1, 2, 3, 4])
-    assert tok == 7
+    assert samplers_mod.sample_next_id(_sampler, _FakeRow(), [1, 9, 3, 4]) == 7
+    assert samplers_mod.sample_next_id(_sampler, _FakeRow(), []) == 7
     assert uploads == []
-    assert seen_input_ids == [None]
-
-
-def test_sample_next_id_reuses_host_buffer_when_repetition_penalty_active(monkeypatch) -> None:
-    """sample_next_id reuses host int64 buffer across growing and reset context_ids when penalty != 1.0."""
-    uploads = []
-
-    class _FakeTensorCls:
-        @staticmethod
-        def from_numpy(arr, device=None):
-            uploads.append(arr.copy())
-            return arr
-
-    monkeypatch.setattr(samplers_mod, "Tensor", _FakeTensorCls)
-
-    class _FakeRow:
-        ndim = 2
-        nbx_dtype = samplers_mod.DType.float32
-        device = "cuda:0"
-
-        def clone(self):
-            return self
-
-    def _sampler(row, input_ids=None):
-        return SimpleNamespace(item=lambda: int(input_ids[0, -1]))
-
-    _sampler.repetition_penalty = 1.2
-
-    assert samplers_mod.sample_next_id(_sampler, _FakeRow(), [10, 20]) == 20
-    assert samplers_mod.sample_next_id(_sampler, _FakeRow(), [10, 20, 30]) == 30
-    assert samplers_mod.sample_next_id(_sampler, _FakeRow(), [99, 88, 77]) == 77
-    assert [u.tolist() for u in uploads] == [[[10, 20]], [[10, 20, 30]], [[99, 88, 77]]]
+    assert seen_input_ids == [[1, 9, 3, 4], None]
