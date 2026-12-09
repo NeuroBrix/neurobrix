@@ -45,10 +45,8 @@ def _torch_side():
 
 
 def empty_like_shape(ref: Any, shape: List[int]) -> Any:
-    if is_nbx(ref):
-        empty = branch_door.library("nbxtensor", "empty")
-        return empty(shape, dtype=ref.dtype, device=ref.device)
-    return _torch_side().empty_like_shape(ref, shape)
+    mode = "triton" if is_nbx(ref) else "compiled"
+    return branch_door.module("core", "module.temporal_stream_runner", mode=mode).empty_like_shape(ref, shape)
 
 
 def _copy(t: Any) -> Any:

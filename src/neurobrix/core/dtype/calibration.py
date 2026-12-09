@@ -371,7 +371,7 @@ _ARCH_KEY_CACHE: Dict[str, str] = {}
 
 def hardware_arch_key() -> Optional[str]:
     """Canonical `<vendor>-<architecture>` key from the active Prism hardware profile, cached per process."""
-    hw_id = getattr(branch_door.module("prism", "autodetect"), "ACTIVE_HARDWARE_ID", None)
+    hw_id = branch_door.module("prism", "autodetect").ACTIVE_HARDWARE_ID
     if not hw_id:
         return None
     cached = _ARCH_KEY_CACHE.get(hw_id)

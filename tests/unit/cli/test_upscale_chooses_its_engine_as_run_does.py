@@ -36,6 +36,7 @@ def test_upscale_takes_the_engine_flags_run_takes():
 
 
 def test_with_no_flag_upscale_and_run_choose_the_same_engine(monkeypatch):
+    pytest.importorskip("torch")
     # the PyTorch-branch answer of default_mode() (torch present), whatever this machine has installed
     monkeypatch.setattr("neurobrix.core.runtime.engines.default_mode",
                         lambda: ("compiled", "engine: compiled (PyTorch installed; --triton runs the Triton engine)"))
@@ -45,6 +46,7 @@ def test_with_no_flag_upscale_and_run_choose_the_same_engine(monkeypatch):
 
 
 def test_mode_is_the_flag_and_two_choices_are_refused(monkeypatch):
+    pytest.importorskip("torch")
     from neurobrix.cli.commands.upscale import mode_as_flag
     monkeypatch.setattr("neurobrix.core.runtime.engines.require_engine", lambda mode: None)
     log = logging.getLogger("t")

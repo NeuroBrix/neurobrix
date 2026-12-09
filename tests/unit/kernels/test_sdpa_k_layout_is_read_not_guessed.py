@@ -17,7 +17,10 @@ the same ambiguous shapes.
 import pytest
 
 from neurobrix.core.runtime.graph_executor import GraphExecutor
-from neurobrix.pytorch.core.runtime.graph.compiled_ops import _k_is_pre_transposed
+def _compiled_k_is_pre_transposed(*args, **kwargs):
+    pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime.graph.compiled_ops import _k_is_pre_transposed as fn
+    return fn(*args, **kwargs)
 
 
 def _dag(*, transposed: bool, seq: int, head_dim: int = 64, heads: int = 32):
@@ -97,18 +100,18 @@ class _T:
 def test_the_runtime_reader_prefers_the_recorded_answer():
     q = _T([1, 32, 64, 64])
     k = _T([1, 32, 64, 64])
-    assert _k_is_pre_transposed(q, k, {"nbx_k_pre_transposed": True}, "sdpa") is True
-    assert _k_is_pre_transposed(q, k, {"nbx_k_pre_transposed": False}, "sdpa") is False
+    assert _compiled_k_is_pre_transposed(q, k, {"nbx_k_pre_transposed": True}, "sdpa") is True
+    assert _compiled_k_is_pre_transposed(q, k, {"nbx_k_pre_transposed": False}, "sdpa") is False
 
 
 def test_the_runtime_reader_refuses_the_square_case_rather_than_guess():
     q = _T([1, 32, 64, 64])
     k = _T([1, 32, 64, 64])
     with pytest.raises(RuntimeError, match="square"):
-        _k_is_pre_transposed(q, k, {}, "sdpa")
+        _compiled_k_is_pre_transposed(q, k, {}, "sdpa")
 
 
 def test_the_runtime_reader_still_reads_an_unambiguous_shape():
     q = _T([1, 32, 63, 64])
-    assert _k_is_pre_transposed(q, _T([1, 32, 64, 63]), {}, "sdpa") is True
-    assert _k_is_pre_transposed(q, _T([1, 32, 63, 64]), {}, "sdpa") is False
+    assert _compiled_k_is_pre_transposed(q, _T([1, 32, 64, 63]), {}, "sdpa") is True
+    assert _compiled_k_is_pre_transposed(q, _T([1, 32, 63, 64]), {}, "sdpa") is False

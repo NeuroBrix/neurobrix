@@ -28,6 +28,7 @@ def test_ruff_finds_no_undefined_name_in_the_source():
 
 
 def test_the_streamed_piece_annotations_of_the_pytorch_engine_resolve():
+    pytest.importorskip("torch")
     from neurobrix.pytorch.strategies.chunked_piece import ChunkedPiece
     assert "axis" in typing.get_type_hints(ChunkedPiece.__init__)
 

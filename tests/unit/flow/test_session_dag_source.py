@@ -52,6 +52,7 @@ def test_cold_path_missing_file_is_zero_fallback(tmp_path, session_dag):
 
 
 def test_flow_registry_still_binds_the_handler_classes():
+    pytest.importorskip("torch")
     """The helpers live ABOVE the @register_flow decorators: a def placed
     between a decorator and its class silently re-binds the registry key to
     the helper (caught by the doctrine review, 2026-09-03)."""

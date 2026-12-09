@@ -28,6 +28,8 @@ from urllib.parse import urlparse
 
 import pytest
 
+pytest.importorskip("torch")
+
 from neurobrix.core.config.loader import get_vendor_config, vendor_profile_for_device
 from neurobrix.pytorch.prism import hardware_facts as hf
 

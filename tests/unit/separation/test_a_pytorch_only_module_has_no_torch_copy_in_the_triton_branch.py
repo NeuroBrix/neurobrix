@@ -26,11 +26,12 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
-PYTORCH_ONLY = ["core/audio_frontend.py", "core/flow/speech.py", "core/flow/speech_cfm.py",
+PYTORCH_ONLY = ["core/audio_frontend.py",
                 "core/runtime/resolution/i2v_conditioning.py", "core/flow/audio_llm.py", "core/flow/autoregressive.py",
                 "core/flow/dual_ar.py", "core/flow/encoder_decoder.py", "core/flow/tts_llm.py",
                 "core/module/cache/factory.py", "core/module/autoregressive/samplers.py"]
-NO_TRITON_COPY = PYTORCH_ONLY + ["core/validators/tensor_validator.py", "core/validators/__init__.py",
+NO_TRITON_COPY = PYTORCH_ONLY + ["core/flow/speech.py", "core/flow/speech_cfm.py",
+                                 "core/validators/tensor_validator.py", "core/validators/__init__.py",
                                  "core/flow/decode_topk.py", "core/flow/table_gather.py",
                                  "core/module/cache/__init__.py", "core/module/autoregressive/__init__.py"]
 

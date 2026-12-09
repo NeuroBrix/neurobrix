@@ -1,4 +1,4 @@
-# core/validators/tensor_validator.py
+# pytorch/core/validators/tensor_validator.py
 """
 Validates tensor shapes at component boundaries.
 Catches 5D/4D mismatches before they cause cryptic errors.
@@ -6,7 +6,7 @@ Catches 5D/4D mismatches before they cause cryptic errors.
 ZERO FALLBACK: Invalid shapes crash immediately with helpful message.
 
 Usage:
-    from neurobrix.core.validators import TensorValidator
+    from neurobrix.pytorch.core.validators.tensor_validator import TensorValidator
 
     # Validate latent is 4D before VAE
     TensorValidator.validate_latent_shape(
@@ -24,7 +24,7 @@ Usage:
     )
 """
 import torch
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 
 class TensorValidator:

@@ -15,34 +15,28 @@ Usage:
 """
 
 from .base import ComponentConfig, ComponentHandler
-from .registry import get_component_handler, register_handler, HANDLER_REGISTRY
 from .config_loader import load_component_config
 
 # Import handlers to register them
 from .handlers import (
     DefaultComponentHandler,
-    TransformerComponentHandler,
     TextEncoderComponentHandler,
+    TransformerComponentHandler,
 )
+from .registry import HANDLER_REGISTRY, get_component_handler, register_handler
 
 __all__ = [
+    "HANDLER_REGISTRY",
     # Core classes
     "ComponentConfig",
     "ComponentHandler",
-    # Factory
-    "get_component_handler",
-    "register_handler",
-    "HANDLER_REGISTRY",
-    # Config
-    "load_component_config",
     # Handlers
     "DefaultComponentHandler",
-    "VAEComponentHandler",
-    "TransformerComponentHandler",
     "TextEncoderComponentHandler",
+    "TransformerComponentHandler",
+    # Factory
+    "get_component_handler",
+    # Config
+    "load_component_config",
+    "register_handler",
 ]
-
-# SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__, "pytorch", members={"VAEComponentHandler": "handlers.vae_handler"})

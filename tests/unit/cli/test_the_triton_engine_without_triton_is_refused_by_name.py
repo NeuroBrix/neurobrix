@@ -126,6 +126,8 @@ def test_where_neurobrix_asks_for_triton_the_pytorch_engine_is_offered_by_its_fl
     --compiled; with torch absent too it names the PyTorch install, never --compiled alone (that flag would meet the
     torch refusal next). Decided by what is installed (the import finder), never by the platform. Before 2026-11-18 the
     torch-absent text offered "--compiled (or --sequential)" alone (red)."""
+    if torch_installed:
+        pytest.importorskip("torch")
     import importlib.metadata
     import importlib.util
     import platform
