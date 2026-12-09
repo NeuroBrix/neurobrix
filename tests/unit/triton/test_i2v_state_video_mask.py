@@ -24,8 +24,9 @@ from __future__ import annotations
 import json
 
 import numpy as np
-import torch
+import pytest
 
+torch = pytest.importorskip("torch")
 import neurobrix.core.runtime.resolution.i2v_conditioning as compiled_i2v
 import neurobrix.triton.i2v_conditioning as triton_i2v
 
