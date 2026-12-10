@@ -759,3 +759,32 @@ def _batch_norms(_t) -> Optional[list]:
                 for bi in range(_t.shape[0])]
     except Exception:                                              # noqa: BLE001
         return None
+
+
+def is_torch_value(x: Any) -> bool:
+    """True for a torch.Tensor on the PyTorch branch."""
+    return isinstance(x, torch.Tensor)
+
+
+def value_fingerprint(t: Any) -> str:
+    """Sample 5 values from a torch.Tensor at fixed interior positions for sequential value diff."""
+    if t is None:
+        return "None"
+    if isinstance(t, tuple):
+        t = t[0] if t else None
+        if t is None:
+            return "tuple_empty"
+    try:
+        if isinstance(t, torch.Tensor):
+            n = t.numel()
+            if n == 0:
+                return "empty"
+            if not t.is_floating_point():
+                return f"int_dtype={t.dtype}"
+            fl = t.flatten()
+            idxs = (0, n // 8, n // 4, n // 2, 3 * n // 4)
+            samples = [float(fl[i].cpu()) for i in idxs]
+            return f"[{','.join(f'{s:.4g}' for s in samples)}]"
+    except Exception as _e:
+        return f"ERR_torch:{_e}"
+    return f"unknown:{type(t).__name__}"
