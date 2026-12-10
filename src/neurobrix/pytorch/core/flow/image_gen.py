@@ -147,7 +147,8 @@ class ImageGenLeg(FlowLeg):
         # (the gen spans + query-token constants ride the six-input
         # splice contract; the graph splices them) — the leg receives
         # the LAST scale's gen hiddens ready for the bridge.
-        prompt_embeds = self._run(c_conn, hidden_states=state["gen_hidden"])  # [1, s², H]
+        gen_hidden = state["gen_hidden"]  # [1, s², H]
+        prompt_embeds = self._run(c_conn, hidden_states=gen_hidden)
         neg_embeds = prompt_embeds * 0  # vendor contract
         cond = torch.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────

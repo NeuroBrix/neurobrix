@@ -180,7 +180,8 @@ class TTSLLMEngine(ComponentFlowHandler):
                 # Learned position embeddings: index by token positions
                 pos_ids = torch.arange(input_ids.shape[1], device=device)
                 text_pos = gather_rows(text_pos_emb_w, pos_ids, device=device, dtype=dtype).unsqueeze(0)
-                text_embeds, uncond_text = text_embeds + text_pos, uncond_text + text_pos
+                text_embeds = text_embeds + text_pos
+                uncond_text = uncond_text + text_pos  # zero-token + position
             log.debug(f"   [{lm_name}] Text embeds: {text_embeds.shape}")
             # ── Initial speech token (BOS) ──
             bos_embed = gather_rows(speech_emb_w, [[bos_token_id]], device=device, dtype=dtype)
@@ -190,7 +191,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         context_embeds = torch.cat([cond_embeds, text_embeds, bos_embed], dim=1)
         # CFG uncond context (batch=1): zero the TEXT embedding (vendor text_emb[1].zero_());
         # speaker-cond + speech tokens are shared. Grown in lockstep with context_embeds.
-        uncond_context = torch.cat([cond_embeds, uncond_text, bos_embed], dim=1) if do_cfg else None  # zero-token + position
+        uncond_context = torch.cat([cond_embeds, uncond_text, bos_embed], dim=1) if do_cfg else None
         log.debug(f"   [{lm_name}] Initial context: {context_embeds.shape} (cond={cond_embeds.shape[1]}, text={text_embeds.shape[1]}, speech=1)")
         return context_embeds, uncond_context, speech_emb_w, speech_pos_emb_w, speech_head_w.to(dtype=dtype)
 
@@ -287,7 +288,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             cfg_eng = CFGEngine.from_topology(self.ctx, self._execute_component, lambda _c, _o: _o)
             do_cfg, g_scale = cfg_eng.is_enabled, cfg_eng.guidance_scale
             if do_cfg:
-                log.debug(f"   [{lm_name}] CFG enabled: guidance_scale={g_scale}, sequential=True")
+                log.debug(f"   [{lm_name}] CFG enabled via CFGEngine (guidance_scale={g_scale}, sequential)")
         except KeyError:
             pass  # no guidance_scale in cascade -> disabled (cond-only)
         return max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, CFGEngine
@@ -309,15 +310,16 @@ class TTSLLMEngine(ComponentFlowHandler):
         # Diagnostic component-isolation hook (gated, default-off): force a fixed
         # speech-token sequence (skip decode) so the vocoder can be diffed across
         # engines on IDENTICAL tokens. Same class as NBX_DUMP_TIDS.
-        force_ids, t3dump = _os_fsi.environ.get("NBX_FORCE_SPEECH_IDS"), _os_fsi.environ.get("NBX_DUMP_T3_LOGITS")
+        force_ids = _os_fsi.environ.get("NBX_FORCE_SPEECH_IDS")
+        t3dump = _os_fsi.environ.get("NBX_DUMP_T3_LOGITS")  # teacher-forcing dump
         forced_seq = [int(t) for t in __import__("json").load(open(force_ids, encoding="utf-8"))] if force_ids else None
         teacher = bool(force_ids and t3dump)
         if teacher:
             generated_ids = []  # filled by the teacher-forcing loop below
-            log.debug(f"   [{lm_name}] TEACHER-FORCING {len(forced_seq)} tokens -> {t3dump}")  # teacher-forcing dump
-        elif forced_seq:
+            log.debug(f"   [{lm_name}] TEACHER-FORCING {len(forced_seq)} tokens; dumping t3 logits → {t3dump}")
+        elif forced_seq is not None:
             generated_ids = list(forced_seq)
-            log.debug(f"   [{lm_name}] FORCED {len(generated_ids)} speech tokens <- {force_ids} (decode skipped)")
+            log.debug(f"   [{lm_name}] FORCED {len(generated_ids)} speech tokens from {force_ids} (decode skipped)")
         else:
             generated_ids = []
         # The speech LM decodes on its KV cache (core/flow/decoder_cache): one sequence per context,

@@ -55,11 +55,11 @@ class SpeechLeg(FlowLeg):
 
     def _resolve_speech_cfg(self, sp, comps, voc):
         """Validate speaker, RNG seed, contract keys, and component slots at entry."""
-        # Request-level knobs (defaults merged by the executor).
         talker_s = require(sp, "talker_sampling", "talker contract")
         pred_s = require(sp, "predictor", "predictor contract")
         speakers = require(sp, "speakers", "speaker map")
         default_speaker = str(sp.get("default_speaker", "")).lower()
+        # Request-level knobs (defaults merged by the executor).
         req_speaker = str(self.resolved.get("global.speaker") or default_speaker).lower()
         speaker_map = {k.lower(): v for k, v in speakers.items()}
         if req_speaker not in speaker_map:
@@ -103,6 +103,7 @@ class SpeechLeg(FlowLeg):
 
     def _prepare_tts_special_embeds(self, c_tproj, tts_ids, state, device, dtype):
         """Extract thinker tts special embeddings, unload thinker LM if non-persistent, and project specials."""
+        # ── 1. thinker-side sequences ─────────────────────────────────
         thinker_embed_w = self.engine._get_embed_weight(state["lm_name"])
         if thinker_embed_w is None:
             raise RuntimeError("ZERO FALLBACK: thinker embed weight not found.")
@@ -253,7 +254,6 @@ class SpeechLeg(FlowLeg):
         chunk, left_ctx, ratios, sr = voc_cfg
         stream = SeededDrawStream(seed)
         log.debug(f"   [speech] leg start: speaker={req_speaker}({speaker_id}) seed={seed} max_frames={max_frames}")
-        # ── 1. thinker-side sequences ─────────────────────────────────
         # ── 2. projections + special embeds ──────────────────────────
         tts_bos_e, tts_eos_e, tts_pad_e = self._prepare_tts_special_embeds(slots["text_projection"], tts_ids, state, device, dtype)
         # ── 3. chatml segmentation (vendor lines 3975-4035) ──────────

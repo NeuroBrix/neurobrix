@@ -165,9 +165,9 @@ class SpeechCFMLeg(FlowLeg):
             raise RuntimeError(f"ZERO FALLBACK: encoder mel extent {int(h.shape[1])} does not exceed the prompt mel {mel_len1}.")
         conds = torch.zeros_like(h)
         conds[:, :mel_len1] = pmel.to(conds)
+        # [1, Tmel, 512→80] flow_encoder h; [1, 80, Tm] mel target
         conds, mu = conds.transpose(1, 2).contiguous(), h.transpose(1, 2).contiguous()
         mask = torch.ones(1, 1, int(h.shape[1]), device=device, dtype=torch.float32)
-        # [1, Tmel, 512→80] flow_encoder h; [1, 80, Tm] mel target
         # CFM Euler on the cosine grid; initial noise from the SHARED
         # frontier; CFG batch-2 with zeroed uncond mu/spks/cond
         # (vendor solve_euler verbatim, combine (1+r)*c − r*u).
@@ -207,9 +207,9 @@ class SpeechCFMLeg(FlowLeg):
         mel = self._solve_cfm_mel(
             slots["flow_encoder"], slots["flow_decoder"],
             all_tok, xvec, pmel, n_steps, cfg_rate, mel_bins, seed, device, dtype,
-        )
+        )  # [1, 80, Tg*up]
         log.debug(f"   [speech_cfm] CFM {n_steps} steps -> mel {list(mel.shape)}")
-        wav = self._run(slots["vocoder"], speech_feat=mel.to(dtype))  # [1, 80, Tg*up]
+        wav = self._run(slots["vocoder"], speech_feat=mel.to(dtype))
         wav = wav[0] if isinstance(wav, (tuple, list)) else wav
         import os as _os_sd
         # §8 diagnostic (default-off): NBX_SPEECH_DUMP=<dir> saves the
@@ -237,12 +237,6 @@ class SpeechCFMLeg(FlowLeg):
             raise RuntimeError("ZERO FALLBACK: CFM speech leg invoked without topology.flow.speech.")
         t0 = time.perf_counter()
         device, dtype = state["device"], state["dtype"]
-        seed_v = self.resolved.get("global.seed")
-        if seed_v is None:
-            seed_v = self.ctx.pkg.defaults.get("seed")
-        if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed — the build must emit generation.seed into defaults.json.")
-        seed = int(seed_v)
         comps = require(sp, "components", "functional component slots")
         tts_bos, tts_eos = int(require(sp, "tts_bos_token_id", "tts span")), int(require(sp, "tts_eos_token_id", "tts span"))
         audio_bos, text_eos = int(require(sp, "audio_bos_token_id", "prefix ids")), int(require(sp, "text_eos_token_id", "prefix ids"))
@@ -252,7 +246,7 @@ class SpeechCFMLeg(FlowLeg):
         samp, voc = require(sp, "talker_sampling", "sampling contract"), require(sp, "vocoder", "vocoder contract")
         samp_vals = (
             float(require(samp, "temperature", "sampling")), float(require(samp, "top_p", "sampling")),
-            int(require(samp, "top_k", "sampling")), float(require(samp, "top_min_tokens_to_keep", "sampling")),
+            int(require(samp, "top_k", "sampling")), int(require(samp, "top_min_tokens_to_keep", "sampling")),
             float(require(samp, "repetition_penalty", "sampling")), int(require(samp, "repetition_window", "sampling")),
         )
         spk_prefix = str(require(sp, "speaker_constants", "speaker constants"))
@@ -263,6 +257,12 @@ class SpeechCFMLeg(FlowLeg):
             "text_embedding", "hidden_projection", "backbone", "codec_head",
             "codec_embedding", "flow_encoder", "flow_decoder", "vocoder",
         )}
+        seed_v = self.resolved.get("global.seed")
+        if seed_v is None:
+            seed_v = self.ctx.pkg.defaults.get("seed")
+        if seed_v is None:
+            raise RuntimeError("ZERO FALLBACK: no RNG seed — the build must emit generation.seed into defaults.json.")
+        seed = int(seed_v)
         # ── 1. tts span over the full sequence ──────────────────────
         span_ids, span_hidden, lo, hi = self._extract_tts_span(tts_bos, tts_eos, state["full_ids"], state["lm_hidden"], device)
         log.debug(f"   [speech_cfm] tts span [{lo}:{hi}) — {len(span_ids)} tokens, seed={seed}")
