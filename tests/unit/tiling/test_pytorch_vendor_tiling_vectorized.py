@@ -1,4 +1,4 @@
-"""Unit tests for vectorized PyTorch vendor_tiling (parity vs pixel-loop + O(1) op count)."""
+"""Unit tests for vectorized PyTorch vendor_tiling (bit-exact parity vs pixel-loop, O(1) op count, executor seam)."""
 from __future__ import annotations
 
 from itertools import product
@@ -7,6 +7,7 @@ import torch
 
 from neurobrix.core.module.vendor_tiling import at, ramp
 from neurobrix.pytorch.core.module import vendor_tiling as pt_vt
+from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
 
 
 def _pixel_loop_ramp_crop(z: torch.Tensor, decl: dict, run_tile) -> torch.Tensor:
@@ -81,9 +82,9 @@ def _pixel_loop_mask_sum(x: torch.Tensor, decl: dict, run_tile) -> torch.Tensor:
     return out
 
 
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16, torch.float64])
 @pytest.mark.parametrize("shape", [(1, 3, 12, 14), (2, 4, 15, 13)])
-def test_pytorch_ramp_crop_matches_pixel_loop(dtype, shape):
+def test_pytorch_ramp_crop_bit_exact_vs_pixel_loop(dtype, shape):
     torch.manual_seed(0)
     z = torch.randn(shape, dtype=dtype)
     decl = {
@@ -96,19 +97,17 @@ def test_pytorch_ramp_crop_matches_pixel_loop(dtype, shape):
     }
 
     def run_tile(tile):
-        # Simulate 2x spatial decode.
         return torch.nn.functional.interpolate(tile.float(), scale_factor=2, mode="nearest").to(dtype)
 
     got = pt_vt.ramp_crop(z, decl, run_tile)
     ref = _pixel_loop_ramp_crop(z, decl, run_tile)
     assert got.shape == ref.shape
     assert got.dtype == ref.dtype
-    atol = 1e-6 if dtype == torch.float32 else 2e-3
-    assert torch.allclose(got, ref, atol=atol, rtol=1e-4)
+    assert torch.equal(got, ref)
 
 
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
-def test_pytorch_mask_sum_matches_pixel_loop(dtype):
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16, torch.float64])
+def test_pytorch_mask_sum_bit_exact_vs_pixel_loop(dtype):
     torch.manual_seed(1)
     x = torch.randn((1, 2, 6, 10, 10), dtype=dtype)
     decl = {
@@ -128,8 +127,7 @@ def test_pytorch_mask_sum_matches_pixel_loop(dtype):
     ref = _pixel_loop_mask_sum(x, decl, run_tile)
     assert got.shape == ref.shape
     assert got.dtype == ref.dtype
-    atol = 1e-6 if dtype == torch.float32 else 2e-3
-    assert torch.allclose(got, ref, atol=atol, rtol=1e-4)
+    assert torch.equal(got, ref)
 
 
 def test_pytorch_vendor_tiling_op_count_is_o1_in_overlap(monkeypatch):
@@ -153,3 +151,38 @@ def test_pytorch_vendor_tiling_op_count_is_o1_in_overlap(monkeypatch):
     _run(2, calls_small)
     _run(8, calls_large)
     assert len(calls_small) == len(calls_large) > 0
+
+
+def test_executor_run_vendor_tiling_imports_and_dispatches(monkeypatch):
+    from types import SimpleNamespace
+    import neurobrix.pytorch.core.runtime.executor as rt_exec
+
+    assert set(pt_vt.METHODS) == {"ramp_crop", "mask_sum"}
+    decl = {
+        "method": "ramp_crop",
+        "tile": [6, 6],
+        "stride": [4, 4],
+        "blend": [2, 2],
+        "crop": [8, 8],
+        "in_axes": [2, 3],
+        "out_axes": [2, 3],
+    }
+    monkeypatch.setattr(rt_exec, "ensure_extracted", lambda p: p)
+    monkeypatch.setattr(
+        rt_exec._branch_door,
+        "names",
+        lambda *a, **k: (SimpleNamespace(load_vendor_tiling=lambda c, n: decl),),
+    )
+    rt = RuntimeExecutor.__new__(RuntimeExecutor)
+    rt._nbx_path_str = "/tmp/fake.nbx"
+    comp_exec = SimpleNamespace(
+        _dag={
+            "input_tensor_ids": ["vae::z"],
+            "output_tensor_ids": ["vae::out"],
+            "tensors": {"vae::z": {"input_name": "z"}, "vae::out": {"output_name": "out"}},
+        },
+        run=lambda inputs: {"out": inputs["z"].repeat_interleave(2, dim=2).repeat_interleave(2, dim=3)},
+    )
+    z = torch.randn((1, 2, 10, 10), dtype=torch.float32)
+    res = rt._run_vendor_tiling("vae", comp_exec, {"z": z}, {})
+    assert res.shape == (1, 2, 20, 20)

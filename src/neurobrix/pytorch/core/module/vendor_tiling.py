@@ -18,7 +18,8 @@ line) — never from a model name:
   is zero, as the vendor's.
 
 The PyTorch branch's copy, on torch tensors (the Triton branch has its own). The weights are computed as the
-vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`).
+vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
+Python float (1 - y / blend).
 """
 from __future__ import annotations
 
@@ -29,25 +30,32 @@ import torch
 from neurobrix.core.module.vendor_tiling import at
 
 
-def _ramp_tensor(n: int, rising: bool, rank: int, axis: int, device: torch.device, dtype: torch.dtype,
-                 calc_dtype: torch.dtype = torch.float32) -> torch.Tensor:
-    """Return a broadcastable 1D linear ramp along `axis` in `dtype`."""
+def _ramp_tensor(
+    n: int,
+    rising: bool,
+    rank: int,
+    axis: int,
+    device: torch.device,
+    calc_dtype: torch.dtype = torch.float32,
+) -> torch.Tensor:
+    """Return a broadcastable 1D linear ramp along `axis` in `calc_dtype` (opmath precision)."""
     w = torch.arange(0, n, device=device, dtype=calc_dtype) / float(n)
     if not rising:
-        w = 1.0 - w
+        w = (1.0 - w) if calc_dtype == torch.float64 else (torch.tensor(1.0, dtype=calc_dtype, device=device) - w)
     shape = [1] * rank
     shape[axis] = n
-    return w.to(dtype=dtype).reshape(shape)
+    return w.reshape(shape)
 
 
 def _blend_edge(prev_tile: torch.Tensor, tile: torch.Tensor, rank: int, axis: int, extent: int) -> None:
     """Blend the leading `extent` slices of `tile` along `axis` with the trailing `extent` slices of `prev_tile`."""
     if extent <= 0:
         return
-    w = _ramp_tensor(extent, True, rank, axis, tile.device, tile.dtype, calc_dtype=torch.float64 if tile.dtype == torch.float64 else torch.float32)
+    w = _ramp_tensor(extent, True, rank, axis, tile.device, calc_dtype=torch.float64)
     dst = at(rank, axis, slice(0, extent))
-    src = at(rank, axis, slice(int(prev_tile.shape[axis]) - extent, int(prev_tile.shape[axis])))
-    tile[dst] = prev_tile[src] * (1.0 - w) + tile[dst] * w
+    src_start = int(prev_tile.shape[axis]) - extent
+    src = at(rank, axis, slice(src_start, int(prev_tile.shape[axis])))
+    tile[dst] = (prev_tile[src] * (1.0 - w)).to(tile.dtype) + (tile[dst] * w).to(tile.dtype)
 
 
 def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
@@ -89,17 +97,17 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
 
 
 def _apply_overlap_ramps(y: Any, r: int, out_axes: Any, idx: tuple, counts: list[int], overlap: list[int]) -> None:
-    """Apply linear overlap ramps along each tiled output axis."""
+    """Apply linear overlap ramps along each tiled output axis (float32 opmath, cast per product)."""
     for ax, p, cnt, ov in zip(out_axes, idx, counts, overlap):
         if ov <= 0:
             continue
         if p > 0:
             sl = at(r, ax, slice(0, ov))
-            y[sl] = y[sl] * _ramp_tensor(ov, True, r, ax, y.device, y.dtype)
+            y[sl] = (y[sl] * _ramp_tensor(ov, True, r, ax, y.device, calc_dtype=torch.float32)).to(y.dtype)
         if p < cnt - 1:
             extent = int(y.shape[ax])
             sl = at(r, ax, slice(extent - ov, extent))
-            y[sl] = y[sl] * _ramp_tensor(ov, False, r, ax, y.device, y.dtype)
+            y[sl] = (y[sl] * _ramp_tensor(ov, False, r, ax, y.device, calc_dtype=torch.float32)).to(y.dtype)
 
 
 def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
@@ -131,3 +139,13 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
             osl[a] = slice(p * s, p * s + k)
         out[tuple(osl)] = out[tuple(osl)] + y
     return out
+
+
+METHODS = {"ramp_crop": ramp_crop, "mask_sum": mask_sum}
+
+
+def run_vendor_tiling(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
+    method = decl.get("method")
+    if method not in METHODS:
+        raise ValueError(f"vendor tiling: method {method!r} is not one this engine reproduces ({sorted(METHODS)})")
+    return METHODS[method](x, decl, run_tile)
