@@ -21,7 +21,6 @@ from typing import Any, Dict, List
 
 from neurobrix.core.flow.base import register_flow
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
-from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.pytorch.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.pytorch.core.flow.audio_utils import get_component_input_shape
 import logging
@@ -327,9 +326,9 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
         # Handles multimodal pooling (e.g., audio_tower [B,T,1280] -> MMP [B,T/4,5120])
         self._reshape_output_for_connections(comp_name)
 
-        if not self.ctx.persistent_mode:
+        if not self.ctx.persistent_mode and (
+                self.ctx.plan.loading_mode != "eager" or comp_name in self.ctx.plan.transient_components):
             self._unload_component_weights(comp_name)
-            release_flow_memory(self.ctx.primary_device)
 
     # ─────────────────────────────────────────────────────────────
     # Output postprocessing
