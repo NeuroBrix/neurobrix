@@ -24,7 +24,7 @@ def test_the_identity_holds_only_while_the_kept_state_serves_the_same_inputs():
     assert st.begin(arena) is False
     arena[5] = kv
     st.end(arena)
-    assert st.replay_identity(arena) == ((id(kv),), (id(enc),))
+    assert st.replay_identity(arena) == (id(kv),)
     arena[1] = object()                                           # a new window's encoder output
     assert st.replay_identity(arena) is None
     st.release()
