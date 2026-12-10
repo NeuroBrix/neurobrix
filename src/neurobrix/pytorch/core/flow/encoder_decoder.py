@@ -48,6 +48,13 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         decoder_stage = next((s for s in stages if s.get("execution", "forward") == "autoregressive"), None)
         if encoder_stage is None or decoder_stage is None:
             raise RuntimeError("ZERO FALLBACK: encoder_decoder flow requires one 'forward' stage (encoder) and one 'autoregressive' stage (decoder).")
+        # Long-form (D-STT-LONGFORM-CHUNKING): audio longer than one
+        # window runs the vendor's timestamp-seek algorithm — decode a
+        # window with timestamps, seek to the end of its last complete
+        # segment, decode again from there (rules in
+        # core/module/audio/stt_longform.py, shared with the triton
+        # mirror). One window == the exact pre-change path. Weights stay
+        # loaded across windows and unload once after the loop.
         seek_ctx = getattr(self.ctx, "_stt_seek", None)
         ts_ids = None
         if seek_ctx:
@@ -70,6 +77,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         log.debug(f"   [{enc_name}] Done in {(time.perf_counter() - start) * 1000:.0f}ms")
         encoder_output = self._get_component_output(enc_name)
         if encoder_output is not None:
+            # Store encoder output for cross-attention
             self.ctx.variable_resolver.resolved[f"{enc_name}.output_0"] = encoder_output
         prog0 = __import__("os").environ.get("NBX_DECODE_PROGRESS")
         if prog0 and encoder_output is not None:
@@ -142,8 +150,15 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         eos_token_id = defaults.get("eos_token_id")
         if eos_token_id is None:
             raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        # Sampling-parameter contract: this path implements temperature
+        # and the repetition penalty only. Anything else configured here
+        # would be silently dropped, so refuse instead. See
+        # core/module/sampling_contract.py.
         samp_cfg, samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("encoder_decoder (compiled)", ("temperature", "repetition_penalty"), samp_cfg, explicit=samp_explicit)
+        # Forced decoder positions (language/task tokens) and the prompt
+        # length — in long-form the vendor drops a forced
+        # <|notimestamps|> (stt_longform.whisper_forced_map).
         forced_map = whisper_forced_map(defaults, ts_ids, timestamps=seek_ctx is not None)
         return max_tokens, temperature, eos_token_id, defaults.get("decoder_start_token_id", eos_token_id), decoder_stage.get("logits_source", "embed_weight_tied"), defaults.get("repetition_penalty", 1.0), forced_map, whisper_begin_index(forced_map)
 
@@ -173,12 +188,21 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             adv_idx, keep = whisper_seek(generated_ids, begin, ts_ids[1], eos_token_id)
             if adv_idx is not None and not encoder_frames:
                 raise RuntimeError("ZERO FALLBACK: long-form seek needs the encoder output frame count.")
+            # Timestamp seek — the vendor's rule (stt_longform.whisper_seek):
+            # an unfinished trailing segment is dropped and decoded again
+            # from the last complete segment's end in the next window; a
+            # single stamp at the very end, or no stamp pairs, consume the
+            # whole window. The advance is measured in samples from the
+            # run's own mel/encoder frame ratio, never assumed.
             if adv_idx is not None and adv_idx > 0:
                 generated_ids = generated_ids[:keep]
                 advance_samples = whisper_advance_samples(adv_idx, mel_frames, encoder_frames, seek_ctx["hop"])
                 log.debug(f"   [{dec_name}] seek +{advance_samples / seek_ctx['sr']:.2f} s (end of the last complete segment)")
             else:
                 log.debug(f"   [{dec_name}] seek: whole window")
+        # Per-window text (timestamp tokens stripped by form); joined by
+        # the caller. Single-window callers still run the classic
+        # postprocess for byte-identical output.
         _all_ids.extend(generated_ids)
         tokenizer = self.ctx.modules.get("tokenizer")
         if tokenizer is not None:
@@ -197,9 +221,18 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         start = time.perf_counter()
         self._ensure_weights_loaded(dec_name)
         head_name = prepare_logits_head(self.ctx, self._ensure_weights_loaded, decoder_stage)
+        # Get embed weight for weight-tied logits
         embed_weight = self._get_embed_weight(dec_name)
         inject_tied_embed_weight(self.ctx, dec_name, embed_weight)
         device, generated_ids = self.ctx.primary_device, [start_id]
+        # Decoder KV cache (the text flow's brick, adopted here): the
+        # self-attentions cache their keys/values, the cross-attentions keep
+        # the native path (their K/V are the encoder's, constant per window),
+        # the positional arange is offset by the cache length, and every step
+        # feeds ONE token — the prompt is forced token by token, so the first
+        # step is a one-token prefill. Without it the decoder re-ran the whole
+        # growing sequence every token (31 passes for 31 tokens, 2026-09-05).
+        # NBX_KV_RECOMPUTE=1 keeps the recompute path as the oracle.
         kv = self._decoder_kv_wrapper(dec_name, max_tokens)
         for step in range(1, max_tokens):
             if kv is not None and step > 1:
@@ -218,8 +251,12 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             pos = len(generated_ids)
             next_token = forced_map[pos] if pos in forced_map and forced_map[pos] is not None else self._sample_token(logits, temperature, generated_ids=generated_ids, repetition_penalty=repetition_penalty, defaults=defaults, ts_ids=ts_ids, begin=begin, timestamps=seek_ctx is not None)
             generated_ids.append(next_token)
+            # the per-token event every decoding flow emits (listener, run tally,
+            # flow.first_token); the file line below keeps its decoder statistics
             decode_progress.emit(step - 1, step, int(next_token), next_token == eos_token_id)
             self._log_decode_step(step, next_token, decoder_output)
+            # The stop seam (Studio request 3, decode_stop): ends the decode
+            # here as if its length were reached. stdlib-only (R33).
             if next_token == eos_token_id or decode_stop.requested(len(generated_ids)):
                 break
         log.debug(f"   [{dec_name}] Generated {len(generated_ids)} tokens in {(time.perf_counter() - start) * 1000:.0f}ms")

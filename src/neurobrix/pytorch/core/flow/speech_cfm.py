@@ -96,6 +96,8 @@ class SpeechCFMLeg(FlowLeg):
         lo = bos_pos[-1] + 1
         hi = next((i for i in range(lo, len(full_ids)) if full_ids[i] == tts_eos), None)
         if hi is None:
+            # vendor: an un-emitted tts-eos ends the span at the last
+            # non-eos generated token.
             hi = len(full_ids)
             eos_raw = self.ctx.pkg.defaults.get("eos_token_id")
             eos_set = set(eos_raw if isinstance(eos_raw, (list, tuple)) else [eos_raw])
@@ -142,6 +144,12 @@ class SpeechCFMLeg(FlowLeg):
         codes: List[int] = []
         context = prefix
         log.debug(f"   [speech_cfm] codec AR start (min {min_new}, max {max_new})...")
+        # Full-context re-run per step (the validated omni-leg brick,
+        # speech.py:297-301): _execute_component calls are independent
+        # forwards with NO KV session between them — a 1-token step would
+        # see zero context (degenerate repetitive codes, adjudicated by
+        # vendor token2wav replay 2026-08-02). For the last-row read the
+        # growing-context forward is exactly the vendor's KV decode.
         for t in range(max_new):
             pos = torch.arange(int(context.shape[1]), dtype=torch.long, device=device).unsqueeze(0)
             hidden = self._run(c_bb, inputs_embeds=context, position_ids=pos)
@@ -177,6 +185,9 @@ class SpeechCFMLeg(FlowLeg):
         cond_in = torch.cat([conds, torch.zeros_like(conds)], dim=0)
         mask_in = torch.cat([mask, mask], dim=0)
         t_cur, dt = ts[0], ts[1] - ts[0]
+        # CFM Euler on the cosine grid; initial noise from the SHARED
+        # frontier; CFG batch-2 with zeroed uncond mu/spks/cond
+        # (vendor solve_euler verbatim, combine (1+r)*c − r*u).
         for stp in range(1, n_steps + 1):
             dphi = self._run(c_fdec, x=torch.cat([x, x], dim=0).to(dtype), mask=mask_in.to(dtype), mu=mu_in.to(dtype), t=torch.full((2,), float(t_cur), device=device, dtype=torch.float32).to(dtype), spks=spks_in.to(dtype), cond=cond_in.to(dtype))
             dphi = (dphi[0] if isinstance(dphi, (tuple, list)) else dphi).float()
@@ -208,6 +219,10 @@ class SpeechCFMLeg(FlowLeg):
         wav = self._run(require(comps, "vocoder", "speech components"), speech_feat=mel.to(dtype))
         wav = wav[0] if isinstance(wav, (tuple, list)) else wav
         import os as _os_sd
+        # §8 diagnostic (default-off): NBX_SPEECH_DUMP=<dir> saves the
+        # leg's bisection points (span ids, speech codes, mel, wav) for
+        # vendor-replay adjudication (codes → vendor token2wav decides
+        # whether a defect is upstream conditioning/AR or our token2wav).
         dump_dir = _os_sd.environ.get("NBX_SPEECH_DUMP")
         if dump_dir:
             from pathlib import Path as _P_sd
@@ -229,10 +244,14 @@ class SpeechCFMLeg(FlowLeg):
         if seed_v is None:
             raise RuntimeError("ZERO FALLBACK: no RNG seed — the build must emit generation.seed into defaults.json.")
         seed = int(seed_v)
+        # ── 1. tts span over the full sequence ──────────────────────
         span_ids, span_hidden, lo, hi = self._extract_tts_span(sp, state["full_ids"], state["lm_hidden"], device)
         log.debug(f"   [speech_cfm] tts span [{lo}:{hi}) — {len(span_ids)} tokens, seed={seed}")
+        # ── 2. condition: additive merge + prefix ────────────────────
         prefix = self._build_speech_prefix(sp, comps, span_ids, span_hidden, device, dtype)
+        # ── 3. codec AR loop (shared seeded frontier) ────────────────
         codes = self._generate_codec_codes(sp, comps, prefix, seed, device, dtype)
+        # ── 4. token2wav: constants → flow → CFM → vocoder ──────────
         wav, sample_rate = self._run_cfm_vocoder(sp, comps, span_ids, codes, seed, device, dtype)
         self.resolved["global.output_audio"] = wav.reshape(-1).float()
         self.resolved["global.audio_sample_rate"] = sample_rate

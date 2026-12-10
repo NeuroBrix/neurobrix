@@ -105,6 +105,12 @@ class TTSLLMEngine(ComponentFlowHandler):
         tokenizer = self.ctx.modules.get("tokenizer")
         if tokenizer is None:
             raise RuntimeError("ZERO FALLBACK: TTS model requires tokenizer module.")
+        # Text tokenization — data-driven, scoped via the generation config.
+        # Models whose config declares start_text_token/stop_text_token (chatterbox's
+        # t3) reproduce the vendor's EnTokenizer.text_to_tokens + generate() contract:
+        # substitute a space marker so spaces survive BPE, then wrap the text with the
+        # sot/eot markers. Models without those keys (OpenAudio, ...) keep the standard
+        # encode path untouched — the wrap is NEVER applied unconditionally.
         sot, eot, space_marker = defaults.get("start_text_token"), defaults.get("stop_text_token"), defaults.get("text_space_marker")
         if sot is not None and eot is not None:
             txt = prompt.replace(" ", space_marker) if space_marker else prompt
@@ -132,6 +138,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         comp_name = ve_stage["component"]
         if comp_name not in self.ctx.executors:
             return None
+        # Check if we have reference audio for VE
         ref_audio = self.ctx.variable_resolver.resolved.get("global.ref_audio")
         if not isinstance(ref_audio, torch.Tensor):
             log.debug(f"   [{comp_name}] Skipped (no reference audio)")
@@ -157,18 +164,31 @@ class TTSLLMEngine(ComponentFlowHandler):
             missing = "speech_emb" if speech_emb_w is None else ("speech_head" if speech_head_w is None else "text_emb")
             raise RuntimeError(f"ZERO FALLBACK: {missing} weight not found in {lm_name}.")
         bos_token_id = defaults.get("bos_token_id")
+        # ── Build conditioning embeddings ──
+        # Runs the built cond_enc component (spkr_enc + Perceiver resampler +
+        # emotion_adv_fc → cat → [1, 34, 1024]) on the embedded default-voice
+        # conditioning. No hand-rolled perceiver — the graph owns the compute.
         cond_embeds = self._build_conditioning(speaker_emb, speech_emb_w, speech_pos_emb_w, device, dtype).to(dtype=dtype)
         with torch.no_grad():
+            # ── Build text embeddings ──
             text_embeds = gather_rows(text_emb_w, input_ids, device=device, dtype=dtype)
+            # CFG uncond text = zero TOKEN embedding + learned POSITION (vendor order:
+            # text_emb[1].zero_() THEN += text_pos_emb). So uncond_text = position-only,
+            # NOT all-zeros — used to build the uncond context below.
             uncond_text = torch.zeros_like(text_embeds)
             if text_pos_emb_w is not None:
+                # Learned position embeddings: index by token positions
                 pos_ids = torch.arange(input_ids.shape[1], device=device)
                 text_pos = gather_rows(text_pos_emb_w, pos_ids, device=device, dtype=dtype).unsqueeze(0)
                 text_embeds, uncond_text = text_embeds + text_pos, uncond_text + text_pos
+            # ── Initial speech token (BOS) ──
             bos_embed = gather_rows(speech_emb_w, [[bos_token_id]], device=device, dtype=dtype)
             if speech_pos_emb_w is not None:
                 bos_embed = bos_embed + gather_rows(speech_pos_emb_w, [0], device=device, dtype=dtype).unsqueeze(0)
+        # ── Build initial context: [cond, text, bos_speech] ──
         context_embeds = torch.cat([cond_embeds, text_embeds, bos_embed], dim=1)
+        # CFG uncond context (batch=1): zero the TEXT embedding (vendor text_emb[1].zero_());
+        # speaker-cond + speech tokens are shared. Grown in lockstep with context_embeds.
         uncond_context = torch.cat([cond_embeds, uncond_text, bos_embed], dim=1) if do_cfg else None
         log.debug(f"   [{lm_name}] Initial context: {context_embeds.shape} (cond={cond_embeds.shape[1]}, text={text_embeds.shape[1]}, speech=1)")
         return context_embeds, uncond_context, speech_emb_w, speech_pos_emb_w, speech_head_w.to(dtype=dtype)
@@ -189,13 +209,25 @@ class TTSLLMEngine(ComponentFlowHandler):
         if out is None:
             return None
         last = out[:, -1:, :]
+        # The backbone's output dtype is the DtypeEngine's decision
+        # (its AMP tail can legitimately return fp32 on fp16
+        # hardware) — the flow must not assume it. Match the head
+        # weight to the ACTIVATION at the use site: a no-op cast
+        # when both are fp16 (the pre-regression path,
+        # byte-identical), an fp32 upcast otherwise — which is the
+        # engine's own mm accumulation semantic on this hardware
+        # (D-TTSLLM-SPEECHHEAD-DTYPE, 2026-09-01).
         return torch.matmul(last, speech_head_w_typed.T.to(last.dtype))
 
     def _filter_vocoder_tokens(self, lm_name: str, generated_ids: List[int], defaults: Dict[str, Any], vocoder_stage, device):
         """Strip special tokens >= `vocoder_vocab_size`, optionally dump, and bind resolved outputs."""
         import os as _os_fsi
+        # Store generated speech tokens, filtering out special tokens (>= vocoder vocab_size)
+        # T3 generates tokens in [0, speech_vocab) + special tokens (start/stop speech).
+        # The vocoder embedding only covers [0, vocab_size), so strip special tokens.
         voc_vocab = defaults.get("vocoder_vocab_size")
         if voc_vocab is None and vocoder_stage is not None:
+            # Detect from vocoder graph's embedding weight shape
             voc_dag = getattr(self.ctx.executors.get(vocoder_stage["component"]), "_dag", None) or {}
             for _tid, tspec in voc_dag.get("tensors", {}).items():
                 if _TOKEN_EMBED in tspec.get("weight_name", "").split(".") and tspec.get("shape"):
@@ -221,6 +253,10 @@ class TTSLLMEngine(ComponentFlowHandler):
         from neurobrix.pytorch.core.cfg.engine import CFGEngine
         ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(ov, defaults))
+        # CLI sampling overrides (global.*) take precedence over embedded
+        # defaults, mirroring dual_ar / the autoregressive flow — --temperature 0
+        # ⇒ deterministic greedy (the cross-mode-reconciling floor; stochastic
+        # temp 0.8 is intelligible-but-not-token-identical across engines).
         temp = ov.get("global.temperature", defaults.get("temperature", 0.8))
         top_p = ov.get("global.top_p", defaults.get("top_p", 0.95))
         min_p = ov.get("global.min_p", defaults.get("min_p", 0.05))
@@ -228,8 +264,20 @@ class TTSLLMEngine(ComponentFlowHandler):
         eos_id, bos_id = defaults.get("eos_token_id"), defaults.get("bos_token_id")
         if eos_id is None or bos_id is None:
             raise RuntimeError("ZERO FALLBACK: eos_token_id or bos_token_id missing from defaults.json.")
+        # Sampling-parameter contract: this path implements temperature,
+        # top-p, min-p and the repetition penalty — but NOT top-k. A
+        # configured top_k would be silently dropped, so refuse when it
+        # was asked for explicitly and report when it was inherited.
+        # See core/module/sampling_contract.py.
         samp_cfg, samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("tts_llm (compiled)", ("temperature", "top_p", "min_p", "repetition_penalty"), samp_cfg, explicit=samp_explicit)
+        # ── CFG via the centralized CFGEngine (single authority) ──
+        # The engine owns the FORMULA (apply_guidance) + the CASCADE (from_topology:
+        # CLI > topology > defaults guidance_scale + threshold) — no inline CFG here.
+        # The t3_cfg backbone is built batch=1 (a baked-batch reshape breaks batch=2),
+        # so CFG runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per
+        # step, then engine.apply_guidance. Models with no guidance_scale -> CFG disabled
+        # (cond-only path unchanged, R23-safe).
         do_cfg, g_scale = False, 1.0
         try:
             cfg_eng = CFGEngine.from_topology(self.ctx, self._execute_component, lambda _c, _o: _o)
@@ -247,18 +295,31 @@ class TTSLLMEngine(ComponentFlowHandler):
 
         max_tokens, temp, top_p, min_p, rep, eos_id, do_cfg, g_scale = self._resolve_t3_sampling_and_cfg(defaults)
         self._ensure_weights_loaded(lm_name)
+        # Load auxiliary weights from the same component's weight shard
         aux = self._load_auxiliary_weights(lm_name, lm_stage.get("auxiliary_weights", {}))
         ctx_e, uctx_e, sp_emb_w, sp_pos_w, sp_head_w = self._build_t3_contexts(lm_name, defaults, aux, speaker_emb, input_ids, do_cfg, device, dtype)
+        # Diagnostic component-isolation hook (gated, default-off): force a fixed
+        # speech-token sequence (skip decode) so the vocoder can be diffed across
+        # engines on IDENTICAL tokens. Same class as NBX_DUMP_TIDS.
         force_ids, t3dump = _os_fsi.environ.get("NBX_FORCE_SPEECH_IDS"), _os_fsi.environ.get("NBX_DUMP_T3_LOGITS")
         forced_seq = [int(t) for t in __import__("json").load(open(force_ids, encoding="utf-8"))] if force_ids else None
         generated_ids = list(forced_seq) if (forced_seq and not t3dump) else []
+        # The speech LM decodes on its KV cache (core/flow/decoder_cache): one sequence per context,
+        # the CFG uncond context a second BRANCH of the same cache (Prism prices both,
+        # lm_facts.decode_sequences). NBX_KV_RECOMPUTE=1 keeps the whole-context oracle.
         kv = open_decoder_cache(self.ctx, lm_name, max_tokens)
         c_steps, u_steps = DecodeSteps(kv, kv.branch_state() if kv is not None else None), DecodeSteps(kv, kv.new_branch() if kv is not None else None)
+        # Deterministic sampler shared with the triton handler (same algorithm +
+        # seed) — gives PER-MODE reproducibility. NB: it does NOT make the four
+        # modes pick identical tokens (the per-engine logits differ at the fp16
+        # level, so `choice` flips boundary tokens and the paths diverge). Seed
+        # overridable for diagnostics (seed sweep). Same pattern as dual_ar.
         rng = np.random.RandomState(int(_os_fsi.environ.get("NBX_TTS_LLM_SEED", TTS_LLM_SEED)))
         teacher = bool(force_ids and t3dump)
         nsteps = len(forced_seq) if teacher else (0 if force_ids else max_tokens)
         start = time.perf_counter()
         for step in range(nsteps):
+            # Conditional (and, under CFG, unconditional) forward(s) → guided logits.
             c_log = self._t3_step_logits(lm_name, ctx_e, c_steps, sp_head_w, device)
             if c_log is None:
                 break
@@ -266,19 +327,27 @@ class TTSLLMEngine(ComponentFlowHandler):
             u_log = self._t3_step_logits(lm_name, uctx_e, u_steps, sp_head_w, device) if do_cfg else None
             if do_cfg and u_log is None:
                 break
+            # Centralized CFG formula (cond=context, uncond=text-zeroed context).
             logits = CFGEngine.apply_guidance(c_log, u_log, g_scale) if do_cfg else c_log
             if teacher:
+                # Teacher-forcing: dump logits, advance along the forced token path
+                # (NOT the sampled one) so all modes see the identical context.
                 _dump_t3_logits(t3dump, step, c_log, u_log, logits)
                 next_tok = forced_seq[step]
             else:
+                # Sample via the shared seeded numpy sampler (identical algorithm to
+                # the triton handler → reconciles top_p across modes).
                 next_tok = draw_from_masked_logits(logits[:, -1, :].float().detach().cpu().numpy()[0].astype(np.float64), temp, top_p=top_p, min_p=min_p, seen_ids=generated_ids, repetition_penalty=rep, rng=rng)
             generated_ids.append(next_tok)
+            # The stop seam (Studio request 3, decode_stop): ends the decode
+            # here as if its length were reached. stdlib-only (R33).
             if not teacher and (next_tok == eos_id or decode_stop.requested(len(generated_ids))):
                 break
             with torch.no_grad():
                 tok_e = gather_rows(sp_emb_w, [[next_tok]], device=device, dtype=dtype)
                 if sp_pos_w is not None:
                     tok_e = tok_e + gather_rows(sp_pos_w, torch.tensor([step + 1], device=device).clamp(max=sp_pos_w.shape[0] - 1), device=device, dtype=dtype).unsqueeze(0)
+            # Embed new speech token for next step and grow both contexts in lockstep (shared speech sequence).
             ctx_e = torch.cat([ctx_e, tok_e], dim=1)
             if do_cfg:
                 uctx_e = torch.cat([uctx_e, tok_e], dim=1)
@@ -302,6 +371,8 @@ class TTSLLMEngine(ComponentFlowHandler):
         speech_len = torch.tensor([len(speech_ids)], dtype=torch.long, device=device)
         voc_executor = self.ctx.executors.get(voc_name)
         conds = self._load_default_conditioning()
+        # Build comp_inputs directly from graph DAG — bypass input resolver
+        # because topology connections wrongly map t3_cfg output to ALL s3gen inputs.
         comp_inputs: Dict[str, Any] = {}
         voc_dag = getattr(voc_executor, "_dag", None) if voc_executor is not None else None
         for _tid, tspec in (voc_dag or {}).get("tensors", {}).items():
@@ -313,8 +384,10 @@ class TTSLLMEngine(ComponentFlowHandler):
             elif iname == "speech_token_lens":
                 comp_inputs[iname] = speech_len
             elif iname.startswith("ref_dict.") and conds is not None and f"gen.{iname[len('ref_dict.'):]}" in conds:
+                # Reference-voice ref-dict from the embedded conditioning
                 comp_inputs[iname] = conds[f"gen.{iname[len('ref_dict.'):]}"].to(device)
             else:
+                # Dummy inputs for any unmapped fields
                 t_dtype = torch.int64 if "int" in tspec.get("dtype", "float32") else torch.float32
                 comp_inputs[iname] = torch.zeros(tspec.get("shape", [1]), dtype=t_dtype, device=device)
         output = voc_executor.run(comp_inputs)
@@ -334,9 +407,13 @@ class TTSLLMEngine(ComponentFlowHandler):
         stages = audio_config.get("stages", [])
         defaults, device, dtype = self.ctx.pkg.defaults, self.ctx.primary_device, self.ctx.compute_dtype()
         ve_stage, lm_stage, vocoder_stage = self._resolve_tts_stages(stages)
+        # ── Step 1: Tokenize text input ──
         input_ids = self._tokenize_tts_prompt(defaults, device)
+        # ── Step 2: Voice encoder (speaker embedding) ──
         speaker_emb = self._run_voice_encoder(ve_stage)
+        # ── Step 3: Autoregressive speech token generation ──
         speech_ids, speech_tokens = self._run_t3_decode_loop(lm_stage["component"], lm_stage, defaults, speaker_emb, input_ids, vocoder_stage, device, dtype)
+        # ── Step 4: Vocoder (speech tokens → audio) ──
         self._run_tts_vocoder(vocoder_stage, speech_ids, speech_tokens, defaults, device)
         return self.ctx.variable_resolver.resolve_all()
 

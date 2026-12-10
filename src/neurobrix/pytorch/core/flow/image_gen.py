@@ -72,6 +72,8 @@ class ImageGenLeg(FlowLeg):
         gscale = float(self.resolved.get("global.guidance_scale") or require(ig, "guidance_scale", "guidance contract"))
         height = int(self.resolved.get("global.height") or require(ig, "height", "geometry"))
         width = int(self.resolved.get("global.width") or require(ig, "width", "geometry"))
+        # Registry-driven seed (generation.seed → defaults.json);
+        # CLI global.seed overrides. `is None` checks — seed 0 legal.
         seed_v = self.resolved.get("global.seed")
         if seed_v is None:
             seed_v = self.ctx.pkg.defaults.get("seed")
@@ -85,15 +87,27 @@ class ImageGenLeg(FlowLeg):
         from neurobrix.pytorch.seeded_draw import seeded_gaussian
         from neurobrix.core.flow.step_cache import StepCache
         sched_c = require(ig, "scheduler", "scheduler contract")
+        # Per-component timestep scale (the
+        # _get_component_timestep_scale doctrine): our flow schedulers
+        # expose raw [0,1] sigmas; the DiT conditions on sigma*1000.
         ts_scale = float(require(ig, "timestep_scale", "timestep conditioning"))
         vae_c = require(ig, "vae", "vae contract")
         vae_scale = int(require(vae_c, "vae_scale_factor", "vae contract"))
         lat_ch = int(require(vae_c, "latent_channels", "vae contract"))
         scheduler = SchedulerFactory.create({"_class_name": str(require(sched_c, "type", "scheduler contract")), **{k: v for k, v in sched_c.items() if k != "type"}})
+        # Latent init through the SHARED seeded frontier (R30): both
+        # engines consume the same CPU fp32 array, so they start from
+        # bit-identical noise — RNG provenance can never explain a
+        # cross-engine divergence.
         latents = torch.from_numpy(seeded_gaussian(seed, (1, lat_ch, height // vae_scale, width // vae_scale))).to(device=device, dtype=dtype)
         scheduler.set_timesteps(steps, device=device)
         if scheduler.timesteps is None:
             raise RuntimeError("ZERO FALLBACK: scheduler produced no timesteps.")
+        # F1 step cache (drift tier, opt-in) — the shared brick, same
+        # config channels as the diffusion flow (registry step_cache /
+        # --set global.step_cache_* / NBX_STEP_CACHE_*). The signal is
+        # observed on the post-guidance prediction; a skip reuses it
+        # while the scheduler still advances the timestep.
         sc = StepCache.setup(self.ctx, steps)
         for i, t in enumerate(scheduler.timesteps):
             if sc is not None and sc.should_skip(i):
@@ -119,11 +133,18 @@ class ImageGenLeg(FlowLeg):
         self._device = device
         ig, comps, steps, gscale, height, width, seed = self._resolve_image_gen_cfg()
         log.debug(f"   [image_gen] leg start: {width}x{height} steps={steps} cfg={gscale} seed={seed}")
+        # ── 1. connector → prompt embeds ─────────────────────────────
+        # The condition ENCODER pass lives in the vlm splice branch
+        # (the gen spans + query-token constants ride the six-input
+        # splice contract; the graph splices them) — the leg receives
+        # the LAST scale's gen hiddens ready for the bridge.
         prompt_embeds = self._run(require(comps, "connector", "image_gen components"), hidden_states=state["gen_hidden"])
         cond = torch.cat([prompt_embeds * 0, prompt_embeds], dim=0)
+        # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
         latents, vae_c = self._denoise_image_latents(
             ig, require(comps, "denoiser", "image_gen components"), cond, steps, gscale, height, width, seed, device, dtype
         )
+        # ── 6. VAE decode ─────────────────────────────────────────────
         z = latents.float() / float(require(vae_c, "scaling_factor", "vae contract")) + float(require(vae_c, "shift_factor", "vae contract"))
         image = self._run(require(comps, "vae", "image_gen components"), sample=z.to(dtype))
         self.resolved["global.output_image"] = image

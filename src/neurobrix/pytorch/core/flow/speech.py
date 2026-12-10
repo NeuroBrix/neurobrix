@@ -62,6 +62,10 @@ class SpeechLeg(FlowLeg):
         speaker_map = {k.lower(): v for k, v in speakers.items()}
         if req_speaker not in speaker_map:
             raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_speaker}' — declared speakers: {sorted(speakers)}.")
+        # Request-level knobs (defaults merged by the executor).
+        # Registry-driven seed (generation.seed → defaults.json at build);
+        # CLI `--set global.seed` overrides per request. `is None` checks —
+        # seed 0 is a legitimate value, never a missing one.
         seed_v = self.resolved.get("global.seed")
         if seed_v is None:
             seed_v = self.ctx.pkg.defaults.get("seed")
@@ -76,7 +80,12 @@ class SpeechLeg(FlowLeg):
         thinker_embed_w = self.engine._get_embed_weight(state["lm_name"])
         if thinker_embed_w is None:
             raise RuntimeError("ZERO FALLBACK: thinker embed weight not found.")
+        # tts specials: thinker word embeds -> text_projection (vendor).
         tts_embeds = gather_rows(thinker_embed_w, tts_ids, device=device, dtype=dtype).unsqueeze(0)
+        # The thinker LM (the placement giant) is finished once its embed
+        # rows are extracted — the tap/context activations are plain
+        # tensors, independent of the weights. Release it BEFORE loading
+        # the talker branch so the two never coexist in VRAM.
         if not self.ctx.persistent_mode:
             from neurobrix.core.memory.manager import release_flow_memory
             self.engine._unload_component_weights(state["lm_name"])
@@ -109,6 +118,7 @@ class SpeechLeg(FlowLeg):
                 part[~seg_mask] = self._run(c_tproj, hidden_state=thinker_embed[:, a:b_c][~seg_mask].unsqueeze(0)).squeeze(0).to(dtype)
                 talker_embeds.append(part)
                 talker_ids.extend(sequences[a:b_c])
+            # history assistant parts: vendor skips them
             elif role == assistant_tok and i == len(im_starts) - 2:
                 assistant_hidden = self._run(c_tproj, hidden_state=thinker_embed[:, a:b_c])
                 lay = require(sp, "assistant_layout", "assistant layout")
@@ -126,11 +136,25 @@ class SpeechLeg(FlowLeg):
 
     def _run_mtp_step(self, c_pred, c_pemb, last_hidden, last_id_embed, c0: int, num_groups: int, stream, p_temp, p_topk, p_topp, device, dtype):
         """Run the inner MTP predictor loop for groups 1..num_groups-1."""
+        # MTP componentization (maintainer pattern 2026-07-30): every codec
+        # embedding lookup and the per-step head projection are GRAPH work
+        # (codec_embedding / predictor_embedding lookup components + the
+        # mono-step predictor's in-graph head_index gather). The flow owns
+        # only the loops, the context concats and the seeded draws (WHEN).
+        # predictor MTP: prefill [past_hidden, last_id_embed]
         pred_embeds = torch.cat((last_hidden.to(dtype), last_id_embed), dim=1)
         frame, group_embeds = [c0], [last_id_embed]
         for g in range(num_groups - 1):
             pos = torch.arange(pred_embeds.shape[1], dtype=torch.long, device=device).unsqueeze(0)
+            # Mono-step predictor: backbone + in-graph head_index
+            # gather -> logits (vendor lm_head[g] applied on every
+            # position; the last-position slice below is the AR read).
             pred_logits = self._run(c_pred, inputs_embeds=pred_embeds, position_ids=pos, head_index=torch.tensor([g], dtype=torch.long, device=device))
+            # VENDOR PARITY: logits arrive in the model compute dtype;
+            # the fp64 conversion below is the seeded-draw frontier
+            # boundary, not a compute upcast. The triton leg mirrors
+            # this frontier by construction (same graph, same draw —
+            # P-OMNI-GEN §1). (No hardcoded fp32 — DtypeEngine doctrine.)
             zg = pred_logits[:, -1, :].reshape(-1).to(torch.float64).cpu().numpy()
             cg = stream.draw(zg, temperature=p_temp, top_k=p_topk, top_p=p_topp)
             frame.append(cg)
@@ -145,11 +169,17 @@ class SpeechLeg(FlowLeg):
         c_cemb, c_pemb = require(comps, "codec_embedding", "speech components"), require(comps, "predictor_embedding", "speech components")
         num_groups, codec_eos = int(require(sp, "num_code_groups", "codec groups")), int(require(sp, "codec_eos_token_id", "codec eos"))
         talker_s, pred_s = require(sp, "talker_sampling", "talker contract"), require(sp, "predictor", "predictor contract")
+        # Declared-MoE late fusion for the talker backbone (the same
+        # set_moe_config path the thinker uses): the built expert unroll
+        # is superseded wholesale in all modes; routing params come from
+        # the flow.speech.talker_moe contract.
         talker_moe = sp.get("talker_moe") or {}
         if int(talker_moe.get("num_experts") or 0) > 1:
             texec = self.ctx.executors.get(c_backbone)
             if texec is not None and hasattr(texec, "set_moe_config"):
                 texec.set_moe_config(norm_topk_prob=bool(require(talker_moe, "norm_topk_prob", "talker MoE contract")))
+        # Every sampling key is _required — a silent temperature default
+        # (1.0 = unscaled multinomial) is the Ming sampling-class trap.
         t_temp, t_topk, t_topp, t_pen = float(require(talker_s, "temperature", "talker sampling")), int(require(talker_s, "top_k", "talker sampling")), float(require(talker_s, "top_p", "talker sampling")), float(require(talker_s, "repetition_penalty", "talker sampling"))
         p_temp, p_topk, p_topp = float(require(pred_s, "temperature", "predictor sampling")), int(require(pred_s, "top_k", "predictor sampling")), float(require(pred_s, "top_p", "predictor sampling"))
         frames, seen_codes, gen_step = [], list(talker_ids), 0
@@ -165,6 +195,7 @@ class SpeechLeg(FlowLeg):
             frame, group_embeds = self._run_mtp_step(c_pred, c_pemb, last_hidden, last_id_embed, c0, num_groups, stream, p_temp, p_topk, p_topp, device, dtype)
             frames.append(frame)
             inj = trailing_text_hidden[:, gen_step].unsqueeze(1) if gen_step < trailing_text_hidden.shape[1] else tts_pad_embed
+            # next talker input: sum of the 16 group embeds (+ text inj)
             next_embed = torch.cat(group_embeds, dim=1).sum(1, keepdim=True) + inj
             talker_context = torch.cat((talker_context, next_embed.to(dtype)), dim=1)
             gen_step += 1
@@ -202,9 +233,13 @@ class SpeechLeg(FlowLeg):
         req_speaker, speaker_id, seed, max_frames = self._resolve_speech_cfg(sp)
         stream = SeededDrawStream(seed)
         log.debug(f"   [speech] leg start: speaker={req_speaker}({speaker_id}) seed={seed} max_frames={max_frames}")
+        # ── 1. thinker-side sequences & 2. projections + special embeds ──
         tts_ids, tts_bos_e, tts_eos_e, tts_pad_e = self._prepare_tts_special_embeds(sp, comps, state, device, dtype)
+        # ── 3. chatml segmentation (vendor lines 3975-4035) ──────────
         talker_context, talker_ids, trailing_text_hidden = self._build_talker_context(sp, comps, state, speaker_id, tts_ids, tts_bos_e, tts_eos_e, tts_pad_e, device, dtype)
+        # ── 4. talker outer AR + predictor MTP inner AR ──────────────
         frames = self._generate_speech_frames(sp, comps, talker_context, talker_ids, trailing_text_hidden, tts_pad_e, max_frames, stream, device, dtype)
+        # ── 5. code2wav chunked decode (vendor 3752) ─────────────────
         waveform = self._decode_code2wav(voc, require(comps, "vocoder", "speech components"), frames, device)
         self.resolved["global.output_audio"] = waveform
         sr = int(require(voc, "sample_rate", "vocoder contract"))
