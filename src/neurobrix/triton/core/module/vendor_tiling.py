@@ -17,23 +17,61 @@ line) — never from a model name:
   time then height then width — and summed into an output of zeros at `stride_out`. Where no tile reaches, the output
   is zero, as the vendor's.
 
-The Triton branch's copy: it tiles the library's tensors only (the PyTorch branch's copy tiles torch's). The weights are computed as the
-vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
-Python float (1 - y / blend).
+The Triton branch's copy: it tiles the library's tensors only (the PyTorch branch's copy tiles torch's). Both functions
+apply cached 1D broadcast `float32` ramp tensors along the overlap axis and keep `float32` opmath through the blend
+multiply (casting back to `tile.dtype` only when the tile is half-precision): `ramp_crop` computes its weights in
+`float64` (`1.0 - arange / n`, `arange / n`) before casting to `float32` to match the vendor's Python `1 - y / blend`,
+while `mask_sum` computes `float32(1) - float32(arange) / float32(n)` to match `core/module/vendor_tiling.ramp`.
 """
 from __future__ import annotations
-
 from itertools import product
-from typing import Any, Callable, Dict, List, Sequence
+from typing import Any, Callable, Dict, List, Sequence, Tuple
+import numpy as np
 import nbxtensor
 from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx  # noqa: E402 — the one NBXTensor test
-from neurobrix.core.module.vendor_tiling import at, ramp  # this file's pure names: one object, shared state
+from neurobrix.core.module.vendor_tiling import at  # this file's pure names: one object, shared state
 
 
 def _zeros(ref: Any, shape: Sequence[int]) -> Any:
     if not _is_nbx(ref):
         raise TypeError(f"ZERO FALLBACK: the Triton branch tiles the library's tensors, not {type(ref).__name__}")
     return nbxtensor.zeros(list(shape), dtype=ref.dtype, device=ref.device)
+
+
+def _ramp_tensor(
+    cache: Dict[Tuple[int, int, bool, bool], Any],
+    ref: Any,
+    rank: int,
+    axis: int,
+    n: int,
+    rising: bool,
+    *,
+    double_precision: bool,
+) -> Any:
+    """Cached 1D `float32` linear ramp of length `n` reshaped to broadcast along `axis` of a `rank`-D tensor."""
+    key = (axis, n, rising, double_precision)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    if double_precision:
+        w = np.arange(0, n, dtype=np.float64) / float(n)
+        if not rising:
+            w = 1.0 - w
+        w = w.astype(np.float32)
+    else:
+        w = np.arange(0, n, dtype=np.float32) / np.float32(n)
+        if not rising:
+            w = np.float32(1) - w
+    shape = [1] * rank
+    shape[axis] = n
+    arr = np.ascontiguousarray(w.reshape(shape))
+    t = nbxtensor.Tensor.from_numpy(arr, device=ref.device)
+    cache[key] = t
+    return t
+
+
+def _match_dtype(tensor: Any, target_dtype: Any) -> Any:
+    return tensor.to(target_dtype) if tensor.dtype != target_dtype else tensor
 
 
 def _cat(parts: List[Any], axis: int) -> Any:
@@ -66,9 +104,10 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
         for j in range(0, W, sw):
             sl = [slice(None)] * rank_in
             sl[iy], sl[ix] = slice(i, i + th), slice(j, j + tw)
-            # copied out of the run that made it: an engine's arena may reuse that memory at the next tile
+            # .contiguous() satisfies graph input layout; .clone() isolates the tile from arena-reused memory before in-place blend.
             row.append(run_tile(z[tuple(sl)].contiguous()).clone())
         rows.append(row)
+    ramp_cache: Dict[Tuple[int, int, bool, bool], Any] = {}
     result_rows = []
     for i, row in enumerate(rows):
         result_row = []
@@ -76,14 +115,28 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
             r = len(tile.shape)
             if i > 0:
                 a = rows[i - 1][j]
-                e = min(int(a.shape[oy]), int(tile.shape[oy]), bh)
-                for y in range(e):
-                    tile[at(r, oy, y)] = a[at(r, oy, y - e)] * (1 - y / e) + tile[at(r, oy, y)] * (y / e)
+                a_len = int(a.shape[oy])
+                e = min(a_len, int(tile.shape[oy]), bh)
+                if e > 0:
+                    w_a = _ramp_tensor(ramp_cache, tile, r, oy, e, False, double_precision=True)
+                    w_b = _ramp_tensor(ramp_cache, tile, r, oy, e, True, double_precision=True)
+                    dst = at(r, oy, slice(0, e))
+                    tile[dst] = (
+                        _match_dtype(a[at(r, oy, slice(a_len - e, a_len))] * w_a, tile.dtype)
+                        + _match_dtype(tile[dst] * w_b, tile.dtype)
+                    )
             if j > 0:
                 a = row[j - 1]
-                e = min(int(a.shape[ox]), int(tile.shape[ox]), bw)
-                for x in range(e):
-                    tile[at(r, ox, x)] = a[at(r, ox, x - e)] * (1 - x / e) + tile[at(r, ox, x)] * (x / e)
+                a_len = int(a.shape[ox])
+                e = min(a_len, int(tile.shape[ox]), bw)
+                if e > 0:
+                    w_a = _ramp_tensor(ramp_cache, tile, r, ox, e, False, double_precision=True)
+                    w_b = _ramp_tensor(ramp_cache, tile, r, ox, e, True, double_precision=True)
+                    dst = at(r, ox, slice(0, e))
+                    tile[dst] = (
+                        _match_dtype(a[at(r, ox, slice(a_len - e, a_len))] * w_a, tile.dtype)
+                        + _match_dtype(tile[dst] * w_b, tile.dtype)
+                    )
             sl = [slice(None)] * r
             sl[oy], sl[ox] = slice(0, ch), slice(0, cw)
             result_row.append(tile[tuple(sl)].contiguous())
@@ -91,17 +144,28 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
     return _cat(result_rows, oy)
 
 
-def _apply_overlap_ramps(y: Any, r: int, out_axes: Any, idx: tuple, counts: list[int], overlap: list[int]) -> None:
-    """Apply linear overlap ramps along each tiled output axis."""
+def _apply_overlap_ramps(
+    y: Any,
+    r: int,
+    out_axes: Any,
+    idx: tuple,
+    counts: list[int],
+    overlap: list[int],
+    ramp_cache: Dict[Tuple[int, int, bool, bool], Any],
+) -> None:
+    """Apply cached 1D linear overlap ramps along each tiled output axis."""
     for ax, p, cnt, ov in zip(out_axes, idx, counts, overlap):
         if ov <= 0:
             continue
         if p > 0:
-            for t, wgt in enumerate(ramp(ov, True)):
-                y[at(r, ax, t)] = y[at(r, ax, t)] * wgt
+            head = at(r, ax, slice(0, ov))
+            w_rise = _ramp_tensor(ramp_cache, y, r, ax, ov, True, double_precision=False)
+            y[head] = _match_dtype(y[head] * w_rise, y.dtype)
         if p < cnt - 1:
-            for t, wgt in enumerate(ramp(ov, False)):
-                y[at(r, ax, t - ov)] = y[at(r, ax, t - ov)] * wgt
+            ax_len = int(y.shape[ax])
+            tail = at(r, ax, slice(ax_len - ov, ax_len))
+            w_fall = _ramp_tensor(ramp_cache, y, r, ax, ov, False, double_precision=False)
+            y[tail] = _match_dtype(y[tail] * w_fall, y.dtype)
 
 
 def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
@@ -116,10 +180,12 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
                          f"smaller than one tile of {list(ki)}")
     overlap = [k - s for k, s in zip(ko, so)]
     out, rank_in = None, len(x.shape)
+    ramp_cache: Dict[Tuple[int, int, bool, bool], Any] = {}
     for idx in product(range(counts[0]), range(counts[1]), range(counts[2])):
         sl = [slice(None)] * rank_in
         for a, k, s, p in zip(in_axes, ki, si, idx):
             sl[a] = slice(p * s, p * s + k)
+        # .contiguous() satisfies graph input layout; .clone() isolates the tile from arena-reused memory before in-place ramp.
         y = run_tile(x[tuple(sl)].contiguous()).clone()
         r = len(y.shape)
         if out is None:
@@ -127,7 +193,7 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
             for a, (num, den) in zip(out_axes, decl["out_scale"]):
                 shape[a] = int(x.shape[in_axes[out_axes.index(a)]]) * num // den
             out = _zeros(y, shape)
-        _apply_overlap_ramps(y, r, out_axes, idx, counts, overlap)
+        _apply_overlap_ramps(y, r, out_axes, idx, counts, overlap, ramp_cache)
         osl = [slice(None)] * r
         for a, k, s, p in zip(out_axes, ko, so, idx):
             osl[a] = slice(p * s, p * s + k)
