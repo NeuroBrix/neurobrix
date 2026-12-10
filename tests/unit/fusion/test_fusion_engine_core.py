@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 
 from neurobrix.core.fusion import FUSION_REGISTRY, FusionEngine, FusionRunSummary
+from neurobrix.core.optim.passes.fusion_horizontal import plan_fusion_horizontal
 
 
 def _sibling_mm_dag():
@@ -48,6 +49,7 @@ def _vertical_dag():
 def test_registry_defaults_and_opt_in():
     assert not FUSION_REGISTRY.is_enabled("fusion_horizontal", {})
     assert not FUSION_REGISTRY.is_enabled("fusion_vertical", {})
+    assert not FUSION_REGISTRY.is_enabled("swiglu", {})
     assert FUSION_REGISTRY.is_enabled("fusion_horizontal", {"NBX_OPTIM_FUSION_HORIZONTAL": "1"})
     assert FUSION_REGISTRY.is_enabled("fusion_vertical", {"NBX_OPTIM_FUSION_VERTICAL": "1"})
     assert not FUSION_REGISTRY.is_enabled(
@@ -62,7 +64,7 @@ def test_fusion_engine_default_off_and_clears_stale_keys():
     dag = _vertical_dag()
     dag["_optim_fusion_vertical"] = {"stale": True}
     dag["_optim_fusion_horizontal"] = {"stale": True}
-    res = FusionEngine().plan(dag, env={}, apply_horizontal=False)
+    res = FusionEngine().plan(dag, env={})
     assert isinstance(res, FusionRunSummary)
     assert res.vertical_groups == 0
     assert res.horizontal_groups == 0
@@ -72,11 +74,13 @@ def test_fusion_engine_default_off_and_clears_stale_keys():
 
 def test_fusion_engine_horizontal_opt_in():
     dag = _sibling_mm_dag()
-    res = FusionEngine().plan(dag, env={"NBX_OPTIM_FUSION_HORIZONTAL": "1"}, apply_horizontal=False)
+    mm_plan = plan_fusion_horizontal(dag)
+    assert mm_plan is not None and len(mm_plan["groups"]) == 1
+
+    res = FusionEngine().plan(dag, env={"NBX_OPTIM_FUSION_HORIZONTAL": "1"})
     assert res.horizontal_groups == 1
+    assert res.applied_horizontal_removed >= 1
     assert "_optim_fusion_horizontal" in dag
-    res_applied = FusionEngine().plan(dag, env={"NBX_OPTIM_FUSION_HORIZONTAL": "1"}, apply_horizontal=True)
-    assert res_applied.applied_horizontal_removed >= 1
 
 
 def test_fusion_engine_vertical_parses_gelu_kwargs_and_rejects_unknown():
@@ -87,13 +91,13 @@ def test_fusion_engine_vertical_parses_gelu_kwargs_and_rejects_unknown():
         "output_tensor_ids": ["g_out"],
         "attributes": {"kwargs": {"approximate": {"value": "tanh"}}},
     }
-    res = FusionEngine().plan(dag_tanh, env={"NBX_OPTIM_FUSION_VERTICAL": "1"}, apply_horizontal=False)
+    res = FusionEngine().plan(dag_tanh, env={"NBX_OPTIM_FUSION_VERTICAL": "1"})
     assert res.vertical_groups == 1
     assert dag_tanh["_optim_fusion_vertical"]["groups"][0]["gelu_tanh"] is True
 
     dag_bad = copy.deepcopy(dag_tanh)
     dag_bad["ops"]["op_silu"]["attributes"] = {"kwargs": {"approximate": {"value": "bogus"}}}
-    res_bad = FusionEngine().plan(dag_bad, env={"NBX_OPTIM_FUSION_VERTICAL": "1"}, apply_horizontal=False)
+    res_bad = FusionEngine().plan(dag_bad, env={"NBX_OPTIM_FUSION_VERTICAL": "1"})
     assert res_bad.vertical_groups == 0
     assert "_optim_fusion_vertical" not in dag_bad
 
@@ -116,6 +120,6 @@ def test_fusion_engine_vertical_refuses_inplace_mutated_epilogue_output():
         "execution_order": ["op_mm", "op_gelu", "op_inplace"],
         "output_tensor_ids": ["mut_out"],
     }
-    res = FusionEngine().plan(dag, env={"NBX_OPTIM_FUSION_VERTICAL": "1"}, apply_horizontal=False)
+    res = FusionEngine().plan(dag, env={"NBX_OPTIM_FUSION_VERTICAL": "1"})
     assert res.vertical_groups == 0
     assert "_optim_fusion_vertical" not in dag

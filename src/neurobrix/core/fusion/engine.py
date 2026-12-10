@@ -20,7 +20,6 @@ from neurobrix.core.optim.passes.fusion_vertical import (
 class FusionRunSummary:
     """Counts of lowered horizontal/vertical fusion groups for a single `FusionEngine.plan` run."""
 
-    policy_version: str
     applied_horizontal_removed: int = 0
     horizontal_groups: int = 0
     vertical_groups: int = 0
@@ -37,7 +36,6 @@ class FusionEngine:
         dag: Dict[str, Any],
         *,
         env: Optional[Mapping[str, str]] = None,
-        apply_horizontal: bool = True,
     ) -> FusionRunSummary:
         """Run enabled horizontal/vertical fusion passes on `dag` and clear stale keys when disabled."""
         removed = 0
@@ -49,8 +47,7 @@ class FusionEngine:
             if mm_plan:
                 h_groups = len(mm_plan.get("groups", ()))
                 dag[_FH_KEY] = mm_plan
-                if apply_horizontal:
-                    removed = apply_fusion_horizontal(dag, mm_plan)
+                removed = apply_fusion_horizontal(dag, mm_plan)
             else:
                 dag.pop(_FH_KEY, None)
         else:
@@ -67,7 +64,6 @@ class FusionEngine:
             dag.pop(_FV_KEY, None)
 
         return FusionRunSummary(
-            policy_version=self._registry.policy_version(env),
             applied_horizontal_removed=removed,
             horizontal_groups=h_groups,
             vertical_groups=v_groups,
