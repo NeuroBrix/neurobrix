@@ -712,8 +712,14 @@ class AutoregressiveHandler(FlowHandler):
         self._output_extractor = output_extractor
         self._active_session: Optional[GraphLMSession] = None
 
-    def _run_decode_loop(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int) -> None:
-        """Run the token-by-token autoregressive decode loop after prefill."""
+    def _run_decode_loop(self, session, strategy, generator, input_ids: torch.Tensor,
+                         batch_size: int, start: int, chunk, dev_sync, mem_note) -> None:
+        """Run prefill and the token-by-token autoregressive decode loop (owning prefill hidden lifetime)."""
+        from neurobrix.core.runtime.phase_trace import mark as _phase_mark
+        # ── PREFILL ────────────────────────────────────
+        hidden = session.prefill(input_ids, batch_size, start=start, chunk=chunk)
+        _phase_mark("flow.prefill.done", dev_sync, mem_note)
+        # ── DECODE LOOP ────────────────────────────────
         _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
         for step_idx in generator:
             logits = strategy.get_logits(hidden[:, -1:, :], step_idx)
@@ -815,16 +821,15 @@ class AutoregressiveHandler(FlowHandler):
         # rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
         # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
         # prefills in one pass
-        chunk = getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None)             if kv_session is not None else None
+        chunk = (
+            getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None)
+            if kv_session is not None else None
+        )
         if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
             self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids)   # a parked continuation restored
         start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
         with reset_recurrent_on_error(session), torch.inference_mode():
-            # ── PREFILL ────────────────────────────────────
-            hidden = session.prefill(input_ids, batch_size, start=start, chunk=chunk)
-            _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
-            # ── DECODE LOOP ────────────────────────────────
-            self._run_decode_loop(session, strategy, generator, hidden, batch_size)
+            self._run_decode_loop(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
         _dev_sync()
         # ── OUTPUT + CLEANUP ───────────────────────────────
         return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
