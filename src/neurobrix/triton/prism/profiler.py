@@ -1317,7 +1317,6 @@ class ActivationProfiler:
         overflow_ops = []
         check_overflow = vram_per_gpu_bytes is not None and vram_per_gpu_bytes > 0
         if check_overflow:
-            from neurobrix.triton.prism.memory_estimator import estimate_op_workspace_bytes
             # WHAT THE FOOTPRINT IS MEASURED AGAINST.
             #
             # `vram_per_gpu_bytes * safety` is a fraction of an EMPTY card, and the
