@@ -1,7 +1,6 @@
 """Regression tests: cmd_calibrate and --time-arms must preserve args.model for cmd_run while using the resolved cache entry."""
 from __future__ import annotations
 
-import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -102,7 +101,7 @@ def test_time_arms_preserves_original_model_arg_when_cmd_run_mutates_args(tmp_pa
     monkeypatch.setattr(out_disp, "resolve_output_path", lambda out, *a, **kw: out + ".png")
     monkeypatch.setattr(run_cmd, "cmd_run", fake_cmd_run)
 
-    args = types.SimpleNamespace(
+    args = SimpleNamespace(
         model="ai-forever/Real-ESRGAN-RealESRGAN_x2",
         output=None,
         mode="triton",
