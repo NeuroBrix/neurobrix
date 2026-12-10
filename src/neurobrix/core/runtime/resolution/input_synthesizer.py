@@ -161,6 +161,9 @@ class InputSynthesizer:
         # No tensor given: the topology's dominant dtype, by name (the PyTorch branch reads it as a torch dtype)
         dominant_dtype = self._topology.get("extracted_values", {}).get("_global", {}).get("dominant_dtype", "float16")
 
+        # The two constructions of the rule table below: the Triton branch's in its own module
+        # (`neurobrix.triton.core.runtime.resolution.input_synthesizer`), the PyTorch branch's in
+        # `neurobrix.pytorch.core.runtime.resolution.input_synthesizer`.
         _full2, _filled, _latent_ids = _synth_mod.synthesis_constructors(device, dtype, dominant_dtype)
 
         def _set_nested(d: Dict, key_path: str, value: Any) -> None:
@@ -491,13 +494,9 @@ class InputSynthesizer:
                 if inp_name.endswith("_ids") and inp_name != "input_ids":
                     skip_inputs.add(inp_name)
 
-        _mode_t = getattr(self._variable_resolver, "mode", "compiled")
-        _synth_t = branch_door.module("core", "runtime.resolution.input_synthesizer", mode=_mode_t)
+        _synth_t = branch_door.module("core", "runtime.resolution.input_synthesizer", mode=getattr(self._variable_resolver, "mode", "compiled"))
         for input_name, tensor in inputs.items():
-            if not _synth_t.is_torch_input(tensor):
-                continue
-
-            if input_name in skip_inputs:
+            if not _synth_t.is_torch_input(tensor) or input_name in skip_inputs:
                 continue
 
             expected_shape = expected_shapes.get(input_name)

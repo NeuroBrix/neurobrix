@@ -1,14 +1,7 @@
 """The Triton branch's install probe for `core/runtime/engines.py`."""
 from __future__ import annotations
 
-import importlib.util
-
 from nbxtensor.device import metal_backend as _metal_backend
-
-
-def triton_installed() -> bool:
-    """Whether `triton` is importable in this Python environment."""
-    return importlib.util.find_spec("triton") is not None
 
 
 def check_metal_or_raise(mode: str, refusal_cls) -> None:

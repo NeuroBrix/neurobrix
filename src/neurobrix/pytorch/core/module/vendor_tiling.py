@@ -22,6 +22,8 @@ vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).
 Python float (1 - y / blend).
 """
 from __future__ import annotations
+
+from itertools import product
 from typing import Any, Callable, Dict, List
 import torch
 
@@ -70,6 +72,19 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
     return torch.cat(result_rows, dim=oy)
 
 
+def _apply_overlap_ramps(y: Any, r: int, out_axes: Any, idx: tuple, counts: list[int], overlap: list[int]) -> None:
+    """Apply linear overlap ramps along each tiled output axis."""
+    for ax, p, cnt, ov in zip(out_axes, idx, counts, overlap):
+        if ov <= 0:
+            continue
+        if p > 0:
+            for t, wgt in enumerate(ramp(ov, True)):
+                y[at(r, ax, t)] = y[at(r, ax, t)] * wgt
+        if p < cnt - 1:
+            for t, wgt in enumerate(ramp(ov, False)):
+                y[at(r, ax, t - ov)] = y[at(r, ax, t - ov)] * wgt
+
+
 def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
     """Allegro's `tiled_decode` / `tiled_encode`. `decl`: tile_in, stride_in (the input's frames, rows, columns),
     tile_out, stride_out (the output's), in_axes, out_axes (time, height, width), out_scale (the output extent per
@@ -81,35 +96,23 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
         raise ValueError(f"vendor tiling: an input of {[int(x.shape[a]) for a in in_axes]} on its tiled axes is "
                          f"smaller than one tile of {list(ki)}")
     overlap = [k - s for k, s in zip(ko, so)]
-    out = None
-    rank_in = len(x.shape)
-    for n in range(counts[0]):
-        for h in range(counts[1]):
-            for w in range(counts[2]):
-                idx = (n, h, w)
-                sl = [slice(None)] * rank_in
-                for a, k, s, p in zip(in_axes, ki, si, idx):
-                    sl[a] = slice(p * s, p * s + k)
-                y = run_tile(x[tuple(sl)].contiguous()).clone()
-                r = len(y.shape)
-                if out is None:
-                    shape = list(y.shape)
-                    for a, (num, den) in zip(out_axes, decl["out_scale"]):
-                        shape[a] = int(x.shape[in_axes[out_axes.index(a)]]) * num // den
-                    out = torch.zeros(shape, dtype=y.dtype, device=y.device)
-                for ax, p, cnt, ov in zip(out_axes, idx, counts, overlap):
-                    if ov <= 0:
-                        continue
-                    if p > 0:
-                        for t, wgt in enumerate(ramp(ov, True)):
-                            y[at(r, ax, t)] = y[at(r, ax, t)] * wgt
-                    if p < cnt - 1:
-                        for t, wgt in enumerate(ramp(ov, False)):
-                            y[at(r, ax, t - ov)] = y[at(r, ax, t - ov)] * wgt
-                osl = [slice(None)] * r
-                for a, k, s, p in zip(out_axes, ko, so, idx):
-                    osl[a] = slice(p * s, p * s + k)
-                out[tuple(osl)] = out[tuple(osl)] + y
+    out, rank_in = None, len(x.shape)
+    for idx in product(range(counts[0]), range(counts[1]), range(counts[2])):
+        sl = [slice(None)] * rank_in
+        for a, k, s, p in zip(in_axes, ki, si, idx):
+            sl[a] = slice(p * s, p * s + k)
+        y = run_tile(x[tuple(sl)].contiguous()).clone()
+        r = len(y.shape)
+        if out is None:
+            shape = list(y.shape)
+            for a, (num, den) in zip(out_axes, decl["out_scale"]):
+                shape[a] = int(x.shape[in_axes[out_axes.index(a)]]) * num // den
+            out = torch.zeros(shape, dtype=y.dtype, device=y.device)
+        _apply_overlap_ramps(y, r, out_axes, idx, counts, overlap)
+        osl = [slice(None)] * r
+        for a, k, s, p in zip(out_axes, ko, so, idx):
+            osl[a] = slice(p * s, p * s + k)
+        out[tuple(osl)] = out[tuple(osl)] + y
     return out
 
 

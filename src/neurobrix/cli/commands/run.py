@@ -660,9 +660,9 @@ def growth_baseline(execution_mode, hw_profile):
             getattr(d, "has_unified_memory", False) for d in hw_profile.devices):
         return None
     from neurobrix.core.runtime import runtime_growth as _rg
-    _rg_triton = _branch_door.module("core.runtime", "runtime_growth", mode="triton")
+    _rg_triton = _branch_door.module("core.runtime", "runtime_growth", mode=execution_mode)
     # the PROFILE's cards (rule 1): reading every visible card made the run open a context on each of them
-    _gdevs = _branch_door.module("cli", "commands.run", mode="triton").device_indices(hw_profile)
+    _gdevs = _branch_door.module("cli", "commands.run", mode=execution_mode).device_indices(hw_profile)
     return ((_rg, _rg_triton), _gdevs, _rg_triton.untracked_mb(_gdevs)) if _gdevs else None
 
 
@@ -927,7 +927,7 @@ def _execute(executor, inputs, args):
     (nbxtensor.profile.kernel_times), its table printed (and written as JSON to the path given)."""
     if getattr(args, "profile_kernels", None) is None:
         return executor.execute(inputs)
-    return _branch_door.module("cli", "commands.run", mode="triton").profiled_call(
+    return _branch_door.module("cli", "commands.run", mode=getattr(executor, "mode", None)).profiled_call(
         lambda: executor.execute(inputs), args.profile_kernels or None)
 
 

@@ -64,9 +64,12 @@ def require_engine(mode: str) -> None:
             "  Giving mode 1 its own key-formation walk is owed (docs/reference/owed-proofs.md, 2026-09-24).")
     if mode in TRITON_MODES:
         if not branch_door.package_installed("triton"):
-            branch_door.module("core", "runtime.engines", mode=mode).check_metal_or_raise(
-                mode, TritonBranchNotInstalledError
-            )
+            # an Apple GPU: the branch's install probe names its Metal triton
+            if branch_door.package_installed("nbxtensor"):
+                branch_door.module("core", "runtime.engines", mode=mode).check_metal_or_raise(
+                    mode, TritonBranchNotInstalledError
+                )
+            raise TritonBranchNotInstalledError(f"execution mode {mode!r}")
         return
     if mode not in PYTORCH_MODES:
         raise ValueError(f"execution mode {mode!r} is none of {PYTORCH_MODES + TRITON_MODES}")

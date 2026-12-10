@@ -40,9 +40,7 @@ def is_branch_tensor(x: Any) -> bool:
     return isinstance(x, torch.Tensor)
 
 
-def is_torch_input(x: Any) -> bool:
-    """True for a torch.Tensor."""
-    return isinstance(x, torch.Tensor)
+is_torch_input = is_branch_tensor
 
 
 def device_and_dtype(inputs: dict) -> Tuple[Any, Any]:
