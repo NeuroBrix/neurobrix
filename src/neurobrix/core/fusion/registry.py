@@ -45,8 +45,8 @@ class FusionPassRegistry:
             return False
         if spec.disable_env:
             val = environ.get(spec.disable_env)
-            if val == "0":
-                return False
+            if spec.disable_env.startswith("NBX_OPTIM_"):
+                return val == "1" if not spec.default_on else (val != "0")
             if spec.disable_env.startswith("NBX_DISABLE_") and val == "1":
                 return False
         return spec.default_on
@@ -93,7 +93,7 @@ FUSION_REGISTRY = FusionPassRegistry((
         gate_class=GateClass.FLOATING,
         provenance="core/fusion/planners.py",
         version=2,
-        default_on=True,
+        default_on=False,
         disable_env="NBX_OPTIM_FUSION_HORIZONTAL",
         summary="Sibling constant-weight mm/addmm/bmm batching on shared activation input.",
     ),
@@ -103,7 +103,7 @@ FUSION_REGISTRY = FusionPassRegistry((
         gate_class=GateClass.EXACT,
         provenance="core/fusion/planners.py",
         version=2,
-        default_on=True,
+        default_on=False,
         disable_env="NBX_OPTIM_FUSION_VERTICAL",
         summary="Matmul-class anchor + layout-transparent hops + unary/binary epilogue fusion.",
     ),

@@ -109,6 +109,20 @@ def plan_horizontal(dag: Dict[str, Any]) -> List[HorizontalFusionGroup]:
     return groups
 
 
+def _binary_attrs_clean(e_op: Dict[str, Any]) -> bool:
+    attrs = e_op.get("attributes") or {}
+    kwargs = attrs.get("kwargs") or {}
+    if any(k not in ("kwargs",) for k in attrs):
+        if set(attrs.keys()) - {"alpha", "kwargs"}:
+            return False
+    if set(kwargs.keys()) - {"alpha"}:
+        return False
+    alpha = attrs.get("alpha", kwargs.get("alpha"))
+    if isinstance(alpha, dict):
+        alpha = alpha.get("value")
+    return alpha is None or alpha == 1 or alpha == 1.0
+
+
 def _binary_other_ready(
     e_op: Dict[str, Any],
     chain_tid: str,
@@ -116,6 +130,8 @@ def _binary_other_ready(
     producer_pos: Dict[str, int],
     tensors: Dict[str, Any],
 ) -> Optional[str]:
+    if not _binary_attrs_clean(e_op):
+        return None
     ins = e_op.get("input_tensor_ids") or ()
     if len(ins) != 2 or chain_tid not in ins:
         return None
@@ -165,6 +181,8 @@ def _build_vertical_group(
             gelu_tanh=(approx == "tanh"), via_hops=hops,
         )
     if nxt_type in _BINARY_EPILOGUES:
+        if hops > 0:
+            return None  # never fold binary epilogue across layout/shape hops
         other = _binary_other_ready(nxt, chain_tid, pos_of_uid.get(nxt_uid, 0), producer_pos, tensors)
         if other is None:
             return None

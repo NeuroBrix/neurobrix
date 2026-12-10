@@ -644,7 +644,7 @@ class CompiledSequence(SequenceSteps):
         # sequence and their outputs are re-pointed at the first
         # computation's outputs, so every consumer reads the value that
         # was already produced.
-        self._apply_cse_plan(tensors, execution_order); __import__("neurobrix.pytorch.fusion", fromlist=["PyTorchFusionEngine"]).PyTorchFusionEngine().apply_to_dag(self.dag)
+        self._apply_cse_plan(tensors, execution_order)
 
         # Phase -0.25: (retired) Windowing symbolization — pad→view num_blocks
         # = ceil(seq/W) — is now emitted at build time, so the graph

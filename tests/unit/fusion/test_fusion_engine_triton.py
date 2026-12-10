@@ -25,7 +25,7 @@ def test_triton_fusion_engine_consumes_plan_without_torch():
         "output_tensor_ids": ["final_out"],
     }
     had_torch = "torch" in sys.modules
-    FusionEngine().plan(dag, env={}, apply_horizontal=False)
+    FusionEngine().plan(dag, env={"NBX_OPTIM_FUSION_VERTICAL": "1"}, apply_horizontal=False)
     stats = TritonFusionEngine().apply_to_dag(dag)
     assert stats["vertical_planned"] == 1
     if not had_torch:

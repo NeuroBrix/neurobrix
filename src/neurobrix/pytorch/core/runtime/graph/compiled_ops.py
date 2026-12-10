@@ -232,12 +232,6 @@ class CompiledOpResolver:
             A callable that executes the operation (AMP-wrapped if applicable)
         """
         # lift_fresh is special — not dtype-related
-        if op_name in ("torch_mm_epilogue", "torch_addmm_epilogue", "torch_bmm_epilogue"):
-            from neurobrix.pytorch.fusion import PyTorchFusionEngine
-            kw = (attrs or {}).get("kwargs") or {}
-            ep = kw.get("epilogue", {}).get("value") if isinstance(kw.get("epilogue"), dict) else kw.get("epilogue")
-            gt = kw.get("gelu_tanh", {}).get("value") if isinstance(kw.get("gelu_tanh"), dict) else bool(kw.get("gelu_tanh", False))
-            return PyTorchFusionEngine.resolve_epilogue_fn(f"custom::{op_name}", str(ep), gelu_tanh=bool(gt))
         if op_name == "lift_fresh":
             return self._make_lift_fresh(attrs)
 
