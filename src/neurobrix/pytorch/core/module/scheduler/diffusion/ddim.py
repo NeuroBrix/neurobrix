@@ -129,6 +129,13 @@ class DDIMScheduler(DiffusionSchedulerBase):
         """Return `(alpha_prod_t, alpha_prod_t_prev)` on `device` for the current step."""
         assert self._step_index is not None and self.timesteps is not None
         if self.timestep_spacing == "trailing":
+            # Diffusers-DDIM convention (DDIM/CogVideoX): constant stride
+            # prev = t - T // N, with prev < 0 → final_alpha and prev == 0 →
+            # alphas_cumprod[0]. Under trailing the list gaps alternate 33/34
+            # (rounding), so the next-list-entry convention below drifts off
+            # the vendor trajectory by ~1 table row per step (0.022 over a
+            # 30-step v-pred denoise). Gated on the (previously unused)
+            # trailing path so legacy DDIM/DDPM behavior is untouched.
             prev_timestep = int(timestep_val) - (self.num_train_timesteps // self.num_inference_steps)
             alpha_prod_t_prev = self.alphas_cumprod[int(prev_timestep)] if prev_timestep >= 0 else self.final_alpha_cumprod
         else:

@@ -644,6 +644,38 @@ class RuntimeExecutor:
                     f"interceptors ({len(op_plan.fusion_pairs)} fusion pairs)"
                 )
 
+    @staticmethod
+    def _standard_flow_cls(flow_type: str):
+        """Return the PyTorch flow handler class for standard 5-arg flows, or None."""
+        if flow_type == "forward_pass":
+            from neurobrix.pytorch.core.flow.forward_pass import ForwardPassHandler
+            return ForwardPassHandler
+        if flow_type == "audio":
+            from neurobrix.pytorch.core.flow.audio import AudioEngine
+            return AudioEngine
+        if flow_type == "rnnt":
+            from neurobrix.pytorch.core.flow.rnnt import RNNTEngine
+            return RNNTEngine
+        if flow_type == "encoder_decoder":
+            from neurobrix.pytorch.core.flow.encoder_decoder import EncoderDecoderEngine
+            return EncoderDecoderEngine
+        if flow_type == "audio_llm":
+            from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine
+            return AudioLLMEngine
+        if flow_type == "vlm":
+            from neurobrix.pytorch.core.flow.vlm import VLMEngine
+            return VLMEngine
+        if flow_type == "dual_ar":
+            from neurobrix.pytorch.core.flow.dual_ar import DualAREngine
+            return DualAREngine
+        if flow_type == "tts_llm":
+            from neurobrix.pytorch.core.flow.tts_llm import TTSLLMEngine
+            return TTSLLMEngine
+        if flow_type == "next_token_diffusion":
+            from neurobrix.pytorch.core.flow.next_token_diffusion import NextTokenDiffusionEngine
+            return NextTokenDiffusionEngine
+        return None
+
     def _create_flow_handler(self, flow_type: str, ctx: FlowContext):
         """Create appropriate flow handler based on flow type."""
         assert self._output_extractor is not None, "output_extractor must be initialized"
@@ -652,120 +684,38 @@ class RuntimeExecutor:
 
         if flow_type == "iterative_process":
             from neurobrix.pytorch.core.cfg.engine import CFGEngine
+            from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
             cfg_engine = CFGEngine.from_topology(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
-                extract_primary_output_fn=self._output_extractor.extract_primary_output
+                extract_primary_output_fn=self._output_extractor.extract_primary_output,
             )
-            from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
             return IterativeProcessHandler(
                 ctx=ctx,
                 execute_component_fn=self._execute_component,
                 extract_primary_output_fn=self._output_extractor.extract_primary_output,
                 cfg_engine=cfg_engine,
                 output_extractor=self._output_extractor,
-                unload_weights_fn=self._unload_component_weights
+                unload_weights_fn=self._unload_component_weights,
             )
-        elif flow_type == "static_graph":
+        if flow_type == "static_graph":
             from neurobrix.pytorch.core.flow.static_graph import StaticGraphHandler
-            return StaticGraphHandler(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                unload_weights_fn=self._unload_component_weights
-            )
-        elif flow_type == "forward_pass":
-            from neurobrix.pytorch.core.flow.forward_pass import ForwardPassHandler
-            return ForwardPassHandler(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights
-            )
-        elif flow_type == "autoregressive_generation":
+            return StaticGraphHandler(ctx=ctx, execute_component_fn=self._execute_component, unload_weights_fn=self._unload_component_weights)
+        if flow_type == "autoregressive_generation":
             from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
             return AutoregressiveHandler(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-                input_resolver=self._input_resolver,
-                input_synthesizer=self._input_synthesizer,
-                output_extractor=self._output_extractor
+                ctx=ctx, execute_component_fn=self._execute_component,
+                ensure_weights_fn=self._ensure_weights_loaded, unload_weights_fn=self._unload_component_weights,
+                input_resolver=self._input_resolver, input_synthesizer=self._input_synthesizer,
+                output_extractor=self._output_extractor,
             )
-        elif flow_type == "audio":
-            from neurobrix.pytorch.core.flow.audio import AudioEngine
-            return AudioEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
+        flow_cls = self._standard_flow_cls(flow_type)
+        if flow_cls is not None:
+            return flow_cls(
+                ctx=ctx, execute_component_fn=self._execute_component,
                 resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
+                ensure_weights_fn=self._ensure_weights_loaded, unload_weights_fn=self._unload_component_weights,
             )
-        elif flow_type == "rnnt":
-            from neurobrix.pytorch.core.flow.rnnt import RNNTEngine
-            return RNNTEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "encoder_decoder":
-            from neurobrix.pytorch.core.flow.encoder_decoder import EncoderDecoderEngine
-            return EncoderDecoderEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "audio_llm":
-            from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine
-            return AudioLLMEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "vlm":
-            from neurobrix.pytorch.core.flow.vlm import VLMEngine
-            return VLMEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "dual_ar":
-            from neurobrix.pytorch.core.flow.dual_ar import DualAREngine
-            return DualAREngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "tts_llm":
-            from neurobrix.pytorch.core.flow.tts_llm import TTSLLMEngine
-            return TTSLLMEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-        elif flow_type == "next_token_diffusion":
-            from neurobrix.pytorch.core.flow.next_token_diffusion import NextTokenDiffusionEngine
-            return NextTokenDiffusionEngine(
-                ctx=ctx,
-                execute_component_fn=self._execute_component,
-                resolve_inputs_fn=self._input_resolver.resolve_component_inputs,
-                ensure_weights_fn=self._ensure_weights_loaded,
-                unload_weights_fn=self._unload_component_weights,
-            )
-
         raise RuntimeError(
             f"ZERO FALLBACK: Unsupported flow type '{flow_type}'.\n"
             f"Supported: iterative_process, static_graph, forward_pass, "

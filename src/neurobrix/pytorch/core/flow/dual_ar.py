@@ -332,6 +332,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             chunk = actual_input[:, :, chunk_start:chunk_end]
             if chunk.shape[2] < graph_seq_len:
                 chunk = torch.nn.functional.pad(chunk, (0, graph_seq_len - chunk.shape[2]))
+            log.debug(f"     chunk [{chunk_start}:{chunk_end}] shape={list(chunk.shape)} dtype={chunk.dtype}")
             output = executor.run({graph_input_name: chunk})
             out_tensor = next(iter(output.values())) if isinstance(output, dict) else (output if isinstance(output, torch.Tensor) else None)
             if out_tensor is not None:

@@ -25,7 +25,8 @@ import urllib.request
 
 import pytest
 
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door
+RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 from neurobrix.core.runtime.replan import Replan
 from neurobrix.core.slow_consent import SLOW_PLAN_HEADER, request_consent
 from neurobrix.serving import engine as engine_mod

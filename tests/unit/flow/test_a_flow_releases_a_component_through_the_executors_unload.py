@@ -53,7 +53,8 @@ def test_a_handler_releases_a_component_through_the_brick_it_is_given(monkeypatc
 
 def test_the_executors_brick_uninstalls_the_strategy_before_the_executor_unloads():
     pytest.importorskip("torch")
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    from neurobrix import branch_door as _branch_door
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     order = []
     executor = SimpleNamespace(_weights_loaded=True, unload_weights=lambda: order.append("unload"),
                                _devices_computed=True)

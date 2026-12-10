@@ -44,6 +44,8 @@ def _extract_audio_features(ctx: FlowContext, audio_path, preprocessing: str, in
     features = None
     flow_type = ctx.pkg.topology.get("flow", {}).get("type")
     chunking_on = preprocessing == "mel_spectrogram" and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"
+    # Only the encoder_decoder flow consumes the seek context (the
+    # audio/audio_llm flows still truncate: D-AUDIOLLM-LONGFORM).
     if chunking_on and flow_type == "encoder_decoder":
         from neurobrix.core.module.audio import mel_dsp as _mel_dsp
         seek = _mel_dsp.whisper_seek_context(str(audio_path), find_model_config_path(ctx), input_shape)
@@ -51,6 +53,12 @@ def _extract_audio_features(ctx: FlowContext, audio_path, preprocessing: str, in
             seek["build"] = lambda mel_np: _fit_features_to_build(torch.from_numpy(_np_sw.ascontiguousarray(mel_np)).to(device=device, dtype=dtype), input_shape)
             ctx._stt_seek = seek
             features = torch.from_numpy(_np_sw.ascontiguousarray(_mel_dsp.whisper_window_mel(seek, 0))).to(device=device, dtype=dtype)
+    # Audio-LLM long-form (D-AUDIOLLM-LONGFORM): the whisper-class encoder
+    # of an audio_llm flow sees every fixed 30 s window of the recording;
+    # the flow runs encoder + projector per window and concatenates the
+    # embeddings in order (the vendor contract, one BEGIN_AUDIO). The
+    # windows live on `ctx._audio_windows`; window 0 is bound below as
+    # the classic single-window input.
     elif chunking_on and flow_type == "audio_llm":
         from neurobrix.core.module.audio import mel_dsp as _mel_dsp
         wins = _mel_dsp.fixed_window_mels(str(audio_path), find_model_config_path(ctx), input_shape)

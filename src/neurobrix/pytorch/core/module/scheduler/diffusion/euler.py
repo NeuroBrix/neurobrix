@@ -348,6 +348,13 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
 
     def _draw_ancestral_noise(self, sample: torch.Tensor, out_dtype: torch.dtype, generator: Optional[torch.Generator]) -> torch.Tensor:
         """Draw ancestral step noise respecting NBX_ANCESTRAL_SEED, pinned_seed, and run_stream."""
+        # Diagnostic ancestral-stream pinning (NBX_ANCESTRAL_SEED):
+        # draw from a DEDICATED generator seeded like the vendor
+        # pipeline's, burning one init-shaped draw first (the vendor
+        # generator's first draw is prepare_latents' init). Makes our
+        # ancestral sequence bit-equal to the vendor run's, so same-init
+        # trajectories are exactly comparable end-to-end. Gated,
+        # diagnosis-only.
         import os as _osa
         _aseed = _osa.environ.get("NBX_ANCESTRAL_SEED")
         if _aseed and generator is None:
@@ -358,9 +365,18 @@ class EulerAncestralDiscreteScheduler(DiffusionSchedulerBase):
             generator = self._diag_gen
         from neurobrix.pytorch import run_stream
         from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal
+        # Draw on the generator's device then move — diffusers
+        # randn_tensor semantics (a torch.Generator is device-bound; on a
+        # multi-device plan the sample may live elsewhere).
         if pinned_seed() is not None:
+            # The diagnostic pin (NBX_FORCE_RAND_SEED; this branch's pytorch/rng_pin, the library's stream) is a
+            # contract of BOTH engines: the Triton scheduler draws its ancestral noise from that stream
+            # (randn_like_wrapper), so this one does too, in the same
+            # order and shape — a pinned cross-engine drift that parted at the second step's input (Allegro-TI2V on
+            # Metal, 2026-10-25) was this draw, not a kernel.
             return torch.from_numpy(pinned_normal(tuple(sample.shape))).to(device=sample.device, dtype=out_dtype)
         if run_stream.active() and not _aseed:
+            # A seeded run: the step's noise is the run stream's next draw, the vendor's one generator continued.
             return run_stream.next_normal(tuple(sample.shape)).to(device=sample.device, dtype=out_dtype)
         rand_device = generator.device if generator is not None else sample.device
         return torch.randn(sample.shape, generator=generator, device=rand_device, dtype=out_dtype).to(sample.device)

@@ -346,6 +346,12 @@ class GraphLMSession:
         """Execute one O(1) decode step using KV cache and/or hybrid recurrent state."""
         cache_len = self._advance_stateful_decode()
         seq_len = input_ids.shape[1]
+        # Position IDs policy:
+        # - Models with FLOAT arange (RoPE via interceptor): relative [[0]]
+        #   The arange interceptor shifts float aranges by cache_len,
+        #   so position_ids=[[0]] indexes row 0 of a shifted table → correct.
+        # - Models with INT arange or image family: absolute [[cache_len]]
+        #   INT aranges are NOT shifted by interceptor → needs explicit position.
         if self.uses_absolute_position:
             position_ids = torch.full((batch_size, seq_len), cache_len, dtype=torch.long, device=device)
         else:
@@ -368,6 +374,9 @@ class GraphLMSession:
         """Execute one O(n) fallback decode step over the accumulated context."""
         if self._accumulated_embeds is not None:
             embed_to_add = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
+            # The new rows join the accumulated context where it lives
+            # (prefill left it on the table's device) — the mirror of
+            # the ids path below.
             embed_to_add = to_card(embed_to_add, self._accumulated_embeds.device)
             if embed_to_add.shape[0] != self._accumulated_embeds.shape[0]:
                 embed_to_add = embed_to_add.expand(self._accumulated_embeds.shape[0], -1, -1).contiguous()

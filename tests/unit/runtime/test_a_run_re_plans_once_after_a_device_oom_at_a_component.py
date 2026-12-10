@@ -308,7 +308,7 @@ def test_the_triton_recovery_imports_no_torch():
     code = ("import sys, types; sys.modules['torch'] = None\n"
             "from neurobrix.cli.commands.run import arm_replan\n"
             "from neurobrix import branch_door; branch_door._CHOSEN[0] = \"triton\"\n"
-            "from neurobrix.core.runtime.executor import RuntimeExecutor\n"
+            "from neurobrix import branch_door as _bd\nRuntimeExecutor = _bd.module('core.runtime', 'executor').RuntimeExecutor\n"
             "from nbxtensor.errors import OutOfDeviceMemory\n"
             "ex = types.SimpleNamespace()\n"
             "arm_replan(ex, 'triton', None, types.SimpleNamespace(devices=[]), None, None, None, None)\n"

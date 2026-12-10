@@ -56,7 +56,7 @@ def _capture_phase(model_name: str, output_png: Path, dump_path: Path) -> int:
     worker = f"""
 import sys, os, torch
 sys.path.insert(0, "{ROOT}/src")
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door; RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
 DUMP_PATH = "{dump_path}"
 _orig = RuntimeExecutor._execute_component
@@ -109,7 +109,7 @@ def _vae_only_decode(model_name: str, dump_path: Path, output_png: Path,
     from neurobrix.pytorch.prism import PrismSolver, load_profile, InputConfig
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    from neurobrix import branch_door as _branch_door; RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     from neurobrix.cli.commands.run import find_model
 
     nbx_path = find_model(model_name)
