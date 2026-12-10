@@ -70,4 +70,5 @@ def test_sync_verify_rng_aligns_seed_for_nondet_only(monkeypatch):
     chosen = replay._sync_verify_rng(rng_seq)
     assert isinstance(chosen, int)
     replay._sync_verify_rng(rng_seq, chosen)
-    assert seen == [(chosen, 1), (chosen, 1)]
+    expected_dev = f"{nbxtensor.device.gpu_backend()}:1"
+    assert seen == [(chosen, expected_dev), (chosen, expected_dev)]

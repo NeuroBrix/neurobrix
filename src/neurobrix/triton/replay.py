@@ -353,7 +353,8 @@ def _sync_verify_rng(seq, seed: Optional[int] = None) -> Optional[int]:
     if not getattr(seq, "_replay_has_nondet", False):
         return None
     chosen = (int.from_bytes(os.urandom(8), "little") & 0x7FFFFFFF) if seed is None else seed
-    nbxtensor.manual_seed(chosen, device=seq.device_idx)
+    dev = f"{_nbx_device.gpu_backend()}:{seq.device_idx}" if seq.device_idx is not None else None
+    nbxtensor.manual_seed(chosen, device=dev)
     return chosen
 
 
