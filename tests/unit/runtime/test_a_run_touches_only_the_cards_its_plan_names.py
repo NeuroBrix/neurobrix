@@ -31,7 +31,7 @@ def test_sync_plan_synchronizes_those_devices_and_no_other(monkeypatch):
 @pytest.mark.usefixtures("branch_side")     # the Triton host's reading: read on the Triton side
 def test_the_growth_baseline_reads_the_profiles_cards_only(monkeypatch):
     from neurobrix.cli.commands import run
-    from neurobrix.core.runtime import runtime_growth
+    from neurobrix.triton.core.runtime import runtime_growth
     from nbxtensor.memory.allocator import DeviceAllocator
     monkeypatch.setattr(DeviceAllocator, "device_count", staticmethod(lambda: 4))
     asked = []

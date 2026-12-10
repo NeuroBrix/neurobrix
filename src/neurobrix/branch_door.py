@@ -34,6 +34,11 @@ from typing import Any, Optional, Tuple
 TRITON_MODES = frozenset({"triton", "triton_sequential"})
 PYTORCH_MODES = frozenset({"compiled", "sequential"})
 
+def package_installed(name: str) -> bool:
+    """Whether top-level distribution/package `name` is importable without importing it."""
+    return importlib.util.find_spec(name) is not None
+
+
 class BranchNotInstalled(RuntimeError):
     """A branch whose directory this install does not hold: raised by `module()` so a caller that can do without the
     branch (doctor's VC++ check looks in System32 alone) catches exactly this, never every RuntimeError."""
@@ -69,7 +74,7 @@ def choose(mode: str) -> str:
     first, _CHOSEN[0] = _CHOSEN[0] is None, side
     if first and side == "triton":
         try:
-            _nbxtensor_host = library("neurobrix.triton._nbxtensor_host")
+            _nbxtensor_host = module("_nbxtensor_host")
             _nbxtensor_host.install()
         except BaseException:
             _CHOSEN[0] = None          # a refused choice chooses nothing

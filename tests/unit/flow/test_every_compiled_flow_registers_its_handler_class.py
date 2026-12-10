@@ -10,6 +10,7 @@ from neurobrix.core.flow.base import COMPILED_FLOW_MODULES, FLOW_REGISTRY, FlowH
 
 @pytest.mark.parametrize("flow_type", sorted(COMPILED_FLOW_MODULES))
 def test_the_registered_handler_is_a_flow_handler_class(flow_type):
+    pytest.importorskip("torch")
     importlib.import_module(COMPILED_FLOW_MODULES[flow_type])
     handler = FLOW_REGISTRY[flow_type]
     assert isinstance(handler, type) and issubclass(handler, FlowHandler), (flow_type, handler)

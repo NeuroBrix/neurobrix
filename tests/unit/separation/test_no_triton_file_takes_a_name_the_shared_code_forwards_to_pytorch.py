@@ -88,10 +88,13 @@ def test_no_triton_file_takes_a_name_the_shared_code_forwards_to_pytorch():
                          "Triton branch's own, e.g. TritonSchedulerFactory):\n  " + "\n  ".join(found))
 
 
-def test_the_scan_sees_the_pytorch_pinned_forward_it_guards():
-    """The guard is not vacuous: the shared scheduler package's forward is read as pinned to the PyTorch side, with
-    SchedulerFactory among the names it hands over."""
-    source = _source_of("neurobrix.core.module.scheduler")
-    assert source is not None
-    forward = _pytorch_forward(source)
-    assert forward is not None and forward[0] is not None and "SchedulerFactory" in forward[0]
+def test_the_scan_sees_the_pytorch_pinned_forward_it_guards(tmp_path):
+    """The guard is not vacuous: a shared module's pytorch-pinned forward is read with its forwarded members."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "from neurobrix.branch_door import forward\n"
+        '__getattr__ = forward(__name__, "pytorch", members={"WeightLoader": "weight_loader"})\n',
+        encoding="utf-8",
+    )
+    forward = _pytorch_forward(probe)
+    assert forward is not None and forward[0] is not None and "WeightLoader" in forward[0]

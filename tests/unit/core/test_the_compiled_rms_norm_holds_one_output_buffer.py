@@ -4,6 +4,7 @@ Sana 4K's VAE, sliced on a 16 GB card, died asking 2.69 GiB at custom.rms_norm::
 
 What this test would do if the code were wrong: `* weight` out of place -> the peak rises by one more output -> red."""
 import pytest
+pytest.importorskip("torch")
 import torch
 
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32

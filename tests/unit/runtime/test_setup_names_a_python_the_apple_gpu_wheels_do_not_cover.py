@@ -91,7 +91,8 @@ def test_an_uncovered_python_on_the_apple_gpu_is_a_python_scope_refusal():
 
 
 def test_a_python_no_torch_build_covers_is_a_python_scope_refusal():
-    from neurobrix.core.runtime.setup_resolver import _supported_pythons, load_runtime_matrix
+    from neurobrix.core.runtime.setup_resolver import load_runtime_matrix
+    from neurobrix.pytorch.core.runtime.setup_resolver import _supported_pythons
     d = resolve_runtime_plan(HardwareProbe(os_name="windows", machine="AMD64", python_version="3.99",
                                            devices=(CPU,))).to_dict()
     assert d["action"] == "refused" and d["refusal_scope"] == "python"

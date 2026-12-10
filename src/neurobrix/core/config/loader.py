@@ -223,9 +223,10 @@ def _parsed_vendor_file(path: str, side: str) -> Dict[str, Any]:
         engine_half = yaml.safe_load(f) or {}
     if side != "triton":
         return engine_half
-    device_files = branch_door.library("nbxtensor.device", "device_files")()
     p = Path(path)
-    return device_files.merge(device_files.read(p.parent.name, p.stem), engine_half, f"{p.parent.name}/{p.stem}: ")
+    return branch_door.module("prism", "hardware_facts", mode="triton").merge_vendor_file(
+        p.parent.name, p.stem, engine_half
+    )
 
 
 #: the hardware-facts twin a prism loader declared the facts of its profile to, in this process (`declare_facts`)
@@ -271,26 +272,25 @@ def _side() -> str:
 
 
 @lru_cache(maxsize=256)
-def _resolved_vendor_file(path: str, twin: str, side: str, facts_token: int) -> Dict[str, Any]:
+def _resolved_vendor_file(path: str, twin: Any, side: str, facts_token: int) -> Dict[str, Any]:
     """One vendor file as the engine reads it: stated (`_parsed_vendor_file`, the side's) > read from this machine >
-    measured once > launch > documented (Triton) > policy (the branch's `hardware_facts.resolve`, module `twin`: the
-    library's `device_files.merged` on the Triton branch, torch's twin of it on the PyTorch branch), once per file,
+    measured once > launch > documented (Triton) > policy (`twin.resolve`, the active branch's `hardware_facts` module:
+    the library's `device_files.merged` on the Triton branch, torch's twin of it on the PyTorch branch), once per file,
     branch and set of facts in force.
     Never handed out, like the parse."""
-    import importlib
     from neurobrix.core.config.profile_contract import PLATFORM_OF_VENDOR
     p = Path(path)
-    return importlib.import_module(twin).resolve(p.parent.name, p.stem, _parsed_vendor_file(path, side),
-                                                 PLATFORM_OF_VENDOR.get(p.parent.name))
+    return twin.resolve(p.parent.name, p.stem, _parsed_vendor_file(path, side),
+                        PLATFORM_OF_VENDOR.get(p.parent.name))
 
 
 def _vendor_file_in_force(path: str, side: Optional[str] = None) -> Dict[str, Any]:
     if side is None:                     # refused first when no side is known: the door's default is never taken
         side, twin = _side(), _facts_twin()
     else:                                # a caller that knows its side reads it with that side's facts twin
-        import importlib
-        twin = importlib.import_module(f"neurobrix.{side}.prism.hardware_facts")
-    return _resolved_vendor_file(path, twin.__name__, side, twin.token())
+        from neurobrix import branch_door
+        twin = branch_door.module("prism", "hardware_facts", mode="triton" if side == "triton" else "compiled")
+    return _resolved_vendor_file(path, twin, side, twin.token())
 
 
 _ABSENT = object()

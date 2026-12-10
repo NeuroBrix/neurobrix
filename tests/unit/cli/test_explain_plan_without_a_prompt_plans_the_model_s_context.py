@@ -95,6 +95,7 @@ def _run(argv, caplog):
 
 
 def test_without_a_prompt_the_plan_is_made_for_the_model_s_own_context(stand_in, caplog):
+    pytest.importorskip("torch")
     rc, out, logs = _run([], caplog)
     assert rc == 0
     assert "ZERO FALLBACK" not in out + logs
@@ -106,6 +107,7 @@ def test_without_a_prompt_the_plan_is_made_for_the_model_s_own_context(stand_in,
 
 
 def test_max_context_caps_the_context_planned(stand_in, caplog):
+    pytest.importorskip("torch")
     rc, out, _ = _run(["--max-context", "2048"], caplog)
     assert rc == 0
     context = next(line for line in out.splitlines() if line.startswith("context"))
@@ -113,6 +115,7 @@ def test_max_context_caps_the_context_planned(stand_in, caplog):
 
 
 def test_the_json_record_names_the_context(stand_in, caplog):
+    pytest.importorskip("torch")
     rc, out, _ = _run(["--json"], caplog)
     assert rc == 0
     rec = json.loads(out)
@@ -120,6 +123,7 @@ def test_the_json_record_names_the_context(stand_in, caplog):
 
 
 def test_with_a_prompt_the_plan_is_the_run_s_own(stand_in, caplog):
+    pytest.importorskip("torch")
     rc, out, _ = _run(["--prompt", "Hello"], caplog)
     assert rc == 0
     assert stand_in.get("run") == {"serve_mode": False, "replan": False} and "session" not in stand_in

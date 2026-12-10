@@ -132,6 +132,11 @@ class _T:   # the slice of Tensor the vlm decode loop touches, over numpy
         self.data = np.asarray(a)
 
     shape = property(lambda self: self.data.shape)
+    dtype = property(lambda self: self.data.dtype)
+    device = "cpu"
+
+    def __setitem__(self, idx, val):
+        self.data[idx] = val.data if isinstance(val, _T) else val
 
     def to(self, *_a):
         return self
@@ -166,6 +171,7 @@ def test_the_triton_branch_hands_the_speech_leg_the_tap_rows_of_every_position(c
     import nbxtensor
     monkeypatch.setattr(tvlm, "Tensor", _T)
     monkeypatch.setattr(nbxtensor, "cat", _T.cat)
+    monkeypatch.setattr(nbxtensor, "zeros", lambda shape, dtype=None, device=None: _T(np.zeros(shape, dtype=dtype or np.float32)))
     _sampled(monkeypatch, tvlm)
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: _Cache() if cached else None)
 

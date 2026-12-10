@@ -274,9 +274,18 @@ def hidden_routes_of(path: Path):
                 yield key
 
 
+# R33 permanent contract (QA #2257-2): core/runtime/tensor_compat.py reads sys.modules only and never imports
+# torch or nbxtensor, so sys.modules.get(...) there is an explicit contract, not a hidden library route.
+_SYS_MODULES_ONLY_COMMON = frozenset({"core/runtime/tensor_compat.py"})
+
+
 @pytest.mark.parametrize("path", sepc_copy_marks.params("rule_common_hidden_routes", _common_non_door_files()))
 def test_each_file_of_the_common_code_uses_no_hidden_library_route(path):
-    found = [f"neurobrix/{path}:{line} {desc}" for line, desc in hidden_routes_of(PKG / path)]
+    routes = hidden_routes_of(PKG / path)
+    if path in _SYS_MODULES_ONLY_COMMON:
+        routes = [(line, desc) for line, desc in routes
+                  if not (desc.startswith("sys.modules.get(") or desc in ("helper:is_torch_tensor", "helper:is_nbx_tensor"))]
+    found = [f"neurobrix/{path}:{line} {desc}" for line, desc in routes]
     shown = "\n".join(found[:400])
     assert not found, f"rule 'common_hidden_routes': {len(found)} hidden library route(s)\n{shown}"
 

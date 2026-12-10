@@ -233,7 +233,7 @@ class InferenceEngine:
         from neurobrix.nbx import NBXContainer
         PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")
         from neurobrix.core.runtime.loader import NBXRuntimeLoader
-        from neurobrix.core.runtime.executor import RuntimeExecutor
+        RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
         from neurobrix.cli.utils import find_model
 
         t_start = time.time()
@@ -314,8 +314,7 @@ class InferenceEngine:
         # branch's fp64 key, which refuses a device-less or mixed profile.
         TRITON_ENGINES = _branch_door.names("prism", "runtime_widths", "TRITON_ENGINES")[0]
         if self.mode in TRITON_ENGINES:
-            declare_hardware_profile = _branch_door.library("neurobrix.triton.dtype", "declare_hardware_profile")
-            declare_hardware_profile(hw_profile)
+            _branch_door.module("dtype", mode="triton").declare_hardware_profile(hw_profile)
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
@@ -346,7 +345,7 @@ class InferenceEngine:
         _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
 
         if not self._warm_serving:
-            _log.debug(f"[NeuroBrix] Cold serving — weights reload per request, setup/context persists")
+            _log.debug("[NeuroBrix] Cold serving — weights reload per request, setup/context persists")
 
     def _prewarm(self) -> None:
         """Step 7 of `load`: a warm strategy loads its weights into VRAM now, not on the first request."""
@@ -453,7 +452,7 @@ class InferenceEngine:
         t_total = time.time() - t_start
 
         # Build result — DATA-DRIVEN by family output_format
-        from neurobrix.core.runtime.output_dispatch import extract_result
+        extract_result = _branch_door.module("core.runtime", "output_dispatch").extract_result
         result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family}
         result.update(extract_result(outputs, self._family or "",
                                      self._executor,
@@ -917,7 +916,7 @@ class InferenceEngine:
         their output extension from it (the CLI cold path passes it;
         the warm path must too, same single source of truth).
         """
-        from neurobrix.core.runtime.output_dispatch import save_output
+        save_output = _branch_door.module("core.runtime", "output_dispatch").save_output
         # Strip any "waveform" alias so save_output finds global.output_audio.
         wf = outputs.get("waveform")
         if wf is not None and "global.output_audio" not in outputs:

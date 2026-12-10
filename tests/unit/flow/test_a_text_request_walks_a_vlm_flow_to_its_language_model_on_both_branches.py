@@ -101,15 +101,21 @@ def test_the_triton_branch_walks_a_text_request_to_its_language_model(rank, tmp_
     class _Embeds:
         def __init__(self, n):
             self.shape = (1, n, 8)
+            self.dtype = "float32"
+            self.device = "cpu"
 
         def narrow(self, _dim, _start, _length):
             return self
+
+        def __setitem__(self, _idx, _val):
+            pass
 
     monkeypatch.setattr(tvlm, "sampler_config", lambda *a, **k: {})
     monkeypatch.setattr(tvlm, "CombinedSampler", lambda cfg: None)
     monkeypatch.setattr(tvlm, "_effective_sampling", lambda ctx, defaults: ({}, set()))
     monkeypatch.setattr(tvlm, "enforce_sampling_support", lambda *a, **k: None)
     monkeypatch.setattr(tvlm, "Tensor", types.SimpleNamespace(from_numpy=lambda a: a))
+    monkeypatch.setattr(tvlm, "nbxtensor", types.SimpleNamespace(zeros=lambda shape, dtype=None, device=None: _Embeds(shape[1])))
     monkeypatch.setattr(decoder_cache, "DecodeSteps", _Steps)
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: None)
 

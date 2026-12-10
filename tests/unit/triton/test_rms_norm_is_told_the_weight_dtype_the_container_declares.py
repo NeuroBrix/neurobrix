@@ -75,9 +75,9 @@ def test_the_tiled_rms_norm_forwards_the_declared_weight_dtype(monkeypatch):
     with the declared dtype the wrap gave it."""
     import nbxtensor.nn.functional as F
     from nbxtensor import Tensor
-    from neurobrix.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
+    from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
     seen = {}
-    monkeypatch.setattr(F, "rms_norm", lambda x, w, eps, **kw: seen.update(kw) or x)
-    x = Tensor.__new__(Tensor); x._device = "cuda"; x._device_idx = 0
+    monkeypatch.setattr(F, "rms_norm", lambda x, ns, w, eps, **kw: seen.update(kw) or x)
+    x = Tensor.__new__(Tensor); x._device = "cuda"; x._device_idx = 0; x._shape = (1, 4, 4, 8)
     tiled_rms_norm_spatial(x, "w", 1e-5, tile_factor=2, weight_dtype=DType.bfloat16)
     assert seen["weight_dtype"] == DType.bfloat16

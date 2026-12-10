@@ -9,7 +9,7 @@ leaks past the return (the second assertion).
 """
 from __future__ import annotations
 
-from neurobrix.core.runtime import graph_executor as GE
+from neurobrix.triton.core.runtime import graph_executor_triton as GE
 from neurobrix.kernels import census
 
 

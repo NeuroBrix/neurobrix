@@ -1348,91 +1348,18 @@ class TritonSequence(SequenceSteps):
         the epilogue op is dropped and its output tid rewired to its
         input tid.
         """
-        from neurobrix.core.optim.passes.fusion_vertical import (
-            LAYOUT_TRANSPARENT, PLAN_KEY)
+        from neurobrix.core.optim.passes.fusion_vertical import PLAN_KEY
+        from .fusion_vertical_lower import lower_fusion_vertical_groups
 
         plan = self.dag.get(PLAN_KEY)
         if not plan:
             return
-
         graph_outputs = set(self.dag.get("output_tensor_ids", []))
-
-        from neurobrix.core.optim.passes.fusion_vertical import graph_output
-
-        def _is_graph_output(tid: str) -> bool:
-            return graph_output(tid, graph_outputs, tensors)
-
-        consumers: Dict[str, List[str]] = {}
-        for op_uid in execution_order:
-            od = ops_metadata.get(op_uid)
-            if od is None:
-                continue
-            for t in od.get("input_tensor_ids", []):
-                consumers.setdefault(t, []).append(op_uid)
-
-        fused = 0
-        skipped = 0
-        rewire: Dict[str, str] = {}
-        drops: set = set()
-
-        for group in plan.get("groups", []):
-            a_uid = group["anchor_uid"]
-            e_uid = group["epilogue_uid"]
-            a_op = ops_metadata.get(a_uid)
-            e_op = ops_metadata.get(e_uid)
-            if (a_op is None or e_op is None
-                    or a_op.get("op_type") not in ("aten::mm", "aten::addmm")
-                    or e_op.get("op_type") not in ("aten::silu", "aten::gelu")):
-                skipped += 1
-                continue
-
-            # Live-chain re-walk anchor -> epilogue (single consumer,
-            # layout-only hops), robust to earlier-phase rewrites.
-            cur = a_op
-            hops = 0
-            reached = False
-            while hops <= 6:
-                outs = cur.get("output_tensor_ids") or []
-                if len(outs) != 1 or _is_graph_output(outs[0]):
-                    break
-                cons = consumers.get(outs[0], [])
-                if len(cons) != 1:
-                    break
-                nxt_uid = cons[0]
-                if nxt_uid == e_uid:
-                    reached = True
-                    break
-                nxt = ops_metadata.get(nxt_uid)
-                if nxt is None or nxt.get("op_type") not in LAYOUT_TRANSPARENT:
-                    break
-                cur = nxt
-                hops += 1
-            e_outs = e_op.get("output_tensor_ids") or []
-            e_ins = e_op.get("input_tensor_ids") or []
-            if (not reached or len(e_outs) != 1 or len(e_ins) != 1
-                    or _is_graph_output(e_outs[0])):
-                skipped += 1
-                continue
-
-            # Mutate the anchor into the fused custom op in place.
-            base = a_op["op_type"].split("::")[-1]
-            a_op["op_type"] = f"custom::{base}_epilogue"
-            attrs = a_op.setdefault("attributes", {})
-            kwargs = attrs.setdefault("kwargs", {})
-            kwargs["epilogue"] = {"type": "scalar",
-                                  "value": group["epilogue"]}
-            kwargs["approximate"] = {
-                "type": "scalar",
-                "value": "tanh" if group.get("gelu_tanh") else "none",
-            }
-
-            rewire[e_outs[0]] = e_ins[0]
-            drops.add(e_uid)
-            fused += 1
-
+        rewire, drops, fused, skipped = lower_fusion_vertical_groups(
+            plan, graph_outputs, tensors, ops_metadata, execution_order
+        )
         if fused:
-            self._apply_rewire_to_remaining_ops(
-                rewire, drops, ops_metadata, execution_order)
+            self._apply_rewire_to_remaining_ops(rewire, drops, ops_metadata, execution_order)
         if fused or skipped:
             # Activation evidence for ON-vs-OFF gates (const_fold
             # precedent): a gate run must PROVE the ON arm fused.

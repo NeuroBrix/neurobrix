@@ -49,7 +49,8 @@ class _Runtime:
         self.plan = plan
 
     # the method under test, bound from the real class
-    from neurobrix.core.runtime.executor import RuntimeExecutor as _RE
+    from neurobrix import branch_door as _branch_door
+    _RE = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     _component_manages_own_residency = _RE._component_manages_own_residency
 
 

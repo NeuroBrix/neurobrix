@@ -29,7 +29,7 @@ def observe(census, op_uid: str, result: Any) -> None:
         return
     if getattr(x, "is_complex", lambda: False)():
         x = x.view_as_real()
-    if x.dtype not in _FLOATING:
+    if x.nbx_dtype not in _FLOATING:
         return
     a = nt.abs(x)
     m = float(nt.amax(a).item())

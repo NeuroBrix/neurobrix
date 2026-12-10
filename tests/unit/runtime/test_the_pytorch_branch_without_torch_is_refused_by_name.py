@@ -106,10 +106,10 @@ def test_with_no_mode_flag_the_run_takes_the_triton_engine_whether_torch_is_inst
     import importlib.util as U
     real = U.find_spec
     said = ("triton", "engine: triton (the default; --compiled or --sequential runs the PyTorch branch)")
-    monkeypatch.setattr(engines.importlib.util, "find_spec",
+    monkeypatch.setattr(U, "find_spec",
                         lambda name, *a: object() if name == "torch" else real(name, *a))
     assert engines.default_mode() == said
-    monkeypatch.setattr(engines.importlib.util, "find_spec", lambda name, *a: None if name == "torch" else real(name, *a))
+    monkeypatch.setattr(U, "find_spec", lambda name, *a: None if name == "torch" else real(name, *a))
     assert engines.default_mode() == said
 
 
@@ -119,6 +119,7 @@ def test_a_mode_asked_by_its_flag_is_never_changed(monkeypatch):
     from neurobrix.cli.engine_choice import choose_engine
     monkeypatch.setattr("neurobrix.core.runtime.engines.require_engine", lambda mode: None)
     monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
+    monkeypatch.setattr("neurobrix.pytorch.torch_version.require_validated_torch", lambda: None)
     from neurobrix import branch_door
     for flag in ("compiled", "sequential", "triton", "triton_sequential"):
         branch_door._CHOSEN[0] = None                   # each flag as a new process: one process runs one branch

@@ -12,7 +12,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from nbxtensor.memory.host_spill import HostSpill  # noqa: E402
-from neurobrix.core.flow.autoregressive import GraphLMSession  # noqa: E402
+from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig  # noqa: E402
 
 LAYERS, HK, H, D, PT, HID, POSITIONS = 2, 2, 8, 64, 64, 16, 512

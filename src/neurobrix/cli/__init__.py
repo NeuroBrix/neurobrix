@@ -31,7 +31,7 @@ def _add_run_command_arguments(p):
     """`run`'s own: every request argument, and the kernel-time profile (a run's, not calibrate's or drift's)."""
     _add_run_arguments(p)
     p.add_argument('--profile-kernels', nargs='?', const='', default=None, metavar='JSON', dest='profile_kernels',
-                   help='Time every GPU kernel of the request on its own (Metal) and print them ranked by GPU time '
+                   help='Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time '
                         '(with JSON: the whole table written there); each kernel runs alone, so the table ranks '
                         'kernels and is not the run\'s speed')
     p.add_argument('--proof-card', type=int, default=None, metavar='N', dest='proof_card',
@@ -915,9 +915,8 @@ def fail(e, trace: bool = True, unexpected: bool = False, exc=None, what: str = 
     from neurobrix.cli import terminal
     log = logging.getLogger("neurobrix.cli")
     named = None
-    if not isinstance(e, str) and "nbxtensor" in sys.modules:
-        install_help = branch_door.library("nbxtensor.device", "install_help")()
-        named = install_help.compiler_missing(e)
+    if not isinstance(e, str) and branch_door.chosen() == "triton":
+        named = branch_door.module("cli_support", mode="triton").compiler_missing(e)
     log.error(f"Error: {named or what + (type(e).__name__ + ': ' if unexpected and not isinstance(e, str) else '') + str(e)}")
     if terminal.tracebacks() and (exc or not isinstance(e, str)):
         log.debug("Traceback:", exc_info=exc or e)

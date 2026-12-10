@@ -65,6 +65,7 @@ _CHILD = textwrap.dedent("""
 
 
 def test_a_pytorch_process_reads_a_committed_profile_s_vendor_files_with_no_library(tmp_path):
+    pytest.importorskip("torch")
     out = subprocess.run([sys.executable, "-c", _CHILD, str(tmp_path)], capture_output=True, text=True,
                          env={"PYTHONPATH": str(SRC), "CUDA_VISIBLE_DEVICES": "", "PATH": "/usr/bin:/bin",
                               "NEUROBRIX_HOME": str(tmp_path / "home")},

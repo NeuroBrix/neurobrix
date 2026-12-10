@@ -5,12 +5,20 @@ import math
 
 import numpy as np
 import pytest
-import torch
 
 from nbxtensor import Tensor
 from neurobrix.triton.flow.iterative_process import _gate_component_outputs_finite
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU test")
+def _has_gpu() -> bool:
+    from nbxtensor.memory.allocator import DeviceAllocator
+    try:
+        DeviceAllocator.set_device(0)
+        return True
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _has_gpu(), reason="no GPU runtime on this host")
 
 
 def _nbx(values):

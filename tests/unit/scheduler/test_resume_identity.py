@@ -23,7 +23,7 @@ from neurobrix.pytorch.core.module.scheduler.diffusion.ddim import DDIMScheduler
 from neurobrix.pytorch.core.module.scheduler.diffusion.dpm_solver_pp import DPMSolverPPScheduler
 from neurobrix.pytorch.core.module.scheduler.diffusion.euler import EulerDiscreteScheduler
 from neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
-from neurobrix.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
+from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 
 STEPS = 8
 CUT_AT = 3          # steps completed before the "power cut"

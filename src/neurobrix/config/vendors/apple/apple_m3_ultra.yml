@@ -111,13 +111,6 @@ memory:
   # reserve off its room (pytorch/prism/solver.py) until this chip's own measure writes it
   # (tests/unit/config/test_every_apple_family_declares_its_profile_keys.py, OPEN).
 
-  # State pages (state engine step 2, core/state/price.paged_cache_params): the granule a page row is placed at, the
-  # alignment `MTLDevice.heapBufferSizeAndAlignWithLength:options:` returns. Apple documents the call, not its answer
-  # per chip (the Metal Feature Set Tables have no such row), so this is NOT a documented fact of this chip: 256 is the
-  # M4 Pro's answer (MEASURED 2026-10-16, shared storage, every length from 1 B to 1 MiB), carried as the same Metal
-  # runtime's and owed one read of that call on this chip. It sets only the smallest page size (a page is the largest
-  # read tile doubled until one layer's page reaches it): a different true alignment changes page sizes, never results.
-  state_page_granule_bytes: 256
   # A released page returns to the pool at once: a fact of the engine and library as built on Metal, the same for every
   # Apple chip. Triton: every launch drains the allocator's queue first and waits for its kernel
   # (_nbx_queue_drain() / _native().synchronize(), nbxtensor/backend/triton_ext_driver.py), so no kernel runs when the

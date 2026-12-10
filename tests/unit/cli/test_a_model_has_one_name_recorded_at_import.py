@@ -135,6 +135,7 @@ def test_an_entry_named_by_the_stamped_file_of_its_hub_record_is_found_installed
 
 
 def test_the_command_line_refuses_the_entry_name_of_a_recorded_model_in_one_line(cache, tmp_path):
+    pytest.importorskip("torch")
     """`run --model <entry>` for an entry whose hub name is recorded: exit 1, one line naming the hub name."""
     import os
     import subprocess

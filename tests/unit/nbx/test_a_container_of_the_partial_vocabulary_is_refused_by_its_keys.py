@@ -95,7 +95,8 @@ def _graph(tmp_path, ids):
     (d / "components" / "lm" / "graph.json").write_text(json.dumps(
         {"tensors": {i: {"tensor_id": i} for i in ids}, "ops": {}}))
     from types import SimpleNamespace
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    from neurobrix import branch_door as _branch_door
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     return lambda: RuntimeExecutor._load_graph(SimpleNamespace(_nbx_path_str=str(d)), "lm")
 
 

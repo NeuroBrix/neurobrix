@@ -54,5 +54,5 @@ def test_both_fingerprint_paths_take_their_span_from_the_one_door():
     readers = sorted(str(p.relative_to(src)) for p in src.rglob("*.py")
                      if ENV_CAP in p.read_text() and p.name != "fingerprint.py")
     assert not readers, f"the fingerprint cap read outside its door: {readers}"
-    for rel in ("core/runtime/graph_executor.py", "triton/sequence.py"):
+    for rel in ("triton/core/runtime/graph_executor_triton.py", "triton/sequence.py"):
         assert "fingerprint import hashed_span" in (src / rel).read_text(), f"{rel} hashes its own span"

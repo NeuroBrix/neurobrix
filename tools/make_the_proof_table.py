@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make the SHIPPED element-wise tile proof table, once, on a machine of the class (the project lead, 24/11/2026).
 
-The library proves each element-wise variant at its first launch in a worker process (nbxtensor `_impl/ops/ew_proof.py`, exported via `nbxtensor.tuning`),
+The library proves each element-wise variant at its first launch in a worker process (nbxtensor's element-wise tile proof worker),
 and keeps the proof in the replay cache. A model that fills its card leaves no room for that worker's context
 (deepseek-moe-16b-chat on two full V100 32 GB, register row 444): the cure is a shipped table, made here by running
 each model's first launch with a SPARE card of the same class in sight. The library's worker runs on the freest
@@ -11,7 +11,7 @@ the spare card hosts the proofs while the model runs on its own cards.
     python tools/make_the_proof_table.py <models file> <draft dir> [--proof-card N] [--cards 0,1] [--hardware ID]
 
 `--proof-card` is OPTIONAL. Without it (a one-card run: a Mac, one board) the proofs run on the LAUNCH CARD, as the
-library's own rule says (`nbxtensor._impl.ops.ew_proof_child.proof_device`: a run that declared no card, or a process that
+library's own rule says (a run that declared no card, or a process that
 sees one device, has the launch's own card alone): the run is not given `--proof-card`, CUDA_VISIBLE_DEVICES is the
 model's cards (`--cards`) or the machine's as given, and each model's line says which card proved.
 
@@ -233,7 +233,7 @@ def one_model(a, model: str, flags: Optional[List[str]], catalogue: str, license
     merged = "no kept proofs"
     if kept.is_file():
         dest = kept_destination(kept, a.draft)
-        ex = subprocess.run([sys.executable, "-m", "nbxtensor.tuning", "export-ew-proofs", str(kept), str(dest)],
+        ex = subprocess.run(export_command(kept, dest),
                             env=run_env(home, visible, catalogue), capture_output=True, text=True)
         if ex.returncode != 0:
             raise TableRefused(f"{model}: the export into {dest} refused (rc {ex.returncode}): "
@@ -241,6 +241,11 @@ def one_model(a, model: str, flags: Optional[List[str]], catalogue: str, license
         merged = ex.stdout.strip()
     return (f"[proof-table] {model}: proved on {proving_card(a.proof_card, proof_ordinal)}, rc {rc}, proved {'?' if proved is None else proved}, {seconds:.0f} s, "
             f"refused {refused}; {merged}; log {log}")
+
+
+def export_command(kept: Path, dest: Path) -> List[str]:
+    """Command merging a run's kept element-wise proofs into the shipped draft table via the public tuning CLI."""
+    return [sys.executable, "-m", "nbxtensor.tuning", "export-ew-proofs", str(kept), str(dest)]
 
 
 def proving_card(proof_card: Optional[int], proof_ordinal: Optional[int]) -> str:

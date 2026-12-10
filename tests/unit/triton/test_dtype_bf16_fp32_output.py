@@ -441,6 +441,7 @@ def test_pytorch_prism_runtime_widths_mirrors_fp32_g_under_bf16(engine):
     test_triton_runtime_widths_predicts_fp32_g_under_bf16_and_fp16)."""
     if importlib.util.find_spec("neurobrix.pytorch") is None:
         pytest.skip("pytorch branch absent (RL2 separation environment)")
+    pytest.importorskip("torch")
     from neurobrix.pytorch.prism.runtime_widths import (
         PrecisionContract as PyPrecisionContract,
         runtime_dtypes as pytorch_runtime_dtypes,

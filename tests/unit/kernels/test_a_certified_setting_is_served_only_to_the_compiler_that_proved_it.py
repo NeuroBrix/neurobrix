@@ -36,7 +36,10 @@ import logging
 from pathlib import Path
 
 import pytest
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 from nbxtensor.ops import autotune_certified as C
 from packaging.requirements import Requirement
 

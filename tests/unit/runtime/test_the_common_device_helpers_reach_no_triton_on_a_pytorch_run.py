@@ -45,6 +45,8 @@ _CHILD = textwrap.dedent("""
     import neurobrix.cli.commands.doctor  # noqa: F401
     import neurobrix.cli.commands.upscale  # noqa: F401
     import neurobrix.pytorch.strategies.value_parking  # noqa: F401
+    from neurobrix import branch_door
+    branch_door._CHOSEN = ["pytorch"]
     from neurobrix.core import device_utils as du
     from neurobrix.core.config import loader
     from neurobrix.core.runtime import runtime_growth as rg
@@ -100,7 +102,8 @@ def test_the_triton_branch_reads_its_card_through_the_library(monkeypatch):
     from nbxtensor import device as nd, memory as nm
     from neurobrix.core import device_utils as du
     seen = []
-    monkeypatch.setattr(du, "aten", lambda: None)
+    from neurobrix import branch_door
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
     monkeypatch.setattr(nd, "drain", lambda i: seen.append(("drain", i)))
     monkeypatch.setattr(nm, "release_cached", lambda: seen.append(("pool",)))
     monkeypatch.setattr(nd, "mem_info", lambda i: (6 * 2**20, 16 * 2**20))

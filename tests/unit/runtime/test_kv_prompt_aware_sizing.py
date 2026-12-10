@@ -79,7 +79,7 @@ def test_no_budget_falls_back_to_minimal_fit() -> None:
 def test_compiled_factory_raises_ceiling_keeps_initial() -> None:
     """Path-1 composition: window > plan -> max_len=window,
     initial=plan (allocation preserved); no window -> untouched."""
-    from neurobrix.core.module.cache.factory import StateCacheFactory
+    from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
 
     class _Plan:
         pass
@@ -137,7 +137,7 @@ def test_run_mode_initial_zero_keeps_the_plan_size() -> None:
 
 
 def _gpu() -> bool:
-    nbx = pytest.importorskip("nbxtensor.tensor")
+    pytest.importorskip("nbxtensor.tensor")
     set_device = _nbx_allocator.DeviceAllocator.set_device   # a renamed symbol raises here, loudly
     try:
         set_device(0)

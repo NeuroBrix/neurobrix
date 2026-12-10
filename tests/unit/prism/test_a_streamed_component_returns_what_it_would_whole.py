@@ -40,7 +40,8 @@ import pytest
 import torch
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
-from neurobrix.core.optim.passes.normalize import graph_fingerprint, normalize_for_branch
+from neurobrix.core.optim.passes.normalize import graph_fingerprint
+from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 

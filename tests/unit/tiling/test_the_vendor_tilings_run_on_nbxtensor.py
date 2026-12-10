@@ -32,7 +32,7 @@ def _nbx(a):
 
 
 def test_ramp_crop_hands_back_its_input():
-    from neurobrix.core.module.vendor_tiling import ramp_crop
+    from neurobrix.triton.core.module.vendor_tiling import ramp_crop
     z = np.random.default_rng(0).standard_normal((1, 4, 3, 40, 56)).astype(np.float32)
     decl = {"tile": [16, 16], "stride": [12, 12], "blend": [4, 4], "crop": [12, 12],
             "in_axes": [3, 4], "out_axes": [3, 4]}
@@ -41,7 +41,7 @@ def test_ramp_crop_hands_back_its_input():
 
 
 def test_mask_sum_hands_back_its_input():
-    from neurobrix.core.module.vendor_tiling import mask_sum
+    from neurobrix.triton.core.module.vendor_tiling import mask_sum
     x = np.random.default_rng(1).standard_normal((1, 4, 12, 40, 40)).astype(np.float32)
     decl = {"tile_in": [8, 16, 16], "stride_in": [4, 12, 12], "tile_out": [8, 16, 16], "stride_out": [4, 12, 12],
             "in_axes": [2, 3, 4], "out_axes": [2, 3, 4], "out_scale": [[1, 1], [1, 1], [1, 1]]}

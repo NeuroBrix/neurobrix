@@ -12,6 +12,8 @@ memory model it is executed under; here the two engines had two. Register 53.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/core/test_compiled_loader_loads_what_the_plan_budgeted.py
 """
+import pytest
+pytest.importorskip("torch")
 import torch
 from safetensors.torch import save_file
 
@@ -51,7 +53,7 @@ def test_the_compiled_load_path_hands_the_loader_the_filtered_set(tmp_path, monk
     # the graph and the index and passes it as only= (review, 2026-09-13).
     import json
     from neurobrix.core.runtime.graph_executor import GraphExecutor
-    import neurobrix.core.io as io_mod
+    import neurobrix.pytorch.core.io.weight_loader as io_mod
     seen = {}
 
     class FakeLoader:

@@ -23,7 +23,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from neurobrix.core.runtime.tensor_compat import is_torch_tensor
+from neurobrix import branch_door as _branch_door
 
 _INDEXED_RE = re.compile(r"^(.+)\.(\d+)$")
 _FLOW_EULER_CLASSES = ("FlowEulerScheduler", "TritonFlowEulerScheduler")
@@ -271,78 +271,13 @@ def resolve_state_variable_alias(ctx: Any, state_key: str) -> Any:
     return vr.get(state_key)
 
 
-def is_nbx_tensor(t: Any) -> bool:
-    from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx_tensor
-    return _is_nbx_tensor(t)
-
-
-def _mask_to_bool_numpy(mask_row: Any) -> Any:
-    """Convert a 1D mask (NBXTensor, torch.Tensor, or numpy/sequence) to a 1D bool ndarray."""
-    import numpy as np
-
-    if is_nbx_tensor(mask_row):
-        arr = mask_row.numpy()
-    elif is_torch_tensor(mask_row):
-        arr = mask_row.detach().cpu().numpy()
-    else:
-        arr = np.asarray(mask_row)
-    return np.asarray(arr).astype(bool).reshape(-1)
-
-
-def _mask_active_span(mask_row: Any) -> Tuple[int, int, bool]:
-    """Return (start, length, is_contiguous) of non-zero entries in a 1D mask."""
-    arr_bool = _mask_to_bool_numpy(mask_row)
-    nz = [int(i) for i, v in enumerate(arr_bool) if v]
-    if not nz:
-        return 0, 0, True
-    start, end = nz[0], nz[-1] + 1
-    return start, end - start, (end - start == len(nz))
-
-
 def trim_caption_embedding(emb: Any, mask: Optional[Any] = None) -> List[Any]:
     """Convert batched `[B, L_pad, D]` (or unbatched `[L_pad, D]`) embeddings into a
-    list of unbatched `[L_i, D]` tensors with padding tokens stripped via `mask`."""
-    if emb is None:
-        return []
-    if len(emb.shape) == 2:
-        items = [emb]
-        masks = [mask] if mask is not None else [None]
-    else:
-        batch = int(emb.shape[0])
-        items = [emb.narrow(0, i, 1).squeeze(0) for i in range(batch)]
-        if mask is not None and len(getattr(mask, "shape", ())) >= 2:
-            if hasattr(mask, "narrow"):
-                masks = [mask.narrow(0, i, 1).squeeze(0) for i in range(batch)]
-            else:
-                masks = [mask[i] for i in range(batch)]
-        else:
-            masks = [mask for _ in range(batch)]
-
-    trimmed: List[Any] = []
-    for row, m in zip(items, masks):
-        if m is None:
-            trimmed.append(row.contiguous())
-            continue
-        if is_nbx_tensor(row):
-            start, length, contiguous = _mask_active_span(m)
-            if not contiguous:
-                raise RuntimeError(
-                    "ZERO FALLBACK: non-contiguous attention_mask cannot be trimmed with narrow() on Tensor."
-                )
-            if length == 0:
-                trimmed.append(row.narrow(0, 0, 1).contiguous())
-            else:
-                trimmed.append(row.narrow(0, start, length).contiguous())
-        else:
-            if is_torch_tensor(m):
-                bool_mask = m.bool()
-            else:
-                bool_mask = row.new_tensor(_mask_to_bool_numpy(m)).bool()
-            if int(bool_mask.sum().item()) == 0:
-                trimmed.append(row.narrow(0, 0, 1).contiguous())
-            else:
-                trimmed.append(row[bool_mask].contiguous())
-    return trimmed
+    list of unbatched `[L_i, D]` tensors with padding tokens stripped via `mask`, routed
+    through `branch_door.module`."""
+    return _branch_door.module("core", "runtime.resolution.list_batched_denoiser").trim_caption_embedding(
+        emb, mask=mask
+    )
 
 
 def resolve_caption_source_key(
@@ -507,10 +442,3 @@ def unpack_list_batched_output(
     if cfg_formula == "pos_plus_scale_diff":
         return pos + diff * float(guidance_scale)
     return neg + diff * float(guidance_scale)
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.resolution.list_batched_denoiser, neurobrix.triton.core.runtime.resolution.list_batched_denoiser),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)
