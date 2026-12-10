@@ -93,3 +93,43 @@ def test_cfg_engine_ensure_nbx_fast_path_and_top_level_os():
         spy_conv.return_value = t
         assert cfg_engine._ensure_nbx(sentinel) is t
         spy_conv.assert_called_once_with(sentinel)
+
+
+def test_executor_spatial_tiling_rejects_secondary_matching_spatial_tensor():
+    spatial = Tensor.from_numpy(np.zeros((1, 4, 8, 8), dtype=np.float32), device="cpu")
+    cond_non_spatial = Tensor.from_numpy(np.ones((1, 77, 16), dtype=np.float32), device="cpu")
+    secondary_spatial = Tensor.from_numpy(np.ones((1, 4, 8, 8), dtype=np.float32), device="cpu")
+
+    class _FakeTiling:
+        def should_tile(self, x):
+            return x is spatial
+
+        def tiled_execute(self, x, execute_tile):
+            return execute_tile(x)
+
+    rt = object.__new__(RuntimeExecutor)
+    rt.plan = SimpleNamespace(components={}, allocations=[])
+    rt._component_tiling = {"vae": _FakeTiling()}
+    rt._strategy_name = "none"
+    rt.strategy = None
+
+    fake_executor = MagicMock()
+    fake_executor.run.return_value = {"out": spatial}
+
+    # Non-spatial conditioning (rank 3, trailing dims 77x16 != 8x8) rides whole
+    out = rt._run_component_once(
+        "vae", "post_loop", fake_executor, {"sample": spatial, "conditioning": cond_non_spatial}
+    )
+    assert out is spatial
+    fake_executor.run.assert_called_once()
+
+    # Secondary tensor with rank >= 3 and trailing dims (8, 8) == (H, W) must be refused
+    fake_executor.reset_mock()
+    with pytest.raises(ValueError, match="ZERO FALLBACK: spatial tiling cannot pass secondary spatial tensor"):
+        rt._run_component_once(
+            "vae",
+            "post_loop",
+            fake_executor,
+            {"sample": spatial, "mask": secondary_spatial, "conditioning": cond_non_spatial},
+        )
+    fake_executor.run.assert_not_called()

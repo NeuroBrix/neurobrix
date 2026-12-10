@@ -33,7 +33,7 @@ _log = logging.getLogger(__name__)
 
 
 def _ensure_nbx(v: Any) -> Any:
-    """Fast-path NBXTensor / None without calling torch_to_nbx on the Triton hot path."""
+    """Fast-path Tensor / None without calling torch_to_nbx on the Triton hot path."""
     if v is None or isinstance(v, Tensor):
         return v
     return _torch_interop.torch_to_nbx(v)
