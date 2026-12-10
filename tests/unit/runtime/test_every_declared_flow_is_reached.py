@@ -62,25 +62,54 @@ def _executions(flow_type):
     return out
 
 
-def _dispatch_src(branch):
-    """The dispatcher's own source (`_create_flow_handler`), not the whole module: a `flow_type ==` test elsewhere in
-    the executor (the generation-type mapping) is no dispatch branch."""
-    src = (ROOT / branch / "core" / "runtime" / "executor.py").read_text()   # the executor's code, one copy per branch
-    return src[src.index("def _create_flow_handler"):]
-
-
 #: the flow modules each branch's dispatcher imports: its own engine's (a branch never dispatches to the other's)
-FLOW_PACKAGE = {"pytorch": r"neurobrix\.pytorch\.core\.flow", "triton": r"neurobrix\.triton\.flow"}
+FLOW_PACKAGE = {"pytorch": "neurobrix.pytorch.core.flow.", "triton": "neurobrix.triton.flow."}
+
+
+def _flow_type_match(test) -> str | None:
+    import ast
+    if (
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Name)
+        and test.left.id == "flow_type"
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.Eq)
+        and len(test.comparators) == 1
+        and isinstance(test.comparators[0], ast.Constant)
+        and isinstance(test.comparators[0].value, str)
+    ):
+        return test.comparators[0].value
+    return None
 
 
 def _dispatched(flow_type, branch):
     """The flow module the `branch` executor's dispatch branch for `flow_type` imports, as a path."""
-    found = re.search(rf'flow_type == "{re.escape(flow_type)}":(.*?)(?:\n        elif |\n\n        raise |\n        else:)',
-                      _dispatch_src(branch), re.S)
-    assert found, f"no dispatch branch for flow '{flow_type}' in the {branch} executor"
-    module = re.search(rf"from ({FLOW_PACKAGE[branch]}\.\w+) import", found.group(1))
-    assert module, f"the {branch} dispatch branch of '{flow_type}' imports no {branch} flow module"
-    return ROOT.parent / (module.group(1).replace(".", "/") + ".py")
+    import ast
+    tree = ast.parse((ROOT / branch / "core" / "runtime" / "executor.py").read_text())
+    pkg_prefix = FLOW_PACKAGE[branch]
+    methods = [
+        node
+        for cls in ast.walk(tree)
+        if isinstance(cls, ast.ClassDef) and cls.name == "RuntimeExecutor"
+        for node in cls.body
+        if isinstance(node, ast.FunctionDef) and node.name in ("_standard_flow_cls", "_create_flow_handler")
+    ]
+    branch_body = None
+    for fn in methods:
+        for node in ast.walk(fn):
+            if isinstance(node, ast.If) and _flow_type_match(node.test) == flow_type:
+                branch_body = node.body
+                break
+        if branch_body is not None:
+            break
+    assert branch_body is not None, f"no dispatch branch for flow '{flow_type}' in the {branch} executor"
+    imported = [
+        stmt.module
+        for stmt in branch_body
+        if isinstance(stmt, ast.ImportFrom) and stmt.module and stmt.module.startswith(pkg_prefix)
+    ]
+    assert imported, f"the {branch} dispatch branch of '{flow_type}' imports no {branch} flow module"
+    return ROOT.parent / (imported[0].replace(".", "/") + ".py")
 
 
 def _modules(flow_type):
