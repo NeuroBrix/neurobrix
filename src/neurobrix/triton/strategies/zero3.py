@@ -200,7 +200,7 @@ class Zero3Strategy(TritonStrategy):
         file_held = getattr(executor, "_expert_file_keys", None) or ()
         total_mb = 0.0
         for n, t in weights.items():
-            if n not in file_held and hasattr(t, 'device') and t.device.kind == 'cpu':
+            if n != '_arenas' and n not in file_held and not isinstance(t, dict) and t.device.kind == 'cpu':
                 # NBXTensor and QuantizedTensor both expose nbytes() as a method
                 # (a quantized weight has no element size: int4 packed + scales).
                 total_mb += t.nbytes()
@@ -673,8 +673,11 @@ class Zero3Strategy(TritonStrategy):
         """The bytes a block's host weights occupy once on the card (each tensor once); with `on_card`, the
         bytes of its weights already on a card instead."""
         total = 0
-        for t in (cpu_originals.get(tid) for tid in dict.fromkeys(entry.get('weight_tensor_ids', []))):
-            if t is not None and hasattr(t, 'device') and (t.device.kind == 'cpu') != on_card:
+        for tid in dict.fromkeys(entry.get('weight_tensor_ids', [])):
+            if tid == '_arenas':
+                continue
+            t = cpu_originals.get(tid)
+            if t is not None and (t.device.kind == 'cpu') != on_card:
                 total += int(t.nbytes())
         return total
 
