@@ -1171,30 +1171,7 @@
   ],
   "reach": 424,
   "sep_c_copy": {
-   "direction": [
-    "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli",
-    "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.commands.upscale",
-    "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.engine_choice",
-    "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.utils"
-   ],
-   "functions": {
-    "src/neurobrix/pytorch/core/flow/audio_llm.py::AudioLLMEngine.execute": [
-     155,
-     5
-    ],
-    "src/neurobrix/pytorch/core/flow/autoregressive.py::AutoregressiveHandler._create_session": [
-     149,
-     4
-    ],
-    "src/neurobrix/pytorch/core/flow/autoregressive.py::AutoregressiveHandler.execute": [
-     91,
-     2
-    ],
-    "src/neurobrix/pytorch/core/flow/dual_ar.py::DualAREngine.execute": [
-     174,
-     4
-    ]
-   }
+   "functions": {}
   },
   "tensor_logic": {},
   "twins": {

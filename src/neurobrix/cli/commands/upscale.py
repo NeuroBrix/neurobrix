@@ -26,8 +26,11 @@ log = logging.getLogger(__name__)
 def cmd_upscale(args):
     """Image super-resolution via an upscaler container. The arguments are checked and the engine is chosen here, as
     `run` chooses it (cli/engine_choice.py): no flag = the default engine; a Triton mode's backend checked; a PyTorch
-    mode without torch refused by name. Then the chosen branch's own upscale runs (`cmd_upscale(args, mode)` of
-    `neurobrix.<branch>.cli.commands.upscale`): nothing of either branch is read before the choice."""
+    mode without torch refused by name. Then the chosen branch's own upscale runs
+    (`neurobrix.<branch>.cli.commands.upscale`): the PyTorch branch receives `cmd_upscale(args, mode)`,
+    while the Triton branch receives `cmd_upscale(args, mode, cli_ops)` with the four CLI helpers
+    (`resolve_model_arg`, `find_model`, `plan_why_unsaid`, `fail`), so the Triton branch reads nothing
+    of `neurobrix.cli`. Nothing of either branch is read before the choice."""
     if not args.model or not args.input or not args.output:
         log.error("Error: --model, --input and --output are required.")
         sys.exit(1)
@@ -38,7 +41,21 @@ def cmd_upscale(args):
     from neurobrix.cli.engine_choice import choose_engine
     if (execution_mode := choose_engine(mode_as_flag(args), log)) is None:
         sys.exit(1)
-    return _branch_door.module("cli.commands", "upscale").cmd_upscale(args, execution_mode)
+    mod = _branch_door.module("cli.commands", "upscale")
+    if _branch_door.side_of(execution_mode) == "triton":
+        from neurobrix.cli import fail
+        from neurobrix.cli.utils import find_model, plan_why_unsaid, resolve_model_arg
+        return mod.cmd_upscale(
+            args,
+            execution_mode,
+            {
+                "resolve_model_arg": resolve_model_arg,
+                "find_model": find_model,
+                "plan_why_unsaid": plan_why_unsaid,
+                "fail": fail,
+            },
+        )
+    return mod.cmd_upscale(args, execution_mode)
 
 
 def mode_as_flag(args):

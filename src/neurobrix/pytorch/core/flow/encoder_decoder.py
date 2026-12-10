@@ -84,6 +84,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         if encoder_output is not None:
             # Store encoder output for cross-attention
             self.ctx.variable_resolver.resolved[f"{enc_name}.output_0"] = encoder_output
+        # gated diagnostic — compiled encoder ref
         prog0 = __import__("os").environ.get("NBX_DECODE_PROGRESS")
         if prog0 and encoder_output is not None:
             try:
@@ -105,8 +106,10 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         flow = self.ctx.pkg.topology.get("flow", {})
         audio_config = flow.get("audio", {})
         stages, defaults = audio_config.get("stages", []), self.ctx.pkg.defaults
+        # ── Step 1: Preprocess audio input ──
         from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output
         preprocess_audio_input(self.ctx, audio_config, stages)
+        # ── Step 2: Forward encoder ──
         encoder_stage, decoder_stage, seek_ctx, ts_ids = self._resolve_stages_and_seek(stages, defaults)
         enc_name, dec_name = encoder_stage["component"], decoder_stage["component"]
         feat_var = audio_config.get("input", {}).get("variable", "global.input_features")
@@ -184,6 +187,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
     @staticmethod
     def _log_decode_step(step: int, next_token: int, decoder_output) -> None:
         """Write optional NBX_DECODE_PROGRESS diagnostic line for a decoder step."""
+        # gated diagnostic — compiled decoder ref trajectory
         prog = __import__("os").environ.get("NBX_DECODE_PROGRESS")
         if not prog:
             return
@@ -235,6 +239,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
                            _all_ids, _all_texts, seek_ctx=None, ts_ids=None,
                            mel_frames=None, encoder_frames=None):
         """Decode one window; in long-form returns the seek advance in samples (None = consume the whole window)."""
+        # ── Step 3: Autoregressive decode with cross-attention ──
         max_tokens, temperature, eos_token_id, start_id, logits_source, repetition_penalty, forced_map, begin = self._prepare_decoder_params(decoder_stage, defaults, seek_ctx, ts_ids)
         log.debug(f"   [{dec_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()
