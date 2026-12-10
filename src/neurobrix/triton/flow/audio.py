@@ -255,8 +255,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         # Eager strategy (single_gpu) guarantees concurrent weight residency in VRAM;
         # lazy strategies unload via _unload_component_weights (which already releases
         # flow memory in executor.py, so a second release_flow_memory() is redundant).
-        _loading_mode = getattr(getattr(self.ctx, "plan", None), "loading_mode", "lazy")
-        if not self.ctx.persistent_mode and _loading_mode != "eager":
+        if not self.ctx.persistent_mode and self.ctx.plan.loading_mode != "eager":
             self._unload_component_weights(comp_name)
 
     def _try_chunked_forward(self, comp_name: str) -> bool:
