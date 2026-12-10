@@ -399,7 +399,7 @@ class TritonStrategy(ExecutionStrategy):
     def transfer_tensor(self, tensor: Any, target_device: str, async_transfer: bool = False) -> Any:
         """A library Tensor (or a quantized one: what moves itself) on `target_device`; anything else (a python scalar carried
         in an input dict) unchanged."""
-        return to_named_device(tensor, target_device) if hasattr(tensor, "to_device") and hasattr(tensor, "_device") \
+        return to_named_device(tensor, target_device) if hasattr(tensor, "to_device") and getattr(getattr(tensor, "device", None), "kind", None) is not None \
             else tensor
 
     def transfer_dict(
