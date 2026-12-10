@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 from nbxtensor import Tensor
-from neurobrix.triton.cfg import engine as cfg_engine
 from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
 from neurobrix.triton.core.runtime.executor import RuntimeExecutor
 
