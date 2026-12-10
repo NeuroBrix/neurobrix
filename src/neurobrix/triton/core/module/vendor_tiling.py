@@ -104,7 +104,7 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
         for j in range(0, W, sw):
             sl = [slice(None)] * rank_in
             sl[iy], sl[ix] = slice(i, i + th), slice(j, j + tw)
-            # copied out of the run that made it: an engine's arena may reuse that memory at the next tile
+            # .contiguous() satisfies graph input layout; .clone() isolates the tile from arena-reused memory before in-place blend.
             row.append(run_tile(z[tuple(sl)].contiguous()).clone())
         rows.append(row)
     ramp_cache: Dict[Tuple[int, int, bool, bool], Any] = {}
@@ -185,6 +185,7 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
         sl = [slice(None)] * rank_in
         for a, k, s, p in zip(in_axes, ki, si, idx):
             sl[a] = slice(p * s, p * s + k)
+        # .contiguous() satisfies graph input layout; .clone() isolates the tile from arena-reused memory before in-place ramp.
         y = run_tile(x[tuple(sl)].contiguous()).clone()
         r = len(y.shape)
         if out is None:
