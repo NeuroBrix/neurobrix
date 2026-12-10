@@ -956,7 +956,7 @@ class ActivationProfiler:
         tiled_conv2d_band_bytes = _tuning.tiling_sizes().tiled_conv2d_band_bytes
         x_tid, w_tid = op["input_tensor_ids"][0], op["input_tensor_ids"][1]
         out_tid = op["output_tensor_ids"][0]
-        x_shape = _shape_of(x_tid)
+        x_shape = self._resolve_shape(self.tensors.get(x_tid, {}), symbol_map)
         w_shape = self._resolve_shape(self.tensors.get(w_tid, {}), symbol_map)
         width = (widths[out_tid] if widths is not None and out_tid in widths
                  else self._compute_size([1], self.tensors.get(out_tid, {})))
@@ -1531,6 +1531,7 @@ class ActivationProfiler:
         self, op_uid, op, output_tids, shape_of, mode, dtype_bytes,
         vram_per_gpu_bytes, resident_here, overflow_threshold,
     ):
+        from neurobrix.triton.prism.memory_estimator import estimate_op_workspace_bytes
         op_type = op.get("op_type", "")
         in_tids = op.get("input_tensor_ids", [])
         in_shapes = [shape_of(tid) for tid in in_tids]

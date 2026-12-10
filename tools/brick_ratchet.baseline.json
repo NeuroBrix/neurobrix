@@ -858,10 +858,6 @@
     70,
     2
    ],
-   "src/neurobrix/triton/prism/autodetect.py::device_sharing": [
-    33,
-    5
-   ],
    "src/neurobrix/triton/prism/chunked_region.py::TokenAxis._rule": [
     66,
     2
@@ -915,7 +911,7 @@
     3
    ],
    "src/neurobrix/triton/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
-    372,
+    356,
     5
    ],
    "src/neurobrix/triton/prism/runtime_widths.py::runtime_dtypes": [
@@ -927,7 +923,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._compute_memory": [
-    241,
+    236,
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._detect_op_level_tiling_pairs": [
@@ -939,7 +935,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._estimate_times": [
-    94,
+    72,
     6
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._fail_error": [
@@ -963,7 +959,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    573,
+    571,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -1017,10 +1013,6 @@
    "src/neurobrix/triton/prism/solver.py::plan_record": [
     69,
     2
-   ],
-   "src/neurobrix/triton/prism/time_estimate.py::plan_seconds": [
-    64,
-    4
    ],
    "src/neurobrix/triton/replay.py::maybe_run": [
     187,
@@ -1112,8 +1104,8 @@
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
-   "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6094,
+   "src/neurobrix/triton/prism/autodetect.py": 1783,
+   "src/neurobrix/triton/prism/solver.py": 6086,
    "src/neurobrix/triton/sequence.py": 2383
   },
   "mute": [
