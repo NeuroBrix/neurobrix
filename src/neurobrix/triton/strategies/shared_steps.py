@@ -46,7 +46,7 @@ def unload_sharded_weights(self, component_name: str) -> None:
         self._loaded_components.discard(component_name)
         for device in devices:
             self.synchronize_device(device)
-        self._release_device_cache(device)
+            self._release_device_cache(device)
 
 
 def _prepare_on_first_device(self, component_name: str, inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -156,10 +156,7 @@ class ComponentPlacementSteps:
         if target_device is None:
             return inputs
 
-        transferred = self.transfer_dict(inputs, target_device, self.use_async)
-        if self.use_async:
-            self.synchronize_device(target_device)
-        return transferred
+        return self.transfer_dict(inputs, target_device, self.use_async)
 
     def execute_component(
         self,
@@ -410,5 +407,8 @@ def execute_whole_component(
     if inputs:
         inputs = self.prepare_inputs(component_name, inputs)
 
-    outputs = executor.run(inputs or {})
-    return outputs
+    try:
+        return executor.run(inputs or {})
+    finally:
+        if not self._eager:
+            self.unload_weights(component_name)

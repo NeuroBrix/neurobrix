@@ -1371,7 +1371,7 @@ class OpLevelTilingEngine:
         _mode = getattr(graph_executor, "mode", None)
         _residual_chains_active = (
             self.plan.residual_chains
-            and _mode in ("compiled", "sequential", "triton", "triton_sequential")
+            and _mode in ("triton", "triton_sequential")
         )
         if _residual_chains_active:
             from nbxtensor.tuning import ChainSentinel

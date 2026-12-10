@@ -173,6 +173,24 @@ def _get_nbx_dtype(a) -> DType:
     return DType.float32
 
 
+def _cast_arg_fp32(a, dtypes=None):
+    if _is_float_tensor(a):
+        dt = _get_nbx_dtype(a)
+        if (dt != DType.float32) if dtypes is None else (dt in dtypes):
+            return a.to(DType.float32)
+    if hasattr(a, "contiguous") and hasattr(a, "is_contiguous") and not a.is_contiguous():
+        return a.contiguous()
+    return a
+
+
+def _cast_args_fp32(args: tuple, dtypes=None) -> tuple:
+    if len(args) == 1:
+        a0 = args[0]
+        c0 = _cast_arg_fp32(a0, dtypes)
+        return args if c0 is a0 else (c0,)
+    return tuple(_cast_arg_fp32(a, dtypes) for a in args)
+
+
 def _triton_fp64_keys(vendor: str, architecture: str, keys) -> bool:
     from neurobrix.core.config import loader
     precision = loader.get_vendor_config(vendor, architecture).get("precision") or {}
@@ -693,17 +711,10 @@ class TritonDtypeEngine:
         / `fft_r2c_wrapper` / `Tensor.view_as_complex` already force fp32.
         It is here so the rule is the same rule in all four modes (R30).
         """
+        _floor_dtypes = (DType.float16, DType.bfloat16)
+
         def complex_out_func(*args, **kwargs):
-            new_args = tuple(
-                a.to(DType.float32).contiguous()
-                if _is_float_tensor(a) and _get_nbx_dtype(a) in (
-                    DType.float16, DType.bfloat16)
-                else (a.contiguous()
-                      if hasattr(a, "contiguous") and hasattr(a, "is_contiguous")
-                      and not a.is_contiguous() else a)
-                for a in args
-            )
-            return func(*new_args, **kwargs)
+            return func(*_cast_args_fp32(args, _floor_dtypes), **kwargs)
         return complex_out_func
 
     def _wrap_fp32(self, func: Callable) -> Callable:
@@ -730,12 +741,7 @@ class TritonDtypeEngine:
                 new_args = args
                 kwargs = {**kwargs, "out_dtype": DType.float32}
             else:
-                new_args = tuple(
-                    a.to(DType.float32).contiguous()
-                        if _is_float_tensor(a) and _get_nbx_dtype(a) != DType.float32
-                    else (a.contiguous() if hasattr(a, 'contiguous') and hasattr(a, 'is_contiguous') and not a.is_contiguous() else a)
-                    for a in args
-                )
+                new_args = _cast_args_fp32(args)
             prev = get_compute_dtype()
             set_compute_dtype(DType.float32)
             try:
@@ -764,44 +770,49 @@ class TritonDtypeEngine:
         compute = self.compute_dtype
         cname = compute.name
         gname = self.graph_dtype
-        if compute == DType.bfloat16:
-            # decided now, not at the first call: an unstated graph dtype refuses at compile
-            amp_fp32_output_dtype(cname, gname, False, False)
+        # Precompute output-dtype decision once at wrap time (safe flag only varies for fp16 without force_cast_back).
+        cast_if_false = amp_fp32_output_dtype(cname, gname, False, force_cast_back, built) == cname
+        if compute == DType.float16 and not force_cast_back:
+            cast_if_true = amp_fp32_output_dtype(cname, gname, True, False, built) == cname
+        else:
+            cast_if_true = cast_if_false
+        static_decision = cast_if_false if cast_if_false == cast_if_true else None
         widens = bool(getattr(func, "_nbx_widens_on_load", False))
 
         def cast_back(result):
-            if amp_fp32_output_dtype(cname, gname, get_activations_fp16_safe(),
-                                     force_cast_back, built) != cname:
+            should_cast = (
+                static_decision
+                if static_decision is not None
+                else (cast_if_true if get_activations_fp16_safe() else cast_if_false)
+            )
+            if not should_cast:
                 return result          # fp16 without the contract, non-bf16 graph, or built-fp32 output: fp32
-            # every floating tensor of the result, a `native_*_norm` tuple included — the compiled engine's
-            # `_to_compute_dtype` / half-IO norms under the contract. The fp16 cast was the single-tensor one
-            # (a tuple kept its kernel's dtypes, 2026-09-28): a half graph's layer norms then stored fp32 on this
-            # branch and spread it through the whole encoder (whisper: 1 283 of 1 545 outputs; the owner, 2026-10-25
-            # 20:36: a half-stored graph is served half everywhere except islands, on both engines).
             return _cast_floats_to(result, compute)
 
         def cast_back_func(*args, **kwargs):
             if widens:
-                # The wrapper's kernel widens its loads to fp32: no materialised fp32 input.
-                # It STORES fp32, as every certified row ran it — asked to store fp16, the
-                # kernel compiled for an fp16 output pointer schedules its reduction
-                # differently and rounds a rare element one ulp apart (VibeVoice, the final
-                # gate of 2026-09-08: 2 of 75,776 at feat 2048) — so the cast back to the
-                # compute dtype stays the copy it was, exact by construction.
                 return cast_back(func(*args, out_dtype=DType.float32, **kwargs))
-            new_args = tuple(
-                a.to(DType.float32).contiguous()
-                    if _is_float_tensor(a) and _get_nbx_dtype(a) != DType.float32
-                else (a.contiguous() if hasattr(a, 'contiguous') and hasattr(a, 'is_contiguous') and not a.is_contiguous() else a)
-                for a in args
-            )
-            return cast_back(func(*new_args, **kwargs))
+            return cast_back(func(*_cast_args_fp32(args), **kwargs))
         return cast_back_func
 
     def _wrap_lower_precision(self, func: Callable) -> Callable:
         """Cast float inputs to compute_dtype."""
         compute = self.compute_dtype
         def lower_func(*args, **kwargs):
+            n = len(args)
+            if n == 1:
+                a0 = args[0]
+                if not (_is_float_tensor(a0) and _get_nbx_dtype(a0) != compute):
+                    return func(*args, **kwargs)
+                return func(a0.to(compute), **kwargs)
+            if n == 2:
+                a0, a1 = args
+                c0 = _is_float_tensor(a0) and _get_nbx_dtype(a0) != compute
+                c1 = _is_float_tensor(a1) and _get_nbx_dtype(a1) != compute
+                if not c0 and not c1:
+                    return func(*args, **kwargs)
+                return func(a0.to(compute) if c0 else a0,
+                            a1.to(compute) if c1 else a1, **kwargs)
             new_args = tuple(
                 a.to(compute) if _is_float_tensor(a) and _get_nbx_dtype(a) != compute
                 else a
@@ -813,10 +824,24 @@ class TritonDtypeEngine:
     def _wrap_promote(self, func: Callable) -> Callable:
         """Promote to widest input dtype."""
         def promoted_op(*args, **kwargs):
+            n = len(args)
+            if n == 1:
+                return func(*args, **kwargs)
+            if n == 2:
+                a0, a1 = args
+                if not (_is_float_tensor(a0) and _is_float_tensor(a1)) or _get_nbx_dtype(a0) == _get_nbx_dtype(a1):
+                    return func(*args, **kwargs)
             # the rule is nbxtensor's (`dtype.promotion.promoted`), read on the float inputs' dtype names
             target = _promoted([_get_nbx_dtype(a).name for a in args if _is_float_tensor(a)])
             if target is not None:
                 max_dtype = DType[target]
+                if n == 2:
+                    a0, a1 = args
+                    return func(
+                        a0.to(max_dtype) if _get_nbx_dtype(a0) != max_dtype else a0,
+                        a1.to(max_dtype) if _get_nbx_dtype(a1) != max_dtype else a1,
+                        **kwargs,
+                    )
                 new_args = tuple(
                     a.to(max_dtype) if _is_float_tensor(a) and _get_nbx_dtype(a) != max_dtype
                     else a
