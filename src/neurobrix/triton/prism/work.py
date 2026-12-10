@@ -151,7 +151,7 @@ def component_work(profiler, symbol_map: Dict[str, int], widths: Optional[Mappin
 
 def build_estimate_works(solver, container, input_config, dtype: str, uses: Mapping[str, Any],
                          held_blocks: Optional[Mapping[str, set]], store_cache_mb: Optional[Mapping[str, float]],
-                         ranked: list, unloaded: Collection[str], profiler_cls):
+                         ranked: list, unloaded: Collection[str], profiler_cls, component_dtypes):
     """Build per-component Work, run counts, and prompt Work for PrismSolver._estimate_times."""
     import copy
     works, runs, prompt = {}, {}, {}

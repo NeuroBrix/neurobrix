@@ -160,3 +160,64 @@ def test_link_seconds_follows_flow_execution_order():
     sec_dict = link_seconds("component_placement", allocs, works, uses, links)
     assert sec_flow == 2.0
     assert sec_dict == 4.0
+
+
+
+
+def test_build_estimate_works_and_estimate_times_arity():
+    """build_estimate_works accepts the 11 arguments passed by PrismSolver._estimate_times."""
+    from neurobrix.triton.prism.work import build_estimate_works
+    from neurobrix.triton.prism.profiler import ActivationProfiler
+
+    solver = PrismSolver()
+    comp = SimpleNamespace(
+        name="enc",
+        graph={
+            "inputs": ["x"],
+            "outputs": ["y"],
+            "execution_order": ["op1"],
+            "tensors": {
+                "x": {"shape": [1, 4], "dtype": "float32", "is_parameter": False},
+                "w": {"shape": [4, 4], "dtype": "float32", "is_parameter": True},
+                "y": {"shape": [1, 4], "dtype": "float32", "is_parameter": False},
+            },
+            "ops": {"op1": {"op_type": "aten::linear", "input_tensor_ids": ["x", "w"], "output_tensor_ids": ["y"], "attributes": {}}},
+        },
+    )
+    solver._neural_components = [comp]
+    solver._component_dtypes = {"enc": "float16"}
+    solver._flow_topology = lambda _c: {}
+    solver._read_defaults = lambda _c: {}
+    solver._unloaded_by_request = lambda _c: set()
+
+    container = MagicMock()
+    container.get_manifest.return_value = {"model_name": "m", "family": "llm", "components": {"enc": {}}}
+    ranked = [(100.0, "single_gpu", {"enc": ("cuda:0", {})}, ["cuda:0"])]
+
+    works, runs, prompt, err = build_estimate_works(
+        solver, container, SimpleNamespace(positional_symbol_map=lambda: {}, steps=None, decode_tokens=None, max_tokens=None), "float32", {"enc": ("once", 1)},
+        {}, {}, ranked, set(), ActivationProfiler, solver._component_dtypes,
+    )
+    assert err is None
+    assert "enc" in works
+    assert works["enc"].weight_bytes == 16 * 2
+    assert runs["enc"] == 1
+    assert prompt == {}
+
+    profile = SimpleNamespace(
+        devices=[
+            SimpleNamespace(
+                index=0, has_unified_memory=False,
+                measured={
+                    "matmul_tflops": {"float16": 100.0, "float32": 50.0},
+                    "memory_gbps": 900.0,
+                    "h2d_gbps": 16.0,
+                },
+            )
+        ],
+        topology=None,
+        host_measured=None,
+    )
+    est = solver._estimate_times(ranked, container, SimpleNamespace(positional_symbol_map=lambda: {}, steps=None, decode_tokens=None, max_tokens=None), profile, "float32")
+    assert isinstance(est, dict)
+    assert "single_gpu" in est
