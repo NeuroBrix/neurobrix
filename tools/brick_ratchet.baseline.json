@@ -119,7 +119,7 @@
     3
    ],
    "src/neurobrix/core/optim/passes/fusion_vertical.py::plan_fusion_vertical": [
-    74,
+    95,
     4
    ],
    "src/neurobrix/core/optim/sweep.py::sweep_model": [

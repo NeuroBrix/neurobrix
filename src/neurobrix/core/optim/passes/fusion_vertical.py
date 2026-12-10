@@ -1,18 +1,43 @@
-"""fusion_vertical — shared planner for matmul + unary/binary-epilogue fusion.
+"""fusion_vertical — shared planner for matmul + unary-epilogue fusion.
 
 EXACT-gate pass (policy.py). ENGINE-NEUTRAL half (scoping doc D2):
 pure-dict analysis over the shared in-memory graph at the D1 hook
 (`GraphExecutor._init_from_dag`, after MoE fusion). It identifies
-anchor -> (layout-transparent)* -> unary-epilogue chains and
-anchor -> binary-epilogue (hops == 0, alpha == 1) pairs and annotates
+anchor -> (layout-transparent)* -> unary-epilogue chains and annotates
 the dag; it never rewrites ops and never imports torch.
 
 PER-ENGINE lowering: the triton engine fuses each verified group at
 compile time (TritonSequence Phase -0.28, after the swiglu/rope
 fusions) into `custom::mm_epilogue` / `custom::addmm_epilogue`, backed
 by the SAME `matmul_kernel` / `addmm_kernel` functions with an
-`EPILOGUE` tl.constexpr — one launch for unary pairs, and fused dispatch
-with `other` for binary `add`/`mul` at `hops == 0`.
+`EPILOGUE` tl.constexpr — one launch for the pair, byte-identical to
+the unfused pair via per-stage rounding emulation plus shared-autotune
+config parity (both variants of one kernel function share one tuning
+cache entry; two separate kernels would not — R16 research 2026-08-10).
+The compiled engine deliberately ignores the annotation (D2-legit:
+cuBLAS launch cost does not dominate there); the sequential paths are
+oracles and never lower optimization annotations.
+
+v1 scope (deposit-probe 2026-08-10, validation_outputs/
+optim_fusion_vertical/deposit_probe): unary epilogues silu / gelu /
+relu / tanh / sigmoid on mm / addmm anchors. The scouted "linear+bias -> addmm" quick win
+measured ~0 on the reference rows (bias'd linears build as aten::addmm
+already; aten::linear is absent from the zoo graphs) — the launches
+live in the activation epilogues instead: Ming denoiser 51/step,
+Qwen3-VL vision tower 31, MiniCPM voice path 17 direct. Binary
+epilogues (residual add, mul) and the bmm anchor are the named next
+increments.
+
+Safety rules (all enforced here, re-verified by the emitter on the
+live post-fusion op state):
+  - single consumer at EVERY link of the chain;
+  - intermediate hops restricted to LAYOUT-ONLY metadata ops — dtype
+    casts (`_to_copy`, `to`) are NOT transparent: gelu(cast(x)) !=
+    cast(gelu(x));
+  - no chain tensor may be a graph output (the anchor's output tensor
+    holds ACTIVATED data after fusion);
+  - no chain tensor may be touched by a custom:: attribute contract or
+    an in-place mutator (aliasing guard, const_fold M1 precedent).
 """
 
 from __future__ import annotations
@@ -22,19 +47,13 @@ PASS_NAME = "fusion_vertical"
 
 _ANCHORS = ("aten::mm", "aten::addmm")
 
-# Unary elementwise epilogues mapped to nbxtensor epilogue names.
+# Unary elementwise epilogues fused in v1. Maps op_type -> epilogue tag.
 _EPILOGUES = {
     "aten::silu": "silu",
     "aten::gelu": "gelu",
     "aten::relu": "relu",
     "aten::tanh": "tanh",
     "aten::sigmoid": "sigmoid",
-}
-
-# Binary elementwise epilogues (hops == 0, alpha == 1 only).
-_BINARY_EPILOGUES = {
-    "aten::add": "add",
-    "aten::mul": "mul",
 }
 
 # Layout-only metadata ops the chain may traverse: they commute exactly
@@ -50,16 +69,27 @@ _MUTATING_SUFFIX = "_"
 _MAX_HOPS = 6
 
 
+
 def graph_output(tid: str, graph_outputs, tensors) -> bool:
-    """Output-ness is a UNION at the categorizers."""
+    """Output-ness is a UNION at the categorizers (gardien HIGH, 2026-08-10): `tensors[tid]["is_output"]` is live and
+    propagated on its own (detach elimination transfers it without touching output_tensor_ids) — the id list alone
+    lets a chain tensor the arena protects as a component output get silently redefined. Both engines read this one."""
     if tid in graph_outputs:
         return True
     t = tensors.get(tid)
     return bool(t and t.get("is_output"))
 
-
 def _gelu_approximate(op: dict) -> str | None:
-    """Parse aten::gelu's `approximate` attribute fail-closed to 'tanh'/'none'/None."""
+    """Parse aten::gelu's `approximate` attribute across the observed
+    build encodings: plain attr key, kwargs scalar dict, args scan.
+
+    FAIL-CLOSED (gardien 2026-08-10): when an `approximate` attribute
+    is PRESENT but not parseable to "tanh"/"none", return None and the
+    planner SKIPS the group — a skipped fusion costs one launch, a
+    mis-parsed one ships wrong numerics under the EXACT gate. When no
+    approximate attribute exists anywhere, the ATen default "none"
+    applies (that is the op's semantic, not a parse failure).
+    """
     attrs = op.get("attributes") or {}
     v = attrs.get("approximate")
     if isinstance(v, str):
@@ -75,61 +105,37 @@ def _gelu_approximate(op: dict) -> str | None:
         if isinstance(a, dict) and a.get("value") in ("tanh", "none"):
             return a.get("value")
     if v is not None:
-        return None
-    return "none"
+        return None  # present in an unrecognized form
+    return "none"  # attribute absent everywhere: ATen default
 
 
-def _binary_attrs_clean(op: dict) -> bool:
-    """Accept aten::add/mul only when alpha is absent or unit and no extra kwargs exist."""
-    attrs = op.get("attributes") or {}
-    if set(attrs.keys()) - {"args", "kwargs", "alpha"}:
-        return False
-    kwargs = attrs.get("kwargs") or {}
-    if set(kwargs.keys()) - {"alpha"}:
-        return False
-    args = attrs.get("args") or ()
-    if len(args) > 3:
-        return False
-    alpha = attrs.get("alpha", kwargs.get("alpha"))
-    if alpha is None and len(args) == 3:
-        alpha = args[2]
-    if isinstance(alpha, dict):
-        if alpha.get("type") not in (None, "scalar"):
-            return False
-        alpha = alpha.get("value")
-    return alpha is None or (not isinstance(alpha, bool) and alpha == 1)
+def plan_fusion_vertical(dag: dict) -> dict | None:
+    """Identify fusable anchor->epilogue groups and return the plan.
 
+    Returns None when no group is found. Otherwise:
+      {"pass": "fusion_vertical",
+       "groups": [{"anchor_uid", "epilogue_uid", "epilogue",
+                   "gelu_tanh", "via_hops"}, ...]}
+    The dag is NOT rewritten here; each engine lowers (or ignores) the
+    annotation at its own compile step.
+    """
+    ops: dict = dag.get("ops", {})
+    tensors: dict = dag.get("tensors", {})
+    order = [u for u in dag.get("execution_order", []) if u in ops]
+    graph_outputs = set(dag.get("output_tensor_ids") or [])
 
-def _match_binary_epilogue(
-    nxt: dict,
-    tid: str,
-    anchor_pos: int,
-    producer_pos: dict[str, int],
-    tensors: dict,
-    graph_outputs: set[str],
-    pinned: set[str],
-) -> str | None:
-    """Validate binary epilogue (hops == 0, unit alpha, same shape, other ready before anchor)."""
-    e_outs = nxt.get("output_tensor_ids") or ()
-    e_ins = nxt.get("input_tensor_ids") or ()
-    if len(e_outs) != 1 or graph_output(e_outs[0], graph_outputs, tensors) or e_outs[0] in pinned:
-        return None
-    if len(e_ins) != 2 or tid not in e_ins or not _binary_attrs_clean(nxt):
-        return None
-    other = e_ins[1] if e_ins[0] == tid else e_ins[0]
-    if other == tid or other in pinned:
-        return None
-    if producer_pos.get(other, -1) >= anchor_pos:
-        return None
-    t_shape = (tensors.get(tid) or {}).get("shape")
-    o_shape = (tensors.get(other) or {}).get("shape")
-    if t_shape and o_shape and tuple(t_shape) != tuple(o_shape):
-        return None
-    return other
+    def is_graph_output(tid: str) -> bool:
+        return graph_output(tid, graph_outputs, tensors)
 
+    # Consumer index from the ops themselves (tensors' consumer lists
+    # can be stale after MoE fusion rewrites).
+    consumers: dict[str, list[str]] = {}
+    for uid in order:
+        for tid in ops[uid].get("input_tensor_ids") or []:
+            consumers.setdefault(tid, []).append(uid)
 
-def _collect_pinned_tids(ops: dict) -> set[str]:
-    """Collect tensor IDs pinned by custom:: attribute contracts or in-place mutators."""
+    # Pinned tensors: referenced by custom:: attribute contracts, or
+    # touched by an in-place mutator (aliasing guard).
     pinned: set[str] = set()
 
     def collect_ids(node) -> None:
@@ -148,181 +154,76 @@ def _collect_pinned_tids(ops: dict) -> set[str]:
     for op in ops.values():
         op_type = str(op.get("op_type", ""))
         if not op_type.startswith("aten::"):
-            pinned.update(op.get("input_tensor_ids") or ())
+            pinned.update(op.get("input_tensor_ids") or [])
             collect_ids(op.get("attributes", {}))
         elif op_type.endswith(_MUTATING_SUFFIX):
-            pinned.update(op.get("input_tensor_ids") or ())
-            pinned.update(op.get("output_tensor_ids") or ())
-    return pinned
+            pinned.update(op.get("input_tensor_ids") or [])
+            pinned.update(op.get("output_tensor_ids") or [])
 
-
-def plan_fusion_vertical(dag: dict) -> dict | None:
-    """Identify fusable anchor->epilogue groups and return the plan."""
-    ops: dict = dag.get("ops", {})
-    tensors: dict = dag.get("tensors", {})
-    order = [u for u in dag.get("execution_order", []) if u in ops]
-    graph_outputs = set(dag.get("output_tensor_ids") or [])
-
-    consumers: dict[str, list[str]] = {}
-    producer_pos: dict[str, int] = {}
-    pos_of_uid: dict[str, int] = {}
-    for pos, uid in enumerate(order):
-        pos_of_uid[uid] = pos
-        for tid in ops[uid].get("input_tensor_ids") or []:
-            consumers.setdefault(tid, []).append(uid)
-        for tid in ops[uid].get("output_tensor_ids") or []:
-            producer_pos[tid] = pos
-
-    pinned = _collect_pinned_tids(ops)
     groups: list[dict] = []
-    claimed: set[str] = set()
+    claimed: set[str] = set()  # op uids already in a group (overlap dedup)
 
     for uid in order:
-        op = ops.get(uid)
-        if op is None or op.get("op_type") not in _ANCHORS or uid in claimed:
+        op = ops[uid]
+        if op.get("op_type") not in _ANCHORS or uid in claimed:
             continue
-        if len(op.get("output_tensor_ids") or []) != 1:
+        outs = op.get("output_tensor_ids") or []
+        if len(outs) != 1:
             continue
-        cur, hops, epilogue_uid, other_tid = op, 0, None, None
+
+        cur = op
+        hops = 0
+        chain_tids: list[str] = []
+        epilogue_uid = None
         while hops <= _MAX_HOPS:
             c_outs = cur.get("output_tensor_ids") or []
-            if len(c_outs) != 1 or graph_output(c_outs[0], graph_outputs, tensors) or c_outs[0] in pinned:
+            if len(c_outs) != 1:
                 break
-            cons = consumers.get(c_outs[0], [])
-            if len(cons) != 1 or cons[0] in claimed or cons[0] not in ops:
+            tid = c_outs[0]
+            if is_graph_output(tid) or tid in pinned:
                 break
-            nxt = ops[cons[0]]
+            cons = consumers.get(tid, [])
+            if len(cons) != 1:
+                break
+            nxt_uid = cons[0]
+            nxt = ops.get(nxt_uid)
+            if nxt is None or nxt_uid in claimed:
+                break
             nxt_type = nxt.get("op_type")
             if nxt_type in _EPILOGUES:
                 e_outs = nxt.get("output_tensor_ids") or []
                 e_ins = nxt.get("input_tensor_ids") or []
                 if (len(e_outs) == 1 and len(e_ins) == 1
-                        and not graph_output(e_outs[0], graph_outputs, tensors)
+                        and not is_graph_output(e_outs[0])
                         and e_outs[0] not in pinned):
-                    epilogue_uid = cons[0]
-                break
-            if nxt_type in _BINARY_EPILOGUES and hops == 0:
-                other_tid = _match_binary_epilogue(
-                    nxt, c_outs[0], pos_of_uid[uid], producer_pos, tensors, graph_outputs, pinned
-                )
-                if other_tid is not None:
-                    epilogue_uid = cons[0]
+                    epilogue_uid = nxt_uid
+                    chain_tids.append(tid)
                 break
             if nxt_type not in LAYOUT_TRANSPARENT:
                 break
+            chain_tids.append(tid)
             cur = nxt
             hops += 1
+
         if epilogue_uid is None:
             continue
         e_op = ops[epilogue_uid]
-        e_type = e_op["op_type"]
         gelu_tanh = False
-        if e_type == "aten::gelu":
+        if e_op["op_type"] == "aten::gelu":
             approx = _gelu_approximate(e_op)
             if approx is None:
-                continue
+                continue  # fail-closed: unparseable approximate = skip
             gelu_tanh = approx == "tanh"
-        entry = {
+        groups.append({
             "anchor_uid": uid,
             "epilogue_uid": epilogue_uid,
-            "epilogue": _EPILOGUES[e_type] if e_type in _EPILOGUES else _BINARY_EPILOGUES[e_type],
+            "epilogue": _EPILOGUES[e_op["op_type"]],
             "gelu_tanh": gelu_tanh,
             "via_hops": hops,
-        }
-        if other_tid is not None:
-            entry["other_tid"] = other_tid
-        groups.append(entry)
-        claimed.update((uid, epilogue_uid))
+        })
+        claimed.add(uid)
+        claimed.add(epilogue_uid)
 
-    return {"pass": PASS_NAME, "groups": groups} if groups else None
-
-
-def _lower_one_vertical_group(
-    group: dict,
-    graph_outputs: set[str],
-    tensors: dict,
-    ops_metadata: dict,
-    consumers: dict[str, list[str]],
-    rewire: dict[str, str],
-    drops: set[str],
-) -> bool:
-    """Re-verify one planned vertical group on live ops and mutate its anchor in place."""
-    a_op = ops_metadata.get(group["anchor_uid"])
-    e_op = ops_metadata.get(group["epilogue_uid"])
-    if a_op is None or e_op is None or a_op.get("op_type") not in _ANCHORS:
-        return False
-    e_type = e_op.get("op_type")
-    is_binary = e_type in _BINARY_EPILOGUES
-    if e_type not in _EPILOGUES and not is_binary:
-        return False
-
-    cur, hops, reached = a_op, 0, False
-    while hops <= _MAX_HOPS:
-        outs = cur.get("output_tensor_ids") or []
-        if len(outs) != 1 or graph_output(outs[0], graph_outputs, tensors):
-            break
-        cons = consumers.get(outs[0], [])
-        if len(cons) != 1:
-            break
-        if cons[0] == group["epilogue_uid"]:
-            reached = True
-            break
-        nxt = ops_metadata.get(cons[0])
-        if is_binary or nxt is None or nxt.get("op_type") not in LAYOUT_TRANSPARENT:
-            break
-        cur = nxt
-        hops += 1
-
-    e_outs = e_op.get("output_tensor_ids") or []
-    e_ins = e_op.get("input_tensor_ids") or []
-    other_tid = group.get("other_tid")
-    if not reached or len(e_outs) != 1 or graph_output(e_outs[0], graph_outputs, tensors):
-        return False
-    chain_tid = (cur.get("output_tensor_ids") or [None])[0]
-    if is_binary:
-        if hops != 0 or not other_tid or len(e_ins) != 2 or other_tid not in e_ins or chain_tid not in e_ins:
-            return False
-    elif len(e_ins) != 1:
-        return False
-
-    base = a_op["op_type"].split("::")[-1]
-    a_op["op_type"] = f"custom::{base}_epilogue"
-    kwargs = a_op.setdefault("attributes", {}).setdefault("kwargs", {})
-    kwargs["epilogue"] = {"type": "scalar", "value": group["epilogue"]}
-    kwargs["approximate"] = {"type": "scalar", "value": "tanh" if group.get("gelu_tanh") else "none"}
-    if is_binary:
-        kwargs["other"] = {"type": "tensor", "tensor_id": other_tid}
-        a_ins = a_op.setdefault("input_tensor_ids", [])
-        if other_tid not in a_ins:
-            a_ins.append(other_tid)
-        rewire[e_outs[0]] = chain_tid
-    else:
-        rewire[e_outs[0]] = e_ins[0]
-    drops.add(group["epilogue_uid"])
-    return True
-
-
-def lower_fusion_vertical_groups(
-    plan: dict,
-    graph_outputs: set[str],
-    tensors: dict,
-    ops_metadata: dict,
-    execution_order: list[str],
-) -> tuple[dict[str, str], set[str], int, int]:
-    """Re-verify planned vertical groups on live ops and mutate anchors into `custom::*_epilogue`."""
-    consumers: dict[str, list[str]] = {}
-    for op_uid in execution_order:
-        od = ops_metadata.get(op_uid)
-        if od is not None:
-            for t in od.get("input_tensor_ids", []):
-                consumers.setdefault(t, []).append(op_uid)
-
-    fused, skipped = 0, 0
-    rewire: dict[str, str] = {}
-    drops: set[str] = set()
-    for group in plan.get("groups", []):
-        if _lower_one_vertical_group(group, graph_outputs, tensors, ops_metadata, consumers, rewire, drops):
-            fused += 1
-        else:
-            skipped += 1
-    return rewire, drops, fused, skipped
+    if not groups:
+        return None
+    return {"pass": PASS_NAME, "groups": groups}

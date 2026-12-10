@@ -1332,11 +1332,24 @@ class TritonSequence(SequenceSteps):
         ops_metadata: Dict[str, Any],
         execution_order: List[str],
     ) -> None:
-        """Lower planner-annotated matmul+epilogue groups into `custom::*_epilogue`."""
-        from neurobrix.core.optim.passes.fusion_vertical import (
-            PLAN_KEY,
-            lower_fusion_vertical_groups,
-        )
+        """Lower planner-annotated matmul+unary-epilogue groups (optim
+        fusion_vertical, EXACT gate) into custom::mm_epilogue /
+        custom::addmm_epilogue.
+
+        The planner (core/optim/passes/fusion_vertical.py) analyzed the
+        PRE-triton-fusion graph, so every group is RE-VERIFIED here on
+        the live op state by walking the chain again: groups whose
+        epilogue was consumed by an earlier fusion (swiglu) or whose
+        anchor disappeared are counted as skipped — the expected class,
+        not an error. Mechanics mirror _fuse_swiglu_ops: the anchor op
+        mutates into the custom op (keeping its uid, args and output
+        tensor id — activated data flows through any intermediate
+        layout ops unchanged, elementwise∘layout == layout∘elementwise),
+        the epilogue op is dropped and its output tid rewired to its
+        input tid.
+        """
+        from neurobrix.core.optim.passes.fusion_vertical import PLAN_KEY
+        from .fusion_vertical_lower import lower_fusion_vertical_groups
 
         plan = self.dag.get(PLAN_KEY)
         if not plan:
@@ -1348,7 +1361,11 @@ class TritonSequence(SequenceSteps):
         if fused:
             self._apply_rewire_to_remaining_ops(rewire, drops, ops_metadata, execution_order)
         if fused or skipped:
-            _log.debug(f"[Optim] fusion_vertical[triton]: {fused} matmul+epilogue fused, {skipped} skipped")
+            # Activation evidence for ON-vs-OFF gates (const_fold
+            # precedent): a gate run must PROVE the ON arm fused.
+            _log.debug(f"[Optim] fusion_vertical[triton]: {fused} "
+                       f"matmul+epilogue fused, {skipped} skipped "
+                       f"(consumed by earlier fusion or reshaped)")
 
     def _fuse_rope_ops(
         self,
