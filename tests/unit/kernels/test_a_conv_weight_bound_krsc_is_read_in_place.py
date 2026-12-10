@@ -136,7 +136,9 @@ def test_the_executor_joins_the_relaid_weights_to_the_loader_keys(monkeypatch):
     ops = {"c0": conv("param::enc.a"), "c1": conv("param::b"),
            "u": {"op_type": "aten::view", "input_tensor_ids": ["param::c"]}}
     ex = SimpleNamespace(_dag={"tensors": tensors, "ops": ops, "execution_order": list(ops)},
-                         _pending_weight_binding={"enc.a": "a", "b": "kb", "c": "kb"})
+                         _pending_weight_binding={"enc.a": "a", "b": "kb", "c": "kb"},
+                         mode="triton",
+                         _triton_side=lambda: GraphExecutor._triton_side(ex))
     krsc = GraphExecutor._krsc_loader_keys
     assert krsc(ex, {"a", "kb"}) == {"a"}             # kb is also bound to c, which a view reads
     assert krsc(ex, None) is None                     # a load of everything: file order

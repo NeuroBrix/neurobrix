@@ -144,6 +144,7 @@ def read_triton_sequence(node, env, in_list=False):
 def read_triton_sequential(node, env, in_list=False):
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     ge = GraphExecutor.__new__(GraphExecutor)
+    ge.mode = "triton_sequential"
     arg = {"type": "list", "value": [node]} if in_list else node
     out = ge._resolve_sequential_arg(arg, {}, _triton(env), None)
     return out[0] if in_list else out

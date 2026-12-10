@@ -4,7 +4,7 @@ that calls torch, for the compiled and sequential modes.
 Contract. Each executor function here is a method of `GraphExecutor` written where its library is: its first
 parameter `self` is the executor, and the common executor calls it through the branch door with its own mode
 (`GraphExecutor._torch_side`), which refuses a Triton mode by name — a Triton run never reaches this module. The
-module-level functions (`reset_cuda_peak`, `process_peak_reserved`, `held_line`) are the run's
+module-level functions (`reset_cuda_peak`, `process_peak_reserved`, `held_line`, `host_array`, `is_torch_value`, `value_fingerprint`) are the run's
 device-peak bookkeeping and the load line's figures, read by the PyTorch strategies and the run command. Every body
 is the one the common executor held, unchanged: the same ops, in the same order, at the same dtypes.
 
@@ -759,3 +759,28 @@ def _batch_norms(_t) -> Optional[list]:
                 for bi in range(_t.shape[0])]
     except Exception:                                              # noqa: BLE001
         return None
+
+
+def is_torch_value(x: Any) -> bool:
+    """True for a torch.Tensor on the PyTorch branch."""
+    return isinstance(x, torch.Tensor)
+
+
+def value_fingerprint(t: Any) -> Optional[str]:
+    """Sample 5 values from a torch.Tensor at fixed interior positions for sequential value diff; None if not a torch.Tensor."""
+    try:
+        if isinstance(t, torch.Tensor):
+            n = t.numel()
+            if n == 0:
+                return "empty"
+            if not t.is_floating_point():
+                return f"int_dtype={t.dtype}"
+            fl = t.flatten()
+            # See NBX path: 5 interior positions (avoid n-1
+            # boundary which had a fingerprint inconsistency).
+            idxs = (0, n // 8, n // 4, n // 2, 3 * n // 4)
+            samples = [float(fl[i].cpu()) for i in idxs]
+            return f"[{','.join(f'{s:.4g}' for s in samples)}]"
+    except Exception as _e:
+        return f"ERR_torch:{_e}"
+    return None
