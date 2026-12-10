@@ -1178,21 +1178,9 @@
     "src/neurobrix/triton/cli/commands/upscale.py -> neurobrix.cli.utils"
    ],
    "functions": {
-    "src/neurobrix/pytorch/cli/commands/upscale.py::cmd_upscale": [
-     76,
-     1
-    ],
-    "src/neurobrix/pytorch/core/flow/audio_llm.py::AudioLLMEngine._reshape_output_for_connections": [
-     46,
-     5
-    ],
     "src/neurobrix/pytorch/core/flow/audio_llm.py::AudioLLMEngine.execute": [
      155,
      5
-    ],
-    "src/neurobrix/pytorch/core/flow/audio_utils.py::preprocess_audio_input": [
-     100,
-     3
     ],
     "src/neurobrix/pytorch/core/flow/autoregressive.py::AutoregressiveHandler._create_session": [
      149,
@@ -1202,49 +1190,9 @@
      91,
      2
     ],
-    "src/neurobrix/pytorch/core/flow/autoregressive.py::GraphLMSession.decode_step": [
-     70,
-     4
-    ],
-    "src/neurobrix/pytorch/core/flow/dual_ar.py::DualAREngine._try_chunked_forward": [
-     70,
-     4
-    ],
     "src/neurobrix/pytorch/core/flow/dual_ar.py::DualAREngine.execute": [
      174,
      4
-    ],
-    "src/neurobrix/pytorch/core/module/autoregressive/samplers.py::CombinedSampler.process_logits": [
-     34,
-     5
-    ],
-    "src/neurobrix/pytorch/core/module/autoregressive/samplers.py::RepetitionPenaltySampler.process_logits": [
-     17,
-     5
-    ],
-    "src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py::DDIMScheduler.step": [
-     84,
-     2
-    ],
-    "src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py::EulerAncestralDiscreteScheduler.step": [
-     68,
-     3
-    ],
-    "src/neurobrix/pytorch/core/module/vendor_tiling.py::mask_sum": [
-     38,
-     6
-    ],
-    "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py::_fused_upsample_conv2d_torch": [
-     74,
-     2
-    ],
-    "src/neurobrix/triton/cli/commands/upscale.py::cmd_upscale": [
-     76,
-     1
-    ],
-    "src/neurobrix/triton/core/module/vendor_tiling.py::mask_sum": [
-     38,
-     6
     ]
    }
   },

@@ -101,7 +101,9 @@ class SpeechLeg(FlowLeg):
         lm_cfg = self.ctx.pkg.defaults.get("lm_config", {})
         mm_ids = {int(lm_cfg.get(k)) for k in ("audio_token_id", "image_token_id", "video_token_id") if lm_cfg.get(k) is not None}
         im_start, system_tok, user_tok, assistant_tok = (int(require(sp, k, "chatml")) for k in ("im_start_token_id", "system_token_id", "user_token_id", "assistant_token_id"))
-        c_tproj, c_hproj, c_cemb = require(comps, "text_projection", "speech components"), require(comps, "hidden_projection", "speech components"), require(comps, "codec_embedding", "speech components")
+        c_tproj = require(comps, "text_projection", "speech components")
+        c_hproj = require(comps, "hidden_projection", "speech components")
+        c_cemb = require(comps, "codec_embedding", "speech components")
         im_starts = [i for i, t in enumerate(input_ids) if t == im_start] + [len(sequences)]
         mm_mask_full = torch.tensor([1 if t in mm_ids else 0 for t in sequences], dtype=torch.bool, device=device).unsqueeze(0)
         s_avail, talker_embeds, talker_ids, trailing_text_hidden = thinker_embed.shape[1], [], [], None
@@ -118,7 +120,6 @@ class SpeechLeg(FlowLeg):
                 part[~seg_mask] = self._run(c_tproj, hidden_state=thinker_embed[:, a:b_c][~seg_mask].unsqueeze(0)).squeeze(0).to(dtype)
                 talker_embeds.append(part)
                 talker_ids.extend(sequences[a:b_c])
-            # history assistant parts: vendor skips them
             elif role == assistant_tok and i == len(im_starts) - 2:
                 assistant_hidden = self._run(c_tproj, hidden_state=thinker_embed[:, a:b_c])
                 lay = require(sp, "assistant_layout", "assistant layout")
@@ -130,6 +131,7 @@ class SpeechLeg(FlowLeg):
                 trailing_text_hidden = torch.cat((assistant_hidden[:, tf:], tts_eos_e), dim=1)
                 talker_embeds.append(a_txt + a_cdc)
                 talker_ids.extend([tts_ids[2]] * a_txt.shape[1])
+            # other history parts: the vendor skips them
         if trailing_text_hidden is None:
             raise RuntimeError("ZERO FALLBACK: no assistant segment found in the chatml sequence — speech needs a chat-templated prompt (global.chat_mode).")
         return torch.cat(talker_embeds, dim=1).to(dtype), talker_ids, trailing_text_hidden
@@ -180,7 +182,10 @@ class SpeechLeg(FlowLeg):
                 texec.set_moe_config(norm_topk_prob=bool(require(talker_moe, "norm_topk_prob", "talker MoE contract")))
         # Every sampling key is _required — a silent temperature default
         # (1.0 = unscaled multinomial) is the Ming sampling-class trap.
-        t_temp, t_topk, t_topp, t_pen = float(require(talker_s, "temperature", "talker sampling")), int(require(talker_s, "top_k", "talker sampling")), float(require(talker_s, "top_p", "talker sampling")), float(require(talker_s, "repetition_penalty", "talker sampling"))
+        t_temp = float(require(talker_s, "temperature", "talker sampling"))
+        t_topk = int(require(talker_s, "top_k", "talker sampling"))
+        t_topp = float(require(talker_s, "top_p", "talker sampling"))
+        t_pen = float(require(talker_s, "repetition_penalty", "talker sampling"))
         p_temp, p_topk, p_topp = float(require(pred_s, "temperature", "predictor sampling")), int(require(pred_s, "top_k", "predictor sampling")), float(require(pred_s, "top_p", "predictor sampling"))
         frames, seen_codes, gen_step = [], list(talker_ids), 0
         while gen_step < max_frames:

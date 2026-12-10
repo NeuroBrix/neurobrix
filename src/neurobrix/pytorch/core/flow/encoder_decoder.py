@@ -42,10 +42,15 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             logits_source: embed_weight_tied | tied | self | lm_head | head
     """
 
-    def _resolve_stages_and_seek(self, audio_config, stages, defaults):
-        """Resolve encoder/decoder stages and long-form timestamp-seek state."""
-        encoder_stage = next((s for s in stages if s.get("execution", "forward") == "forward"), None)
-        decoder_stage = next((s for s in stages if s.get("execution", "forward") == "autoregressive"), None)
+    def _resolve_stages_and_seek(self, stages, defaults):
+        """Resolve encoder/decoder stages (last match per role) and long-form timestamp-seek state."""
+        encoder_stage, decoder_stage = None, None
+        for s in stages:
+            ex = s.get("execution", "forward")
+            if ex == "forward":
+                encoder_stage = s
+            elif ex == "autoregressive":
+                decoder_stage = s
         if encoder_stage is None or decoder_stage is None:
             raise RuntimeError("ZERO FALLBACK: encoder_decoder flow requires one 'forward' stage (encoder) and one 'autoregressive' stage (decoder).")
         # Long-form (D-STT-LONGFORM-CHUNKING): audio longer than one
@@ -85,7 +90,11 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
                 import numpy as _np
                 eo = encoder_output.detach().float().cpu().numpy()
                 with open(prog0, "w", encoding="utf-8") as pf:
-                    pf.write(f"ENCODER shape={eo.shape} l2={float(_np.linalg.norm(eo)):.3f} mean={float(eo.mean()):.5f} std={float(eo.std()):.5f} nan={bool(_np.isnan(eo).any())} head={_np.round(eo.flatten()[:6],4).tolist()}\n")
+                    pf.write(
+                        f"ENCODER shape={eo.shape} l2={float(_np.linalg.norm(eo)):.3f} "
+                        f"mean={float(eo.mean()):.5f} std={float(eo.std()):.5f} "
+                        f"nan={bool(_np.isnan(eo).any())} head={_np.round(eo.flatten()[:6], 4).tolist()}\n"
+                    )
                     pf.flush()
             except Exception:
                 pass
@@ -98,7 +107,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         stages, defaults = audio_config.get("stages", []), self.ctx.pkg.defaults
         from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output
         preprocess_audio_input(self.ctx, audio_config, stages)
-        encoder_stage, decoder_stage, seek_ctx, ts_ids = self._resolve_stages_and_seek(audio_config, stages, defaults)
+        encoder_stage, decoder_stage, seek_ctx, ts_ids = self._resolve_stages_and_seek(stages, defaults)
         enc_name, dec_name = encoder_stage["component"], decoder_stage["component"]
         feat_var = audio_config.get("input", {}).get("variable", "global.input_features")
         feat_short = feat_var.split(".")[-1]
@@ -113,9 +122,13 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             n_win += 1
             mel_frames = int(self.ctx.variable_resolver.resolved[feat_var].shape[-1])
             encoder_output = self._run_encoder_window(enc_name, n_win, seek, seek_ctx)
-            adv = self._decode_one_window(decoder_stage, dec_name, defaults, all_ids, all_texts, seek_ctx=seek_ctx, ts_ids=ts_ids, mel_frames=mel_frames, encoder_frames=(int(encoder_output.shape[1]) if encoder_output is not None else None))
+            enc_frames = int(encoder_output.shape[1]) if encoder_output is not None else None
+            adv = self._decode_one_window(
+                decoder_stage, dec_name, defaults, all_ids, all_texts,
+                seek_ctx=seek_ctx, ts_ids=ts_ids, mel_frames=mel_frames, encoder_frames=enc_frames,
+            )
             if not seek_ctx or decode_stop.honoured_at() is not None:
-                break
+                break  # a stop ended this window: no further window is decoded
             seek += adv if adv else seek_ctx["nsamp"]
             if seek >= seek_total:
                 break
@@ -138,7 +151,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
 
     def _prepare_decoder_params(self, decoder_stage, defaults, seek_ctx, ts_ids):
         """Validate decoder sampling config and return forced token map and bounds."""
-        from neurobrix.core.runtime.decode_bound import decode_bound
+        from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         from neurobrix.core.module.sampling_contract import enforce_sampling_support
         from neurobrix.core.module.audio.stt_longform import whisper_begin_index, whisper_forced_map
         max_tokens = decode_bound(defaults.get("max_tokens"))
@@ -160,7 +173,13 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         # length — in long-form the vendor drops a forced
         # <|notimestamps|> (stt_longform.whisper_forced_map).
         forced_map = whisper_forced_map(defaults, ts_ids, timestamps=seek_ctx is not None)
-        return max_tokens, temperature, eos_token_id, defaults.get("decoder_start_token_id", eos_token_id), decoder_stage.get("logits_source", "embed_weight_tied"), defaults.get("repetition_penalty", 1.0), forced_map, whisper_begin_index(forced_map)
+        return (
+            max_tokens, temperature, eos_token_id,
+            defaults.get("decoder_start_token_id", eos_token_id),
+            decoder_stage.get("logits_source", "embed_weight_tied"),
+            defaults.get("repetition_penalty", 1.0),
+            forced_map, whisper_begin_index(forced_map),
+        )
 
     @staticmethod
     def _log_decode_step(step: int, next_token: int, decoder_output) -> None:
@@ -215,7 +234,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
     def _decode_one_window(self, decoder_stage, dec_name, defaults,
                            _all_ids, _all_texts, seek_ctx=None, ts_ids=None,
                            mel_frames=None, encoder_frames=None):
-        """Decode one window; in long-form returns the seek advance in samples."""
+        """Decode one window; in long-form returns the seek advance in samples (None = consume the whole window)."""
         max_tokens, temperature, eos_token_id, start_id, logits_source, repetition_penalty, forced_map, begin = self._prepare_decoder_params(decoder_stage, defaults, seek_ctx, ts_ids)
         log.debug(f"   [{dec_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()
@@ -249,7 +268,14 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
                 break
             logits = self._compute_logits(decoder_output, embed_weight, logits_source, head_name=head_name) if head_name else self._compute_logits(decoder_output, embed_weight, logits_source)
             pos = len(generated_ids)
-            next_token = forced_map[pos] if pos in forced_map and forced_map[pos] is not None else self._sample_token(logits, temperature, generated_ids=generated_ids, repetition_penalty=repetition_penalty, defaults=defaults, ts_ids=ts_ids, begin=begin, timestamps=seek_ctx is not None)
+            next_token = (
+                forced_map[pos] if pos in forced_map and forced_map[pos] is not None
+                else self._sample_token(
+                    logits, temperature, generated_ids=generated_ids,
+                    repetition_penalty=repetition_penalty, defaults=defaults,
+                    ts_ids=ts_ids, begin=begin, timestamps=seek_ctx is not None,
+                )
+            )
             generated_ids.append(next_token)
             # the per-token event every decoding flow emits (listener, run tally,
             # flow.first_token); the file line below keeps its decoder statistics

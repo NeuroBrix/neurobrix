@@ -16,6 +16,8 @@ media (speech, vision) takes it from the command line, as `run` does.
 from __future__ import annotations
 
 import contextlib
+import copy
+import logging
 import os
 from pathlib import Path
 from typing import Any, Dict
@@ -127,7 +129,7 @@ def cmd_calibrate(args) -> int:
         from neurobrix.cli.commands.run import cmd_run
         with _arm("0"):
             try:
-                rc = cmd_run(args)
+                rc = cmd_run(copy.copy(args))
             except SystemExit as e:          # the run command ends some families with an exit
                 rc = int(e.code or 0)
     finally:
@@ -171,7 +173,6 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
     not cost (D-PRECISION-LEVER-NOOP-COST — real-esrgan x4/x8, parakeet).
     A calibrated arm whose output differs is never demoted here: that is a
     precision question, judged by the family gate, not a timing one."""
-    import contextlib
     import io
     import re
     from neurobrix.core.dtype import calibration as cal
@@ -189,17 +190,29 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
         best, out_path = None, base_out.with_name(f"{base_out.stem}.{arm}{base_out.suffix}")
         with _arm(flag):
             for _ in range(reps):
-                args.output = str(out_path)
+                run_args = copy.copy(args)
+                run_args.output = str(out_path)
+                # The census run already ran/consented; timing the conservative/calibrated arms
+                # must not exit 75 (EXIT_SLOW_PLAN_CONSENT_REQUIRED) on slow-plan models.
+                run_args.accept_slow = True
                 buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    try:
-                        rc = cmd_run(args)
-                    except SystemExit as e:
-                        rc = int(e.code or 0)
+                root_log = logging.getLogger()
+                handler = logging.StreamHandler(buf)
+                root_log.addHandler(handler)
+                try:
+                    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                        try:
+                            rc = cmd_run(run_args)
+                        except SystemExit as e:
+                            rc = int(e.code or 0)
+                finally:
+                    root_log.removeHandler(handler)
                 text = buf.getvalue()
                 m = re.findall(r"\[Timing\] Total execution: ([0-9.]+)s", text)
                 if rc or not m:
-                    print(f"[calibrate] --time-arms: the {arm} arm failed ({rc}) — arms not timed")
+                    tail = [ln.strip() for ln in text.splitlines() if ln.strip()]
+                    detail = f" ({tail[-1]})" if tail else ""
+                    print(f"[calibrate] --time-arms: the {arm} arm failed ({rc}){detail} — arms not timed")
                     return
                 t = float(m[-1])
                 best = t if best is None else min(best, t)

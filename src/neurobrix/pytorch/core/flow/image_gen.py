@@ -113,7 +113,11 @@ class ImageGenLeg(FlowLeg):
             if sc is not None and sc.should_skip(i):
                 guided = sc.prev_pred
             else:
-                noise_pred = self._run(c_den, hidden_states=torch.cat([latents, latents], dim=0).to(dtype), timestep=torch.full((2,), float(t) * ts_scale, device=device, dtype=dtype), encoder_hidden_states=cond, return_dict=False)
+                noise_pred = self._run(
+                    c_den, hidden_states=torch.cat([latents, latents], dim=0).to(dtype),
+                    timestep=torch.full((2,), float(t) * ts_scale, device=device, dtype=dtype),
+                    encoder_hidden_states=cond, return_dict=False,
+                )
                 if isinstance(noise_pred, (tuple, list)):
                     noise_pred = noise_pred[0]
                 uncond, text = noise_pred.chunk(2)
@@ -128,10 +132,10 @@ class ImageGenLeg(FlowLeg):
         return latents, vae_c
 
     def run(self, state: Dict[str, Any]) -> None:
+        ig, comps, steps, gscale, height, width, seed = self._resolve_image_gen_cfg()
         t0 = time.perf_counter()
         device, dtype = state["device"], state["dtype"]
         self._device = device
-        ig, comps, steps, gscale, height, width, seed = self._resolve_image_gen_cfg()
         log.debug(f"   [image_gen] leg start: {width}x{height} steps={steps} cfg={gscale} seed={seed}")
         # ── 1. connector → prompt embeds ─────────────────────────────
         # The condition ENCODER pass lives in the vlm splice branch
@@ -139,7 +143,8 @@ class ImageGenLeg(FlowLeg):
         # splice contract; the graph splices them) — the leg receives
         # the LAST scale's gen hiddens ready for the bridge.
         prompt_embeds = self._run(require(comps, "connector", "image_gen components"), hidden_states=state["gen_hidden"])
-        cond = torch.cat([prompt_embeds * 0, prompt_embeds], dim=0)
+        neg_embeds = prompt_embeds * 0  # vendor contract
+        cond = torch.cat([neg_embeds, prompt_embeds], dim=0)
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
         latents, vae_c = self._denoise_image_latents(
             ig, require(comps, "denoiser", "image_gen components"), cond, steps, gscale, height, width, seed, device, dtype

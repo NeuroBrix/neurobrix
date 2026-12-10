@@ -189,7 +189,11 @@ class SpeechCFMLeg(FlowLeg):
         # frontier; CFG batch-2 with zeroed uncond mu/spks/cond
         # (vendor solve_euler verbatim, combine (1+r)*c − r*u).
         for stp in range(1, n_steps + 1):
-            dphi = self._run(c_fdec, x=torch.cat([x, x], dim=0).to(dtype), mask=mask_in.to(dtype), mu=mu_in.to(dtype), t=torch.full((2,), float(t_cur), device=device, dtype=torch.float32).to(dtype), spks=spks_in.to(dtype), cond=cond_in.to(dtype))
+            dphi = self._run(
+                c_fdec, x=torch.cat([x, x], dim=0).to(dtype), mask=mask_in.to(dtype),
+                mu=mu_in.to(dtype), t=torch.full((2,), float(t_cur), device=device, dtype=torch.float32).to(dtype),
+                spks=spks_in.to(dtype), cond=cond_in.to(dtype),
+            )
             dphi = (dphi[0] if isinstance(dphi, (tuple, list)) else dphi).float()
             d_c, d_u = dphi.chunk(2, dim=0)
             x = x + dt * ((1.0 + cfg_rate) * d_c - cfg_rate * d_u)
@@ -214,7 +218,11 @@ class SpeechCFMLeg(FlowLeg):
         n_steps, cfg_rate = int(require(voc, "n_timesteps", "CFM")), float(require(voc, "inference_cfg_rate", "CFM"))
         mel_bins, sample_rate = int(require(voc, "mel_bins", "vocoder geometry")), int(require(voc, "sample_rate", "vocoder output"))
         all_tok = torch.cat([ptoks, torch.tensor([codes], dtype=torch.long, device=device)], dim=1)
-        mel = self._solve_cfm_mel(require(comps, "flow_encoder", "speech components"), require(comps, "flow_decoder", "speech components"), all_tok, xvec, pmel, n_steps, cfg_rate, mel_bins, seed, device, dtype)
+        mel = self._solve_cfm_mel(
+            require(comps, "flow_encoder", "speech components"),
+            require(comps, "flow_decoder", "speech components"),
+            all_tok, xvec, pmel, n_steps, cfg_rate, mel_bins, seed, device, dtype,
+        )
         log.debug(f"   [speech_cfm] CFM {n_steps} steps -> mel {list(mel.shape)}")
         wav = self._run(require(comps, "vocoder", "speech components"), speech_feat=mel.to(dtype))
         wav = wav[0] if isinstance(wav, (tuple, list)) else wav
@@ -227,7 +235,14 @@ class SpeechCFMLeg(FlowLeg):
         if dump_dir:
             from pathlib import Path as _P_sd
             _P_sd(dump_dir).mkdir(parents=True, exist_ok=True)
-            np.savez(str(_P_sd(dump_dir) / "speech_leg_dump.npz"), span_ids=np.asarray(span_ids, dtype=np.int64), codes=np.asarray(codes, dtype=np.int64), mel=mel.detach().float().cpu().numpy(), wav=wav.detach().reshape(-1).float().cpu().numpy(), speaker=np.asarray([req_spk]))
+            np.savez(
+                str(_P_sd(dump_dir) / "speech_leg_dump.npz"),
+                span_ids=np.asarray(span_ids, dtype=np.int64),
+                codes=np.asarray(codes, dtype=np.int64),
+                mel=mel.detach().float().cpu().numpy(),
+                wav=wav.detach().reshape(-1).float().cpu().numpy(),
+                speaker=np.asarray([req_spk]),
+            )
             log.debug(f"   [speech_cfm] NBX_SPEECH_DUMP -> {dump_dir}/speech_leg_dump.npz")
         return wav, sample_rate
 

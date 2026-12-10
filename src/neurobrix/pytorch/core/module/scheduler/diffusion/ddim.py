@@ -125,6 +125,49 @@ class DDIMScheduler(DiffusionSchedulerBase):
         """Dynamic thresholding from Imagen using shared helper."""
         return threshold_sample(sample, self.dynamic_thresholding_ratio, self.sample_max_value)
 
+    def _resolve_alphas(self, timestep_val, device):
+        """Return `(alpha_prod_t, alpha_prod_t_prev)` on `device` for the current step."""
+        assert self._step_index is not None and self.timesteps is not None
+        # Previous timestep
+        if self.timestep_spacing == "trailing":
+            # Diffusers-DDIM convention (DDIM/CogVideoX): constant stride
+            # prev = t - T // N, with prev < 0 → final_alpha and prev == 0 →
+            # alphas_cumprod[0]. Under trailing the list gaps alternate 33/34
+            # (rounding), so the next-list-entry convention below drifts off
+            # the vendor trajectory by ~1 table row per step (0.022 over a
+            # 30-step v-pred denoise). Gated on the (previously unused)
+            # trailing path so legacy DDIM/DDPM behavior is untouched.
+            prev_timestep = int(timestep_val) - (self.num_train_timesteps // self.num_inference_steps)
+            alpha_prod_t_prev = self.alphas_cumprod[int(prev_timestep)] if prev_timestep >= 0 else self.final_alpha_cumprod
+        else:
+            prev_timestep = 0 if self._step_index == len(self.timesteps) - 1 else int(self.timesteps[self._step_index + 1].item())
+            alpha_prod_t_prev = self.alphas_cumprod[int(prev_timestep)] if prev_timestep > 0 else self.final_alpha_cumprod
+        alpha_prod_t = self.alphas_cumprod[int(timestep_val)]
+        # Ensure on same device
+        if alpha_prod_t.device != device:
+            alpha_prod_t = alpha_prod_t.to(device)
+            alpha_prod_t_prev = alpha_prod_t_prev.to(device)
+        return alpha_prod_t, alpha_prod_t_prev
+
+    def _predict_x0_eps(self, model_output, sample, sqrt_alpha_prod_t, sqrt_one_minus_alpha_prod_t):
+        """Convert model output into `(pred_x0, pred_epsilon)` and apply thresholding/clipping."""
+        # Predict x0 based on prediction type
+        if self.prediction_type == PredictionType.EPSILON:
+            pred_x0 = (sample - sqrt_one_minus_alpha_prod_t * model_output) / sqrt_alpha_prod_t.clamp(min=1e-8)
+            pred_epsilon = model_output
+        elif self.prediction_type == PredictionType.V_PREDICTION:
+            pred_x0 = sqrt_alpha_prod_t * sample - sqrt_one_minus_alpha_prod_t * model_output
+            pred_epsilon = sqrt_alpha_prod_t * model_output + sqrt_one_minus_alpha_prod_t * sample
+        else:
+            pred_x0 = model_output
+            pred_epsilon = (sample - sqrt_alpha_prod_t * pred_x0) / sqrt_one_minus_alpha_prod_t.clamp(min=1e-8)
+        # Thresholding
+        if self.thresholding:
+            pred_x0 = self._threshold_sample(pred_x0)
+        elif self.clip_sample:
+            pred_x0 = pred_x0.clamp(-self.clip_sample_range, self.clip_sample_range)
+        return pred_x0, pred_epsilon
+
     def step(
         self,
         model_output: torch.Tensor,
@@ -152,70 +195,16 @@ class DDIMScheduler(DiffusionSchedulerBase):
         if self._step_index is None:
             self._init_step_index(timestep)
 
-        if isinstance(timestep, torch.Tensor):
-            timestep_val = timestep.item()
-        else:
-            timestep_val = timestep
-
-        # Previous timestep
-        assert self._step_index is not None
-        assert self.timesteps is not None
-        if self.timestep_spacing == "trailing":
-            # Diffusers-DDIM convention (DDIM/CogVideoX): constant stride
-            # prev = t - T // N, with prev < 0 → final_alpha and prev == 0 →
-            # alphas_cumprod[0]. Under trailing the list gaps alternate 33/34
-            # (rounding), so the next-list-entry convention below drifts off
-            # the vendor trajectory by ~1 table row per step (0.022 over a
-            # 30-step v-pred denoise). Gated on the (previously unused)
-            # trailing path so legacy DDIM/DDPM behavior is untouched.
-            prev_timestep = int(timestep_val) - (
-                self.num_train_timesteps // self.num_inference_steps)
-            alpha_prod_t = self.alphas_cumprod[int(timestep_val)]
-            alpha_prod_t_prev = (
-                self.alphas_cumprod[int(prev_timestep)]
-                if prev_timestep >= 0
-                else self.final_alpha_cumprod
-            )
-        else:
-            if self._step_index == len(self.timesteps) - 1:
-                prev_timestep = 0
-            else:
-                prev_timestep = int(self.timesteps[self._step_index + 1].item())
-
-            # Alpha values
-            alpha_prod_t = self.alphas_cumprod[int(timestep_val)]
-            alpha_prod_t_prev = (
-                self.alphas_cumprod[int(prev_timestep)]
-                if prev_timestep > 0
-                else self.final_alpha_cumprod
-            )
-
-        # Ensure on same device
-        if alpha_prod_t.device != sample.device:
-            alpha_prod_t = alpha_prod_t.to(sample.device)
-            alpha_prod_t_prev = alpha_prod_t_prev.to(sample.device)
-
+        timestep_val = timestep.item() if isinstance(timestep, torch.Tensor) else timestep
+        # Alpha values
+        alpha_prod_t, alpha_prod_t_prev = self._resolve_alphas(timestep_val, sample.device)
         # Sqrt values
         sqrt_alpha_prod_t = alpha_prod_t ** 0.5
         sqrt_one_minus_alpha_prod_t = (1 - alpha_prod_t) ** 0.5
         sqrt_alpha_prod_t_prev = alpha_prod_t_prev ** 0.5
-
-        # Predict x0 based on prediction type
-        if self.prediction_type == PredictionType.EPSILON:
-            pred_x0 = (sample - sqrt_one_minus_alpha_prod_t * model_output) / sqrt_alpha_prod_t.clamp(min=1e-8)
-            pred_epsilon = model_output
-        elif self.prediction_type == PredictionType.V_PREDICTION:
-            pred_x0 = sqrt_alpha_prod_t * sample - sqrt_one_minus_alpha_prod_t * model_output
-            pred_epsilon = sqrt_alpha_prod_t * model_output + sqrt_one_minus_alpha_prod_t * sample
-        else:  # SAMPLE
-            pred_x0 = model_output
-            pred_epsilon = (sample - sqrt_alpha_prod_t * pred_x0) / sqrt_one_minus_alpha_prod_t.clamp(min=1e-8)
-
-        # Thresholding
-        if self.thresholding:
-            pred_x0 = self._threshold_sample(pred_x0)
-        elif self.clip_sample:
-            pred_x0 = pred_x0.clamp(-self.clip_sample_range, self.clip_sample_range)
+        pred_x0, pred_epsilon = self._predict_x0_eps(
+            model_output, sample, sqrt_alpha_prod_t, sqrt_one_minus_alpha_prod_t
+        )
 
         # DDIM formula
         # sigma = eta * sqrt((1-alpha_prev)/(1-alpha) * (1 - alpha/alpha_prev))
@@ -229,6 +218,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
         # x_{t-1}
         prev_sample = sqrt_alpha_prod_t_prev * pred_x0 + pred_direction
 
+        # SAMPLE
         # Add noise if eta > 0
         if self.eta > 0:
             from neurobrix.pytorch import run_stream
