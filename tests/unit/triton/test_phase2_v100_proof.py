@@ -14,7 +14,7 @@ def _require_cuda():
     if os.environ.get("CUDA_VISIBLE_DEVICES", "") == "":
         pytest.skip("CUDA_VISIBLE_DEVICES is empty (card-less run)")
     import nbxtensor
-    if not nbxtensor.device.is_available():
+    if not nbxtensor.device.available():
         pytest.skip("No CUDA device available")
 
 
