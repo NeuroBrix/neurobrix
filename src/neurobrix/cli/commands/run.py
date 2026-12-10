@@ -283,6 +283,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` — the turn the
     daemon's `chat` plays — on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
+    refuse_profile_kernels_for_pytorch(executor.mode, args)
     from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
     from neurobrix.core.runtime.output_dispatch import extract_text
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
@@ -922,17 +923,22 @@ def _pipeline_failed(exc, args, drain) -> None:
     fail(exc, what="the pipeline failed: ", drain=drain)
 
 
+def refuse_profile_kernels_for_pytorch(mode: str, args) -> None:
+    """Refuse --profile-kernels by name for PyTorch modes before --turns or _execute runs."""
+    if getattr(args, "profile_kernels", None) is not None and mode in _branch_door.PYTORCH_MODES:
+        raise RuntimeError(
+            "ZERO FALLBACK: --profile-kernels is only supported on the Triton engine "
+            f"(--triton / --triton-sequential), not on PyTorch mode {mode!r}."
+        )
+
+
 def _execute(executor, inputs, args):
     """The request's execution; asked with --profile-kernels [JSON] (Triton modes only; refused by name on PyTorch
     modes), inside the library's kernel-time session (nbxtensor.profile.kernel_times), its table printed (and
     written as JSON to the path given)."""
     if getattr(args, "profile_kernels", None) is None:
         return executor.execute(inputs)
-    if executor.mode in _branch_door.PYTORCH_MODES:
-        raise RuntimeError(
-            "ZERO FALLBACK: --profile-kernels is only supported on the Triton engine "
-            f"(--triton / --triton-sequential), not on PyTorch mode {executor.mode!r}."
-        )
+    refuse_profile_kernels_for_pytorch(executor.mode, args)
     return _branch_door.module("cli", "commands.run", mode=executor.mode).profiled_call(
         lambda: executor.execute(inputs), args.profile_kernels or None)
 

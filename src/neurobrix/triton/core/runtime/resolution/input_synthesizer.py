@@ -11,23 +11,25 @@ from nbxtensor import Tensor
 from nbxtensor.dtype import parse_dtype as _nbx_dtype
 
 
+def is_torch_input(x: Any) -> bool:
+    """True for a torch-module tensor/object without importing torch."""
+    return getattr(type(x), "__module__", "").split(".")[0] == "torch"
+
+
 def is_branch_tensor(x: Any) -> bool:
-    """True for an NBXTensor."""
-    return isinstance(x, Tensor)
-
-
-def is_torch_input(_x: Any) -> bool:
-    """Triton branch inputs are NBXTensors, not torch.Tensors."""
-    return False
+    """True for an NBXTensor or a torch-typed input arriving at the Triton synthesizer."""
+    return isinstance(x, Tensor) or is_torch_input(x)
 
 
 def device_and_dtype(inputs: dict) -> Tuple[Any, Any]:
-    """Extract `(device_str, dtype_name)` from the first NBXTensor in `inputs`, or `(None, None)`."""
+    """Extract `(device_str, dtype_name)` from the first NBXTensor or torch-typed input, or `(None, None)`."""
     for val in inputs.values():
         if isinstance(val, Tensor):
             dev = val.device
             idx = dev.index if dev is not None else None
             return (f"cuda:{idx}" if idx is not None else None), val.dtype.name
+        if is_torch_input(val):
+            return str(val.device), str(val.dtype)
     return None, None
 
 
