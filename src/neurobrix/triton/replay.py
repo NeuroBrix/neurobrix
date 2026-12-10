@@ -53,6 +53,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from nbxtensor.memory import StepStabilizer
 import logging
+import nbxtensor
 from nbxtensor import device as _nbx_device, memory as _nbx_memory
 _log = logging.getLogger(__name__)
 
@@ -334,6 +335,44 @@ def _slot_dtype_key(t) -> int:
     return int(t.nbx_dtype)
 
 
+_NONDET_OPS = ("rand", "randn", "multinomial", "bernoulli",
+               "normal", "uniform", "exponential", "randint")
+
+
+def _has_uncapturable_rng(seq) -> bool:
+    """Return True when `seq` contains an RNG op and device RNG is not graph-capturable."""
+    has_nondet = getattr(seq, "_replay_has_nondet", None)
+    if has_nondet is None:
+        has_nondet = any(any(tok in op.op_type for tok in _NONDET_OPS) for op in seq._ops)
+        seq._replay_has_nondet = has_nondet
+    return bool(has_nondet and not nbxtensor.is_rng_graph_capturable())
+
+
+def _sync_verify_rng(seq, seed: Optional[int] = None) -> Optional[int]:
+    """Align device-resident RNG state across replay vs normal verify passes for unseeded RNG graphs."""
+    if not getattr(seq, "_replay_has_nondet", False):
+        return None
+    chosen = (int.from_bytes(os.urandom(8), "little") & 0x7FFFFFFF) if seed is None else seed
+    dev = f"{_nbx_device.gpu_backend()}:{seq.device_idx}" if seq.device_idx is not None else None
+    nbxtensor.manual_seed(chosen, device=dev)
+    return chosen
+
+
+def _restore_verify_state(seq, owners, snaps, tail, boundary) -> None:
+    # Registration contract: rewind the replayed pass's
+    # non-idempotent device writes (e.g. KV position counters) so
+    # the normal re-run below operates on the SAME state — it then
+    # advances host+device consistently itself.
+    if tail:
+        for o, sn in snaps:
+            o.replay_lens_restore(sn)
+    else:
+        for o in owners:
+            o.replay_restore()
+    for sl, t in boundary.items():
+        seq._arena[sl] = t
+
+
 def signature(seq) -> Optional[tuple]:
     # A tail replayed after a head that runs directly (`TritonSequence._run_expert_tail`): the sequence is multi-device
     # for its head's host experts only, the tail's ops run on their own cards and its cross-card copies are recorded.
@@ -393,16 +432,8 @@ def signature(seq) -> Optional[tuple]:
     # host-advanced generator state baked into launch scalars — a
     # recorded draw would replay ONE step's noise forever (battery
     # adjudication 2026-08-13: vibevoice_triton wav diff, DDPM class).
-    nondet = getattr(seq, "_replay_has_nondet", None)
-    if nondet is None:
-        _NONDET = ("rand", "randn", "multinomial", "bernoulli",
-                   "normal", "uniform", "exponential", "randint")
-        nondet = any(
-            any(tok in op.op_type for tok in _NONDET)
-            for op in seq._ops)
-        seq._replay_has_nondet = nondet
-    if nondet:
-        return _decline(seq, "an in-graph random op draws from host-advanced generator state a recorded launch freezes")
+    if _has_uncapturable_rng(seq):
+        return _decline(seq, "an in-graph random op is not graph-capturable under the active RNG mode")
     parts: List[Any] = []
     for s in _input_slot_range(seq):
         t = seq._arena[s]
@@ -716,20 +747,11 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
             seq._run_single_device(skip_kills, None)
             return True
         _snaps = [(o, o.replay_lens_snapshot()) for o in owners] if _tail else []
+        _rng_seed = _sync_verify_rng(seq)
         plan.replay(seq._arena)
         replayed = _output_hashes(seq)
-        # Registration contract: rewind the replayed pass's
-        # non-idempotent device writes (e.g. KV position counters) so
-        # the normal re-run below operates on the SAME state — it then
-        # advances host+device consistently itself.
-        if _tail:
-            for o, sn in _snaps:
-                o.replay_lens_restore(sn)
-        else:
-            for o in owners:
-                o.replay_restore()
-        for sl, t in _boundary.items():
-            seq._arena[sl] = t
+        _restore_verify_state(seq, owners, _snaps, _tail, _boundary)
+        _sync_verify_rng(seq, _rng_seed)
         seq._run_single_device(skip_kills, None)
         normal = _output_hashes(seq)
         if replayed == normal:

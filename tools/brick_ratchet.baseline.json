@@ -1023,11 +1023,11 @@
     4
    ],
    "src/neurobrix/triton/replay.py::maybe_run": [
-    192,
+    187,
     6
    ],
    "src/neurobrix/triton/replay.py::signature": [
-    77,
+    69,
     4
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._compile_arg": [
@@ -1065,10 +1065,6 @@
    "src/neurobrix/triton/sequence.py::TritonSequence._fuse_swiglu_ops": [
     97,
     2
-   ],
-   "src/neurobrix/triton/sequence.py::TritonSequence._lower_fusion_vertical": [
-    81,
-    3
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._maybe_trace_nan": [
     27,
@@ -1118,7 +1114,7 @@
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6094,
-   "src/neurobrix/triton/sequence.py": 2443
+   "src/neurobrix/triton/sequence.py": 2383
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",
