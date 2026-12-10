@@ -12,7 +12,6 @@ This is the fastest strategy when model fits on one GPU.
 """
 
 from typing import Dict, Any, Optional, Set
-import torch
 
 from .base import ExecutionStrategy, StrategyContext
 from neurobrix.pytorch.strategies.shared_steps import SingleGPUSteps   # the steps both branches share
@@ -55,8 +54,6 @@ class SingleGPUStrategy(SingleGPUSteps, ExecutionStrategy):
     def _keeps(self, component_name: str) -> bool:
         """True when this component stays resident once loaded."""
         return self._eager and component_name not in self._transient
-
-        pass
 
     def execute_component(
         self,

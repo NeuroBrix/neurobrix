@@ -10,14 +10,10 @@ from __future__ import annotations
 from typing import Any, Tuple
 
 
-def _is_nbx(t: Any) -> bool:
-    return hasattr(t, "to_cuda") and hasattr(t, "_device")
-
-
 def norm_statistics(x: Any, group: int, eps: float) -> Tuple[Any, Any]:
     """(mean, rstd), each [N, G] fp32, of `x` [N, C, ...] over each group's channels and every other position — what
     `aten::native_group_norm` computes — taken one sample at a time so no fp32 copy of the whole input is held."""
-    if _is_nbx(x):
+    if hasattr(x, "to_cuda") and hasattr(x, "_device"):
         raise RuntimeError("ZERO FALLBACK: tiled group norm: the Triton branch's strategies are neurobrix.triton.strategies")
     import torch
     n, c = int(x.shape[0]), int(x.shape[1])
@@ -37,7 +33,7 @@ def norm_statistics(x: Any, group: int, eps: float) -> Tuple[Any, Any]:
 def group_norm_apply(x: Any, weight: Any, bias: Any, group: int, mean: Any, rstd: Any) -> Tuple[Any, Any, Any]:
     """`aten::native_group_norm`'s three outputs for a slice `x` [N, C, ...] given the whole input's statistics: the
     normalised slice in fp32 (the engine's fp32-class norm), mean and rstd [N, G]."""
-    if _is_nbx(x):
+    if hasattr(x, "to_cuda") and hasattr(x, "_device"):
         raise RuntimeError("ZERO FALLBACK: tiled group norm: the Triton branch's strategies are neurobrix.triton.strategies")
     import torch
     n, c = int(x.shape[0]), int(x.shape[1])
