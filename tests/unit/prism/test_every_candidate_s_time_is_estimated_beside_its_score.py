@@ -34,7 +34,7 @@ def _solver(tmp_path, flow):
     (tmp_path / "components" / "transformer").mkdir(parents=True, exist_ok=True)
     (tmp_path / "components" / "transformer" / "weights_index.json").write_text(json.dumps(
         {"tensors": {"w": {"dtype": "float16", "size_bytes": 2048}}}))
-    s = PrismSolver.__new__(PrismSolver)
+    s = PrismSolver()
     s._neural_components = [NS(name="transformer", graph=DAG)]
     return s, NS(cache_path=tmp_path)                       # a Path, as NBXContainer.cache_path is
 

@@ -35,7 +35,7 @@ CARDS = [SimpleNamespace(device_string="cuda:0"), SimpleNamespace(device_string=
 
 
 def _solver(mode, vendor_mb=None, serve=False, asked=5):
-    s = PrismSolver.__new__(PrismSolver)
+    s = PrismSolver()
     s._mode = mode
     s.oom_reserve_mb = RESERVE_MB
     s._vendor_plan_reserve_mb = vendor_mb

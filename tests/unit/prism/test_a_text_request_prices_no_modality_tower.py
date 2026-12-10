@@ -89,5 +89,7 @@ def test_no_pass_of_the_plan_follows_an_unloaded_component():
     mem = inspect.getsource(solver.PrismSolver._compute_memory)
     assert "activation_bytes, activation_profiled = (0, True) if comp.name in unloaded else (" in \
         mem.split("self._scale_activations_to_request(")[0][-400:]
-    assert "if c.name not in unloaded):" in inspect.getsource(solver.PrismSolver._estimate_times)
+    from neurobrix.pytorch.prism import work
+    assert "if c.name not in unloaded):" in inspect.getsource(work.build_estimate_works)
+    assert "self._unloaded_by_request(container)" in inspect.getsource(solver.PrismSolver._estimate_times)
     assert "comp.name in unloaded" in inspect.getsource(solver.PrismSolver._detect_op_level_tiling_pairs)

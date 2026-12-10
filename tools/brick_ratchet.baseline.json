@@ -535,7 +535,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._estimate_times": [
-    94,
+    69,
     6
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._fail_error": [
@@ -613,10 +613,6 @@
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
     69,
     2
-   ],
-   "src/neurobrix/pytorch/prism/time_estimate.py::plan_seconds": [
-    64,
-    4
    ],
    "src/neurobrix/pytorch/strategies/chunked_piece.py::ChunkedPiece._run_pass": [
     53,
@@ -1107,7 +1103,7 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1967,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5939,
+   "src/neurobrix/pytorch/prism/solver.py": 5916,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6082,
    "src/neurobrix/triton/sequence.py": 2383

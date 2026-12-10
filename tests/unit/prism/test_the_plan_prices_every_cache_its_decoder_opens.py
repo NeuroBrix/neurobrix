@@ -100,7 +100,7 @@ def test_prism_prices_the_next_token_diffusion_cache_for_both_contexts(tmp_path)
     from neurobrix.pytorch.prism.solver import PrismSolver
     from neurobrix.core.state.price import kv_token_bytes
     from neurobrix.pytorch.torch_dtypes import itemsize
-    solver = PrismSolver.__new__(PrismSolver)
+    solver = PrismSolver()
     c = _Container(tmp_path, {**VIBEVOICE_TOPO, "state": {"model.language_model": [VIBEVOICE_KV]}},
                    {"cfg_scale": 1.3, "max_tokens": 2048})
     one = kv_token_bytes(VIBEVOICE_KV, "float16", 1, itemsize)
@@ -112,7 +112,7 @@ def test_prism_prices_the_image_generation_cache_at_the_guidance_batch(tmp_path)
     from neurobrix.pytorch.prism.solver import PrismSolver
     from neurobrix.core.state.price import kv_token_bytes
     from neurobrix.pytorch.torch_dtypes import itemsize
-    solver = PrismSolver.__new__(PrismSolver)
+    solver = PrismSolver()
     c = _Container(tmp_path, {**JANUS_TOPO, "state": {"language_model": [JANUS_KV]}}, {"guidance_scale": 5.0})
     assert solver._kv_token_bytes(c, "float16") == 2 * kv_token_bytes(JANUS_KV, "float16", 1, itemsize)
 
@@ -158,7 +158,7 @@ def test_serving_a_decoder_without_a_declared_window_is_refused_by_that_name(tmp
     window). The plan said 'no strategy can fit model + KV cache' — a budget — where the cause is the missing window."""
     import pytest
     from neurobrix.pytorch.prism.solver import PrismSolver
-    solver = PrismSolver.__new__(PrismSolver)
+    solver = PrismSolver()
     solver._serve_mode = True
     solver._serve_requested = True
     c = _Container(tmp_path, {**VIBEVOICE_TOPO, "state": {"model.language_model": [VIBEVOICE_KV]}},

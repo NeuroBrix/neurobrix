@@ -899,6 +899,8 @@ class PrismSolver:
         self.oom_reserve_mb = prism_defaults["oom_reserve_mb"]
         #: Strategies whose host side overshot the free memory at the current rung (reset per solve).
         self._host_declined: set = set()
+        #: Per-component runtime dtypes resolved by the solver; empty until solve() resolves them.
+        self._component_dtypes: Dict[str, str] = {}
         #: MB the Triton loader's copies in flight hold of a unified pool, read from the container a solve plans
         #: (`_solve_at_rung`); None outside a solve — `_rung_part_mb` refuses to read it then.
         self._load_copies_mb: Optional[float] = None
@@ -4992,7 +4994,8 @@ class PrismSolver:
             return None
         decoder, entry = declared
         defaults = self._read_defaults(container) or {}
-        per_token_bytes = self._kv_token_bytes(container, target_dtype)
+        kv_dtype = self._component_dtypes.get(decoder) or target_dtype
+        per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
@@ -5013,7 +5016,7 @@ class PrismSolver:
             num_kv_heads=int(entry["kv_heads"]),
             k_head_dim=int(entry["k_dim"]),
             v_head_dim=int(entry["v_dim"]),
-            dtype=target_dtype,
+            dtype=kv_dtype,
             memory_bytes=size["memory_bytes"],
             per_token_bytes=per_token_bytes,
             initial_cache_len=size["initial_cache_len"],
@@ -7799,7 +7802,7 @@ class PrismSolver:
         {routed component: the blocks whose experts a card holds whole} (`_spread_experts`) — those blocks' experts
         cross no host link (the hidden state's seam to that card is a few KB per token, under the link terms' noise)."""
         from neurobrix.pytorch.prism import time_estimate as TE
-        from neurobrix.pytorch.prism.work import component_work
+        from neurobrix.pytorch.prism.work import build_estimate_works
         if not any(getattr(d, "measured", None) for d in profile.devices):
             return {}
         plan_devices = devices          # the planner's device objects (the residency's), before the facts below
@@ -7825,40 +7828,12 @@ class PrismSolver:
                                        components=[c.name for c in (getattr(self, "_neural_components", []) or [])])
         except TE.MissingFact as exc:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
-        works, runs, prompt = {}, {}, {}
-        # a component the request never loads (`_unloaded_by_request`) does no work in it
-        unloaded = self._unloaded_by_request(container)
-        for comp in (c for c in getattr(self, "_neural_components", []) or [] if c.name not in unloaded):
-            prof = ActivationProfiler(comp.graph)
-            kind, n = uses.get(comp.name, ("once", 1))
-            w = component_work(prof, prof.build_symbol_map(input_config))
-            if kind == "token":                               # the prompt pass once, then one token per run
-                one = copy.copy(input_config)
-                one.seq_len = 1
-                prompt[comp.name], w = w, component_work(prof, prof.build_symbol_map(one))
-            # a routed component served off the card reads its experts over the host link at every use
-            topo = (getattr(self, "_expert_topology", None) or {}).get(comp.name)
-            if topo is not None and getattr(topo, "layers", None):
-                _held = (held_blocks or {}).get(comp.name) or set()
-                _left = [l for l in topo.layers if l.block not in _held]
-                per_token = sum(int(l.top_k) * int(l.expert_bytes) for l in _left)
-                if comp.name in (store_cache_mb or {}) and _left:
-                    # the home cache's misses, at the routing's measured reuse (`expert_topology.routing_reuse`): the
-                    # experts a token routes cross the host link only when the cache does not hold them
-                    from neurobrix.pytorch.prism.expert_topology import routing_reuse, hit_rate
-                    _curve = routing_reuse(getattr(container, "cache_path", None), comp.name)
-                    if not _curve:
-                        return {name: f"not estimated: {comp.name}'s expert cache misses need the routing's reuse curve "
-                                      f"(components/{comp.name}/profile.json routing_reuse), which the artifact does not state"
-                                for _s, name, _a, _d in ranked}
-                    _slot_mb = _left[0].expert_bytes / 2 ** 20 * getattr(self, "_expert_mult", {}).get(comp.name, 1.0)
-                    _slots = float(store_cache_mb[comp.name]) / _slot_mb / len(_left)
-                    per_token = int(sum(int(l.top_k) * int(l.expert_bytes) for l in _left) * (1.0 - hit_rate(_curve, _slots)))
-                w.expert_bytes_per_use = per_token
-                if comp.name in prompt:
-                    plen = int(getattr(input_config, "seq_len", 0) or 0)
-                    prompt[comp.name].expert_bytes_per_use = min(int(topo.routed_bytes), plen * per_token) if plen else int(topo.routed_bytes)
-            works[comp.name], runs[comp.name] = w, n
+        works, runs, prompt, err = build_estimate_works(
+            self, container, input_config, str(dtype), uses, held_blocks, store_cache_mb,
+            ranked, self._unloaded_by_request(container), ActivationProfiler, self._component_dtypes,
+        )
+        if err is not None:
+            return err
         # The device links, from the profile's interconnect (and its stated PCIe fallback): bytes/s per pair.
         links = {}
         if getattr(profile, "topology", None) is not None:
@@ -7889,11 +7864,10 @@ class PrismSolver:
             try:
                 resident = self._residency_priced(container, name, allocs, component_memory, plan_devices, profile)
                 out[name] = float(TE.plan_seconds(name, allocs, works, runs, devices, host, str(dtype), prompt=prompt,
-                                                  resident=resident,
-                                                  phases=loads_per_run,
+                                                  resident=resident, phases=loads_per_run,
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
-                                                  stored=self._stored_dtype_major(container),
-                                                  held=held if name == "layer_streaming" else None))
+                                                  stored=self._stored_dtype_major(container), held=held if name == "layer_streaming" else None,
+                                                  component_dtypes=self._component_dtypes, flow=flow))
                 if name == "layer_streaming":
                     out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host, str(dtype))
             except (TE.MissingFact, RuntimeError) as exc:
