@@ -939,7 +939,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._estimate_times": [
-    94,
+    72,
     6
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._fail_error": [
@@ -1017,10 +1017,6 @@
    "src/neurobrix/triton/prism/solver.py::plan_record": [
     69,
     2
-   ],
-   "src/neurobrix/triton/prism/time_estimate.py::plan_seconds": [
-    64,
-    4
    ],
    "src/neurobrix/triton/replay.py::maybe_run": [
     187,
@@ -1113,7 +1109,7 @@
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6094,
+   "src/neurobrix/triton/prism/solver.py": 6084,
    "src/neurobrix/triton/sequence.py": 2383
   },
   "mute": [

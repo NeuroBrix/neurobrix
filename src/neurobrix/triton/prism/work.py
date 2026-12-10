@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Mapping, Optional
+import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel
 
 _PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::bmm", "aten::baddbmm", "aten::matmul", "aten::linear"})
@@ -86,7 +87,7 @@ def op_flops(kind: str, ins: List[List[int]], outs: List[List[int]], attrs: Mapp
 
 
 def component_work(profiler, symbol_map: Dict[str, int], widths: Optional[Mapping[str, int]] = None,
-                   ops: Optional[Collection[str]] = None) -> Work:
+                   ops: Optional[Collection[str]] = None, weight_dtype: Optional[str] = None) -> Work:
     """The work of one run of the profiler's graph at `symbol_map`. `widths`: {tensor id: bytes per element} as the
     engine executes it, where the caller has it. `ops`: only these op uids (a stretch of the graph), else every op."""
     tensors = profiler.tensors
@@ -97,16 +98,20 @@ def component_work(profiler, symbol_map: Dict[str, int], widths: Optional[Mappin
             shapes[tid] = profiler._resolve_shape(tensors[tid], symbol_map) if tid in tensors else []
         return shapes[tid]
 
+    def is_weight(tid: str) -> bool:
+        meta = tensors.get(tid) or {}
+        return bool(meta.get("is_parameter") or meta.get("is_buffer") or meta.get("constant"))
+
     def size(tid: str) -> int:
         if tid not in tensors:
             return 0
         if widths and tid in widths:
             return numel(shape(tid)) * int(widths[tid])
+        if weight_dtype is not None and is_weight(tid):
+            built = str((tensors[tid] or {}).get("dtype") or "").lower()
+            if "float" in built or "bfloat" in built:
+                return numel(shape(tid)) * _itemsize.itemsize(weight_dtype)
         return profiler._compute_size(shape(tid), tensors[tid])
-
-    def is_weight(tid: str) -> bool:
-        meta = tensors.get(tid) or {}
-        return bool(meta.get("is_parameter") or meta.get("is_buffer") or meta.get("constant"))
 
     w = Work()
     weights_seen = set()
@@ -142,3 +147,40 @@ def component_work(profiler, symbol_map: Dict[str, int], widths: Optional[Mappin
     graph_outs = list((getattr(profiler, "dag", None) or {}).get("output_tensor_ids") or [])
     w.output_bytes = sum(size(t) for t in graph_outs if t in tensors)
     return w
+
+
+def build_estimate_works(solver, container, input_config, dtype: str, uses: Mapping[str, Any],
+                         held_blocks: Optional[Mapping[str, set]], store_cache_mb: Optional[Mapping[str, float]],
+                         ranked: list, unloaded: Collection[str], profiler_cls):
+    """Build per-component Work, run counts, and prompt Work for PrismSolver._estimate_times."""
+    import copy
+    works, runs, prompt = {}, {}, {}
+    comp_dtypes = getattr(solver, "_component_dtypes", None) or {}
+    for comp in (c for c in getattr(solver, "_neural_components", []) or [] if c.name not in unloaded):
+        prof = profiler_cls(comp.graph)
+        kind, n = uses.get(comp.name, ("once", 1))
+        comp_dtype = comp_dtypes.get(comp.name, dtype)
+        w = component_work(prof, prof.build_symbol_map(input_config), weight_dtype=comp_dtype)
+        if kind == "token":
+            one = copy.copy(input_config)
+            one.seq_len = 1
+            prompt[comp.name], w = w, component_work(prof, prof.build_symbol_map(one), weight_dtype=comp_dtype)
+        topo = (getattr(solver, "_expert_topology", None) or {}).get(comp.name)
+        if topo is not None and getattr(topo, "layers", None):
+            held = (held_blocks or {}).get(comp.name) or set()
+            left = [l for l in topo.layers if l.block not in held]
+            per_token = sum(int(l.top_k) * int(l.expert_bytes) for l in left)
+            if comp.name in (store_cache_mb or {}) and left:
+                from neurobrix.triton.prism.expert_topology import hit_rate, routing_reuse
+                curve = routing_reuse(getattr(container, "cache_path", None), comp.name)
+                if not curve:
+                    msg = f"not estimated: {comp.name}'s expert cache misses need the routing's reuse curve (components/{comp.name}/profile.json routing_reuse), which the artifact does not state"
+                    return works, runs, prompt, {name: msg for _s, name, _a, _d in ranked}
+                slot_mb = left[0].expert_bytes / 2 ** 20 * getattr(solver, "_expert_mult", {}).get(comp.name, 1.0)
+                per_token = int(per_token * (1.0 - hit_rate(curve, float(store_cache_mb[comp.name]) / slot_mb / len(left))))
+            w.expert_bytes_per_use = per_token
+            if comp.name in prompt:
+                plen = int(getattr(input_config, "seq_len", 0) or 0)
+                prompt[comp.name].expert_bytes_per_use = min(int(topo.routed_bytes), plen * per_token) if plen else int(topo.routed_bytes)
+        works[comp.name], runs[comp.name] = w, n
+    return works, runs, prompt, None
