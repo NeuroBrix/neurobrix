@@ -25,7 +25,14 @@ def test_the_flag_does_not_reach_the_recurrence():
     outs = []
     for flag in (False, True):
         P.set_compute(activations_fp16_safe=flag)
-        o, _h, _c = nbxtensor.nn.functional.lstm_direction(x, wi, wh, None, None, h, c, H, False)
+        o, _h, _c = nbxtensor.nn.functional.lstm(
+            x,
+            (h.unsqueeze(0), c.unsqueeze(0)),
+            [wi.t().contiguous(), wh.t().contiguous()],
+            has_biases=False,
+            num_layers=1,
+            batch_first=True,
+        )
         assert P.compute().activations_fp16_safe is flag
         outs.append(o.to(DType.float32).numpy() if hasattr(o, "numpy") else o)
     P.set_compute(activations_fp16_safe=False)

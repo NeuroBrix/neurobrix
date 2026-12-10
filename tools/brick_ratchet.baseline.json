@@ -695,7 +695,7 @@
     7
    ],
    "src/neurobrix/triton/flow/audio.py::TritonAudioEngine._execute_forward_stage": [
-    40,
+    39,
     6
    ],
    "src/neurobrix/triton/flow/audio.py::TritonAudioEngine._try_chunked_forward": [
