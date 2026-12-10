@@ -479,6 +479,7 @@ def signature(seq) -> Optional[tuple]:
 
 
 _AT_SEEDED = False
+_AT_SEEDED_COUNT = 0
 
 
 def _seed_autotune_once() -> None:
@@ -486,13 +487,14 @@ def _seed_autotune_once() -> None:
     arch-keyed artifact once per process — a seeded key means run()
     never benches (kills first-request tuning cost AND the tuning
     timing-variance surface on recorded shapes)."""
-    global _AT_SEEDED
+    global _AT_SEEDED, _AT_SEEDED_COUNT
     if _AT_SEEDED:
         return
     _AT_SEEDED = True
     try:
         from nbxtensor.tuning import seed_autotune as _at_seed
         n = _at_seed()
+        _AT_SEEDED_COUNT = int(n or 0)
         if n:
             _log.debug(f"[Replay] autotune artifact seeded: {n} configs")
     except (OSError, ValueError):
@@ -644,6 +646,25 @@ def _unobservable_reason(seq, pre_op_callback):
     return None
 
 
+def _begin_measure_or_warmstart(seq, plans, sig, skip_kills: bool) -> Optional[tuple]:
+    """Handle first-seen bucket state: return ("MEASURED", ...) to fall through into RECORD immediately
+    when slab size is cached and autotune is seeded, or None when this pass already executed."""
+    cached = _load_slab_size(seq, sig)
+    if cached:
+        state = ("MEASURED", int(cached), 1)
+        plans[sig] = state
+        if _AT_SEEDED_COUNT > 0:
+            return state
+        seq._run_single_device(skip_kills, None)
+        return None
+    own, other_cards, peak = FP.measure(lambda: seq._run_single_device(skip_kills, None), seq.device_idx)
+    plans[sig] = ("MEASURED", own, 1)
+    seq.__dict__.setdefault("_replay_live_peak", {})[sig] = peak
+    seq.__dict__.setdefault("_replay_dev_hw", {})[sig] = other_cards
+    _mem_diag("post-measure")
+    return None
+
+
 def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     """Replay fast path. True = this run was fully handled.
 
@@ -771,23 +792,9 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     _install_seams()
 
     if state is None:
-        cached = _load_slab_size(seq, sig)
-        if cached:
-            # Warm restart: size known — skip the measure pass, this
-            # run becomes the pre-record warmup (autotune still needs
-            # one eager pass per process).
-            plans[sig] = ("MEASURED", int(cached), 1)
-            seq._run_single_device(skip_kills, None)
+        state = _begin_measure_or_warmstart(seq, plans, sig, skip_kills)
+        if state is None:
             return True
-        # MEASURE pass: normal run under the watermark counter (the library's `measure`).
-        own, other_cards, peak = FP.measure(lambda: seq._run_single_device(skip_kills, None), seq.device_idx)
-        plans[sig] = ("MEASURED", own, 1)
-        seq.__dict__.setdefault("_replay_live_peak", {})[sig] = peak   # what the verify pass holds
-        # every OTHER card the run allocated on gets its own slab at recording (a held expert's card, S3): served from
-        # the sequence's card's slab, its tensors had addresses on the wrong card (an illegal access at replay)
-        seq.__dict__.setdefault("_replay_dev_hw", {})[sig] = other_cards
-        _mem_diag("post-measure")
-        return True
 
     # ("MEASURED", slab_bytes, attempt) — record this execution.
     _, slab_bytes, attempt = state

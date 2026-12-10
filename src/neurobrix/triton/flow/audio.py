@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from nbxtensor import Tensor
-from nbxtensor.memory import release_flow_memory
 from neurobrix.triton.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import neurobrix.kernels.torch_interop as _torch_interop
@@ -253,9 +252,12 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{comp_name}] Done in {elapsed:.0f}ms")
 
-        if not self.ctx.persistent_mode:
+        # Eager strategy (single_gpu) guarantees concurrent weight residency in VRAM;
+        # lazy strategies unload via _unload_component_weights (which already releases
+        # flow memory in executor.py, so a second release_flow_memory() is redundant).
+        _loading_mode = getattr(getattr(self.ctx, "plan", None), "loading_mode", "lazy")
+        if not self.ctx.persistent_mode and _loading_mode != "eager":
             self._unload_component_weights(comp_name)
-            release_flow_memory(self.ctx.primary_device)
 
     def _try_chunked_forward(self, comp_name: str) -> bool:
         """Run a fixed-length decoder in build-length chunks (triton-pure mirror of

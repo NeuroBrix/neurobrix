@@ -1023,7 +1023,7 @@
     4
    ],
    "src/neurobrix/triton/replay.py::maybe_run": [
-    187,
+    179,
     6
    ],
    "src/neurobrix/triton/replay.py::signature": [
