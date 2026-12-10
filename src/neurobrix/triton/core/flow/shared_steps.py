@@ -49,9 +49,9 @@ class AudioSteps:
 
 
 def is_nbx_value(val) -> bool:
-    """True when `val` is an `nbxtensor.Tensor`."""
-    from nbxtensor import Tensor
-    return isinstance(val, Tensor)
+    """True when `val` is an `nbxtensor.Tensor` (delegates to the Triton branch's single predicate)."""
+    from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import is_nbx_tensor
+    return is_nbx_tensor(val)
 
 
 def float32_host(value):
@@ -63,4 +63,4 @@ def float32_host(value):
         return value.to("float32").numpy()
     if isinstance(value, np.ndarray):
         return value
-    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.array(value)
+    return np.array(value)

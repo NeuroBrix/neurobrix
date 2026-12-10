@@ -360,8 +360,7 @@ def _is_tensor(val) -> bool:
 
 # The Triton dual_ar and tts_llm handlers' host read: an NBXTensor is read as float32 through its `.to()` method.
 def float32_host(value):
-    """`value` as a numpy array: an NBXTensor cast to float32 then read with `numpy()`, a numpy array as it is,
-    a torch Tensor via `.detach().cpu().numpy()`, or anything else via `np.array`."""
+    """Routed to the active branch's `float32_host` (`pytorch.core.flow.shared_steps` or `triton.core.flow.shared_steps`)."""
     return _branch_door.module("core", "flow.shared_steps").float32_host(value)
 
 
