@@ -11,6 +11,7 @@ from neurobrix.core.fusion.plan import (
 from neurobrix.core.optim.passes.fusion_horizontal import plan_fusion_horizontal
 from neurobrix.core.optim.passes.fusion_vertical import (
     LAYOUT_TRANSPARENT,
+    gelu_approximate,
     graph_output,
 )
 
@@ -112,9 +113,8 @@ def plan_horizontal(dag: Dict[str, Any]) -> List[HorizontalFusionGroup]:
 def _binary_attrs_clean(e_op: Dict[str, Any]) -> bool:
     attrs = e_op.get("attributes") or {}
     kwargs = attrs.get("kwargs") or {}
-    if any(k not in ("kwargs",) for k in attrs):
-        if set(attrs.keys()) - {"alpha", "kwargs"}:
-            return False
+    if set(attrs.keys()) - {"alpha", "kwargs"}:
+        return False
     if set(kwargs.keys()) - {"alpha"}:
         return False
     alpha = attrs.get("alpha", kwargs.get("alpha"))
@@ -148,11 +148,32 @@ def _binary_other_ready(
     return other
 
 
-def _gelu_approx(op: Dict[str, Any]) -> Optional[str]:
-    v = (op.get("attributes") or {}).get("approximate")
-    if isinstance(v, str):
-        return v if v in ("tanh", "none") else None
-    return "none" if v is None else None
+def _collect_pinned_tids(ops: Dict[str, Any]) -> set[str]:
+    """Collect tensor IDs pinned by custom:: contracts or in-place mutators."""
+    pinned: set[str] = set()
+
+    def collect_ids(node: Any) -> None:
+        if isinstance(node, dict):
+            tid = node.get("tensor_id")
+            if isinstance(tid, str):
+                pinned.add(tid)
+            for v in node.values():
+                collect_ids(v)
+        elif isinstance(node, list):
+            for v in node:
+                collect_ids(v)
+            if all(isinstance(x, str) for x in node):
+                pinned.update(x for x in node if "::" in x)
+
+    for op in ops.values():
+        op_type = str(op.get("op_type", ""))
+        if not op_type.startswith("aten::"):
+            pinned.update(op.get("input_tensor_ids") or ())
+            collect_ids(op.get("attributes", {}))
+        elif op_type.endswith("_"):
+            pinned.update(op.get("input_tensor_ids") or ())
+            pinned.update(op.get("output_tensor_ids") or ())
+    return pinned
 
 
 def _build_vertical_group(
@@ -164,15 +185,19 @@ def _build_vertical_group(
     hops: int,
     tensors: Dict[str, Any],
     graph_outputs: set[str],
+    pinned: set[str],
     producer_pos: Dict[str, int],
     pos_of_uid: Dict[str, int],
 ) -> Optional[VerticalFusionGroup]:
     nxt_type = nxt.get("op_type", "")
     e_outs = nxt.get("output_tensor_ids") or ()
-    if len(e_outs) != 1 or graph_output(e_outs[0], graph_outputs, tensors):
+    if len(e_outs) != 1 or graph_output(e_outs[0], graph_outputs, tensors) or e_outs[0] in pinned:
         return None
     if nxt_type in _UNARY_EPILOGUES:
-        approx = _gelu_approx(nxt) if nxt_type == "aten::gelu" else "none"
+        e_ins = nxt.get("input_tensor_ids") or ()
+        if len(e_ins) != 1:
+            return None
+        approx = gelu_approximate(nxt) if nxt_type == "aten::gelu" else "none"
         if approx is None:
             return None
         return VerticalFusionGroup(
@@ -199,6 +224,7 @@ def _walk_vertical_chain(
     ops: Dict[str, Any],
     tensors: Dict[str, Any],
     graph_outputs: set[str],
+    pinned: set[str],
     consumers: Dict[str, List[str]],
     producer_pos: Dict[str, int],
     pos_of_uid: Dict[str, int],
@@ -207,7 +233,7 @@ def _walk_vertical_chain(
     cur = ops[uid]
     for hops in range(_MAX_HOPS + 1):
         outs = cur.get("output_tensor_ids") or ()
-        if len(outs) != 1 or graph_output(outs[0], graph_outputs, tensors):
+        if len(outs) != 1 or graph_output(outs[0], graph_outputs, tensors) or outs[0] in pinned:
             return None
         cons = consumers.get(outs[0], ())
         if len(cons) != 1 or cons[0] in claimed or cons[0] not in ops:
@@ -217,7 +243,7 @@ def _walk_vertical_chain(
         if nxt_type in _UNARY_EPILOGUES or nxt_type in _BINARY_EPILOGUES:
             return _build_vertical_group(
                 uid, ops[uid]["op_type"], outs[0], nxt_uid, nxt, hops,
-                tensors, graph_outputs, producer_pos, pos_of_uid,
+                tensors, graph_outputs, pinned, producer_pos, pos_of_uid,
             )
         if nxt_type not in LAYOUT_TRANSPARENT:
             return None
@@ -231,6 +257,7 @@ def plan_vertical(dag: Dict[str, Any]) -> List[VerticalFusionGroup]:
     tensors = dag.get("tensors") or {}
     order = dag.get("execution_order") or []
     graph_outputs = set(dag.get("output_tensor_ids") or ())
+    pinned = _collect_pinned_tids(ops)
     consumers, producer_pos = _build_consumers_and_producers(dag)
     pos_of_uid = {uid: i for i, uid in enumerate(order)}
     groups: List[VerticalFusionGroup] = []
@@ -240,7 +267,7 @@ def plan_vertical(dag: Dict[str, Any]) -> List[VerticalFusionGroup]:
         if op is None or uid in claimed or op.get("op_type") not in _VERTICAL_ANCHORS:
             continue
         grp = _walk_vertical_chain(
-            uid, ops, tensors, graph_outputs, consumers, producer_pos, pos_of_uid, claimed
+            uid, ops, tensors, graph_outputs, pinned, consumers, producer_pos, pos_of_uid, claimed
         )
         if grp is not None:
             groups.append(grp)

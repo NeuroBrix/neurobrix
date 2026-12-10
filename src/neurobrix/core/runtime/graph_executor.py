@@ -1084,6 +1084,15 @@ class GraphExecutor:
         # concatenating the group's constant weights once at bind and
         # reading column bands of one wider mm. Runs AFTER cse so the
         # sibling sources are already canonicalised.
+        # fusion_vertical (Phase 3): OPT-IN (NBX_OPTIM_FUSION_VERTICAL=1)
+        # until its full-zoo byte gate passes. Planner only annotates
+        # (dag["_optim_fusion_vertical"]); the triton engine lowers at
+        # compile Phase -0.28, the compiled engine ignores (D2-legit),
+        # sequential paths are oracles and never lower annotations.
+        # Planning vertical fusion here (before const_fold planning) is
+        # safe because plan_vertical only annotates without rewriting ops
+        # and const_fold only folds parameter-only subgraphs, never
+        # activation-carrying mm/addmm anchors or their unary epilogues.
         from neurobrix.core.fusion import FusionEngine
         _fp = FusionEngine().plan(self._dag)
         if _fp.applied_horizontal_removed or _fp.vertical or _fp.patterns:
@@ -1112,13 +1121,6 @@ class GraphExecutor:
         # State engine step 4: the inputs the container declares invariant for this component (topology.json `state`,
         # kind `invariant`), stamped on the dag for both engines' sequences to plan from at compile.
         self._stamp_invariant_inputs()
-
-        # fusion_vertical (Phase 3): OPT-IN (NBX_OPTIM_FUSION_VERTICAL=1)
-        # until its full-zoo byte gate passes. Planner only annotates
-        # (dag["_optim_fusion_vertical"]); the triton engine lowers at
-        # compile Phase -0.28, the compiled engine ignores (D2-legit),
-        # sequential paths are oracles and never lower annotations.
-
 
         # dead_code (Phase 3, rung 4): OPT-IN (NBX_OPTIM_DEAD_CODE=1).
         # The ENGINE-side counterpart of R19's build-side prune, and not

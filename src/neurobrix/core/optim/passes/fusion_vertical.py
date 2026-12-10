@@ -73,7 +73,7 @@ def graph_output(tid: str, graph_outputs, tensors) -> bool:
     t = tensors.get(tid)
     return bool(t and t.get("is_output"))
 
-def _gelu_approximate(op: dict) -> str | None:
+def gelu_approximate(op: dict) -> str | None:
     """Parse aten::gelu's `approximate` attribute across the observed
     build encodings: plain attr key, kwargs scalar dict, args scan.
 
@@ -204,7 +204,7 @@ def plan_fusion_vertical(dag: dict) -> dict | None:
         e_op = ops[epilogue_uid]
         gelu_tanh = False
         if e_op["op_type"] == "aten::gelu":
-            approx = _gelu_approximate(e_op)
+            approx = gelu_approximate(e_op)
             if approx is None:
                 continue  # fail-closed: unparseable approximate = skip
             gelu_tanh = approx == "tanh"

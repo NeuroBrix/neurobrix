@@ -1,6 +1,8 @@
 """Pure-Python contract tests for `neurobrix.core.fusion` (torch-free)."""
 from __future__ import annotations
 
+import copy
+
 from neurobrix.core.fusion import FUSION_PLAN_KEY, FUSION_REGISTRY, FusionEngine, FusionPlan
 
 
@@ -114,3 +116,66 @@ def test_fusion_engine_plans_horizontal_addmm_siblings():
     assert len(fp.horizontal) == 1
     assert fp.horizontal[0].op_type == "aten::addmm"
     assert fp.horizontal[0].op_uids == ("a1", "a2")
+
+
+def test_vertical_planner_parses_gelu_kwargs_and_rejects_unknown_approx():
+    dag_tanh = {
+        "tensors": {
+            "a": {"shape": [4, 8]},
+            "b": {"shape": [8, 8], "is_parameter": True},
+            "m_out": {"shape": [4, 8]},
+            "g_out": {"shape": [4, 8], "is_output": True},
+        },
+        "ops": {
+            "op_mm": {"op_type": "aten::mm", "input_tensor_ids": ["a", "b"], "output_tensor_ids": ["m_out"]},
+            "op_gelu": {
+                "op_type": "aten::gelu",
+                "input_tensor_ids": ["m_out"],
+                "output_tensor_ids": ["g_out"],
+                "attributes": {"kwargs": {"approximate": {"value": "tanh"}}},
+            },
+        },
+        "execution_order": ["op_mm", "op_gelu"],
+        "output_tensor_ids": ["g_out"],
+    }
+    # Make g_out non-output so vertical fusion is allowed
+    dag_tanh["tensors"]["g_out"]["is_output"] = False
+    dag_tanh["output_tensor_ids"] = ["final"]
+    dag_tanh["tensors"]["final"] = {"shape": [4, 8], "is_output": True}
+    dag_tanh["ops"]["op_tail"] = {"op_type": "aten::neg", "input_tensor_ids": ["g_out"], "output_tensor_ids": ["final"]}
+    dag_tanh["execution_order"].append("op_tail")
+
+    fp = FusionEngine().plan(dag_tanh, env={"NBX_OPTIM_FUSION_VERTICAL": "1"}, apply_horizontal=False)
+    assert len(fp.vertical) == 1
+    assert fp.vertical[0].gelu_tanh is True
+    assert dag_tanh["_optim_fusion_vertical"]["groups"][0]["gelu_tanh"] is True
+
+    dag_bad = copy.deepcopy(dag_tanh)
+    dag_bad["ops"]["op_gelu"]["attributes"] = {"kwargs": {"approximate": {"value": "bogus"}}}
+    dag_bad.pop("_optim_fusion_vertical", None)
+    fp_bad = FusionEngine().plan(dag_bad, env={"NBX_OPTIM_FUSION_VERTICAL": "1"}, apply_horizontal=False)
+    assert fp_bad.vertical == []
+    assert "_optim_fusion_vertical" not in dag_bad
+
+
+def test_vertical_planner_refuses_inplace_mutated_epilogue_output():
+    dag = {
+        "tensors": {
+            "a": {"shape": [4, 8]},
+            "b": {"shape": [8, 8], "is_parameter": True},
+            "c": {"shape": [4, 8]},
+            "m_out": {"shape": [4, 8]},
+            "g_out": {"shape": [4, 8]},
+            "mut_out": {"shape": [4, 8], "is_output": True},
+        },
+        "ops": {
+            "op_mm": {"op_type": "aten::mm", "input_tensor_ids": ["a", "b"], "output_tensor_ids": ["m_out"]},
+            "op_gelu": {"op_type": "aten::gelu", "input_tensor_ids": ["m_out"], "output_tensor_ids": ["g_out"]},
+            "op_inplace": {"op_type": "aten::add_", "input_tensor_ids": ["g_out", "c"], "output_tensor_ids": ["mut_out"]},
+        },
+        "execution_order": ["op_mm", "op_gelu", "op_inplace"],
+        "output_tensor_ids": ["mut_out"],
+    }
+    fp = FusionEngine().plan(dag, env={"NBX_OPTIM_FUSION_VERTICAL": "1"}, apply_horizontal=False)
+    assert fp.vertical == []
+    assert "_optim_fusion_vertical" not in dag

@@ -1,7 +1,6 @@
 """`FusionEngine` — unified pure-Python fusion planner attached to the DAG."""
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, Mapping, Optional
 
 from neurobrix.core.fusion.plan import FUSION_PLAN_KEY, FusionPlan
@@ -17,9 +16,10 @@ from neurobrix.core.optim.passes.fusion_horizontal import (
     apply_fusion_horizontal,
     plan_fusion_horizontal,
 )
-from neurobrix.core.optim.passes.fusion_vertical import PLAN_KEY as _FV_KEY
-
-_log = logging.getLogger(__name__)
+from neurobrix.core.optim.passes.fusion_vertical import (
+    PLAN_KEY as _FV_KEY,
+    plan_fusion_vertical,
+)
 
 
 class FusionEngine:
@@ -48,19 +48,9 @@ class FusionEngine:
 
         if self._registry.is_enabled("fusion_vertical", env):
             fp.vertical = plan_vertical(dag)
-            compat = [
-                {
-                    "anchor_uid": g.anchor_uid,
-                    "epilogue_uid": g.epilogue_uid,
-                    "epilogue": g.epilogue,
-                    "gelu_tanh": g.gelu_tanh,
-                    "via_hops": g.via_hops,
-                }
-                for g in fp.vertical
-                if g.anchor_op_type in ("aten::mm", "aten::addmm") and g.epilogue in ("silu", "gelu")
-            ]
-            if compat:
-                dag[_FV_KEY] = {"pass": "fusion_vertical", "groups": compat}
+            fv_compat = plan_fusion_vertical(dag)
+            if fv_compat:
+                dag[_FV_KEY] = fv_compat
 
         if self._registry.is_enabled("swiglu", env):
             fp.patterns.extend(plan_swiglu(dag))
