@@ -97,7 +97,9 @@ _SAVED_INPUTS: set = set()
 def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> None:
     """NBX_SAVE_INPUTS=<component>:<dir>[,<component>:<dir>]: the FIRST call's inputs of that component
     saved whole as .npy — a hand-off instrument (2026-09-28: one latent, the VAE's input of a
-    generated run, compared between engines on disk). NBXTensor via `.numpy()`, torch.Tensor through
+    Triton run at 3072x4096, decoded by the vendor's own autoencoder on another machine; the
+    per-op dump keeps norms and heads only). Both modes, one path: a torch tensor through the
+    PyTorch branch's `host_array` (bf16 upcast to float32, since numpy has no bf16), an NBXTensor through
     `.numpy()` (bf16 arrives as 2-byte void bits: saved as uint16 beside a float32 copy). Off
     unless the variable names this component. Never raises into the run: a failure is said."""
     spec = os.environ.get("NBX_SAVE_INPUTS")
@@ -110,25 +112,30 @@ def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> 
     _SAVED_INPUTS.add((component, mode))
     import numpy as np
     os.makedirs(out, exist_ok=True)
+    try:
+        torch_mod = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled")
+    except (ImportError, _branch_door.BranchNotInstalled):
+        torch_mod = None
     for name, t in (inputs or {}).items():
         try:
-            safe = re.sub(r'[\/.:<>"|?*]', "_", str(name))      # no character a file name refuses on any OS
-            if isinstance(t, np.ndarray):
-                np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), t)
-            elif mode in _branch_door.PYTORCH_MODES:
-                torch_mod = _branch_door.module("core", "runtime.graph_executor_torch", mode=mode)
-                if torch_mod.is_torch_value(t):
-                    host = torch_mod.host_array(t)
-                    np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
-                else:
-                    continue
-            else:
-                bf16_u16, host = _branch_door.module("core", "runtime.graph_executor_triton", mode=mode).save_host_arrays(t)
+            safe = re.sub(r'[\\/.:<>"|?*]', "_", str(name))      # no character a file name refuses on any OS
+            if torch_mod is not None and torch_mod.is_torch_value(t):
+                host = torch_mod.host_array(t)
+                np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
+            elif hasattr(t, "numpy"):
+                bf16_u16, host = _branch_door.module(
+                    "core", "runtime.graph_executor_triton",
+                    mode=mode if mode in _branch_door.TRITON_MODES else "triton",
+                ).save_host_arrays(t)
                 if host is None:
                     continue
                 if bf16_u16 is not None:
                     np.save(os.path.join(out, f"{component}.{mode}.{safe}.bf16bits.npy"), bf16_u16)
                 np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
+            elif isinstance(t, np.ndarray):
+                np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), t)
+            else:
+                continue
             _log.debug(f"[save-inputs] {component} ({mode}) {name}: {getattr(t, 'shape', '?')} saved under {out}")
         except Exception as exc:                                       # noqa: BLE001
             _log.debug(f"[save-inputs] {component} ({mode}) {name}: NOT saved ({type(exc).__name__}: {exc})")
@@ -141,8 +148,8 @@ def _left_after_release(device, mode) -> str:
     from neurobrix.core.device_utils import device_sync
     if dev:
         device_sync(dev)
-    if str(mode or "").startswith("triton"):
-        return _branch_door.module("core", "runtime.graph_executor_triton", mode="triton").left_after_release(dev)
+    if mode in _branch_door.TRITON_MODES:
+        return _branch_door.module("core", "runtime.graph_executor_triton", mode=mode).left_after_release(dev)
     from neurobrix.core.device_utils import device_allocator_figures
     f = device_allocator_figures(dev or None)
     if "allocated_mb" not in f:
@@ -156,8 +163,8 @@ def _cuda_peak_since_load(device, mode, window=None) -> str:
     Triton branch ', held at most N MB from the driver since its load' — the device allocator's window the load opened
     (`window`: (device index, token), `DeviceAllocator.open_window`), live and pooled bytes, the figure Prism prices a
     component's weights and held activations against; '' elsewhere (MPS keeps no peak)."""
-    if str(mode or "").startswith("triton"):
-        return _branch_door.module("core", "runtime.graph_executor_triton", mode="triton").cuda_peak_since_load(window)
+    if mode in _branch_door.TRITON_MODES:
+        return _branch_door.module("core", "runtime.graph_executor_triton", mode=mode).cuda_peak_since_load(window)
     from neurobrix.core.device_utils import device_allocator_figures
     f = device_allocator_figures(str(device or "") or None)
     return f", peak allocated since its load {f['peak_allocated_mb']:.0f} MB" if "peak_allocated_mb" in f else ""
@@ -645,9 +652,18 @@ class GraphExecutor:
             # branch (cast + placed exactly as before), NBXTensor on the
             # Triton branch — no torch on that path (R33).
             def _maybe_to_nbx(t):
-                if self.mode not in ("triton", "triton_sequential"):
+                import numpy as np
+                if self.mode not in _branch_door.TRITON_MODES:
                     return self._torch_side().array_to_engine(self, t)
-                return self._triton_side().array_to_engine(self, t)
+                if isinstance(t, np.ndarray):
+                    return self._triton_side().array_to_engine(self, t)
+                try:
+                    torch_mod = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled")
+                except (ImportError, _branch_door.BranchNotInstalled):
+                    torch_mod = None
+                if torch_mod is not None and torch_mod.is_torch_value(t):
+                    return self._triton_side().array_to_engine(self, torch_mod.host_array(t), from_torch_host=True)
+                return t
             self._maybe_to_nbx = _maybe_to_nbx
 
         if self._runtime_height is None or self._runtime_width is None:
@@ -1306,12 +1322,11 @@ class GraphExecutor:
 
     def _triton_side(self, path: str = "core.runtime.graph_executor_triton"):
         """The Triton branch's module `neurobrix.triton.<path>` for this executor's mode, through the branch door."""
-        mode = getattr(self, "mode", None)
-        if mode is not None and mode not in _branch_door.TRITON_MODES:
+        if self.mode not in _branch_door.TRITON_MODES:
             raise RuntimeError(f"ZERO FALLBACK: the executor's triton path ({path}) is the Triton branch's (modes "
-                               f"{sorted(_branch_door.TRITON_MODES)}); mode {mode!r} runs the PyTorch branch")
+                               f"{sorted(_branch_door.TRITON_MODES)}); mode {self.mode!r} runs the PyTorch branch")
         brick, _, sub = path.partition(".")
-        return _branch_door.module(brick, sub, mode=mode or "triton")
+        return _branch_door.module(brick, sub, mode=self.mode)
 
     def _should_enable_amp(self) -> bool:
         """Determine whether AMP should be enabled for this component.
@@ -1814,7 +1829,12 @@ class GraphExecutor:
         return keep, taken
 
     def _krsc_loader_keys(self, loader_keys) -> Optional[set]:
-        return _branch_door.module("core", "runtime.graph_executor_triton", mode="triton")._krsc_loader_keys(self, loader_keys)
+        mode = getattr(self, "mode", None)
+        if mode is not None and mode not in _branch_door.TRITON_MODES:
+            raise RuntimeError(f"ZERO FALLBACK: _krsc_loader_keys is for the Triton branch; mode {mode!r}")
+        return _branch_door.module(
+            "core", "runtime.graph_executor_triton", mode=mode or "triton"
+        )._krsc_loader_keys(self, loader_keys)
 
     def _graph_param_names(self) -> set:
         """Every parameter and buffer the graph names — the set the
@@ -2017,14 +2037,10 @@ class GraphExecutor:
         """Load weights as NBXTensor (triton mode). Zero torch."""
         return self._triton_side()._load_weights_triton(self, nbx_path, component, shard_map, only=only)
 
-        # Computable buffers + handler prep now live in load_weights() so
-        # both native and triton paths run them. See shared post-dispatch
-        # block above.
-
-    def _bind_fp32_constants(self) -> None:
-        if self.mode not in ("triton", "triton_sequential"):
+    def _bind_fp32_constants(self, narrow=None, islands=None, names=None) -> None:
+        if self.mode not in _branch_door.TRITON_MODES:
             return
-        return self._triton_side()._bind_fp32_constants(self)
+        return self._triton_side()._bind_fp32_constants(self, narrow=narrow, islands=islands, names=names)
 
     def _reconcile_weight_keys(self) -> None:
         """Reconcile weight dict keys with graph param names.
@@ -2275,11 +2291,11 @@ class GraphExecutor:
     def _triton_stores_fp64(self) -> bool:
         return self._triton_side()._triton_stores_fp64(self)
 
-    def _load_constant_triton(self, tdata: dict, weight_name: str, b64_data: str) -> None:
-        return self._triton_side()._load_constant_triton(self, tdata, weight_name, b64_data)
+    def _load_constant_triton(self, b64_data: str, weight_name: str, tdata: dict) -> None:
+        return self._triton_side()._load_constant_triton(self, b64_data, weight_name, tdata)
 
-    def _decode_constant_triton(self, tdata: dict, weight_name: str, b64_data: str):
-        return self._triton_side()._decode_constant_triton(self, tdata, weight_name, b64_data)
+    def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
+        return self._triton_side()._decode_constant_triton(self, b64_data, weight_name, tdata)
 
     # =========================================================================
     # Execution: run() and helpers
@@ -2422,7 +2438,12 @@ class GraphExecutor:
         return self._triton_side()._resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher=dispatcher, slot=slot)
 
     def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
-        return self._triton_side()._execute_moe_fused_triton_sequential(self, attrs, store)
+        mode = getattr(self, "mode", None)
+        if mode is not None and mode not in _branch_door.TRITON_MODES:
+            raise RuntimeError(f"ZERO FALLBACK: _execute_moe_fused_triton_sequential is for the Triton branch; mode {mode!r}")
+        return _branch_door.module(
+            "core", "runtime.graph_executor_triton", mode=mode or "triton_sequential"
+        )._execute_moe_fused_triton_sequential(self, attrs, store)
 
     def register_triton_interceptors(self, interceptors: Dict[str, Any]):
         """Store interceptors to apply when triton sequence is compiled."""
@@ -2858,9 +2879,29 @@ class GraphExecutor:
                         self._seq_constant_originals_native[memo] = extended
 
     def _value_fingerprint(self, t):
-        if self.mode in _branch_door.PYTORCH_MODES:
-            return self._torch_side().value_fingerprint(t)
-        return self._triton_side().value_fingerprint(t)
+        """Sample 5 values from a tensor (torch.Tensor or NBXTensor) at
+        fixed flat positions [0, n//4, n//2, 3n//4, n-1] for sequential
+        vs triton_sequential value diff. Returns a compact string. For
+        large tensors, samples via per-scalar copy_d2h to avoid full
+        tensor materialization on host. Tuple outputs sample first
+        element only. Non-float dtypes return "ints".
+        P-SANA-4KPX-RUNTIME 2026-05-07."""
+        if t is None:
+            return "None"
+        if isinstance(t, tuple):
+            t = t[0] if t else None
+            if t is None:
+                return "tuple_empty"
+        try:
+            res = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled").value_fingerprint(t)
+            if res is not None:
+                return res
+        except (ImportError, _branch_door.BranchNotInstalled):
+            pass
+        res = _branch_door.module("core", "runtime.graph_executor_triton", mode="triton").value_fingerprint(t)
+        if res is not None:
+            return res
+        return f"unknown:{type(t).__name__}"
 
     def _execute_all_ops(self) -> None:
         """
@@ -3662,7 +3703,7 @@ class GraphExecutor:
         executors each kept a whole chunk's tensors (CogVideoX-5b-I2V's VAE: 8.3 GB held after its first chunk)."""
         if self._compiled_seq is not None:
             self._compiled_seq.drop_slots(weights=False)
-        if self.mode in ("triton", "triton_sequential"):
+        if self.mode in _branch_door.TRITON_MODES:
             self._triton_side().end_triton_run_tensors(self)
         # the run's context and its resolver hold the run's tensor store (its outputs included), and the Triton
         # sequential path its captured tensors

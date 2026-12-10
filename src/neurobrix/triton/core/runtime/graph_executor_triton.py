@@ -29,13 +29,8 @@ _log = logging.getLogger("neurobrix.core.runtime.graph_executor")
 
 
 def save_host_arrays(t: Any) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
-    """Convert an NBXTensor (or detached tensor) to `(bf16_uint16_or_None, float_or_native_ndarray)` for
+    """Convert an NBXTensor (or numpy-like array) to `(bf16_uint16_or_None, float_or_native_ndarray)` for
     `NBX_SAVE_INPUTS`. Returns `(None, None)` when `t` has no `.numpy()`."""
-    if hasattr(t, "detach") and hasattr(t, "cpu"):
-        dt = t.detach()
-        if "bfloat16" in str(getattr(dt, "dtype", "")) and hasattr(dt, "float"):
-            dt = dt.float()
-        return None, np.asarray(dt.cpu().numpy())
     if not hasattr(t, "numpy"):
         return None, None
     host = np.asarray(t.numpy())
@@ -60,22 +55,22 @@ def cuda_peak_since_load(window) -> str:
             + (f" ({start / 2**20:.0f} MB of it held before)" if start else ""))
 
 
-def array_to_engine(self, t: Any) -> Any:
+def array_to_engine(self, t: Any, *, from_torch_host: bool = False) -> Any:
     if isinstance(t, np.ndarray):
-        return Tensor.from_numpy_as(t, str(self.dtype), device=parse_device_idx(self.device))
-    if isinstance(t, Tensor):
-        return t
-    if hasattr(t, "detach"):
-        return Tensor.from_numpy(t.detach().cpu().numpy(), device=parse_device_idx(self.device))
+        if from_torch_host:
+            return Tensor.from_numpy(t, device=parse_device_idx(self.device))
+        return Tensor.from_numpy_as(t, str(self.dtype), device=parse_device_idx(self.device))  # at the compute dtype; a float64 formula narrowed on the host
     return t
 
 
 def interpolate_pos_embed(self, built_embed, built_grid: tuple, runtime_grid: tuple, embed_dim: int, runtime_seq: int):
+    # The Triton branch interpolates with the house bilinear kernel
+    # on an NBXTensor (R33): [1, D, gh, gw] fp32 → [1, D, gh', gw'].
     built_grid_h, built_grid_w = built_grid
     runtime_grid_h, runtime_grid_w = runtime_grid
     if isinstance(built_embed, np.ndarray):
         src_np = built_embed
-    else:
+    else:  # a loaded NBXTensor weight
         src_np = (built_embed.to(DType.float32)
                   if built_embed.nbx_dtype != DType.float32 else built_embed).numpy()
     src_np = np.ascontiguousarray(
@@ -92,13 +87,7 @@ def held_as_quantized(key: str, weights: dict) -> Optional[str]:
     return name if name is not None and name in weights else None
 
 
-def value_fingerprint(t: Any) -> str:
-    if t is None:
-        return "None"
-    if isinstance(t, tuple):
-        t = t[0] if t else None
-        if t is None:
-            return "tuple_empty"
+def value_fingerprint(t: Any) -> Optional[str]:
     try:
         if isinstance(t, Tensor):
             n = t.numel()
@@ -106,11 +95,13 @@ def value_fingerprint(t: Any) -> str:
                 return "empty"
             if t.dtype not in (DType.float32, DType.float16, DType.bfloat16):
                 return f"int_dtype={t.dtype}"
+            # Five interior positions (the last element read inconsistently across deterministic runs), each
+            # element read alone at its row-major position, as torch's flatten()[i] (P-SANA-4KPX-RUNTIME).
             samples = inspection.values_at(t, (0, n // 8, n // 4, n // 2, 3 * n // 4))
             return f"[{','.join(f'{s:.4g}' for s in samples)}]"
     except Exception as _e:
         return f"ERR_nbx:{_e}"
-    return f"unknown:{type(t).__name__}"
+    return None
 
 
 def accumulation_dtype(self, dtype):
@@ -127,7 +118,7 @@ def end_triton_run_tensors(self) -> None:
     """Release per-request arena slots held by `self._triton_seq.slot_store`, if any."""
     seq = getattr(self, "_triton_seq", None)
     if seq is not None and seq.slot_store is not None:
-        _nbx_memory.end_store_request(seq.slot_store)
+        _nbx_memory.end_store_request(seq.slot_store)       # the library decides what a request leaves
 
 
 def release_triton_store(self) -> None:
@@ -139,7 +130,7 @@ def release_triton_store(self) -> None:
 
 def drop_triton_sequence(self) -> None:
     from neurobrix.triton.replay import retire_sequence_plans
-    _nbx_memory.release_store(self._triton_seq.slot_store)
+    _nbx_memory.release_store(self._triton_seq.slot_store)  # the Triton branch's device (R34: never a PyTorch run's)
     retire_sequence_plans(self._triton_seq)
     self._triton_seq = None
 
@@ -708,6 +699,8 @@ def _run_triton_sequential(self, input_map: dict, device_idx: int,
         self._seq_dump_pass = getattr(self, "_seq_dump_pass", -1) + 1
     del skip_kills  # unused, kept for signature parity
     from neurobrix.triton.sequential import TritonSequentialDispatcher
+    # Precision contract of THIS component for the triton-sequential
+    # engine: the same resolver as the compiled and triton paths, flag
     # only — no per-op island in that dispatcher yet, so the contract is
     # taken only when the record needs none (D-PRECISION-CONTRACT-TRITON-PARITY).
     _seq_safe, _seq_pins, _seq_narrow = self.precision_contract(
@@ -869,7 +862,6 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
     # stage's weight device before the op runs. Starts on the component's
     # primary device. See the per-op transfer block below.
     _seq_current_dev = device_idx
-    _needs_move_dt, _xfer_dt = needs_move, transfer_tensor
 
     _type_interceptors = getattr(self, "_pending_triton_interceptors", None) or {}
     for op_idx, op_uid in enumerate(exec_order):
@@ -935,12 +927,12 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
             _target_dev = _seq_current_dev
         for _i_a, _a in enumerate(resolved_args):
             if isinstance(_a, Tensor):
-                if _needs_move_dt(_a, _target_dev):
-                    resolved_args[_i_a] = _xfer_dt(_a, _target_dev)
+                if needs_move(_a, _target_dev):
+                    resolved_args[_i_a] = transfer_tensor(_a, _target_dev)
             elif isinstance(_a, (list, tuple)):
                 _new = [
-                    _xfer_dt(_x, _target_dev)
-                    if isinstance(_x, Tensor) and _needs_move_dt(_x, _target_dev)
+                    transfer_tensor(_x, _target_dev)
+                    if isinstance(_x, Tensor) and needs_move(_x, _target_dev)
                     else _x for _x in _a]
                 resolved_args[_i_a] = type(_a)(_new)
         if _target_dev != _seq_current_dev:
@@ -1126,7 +1118,6 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
         _fp_path_sq = os.environ.get("NBX_OP_FINGERPRINT", "")
         if _fp_path_sq and output_tids:
             try:
-                _inspection_sq = inspection
                 from neurobrix.core.runtime.fingerprint import hashed_span as _span_sq
                 _fp_max_sq = int(
                     os.environ.get("NBX_OP_FINGERPRINT_MAX", "0"))
@@ -1151,7 +1142,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                         "op_type": op_type, "tid": _ot,
                         "shape": list(_t.shape), "dtype": str(_t.dtype),
                         "nbytes": _nb, "hashed": _hb,
-                        "sha": _inspection_sq.digest(_t, "sha256", _hb)})
+                        "sha": inspection.digest(_t, "sha256", _hb)})
                 with open(_fp_path_sq, "a", encoding="utf-8") as _f_sq:
                     for _r in _recs_sq:
                         json.dump(_r, _f_sq)

@@ -56,10 +56,11 @@ def test_every_engine_frees_by_the_one_rule():
     """A door, not a census: each engine's liveness method calls the shared rule and keeps no loop
     of its own over the outputs (the dead-output rule written a fifth time is the defect)."""
     from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
     from neurobrix.triton.core.runtime import graph_executor_triton as GE_T
     from neurobrix.triton.sequence import TritonSequence
     for fn in (CompiledSequence._compute_liveness, TritonSequence._compute_liveness):
         src = inspect.getsource(fn)
         assert "_liveness.last_uses(" in src and '.get("output_tensor_ids"' not in src, fn.__qualname__
-    src = inspect.getsource(GE_T._run_triton_sequential_ops)
+    src = inspect.getsource(GraphExecutor) + inspect.getsource(GE_T._run_triton_sequential_ops)
     assert src.count("_liveness.last_uses(") == 1 and "_collect_arg_tids" not in src
