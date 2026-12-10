@@ -16,7 +16,6 @@ import numpy as np
 import pytest
 
 from nbxtensor.nn.functional import l2_normalize, pool_hidden
-from neurobrix.core.runtime import output_dispatch as D
 from neurobrix.pytorch.core.runtime import output_dispatch as D_PYTORCH   # torch tensors: the PyTorch branch's boundary
 from neurobrix.triton.core.runtime import output_dispatch as D_TRITON     # library tensors: the Triton branch's boundary
 
@@ -34,7 +33,7 @@ DECL = {"output": "encoder.last_hidden_state", "mask": "global.attention_mask", 
 
 @pytest.mark.parametrize("pooling", ["mean", "cls", "last"])
 def test_the_container_s_pooling_is_applied(pooling):
-    out = D.extract_embeddings({DECL["output"]: HIDDEN, DECL["mask"]: MASK}, _executor({**DECL, "pooling": pooling}))
+    out = D_PYTORCH.extract_embeddings({DECL["output"]: HIDDEN, DECL["mask"]: MASK}, _executor({**DECL, "pooling": pooling}))
     assert np.allclose(out["embeddings"], l2_normalize(pool_hidden(HIDDEN, MASK, pooling)))
     assert out["dimension"] == 3 and out["tokens"] == 3
 
@@ -54,7 +53,7 @@ def test_a_torch_hidden_state_is_read_as_the_compiled_engine_leaves_it():
 ])
 def test_refused_by_name(decl, outputs, match):
     with pytest.raises(RuntimeError, match=match):
-        D.extract_embeddings(outputs, _executor(decl))
+        D_PYTORCH.extract_embeddings(outputs, _executor(decl))
 
 
 def _door(monkeypatch, family="embedding", result=None):

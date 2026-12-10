@@ -56,7 +56,7 @@ import json, os, sys, types
 from pathlib import Path
 model, cache = sys.argv[1], Path(sys.argv[2])
 import neurobrix.core.runtime.loader as L
-import neurobrix.core.runtime.executor as E
+import neurobrix.pytorch.core.runtime.executor as E
 
 class _Loader:                      # the container's manifest, no weight read: the failure under test is at execution
     def load(self, path):

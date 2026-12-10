@@ -71,7 +71,8 @@ class _Fake:
 
 
 def test_the_executor_runs_the_items_group_by_group_and_joins_them_in_order():
-    from neurobrix.core.runtime.executor import RuntimeExecutor as Executor
+    from neurobrix import branch_door as _branch_door
+    Executor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     fake = _Fake()
     x = torch.arange(4 * 3, dtype=torch.float32).view(4, 3)
     mask = torch.ones(1, 3)
@@ -93,7 +94,8 @@ def _cuda() -> bool:
 
 @pytest.mark.skipif(not _cuda(), reason="the Triton kind lives on a card")
 def test_the_join_is_the_run_s_own_tensor_kind():
-    from neurobrix.core.runtime.executor import RuntimeExecutor as Executor
+    from neurobrix import branch_door as _branch_door
+    Executor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     from nbxtensor import Tensor
     fake = _Fake()
     x = Tensor.from_numpy(torch.arange(2 * 3, dtype=torch.float32).view(2, 3).numpy()).to_cuda()

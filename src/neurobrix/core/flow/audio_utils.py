@@ -8,7 +8,7 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import logging
 log = logging.getLogger(__name__)
@@ -178,10 +178,3 @@ def requested_voice(engine, available) -> str:
         f"declares none as its default (`voice` is absent from "
         f"runtime/defaults.json, where `phoneme_lang` is present). Choose one "
         f"with --speaker: {', '.join(available)}.")
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.flow.audio_utils, neurobrix.triton.core.flow.audio_utils),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)
