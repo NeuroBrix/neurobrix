@@ -38,7 +38,7 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
             "component_name": f"v100_probe_{op_type.split('::')[-1]}",
             "tensors": {
                 "a": {"shape": [8, 16], "dtype": "float16"},
-                "w": {"shape": [16, 16], "dtype": "float16", "is_parameter": True, "weight_name": "w"},
+                "w": {"shape": [16, 16], "dtype": "float16"},
                 "m": {"shape": [8, 16], "dtype": "float16"},
                 "e": {"shape": [8, 16], "dtype": "float16"},
                 "out": {"shape": [8, 16], "dtype": "float16", "is_output": True},
@@ -71,8 +71,10 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
         dag_off = copy.deepcopy(base_dag)
         seq_off = TritonSequence(dag_off, device_idx=0, compute_dtype=DType.float16, stores_fp64=True)
         seq_off.compile()
-        seq_off.bind_weights({"w": nbxtensor.from_numpy(w_np).to("cuda")})
-        seq_off.bind_inputs({"a": nbxtensor.from_numpy(a_np).to("cuda")})
+        seq_off.bind_inputs({
+            "a": nbxtensor.from_numpy(a_np).to("cuda"),
+            "w": nbxtensor.from_numpy(w_np).to("cuda"),
+        })
         out_off = seq_off.run()["out"].numpy()
 
         # Fused (vertical plan attached)
@@ -83,8 +85,10 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
         seq_on = TritonSequence(dag_on, device_idx=0, compute_dtype=DType.float16, stores_fp64=True)
         seq_on.compile()
         assert dag_on["ops"]["mm"]["op_type"] == "custom::mm_epilogue"
-        seq_on.bind_weights({"w": nbxtensor.from_numpy(w_np).to("cuda")})
-        seq_on.bind_inputs({"a": nbxtensor.from_numpy(a_np).to("cuda")})
+        seq_on.bind_inputs({
+            "a": nbxtensor.from_numpy(a_np).to("cuda"),
+            "w": nbxtensor.from_numpy(w_np).to("cuda"),
+        })
         out_on = seq_on.run()["out"].numpy()
 
         np.testing.assert_array_equal(out_on, out_off)
@@ -123,9 +127,8 @@ def test_v100_unseeded_rng_replay_draws_distinct_noise(monkeypatch):
     # Drive MEASURE -> RECORD -> VERIFY -> REPLAY x2
     draws = []
     for _ in range(5):
-        if not replay.maybe_run(seq, False, lambda: seq.run()):
-            seq.run()
-        draws.append(seq._arena[seq._tid_to_slot["out"]].numpy().copy())
+        out = seq.run()["out"]
+        draws.append(out.numpy().copy())
 
     assert isinstance(seq._replay_plans[sig], replay.FrozenPlan)
     assert not np.array_equal(draws[-2], draws[-1])
