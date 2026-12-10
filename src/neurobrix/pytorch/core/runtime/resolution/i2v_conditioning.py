@@ -25,7 +25,7 @@ from typing import Any, Optional
 import torch
 from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 — the facts both branches read
     vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
-from neurobrix.core.runtime.resolution.i2v_conditioning import log  # this file's pure names: one object, shared state
+from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR, log  # noqa: F401  # this file's pure names: one object, shared state
 
 
 def _target_latent_frames(ctx: Any) -> Optional[int]:
