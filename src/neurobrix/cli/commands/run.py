@@ -927,7 +927,12 @@ def _execute(executor, inputs, args):
     (nbxtensor.profile.kernel_times), its table printed (and written as JSON to the path given)."""
     if getattr(args, "profile_kernels", None) is None:
         return executor.execute(inputs)
-    return _branch_door.module("cli", "commands.run", mode=getattr(executor, "mode", None)).profiled_call(
+    if executor.mode in _branch_door.PYTORCH_MODES:
+        raise RuntimeError(
+            "ZERO FALLBACK: --profile-kernels is only supported on the Triton engine "
+            f"(--triton / --triton-sequential), not on PyTorch mode {executor.mode!r}."
+        )
+    return _branch_door.module("cli", "commands.run", mode=executor.mode).profiled_call(
         lambda: executor.execute(inputs), args.profile_kernels or None)
 
 

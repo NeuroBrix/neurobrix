@@ -33,3 +33,11 @@ def seed_run(seed: int) -> None:
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def profiled_call(fn: Callable[[], Any], out_path: str | None) -> Any:
+    """Refuse --profile-kernels under a PyTorch mode by name (kernel profiling is Triton-only)."""
+    raise RuntimeError(
+        "ZERO FALLBACK: --profile-kernels is only supported on the Triton engine "
+        "(--triton / --triton-sequential), not on a PyTorch mode (--compiled / --sequential)."
+    )
