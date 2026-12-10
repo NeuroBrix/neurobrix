@@ -55,6 +55,32 @@ from neurobrix.core.dtype.op_classes import fp16_gemm_ops, fp16_need_fp32_ops
 from neurobrix.triton.weight_loader import stored_dtype_in_compute
 import nbxtensor.dtype.itemsize as _itemsize
 
+_DTYPE_ITEMSIZE_CACHE: Dict[Any, int] = dict(_itemsize.itemsize_table())
+_STORAGE_DTYPE_CACHE: Dict[Tuple[Any, bool], str] = {}
+
+
+def _cached_itemsize(dtype: Any) -> int:
+    try:
+        res = _DTYPE_ITEMSIZE_CACHE.get(dtype)
+    except TypeError:
+        return _itemsize.itemsize(dtype)
+    if res is None:
+        res = _itemsize.itemsize(dtype)
+        _DTYPE_ITEMSIZE_CACHE[dtype] = res
+    return res
+
+
+def _cached_storage_dtype(name: Any, stores_fp64: bool) -> str:
+    key = (name, bool(stores_fp64))
+    try:
+        res = _STORAGE_DTYPE_CACHE.get(key)
+    except TypeError:
+        return _itemsize.storage_dtype(name, stores_fp64)
+    if res is None:
+        res = _itemsize.storage_dtype(name, stores_fp64)
+        _STORAGE_DTYPE_CACHE[key] = res
+    return res
+
 
 # ---------------------------------------------------------------------------
 # Engines
@@ -304,7 +330,7 @@ def _triton_remap(name: str, c: str, stores_fp64: bool) -> str:
         return "float16"
     if name == "float16" and c == "bfloat16":
         return "bfloat16"
-    return _itemsize.storage_dtype(name, stores_fp64)
+    return _cached_storage_dtype(name, stores_fp64)
 
 
 def _aten_kwarg_remap(name: str, c: str) -> str:
@@ -357,9 +383,9 @@ def runtime_widths(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
         dag, compute_dtype, engine, has_native_bf16=has_native_bf16,
         attention_operands=attention_operands, contract=contract,
         stores_fp64=stores_fp64, tiling=tiling, shape_of=shape_of, casts=casts, seams=seams)
-    w = ExecutedWidths((tid, _itemsize.itemsize(n)) for tid, n in names.items())
+    w = ExecutedWidths((tid, _cached_itemsize(n)) for tid, n in names.items())
     w.dtypes = names
-    w.casts = {uid: [(t, _itemsize.itemsize(d)) for t, d in cs] for uid, cs in casts.items()}
+    w.casts = {uid: [(t, _cached_itemsize(d)) for t, d in cs] for uid, cs in casts.items()}
     return w
 
 
@@ -430,8 +456,8 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if is_seam_tensor(meta):
                 out[tid] = (seams or {}).get(tid, name)
             else:
-                out[tid] = (_itemsize.storage_dtype(name, stores_fp64)
-                            if enters_at_built_width(_itemsize.itemsize(name), _itemsize.itemsize(c), tensors, _itemsize.itemsize) else c)
+                out[tid] = (_cached_storage_dtype(name, stores_fp64)
+                            if enters_at_built_width(_cached_itemsize(name), _cached_itemsize(c), tensors, _cached_itemsize) else c)
         else:
             out[tid] = rule.weight_dtype(tid, name)
 
@@ -773,7 +799,7 @@ class _TritonRules(_Rules):
             return self._copies(fl, c)
         if name in _tdt.AMP_PROMOTE_OPS:
             widest = self.widest([(t, d, False) for t, d in fl])
-            return self._copies(fl, widest) if widest and _itemsize.itemsize(widest) > 2 else []
+            return self._copies(fl, widest) if widest and _cached_itemsize(widest) > 2 else []
         return []
 
     def _aligned(self, name, fl, ins) -> List[Tuple[str, str]]:
@@ -929,7 +955,7 @@ class _AtenRules(_Rules):
     def storage_dtype_name(self, name: str) -> str:
         # The compiled branch's ceiling on a device without fp64: the one table's storage rule at that fact
         # (`nbxtensor.dtype.itemsize`); R33 binds the Triton one.
-        return _itemsize.storage_dtype(name, False)
+        return _cached_storage_dtype(name, False)
 
     def complex_dtype(self, name: str) -> str:
         # `_make_complex_output_wrapper` is a floor, never a leveller (engine.py:859-887):
@@ -991,7 +1017,7 @@ class _AtenRules(_Rules):
             return to(c)
         if name in ATEN_AMP_PROMOTE_OPS:
             widest = self.widest([(t, d, False) for t, d in fl])
-            return to(widest) if widest is not None and _itemsize.itemsize(widest) > 2 else []
+            return to(widest) if widest is not None and _cached_itemsize(widest) > 2 else []
         if name == "mul" and c == "float16":
             a = op.get("input_tensor_ids") or [None, None]
             if len(a) >= 2 and a[0] == a[1] and fl[0][1] == "float16":
