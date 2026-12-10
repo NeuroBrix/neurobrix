@@ -7893,7 +7893,7 @@ class PrismSolver:
                                                   resident=resident, phases=loads_per_run,
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
                                                   stored=self._stored_dtype_major(container), held=held if name == "layer_streaming" else None,
-                                                  component_dtypes=self._component_dtypes, flow=self._read_flow(container)))
+                                                  component_dtypes=self._component_dtypes, flow=flow))
                 if name == "layer_streaming":
                     out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host, str(dtype))
             except (TE.MissingFact, RuntimeError) as exc:

@@ -73,3 +73,60 @@ def test_plan_seconds_link_order_and_component_dtypes():
         flow=flow,
     )
     assert sec == pytest.approx(3.002, abs=1e-3)
+
+
+def test_solver_estimate_times_threads_flow_and_component_dtypes(monkeypatch):
+    """Calling real PrismSolver._estimate_times passes flow topology and _component_dtypes without AttributeError."""
+    from neurobrix.pytorch.prism import time_estimate as TE
+
+    solver = PrismSolver.__new__(PrismSolver)
+    solver._mode = "compiled"
+    solver._component_dtypes = {"comp_b": "float32"}
+    solver._neural_components = [SimpleNamespace(name="comp_a", graph={"ops": {}, "tensors": {}}), SimpleNamespace(name="comp_b", graph={"ops": {}, "tensors": {}})]
+    solver._flow_topology = lambda _c: {"flow": {"order": ["comp_a", "comp_b"]}}
+    solver._unloaded_by_request = lambda _c: set()
+    solver._stored_dtype_major = lambda _c: {"comp_a": "float16", "comp_b": "float16"}
+    solver._residency_priced = lambda *a, **kw: None
+
+    monkeypatch.setattr(TE, "uses_per_request", lambda *a, **kw: {"comp_a": ("once", 1), "comp_b": ("once", 1)})
+
+    class _FakeProf:
+        def __init__(self, _g):
+            pass
+
+        def build_symbol_map(self, _ic):
+            return {}
+
+    import neurobrix.pytorch.prism.profiler as prof_mod
+    import neurobrix.pytorch.prism.work as work_mod
+
+    monkeypatch.setattr(prof_mod, "ActivationProfiler", _FakeProf)
+    monkeypatch.setattr(work_mod, "component_work", lambda *a, **kw: Work(flops=1e9, weight_bytes=0, activation_bytes=0, output_bytes=1024))
+
+    seen = {}
+
+    def _fake_plan_seconds(*args, **kwargs):
+        seen["flow"] = kwargs.get("flow")
+        seen["component_dtypes"] = kwargs.get("component_dtypes")
+        return 1.25
+
+    monkeypatch.setattr(TE, "plan_seconds", _fake_plan_seconds)
+
+    dev = SimpleNamespace(
+        device_string="cuda:0",
+        index=0,
+        measured={
+            "matmul_tflops": {"float16": 1000.0},
+            "memory_gbps": 100.0,
+            "h2d_gbps": 10.0,
+        },
+        interconnect={},
+        has_unified_memory=False,
+    )
+    profile = SimpleNamespace(devices=[dev], host=None, pcie_fallback_gbps=10.0)
+    ranked = [(1000.0, "single_gpu", {"comp_a": "cuda:0", "comp_b": "cuda:0"}, [dev])]
+
+    out = solver._estimate_times(ranked, SimpleNamespace(cache_path=None), SimpleNamespace(steps=1, positional_symbol_map=lambda: {}), profile, "float16")
+    assert out == {"single_gpu": 1.25}
+    assert seen["flow"] == {"order": ["comp_a", "comp_b"]}
+    assert seen["component_dtypes"] == {"comp_b": "float32"}
