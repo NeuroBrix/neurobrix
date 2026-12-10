@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from neurobrix.triton.neurotax import SynonymRegistry
-from nbxtensor import Tensor
+from nbxtensor import DType, Tensor, matmul
 from nbxtensor.memory import parse_device_idx, release_flow_memory
 from nbxtensor.random import draw_from_masked_logits
 
@@ -179,7 +179,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         speech_emb_np = float32_host(speech_emb_w).astype(np.float32)
         text_pos_emb_np = float32_host(text_pos_emb_w).astype(np.float32) if text_pos_emb_w is not None else None
         speech_pos_emb_np = float32_host(speech_pos_emb_w).astype(np.float32) if speech_pos_emb_w is not None else None
-        speech_head_np = float32_host(speech_head_w).astype(np.float32)
+        gpu_device = f"{_nbx_device.gpu_backend()}:{device_idx}"
+        speech_head_t = _prepare_speech_head(speech_head_w, gpu_device)
 
         # -- CFG detection (DATA-DRIVEN, R30 mirror of core via the centralized
         #    engine). The t3_cfg backbone is built batch=1, so CFG runs
@@ -279,9 +280,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             out = _get_component_output(self.ctx, lm_name)
             if out is None:
                 return None
-            out_np = float32_host(out)
-            last_hidden = out_np[:, -1:, :]  # [1, 1, dim]
-            return last_hidden @ speech_head_np.T  # [1, 1, speech_vocab]
+            return _project_last_hidden_logits(out, speech_head_t)
 
         generated_ids: list = []
 
@@ -626,6 +625,28 @@ def _graph_input_names(executor) -> List[str]:
         return []
     return [t["input_name"] for t in dag.get("tensors", {}).values()
             if t.get("input_name")]
+
+def _prepare_speech_head(speech_head_w, gpu_device: str):
+    """Prepare transposed float32 output-head weight on-device for per-step logit projection."""
+    if _is_tensor(speech_head_w):
+        head_dev = speech_head_w.to(device=gpu_device, dtype=DType.float32)
+        return head_dev.t().contiguous()
+    head_np = np.ascontiguousarray(float32_host(speech_head_w).astype(np.float32).T)
+    return Tensor.from_numpy(head_np, device=gpu_device, dtype=DType.float32)
+
+
+def _project_last_hidden_logits(out, speech_head_t) -> np.ndarray:
+    """Project the last hidden state [B, S, D] -> [B, 1, V] logits on-device via nbxtensor.matmul."""
+    if _is_tensor(out):
+        b, seq_len, dim = out.shape
+        last = out.reshape((b, dim)) if seq_len == 1 else out[:, -1, :].contiguous()
+        if getattr(last, "nbx_dtype", None) != DType.float32:
+            last = last.to(dtype=DType.float32)
+        logits_dev = matmul(last, speech_head_t)
+        return float32_host(logits_dev)[:, np.newaxis, :]
+    out_np = float32_host(out)
+    return out_np[:, -1:, :] @ float32_host(speech_head_t)
+
 
 def _get_component_output(ctx, comp_name):
     """Get component output from variable resolver."""
