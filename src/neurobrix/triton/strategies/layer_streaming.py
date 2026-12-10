@@ -28,7 +28,7 @@ import os
 from typing import Any, Callable, Dict, List, Optional
 
 from neurobrix.core.runtime.graph_executor import output_key
-from neurobrix.triton.strategies.base import ExecutionStrategy
+from neurobrix.triton.strategies.base import TritonStrategy
 import logging
 from nbxtensor import memory as _nbx_memory
 _log = logging.getLogger(__name__)
@@ -81,8 +81,8 @@ def _weights_bytes(executor) -> int:
     n = 0
     for k, t in (getattr(executor, "_weights", None) or {}).items():
         if t is not None and k != "_arenas":           # the arenas the Triton weights are views of: not a weight
-            # NBXTensor's own count (0 included: Sana's zero-size constants, 2026-11-09), `nbytes` otherwise
-            n += int(t.nbytes if getattr(t, "_nbytes", None) is None else t._nbytes)
+            # Public .nbytes on NBXTensor and QuantizedTensor (0 included: Sana's zero-size constants, 2026-11-09).
+            n += int(t.nbytes)
     return n
 
 
@@ -122,8 +122,12 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
         return
     _ad.note_reload_rate(_ad.ACTIVE_HARDWARE_ID, engine, stored, b, b / med, f"{where}, median of 3 steady runs")
 
-class LayerStreamingStrategy(ExecutionStrategy):
-    """One segment resident at a time, inside a single component."""
+class LayerStreamingStrategy(TritonStrategy):
+    """One segment resident at a time, inside a single component.
+
+    Inherits from TritonStrategy (not ExecutionStrategy) so host/device transfers,
+    synchronization, and cache release use nbxtensor's torch-free primitives.
+    """
 
     #: One segment's weights resident at a time, loaded and released around
     #: each segment. That is managing its own residency, and it is why this
@@ -460,8 +464,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # Not a device-string prefix: several places parse an allocation by
         # splitting on ":" and taking the index, and a three-part device
         # reached `int('mps')`.
-        import os as _os
-        if _os.environ.get("NBX_LAYER_DIAG") == "1":
+        if os.environ.get("NBX_LAYER_DIAG") == "1":
             _log.debug(f"[LAYERDIAG] execute_component({component_name}) "
                        f"segments={self._segments_for(component_name)!r} "
                        f"ctx_keys={list((getattr(self.context,'layer_segments',None) or {}).keys())}")

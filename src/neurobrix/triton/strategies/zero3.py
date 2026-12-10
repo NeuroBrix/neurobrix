@@ -200,10 +200,10 @@ class Zero3Strategy(TritonStrategy):
         file_held = getattr(executor, "_expert_file_keys", None) or ()
         total_mb = 0.0
         for n, t in weights.items():
-            if n not in file_held and hasattr(t, '_device') and getattr(t, '_device', None) == 'cpu':
+            if n not in file_held and getattr(getattr(t, 'device', None), 'kind', None) == 'cpu':
                 # NBXTensor and QuantizedTensor both carry their byte size
                 # (a quantized weight has no element size: int4 packed + scales).
-                total_mb += t._nbytes
+                total_mb += t.nbytes
         total_mb /= (1024 * 1024)
         if total_mb == 0:
             return
@@ -229,7 +229,7 @@ class Zero3Strategy(TritonStrategy):
         pinned = 0
         for name in list(weights):
             tensor = weights[name]
-            if name not in file_held and hasattr(tensor, '_device') and getattr(tensor, '_device', None) == 'cpu':
+            if name not in file_held and getattr(getattr(tensor, 'device', None), 'kind', None) == 'cpu':
                 if not getattr(tensor, '_pinned', False):
                     weights[name] = tensor.pin_host()
                     pinned += 1
@@ -382,7 +382,7 @@ class Zero3Strategy(TritonStrategy):
         _refuse_the_other_branch(is_triton, "prefetch")
         prefetcher = state.get('prefetcher')
         if prefetcher is not None:
-            state['gpu_cache'][bidx] = prefetcher.prefetch(bidx, host, device=f"cuda:{dev_idx}")
+            state['gpu_cache'][bidx] = prefetcher.prefetch(bidx, host, device=self.exec_device)
             return
         # Legacy fallback when state was built without an AsyncLayerPrefetcher.
         from nbxtensor.memory import block_upload
@@ -524,8 +524,7 @@ class Zero3Strategy(TritonStrategy):
         sequence is guaranteed to be built and device-annotated.
         """
         seq, is_triton = self._seq_handle(executor)
-        import os as _os_d
-        _z3d = _os_d.environ.get("NBX_ZERO3_DIAG") == "1"
+        _z3d = os.environ.get("NBX_ZERO3_DIAG") == "1"
         if seq is None:
             if _z3d:
                 logger.debug(f"[Z3DIAG] build_state({component_name}): NO SEQ")
@@ -554,7 +553,7 @@ class Zero3Strategy(TritonStrategy):
         # Prism chose single_gpu but zero3 is still selected as strategy
         # for some reason. Skip pipelining; fall back to priming only.
         has_cpu_block_weights = any(
-            hasattr(t, '_device') and getattr(t, '_device', None) == 'cpu'
+            getattr(getattr(t, 'device', None), 'kind', None) == 'cpu'
             for t in cpu_originals.values()
         )
         if not has_cpu_block_weights:
@@ -578,7 +577,7 @@ class Zero3Strategy(TritonStrategy):
                                             dev_idx, transfer_stream, transfer_stream_torch)
 
         prefetch_depth = resolve_prefetch_depth(getattr(self.context, "residency_plan", None), default=0)
-        prefetcher = AsyncLayerPrefetcher(prefetch_depth=prefetch_depth, device=f"cuda:{dev_idx}")
+        prefetcher = AsyncLayerPrefetcher(prefetch_depth=prefetch_depth, device=self.exec_device)
         transfer_stream = prefetcher.copy_stream_handle
 
         nonblock = blocks.get(-1)
@@ -675,8 +674,8 @@ class Zero3Strategy(TritonStrategy):
         bytes of its weights already on a card instead."""
         total = 0
         for t in (cpu_originals.get(tid) for tid in dict.fromkeys(entry.get('weight_tensor_ids', []))):
-            if t is not None and (getattr(t, '_device', None) == 'cpu') != on_card:
-                total += int(t._nbytes)
+            if t is not None and (getattr(getattr(t, 'device', None), 'kind', None) == 'cpu') != on_card:
+                total += int(t.nbytes)
         return total
 
     def _prime_only_state(
@@ -721,13 +720,12 @@ class Zero3Strategy(TritonStrategy):
         dev = state['exec_dev_idx']
         n_flipped = seq.mark_cpu_weighted_ops_for_transfer(dev)
         seq.override_weightless_op_devices(dev)
-        path_label = f"triton/cuda:{dev}"
+        path_label = f"triton/{self.exec_device}"
         logger.debug(
             f"[Zero3] {component_name}: primed {n_flipped} "
             f"non-pipelined CPU-weighted ops on {path_label}"
         )
-        import os as _os_d
-        if _os_d.environ.get("NBX_ZERO3_DIAG") == "1":
+        if os.environ.get("NBX_ZERO3_DIAG") == "1":
             logger.debug(f"[Z3DIAG] primed({component_name}): flipped="
                          f"{n_flipped} path={path_label}")
         state['primed'] = True
@@ -770,6 +768,7 @@ class Zero3Strategy(TritonStrategy):
         self._install_block_on_arena(state, bidx)
 
         # Step 2: evict the block we just left (current_block), if any — never a resident one.
+        # Evict before prefetching so prev + current stays within Prism's memory budget.
         prev = state['current_block']
         resident = state['resident']
         if (prev >= 0 and prev != bidx and prev in state['gpu_cache']
@@ -796,8 +795,7 @@ class Zero3Strategy(TritonStrategy):
         # Diag gate captured ONCE at install — the callback is the
         # per-op hot loop (house 5.8 rule: hoisted gates, zero cost
         # off; gardien 2026-08-18).
-        import os as _os_i
-        _z3d_cb = _os_i.environ.get("NBX_ZERO3_DIAG") == "1"
+        _z3d_cb = os.environ.get("NBX_ZERO3_DIAG") == "1"
 
         def pre_op_cb(op_idx: int, op: Any) -> None:
             if _z3d_cb and op_idx == 0:
