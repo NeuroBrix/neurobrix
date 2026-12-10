@@ -157,18 +157,6 @@ def _keep_forward_rows(rows, resolved, output, was_whole) -> None:
         rows.keep(output, was_whole)
 
 
-def _step_mrope_positions(one_token: bool, base_positions_np: np.ndarray, next_pos: int, n_gen: int, pos_rank: int) -> np.ndarray:
-    """Return step position_ids numpy array: scalar last_pos when one_token, else full prefill+gen."""
-    if one_token:
-        last_pos = next_pos + n_gen - 1
-        return np.full((3, 1, 1), last_pos, dtype=np.int64) if pos_rank == 3 else np.array([[last_pos]], dtype=np.int64)
-    if n_gen:
-        gen = np.arange(next_pos, next_pos + n_gen, dtype=np.int64)
-        gen = np.broadcast_to(gen.reshape(1, 1, -1), (3, 1, n_gen)) if pos_rank == 3 else gen.reshape(1, -1)
-        return np.concatenate([base_positions_np, gen], axis=-1)
-    return base_positions_np
-
-
 class _ContextEmbedsBuffer:
     """Pre-allocated `[B, init_len + max_tokens, D]` buffer eliminating O(S^2) cat copies in decode."""
 
@@ -613,32 +601,51 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # cached step, in position order.
         _tap_rows = KeptRows()
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
-        if has_deepstack:
-            _mask_rank = len((_lm_dag_tensors.get("input::visual_pos_masks") or {}).get("shape") or [1, 1, 1])
-            _zero_mask_1 = (Tensor.from_numpy(np.zeros((1, 1), dtype=bool)) if _mask_rank == 2
-                            else Tensor.from_numpy(np.zeros((1, 1, context_embeds.shape[2]), dtype=bool)))
-            _empty_ds = [Tensor.from_numpy(np.zeros((0, _t.shape[-1]), dtype=np.float32)).to(_t.dtype) for _t in deepstack_embeds]
         for _step in range(max_tokens):
-            pos_np = _step_mrope_positions(_steps.one_token, base_positions_np, next_pos, len(generated_ids), _pos_rank)
+            n_gen = len(generated_ids)
+            if n_gen:
+                gen = np.arange(next_pos, next_pos + n_gen, dtype=np.int64)
+                gen = (np.broadcast_to(gen.reshape(1, 1, -1), (3, 1, n_gen)) if _pos_rank == 3
+                       else gen.reshape(1, -1))
+                pos_np = np.concatenate([base_positions_np, gen], axis=-1)
+            else:
+                pos_np = base_positions_np
+            # A cached step hands the LM the one new token at its absolute position; the prefill
+            # (and the recompute oracle) the whole context — triton/flow/decoder_cache.DecodeSteps.
             feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
-            position_ids = Tensor.from_numpy(np.ascontiguousarray(pos_np))
+            pos_np = _steps.feed(pos_np, pos_np[..., -1:])
+            position_ids = Tensor.from_numpy(
+                np.ascontiguousarray(pos_np))
+
             resolved["global.inputs_embeds"] = feed_embeds
             resolved["inputs_embeds"] = feed_embeds
             resolved["global.position_ids"] = position_ids
             resolved["position_ids"] = position_ids
             if has_deepstack:
-                if _steps.one_token:
-                    _mask, _ds_feed = _zero_mask_1, _empty_ds
-                else:
-                    _s = feed_embeds.shape[1]
-                    _mask_np = (np.zeros((1, _s), dtype=bool) if _mask_rank == 2
-                                else np.zeros((1, _s, context_embeds.shape[2]), dtype=bool))
-                    if has_visual:
-                        _mask_np[0, img_span_start:img_span_start + n_modal] = True
-                    _mask, _ds_feed = Tensor.from_numpy(_mask_np), deepstack_embeds
+                # Expanded [B, S, H] masked_scatter form (the graph
+                # reduces it via [..., 0]); True exactly over the IMAGE
+                # span (all-False for audio), generated tokens extend
+                # with False — the per-step full re-forward matches
+                # vendor semantics. numpy build = allowed CPU glue.
+                _s = feed_embeds.shape[1]
+                # Mask RANK follows the graph's declared input (R30 mirror
+                # of the compiled flow): expanded [B,S,H] for the omni
+                # masked_scatter contract, flat [B,S] where the text model
+                # indexes with the mask directly.
+                _mask_rank = len(
+                    (_lm_dag_tensors.get("input::visual_pos_masks") or {})
+                    .get("shape") or [1, 1, 1])
+                _mask_np = (np.zeros((1, _s), dtype=bool) if _mask_rank == 2
+                            else np.zeros((1, _s, context_embeds.shape[2]),
+                                          dtype=bool))
+                if has_visual and not _steps.one_token:
+                    _mask_np[0, img_span_start:img_span_start + n_modal] = True
+                _mask = Tensor.from_numpy(_mask_np)
                 resolved["visual_pos_masks"] = _mask
                 resolved["global.visual_pos_masks"] = _mask
-                for _i, _t in enumerate(_ds_feed):
+                for _i, _t in enumerate(deepstack_embeds):
+                    if _steps.one_token:   # no visual row lands in a decoded token
+                        _t = Tensor.from_numpy(np.zeros((0, _t.shape[-1]), dtype=np.float32)).to(_t.dtype)
                     resolved[f"deepstack_visual_embeds.{_i}"] = _t
                     resolved[f"global.deepstack_visual_embeds.{_i}"] = _t
 
@@ -1050,26 +1057,28 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # row per cached step, in position order.
         _kept_rows = KeptRows()
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
-        _zero_mask_1 = Tensor.from_numpy(np.zeros((1, 1, hidden_size), dtype=bool))
         for _step in range(max_tokens):
             S = _ctx_buf.seq_len
+            # A cached step hands the LM the one new token at its absolute position S - 1, no
+            # modal span in it; the prefill (and the recompute oracle) the whole context.
             feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             _s = int(feed_embeds.shape[1])
-            position_ids = Tensor.from_numpy(np.array([[S - 1]], dtype=np.int64) if _steps.one_token else np.arange(S - _s, S, dtype=np.int64).reshape(1, -1))
-            if _steps.one_token:
-                _vis_mask = _aud_mask = _zero_mask_1
-            else:
-                vis_mask_np, aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool), np.zeros((1, _s, hidden_size), dtype=bool)
+            vis_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
+            aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
+            if not _steps.one_token:
                 if span_kind == "image":
                     vis_mask_np[0, span_lo:span_hi, :] = True
                 elif span_kind == "audio":
                     aud_mask_np[0, span_lo:span_hi, :] = True
-                _vis_mask, _aud_mask = Tensor.from_numpy(vis_mask_np), Tensor.from_numpy(aud_mask_np)
+            position_ids = Tensor.from_numpy(
+                np.arange(S - _s, S, dtype=np.int64).reshape(1, -1))
             for _key, _value in (
                     ("inputs_embeds", feed_embeds),
                     ("position_ids", position_ids),
-                    ("visual_pos_masks", _vis_mask),
-                    ("audio_pos_masks", _aud_mask),
+                    ("visual_pos_masks",
+                     Tensor.from_numpy(vis_mask_np)),
+                    ("audio_pos_masks",
+                     Tensor.from_numpy(aud_mask_np)),
                     ("vision_hidden_states", vis_src),
                     ("audio_hidden_states", aud_src)):
                 resolved[_key] = _value
@@ -1550,27 +1559,32 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
-        _zero_mask_1 = Tensor.from_numpy(np.zeros((1, 1, hidden_size), dtype=bool))
         for _step in range(max_tokens):
-            pos_np = _step_mrope_positions(_steps.one_token, base_positions_np, next_pos, len(generated_ids), 3)
-            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
-            position_ids = Tensor.from_numpy(np.ascontiguousarray(pos_np))
-            if _steps.one_token:
-                _img_mask = _aud_mask = _zero_mask_1
+            n_gen = len(generated_ids)
+            if n_gen:
+                gen = np.arange(next_pos, next_pos + n_gen, dtype=np.int64)
+                gen = np.broadcast_to(gen.reshape(1, 1, -1), (3, 1, n_gen))
+                pos_np = np.concatenate([base_positions_np, gen], axis=2)
             else:
-                _s = int(feed_embeds.shape[1])
-                img_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
-                aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
+                pos_np = base_positions_np
+            # A cached step hands the LM the one new token at its absolute position, no modal span
+            # in it; the prefill (and the recompute oracle) the whole context.
+            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
+            pos_np = _steps.feed(pos_np, pos_np[..., -1:])
+            _s = int(feed_embeds.shape[1])
+            position_ids = Tensor.from_numpy(np.ascontiguousarray(pos_np))
+            img_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
+            aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
+            if not _steps.one_token:
                 if img_span[1] > img_span[0]:
                     img_mask_np[0, img_span[0]:img_span[1], :] = True
                 if aud_span[1] > aud_span[0]:
                     aud_mask_np[0, aud_span[0]:aud_span[1], :] = True
-                _img_mask, _aud_mask = Tensor.from_numpy(img_mask_np), Tensor.from_numpy(aud_mask_np)
             for _key, _value in (
                     ("inputs_embeds", feed_embeds),
                     ("position_ids", position_ids),
-                    ("image_pos_masks", _img_mask),
-                    ("audio_pos_masks", _aud_mask),
+                    ("image_pos_masks", Tensor.from_numpy(img_mask_np)),
+                    ("audio_pos_masks", Tensor.from_numpy(aud_mask_np)),
                     ("image_embeds", img_src),
                     ("audio_embeds", aud_src)):
                 resolved[_key] = _value

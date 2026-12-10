@@ -43,7 +43,6 @@ def test_iterative_process_unloads_transient_component_under_eager_plan(monkeypa
         primary_device="cuda:0",
     )
     unloaded = []
-    monkeypatch.setattr("neurobrix.triton.flow.audio._is_tensor", lambda v: v is t)
     monkeypatch.setattr(handler, "_unload_component_weights", lambda name: unloaded.append(name), raising=False)
     monkeypatch.setattr(
         "neurobrix.triton.flow.iterative_process.release_flow_memory",

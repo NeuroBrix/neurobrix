@@ -457,6 +457,8 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
     maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "raw")
     if has_rules:
         from neurobrix.core.module.audio.stt_longform import apply_whisper_logit_rules
+        # Each step receives a fresh np.ndarray from _to_numpy(last_logits_t) / float32_host,
+        # so in-place logit masking cannot alias across steps or tensors.
         apply_whisper_logit_rules(last_logits_np, generated_ids or [], defaults, ts_ids,
                                   begin, timestamps=timestamps)
         maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "rules")

@@ -626,7 +626,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 continue          # already done in the interrupted run
             if DEBUG:
                 # timestep may be Tensor or Python scalar
-                ts_val = _host_timestep(driver, step_idx, timestep)
+                ts_val = timestep.item() if isinstance(timestep, Tensor) else timestep
                 _log.debug(f"[Loop] Step {step_idx + 1}/{num_steps} (t={ts_val:.1f})")
 
             # Store timestep in loop state
@@ -639,7 +639,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
             # components (if any) always run. Single-denoiser models: unchanged.
             step_components = components
             if dual is not None:
-                _t = float(_host_timestep(driver, step_idx, timestep))
+                _t = (timestep.item() if isinstance(timestep, Tensor)
+                      else float(timestep))
                 _active = dual["high"] if _t >= dual["boundary"] else dual["low"]
                 # Expert lifecycle (R30 mirror of core): the boundary
                 # transition is ONE-WAY, so evict the retired high-noise
@@ -1131,9 +1132,10 @@ class TritonIterativeProcessHandler(IterativeSteps):
             return
 
         if not force:
-            loading_mode = getattr(self.ctx.plan, 'loading_mode', 'lazy')
-            transient = getattr(self.ctx.plan, 'transient_components', ()) or ()
-            if loading_mode == "eager" and comp_name not in transient:
+            if (
+                self.ctx.plan.loading_mode == "eager"
+                and comp_name not in self.ctx.plan.transient_components
+            ):
                 return
 
         # Through the engine executor's own brick — the strategy's uninstall FIRST (a zero3 ratchet
@@ -1341,9 +1343,3 @@ def _place_scheduler_state(driver, ref) -> None:
                     [v.to_device(idx) if hasattr(v, "to_device") else v
                      for v in value])
 
-
-def _host_timestep(driver, idx: int, t):
-    host_ts = getattr(driver, "_timesteps_host", None)
-    if host_ts is not None and idx < len(host_ts):
-        return host_ts[idx]
-    return t.item() if isinstance(t, Tensor) else t

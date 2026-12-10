@@ -262,8 +262,10 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         """Return True when component weights should be unloaded after execution."""
         if self.ctx.persistent_mode:
             return False
-        transient = getattr(self.ctx.plan, "transient_components", ()) or ()
-        return self.ctx.plan.loading_mode != "eager" or comp_name in transient
+        return (
+            self.ctx.plan.loading_mode != "eager"
+            or comp_name in self.ctx.plan.transient_components
+        )
 
     def _try_chunked_forward(self, comp_name: str) -> bool:
         """Run a fixed-length decoder in build-length chunks (triton-pure mirror of

@@ -157,7 +157,7 @@ class ImageGenLeg(FlowLeg):
         from neurobrix.triton.flow.step_cache import StepCache
         _sc = StepCache.setup(self.ctx, steps)
         for i, t in enumerate(timesteps):
-            t_f = _host_timestep(scheduler, i, t)
+            t_f = float(t.item()) if isinstance(t, Tensor) else float(t)
             if _sc is not None and _sc.should_skip(i):
                 guided = _sc.prev_pred
                 latents = scheduler.step(
@@ -199,10 +199,3 @@ class ImageGenLeg(FlowLeg):
         self.resolved["global.output_image"] = image
         dt = time.perf_counter() - t0
         _log.debug(f"   [image_gen] image {list(image.shape)} in {dt:.1f}s")
-
-
-def _host_timestep(scheduler, idx: int, t) -> float:
-    host_ts = getattr(scheduler, "_timesteps_host", None)
-    if host_ts is not None and idx < len(host_ts):
-        return float(host_ts[idx])
-    return float(t.item()) if isinstance(t, Tensor) else float(t)

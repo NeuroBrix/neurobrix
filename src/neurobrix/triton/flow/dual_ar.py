@@ -162,11 +162,12 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
             _steps = DecodeSteps(open_decoder_cache(self.ctx, comp_name, max_tokens))
             for _ in range(max_tokens):
-                if _steps.one_token:
-                    feed = np.ascontiguousarray(np.array(grid_cols[-1], dtype=np.int64).reshape(1, n_rows, 1))
-                else:
-                    inp = np.ascontiguousarray(np.array(grid_cols, dtype=np.int64).T[np.newaxis, :, :])
-                    feed = _steps.feed(inp, np.ascontiguousarray(inp[:, :, -1:]))
+                clen = len(grid_cols)
+                inp = np.zeros((1, n_rows, clen), dtype=np.int64)
+                for ci, col in enumerate(grid_cols):
+                    for ri, val in enumerate(col):
+                        inp[0, ri, ci] = val
+                feed = _steps.feed(inp, np.ascontiguousarray(inp[:, :, -1:]))
                 pos = feed.shape[2] - 1
                 _steps.before_run()
                 out = executor.run({"inp": Tensor.from_numpy(feed)})
@@ -175,8 +176,9 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 hidden = out.get("hidden_states") if isinstance(out, dict) else None
                 if logits is None or hidden is None:
                     raise RuntimeError("ZERO FALLBACK: slow model must output logits + hidden_states.")
-                logits_slice = logits.narrow(1, pos, 1) if isinstance(logits, Tensor) else logits[:, pos:pos + 1, :]
-                slow_logits = float32_host(logits_slice)[0, 0, :].astype(np.float64)
+                logits_np = float32_host(logits)
+                hidden_np = float32_host(hidden)            # [1, clen, dim]
+                slow_logits = logits_np[0, pos, :].astype(np.float64)
                 from neurobrix.triton.flow.decode_topk import log_topk
                 log_topk(slow_logits, len(slow_history))
                 _dsl = _os_dbg.environ.get("NBX_DUALAR_DUMP_SLOGITS", "")
@@ -196,14 +198,13 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                     break
                 slow_history.append(slow_token)
 
-                hidden_slice = hidden.narrow(1, pos, 1) if isinstance(hidden, Tensor) else hidden[:, pos:pos + 1, :]
-                hidden_pos_t = Tensor.from_numpy(np.ascontiguousarray(float32_host(hidden_slice)[:, 0, :]))
+                hidden_pos = hidden_np[:, pos, :]        # [1, dim], keep its dtype
                 ctx = [max(0, slow_token - semantic_begin_id)]
                 for _ in range(1, num_codebooks):
                     ctx_arr = np.zeros((1, num_codebooks - 1), dtype=np.int64)
                     for j, v in enumerate(ctx):
                         ctx_arr[0, j] = v
-                    fout = fast_exec.run({"hidden": hidden_pos_t,
+                    fout = fast_exec.run({"hidden": Tensor.from_numpy(hidden_pos),
                                           "codebook_context": Tensor.from_numpy(ctx_arr)})
                     flogits = fout.get("output") if isinstance(fout, dict) else fout
                     flogits_np = float32_host(flogits)

@@ -77,7 +77,6 @@ class TritonUniPCMultistepScheduler:
         self.num_inference_steps = None
         self._ts_np = None
         self.timesteps = None
-        self._timesteps_host = None
         self.sigmas = None
         self._step_index = None
         self.model_outputs = [None] * self.solver_order
@@ -105,7 +104,6 @@ class TritonUniPCMultistepScheduler:
                           if self.final_sigmas_type == "sigma_min" else 0.0)
             self.sigmas = np.concatenate([sigmas, [sigma_last]]).astype(np.float64)
             self._ts_np = ts
-        self._timesteps_host = [int(t) for t in self._ts_np]
         self.timesteps = [Tensor.from_numpy(np.array([int(t)], dtype=np.int64))
                           for t in self._ts_np]
         self._step_index = None
@@ -114,21 +112,8 @@ class TritonUniPCMultistepScheduler:
         self.last_sample = None
         self.this_order = 0
 
-    def _resolve_timestep_host(self, timestep) -> int:
-        """Return host int timestep without D2H .item() when cached."""
-        if not isinstance(timestep, Tensor):
-            return int(timestep)
-        if self._timesteps_host is not None:
-            if self._step_index is not None and 0 <= self._step_index < len(self._timesteps_host):
-                return int(self._timesteps_host[self._step_index])
-            if self.timesteps is not None:
-                for idx, ts_tensor in enumerate(self.timesteps):
-                    if ts_tensor is timestep:
-                        return int(self._timesteps_host[idx])
-        return int(timestep.item())
-
     def _init_step_index(self, timestep):
-        ts = self._resolve_timestep_host(timestep)
+        ts = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)
         self._step_index = int(np.abs(self._ts_np - ts).argmin())
 
     @property

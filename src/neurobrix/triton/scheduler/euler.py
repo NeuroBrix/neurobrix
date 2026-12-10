@@ -46,10 +46,9 @@ class _EulerBase:
         self._all_sigmas = alphas_cumprod_to_sigmas(self.alphas_cumprod)
 
         self.num_inference_steps = None
-        self._ts_np = None           # np.float64 [N]
-        self.timesteps = None        # list[Tensor [1]]
-        self._timesteps_host = None  # list[float] — host-side cache
-        self.sigmas = None           # np.float64 [N+1] (zero appended)
+        self._ts_np = None       # np.int64 [N]
+        self.timesteps = None    # list[Tensor [1]]
+        self.sigmas = None       # np.float64 [N+1] (zero appended)
         self._step_index = None
 
     def set_timesteps(self, num_inference_steps: int, device=None, **kwargs):
@@ -77,25 +76,11 @@ class _EulerBase:
             sig = alphas_cumprod_to_sigmas(self.alphas_cumprod[idx])
         self._ts_np = ts.astype(np.float64)
         self.sigmas = np.concatenate([sig.astype(np.float64), np.zeros(1)])
-        self._timesteps_host = [float(t) for t in self._ts_np]
         self.timesteps = _to_nbx_timesteps(self._ts_np)
         self._step_index = None
 
-    def _resolve_timestep_host(self, timestep) -> float:
-        """Return host float timestep without D2H .item() when cached."""
-        if not isinstance(timestep, Tensor):
-            return float(timestep)
-        if self._timesteps_host is not None:
-            if self._step_index is not None and 0 <= self._step_index < len(self._timesteps_host):
-                return float(self._timesteps_host[self._step_index])
-            if self.timesteps is not None:
-                for idx, ts_tensor in enumerate(self.timesteps):
-                    if ts_tensor is timestep:
-                        return float(self._timesteps_host[idx])
-        return float(timestep.item())
-
     def _init_step_index(self, timestep):
-        t = self._resolve_timestep_host(timestep)
+        t = float(timestep.item()) if isinstance(timestep, Tensor) else float(timestep)
         # nearest timestep in the schedule (mirror core init_step_index)
         self._step_index = int(np.abs(self._ts_np - t).argmin())
 

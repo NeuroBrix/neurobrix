@@ -45,7 +45,6 @@ class TritonDPMSolverPPScheduler:
         self.num_inference_steps = None
         self._ts_np = None              # np.int64 [N] — internal indexing/argmin
         self.timesteps = None           # list[Tensor [1]] — exposed to the loop/CFG
-        self._timesteps_host = None     # list[int] — host-side cache
         self.sigmas = None              # np.float64 [N+1] (zero appended)
         self._step_index = None
         self.model_outputs = [None] * self.solver_order
@@ -74,28 +73,14 @@ class TritonDPMSolverPPScheduler:
         # Expose timesteps as 0/1-dim Tensor scalars (the triton pipeline —
         # loop iterator, CFG, components — expects tensor-like timesteps, the way
         # the PyTorch path got torch tensors). numpy stays internal (_ts_np).
-        self._timesteps_host = [int(t) for t in self._ts_np]
         self.timesteps = [Tensor.from_numpy(np.array([int(t)], dtype=np.int64))
                           for t in self._ts_np]
         self._step_index = None
         self.model_outputs = [None] * self.solver_order
         self.lower_order_nums = 0
 
-    def _resolve_timestep_host(self, timestep) -> int:
-        """Return host int timestep without D2H .item() when cached."""
-        if not isinstance(timestep, Tensor):
-            return int(timestep)
-        if self._timesteps_host is not None:
-            if self._step_index is not None and 0 <= self._step_index < len(self._timesteps_host):
-                return int(self._timesteps_host[self._step_index])
-            if self.timesteps is not None:
-                for idx, ts_tensor in enumerate(self.timesteps):
-                    if ts_tensor is timestep:
-                        return int(self._timesteps_host[idx])
-        return int(timestep.item())
-
     def _init_step_index(self, timestep):
-        ts = self._resolve_timestep_host(timestep)
+        ts = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)
         diffs = np.abs(self._ts_np - ts)
         self._step_index = int(diffs.argmin())
 

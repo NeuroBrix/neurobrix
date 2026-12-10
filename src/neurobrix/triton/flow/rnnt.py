@@ -490,9 +490,11 @@ def _to_numpy(tensor) -> np.ndarray:
         return tensor
     if isinstance(tensor, Tensor):
         return tensor.numpy()
+    if hasattr(tensor, 'detach'):
+        return tensor.detach().cpu().numpy()
     raise TypeError(
         f"ZERO FALLBACK: {type(tensor).__name__} is not a tensor this flow can "
-        f"read (expected numpy.ndarray or Tensor). "
+        f"read (expected numpy.ndarray, Tensor, or something with .detach). "
         f"It used to be coerced with np.array(), which turns a dict into a 0-d "
         f"object array and calls it weights.")
 
