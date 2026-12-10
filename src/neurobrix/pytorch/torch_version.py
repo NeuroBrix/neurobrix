@@ -86,7 +86,7 @@ def torch_verify_code(backend: str, want_ver: str, expected_arch: str) -> str:
     if backend == "cuda":
         return (
             "import torch, sys; "
-            "from neurobrix.cli.commands.setup import cuda_arch_runnable; "
+            "from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable; "
             + ver_check
             + "ok = torch.cuda.is_available(); "
             "archs = torch.cuda.get_arch_list() if ok else []; "

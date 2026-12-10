@@ -48,9 +48,9 @@ def triton_backend_refusal() -> str | None:
     cpu_backend = _nbx_device.cpu_backend()
     metal_backend = _nbx_device.metal_backend()
     try:
-        metal_backend.ensure_triton_metal_or_raise()
-        refuse_a_backend_on_cleared_storage()
-        cpu_backend.ensure_triton_cpu_or_raise()
+        metal_backend.ensure_triton_metal_or_raise()          # Apple GPUs: the out-of-tree Metal backend
+        refuse_a_backend_on_cleared_storage()   # the workshop's rule on the selected Metal backend
+        cpu_backend.ensure_triton_cpu_or_raise()            # a CPU-only profile: triton-cpu is a separate package
     except (metal_backend.TritonMetalNotInstalledError,
             cpu_backend.TritonCPUNotInstalledError,
             BackendOnClearedStorage) as exc:
@@ -80,13 +80,13 @@ def hidden_gpus_note() -> str:
     return f": GPUs hidden by {hidden[0]}={hidden[1]!r} (the driver sees {hidden[2]})" if hidden else ""
 
 
-def triton_engine_status(mac_triton_hint: str, hidden_said_fn, apple_silicon_fn=None) -> tuple[bool, str]:
+def triton_engine_status(mac_triton_hint: str, hidden_said_fn, apple_silicon_fn) -> tuple[bool, str]:
     """Return `(ready, message)` for the Triton engine (`neurobrix doctor`)."""
     try:
         import nbxtensor
         import triton
     except ImportError as exc:
-        if (apple_silicon_fn or is_apple_silicon)():
+        if apple_silicon_fn():
             return False, f"not installed ({exc}): {mac_triton_hint}"
         return False, f"not installed ({exc}): pip install neurobrix"
     from nbxtensor import device as _nbx_device
@@ -98,12 +98,12 @@ def triton_engine_status(mac_triton_hint: str, hidden_said_fn, apple_silicon_fn=
         return False, str(exc)
     cpu_backend_installed = _nbx_device.cpu_backend_installed
     try:
-        backend, visible = _nbx_device.gpu_backend(), _nbx_device.count()
-    except RuntimeError as exc:
+        backend, visible = _nbx_device.gpu_backend(), _nbx_device.count()   # a runtime that refuses to count: said, never 0
+    except RuntimeError as exc:    # what to install (nbxtensor.device.install_help()), or the runtime's own refusal
         return False, f"GPU runtime not usable: {exc}"
     if visible > 0:
         return True, f"ready on {backend} (nbxtensor {nbxtensor.__version__}, Triton {triton.__version__})"
-    cpu = cpu_backend_installed()
+    cpu = cpu_backend_installed()      # no device this process sees: what the engine can run on is the CPU, or nothing
     return cpu, f"no {backend} device visible{hidden_said_fn()}; " + (
         "runs on the CPU (triton-cpu)" if cpu else "triton-cpu not installed: nothing to run on"
     )
@@ -114,8 +114,9 @@ def gpu_drivers_report(apple_silicon: bool, debug_log) -> None:
     from nbxtensor import device as _nbx_device
 
     if apple_silicon:
+        # an Apple GPU sits on no PCI bus nbxtensor reads: said as what it is, never "no GPU found"
         print("  GPU drivers:    Apple GPU (Metal), part of macOS")
-        blas = _nbx_device.cpu_blas()
+        blas = _nbx_device.cpu_blas()         # macOS 14's Accelerate: its threads are not controlled, said
         if blas.blas()[0] == blas.ACCELERATE_UNCONTROLLED:
             print("  " + blas.uncontrolled_note().replace("BLAS: ", "BLAS:           ", 1))
         return

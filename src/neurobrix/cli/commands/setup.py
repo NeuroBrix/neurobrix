@@ -29,7 +29,6 @@ _STRIP_PIP_ENV = (
 )
 
 
-from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable as cuda_arch_runnable  # single source
 from neurobrix.core.runtime.command_line import printable
 
 
