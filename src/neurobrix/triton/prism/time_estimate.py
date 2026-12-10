@@ -15,7 +15,7 @@ estimate built on an invented throughput would rank plans by the invention.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, Mapping, Optional
 
 from neurobrix.triton.prism.work import Work
 
@@ -213,13 +213,10 @@ def _devices_of(alloc: Any) -> list:
     return out
 
 
-def execution_order_for(allocations: Mapping[str, Any], flow: Optional[Mapping[str, Any]] = None,
-                        order: Optional[Sequence[str]] = None) -> list:
+def execution_order_for(allocations: Mapping[str, Any], flow: Optional[Mapping[str, Any]] = None) -> list:
     """Component names in flow/execution order, falling back to `allocations` order for any unmentioned key."""
     names = list(allocations.keys())
-    if order is not None:
-        raw = list(order)
-    elif flow:
+    if flow:
         raw = list(flow.get("order") or [])
         if not raw:
             raw = (list(flow.get("pre_loop") or [])
@@ -249,7 +246,7 @@ def execution_order_for(allocations: Mapping[str, Any], flow: Optional[Mapping[s
 
 
 def link_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[str, Work], uses: Mapping[str, int],
-                 links: Mapping[tuple, float], order: Optional[Sequence[str]] = None,
+                 links: Mapping[tuple, float],
                  flow: Optional[Mapping[str, Any]] = None) -> float:
     """The device-to-device term (docs/design/prism-fastest-plan-that-fits.md §2c): for every boundary a plan crosses,
     the bytes crossing per use divided by the link's measured bandwidth (`links`: {(a, b): bytes/s}, both orders, from
@@ -261,7 +258,7 @@ def link_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
         raise MissingFact("weight_sharding's partial sums per sliced GEMM are not derived yet: no link term")
     total = 0.0
     prev_dev, prev_comp = None, None
-    for comp in execution_order_for(allocations, flow=flow, order=order):
+    for comp in execution_order_for(allocations, flow=flow):
         alloc = allocations[comp]
         devs = [d for d in _devices_of(alloc) if not d.startswith("cpu")]
         w, n = works.get(comp), int(uses.get(comp, 1))
@@ -325,7 +322,6 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
                  stored: Optional[Mapping[str, str]] = None, held: Optional[Mapping[str, float]] = None,
                  resident: Optional[Mapping[str, float]] = None,
                  component_dtypes: Optional[Mapping[str, str]] = None,
-                 order: Optional[Sequence[str]] = None,
                  flow: Optional[Mapping[str, Any]] = None) -> float:
     """The plan's estimated seconds for the request. `devices`: {device string ("cuda:0"): its facts}; `uses`: {component:
     runs per request}; `phases`: {component: phases that load it} for the strategies that load per phase (1 when
@@ -397,7 +393,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
                 if first is not None:
                     total += first.expert_bytes_per_use / bps
     if links is not None:
-        total += link_seconds(strategy, allocations, works, uses, links, order=order, flow=flow)
+        total += link_seconds(strategy, allocations, works, uses, links, flow=flow)
     return total
 
 
