@@ -27,9 +27,9 @@ For each model, in order:
   * one first launch through the entry point (`python -m neurobrix run --model M <request> --triton --proof-card K`),
     with CUDA_VISIBLE_DEVICES naming the model's cards (`--cards`) and the proof card, and K the proof card's visible
     ordinal in that list: the run declares its plan's cards and K to the library
-    (`cli/engine_choice.run_cards` -> `nbxtensor.ops.ew_proof_child.declare_proof_cards`), the only cards the proof's
+    (`cli/engine_choice.run_cards` -> `nbxtensor.tuning.declare_proof_cards`), the only cards the proof's
     worker may run on; a plan that places the model on the proof card is refused by name by the run;
-  * the run's kept proofs merged into the draft (`python -m nbxtensor.ops.ew_proof export <home>/replay_cache/
+  * the run's kept proofs merged into the draft (`python -m nbxtensor.tuning export-ew-proofs <home>/replay_cache/
     ew_tile_proof.json <draft>/<vendor>/<profile>/ew_tile_proof.json`), stamp by stamp; a disagreement stops the
     tool, named;
   * one line: the card that proved (the proof card and its visible ordinal, or the launch card), rc, the variants
@@ -233,7 +233,7 @@ def one_model(a, model: str, flags: Optional[List[str]], catalogue: str, license
     merged = "no kept proofs"
     if kept.is_file():
         dest = kept_destination(kept, a.draft)
-        ex = subprocess.run([sys.executable, "-m", "nbxtensor.ops.ew_proof", "export", str(kept), str(dest)],
+        ex = subprocess.run([sys.executable, "-m", "nbxtensor.tuning", "export-ew-proofs", str(kept), str(dest)],
                             env=run_env(home, visible, catalogue), capture_output=True, text=True)
         if ex.returncode != 0:
             raise TableRefused(f"{model}: the export into {dest} refused (rc {ex.returncode}): "

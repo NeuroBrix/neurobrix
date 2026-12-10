@@ -192,3 +192,39 @@ def test_a_run_without_proof_card_is_accepted_and_proves_on_the_launch_card(tmp_
     assert T.visible_devices(None, None, None) == (None, None)                  # no card list: the machine's own
     assert "CUDA_VISIBLE_DEVICES" not in T.run_env(T.fresh_home(tmp_path / "h", "m"), None, "/c", base={})
     assert T.proving_card(3, 1) == "the proof card 3 (visible ordinal 1)"
+
+
+
+def test_kept_proofs_export_uses_public_nbxtensor_tuning_cli(tmp_path, monkeypatch):
+    """When a run keeps ew_tile_proof.json, make_the_proof_table exports via `python -m nbxtensor.tuning export-ew-proofs`."""
+    import subprocess
+    import sys
+    import types
+    import neurobrix.core.paths as paths
+
+    models = tmp_path / "models.txt"
+    models.write_text("TinyLlama-1.1B-Chat-v1.0 --prompt hi\n")
+    monkeypatch.setitem(sys.modules, "one_name", types.SimpleNamespace(cli_name=lambda m: m))
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path / "catalogue")
+    monkeypatch.setattr(paths, "engine_home", lambda: tmp_path / "machine_home")
+    monkeypatch.setattr(T, "kept_destination", lambda kept, draft: draft / "nvidia" / "volta" / "ew_tile_proof.json")
+
+    calls = []
+
+    def fake_run(cmd, env=None, **kw):
+        calls.append(list(cmd))
+        if len(calls) == 1:
+            kept_path = Path(env["NEUROBRIX_REPLAY_CACHE"]) / "ew_tile_proof.json"
+            kept_path.parent.mkdir(parents=True, exist_ok=True)
+            kept_path.write_text("{}")
+            if "stdout" in kw and hasattr(kw["stdout"], "write"):
+                kw["stdout"].write("[ew-proof] this run proved 2 element-wise variant(s) in 0.1 s\n")
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="merged 2 variants", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert T.main([str(models), str(tmp_path / "draft"), "--cards", "0"]) == 0
+    assert len(calls) == 2
+    export_cmd = calls[1]
+    assert export_cmd[:4] == [sys.executable, "-m", "nbxtensor.tuning", "export-ew-proofs"]
+    assert "nbxtensor.ops.ew_proof" not in export_cmd
