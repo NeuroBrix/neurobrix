@@ -655,7 +655,7 @@
     3
    ],
    "src/neurobrix/triton/cfg/engine.py::TritonCFGEngine._execute_batched_cfg": [
-    137,
+    136,
     2
    ],
    "src/neurobrix/triton/cli_commands/autotune.py::cmd_autotune": [
