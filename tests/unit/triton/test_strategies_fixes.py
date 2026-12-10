@@ -22,11 +22,14 @@ from neurobrix.triton.strategies.zero3 import Zero3Strategy
 
 
 class _DummyPublicTensor:
-    """Tensor double exposing only public .device.kind, .nbytes, .to_device."""
+    """Tensor double exposing only public .device.kind, .nbytes(), .to_device."""
 
     def __init__(self, kind: str = "cpu", nbytes: int = 1024):
         self.device = SimpleNamespace(kind=kind)
-        self.nbytes = nbytes
+        self._nbytes = nbytes
+
+    def nbytes(self) -> int:
+        return self._nbytes
 
     def to_device(self, dev):
         return f"moved:{dev}"
@@ -223,3 +226,10 @@ def test_layer_streaming_inherits_triton_strategy_and_public_nbytes():
         }
     )
     assert _weights_bytes(executor) == 128
+
+
+def test_library_nbytes_is_method_contract():
+    """Guard against property/method drift: nbxtensor Tensor.nbytes is a method."""
+    import nbxtensor
+    assert callable(getattr(nbxtensor.Tensor, "nbytes", None))
+    assert not isinstance(nbxtensor.Tensor.__dict__.get("nbytes"), property)

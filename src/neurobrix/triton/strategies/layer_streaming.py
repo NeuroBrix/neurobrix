@@ -81,8 +81,8 @@ def _weights_bytes(executor) -> int:
     n = 0
     for k, t in (getattr(executor, "_weights", None) or {}).items():
         if t is not None and k != "_arenas":           # the arenas the Triton weights are views of: not a weight
-            # Public .nbytes on NBXTensor and QuantizedTensor (0 included: Sana's zero-size constants, 2026-11-09).
-            n += int(t.nbytes)
+            # Public .nbytes() method on NBXTensor and QuantizedTensor (0 included: Sana's zero-size constants, 2026-11-09).
+            n += int(t.nbytes())
     return n
 
 

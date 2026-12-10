@@ -200,10 +200,10 @@ class Zero3Strategy(TritonStrategy):
         file_held = getattr(executor, "_expert_file_keys", None) or ()
         total_mb = 0.0
         for n, t in weights.items():
-            if n not in file_held and getattr(getattr(t, 'device', None), 'kind', None) == 'cpu':
-                # NBXTensor and QuantizedTensor both carry their byte size
+            if n not in file_held and t.device.kind == 'cpu':
+                # NBXTensor and QuantizedTensor both expose nbytes() as a method
                 # (a quantized weight has no element size: int4 packed + scales).
-                total_mb += t.nbytes
+                total_mb += t.nbytes()
         total_mb /= (1024 * 1024)
         if total_mb == 0:
             return
@@ -674,8 +674,8 @@ class Zero3Strategy(TritonStrategy):
         bytes of its weights already on a card instead."""
         total = 0
         for t in (cpu_originals.get(tid) for tid in dict.fromkeys(entry.get('weight_tensor_ids', []))):
-            if t is not None and (getattr(getattr(t, 'device', None), 'kind', None) == 'cpu') != on_card:
-                total += int(t.nbytes)
+            if t is not None and (t.device.kind == 'cpu') != on_card:
+                total += int(t.nbytes())
         return total
 
     def _prime_only_state(
