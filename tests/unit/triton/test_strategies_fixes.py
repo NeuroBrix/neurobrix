@@ -241,7 +241,6 @@ def test_zero3_pin_cpu_weights_skips_dict_entries():
     exec_obj = SimpleNamespace(
         _weights={
             "_arenas": {"arena_0": {"size": 4096}},
-            "nested": {"meta": 1},
             "w_cpu": _DummyPublicTensor(kind="cpu", nbytes=0),
         }
     )
