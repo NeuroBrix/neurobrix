@@ -112,26 +112,27 @@ def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> 
     _SAVED_INPUTS.add((component, mode))
     import numpy as np
     os.makedirs(out, exist_ok=True)
-    try:
-        torch_mod = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled")
-    except (ImportError, _branch_door.BranchNotInstalled):
-        torch_mod = None
     for name, t in (inputs or {}).items():
         try:
             safe = re.sub(r'[\\/.:<>"|?*]', "_", str(name))      # no character a file name refuses on any OS
-            if torch_mod is not None and torch_mod.is_torch_value(t):
-                host = torch_mod.host_array(t)
-                np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
-            elif hasattr(t, "numpy"):
-                bf16_u16, host = _branch_door.module(
-                    "core", "runtime.graph_executor_triton",
-                    mode=mode if mode in _branch_door.TRITON_MODES else "triton",
-                ).save_host_arrays(t)
-                if host is None:
+            if getattr(type(t), "__module__", "").split(".")[0] == "torch":
+                torch_mod = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled")
+                if torch_mod.is_torch_value(t):
+                    host = torch_mod.host_array(t)
+                    np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
+                    _log.debug(f"[save-inputs] {component} ({mode}) {name}: {getattr(t, 'shape', '?')} saved under {out}")
                     continue
-                if bf16_u16 is not None:
+            if hasattr(t, "numpy"):
+                host = np.asarray(t.numpy())
+                if host.dtype.kind == "V" and host.dtype.itemsize == 2:
+                    bf16_u16, f32_host = _branch_door.module(
+                        "core", "runtime.graph_executor_triton",
+                        mode=mode if mode in _branch_door.TRITON_MODES else "triton",
+                    ).save_host_arrays(t)
                     np.save(os.path.join(out, f"{component}.{mode}.{safe}.bf16bits.npy"), bf16_u16)
-                np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
+                    np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), f32_host)
+                else:
+                    np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
             elif isinstance(t, np.ndarray):
                 np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), t)
             else:
@@ -657,12 +658,10 @@ class GraphExecutor:
                     return self._torch_side().array_to_engine(self, t)
                 if isinstance(t, np.ndarray):
                     return self._triton_side().array_to_engine(self, t)
-                try:
+                if getattr(type(t), "__module__", "").split(".")[0] == "torch":
                     torch_mod = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled")
-                except (ImportError, _branch_door.BranchNotInstalled):
-                    torch_mod = None
-                if torch_mod is not None and torch_mod.is_torch_value(t):
-                    return self._triton_side().array_to_engine(self, torch_mod.host_array(t), from_torch_host=True)
+                    if torch_mod.is_torch_value(t):
+                        return self._triton_side().array_to_engine(self, torch_mod.host_array(t), from_torch_host=True)
                 return t
             self._maybe_to_nbx = _maybe_to_nbx
 
@@ -1829,12 +1828,7 @@ class GraphExecutor:
         return keep, taken
 
     def _krsc_loader_keys(self, loader_keys) -> Optional[set]:
-        mode = getattr(self, "mode", None)
-        if mode is not None and mode not in _branch_door.TRITON_MODES:
-            raise RuntimeError(f"ZERO FALLBACK: _krsc_loader_keys is for the Triton branch; mode {mode!r}")
-        return _branch_door.module(
-            "core", "runtime.graph_executor_triton", mode=mode or "triton"
-        )._krsc_loader_keys(self, loader_keys)
+        return self._triton_side()._krsc_loader_keys(self, loader_keys)
 
     def _graph_param_names(self) -> set:
         """Every parameter and buffer the graph names — the set the
@@ -2438,12 +2432,7 @@ class GraphExecutor:
         return self._triton_side()._resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher=dispatcher, slot=slot)
 
     def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
-        mode = getattr(self, "mode", None)
-        if mode is not None and mode not in _branch_door.TRITON_MODES:
-            raise RuntimeError(f"ZERO FALLBACK: _execute_moe_fused_triton_sequential is for the Triton branch; mode {mode!r}")
-        return _branch_door.module(
-            "core", "runtime.graph_executor_triton", mode=mode or "triton_sequential"
-        )._execute_moe_fused_triton_sequential(self, attrs, store)
+        return self._triton_side()._execute_moe_fused_triton_sequential(self, attrs, store)
 
     def register_triton_interceptors(self, interceptors: Dict[str, Any]):
         """Store interceptors to apply when triton sequence is compiled."""
@@ -2892,12 +2881,10 @@ class GraphExecutor:
             t = t[0] if t else None
             if t is None:
                 return "tuple_empty"
-        try:
+        if getattr(type(t), "__module__", "").split(".")[0] == "torch":
             res = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled").value_fingerprint(t)
             if res is not None:
                 return res
-        except (ImportError, _branch_door.BranchNotInstalled):
-            pass
         res = _branch_door.module("core", "runtime.graph_executor_triton", mode="triton").value_fingerprint(t)
         if res is not None:
             return res
