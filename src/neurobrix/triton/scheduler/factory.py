@@ -41,7 +41,14 @@ _ALIASES = {
 
 
 # Flow-matching Euler names (the core factory's flow.flow_euler entries that map to FlowEulerScheduler).
-_FLOW_EULER = ("FlowMatchEulerDiscreteScheduler", "FlowEulerScheduler", "flow_euler", "flux")
+_FLOW_EULER = (
+    "FlowMatchEulerDiscreteScheduler",
+    "FlowEulerScheduler",
+    "flow_euler",
+    "flux",
+    "RectifiedFlowScheduler",
+    "rectified_flow",
+)
 
 
 class TritonSchedulerFactory:

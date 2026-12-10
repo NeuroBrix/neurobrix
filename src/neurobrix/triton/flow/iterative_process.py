@@ -1132,8 +1132,10 @@ class TritonIterativeProcessHandler(IterativeSteps):
             return
 
         if not force:
-            loading_mode = getattr(self.ctx.plan, 'loading_mode', 'lazy')
-            if loading_mode == "eager":
+            if (
+                self.ctx.plan.loading_mode == "eager"
+                and comp_name not in self.ctx.plan.transient_components
+            ):
                 return
 
         # Through the engine executor's own brick — the strategy's uninstall FIRST (a zero3 ratchet
@@ -1340,3 +1342,4 @@ def _place_scheduler_state(driver, ref) -> None:
             setattr(driver, attr,
                     [v.to_device(idx) if hasattr(v, "to_device") else v
                      for v in value])
+

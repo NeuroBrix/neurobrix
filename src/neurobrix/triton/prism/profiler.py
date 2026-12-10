@@ -15,7 +15,8 @@ Formula: Required_VRAM = Weights + Peak_Activations + Overhead
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Any, Optional, Union
+from collections import OrderedDict
+from typing import Dict, List, Any, Optional, Tuple, Union
 from dataclasses import dataclass
 
 import nbxtensor.dtype.itemsize as _itemsize
@@ -612,6 +613,10 @@ def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:
     return free
 
 
+_DAG_LAST_USES_CACHE: "OrderedDict[int, Tuple[Dict[str, Any], Any, int, Any, int, Dict[str, str]]]" = OrderedDict()
+_DAG_LAST_USES_CACHE_MAX = 32
+
+
 def dag_last_uses(dag: Dict[str, Any]) -> Dict[str, str]:
     """
     Build map: tensor_id -> last_op_uid that uses it — THE liveness rule of a graph.
@@ -636,7 +641,18 @@ def dag_last_uses(dag: Dict[str, Any]) -> Dict[str, str]:
     the compiled sequential executor free by (stage B P1, 2026-10-10).
     """
     order = dag.get("execution_order", [])
-    return {tid: order[idx] for tid, idx in _liveness.last_uses(order, dag.get("ops", {})).items()}
+    ops = dag.get("ops", {})
+    key = id(dag)
+    cached = _DAG_LAST_USES_CACHE.get(key)
+    if (cached is not None and cached[0] is dag and cached[1] is order
+            and cached[2] == len(order) and cached[3] is ops and cached[4] == len(ops)):
+        _DAG_LAST_USES_CACHE.move_to_end(key)
+        return dict(cached[5])
+    res = {tid: order[idx] for tid, idx in _liveness.last_uses(order, ops).items()}
+    _DAG_LAST_USES_CACHE[key] = (dag, order, len(order), ops, len(ops), res)
+    if len(_DAG_LAST_USES_CACHE) > _DAG_LAST_USES_CACHE_MAX:
+        _DAG_LAST_USES_CACHE.popitem(last=False)
+    return dict(res)
 
 
 class ActivationProfiler:
@@ -1086,9 +1102,17 @@ class ActivationProfiler:
         # the allocation sequence of this walk, for the pool's replay (`pool`): (alloc | free, key, bytes) — `events`
         # through the hot loop's deferred queue, `events_now` with every dead tensor freed at once (the pool alone)
         events: Optional[List[tuple]] = [] if pool is not None else None
-        events_now: Optional[List[tuple]] = [] if pool is not None else None
         pool = dict(pool or {})
         drain_cliff, drain_count = int(pool.pop("drain_cliff", 0) or 0), int(pool.pop("drain_count", 0) or 0)
+        events_now: Optional[List[tuple]] = [] if (events is not None and drain_cliff > 0) else None
+        _shape_cache: Dict[str, List[int]] = {}
+
+        def _shape_of(tid: str) -> List[int]:
+            sh = _shape_cache.get(tid)
+            if sh is None:
+                sh = self._resolve_shape(self.tensors.get(tid, {}), symbol_map)
+                _shape_cache[tid] = sh
+            return sh
         queued: List[str] = []             # dead graph tensors the hot loop holds until it drains
         queued_bytes = 0
 
@@ -1232,7 +1256,7 @@ class ActivationProfiler:
                     deferred_at.setdefault(first, []).append(tid)
                     continue
                 tensor_meta = self.tensors.get(tid, {})
-                shape = self._resolve_shape(tensor_meta, symbol_map)
+                shape = _shape_of(tid)
                 if widths is not None:
                     numel = 1
                     for dim in shape:
@@ -1244,7 +1268,8 @@ class ActivationProfiler:
                 current_bytes += size
                 if events is not None:
                     events.append(("alloc", tid, size))
-                    events_now.append(("alloc", tid, size))
+                    if events_now is not None:
+                        events_now.append(("alloc", tid, size))
             peak_bytes = current_bytes
 
         # The invariant state (state engine step 4, core/state/invariant.py): a run that reuses it holds the whole
@@ -1256,7 +1281,7 @@ class ActivationProfiler:
 
             def _held_size(tid):
                 meta = self.tensors.get(tid, {})
-                shape = self._resolve_shape(meta, symbol_map)
+                shape = _shape_of(tid)
                 if widths is not None and tid in widths:
                     n = 1
                     for d in shape:
@@ -1271,12 +1296,15 @@ class ActivationProfiler:
                 held_tids.add(tid)
                 if events is not None:
                     events.append(("alloc", tid, size))
-                    events_now.append(("alloc", tid, size))
+                    if events_now is not None:
+                        events_now.append(("alloc", tid, size))
             for tid in _copies:
-                current_bytes += _held_size(tid)
+                copy_size = _held_size(tid)
+                current_bytes += copy_size
                 if events is not None:
-                    events.append(("alloc", ("copy", tid), _held_size(tid)))
-                    events_now.append(("alloc", ("copy", tid), _held_size(tid)))
+                    events.append(("alloc", ("copy", tid), copy_size))
+                    if events_now is not None:
+                        events_now.append(("alloc", ("copy", tid), copy_size))
             peak_bytes = max(peak_bytes, current_bytes)
 
         # Diagnostic (default off): NBX_PRISM_CURVE_DUMP=<dir> writes this walk op by op — the in-op figure and the
@@ -1286,11 +1314,38 @@ class ActivationProfiler:
         _curve_dump: Optional[List] = [] if _curve_dir else None
         _peak_live: List = []
 
+        overflow_ops = []
+        check_overflow = vram_per_gpu_bytes is not None and vram_per_gpu_bytes > 0
+        if check_overflow:
+            # WHAT THE FOOTPRINT IS MEASURED AGAINST.
+            #
+            # `vram_per_gpu_bytes * safety` is a fraction of an EMPTY card, and the
+            # card is not empty when the op runs. Two things are already on it:
+            # the component's weights, resident for the whole of its execution
+            # and known only to the caller, and the activations still live at
+            # this point in the schedule, which the simulation loop above
+            # recorded in `live_before_op`.
+            #
+            # Measured at build extents over the 56 local containers, this moves
+            # ops on five components -- CogVideoX-2b and 5b-I2V's vae (one op
+            # each, 13,131 MB against a 13,736 MB line, 635 MB of it already
+            # resident), SANA-Video_2B_720p's vae (ten), and Sana_1600M_4Kpx's
+            # vae on both card sizes. Each is a narrow crossing, a few hundred
+            # megabytes, which is exactly the regime where asking about an empty
+            # card gives the wrong answer. It changes nothing on the case that
+            # motivated the rung: real-esrgan-x8 at 1024 has footprints of
+            # 20-45 GB against the same line and clears it with or without the
+            # resident term.
+            if safety is None:
+                from nbxtensor import tuning as _tuning
+                safety = _tuning.tiling_sizes().op_budget_fraction()
+            overflow_threshold = int(vram_per_gpu_bytes * safety) - max(0, int(resident_bytes))
+
         # Simulation loop
         for step, op_uid in enumerate(self.execution_order):
             op = self.ops.get(op_uid, {})
             for tid in deferred_at.get(op_uid, ()):     # a parked input, bound right before its first reader
-                shape = self._resolve_shape(self.tensors.get(tid, {}), symbol_map)
+                shape = _shape_of(tid)
                 if widths is not None:
                     numel = 1
                     for dim in shape:
@@ -1302,7 +1357,8 @@ class ActivationProfiler:
                 current_bytes += size
                 if events is not None:
                     events.append(("alloc", tid, size))
-                    events_now.append(("alloc", tid, size))
+                    if events_now is not None:
+                        events_now.append(("alloc", tid, size))
             live_before_op[op_uid] = current_bytes
             # where this op's own transients go in the sequence: allocated before its outputs, freed when it returns
             events_at = len(events) if events is not None else 0
@@ -1327,7 +1383,7 @@ class ActivationProfiler:
                 if out_tid in held_tids:
                     continue                # the invariant state's: counted from the first op
                 tensor_meta = self.tensors.get(out_tid, {})
-                shape = self._resolve_shape(tensor_meta, symbol_map)
+                shape = _shape_of(out_tid)
                 if widths is not None:
                     numel = 1
                     for dim in shape:
@@ -1347,7 +1403,8 @@ class ActivationProfiler:
                 current_bytes += size
                 if events is not None:
                     events.append(("alloc", out_tid, size))
-                    events_now.append(("alloc", out_tid, size))
+                    if events_now is not None:
+                        events_now.append(("alloc", out_tid, size))
 
             # 2. PEAK: Track maximum. A view (`VIEW_OP_TYPES`) allocates nothing WHILE it runs:
             # its in-op figure is the live set before it (the partitioner's `op_peak_curve`).
@@ -1366,7 +1423,7 @@ class ActivationProfiler:
                     out_tid0 = output_tids[0]
                     out_width = (widths[out_tid0] if widths is not None
                                  else self._compute_size([1], self.tensors.get(out_tid0, {})))
-                    w_shape = self._resolve_shape(self.tensors.get(op["input_tensor_ids"][1], {}), symbol_map)
+                    w_shape = _shape_of(op["input_tensor_ids"][1])
                     _ins = op["input_tensor_ids"]
                     _attrs = dict(op.get("attributes") or {}, has_bias=len(_ins) >= 3 and bool(_ins[2]))
                     in_op += int(conv3d_workspace(x_shape, w_shape, _attrs, x_width, out_width))
@@ -1378,7 +1435,7 @@ class ActivationProfiler:
                 x_tid = op["input_tensor_ids"][0]
                 x_meta = self.tensors.get(x_tid)
                 if x_meta is not None:
-                    x_shape = self._resolve_shape(x_meta, symbol_map)
+                    x_shape = _shape_of(x_tid)
                     x_width = next((cw for ct, cw in op_casts.get(op_uid, ()) if ct == x_tid), None)
                     if x_width is None:
                         x_width = widths[x_tid] if widths is not None else self._compute_size([1], x_meta)
@@ -1392,7 +1449,7 @@ class ActivationProfiler:
             # the operand copies the engine's precision wrapper makes while the op runs (`ExecutedWidths.casts`)
             for cast_tid, cast_width in (op_casts.get(op_uid, ()) if not op_is_zero_alloc else ()):
                 n_cast = 1
-                for dim in self._resolve_shape(self.tensors.get(cast_tid, {}), symbol_map):
+                for dim in _shape_of(cast_tid):
                     n_cast *= dim
                 in_op += n_cast * cast_width
             if attention_scratch is not None and _is_attention(op.get("op_type")):
@@ -1400,8 +1457,9 @@ class ActivationProfiler:
             if events is not None and in_op > current_bytes:
                 events.insert(events_at, ("alloc", ("in_op", op_uid), in_op - current_bytes))
                 events.append(("free", ("in_op", op_uid), 0))
-                events_now.insert(events_now_at, ("alloc", ("in_op", op_uid), in_op - current_bytes))
-                events_now.append(("free", ("in_op", op_uid), 0))
+                if events_now is not None:
+                    events_now.insert(events_now_at, ("alloc", ("in_op", op_uid), in_op - current_bytes))
+                    events_now.append(("free", ("in_op", op_uid), 0))
             if in_op > peak_bytes:
                 peak_bytes = in_op
                 peak_op_uid = op_uid
@@ -1421,7 +1479,8 @@ class ActivationProfiler:
                 if tid in live_tensors:
                     current_bytes -= live_tensors[tid]
                     if events is not None:
-                        events_now.append(("free", tid, 0))
+                        if events_now is not None:
+                            events_now.append(("free", tid, 0))
                         if drain_cliff > 0:
                             queued.append(tid)
                             queued_bytes += live_tensors[tid]
@@ -1433,10 +1492,18 @@ class ActivationProfiler:
                     current_bytes -= live_tensors.pop(tid)     # copied to the host by the op that made it
                     if events is not None:
                         events.append(("free", tid, 0))
-                        events_now.append(("free", tid, 0))
+                        if events_now is not None:
+                            events_now.append(("free", tid, 0))
             if queued and (queued_bytes >= drain_cliff or (drain_count and len(queued) >= drain_count)):
                 events.extend(("free", tid, 0) for tid in queued)     # the hot loop's drain, after this op
                 queued, queued_bytes = [], 0
+            if check_overflow:
+                ov = self._check_op_overflow(
+                    op_uid, op, output_tids, _shape_of, mode, dtype_bytes,
+                    vram_per_gpu_bytes, live_before_op.get(op_uid, 0), overflow_threshold,
+                )
+                if ov is not None:
+                    overflow_ops.append(ov)
             if _curve_dump is not None:
                 _curve_dump.append((op_uid, op.get("op_type"), _in_op_dump, current_bytes))
 
@@ -1453,88 +1520,15 @@ class ActivationProfiler:
                 for _u, _k, _i, _l in _curve_dump:
                     _fh.write(_json.dumps([_u, _k, _i, _l]) + "\n")
 
-        # Scan per-op output + workspace to flag overflows for op-level tiling
-        overflow_ops = []
-        if vram_per_gpu_bytes is not None and vram_per_gpu_bytes > 0:
-            from neurobrix.triton.prism.memory_estimator import estimate_op_workspace_bytes
-            # WHAT THE FOOTPRINT IS MEASURED AGAINST.
-            #
-            # `vram_per_gpu_bytes * safety` is a fraction of an EMPTY card, and the
-            # card is not empty when the op runs. Two things are already on it:
-            # the component's weights, resident for the whole of its execution
-            # and known only to the caller, and the activations still live at
-            # this point in the schedule, which the simulation loop above
-            # recorded in `live_before_op`.
-            #
-            # Measured at build extents over the 56 local containers, this moves
-            # ops on five components -- CogVideoX-2b and 5b-I2V's vae (one op
-            # each, 13,131 MB against a 13,736 MB line, 635 MB of it already
-            # resident), SANA-Video_2B_720p's vae (ten), and Sana_1600M_4Kpx's
-            # vae on both card sizes. Each is a narrow crossing, a few hundred
-            # megabytes, which is exactly the regime where asking about an empty
-            # card gives the wrong answer. It changes nothing on the case that
-            # motivated the rung: real-esrgan-x8 at 1024 has footprints of
-            # 20-45 GB against the same line and clears it with or without the
-            # resident term.
-            if safety is None:
-                from nbxtensor import tuning as _tuning
-                safety = _tuning.tiling_sizes().op_budget_fraction()
-            threshold = int(vram_per_gpu_bytes * safety) - max(0, int(resident_bytes))
-            for op_uid in self.execution_order:
-                op = self.ops.get(op_uid, {})
-                op_type = op.get("op_type", "")
-                in_tids = op.get("input_tensor_ids", [])
-                out_tids = op.get("output_tensor_ids", [])
-                in_shapes = []
-                for tid in in_tids:
-                    meta = self.tensors.get(tid, {})
-                    in_shapes.append(self._resolve_shape(meta, symbol_map))
-                out_shapes = []
-                out_bytes_total = 0
-                is_view = op_type in VIEW_OP_TYPES       # allocates nothing while it runs
-                for tid in out_tids:
-                    meta = self.tensors.get(tid, {})
-                    sh = self._resolve_shape(meta, symbol_map)
-                    out_shapes.append(sh)
-                    if not is_view:
-                        out_bytes_total += self._compute_size(sh, meta)
-                ws_bytes = estimate_op_workspace_bytes(
-                    mode, op_type, in_shapes, out_shapes, dtype_bytes,
-                    vram_per_gpu_bytes=vram_per_gpu_bytes,
-                )
-                # Largest single input tensor (live at op start)
-                largest_in_bytes = 0
-                for tid, sh in zip(in_tids, in_shapes):
-                    meta = self.tensors.get(tid, {})
-                    largest_in_bytes = max(
-                        largest_in_bytes, self._compute_size(sh, meta)
-                    )
-                # `largest_in_bytes` stands in for an input the simulation
-                # never allocated -- a weight, or a graph input -- so it stays
-                # as the floor; `live_before_op` covers every activation input
-                # and everything else still live beside them.
-                resident_here = live_before_op.get(op_uid, 0)
-                op_footprint = (max(largest_in_bytes, resident_here)
-                                + out_bytes_total + ws_bytes)
-                if op_footprint > threshold:
-                    overflow_ops.append(
-                        (op_uid, op_type, out_bytes_total, ws_bytes, list(in_tids))
-                    )
-
         output_elements = 0
         for tid in graph_outputs:
             meta = self.tensors.get(tid)
             if meta:
                 n = 1
-                for d in self._resolve_shape(meta, symbol_map):
+                for d in _shape_of(tid):
                     n *= int(d)
                 output_elements += n
-        held_peak_bytes = held_live_bytes = None
-        if events is not None:
-            events.extend(("free", tid, 0) for tid in queued)         # the run's end drains what is left
-            from nbxtensor.memory import pool_simulate as simulate
-            held_peak_bytes = simulate(events, **pool).peak_bytes
-            held_live_bytes = simulate(events_now, **pool).peak_bytes
+        held_peak_bytes, held_live_bytes = self._simulate_pool_peaks(events, events_now, queued, pool)
         return ActivationProfile(
             output_elements=output_elements,
             held_peak_bytes=held_peak_bytes,
@@ -1550,6 +1544,51 @@ class ActivationProfiler:
             symbol_map=dict(symbol_map),
             live_before_op=live_before_op,
         )
+
+    def _check_op_overflow(
+        self, op_uid, op, output_tids, shape_of, mode, dtype_bytes,
+        vram_per_gpu_bytes, resident_here, overflow_threshold,
+    ):
+        from neurobrix.triton.prism.memory_estimator import estimate_op_workspace_bytes
+        op_type = op.get("op_type", "")
+        in_tids = op.get("input_tensor_ids", [])
+        in_shapes = [shape_of(tid) for tid in in_tids]
+        out_shapes = []
+        out_bytes_total = 0
+        is_view = op_type in VIEW_OP_TYPES
+        for tid in output_tids:
+            sh = shape_of(tid)
+            out_shapes.append(sh)
+            if not is_view:
+                out_bytes_total += self._compute_size(sh, self.tensors.get(tid, {}))
+        ws_bytes = estimate_op_workspace_bytes(
+            mode, op_type, in_shapes, out_shapes, dtype_bytes,
+            vram_per_gpu_bytes=vram_per_gpu_bytes,
+        )
+        largest_in_bytes = 0
+        for tid, sh in zip(in_tids, in_shapes):
+            largest_in_bytes = max(largest_in_bytes, self._compute_size(sh, self.tensors.get(tid, {})))
+        # `largest_in_bytes` stands in for an input the simulation
+        # never allocated -- a weight, or a graph input -- so it stays
+        # as the floor; `live_before_op` covers every activation input
+        # and everything else still live beside them.
+        op_footprint = max(largest_in_bytes, resident_here) + out_bytes_total + ws_bytes
+        if op_footprint > overflow_threshold:
+            return (op_uid, op_type, out_bytes_total, ws_bytes, list(in_tids))
+        return None
+
+    @staticmethod
+    def _simulate_pool_peaks(events, events_now, queued, pool):
+        if events is None:
+            return None, None
+        events.extend(("free", tid, 0) for tid in queued)
+        from nbxtensor.memory import pool_simulate as simulate
+        held_peak_bytes = simulate(events, **pool).peak_bytes
+        if events_now is not None and events_now != events:
+            held_live_bytes = simulate(events_now, **pool).peak_bytes
+        else:
+            held_live_bytes = held_peak_bytes
+        return held_peak_bytes, held_live_bytes
 
     def _resolve_shape(
         self,

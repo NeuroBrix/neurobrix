@@ -427,11 +427,22 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
     lists; the timestamp grammar in long-form) applied on the numpy row —
     shared with the compiled flow through stt_longform.
     """
-    # Read last position logits to CPU
+    # Read last position logits
     if hasattr(logits, 'shape') and len(logits.shape) >= 3:
         last_logits_tensor = logits.select(1, logits.shape[1] - 1)
     else:
         last_logits_tensor = logits
+
+    has_rules = defaults is not None and (
+        timestamps or defaults.get("suppress_tokens") or defaults.get("begin_suppress_tokens")
+    )
+    if (
+        isinstance(last_logits_tensor, Tensor)
+        and temperature == 0
+        and (repetition_penalty == 1.0 or not generated_ids)
+        and not has_rules
+    ):
+        return int(np.asarray(nbxtensor.argmax(last_logits_tensor, dim=-1).numpy()).reshape(-1)[0])
 
     # Transfer to CPU via numpy for sampling: read at its width once, then penalty, rules, temperature and draw in fp32
     # whatever the head stored, as vLLM (the owner, 2026-10-26 19:21) — never computed in half.
@@ -444,10 +455,10 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
 
     apply_repetition_penalty(last_logits_np, generated_ids, repetition_penalty)
     maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "raw")
-    if defaults is not None and (timestamps or defaults.get("suppress_tokens")
-                                 or defaults.get("begin_suppress_tokens")):
+    if has_rules:
         from neurobrix.core.module.audio.stt_longform import apply_whisper_logit_rules
-        last_logits_np = np.array(last_logits_np, dtype=np.float32, copy=True)
+        # Each step receives a fresh np.ndarray from _to_numpy(last_logits_t) / float32_host,
+        # so in-place logit masking cannot alias across steps or tensors.
         apply_whisper_logit_rules(last_logits_np, generated_ids or [], defaults, ts_ids,
                                   begin, timestamps=timestamps)
         maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "rules")
@@ -461,8 +472,6 @@ def _to_numpy(tensor) -> np.ndarray:
         return tensor
     if isinstance(tensor, Tensor):
         return tensor.numpy()
-    if hasattr(tensor, 'detach'):
-        return tensor.detach().cpu().numpy()
     return np.array(tensor)
 
 
