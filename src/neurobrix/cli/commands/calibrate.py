@@ -90,6 +90,7 @@ def _engine_of(args):
 
 
 def cmd_calibrate(args) -> int:
+    import copy
     from neurobrix.core.dtype import calibration as cal
     from neurobrix.core.config.loader import get_precision_calibration_policy
     from neurobrix.serving.client import DaemonClient
@@ -127,7 +128,7 @@ def cmd_calibrate(args) -> int:
         from neurobrix.cli.commands.run import cmd_run
         with _arm("0"):
             try:
-                rc = cmd_run(args)
+                rc = cmd_run(copy.copy(args))
             except SystemExit as e:          # the run command ends some families with an exit
                 rc = int(e.code or 0)
     finally:
@@ -172,6 +173,7 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
     A calibrated arm whose output differs is never demoted here: that is a
     precision question, judged by the family gate, not a timing one."""
     import contextlib
+    import copy
     import io
     import re
     from neurobrix.core.dtype import calibration as cal
@@ -189,11 +191,12 @@ def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int
         best, out_path = None, base_out.with_name(f"{base_out.stem}.{arm}{base_out.suffix}")
         with _arm(flag):
             for _ in range(reps):
-                args.output = str(out_path)
+                run_args = copy.copy(args)
+                run_args.output = str(out_path)
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
                     try:
-                        rc = cmd_run(args)
+                        rc = cmd_run(run_args)
                     except SystemExit as e:
                         rc = int(e.code or 0)
                 text = buf.getvalue()
