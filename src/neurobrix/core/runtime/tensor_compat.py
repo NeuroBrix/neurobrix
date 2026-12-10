@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import sys
 from typing import Any, Optional
-from neurobrix import branch_door
 
 
 def aten() -> Optional[Any]:
@@ -36,12 +35,9 @@ def is_torch_tensor(x: Any) -> bool:
 
 
 def is_nbx_tensor(x: Any) -> bool:
-    """True for an nbxtensor.Tensor (the kernel layer is imported lazily)."""
-    try:
-        Tensor = branch_door.library("nbxtensor", "Tensor")
-    except ImportError:
-        return False
-    return isinstance(x, Tensor)
+    """True for an nbxtensor.Tensor (reads ``sys.modules`` without importing)."""
+    nbx = sys.modules.get("nbxtensor")
+    return nbx is not None and isinstance(x, nbx.Tensor)
 
 
 def is_tensor(x: Any) -> bool:

@@ -31,7 +31,7 @@ def _add_run_command_arguments(p):
     """`run`'s own: every request argument, and the kernel-time profile (a run's, not calibrate's or drift's)."""
     _add_run_arguments(p)
     p.add_argument('--profile-kernels', nargs='?', const='', default=None, metavar='JSON', dest='profile_kernels',
-                   help='Time every GPU kernel of the request on its own (Metal) and print them ranked by GPU time '
+                   help='Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time '
                         '(with JSON: the whole table written there); each kernel runs alone, so the table ranks '
                         'kernels and is not the run\'s speed')
     p.add_argument('--proof-card', type=int, default=None, metavar='N', dest='proof_card',

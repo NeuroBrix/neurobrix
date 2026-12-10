@@ -211,11 +211,11 @@
     6
    ],
    "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.apply_shape_transforms": [
-    73,
+    72,
     7
    ],
    "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs": [
-    154,
+    114,
     3
    ],
    "src/neurobrix/core/runtime/resolution/output_extractor.py::OutputExtractor.produces_encoder_hidden_states": [
@@ -1177,6 +1177,7 @@
   "twins": {
    "src/neurobrix/triton/cli/__init__.py": "src/neurobrix/pytorch/cli/__init__.py",
    "src/neurobrix/triton/cli/commands/__init__.py": "src/neurobrix/pytorch/cli/commands/__init__.py",
+   "src/neurobrix/triton/cli/commands/run.py": "src/neurobrix/pytorch/cli/commands/run.py",
    "src/neurobrix/triton/cli/commands/upscale.py": "src/neurobrix/pytorch/cli/commands/upscale.py",
    "src/neurobrix/triton/core/__init__.py": "src/neurobrix/pytorch/core/__init__.py",
    "src/neurobrix/triton/core/components/__init__.py": "src/neurobrix/pytorch/core/components/__init__.py",
@@ -1202,6 +1203,7 @@
    "src/neurobrix/triton/core/runtime/graph/__init__.py": "src/neurobrix/pytorch/core/runtime/graph/__init__.py",
    "src/neurobrix/triton/core/runtime/output_dispatch.py": "src/neurobrix/pytorch/core/runtime/output_dispatch.py",
    "src/neurobrix/triton/core/runtime/resolution/__init__.py": "src/neurobrix/pytorch/core/runtime/resolution/__init__.py",
+   "src/neurobrix/triton/core/runtime/resolution/input_synthesizer.py": "src/neurobrix/pytorch/core/runtime/resolution/input_synthesizer.py",
    "src/neurobrix/triton/core/runtime/resolution/list_batched_denoiser.py": "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py",
    "src/neurobrix/triton/core/runtime/resolution/variable_resolver.py": "src/neurobrix/pytorch/core/runtime/resolution/variable_resolver.py",
    "src/neurobrix/triton/core/runtime/setup_resolver.py": "src/neurobrix/pytorch/core/runtime/setup_resolver.py",

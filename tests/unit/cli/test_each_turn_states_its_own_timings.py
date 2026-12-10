@@ -71,3 +71,14 @@ def test_each_turn_states_its_own_time_to_first_token(monkeypatch, capsys):
     assert [(t["ttft_s"], t["tokens"]) for t in lines] == [(1.0, 2), (3.0, 3)], lines
     assert lines[1]["tpot_ms"] == pytest.approx(1000.0) and lines[1]["tok_s"] == pytest.approx(3 / 5), lines[1]
     assert lines[1]["load_s"] == pytest.approx(0.0), "a later turn loads nothing: its load time is its own"
+
+
+def test_play_turns_refuses_profile_kernels_on_pytorch_mode_before_any_turn():
+    ex = _Executor()
+    ex.mode = "compiled"
+    args = SimpleNamespace(model="stand-in", system=None, max_tokens=8, profile_kernels="")
+    pkg = SimpleNamespace(manifest={"family": "llm"}, defaults={"max_tokens": 8, "context": {"keeps": True}})
+    plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(session_reach=4096, max_cache_len=4096))
+    with pytest.raises(RuntimeError, match="--profile-kernels"):
+        play_turns(args, ["hello"], ex, pkg, plan, {}, lambda: None)
+    assert ex.turn == 0
