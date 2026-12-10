@@ -47,7 +47,6 @@ def test_invariant_state_reused_across_new_tensor_objects_gives_replay_signature
         _arena=arena,
         _symbol_resolver=None,
         _invariant=inv,
-        _run_skip=None,
         _ops=[SimpleNamespace(op_type="aten::mm")],
     )
 
@@ -61,7 +60,6 @@ def test_invariant_state_reused_across_new_tensor_objects_gives_replay_signature
     arena[0] = _FakeTensor([1.0, 2.0], 300)
     arena[1] = None
     assert inv.begin(arena) is True
-    seq._run_skip = inv.skip_flags(1)
     assert arena[1] is not None and arena[1]._ptr == 200
     sig = replay.signature(seq)
     assert sig is not None
@@ -70,7 +68,6 @@ def test_invariant_state_reused_across_new_tensor_objects_gives_replay_signature
     arena[0] = _FakeTensor([1.0, 2.0], 500)
     arena[1] = None
     assert inv.begin(arena) is True
-    seq._run_skip = inv.skip_flags(1)
     assert arena[1] is not None and arena[1]._ptr == 200
     assert replay.signature(seq) == sig
 
@@ -95,7 +92,6 @@ def test_triton_sequence_run_refreshes_invariant_before_replay_signature(monkeyp
     seq._symbol_resolver = None
     seq._invariant = inv
     seq._inv_skip = (True,)
-    seq._run_skip = None
     seq._ops = [SimpleNamespace(op_type="aten::mm")]
     seq._the_replayed_weights_are_the_bound_ones = lambda: None
 
