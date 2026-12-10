@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
-from neurobrix.core.fusion.registry import FUSION_REGISTRY, FusionPassRegistry
+from neurobrix.core.fusion.registry import FUSION_REGISTRY
 from neurobrix.core.optim.passes.fusion_horizontal import (
     PLAN_KEY as _FH_KEY,
     apply_fusion_horizontal,
@@ -28,9 +28,6 @@ class FusionRunSummary:
 class FusionEngine:
     """Orchestrates enabled fusion passes and writes only the lowered DAG annotations."""
 
-    def __init__(self, registry: FusionPassRegistry = FUSION_REGISTRY) -> None:
-        self._registry = registry
-
     def plan(
         self,
         dag: Dict[str, Any],
@@ -42,7 +39,7 @@ class FusionEngine:
         h_groups = 0
         v_groups = 0
 
-        if self._registry.is_enabled("fusion_horizontal", env):
+        if FUSION_REGISTRY.is_enabled("fusion_horizontal", env):
             mm_plan = plan_fusion_horizontal(dag)
             if mm_plan:
                 h_groups = len(mm_plan.get("groups", ()))
@@ -53,7 +50,7 @@ class FusionEngine:
         else:
             dag.pop(_FH_KEY, None)
 
-        if self._registry.is_enabled("fusion_vertical", env):
+        if FUSION_REGISTRY.is_enabled("fusion_vertical", env):
             fv_plan = plan_fusion_vertical(dag)
             if fv_plan:
                 v_groups = len(fv_plan.get("groups", ()))

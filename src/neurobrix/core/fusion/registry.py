@@ -15,12 +15,9 @@ _OPTIM_ENV = {
 class FusionPassRegistry:
     """Evaluates opt-in/disable gates for the lowered fusion passes against `PASS_REGISTRY`."""
 
-    def __init__(self, passes: Mapping[str, str] = _OPTIM_ENV) -> None:
-        self._passes = dict(passes)
-
     def is_enabled(self, name: str, env: Optional[Mapping[str, str]] = None) -> bool:
         """Return True when `name` is a lowered pass enabled by policy and environment."""
-        opt_env = self._passes.get(name)
+        opt_env = _OPTIM_ENV.get(name)
         policy = PASS_REGISTRY.get(name)
         if opt_env is None or policy is None:
             return False
