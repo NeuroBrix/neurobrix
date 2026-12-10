@@ -538,7 +538,7 @@ class TritonSequence(SequenceSteps):
         # NBX_DISABLE_FUSION_VERTICAL=1 — diagnostic gate mirroring the
         # swiglu/rope convention.
         if os.environ.get("NBX_DISABLE_FUSION_VERTICAL") != "1":
-            self._lower_fusion_vertical(tensors, ops_by_uid, exec_order)
+            __import__("neurobrix.triton.fusion", fromlist=["TritonFusionEngine"]).TritonFusionEngine().apply_to_dag(self.dag); self._lower_fusion_vertical(tensors, ops_by_uid, exec_order)
 
         # Phase -0.2: Fuse HF-Llama rotate_half RoPE chains on Q+K into a
         # single custom::rope_fused op backed by Liger's rope_forward_kernel.

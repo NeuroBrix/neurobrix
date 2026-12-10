@@ -129,9 +129,9 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
         PassPolicy(
             name="fusion_vertical",
             gate_class=GateClass.EXACT,
-            provenance="fusion/matcher.py",
-            version=1,
-            default_on=False,  # lands with its measured benchmark delta
+            provenance="core/fusion/planners.py",
+            version=2,
+            default_on=True,
             summary=(
                 "Vertical fusion: matmul-class anchor + single-consumer "
                 "elementwise/activation epilogue chain, lowered to fused "
@@ -152,9 +152,9 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             # and numerically reassociated, which is what FLOATING
             # means here.
             gate_class=GateClass.FLOATING,
-            provenance="fusion/matcher.py",
-            version=1,
-            default_on=False,  # lands with its measured benchmark delta
+            provenance="core/fusion/planners.py",
+            version=2,
+            default_on=True,
             summary=(
                 "Horizontal fusion: same-op same-shape siblings sharing "
                 "an input (e.g. q/k/v projections) batched into one "
