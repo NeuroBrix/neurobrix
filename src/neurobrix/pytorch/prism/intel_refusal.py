@@ -7,7 +7,7 @@ That refusal is a verdict on the Triton kernels (a module the Level Zero driver 
 kernels and never raises it, and this side runs torch's kernels alone (red line R34). So on the PyTorch side no error is
 an Intel refusal (`intel_error`), nothing is handled, recorded or started again (`handle`), and a record the Triton side
 wrote neither refuses the chip at detection nor is dropped here (it is keyed by a library version this side does not
-load: the Triton side drops it, `stale`). `neurobrix doctor` still says the experimental label and every record, read
+load: the Triton side drops it, `stale`). `neurobrix doctor` still says the Level Zero backend label and every record, read
 from the files (`doctor_lines`)."""
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ _log = logging.getLogger(__name__)
 
 ENV = "NBX_INTEL_REFUSED"
 REPORT_URL = "https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml"
-LABEL = "experimental backend, not yet validated on hardware by the NeuroBrix lab"
+LABEL = "Intel Level Zero backend"
 
 
 def _record_dir() -> Path:
@@ -75,7 +75,7 @@ def announce() -> None:
 
 
 def doctor_lines() -> List[str]:
-    """What `neurobrix doctor` says of Intel GPUs: the experimental label when a generated profile of this machine
+    """What `neurobrix doctor` says of Intel GPUs: the Level Zero backend label when a generated profile of this machine
     plans one, and every chip the Triton side refused at run time with its record (read from the files)."""
     from neurobrix.pytorch.prism.autodetect import HARDWARE_DIR
     out = []

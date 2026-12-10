@@ -1,12 +1,12 @@
 """An Intel GPU refused at RUN time (the owner, 2026-11-10 13:09; the reference GPU host + Apple silicon 14:3x, the reference GPU host's review 16:0x).
-The Intel backend is experimental — not yet validated on hardware by the NeuroBrix lab — so a chip whose Level Zero
+A chip whose Level Zero
 driver is present is TRIED, and a Level Zero error (`nbxtensor.device.level_zero().IntelDeviceError`: the call, the
 result by name, the build log, the device) is handled here, never silently and never said falsely:
 
 1. only a result that says THIS chip under THIS driver cannot do what was asked is a refusal of the chip (`CANNOT`);
    any other result (a device lost, memory, an argument our launcher got wrong) is the run's own failure, named;
 2. only the device the error names is refused (`refused_devices`): another Intel GPU of the machine is left alone;
-3. the refusal is SAID with its cause, the experimental label and where to report it (`sentence`);
+3. the refusal is SAID with its cause, the Level Zero backend label and where to report it (`sentence`);
 4. the chip is RECORDED as refused under the Level Zero driver and the nbxtensor version it failed with (`record`: one
    file per chip under hardware/intel_runtime_refusals/, written atomically) and the generated profile that planned
    it is removed, so the machine is detected again: detection lists the chip as a refused device with that reason
@@ -34,7 +34,7 @@ _log = logging.getLogger(__name__)
 
 ENV = "NBX_INTEL_REFUSED"
 REPORT_URL = "https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml"
-LABEL = "experimental backend, not yet validated on hardware by the NeuroBrix lab"
+LABEL = "Intel Level Zero backend"
 #: the build log's share of the sentence, in characters (the whole log is in the error and in the daemon's log)
 LOG_CHARS = 300
 #: ze_result_t values (oneapi-src/level-zero include/ze_api.h, `ze_result_t`, each with its `[Core]` comment) that say
@@ -198,7 +198,7 @@ def announce() -> None:
 
 
 def doctor_lines() -> List[str]:
-    """What `neurobrix doctor` says of Intel GPUs: the experimental label when a generated profile of this machine
+    """What `neurobrix doctor` says of Intel GPUs: the Level Zero backend label when a generated profile of this machine
     plans one, and every chip refused at run time with its record (read from the files: Level Zero is not asked)."""
     from neurobrix.triton.prism.autodetect import HARDWARE_DIR
     out = []
