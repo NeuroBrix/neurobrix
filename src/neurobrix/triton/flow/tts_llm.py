@@ -24,8 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from neurobrix.triton.neurotax import SynonymRegistry
-import nbxtensor
-from nbxtensor import DType, Tensor
+from nbxtensor import Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory
 from nbxtensor.random import draw_from_masked_logits
 
@@ -51,20 +50,10 @@ _TTS_LLM_SEED = 1234
 _TOKEN_EMBED = SynonymRegistry.resolve("embed_tokens")
 
 
-def _prepare_speech_head(speech_head_w):
-    """Keep speech_head transposed on device in fp32 when it is a Tensor."""
-    if isinstance(speech_head_w, Tensor):
-        return speech_head_w.to(DType.float32).transpose(0, 1).contiguous(), None
-    return None, float32_host(speech_head_w).astype(np.float32).T
-
-
-def _project_speech_logits(out, speech_head_t, speech_head_np_t):
-    """Project the last hidden row via on-device mm when possible, returning [1, 1, vocab] fp32 numpy."""
-    if isinstance(out, Tensor) and speech_head_t is not None:
-        last_h = out.narrow(1, int(out.shape[1]) - 1, 1).reshape([1, int(out.shape[2])]).to(DType.float32)
-        return float32_host(nbxtensor.mm(last_h, speech_head_t)).reshape(1, 1, -1)
-    ht = float32_host(speech_head_t) if speech_head_np_t is None else speech_head_np_t
-    return float32_host(out)[:, -1:, :] @ ht
+def _project_speech_logits_host(out, speech_head_np):
+    """Narrow to the last hidden token on device before host D2H and project via speech_head_np."""
+    last_h = out.narrow(1, int(out.shape[1]) - 1, 1) if isinstance(out, Tensor) else out
+    return float32_host(last_h)[:, -1:, :] @ speech_head_np.T
 
 
 class TritonTTSLLMEngine(ComponentFlowHandler):
@@ -196,7 +185,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         speech_emb_np = float32_host(speech_emb_w).astype(np.float32)
         text_pos_emb_np = float32_host(text_pos_emb_w).astype(np.float32) if text_pos_emb_w is not None else None
         speech_pos_emb_np = float32_host(speech_pos_emb_w).astype(np.float32) if speech_pos_emb_w is not None else None
-        speech_head_t, speech_head_np_t = _prepare_speech_head(speech_head_w)
+        speech_head_np = float32_host(speech_head_w).astype(np.float32)
 
         # -- CFG detection (DATA-DRIVEN, R30 mirror of core via the centralized
         #    engine). The t3_cfg backbone is built batch=1, so CFG runs
@@ -297,7 +286,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             out = _get_component_output(self.ctx, lm_name)
             if out is None:
                 return None
-            return _project_speech_logits(out, speech_head_t, speech_head_np_t)
+            return _project_speech_logits_host(out, speech_head_np)
 
         generated_ids: list = []
 

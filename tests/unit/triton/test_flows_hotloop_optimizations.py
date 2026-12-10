@@ -90,20 +90,13 @@ class _FakeKV:
 
 
 def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
-    """tts_llm keeps speech_head on device via nbxtensor.mm and avoids O(N^2) np.concatenate when _kv is active."""
+    """tts_llm narrows hidden on device before host speech_head projection and avoids O(N^2) concat when _kv is active."""
     monkeypatch.setattr(tts_llm_mod, "Tensor", _MockTensor)
     monkeypatch.setattr(tts_llm_mod._nbx_device, "select", lambda idx: None)
 
     rng = np.random.default_rng(11)
     hidden_np = rng.standard_normal((1, 5, 4)).astype(np.float32)
     head_np = rng.standard_normal((7, 4)).astype(np.float32)
-
-    mm_calls = []
-    def _fake_mm(a, b):
-        mm_calls.append((a.shape, b.shape))
-        return _MockTensor(a.numpy() @ b.numpy())
-
-    monkeypatch.setattr(tts_llm_mod.nbxtensor, "mm", _fake_mm)
 
     host_shapes = []
     def _track_float32_host(x):
@@ -113,12 +106,9 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
 
     monkeypatch.setattr(tts_llm_mod, "float32_host", _track_float32_host)
 
-    head_t, head_np_t = tts_llm_mod._prepare_speech_head(_MockTensor(head_np))
-    assert head_t is not None and head_np_t is None
-    logits = tts_llm_mod._project_speech_logits(_MockTensor(hidden_np), head_t, head_np_t)
+    logits = tts_llm_mod._project_speech_logits_host(_MockTensor(hidden_np), head_np)
     assert logits.dtype == np.float32 and logits.shape == (1, 1, 7)
     np.testing.assert_allclose(logits, hidden_np[:, -1:, :] @ head_np.T, rtol=1e-5, atol=1e-5)
-    assert mm_calls == [((1, 4), (4, 7))]
     assert (1, 5, 4) not in host_shapes
 
     from neurobrix.triton.flow import decoder_cache as dc_mod
