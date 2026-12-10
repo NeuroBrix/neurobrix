@@ -233,3 +233,18 @@ def test_library_nbytes_is_method_contract():
     import nbxtensor
     assert callable(getattr(nbxtensor.Tensor, "nbytes", None))
     assert not isinstance(nbxtensor.Tensor.__dict__.get("nbytes"), property)
+
+
+def test_zero3_pin_cpu_weights_skips_dict_entries():
+    """_pin_cpu_weights ignores non-tensor dict entries (such as _arenas) in executor._weights."""
+    ctx = StrategyContext(strategy_name="zero3", allocations={"comp": {"device": "cuda:0"}})
+    strat = Zero3Strategy(ctx)
+    exec_obj = SimpleNamespace(
+        _weights={
+            "_arenas": {"arena_0": {"size": 4096}},
+            "nested": {"meta": 1},
+            "w_cpu": _DummyPublicTensor(kind="cpu", nbytes=0),
+        }
+    )
+    # Should not raise AttributeError: 'dict' object has no attribute 'device'
+    strat._pin_cpu_weights("comp", exec_obj)
