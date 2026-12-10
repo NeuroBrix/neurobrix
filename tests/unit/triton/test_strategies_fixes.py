@@ -13,7 +13,6 @@ from neurobrix.triton.strategies.layer_streaming import (
     _weights_bytes,
 )
 from neurobrix.triton.strategies.shared_steps import (
-    BlockScatterSteps,
     ComponentPlacementSteps,
     unload_sharded_weights,
 )
@@ -248,3 +247,14 @@ def test_zero3_pin_cpu_weights_skips_dict_entries():
     )
     # Should not raise AttributeError: 'dict' object has no attribute 'device'
     strat._pin_cpu_weights("comp", exec_obj)
+
+
+def test_zero3_host_bytes_uses_nbytes_method_for_both_on_card_modes():
+    """Zero3Strategy._host_bytes calls t.nbytes() as a method for both CPU and on-card tensors."""
+    entry = {"weight_tensor_ids": ["w_cpu", "w_gpu", "w_cpu"]}
+    cpu_originals = {
+        "w_cpu": _DummyPublicTensor(kind="cpu", nbytes=1200),
+        "w_gpu": _DummyPublicTensor(kind="cuda", nbytes=800),
+    }
+    assert Zero3Strategy._host_bytes(entry, cpu_originals, on_card=False) == 1200
+    assert Zero3Strategy._host_bytes(entry, cpu_originals, on_card=True) == 800

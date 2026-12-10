@@ -7,7 +7,7 @@ backend is a separate workstream. This class preserves the strategy contract
 runtime surfaces a clear error if GPU-less NBX compute is actually invoked.
 """
 
-from typing import Dict, Any, Optional, Set
+from typing import Set
 
 from .base import StrategyContext
 from .base import TritonStrategy
