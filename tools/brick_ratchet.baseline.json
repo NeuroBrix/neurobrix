@@ -175,7 +175,7 @@
     4
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
-    110,
+    94,
     2
    ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._interpolate_learned_pos_embed": [
@@ -1112,7 +1112,7 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1983,
+   "src/neurobrix/core/runtime/graph_executor.py": 1967,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
@@ -1205,6 +1205,7 @@
    "src/neurobrix/triton/core/runtime/resolution/__init__.py": "src/neurobrix/pytorch/core/runtime/resolution/__init__.py",
    "src/neurobrix/triton/core/runtime/resolution/input_synthesizer.py": "src/neurobrix/pytorch/core/runtime/resolution/input_synthesizer.py",
    "src/neurobrix/triton/core/runtime/resolution/list_batched_denoiser.py": "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py",
+   "src/neurobrix/triton/core/runtime/resolution/output_extractor.py": "src/neurobrix/pytorch/core/runtime/resolution/output_extractor.py",
    "src/neurobrix/triton/core/runtime/resolution/variable_resolver.py": "src/neurobrix/pytorch/core/runtime/resolution/variable_resolver.py",
    "src/neurobrix/triton/core/runtime/setup_resolver.py": "src/neurobrix/pytorch/core/runtime/setup_resolver.py",
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",
