@@ -1318,6 +1318,25 @@ class ActivationProfiler:
         check_overflow = vram_per_gpu_bytes is not None and vram_per_gpu_bytes > 0
         if check_overflow:
             from neurobrix.triton.prism.memory_estimator import estimate_op_workspace_bytes
+            # WHAT THE FOOTPRINT IS MEASURED AGAINST.
+            #
+            # `vram_per_gpu_bytes * safety` is a fraction of an EMPTY card, and the
+            # card is not empty when the op runs. Two things are already on it:
+            # the component's weights, resident for the whole of its execution
+            # and known only to the caller, and the activations still live at
+            # this point in the schedule, which the simulation loop above
+            # recorded in `live_before_op`.
+            #
+            # Measured at build extents over the 56 local containers, this moves
+            # ops on five components -- CogVideoX-2b and 5b-I2V's vae (one op
+            # each, 13,131 MB against a 13,736 MB line, 635 MB of it already
+            # resident), SANA-Video_2B_720p's vae (ten), and Sana_1600M_4Kpx's
+            # vae on both card sizes. Each is a narrow crossing, a few hundred
+            # megabytes, which is exactly the regime where asking about an empty
+            # card gives the wrong answer. It changes nothing on the case that
+            # motivated the rung: real-esrgan-x8 at 1024 has footprints of
+            # 20-45 GB against the same line and clears it with or without the
+            # resident term.
             if safety is None:
                 from nbxtensor import tuning as _tuning
                 safety = _tuning.tiling_sizes().op_budget_fraction()
@@ -1550,6 +1569,10 @@ class ActivationProfiler:
         largest_in_bytes = 0
         for tid, sh in zip(in_tids, in_shapes):
             largest_in_bytes = max(largest_in_bytes, self._compute_size(sh, self.tensors.get(tid, {})))
+        # `largest_in_bytes` stands in for an input the simulation
+        # never allocated -- a weight, or a graph input -- so it stays
+        # as the floor; `live_before_op` covers every activation input
+        # and everything else still live beside them.
         op_footprint = max(largest_in_bytes, resident_here) + out_bytes_total + ws_bytes
         if op_footprint > overflow_threshold:
             return (op_uid, op_type, out_bytes_total, ws_bytes, list(in_tids))

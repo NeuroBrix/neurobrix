@@ -2351,6 +2351,27 @@ def _build_notes(
     return "\n".join(lines)
 
 
+def _board_of(index: int, rows: Dict[int, Dict[str, Any]]) -> "Optional[int]":
+    """The driver's board index of the process's device `index`.
+
+    The plan numbers devices as the process sees them (CUDA renumbers the visible set 0..N-1,
+    `_apply_visible_filter`); nvidia-smi numbers boards. Under `CUDA_VISIBLE_DEVICES=1` the
+    process's device 0 IS board 1 — read as board 0 it took another card's sharing facts
+    (2026-09-27). The mask is read by the engine's one rule (an index, or a GPU-/MIG- UUID or a
+    unique prefix); a device the mask does not make visible is None — the caller then reads the
+    card as unmeasured.
+    """
+    entries = _device_mask()
+    if entries is None:
+        return index
+    idents = {b: (row["uuid"],) for b, row in rows.items()}
+    if any(e.startswith("MIG-") for e in entries):      # a MIG instance's UUID: the board's instances, from NVML
+        migs = _nvidia_identifiers()
+        idents = {b: ids + migs.get(b, ())[1:] for b, ids in idents.items()}
+    boards = _visible_devices(entries, idents)
+    return boards[index] if 0 <= index < len(boards) else None
+
+
 def runtime_card_facts(index: int) -> dict:
     """{runtime_total_mb, runtime_context_mb} of a dedicated card as the engine's runtime sees it, READ through the
     library (`nbxtensor.device.process_memory().measure_runtime_context`): the total its allocator reports
@@ -2372,58 +2393,46 @@ def runtime_card_facts(index: int) -> dict:
         return {}
 
 
-def _visible_boards_map(rows: Dict[int, Dict[str, Any]]) -> list:
-    entries = _device_mask()
-    if entries is None:
-        return [(b, b) for b in rows]
-    idents = {b: (row["uuid"],) for b, row in rows.items()}
-    if any(e.startswith("MIG-") for e in entries):
-        migs = _nvidia_identifiers()
-        idents = {b: ids + migs.get(b, ())[1:] for b, ids in idents.items()}
-    return [(idx, b) for idx, b in enumerate(_visible_devices(entries, idents)) if b in rows]
-
-
-def _nvidia_smi_csv(query: str):
-    q = subprocess.run(["nvidia-smi", f"--query-{query}", "--format=csv,noheader,nounits"],
-                       capture_output=True, text=True, timeout=10)
-    return None if q.returncode != 0 else [[x.strip() for x in l.split(",")] for l in q.stdout.strip().splitlines()]
-
-
-def _parse_compute_apps(lines) -> "Dict[str, tuple]":
-    apps, me = {}, os.getpid()
-    for parts in (lines or ()):
-        if len(parts) < 3 or not parts[1].isdigit():
-            continue
-        mb = float(parts[2]) if parts[2].replace(".", "", 1).isdigit() else 0.0
-        own, others = apps.get(parts[0], (0.0, 0.0))
-        apps[parts[0]] = (own + mb, others) if int(parts[1]) == me else (own, others + mb)
-    return apps
-
-
-def device_sharing_snapshot() -> "Optional[Dict[int, Dict[str, Any]]]":
-    """Query sharing facts for all visible NVIDIA boards in one batched `nvidia-smi` pass."""
+def device_sharing(index: int):
+    """The sharing facts of one card, from the driver's own tool: whether it drives a display,
+    how much memory OTHER processes hold on it, and this process's own context. Vendor seam of
+    `triton/prism/memory_budget.py`; `None` when no tool answers here (the budget then treats the
+    card as shared, the safe side). `index` is the device as this process numbers it — the same
+    index the allocator's free figure is read at; the board nvidia-smi is asked about is mapped
+    from it through `CUDA_VISIBLE_DEVICES` (`_board_of`)."""
     try:
-        gpu_lines = _nvidia_smi_csv("gpu=index,uuid,display_active,memory.used,memory.total")
-        if gpu_lines is None:
+        q = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,display_active,memory.used,memory.total",
+                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
+        if q.returncode != 0:
             return None
-        rows = {int(p[0]): {"uuid": p[1], "display": p[2].lower() == "enabled",
-                             "used_mb": float(p[3]), "total_mb": float(p[4])}
-                for p in gpu_lines if len(p) >= 5 and p[0].isdigit()}
-        apps = _parse_compute_apps(_nvidia_smi_csv("compute-apps=gpu_uuid,pid,used_memory")) if rows else {}
-        return {} if not rows else {
-            idx: {"display_active": rows[b]["display"], "held_by_others_mb": apps.get(rows[b]["uuid"], (0.0, 0.0))[1],
-                  "own_context_mb": apps.get(rows[b]["uuid"], (0.0, 0.0))[0], "total_mb": rows[b]["total_mb"],
-                  "free_mb": rows[b]["total_mb"] - rows[b]["used_mb"], "source": "nvidia-smi"}
-            for idx, b in _visible_boards_map(rows)
-        }
+        rows = {}
+        for line in q.stdout.strip().splitlines():
+            parts = [x.strip() for x in line.split(",")]
+            if len(parts) >= 5 and parts[0].isdigit():
+                rows[int(parts[0])] = {"uuid": parts[1], "display": parts[2].lower() == "enabled",
+                                        "used_mb": float(parts[3]), "total_mb": float(parts[4])}
+        board = _board_of(index, rows)
+        if board is None:
+            return None
+        apps = subprocess.run(["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,used_memory",
+                               "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
+        own, others = 0.0, 0.0
+        if apps.returncode == 0:
+            me = os.getpid()
+            for line in apps.stdout.strip().splitlines():
+                parts = [x.strip() for x in line.split(",")]
+                if len(parts) >= 3 and parts[0] == rows[board]["uuid"] and parts[1].isdigit():
+                    mb = float(parts[2]) if parts[2].replace(".", "", 1).isdigit() else 0.0
+                    if int(parts[1]) == me:
+                        own += mb
+                    else:
+                        others += mb
+        r = rows[board]
+        return {"display_active": r["display"], "held_by_others_mb": others, "own_context_mb": own,
+                "total_mb": r["total_mb"], "free_mb": r["total_mb"] - r["used_mb"], "source": "nvidia-smi"}
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return None
 
-
-def device_sharing(index: int, *, snapshot: "Optional[Dict[int, Dict[str, Any]]]" = None):
-    """The sharing facts of one card, from the driver's own tool."""
-    snap = snapshot if snapshot is not None else device_sharing_snapshot()
-    return None if snap is None else snap.get(index)
 
 # ---------------------------------------------------------------------------------------------------------------------
 # First-launch facts (the maintainer's S2, 2026-10-27 22:20): what the time estimate reads, measured where it runs

@@ -858,6 +858,10 @@
     70,
     2
    ],
+   "src/neurobrix/triton/prism/autodetect.py::device_sharing": [
+    33,
+    5
+   ],
    "src/neurobrix/triton/prism/chunked_region.py::TokenAxis._rule": [
     66,
     2
@@ -1108,7 +1112,7 @@
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
-   "src/neurobrix/triton/prism/autodetect.py": 1809,
+   "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6069,
    "src/neurobrix/triton/sequence.py": 2383
   },

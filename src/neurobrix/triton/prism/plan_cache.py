@@ -141,6 +141,10 @@ def resolve_lm_component(
     lm_name = lm_config.get("component_name") if lm_config else None
     if lm_name:
         return lm_name
+    # The component the flow decodes with, read from the flow (`lm_facts.decode_lm_component`):
+    # an omni model's thinker (`thinker.model`) carried the KV plan under no name, so the plan
+    # charged its KV cache to nobody and the expert store's grant took that room
+    # (Qwen3-Omni-30B 32g triton, 2026-10-13). The historical names stay as the last reading.
     from neurobrix.core.runtime.lm_facts import decode_lm_component
 
     comp_names = [c.name for c in components]
@@ -165,6 +169,7 @@ def _apply_expert_bytes(
     ranked: list,
 ) -> Optional[Dict[str, Any]]:
     """Populate expert_bytes_per_use on work objects; return error dict on missing reuse curve."""
+    # a routed component served off the card reads its experts over the host link at every use
     topo = (getattr(solver, "_expert_topology", None) or {}).get(comp_name)
     if topo is None or not getattr(topo, "layers", None):
         return None
@@ -172,6 +177,8 @@ def _apply_expert_bytes(
     left = [layer for layer in topo.layers if layer.block not in held]
     per_token = sum(int(layer.top_k) * int(layer.expert_bytes) for layer in left)
     if comp_name in (store_cache_mb or {}) and left:
+        # the home cache's misses, at the routing's measured reuse (`expert_topology.routing_reuse`): the
+        # experts a token routes cross the host link only when the cache does not hold them
         from neurobrix.triton.prism.expert_topology import hit_rate, routing_reuse
 
         curve = routing_reuse(getattr(container, "cache_path", None), comp_name)
@@ -207,11 +214,12 @@ def build_component_works(
     from neurobrix.triton.prism.work import component_work
 
     works, runs, prompt = {}, {}, {}
+    # a component the request never loads (`_unloaded_by_request`) does no work in it
     for comp in (c for c in getattr(solver, "_neural_components", []) or [] if c.name not in unloaded):
         prof = ActivationProfiler(comp.graph)
         kind, n = uses.get(comp.name, ("once", 1))
         w = component_work(prof, prof.build_symbol_map(input_config))
-        if kind == "token":
+        if kind == "token":                               # the prompt pass once, then one token per run
             one = copy.copy(input_config)
             one.seq_len = 1
             prompt[comp.name], w = w, component_work(prof, prof.build_symbol_map(one))

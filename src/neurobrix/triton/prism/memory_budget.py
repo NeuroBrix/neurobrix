@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Callable, List, Optional
 
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from nbxtensor import memory as _nbx_memory
@@ -162,17 +162,7 @@ def describe(r: DeviceReading) -> str:
 
 
 # ----------------------------------------------------------------------------- readings
-def _reading_from_facts(index: int, facts: Optional[Mapping[str, Any]]) -> DeviceReading:
-    if facts is not None and facts.get("total_mb") and facts.get("free_mb") is not None:
-        return DeviceReading(kind="device", capacity_mb=float(facts["total_mb"]), free_mb=float(facts["free_mb"]),
-                             display_active=bool(facts.get("display_active")),
-                             held_by_others_mb=float(facts.get("held_by_others_mb") or 0.0),
-                             own_context_mb=float(facts.get("own_context_mb") or 0.0),
-                             measured=True, source=str(facts.get("source") or ""))
-    return _read_through_the_runtime(index, facts)
-
-
-def read_device_sharing(index: int, *, snapshot: Optional[Mapping[int, Any]] = None) -> DeviceReading:
+def read_device_sharing(index: int) -> DeviceReading:
     """The sharing facts of one card, read from the driver's own tool through the vendor's
     seam (`neurobrix.triton.prism.autodetect.device_sharing`): its capacity and free memory, display activity, memory
     other processes hold, the runtime's own context. The tool answers WITHOUT a context on the card: reading a card
@@ -181,28 +171,14 @@ def read_device_sharing(index: int, *, snapshot: Optional[Mapping[int, Any]] = N
     (2026-11-10). The runtime is asked only when no seam answers; the card is then read as shared
     (`measured=False`) — the plan rounds the free figure down, the safe side."""
     from neurobrix.triton.prism import autodetect
-    facts = autodetect.device_sharing(index, snapshot=snapshot)
-    return _reading_from_facts(index, facts)
-
-
-def read_all_device_sharing(num_gpus: Optional[int] = None, *,
-                            sharing_snapshot: Optional[Mapping[int, Any]] = None) -> Dict[int, DeviceReading]:
-    """Batched sharing readings for all visible GPUs from one `autodetect` snapshot."""
-    if sharing_snapshot is None:
-        from neurobrix.triton.prism import autodetect
-        sharing_snapshot = autodetect.device_sharing_snapshot()
-    if sharing_snapshot is None:
-        return {} if num_gpus is None else {i: _read_through_the_runtime(i, None) for i in range(num_gpus)}
-    if num_gpus is None:
-        return {
-            idx: (val if isinstance(val, DeviceReading) else _reading_from_facts(idx, val))
-            for idx, val in sharing_snapshot.items()
-        }
-    return {
-        idx: (val if isinstance(val, DeviceReading) else _reading_from_facts(idx, val))
-        for idx in range(num_gpus)
-        for val in (sharing_snapshot.get(idx),)
-    }
+    facts = autodetect.device_sharing(index)
+    if facts is not None and facts.get("total_mb") and facts.get("free_mb") is not None:
+        return DeviceReading(kind="device", capacity_mb=float(facts["total_mb"]), free_mb=float(facts["free_mb"]),
+                             display_active=bool(facts.get("display_active")),
+                             held_by_others_mb=float(facts.get("held_by_others_mb") or 0.0),
+                             own_context_mb=float(facts.get("own_context_mb") or 0.0),
+                             measured=True, source=str(facts.get("source") or ""))
+    return _read_through_the_runtime(index, facts)
 
 
 def _read_through_the_runtime(index: int, facts) -> DeviceReading:

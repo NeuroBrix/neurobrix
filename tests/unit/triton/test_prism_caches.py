@@ -6,7 +6,7 @@ import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from neurobrix.triton.prism import autodetect, memory_budget
+from neurobrix.triton.prism import memory_budget
 from neurobrix.triton.prism.plan_cache import (
     _MEMORY_CACHE_ATTRS, _SOLVE_CACHE_ATTRS,
     clear_solve_caches,
@@ -111,31 +111,6 @@ def test_memory_budget_has_no_nvidia_smi_or_global_ttl_cache():
     assert not hasattr(memory_budget, "_SHARING_SNAPSHOT_CACHE")
     assert not hasattr(memory_budget, "_SHARING_SNAPSHOT_TTL_S")
     assert not hasattr(memory_budget, "clear_device_sharing_cache")
-
-
-def test_autodetect_snapshot_and_read_all_device_sharing():
-    """autodetect.device_sharing_snapshot queries nvidia-smi once and feeds memory_budget."""
-    gpu_csv = "0, GPU-AAA, Disabled, 1000, 16384\n1, GPU-BBB, Enabled, 2000, 16384\n"
-    apps_csv = "GPU-AAA, 999999, 500\n"
-    calls = []
-
-    def fake_run(cmd, **_kwargs):
-        calls.append(cmd)
-        if "--query-gpu=" in cmd[1]:
-            return SimpleNamespace(returncode=0, stdout=gpu_csv)
-        return SimpleNamespace(returncode=0, stdout=apps_csv)
-
-    with patch.object(autodetect, "_device_mask", return_value=None), \
-         patch.object(autodetect.subprocess, "run", side_effect=fake_run):
-        snap = autodetect.device_sharing_snapshot()
-        readings = memory_budget.read_all_device_sharing(num_gpus=2, sharing_snapshot=snap)
-
-    assert len(calls) == 2
-    assert set(readings.keys()) == {0, 1}
-    assert readings[0].held_by_others_mb == 500.0
-    assert readings[0].free_mb == 15384.0
-    assert readings[1].display_active is True
-    assert readings[1].free_mb == 14384.0
 
 
 def test_per_solve_device_sharing_cache_refreshes_across_solves():
