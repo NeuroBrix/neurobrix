@@ -4992,7 +4992,8 @@ class PrismSolver:
             return None
         decoder, entry = declared
         defaults = self._read_defaults(container) or {}
-        per_token_bytes = self._kv_token_bytes(container, target_dtype)
+        kv_dtype = (getattr(self, "_component_dtypes", None) or {}).get(decoder) or target_dtype
+        per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
@@ -5011,9 +5012,8 @@ class PrismSolver:
             max_cache_len=size["max_cache_len"],
             num_layers=int(entry["layers"]),
             num_kv_heads=int(entry["kv_heads"]),
-            k_head_dim=int(entry["k_dim"]),
-            v_head_dim=int(entry["v_dim"]),
-            dtype=target_dtype,
+            k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]),
+            dtype=kv_dtype,
             memory_bytes=size["memory_bytes"],
             per_token_bytes=per_token_bytes,
             initial_cache_len=size["initial_cache_len"],

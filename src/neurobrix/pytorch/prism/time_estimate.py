@@ -15,7 +15,7 @@ estimate built on an invented throughput would rank plans by the invention.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from neurobrix.pytorch.prism.work import Work
 
@@ -213,8 +213,44 @@ def _devices_of(alloc: Any) -> list:
     return out
 
 
+def execution_order_for(allocations: Mapping[str, Any], flow: Optional[Mapping[str, Any]] = None,
+                        order: Optional[Sequence[str]] = None) -> list:
+    """Component names in flow/execution order, falling back to `allocations` order for any unmentioned key."""
+    names = list(allocations.keys())
+    if order is not None:
+        raw = list(order)
+    elif flow:
+        raw = list(flow.get("order") or [])
+        if not raw:
+            raw = (list(flow.get("pre_loop") or [])
+                   + list((flow.get("loop") or {}).get("components") or [])
+                   + list(flow.get("post_loop") or []))
+        for st in (flow.get("stages") or []):
+            if isinstance(st, dict) and st.get("component"):
+                raw.append(st["component"])
+        gen = flow.get("generation") or {}
+        for key in ("embed_component", "aligner_component", "lm_component", "head_component"):
+            if gen.get(key):
+                raw.append(gen[key])
+    else:
+        return names
+    ordered = []
+    seen = set()
+    for c in raw:
+        resolved = resolve_flow_name(c, names)
+        if resolved in allocations and resolved not in seen:
+            ordered.append(resolved)
+            seen.add(resolved)
+    for c in names:
+        if c not in seen:
+            ordered.append(c)
+            seen.add(c)
+    return ordered
+
+
 def link_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[str, Work], uses: Mapping[str, int],
-                 links: Mapping[tuple, float]) -> float:
+                 links: Mapping[tuple, float], order: Optional[Sequence[str]] = None,
+                 flow: Optional[Mapping[str, Any]] = None) -> float:
     """The device-to-device term (docs/design/prism-fastest-plan-that-fits.md §2c): for every boundary a plan crosses,
     the bytes crossing per use divided by the link's measured bandwidth (`links`: {(a, b): bytes/s}, both orders, from
     the profile's `interconnect` or its stated `pcie_fallback` — never a literal). Inside a scattered component
@@ -225,7 +261,8 @@ def link_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
         raise MissingFact("weight_sharding's partial sums per sliced GEMM are not derived yet: no link term")
     total = 0.0
     prev_dev, prev_comp = None, None
-    for comp, alloc in allocations.items():
+    for comp in execution_order_for(allocations, flow=flow, order=order):
+        alloc = allocations[comp]
         devs = [d for d in _devices_of(alloc) if not d.startswith("cpu")]
         w, n = works.get(comp), int(uses.get(comp, 1))
         if w is None or not devs:
