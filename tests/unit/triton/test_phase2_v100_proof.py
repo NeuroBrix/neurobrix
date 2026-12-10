@@ -38,7 +38,7 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
             "component_name": f"v100_probe_{op_type.split('::')[-1]}",
             "tensors": {
                 "a": {"shape": [8, 16], "dtype": "float16"},
-                "w": {"shape": [16, 16], "dtype": "float16", "is_parameter": True},
+                "w": {"shape": [16, 16], "dtype": "float16", "is_parameter": True, "weight_name": "w"},
                 "m": {"shape": [8, 16], "dtype": "float16"},
                 "e": {"shape": [8, 16], "dtype": "float16"},
                 "out": {"shape": [8, 16], "dtype": "float16", "is_output": True},
@@ -73,7 +73,7 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
         seq_off.compile()
         seq_off.bind_weights({"w": nbxtensor.from_numpy(w_np).to("cuda")})
         seq_off.bind_inputs({"a": nbxtensor.from_numpy(a_np).to("cuda")})
-        out_off = seq_off.run()["out"].to_numpy()
+        out_off = seq_off.run()["out"].numpy()
 
         # Fused (vertical plan attached)
         dag_on = copy.deepcopy(base_dag)
@@ -85,7 +85,7 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
         assert dag_on["ops"]["mm"]["op_type"] == "custom::mm_epilogue"
         seq_on.bind_weights({"w": nbxtensor.from_numpy(w_np).to("cuda")})
         seq_on.bind_inputs({"a": nbxtensor.from_numpy(a_np).to("cuda")})
-        out_on = seq_on.run()["out"].to_numpy()
+        out_on = seq_on.run()["out"].numpy()
 
         np.testing.assert_array_equal(out_on, out_off)
 
@@ -125,7 +125,7 @@ def test_v100_unseeded_rng_replay_draws_distinct_noise(monkeypatch):
     for _ in range(5):
         if not replay.maybe_run(seq, False, lambda: seq.run()):
             seq.run()
-        draws.append(seq._arena[seq._tid_to_slot["out"]].to_numpy().copy())
+        draws.append(seq._arena[seq._tid_to_slot["out"]].numpy().copy())
 
     assert isinstance(seq._replay_plans[sig], replay.FrozenPlan)
     assert not np.array_equal(draws[-2], draws[-1])
