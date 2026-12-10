@@ -207,6 +207,12 @@ def test_triton_latent_t_mismatch_raises(tmp_path):
     assert raised, "triton latent_T-agreement guard did not raise"
 
 
+def test_iterative_process_i2v_conditioning_exposes_condition_var():
+    pytest.importorskip("torch")
+    from neurobrix.pytorch.core.flow import iterative_process
+    assert hasattr(iterative_process.i2v_conditioning, "CONDITION_VAR")
+
+
 if __name__ == "__main__":  # script-mode under a pytest-less GPU runtime venv
     import sys
     import tempfile
