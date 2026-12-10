@@ -46,3 +46,14 @@ class AudioSteps:
         self.ctx.variable_resolver.resolved[variable] = text
         self.ctx.variable_resolver.resolved["global.transcription"] = text
         logging.getLogger(__name__).debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")
+
+
+def float32_host(value):
+    """`value` as a numpy array on the PyTorch branch."""
+    import numpy as np
+    import torch
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu().numpy()
+    if isinstance(value, np.ndarray):
+        return value
+    return np.array(value)

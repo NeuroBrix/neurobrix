@@ -46,3 +46,21 @@ class AudioSteps:
         self.ctx.variable_resolver.resolved[variable] = text
         self.ctx.variable_resolver.resolved["global.transcription"] = text
         logging.getLogger(__name__).debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")
+
+
+def is_nbx_value(val) -> bool:
+    """True when `val` is an `nbxtensor.Tensor`."""
+    from nbxtensor import Tensor
+    return isinstance(val, Tensor)
+
+
+def float32_host(value):
+    """`value` as a numpy array: an NBXTensor cast to float32 then read with `numpy()`, a numpy array
+    as it is, or anything else via `np.array`."""
+    import numpy as np
+    from nbxtensor import Tensor
+    if isinstance(value, Tensor):
+        return value.to("float32").numpy()
+    if isinstance(value, np.ndarray):
+        return value
+    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.array(value)
