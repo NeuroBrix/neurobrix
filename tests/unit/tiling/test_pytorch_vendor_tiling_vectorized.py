@@ -1,0 +1,155 @@
+"""Unit tests for vectorized PyTorch vendor_tiling (parity vs pixel-loop + O(1) op count)."""
+from __future__ import annotations
+
+from itertools import product
+import pytest
+import torch
+
+from neurobrix.core.module.vendor_tiling import at, ramp
+from neurobrix.pytorch.core.module import vendor_tiling as pt_vt
+
+
+def _pixel_loop_ramp_crop(z: torch.Tensor, decl: dict, run_tile) -> torch.Tensor:
+    th, tw = decl["tile"]
+    sh, sw = decl["stride"]
+    bh, bw = decl["blend"]
+    ch, cw = decl["crop"]
+    iy, ix = decl["in_axes"]
+    oy, ox = decl["out_axes"]
+    H, W = int(z.shape[iy]), int(z.shape[ix])
+    rank_in = len(z.shape)
+    rows = []
+    for i in range(0, H, sh):
+        row = []
+        for j in range(0, W, sw):
+            sl = [slice(None)] * rank_in
+            sl[iy], sl[ix] = slice(i, i + th), slice(j, j + tw)
+            row.append(run_tile(z[tuple(sl)].contiguous()).clone())
+        rows.append(row)
+    result_rows = []
+    for i, row in enumerate(rows):
+        result_row = []
+        for j, tile in enumerate(row):
+            r = len(tile.shape)
+            if i > 0:
+                a = rows[i - 1][j]
+                e = min(int(a.shape[oy]), int(tile.shape[oy]), bh)
+                for y in range(e):
+                    tile[at(r, oy, y)] = a[at(r, oy, y - e)] * (1 - y / e) + tile[at(r, oy, y)] * (y / e)
+            if j > 0:
+                a = row[j - 1]
+                e = min(int(a.shape[ox]), int(tile.shape[ox]), bw)
+                for x in range(e):
+                    tile[at(r, ox, x)] = a[at(r, ox, x - e)] * (1 - x / e) + tile[at(r, ox, x)] * (x / e)
+            sl = [slice(None)] * r
+            sl[oy], sl[ox] = slice(0, ch), slice(0, cw)
+            result_row.append(tile[tuple(sl)].contiguous())
+        result_rows.append(torch.cat(result_row, dim=ox))
+    return torch.cat(result_rows, dim=oy)
+
+
+def _pixel_loop_mask_sum(x: torch.Tensor, decl: dict, run_tile) -> torch.Tensor:
+    ki, si, ko, so = decl["tile_in"], decl["stride_in"], decl["tile_out"], decl["stride_out"]
+    in_axes, out_axes = decl["in_axes"], decl["out_axes"]
+    counts = [(int(x.shape[a]) - k) // s + 1 for a, k, s in zip(in_axes, ki, si)]
+    overlap = [k - s for k, s in zip(ko, so)]
+    out, rank_in = None, len(x.shape)
+    for idx in product(range(counts[0]), range(counts[1]), range(counts[2])):
+        sl = [slice(None)] * rank_in
+        for a, k, s, p in zip(in_axes, ki, si, idx):
+            sl[a] = slice(p * s, p * s + k)
+        y = run_tile(x[tuple(sl)].contiguous()).clone()
+        r = len(y.shape)
+        if out is None:
+            shape = list(y.shape)
+            for a, (num, den) in zip(out_axes, decl["out_scale"]):
+                shape[a] = int(x.shape[in_axes[out_axes.index(a)]]) * num // den
+            out = torch.zeros(shape, dtype=y.dtype, device=y.device)
+        for ax, p, cnt, ov in zip(out_axes, idx, counts, overlap):
+            if ov <= 0:
+                continue
+            if p > 0:
+                for t, wgt in enumerate(ramp(ov, True)):
+                    y[at(r, ax, t)] = y[at(r, ax, t)] * wgt
+            if p < cnt - 1:
+                for t, wgt in enumerate(ramp(ov, False)):
+                    y[at(r, ax, t - ov)] = y[at(r, ax, t - ov)] * wgt
+        osl = [slice(None)] * r
+        for a, k, s, p in zip(out_axes, ko, so, idx):
+            osl[a] = slice(p * s, p * s + k)
+        out[tuple(osl)] = out[tuple(osl)] + y
+    return out
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+@pytest.mark.parametrize("shape", [(1, 3, 12, 14), (2, 4, 15, 13)])
+def test_pytorch_ramp_crop_matches_pixel_loop(dtype, shape):
+    torch.manual_seed(0)
+    z = torch.randn(shape, dtype=dtype)
+    decl = {
+        "tile": [8, 8],
+        "stride": [5, 6],
+        "blend": [4, 4],
+        "crop": [10, 12],
+        "in_axes": [2, 3],
+        "out_axes": [2, 3],
+    }
+
+    def run_tile(tile):
+        # Simulate 2x spatial decode.
+        return torch.nn.functional.interpolate(tile.float(), scale_factor=2, mode="nearest").to(dtype)
+
+    got = pt_vt.ramp_crop(z, decl, run_tile)
+    ref = _pixel_loop_ramp_crop(z, decl, run_tile)
+    assert got.shape == ref.shape
+    assert got.dtype == ref.dtype
+    atol = 1e-6 if dtype == torch.float32 else 2e-3
+    assert torch.allclose(got, ref, atol=atol, rtol=1e-4)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+def test_pytorch_mask_sum_matches_pixel_loop(dtype):
+    torch.manual_seed(1)
+    x = torch.randn((1, 2, 6, 10, 10), dtype=dtype)
+    decl = {
+        "tile_in": [4, 6, 6],
+        "stride_in": [2, 4, 4],
+        "tile_out": [8, 12, 12],
+        "stride_out": [4, 8, 8],
+        "in_axes": [2, 3, 4],
+        "out_axes": [2, 3, 4],
+        "out_scale": [[2, 1], [2, 1], [2, 1]],
+    }
+
+    def run_tile(tile):
+        return tile.repeat_interleave(2, dim=2).repeat_interleave(2, dim=3).repeat_interleave(2, dim=4)
+
+    got = pt_vt.mask_sum(x, decl, run_tile)
+    ref = _pixel_loop_mask_sum(x, decl, run_tile)
+    assert got.shape == ref.shape
+    assert got.dtype == ref.dtype
+    atol = 1e-6 if dtype == torch.float32 else 2e-3
+    assert torch.allclose(got, ref, atol=atol, rtol=1e-4)
+
+
+def test_pytorch_vendor_tiling_op_count_is_o1_in_overlap(monkeypatch):
+    calls_small, calls_large = [], []
+    orig_arange = torch.arange
+
+    def _run(blend_val, record):
+        record.clear()
+        monkeypatch.setattr(pt_vt.torch, "arange", lambda *a, **k: (record.append(1), orig_arange(*a, **k))[1])
+        z = torch.randn((1, 2, 10, 10), dtype=torch.float32)
+        decl = {
+            "tile": [6, 6],
+            "stride": [4, 4],
+            "blend": [blend_val, blend_val],
+            "crop": [8, 8],
+            "in_axes": [2, 3],
+            "out_axes": [2, 3],
+        }
+        pt_vt.ramp_crop(z, decl, lambda t: t.repeat_interleave(2, dim=2).repeat_interleave(2, dim=3))
+
+    _run(2, calls_small)
+    _run(8, calls_large)
+    assert len(calls_small) == len(calls_large) > 0

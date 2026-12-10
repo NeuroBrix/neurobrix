@@ -18,8 +18,7 @@ line) — never from a model name:
   is zero, as the vendor's.
 
 The PyTorch branch's copy, on torch tensors (the Triton branch has its own). The weights are computed as the
-vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
-Python float (1 - y / blend).
+vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`).
 """
 from __future__ import annotations
 
@@ -27,7 +26,28 @@ from itertools import product
 from typing import Any, Callable, Dict, List
 import torch
 
-from neurobrix.core.module.vendor_tiling import at, ramp  # this file's pure names: one object, shared state
+from neurobrix.core.module.vendor_tiling import at
+
+
+def _ramp_tensor(n: int, rising: bool, rank: int, axis: int, device: torch.device, dtype: torch.dtype,
+                 calc_dtype: torch.dtype = torch.float32) -> torch.Tensor:
+    """Return a broadcastable 1D linear ramp along `axis` in `dtype`."""
+    w = torch.arange(0, n, device=device, dtype=calc_dtype) / float(n)
+    if not rising:
+        w = 1.0 - w
+    shape = [1] * rank
+    shape[axis] = n
+    return w.to(dtype=dtype).reshape(shape)
+
+
+def _blend_edge(prev_tile: torch.Tensor, tile: torch.Tensor, rank: int, axis: int, extent: int) -> None:
+    """Blend the leading `extent` slices of `tile` along `axis` with the trailing `extent` slices of `prev_tile`."""
+    if extent <= 0:
+        return
+    w = _ramp_tensor(extent, True, rank, axis, tile.device, tile.dtype, calc_dtype=torch.float64 if tile.dtype == torch.float64 else torch.float32)
+    dst = at(rank, axis, slice(0, extent))
+    src = at(rank, axis, slice(int(prev_tile.shape[axis]) - extent, int(prev_tile.shape[axis])))
+    tile[dst] = prev_tile[src] * (1.0 - w) + tile[dst] * w
 
 
 def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
@@ -57,17 +77,13 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
             r = len(tile.shape)
             if i > 0:
                 a = rows[i - 1][j]
-                e = min(int(a.shape[oy]), int(tile.shape[oy]), bh)
-                for y in range(e):
-                    tile[at(r, oy, y)] = a[at(r, oy, y - e)] * (1 - y / e) + tile[at(r, oy, y)] * (y / e)
+                _blend_edge(a, tile, r, oy, min(int(a.shape[oy]), int(tile.shape[oy]), bh))
             if j > 0:
                 a = row[j - 1]
-                e = min(int(a.shape[ox]), int(tile.shape[ox]), bw)
-                for x in range(e):
-                    tile[at(r, ox, x)] = a[at(r, ox, x - e)] * (1 - x / e) + tile[at(r, ox, x)] * (x / e)
+                _blend_edge(a, tile, r, ox, min(int(a.shape[ox]), int(tile.shape[ox]), bw))
             sl = [slice(None)] * r
             sl[oy], sl[ox] = slice(0, ch), slice(0, cw)
-            result_row.append(tile[tuple(sl)].contiguous())
+            result_row.append(tile[tuple(sl)])
         result_rows.append(torch.cat(result_row, dim=ox))
     return torch.cat(result_rows, dim=oy)
 
@@ -78,11 +94,12 @@ def _apply_overlap_ramps(y: Any, r: int, out_axes: Any, idx: tuple, counts: list
         if ov <= 0:
             continue
         if p > 0:
-            for t, wgt in enumerate(ramp(ov, True)):
-                y[at(r, ax, t)] = y[at(r, ax, t)] * wgt
+            sl = at(r, ax, slice(0, ov))
+            y[sl] = y[sl] * _ramp_tensor(ov, True, r, ax, y.device, y.dtype)
         if p < cnt - 1:
-            for t, wgt in enumerate(ramp(ov, False)):
-                y[at(r, ax, t - ov)] = y[at(r, ax, t - ov)] * wgt
+            extent = int(y.shape[ax])
+            sl = at(r, ax, slice(extent - ov, extent))
+            y[sl] = y[sl] * _ramp_tensor(ov, False, r, ax, y.device, y.dtype)
 
 
 def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
@@ -114,13 +131,3 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
             osl[a] = slice(p * s, p * s + k)
         out[tuple(osl)] = out[tuple(osl)] + y
     return out
-
-
-METHODS = {"ramp_crop": ramp_crop, "mask_sum": mask_sum}
-
-
-def run_vendor_tiling(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
-    method = decl.get("method")
-    if method not in METHODS:
-        raise ValueError(f"vendor tiling: method {method!r} is not one this engine reproduces ({sorted(METHODS)})")
-    return METHODS[method](x, decl, run_tile)
