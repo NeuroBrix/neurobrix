@@ -535,7 +535,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._estimate_times": [
-    94,
+    93,
     6
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._fail_error": [
@@ -613,10 +613,6 @@
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
     69,
     2
-   ],
-   "src/neurobrix/pytorch/prism/time_estimate.py::plan_seconds": [
-    64,
-    4
    ],
    "src/neurobrix/pytorch/strategies/chunked_piece.py::ChunkedPiece._run_pass": [
     53,

@@ -1,4 +1,4 @@
-"""Unit tests for PyTorch Prism decoder-dtype KV cache sizing and flow-order link_seconds."""
+"""Unit tests for PyTorch Prism decoder-dtype KV cache sizing and flow-order plan_seconds."""
 
 from types import SimpleNamespace
 
@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("torch")
 
 from neurobrix.pytorch.prism.solver import PrismSolver  # noqa: E402
-from neurobrix.pytorch.prism.time_estimate import link_seconds  # noqa: E402
+from neurobrix.pytorch.prism.time_estimate import DeviceFacts, plan_seconds  # noqa: E402
 from neurobrix.pytorch.prism.work import Work  # noqa: E402
 
 
@@ -38,19 +38,38 @@ def test_kv_cache_plan_uses_decoder_component_dtype(monkeypatch):
     assert plan.dtype == "fp16"
 
 
-def test_link_seconds_traverses_in_flow_execution_order():
-    """link_seconds counts crossings in flow execution order, not dict insertion order."""
-    # Dict insertion order: comp_a (cuda:0) -> comp_c (cuda:0) -> comp_b (cuda:1) => 1 crossing (0->1)
-    # Flow execution order: comp_a (cuda:0) -> comp_b (cuda:1) -> comp_c (cuda:0) => 2 crossings (0->1, 1->0)
+def test_plan_seconds_link_order_and_component_dtypes():
+    """plan_seconds threads flow execution order into link_seconds and uses per-component dtypes."""
     allocs = {"comp_a": "cuda:0", "comp_c": "cuda:0", "comp_b": "cuda:1"}
     works = {
-        "comp_a": Work(flops=1.0, weight_bytes=1024, activation_bytes=0, output_bytes=1_000_000),
-        "comp_b": Work(flops=1.0, weight_bytes=1024, activation_bytes=0, output_bytes=1_000_000),
-        "comp_c": Work(flops=1.0, weight_bytes=1024, activation_bytes=0, output_bytes=1_000_000),
+        "comp_a": Work(flops=1e9, weight_bytes=0, activation_bytes=0, output_bytes=1_000_000),
+        "comp_b": Work(flops=1e9, weight_bytes=0, activation_bytes=0, output_bytes=1_000_000),
+        "comp_c": Work(flops=1e9, weight_bytes=0, activation_bytes=0, output_bytes=1_000_000),
     }
     uses = {"comp_a": 1, "comp_b": 1, "comp_c": 1}
     links = {("cuda:0", "cuda:1"): 1_000_000.0, ("cuda:1", "cuda:0"): 1_000_000.0}
+    dev = DeviceFacts(
+        matmul_flops={"float16": 1e12, "float32": 1e9},
+        memory_bps=1e12,
+        h2d_bps=1e12,
+        load_rates={"compiled": {"F16": {"device": {"cold": 1e3, "warm": 1e3}}}},
+    )
+    devices = {"cuda:0": dev, "cuda:1": dev}
     flow = {"order": ["comp_a", "comp_b", "comp_c"]}
+    stored = {"comp_a": "float16", "comp_b": "float16", "comp_c": "float16"}
 
-    sec = link_seconds("component_placement", allocs, works, uses, links, flow=flow)
-    assert sec == pytest.approx(2.0)
+    # Flow order: 0->1->0 = 2.0 s link transfer; comp_b in float32 adds 1.0 s compute (vs 0.001 s in float16).
+    sec = plan_seconds(
+        "component_placement",
+        allocs,
+        works,
+        uses,
+        devices,
+        host=None,
+        dtype="float16",
+        links=links,
+        stored=stored,
+        component_dtypes={"comp_b": "float32"},
+        flow=flow,
+    )
+    assert sec == pytest.approx(3.002, abs=1e-3)

@@ -302,12 +302,31 @@ def _miss_bps(f: DeviceFacts, engine: Optional[str], comp: str, stored: Optional
     return f.h2d_bps
 
 
+def _host_compute_seconds(comp: str, w: Work, first: Optional[Work], n: int, passes: int,
+                          host: Optional[HostFacts], strategy: str) -> float:
+    if host is None:
+        raise MissingFact(f"{comp} is placed on the host and the host's facts are not measured")
+    for key, v in (("host_matmul_gflops", host.matmul_flops), ("host_memory_gbps", host.memory_bps)):
+        if v is None:
+            raise MissingFact(f"{comp} is placed on the host and the host's `{key}` is not measured")
+    roof = lambda x: max(x.flops / host.matmul_flops, (x.weight_bytes + x.activation_bytes) / host.memory_bps)
+    sec = n * roof(w) + (roof(first) if first is not None else 0.0)
+    if strategy in STORAGE_EVERY_USE:
+        if host.storage_bps is None:
+            raise MissingFact("cpu_streaming needs the measured storage read bandwidth")
+        sec += passes * w.weight_bytes / host.storage_bps
+    return sec
+
+
 def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[str, Work], uses: Mapping[str, int],
                  devices: Mapping[str, DeviceFacts], host: Optional[HostFacts], dtype: str,
                  phases: Optional[Mapping[str, int]] = None, prompt: Optional[Mapping[str, Work]] = None,
                  links: Optional[Mapping[tuple, float]] = None, engine: Optional[str] = None,
                  stored: Optional[Mapping[str, str]] = None, held: Optional[Mapping[str, float]] = None,
-                 resident: Optional[Mapping[str, float]] = None) -> float:
+                 resident: Optional[Mapping[str, float]] = None,
+                 component_dtypes: Optional[Mapping[str, str]] = None,
+                 order: Optional[Sequence[str]] = None,
+                 flow: Optional[Mapping[str, Any]] = None) -> float:
     """The plan's estimated seconds for the request. `devices`: {device string ("cuda:0"): its facts}; `uses`: {component:
     runs per request}; `phases`: {component: phases that load it} for the strategies that load per phase (1 when
     absent); `prompt`: {component: the work of its one prompt pass} for a generating component whose `works` entry is
@@ -324,28 +343,19 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
         w, n = works[comp], int(uses.get(comp, 1))
         first = (prompt or {}).get(comp)                      # the prompt pass, one more use of the same weights
         passes = n + (1 if first is not None else 0)
+        comp_dtype = (component_dtypes or {}).get(comp, dtype)
         dev = _device_of(alloc)
         if dev.startswith("cpu"):
-            if host is None:
-                raise MissingFact(f"{comp} is placed on the host and the host's facts are not measured")
-            for key, v in (("host_matmul_gflops", host.matmul_flops), ("host_memory_gbps", host.memory_bps)):
-                if v is None:
-                    raise MissingFact(f"{comp} is placed on the host and the host's `{key}` is not measured")
-            roof = lambda x: max(x.flops / host.matmul_flops, (x.weight_bytes + x.activation_bytes) / host.memory_bps)
-            total += n * roof(w) + (roof(first) if first is not None else 0.0)
-            if strategy in STORAGE_EVERY_USE:
-                if host.storage_bps is None:
-                    raise MissingFact("cpu_streaming needs the measured storage read bandwidth")
-                total += passes * w.weight_bytes / host.storage_bps
+            total += _host_compute_seconds(comp, w, first, n, passes, host, strategy)
             continue
         if dev not in devices:
             raise MissingFact(f"{comp} is placed on {dev!r}, whose facts are not measured")
         f = devices[dev]
         if first is not None:
             # a generating component: one prompt pass, then `n` weight-bound tokens at the engine's decode bandwidth
-            total += n * decode_seconds(w, f, dtype, engine, dev) + compute_seconds(first, f, dtype)
+            total += n * decode_seconds(w, f, comp_dtype, engine, dev) + compute_seconds(first, f, comp_dtype)
         else:
-            total += n * compute_seconds(w, f, dtype)
+            total += n * compute_seconds(w, f, comp_dtype)
         loads = passes if strategy in STREAM_EVERY_USE else (int((phases or {}).get(comp, 1))
                                                              if strategy in LOAD_PER_PHASE else 1)
         # A load is the engine's LOADER — read (storage or the page cache), decode, convert to the device dtype, land —
@@ -387,7 +397,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
                 if first is not None:
                     total += first.expert_bytes_per_use / bps
     if links is not None:
-        total += link_seconds(strategy, allocations, works, uses, links)
+        total += link_seconds(strategy, allocations, works, uses, links, order=order, flow=flow)
     return total
 
 

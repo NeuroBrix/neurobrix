@@ -4992,7 +4992,7 @@ class PrismSolver:
             return None
         decoder, entry = declared
         defaults = self._read_defaults(container) or {}
-        kv_dtype = (getattr(self, "_component_dtypes", None) or {}).get(decoder) or target_dtype
+        kv_dtype = self._component_dtypes.get(decoder) or target_dtype
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
@@ -5012,7 +5012,8 @@ class PrismSolver:
             max_cache_len=size["max_cache_len"],
             num_layers=int(entry["layers"]),
             num_kv_heads=int(entry["kv_heads"]),
-            k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]),
+            k_head_dim=int(entry["k_dim"]),
+            v_head_dim=int(entry["v_dim"]),
             dtype=kv_dtype,
             memory_bytes=size["memory_bytes"],
             per_token_bytes=per_token_bytes,
@@ -7889,11 +7890,10 @@ class PrismSolver:
             try:
                 resident = self._residency_priced(container, name, allocs, component_memory, plan_devices, profile)
                 out[name] = float(TE.plan_seconds(name, allocs, works, runs, devices, host, str(dtype), prompt=prompt,
-                                                  resident=resident,
-                                                  phases=loads_per_run,
+                                                  resident=resident, phases=loads_per_run,
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
-                                                  stored=self._stored_dtype_major(container),
-                                                  held=held if name == "layer_streaming" else None))
+                                                  stored=self._stored_dtype_major(container), held=held if name == "layer_streaming" else None,
+                                                  component_dtypes=self._component_dtypes, flow=self._read_flow(container)))
                 if name == "layer_streaming":
                     out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host, str(dtype))
             except (TE.MissingFact, RuntimeError) as exc:
