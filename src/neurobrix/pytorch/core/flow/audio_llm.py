@@ -305,6 +305,21 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             if key in resolved:
                 return
 
+    @staticmethod
+    def _find_target_feature_dim(dag: dict, target_input: str) -> Optional[int]:
+        """Return the integer trailing feature dimension for `target_input` in `dag`, if any."""
+        for _tid, spec in dag.get("tensors", {}).items():
+            if spec.get("input_name") != target_input:
+                continue
+            shape = spec.get("shape", [])
+            if len(shape) < 3:
+                return None
+            feat = shape[-1]
+            if isinstance(feat, dict):
+                feat = feat.get("trace_value", feat)
+            return feat if isinstance(feat, int) else None
+        return None
+
     def _reshape_output_for_connections(self, comp_name: str) -> None:
         """Reshape component output if downstream expects different feature dim.
 
@@ -336,17 +351,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             if dag is None:
                 continue
 
-            target_feat = None
-            for _tid, spec in dag.get("tensors", {}).items():
-                if spec.get("input_name") == target_input:
-                    shape = spec.get("shape", [])
-                    if len(shape) >= 3:
-                        feat = shape[-1]
-                        if isinstance(feat, dict):
-                            feat = feat.get("trace_value", feat)
-                        if isinstance(feat, int):
-                            target_feat = feat
-                    break
+            target_feat = self._find_target_feature_dim(dag, target_input)
 
             if target_feat is None:
                 continue
