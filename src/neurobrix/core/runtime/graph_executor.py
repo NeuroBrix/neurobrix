@@ -118,11 +118,10 @@ def _save_inputs_if_asked(component: str, inputs: Dict[str, Any], mode: str) -> 
             if getattr(type(t), "__module__", "").split(".")[0] == "torch":
                 torch_mod = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled")
                 if torch_mod.is_torch_value(t):
-                    host = torch_mod.host_array(t)
-                    np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), host)
-                    _log.debug(f"[save-inputs] {component} ({mode}) {name}: {getattr(t, 'shape', '?')} saved under {out}")
+                    np.save(os.path.join(out, f"{component}.{mode}.{safe}.npy"), torch_mod.host_array(t))
+                else:
                     continue
-            if hasattr(t, "numpy"):
+            elif hasattr(t, "numpy"):
                 host = np.asarray(t.numpy())
                 if host.dtype.kind == "V" and host.dtype.itemsize == 2:
                     bf16_u16, f32_host = _branch_door.module(
@@ -660,8 +659,7 @@ class GraphExecutor:
                     return self._triton_side().array_to_engine(self, t)
                 if getattr(type(t), "__module__", "").split(".")[0] == "torch":
                     torch_mod = _branch_door.module("core", "runtime.graph_executor_torch", mode="compiled")
-                    if torch_mod.is_torch_value(t):
-                        return self._triton_side().array_to_engine(self, torch_mod.host_array(t), from_torch_host=True)
+                    return self._triton_side().array_to_engine(self, torch_mod.host_array(t), from_torch_host=True) if torch_mod.is_torch_value(t) else t
                 return t
             self._maybe_to_nbx = _maybe_to_nbx
 
@@ -1828,7 +1826,7 @@ class GraphExecutor:
         return keep, taken
 
     def _krsc_loader_keys(self, loader_keys) -> Optional[set]:
-        return self._triton_side()._krsc_loader_keys(self, loader_keys)
+        return self._triton_side().krsc_loader_keys(self, loader_keys)
 
     def _graph_param_names(self) -> set:
         """Every parameter and buffer the graph names — the set the
@@ -2029,12 +2027,12 @@ class GraphExecutor:
 
     def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         """Load weights as NBXTensor (triton mode). Zero torch."""
-        return self._triton_side()._load_weights_triton(self, nbx_path, component, shard_map, only=only)
+        return self._triton_side().load_weights_triton(self, nbx_path, component, shard_map, only=only)
 
     def _bind_fp32_constants(self, narrow=None, islands=None, names=None) -> None:
         if self.mode not in _branch_door.TRITON_MODES:
             return
-        return self._triton_side()._bind_fp32_constants(self, narrow=narrow, islands=islands, names=names)
+        return self._triton_side().bind_fp32_constants(self, narrow=narrow, islands=islands, names=names)
 
     def _reconcile_weight_keys(self) -> None:
         """Reconcile weight dict keys with graph param names.
@@ -2283,13 +2281,13 @@ class GraphExecutor:
         self._torch_side().load_constant(self, b64_data, weight_name)
 
     def _triton_stores_fp64(self) -> bool:
-        return self._triton_side()._triton_stores_fp64(self)
+        return self._triton_side().triton_stores_fp64(self)
 
     def _load_constant_triton(self, b64_data: str, weight_name: str, tdata: dict) -> None:
-        return self._triton_side()._load_constant_triton(self, b64_data, weight_name, tdata)
+        return self._triton_side().load_constant_triton(self, b64_data, weight_name, tdata)
 
     def _decode_constant_triton(self, b64_data: str, weight_name: str, tdata: dict):
-        return self._triton_side()._decode_constant_triton(self, b64_data, weight_name, tdata)
+        return self._triton_side().decode_constant_triton(self, b64_data, weight_name, tdata)
 
     # =========================================================================
     # Execution: run() and helpers
@@ -2417,22 +2415,22 @@ class GraphExecutor:
         return self._input_tids
 
     def _run_triton(self, inputs: Dict[str, Any], skip_kills: bool = False) -> Dict[str, Any]:
-        return self._triton_side()._run_triton(self, inputs, skip_kills=skip_kills)
+        return self._triton_side().run_triton(self, inputs, skip_kills=skip_kills)
 
     def _run_triton_compiled(self, input_map: dict, device_idx: int, skip_kills: bool = False) -> Dict[str, Any]:
-        return self._triton_side()._run_triton_compiled(self, input_map, device_idx, skip_kills=skip_kills)
+        return self._triton_side().run_triton_compiled(self, input_map, device_idx, skip_kills=skip_kills)
 
     def _run_triton_sequential(self, input_map: dict, device_idx: int, skip_kills: bool = False) -> Dict[str, Any]:
-        return self._triton_side()._run_triton_sequential(self, input_map, device_idx, skip_kills=skip_kills)
+        return self._triton_side().run_triton_sequential(self, input_map, device_idx, skip_kills=skip_kills)
 
     def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: int) -> Dict[str, Any]:
-        return self._triton_side()._run_triton_sequential_ops(self, dispatcher, input_map, device_idx)
+        return self._triton_side().run_triton_sequential_ops(self, dispatcher, input_map, device_idx)
 
     def _resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher=None, slot=None):
-        return self._triton_side()._resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher=dispatcher, slot=slot)
+        return self._triton_side().resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher=dispatcher, slot=slot)
 
     def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
-        return self._triton_side()._execute_moe_fused_triton_sequential(self, attrs, store)
+        return self._triton_side().execute_moe_fused_triton_sequential(self, attrs, store)
 
     def register_triton_interceptors(self, interceptors: Dict[str, Any]):
         """Store interceptors to apply when triton sequence is compiled."""
@@ -2475,7 +2473,7 @@ class GraphExecutor:
         return 0
 
     def _ensure_triton_compiled(self, device_idx: int):
-        return self._triton_side()._ensure_triton_compiled(self, device_idx)
+        return self._triton_side().ensure_triton_compiled(self, device_idx)
 
     def _bind_triton_uid_interceptors(self) -> None:
         """Every per-op_uid interceptor the executor holds (op-level tiling, a decoder's KV cache) bound on the Triton

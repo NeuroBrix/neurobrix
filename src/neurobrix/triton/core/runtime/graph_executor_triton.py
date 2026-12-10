@@ -1192,13 +1192,14 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
             except Exception:
                 pass
 
+    return _gather_tritonseq_outputs(self, store, _view)
+
+
+def _gather_tritonseq_outputs(self, store: dict, _view):
+    """Collect declared outputs, snapshot persistent tids, and unbind the sequential weight view."""
     # Gather outputs
     output_tids = self._dag.get("output_tensor_ids", [])
-    outputs = {}
-    for tid in output_tids:
-        if tid in store and store[tid] is not None:
-            outputs[tid] = store[tid]
-
+    outputs = {tid: store[tid] for tid in output_tids if tid in store and store[tid] is not None}
     # Capture declared outputs + persistent tids for get_hidden_states
     # (R30 mirror of the compiled-triton arena read in
     # _get_hidden_states_triton). Rebuilt from scratch every run so
@@ -1212,7 +1213,6 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
     # store — the pass's outputs included — outlived the pass until the next one rebound it (a temporal stream's
     # states, 3.6 GB, alive through the next chunk beside their copies; Wan2.1-T2V on 16 GB, 2026-10-17).
     _view[1].bind_store({})
-
     return outputs
 
 
@@ -1413,3 +1413,18 @@ def _ensure_triton_compiled(self, device_idx: int):
         for op_type, func in self._pending_triton_interceptors.items():
             self._triton_seq.register_op_interceptor(op_type, func)
     self._bind_triton_uid_interceptors()
+
+# Public entrypoints for core.runtime.graph_executor._triton_side()
+krsc_loader_keys = _krsc_loader_keys
+load_weights_triton = _load_weights_triton
+bind_fp32_constants = _bind_fp32_constants
+triton_stores_fp64 = _triton_stores_fp64
+load_constant_triton = _load_constant_triton
+decode_constant_triton = _decode_constant_triton
+run_triton = _run_triton
+run_triton_compiled = _run_triton_compiled
+run_triton_sequential = _run_triton_sequential
+run_triton_sequential_ops = _run_triton_sequential_ops
+resolve_sequential_arg = _resolve_sequential_arg
+execute_moe_fused_triton_sequential = _execute_moe_fused_triton_sequential
+ensure_triton_compiled = _ensure_triton_compiled

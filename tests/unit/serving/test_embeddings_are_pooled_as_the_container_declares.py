@@ -16,7 +16,6 @@ import numpy as np
 import pytest
 
 from nbxtensor.nn.functional import l2_normalize, pool_hidden
-from neurobrix.pytorch.core.runtime import output_dispatch as D_PYTORCH   # torch tensors: the PyTorch branch's boundary
 from neurobrix.triton.core.runtime import output_dispatch as D_TRITON     # library tensors: the Triton branch's boundary
 
 HIDDEN = np.random.default_rng(5).standard_normal((1, 4, 3)).astype(np.float32)
@@ -33,13 +32,14 @@ DECL = {"output": "encoder.last_hidden_state", "mask": "global.attention_mask", 
 
 @pytest.mark.parametrize("pooling", ["mean", "cls", "last"])
 def test_the_container_s_pooling_is_applied(pooling):
-    out = D_PYTORCH.extract_embeddings({DECL["output"]: HIDDEN, DECL["mask"]: MASK}, _executor({**DECL, "pooling": pooling}))
+    out = D_TRITON.extract_embeddings({DECL["output"]: HIDDEN, DECL["mask"]: MASK}, _executor({**DECL, "pooling": pooling}))
     assert np.allclose(out["embeddings"], l2_normalize(pool_hidden(HIDDEN, MASK, pooling)))
     assert out["dimension"] == 3 and out["tokens"] == 3
 
 
 def test_a_torch_hidden_state_is_read_as_the_compiled_engine_leaves_it():
     torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime import output_dispatch as D_PYTORCH
     out = D_PYTORCH.extract_embeddings({DECL["output"]: torch.from_numpy(HIDDEN).to(torch.bfloat16),
                                 DECL["mask"]: torch.from_numpy(MASK)}, _executor(DECL))
     want = l2_normalize(pool_hidden(torch.from_numpy(HIDDEN).to(torch.bfloat16).float().numpy(), MASK, "mean"))
@@ -53,7 +53,7 @@ def test_a_torch_hidden_state_is_read_as_the_compiled_engine_leaves_it():
 ])
 def test_refused_by_name(decl, outputs, match):
     with pytest.raises(RuntimeError, match=match):
-        D_PYTORCH.extract_embeddings(outputs, _executor(decl))
+        D_TRITON.extract_embeddings(outputs, _executor(decl))
 
 
 def _door(monkeypatch, family="embedding", result=None):
@@ -127,6 +127,7 @@ def test_a_hidden_state_left_on_the_accelerator_by_the_compiled_engine_is_read_b
     """The compiled engine leaves its hidden state on the device (CUDA, Apple MPS) in the model's dtype: it is read back
     to the host before pooling (red: a device tensor handed to numpy, a half dtype misread)."""
     torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime import output_dispatch as D_PYTORCH
     device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
     if device is None:                               # only a machine without an accelerator skips; any other error fails
         pytest.skip("no torch accelerator on this machine")

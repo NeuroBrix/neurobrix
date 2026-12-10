@@ -225,6 +225,25 @@ class TopPSampler(SamplerBase):
         return cls(config)
 
 
+def _apply_repetition_penalty(
+    logits: torch.Tensor,
+    input_ids: Optional[torch.Tensor],
+    penalty: float,
+) -> None:
+    """Apply repetition penalty in place to logits for previously generated tokens."""
+    if input_ids is None or penalty == 1.0:
+        return
+    vocab_size = logits.size(-1)
+    for batch_idx in range(logits.size(0)):
+        for token_id in set(input_ids[batch_idx].tolist()):
+            if token_id >= vocab_size:
+                continue
+            if logits[batch_idx, token_id] > 0:
+                logits[batch_idx, token_id] /= penalty
+            else:
+                logits[batch_idx, token_id] *= penalty
+
+
 class RepetitionPenaltySampler(SamplerBase):
     """
     Repetition Penalty Sampler.
@@ -246,15 +265,7 @@ class RepetitionPenaltySampler(SamplerBase):
         **kwargs
     ) -> torch.Tensor:
         """Apply repetition penalty to logits."""
-        if input_ids is not None and self.repetition_penalty != 1.0:
-            # Get unique tokens from input
-            for batch_idx in range(logits.size(0)):
-                for token_id in set(input_ids[batch_idx].tolist()):
-                    if token_id < logits.size(-1):
-                        if logits[batch_idx, token_id] > 0:
-                            logits[batch_idx, token_id] /= self.repetition_penalty
-                        else:
-                            logits[batch_idx, token_id] *= self.repetition_penalty
+        _apply_repetition_penalty(logits, input_ids, self.repetition_penalty)
 
         # Temperature scaling
         if self.temperature != 1.0 and self.temperature > 0:
@@ -311,14 +322,7 @@ class CombinedSampler(SamplerBase):
     ) -> torch.Tensor:
         """Apply all filtering strategies."""
         # 1. Repetition penalty
-        if input_ids is not None and self.repetition_penalty != 1.0:
-            for batch_idx in range(logits.size(0)):
-                for token_id in set(input_ids[batch_idx].tolist()):
-                    if token_id < logits.size(-1):
-                        if logits[batch_idx, token_id] > 0:
-                            logits[batch_idx, token_id] /= self.repetition_penalty
-                        else:
-                            logits[batch_idx, token_id] *= self.repetition_penalty
+        _apply_repetition_penalty(logits, input_ids, self.repetition_penalty)
 
         # 2. Temperature scaling
         if self.temperature != 1.0 and self.temperature > 0:
