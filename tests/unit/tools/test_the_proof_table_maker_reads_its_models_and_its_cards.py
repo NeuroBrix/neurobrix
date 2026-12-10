@@ -194,7 +194,6 @@ def test_a_run_without_proof_card_is_accepted_and_proves_on_the_launch_card(tmp_
     assert T.proving_card(3, 1) == "the proof card 3 (visible ordinal 1)"
 
 
-
 def test_kept_proofs_export_uses_public_nbxtensor_tuning_cli(tmp_path, monkeypatch):
     """When a run keeps ew_tile_proof.json, make_the_proof_table exports via `python -m nbxtensor.tuning export-ew-proofs`."""
     import subprocess
