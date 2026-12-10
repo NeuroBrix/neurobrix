@@ -71,6 +71,7 @@ hs = _nbx.empty((5, H), dtype="float16", device=0)
 gs = _nbx.empty((5, E), dtype="float32", device=0)
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 ex = GraphExecutor.__new__(GraphExecutor)
+ex.mode = "triton_sequential"
 ex._execute_moe_fused_triton_sequential(attrs, {"in": host((E, H, 2 * F)), "out": host((E, F, H)), "h": hs, "gs": gs})
 ex._execute_moe_fused_triton_sequential(attrs, {"in": g[0]._base, "out": d[0]._base, "h": hs, "gs": gs})
 from neurobrix.triton.sequence import TritonSequence

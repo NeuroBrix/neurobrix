@@ -14,6 +14,8 @@ from neurobrix.cli.commands import run as R
 
 
 class _Exec:
+    mode = "triton"
+
     def __init__(self):
         self.calls = 0
 
