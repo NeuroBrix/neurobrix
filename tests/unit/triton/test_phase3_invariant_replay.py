@@ -69,3 +69,12 @@ def test_invariant_state_reused_across_new_tensor_objects_gives_replay_signature
     sig_unskipped = replay.signature(seq)
     assert sig_unskipped is not None
     assert sig != sig_unskipped
+
+    # Step 3: another new Tensor object with identical bits at a new data_ptr -> same replay bucket!
+    arena[0] = _FakeTensor([1.0, 2.0], 500)
+    arena[1] = None
+    assert inv.begin(arena) is True
+    seq._run_skip = inv.skip_flags(1)
+    assert arena[1] is not None and arena[1]._ptr == 200
+    sig_step3 = replay.signature(seq)
+    assert sig_step3 == sig
