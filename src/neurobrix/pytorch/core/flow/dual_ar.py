@@ -310,6 +310,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             break
         if graph_input_name is None or not isinstance(graph_seq_len, int):
             return None
+        # Find actual input tensor
         resolved = self.ctx.variable_resolver.resolved
         candidates = [resolved.get(f"global.{graph_input_name}"), resolved.get(graph_input_name)]
         candidates.extend(

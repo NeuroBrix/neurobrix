@@ -21,6 +21,7 @@ def _fit_features_to_build(feats, input_shape):
     import torch
     if not (input_shape and len(input_shape) == len(feats.shape) and len(input_shape) >= 3):
         return feats
+    # Pad/truncate to match build-time dimensions
     for dim_idx in range(1, len(input_shape)):
         build_size, actual_size = input_shape[dim_idx], feats.shape[dim_idx]
         if actual_size > build_size:

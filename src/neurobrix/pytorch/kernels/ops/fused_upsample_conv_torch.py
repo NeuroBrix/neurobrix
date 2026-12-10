@@ -154,6 +154,8 @@ def _run_fused_conv_band(
     kh, groups, halo_post, out_dtype,
 ):
     """Upsample and convolve one output height band into `output` with real halo rows."""
+    # Upsample-output rows the conv band reads: stride / dilation aware.
+    # First row read = oh_start*sh - pad_h - halo_post (clamp 0) / Last row read = (oh_end-1)*sh + halo_post - pad_h (clamp OH-1)
     up_inner_start = oh_start * sh_st - pad_h
     up_inner_end = (oh_end - 1) * sh_st + dh * (kh - 1) + 1 - pad_h
     halo_top = 0 if oh_start == 0 else halo_post
@@ -163,6 +165,7 @@ def _run_fused_conv_band(
     # is zero (no synthetic zero rows at band frontiers).
     # NOTE: when oh_start == 0 we INCLUDE the natural pad_h at top via
     # F.pad below; idem for oh_end == conv_out_h at bottom.
+    # Clamp to valid upsample-output range; track how much each side was cut so we can apply F.pad to recover the boundary halo with zeros.
     up_clamped_start, up_clamped_end = max(0, up_read_start), min(OH, up_read_end)
     if up_clamped_end <= up_clamped_start:
         return
@@ -178,16 +181,23 @@ def _run_fused_conv_band(
     # which sweeps (kh, pad_h) at 1024^2 — pad_h=0 already PASS
     # pre-fix, pad_h>0 FAIL pre-fix, all PASS post-fix.
     pad_top_real, pad_bot_real = max(0, -up_read_start), max(0, up_read_end - OH)
+    # Pre-upsample rows that produce [up_clamped_start, up_clamped_end). nearest mapping: pre_row = floor(up_row / up_sh).
     pre_start = max(0, int(up_clamped_start // up_sh))
     pre_end = min(pre_h, int((up_clamped_end - 1) // up_sh) + 1)
     pre_band = pre_input[:, :, pre_start:pre_end, :]
     if pre_band.dtype != out_dtype:
         pre_band = pre_band.to(out_dtype)
+    # Upsample only the needed strip (small transient allocation).
     up_band = F.interpolate(pre_band.contiguous(), scale_factor=(up_sh, up_sw), mode="nearest")
+    # Slice the upsample-band to exactly the rows we wanted to read.
     up_offset_local = up_clamped_start - int(pre_start * up_sh)
     up_band = up_band[:, :, up_offset_local:up_offset_local + (up_clamped_end - up_clamped_start), :].contiguous()
+    # Add halo for the conv kernel internal frontier.
+    # Apply boundary padding (image-edge halo + clipped over-read).
     if pad_top_real > 0 or pad_bot_real > 0 or pad_w > 0:
         up_band = F.pad(up_band, (pad_w, pad_w, pad_top_real, pad_bot_real), mode="constant", value=0.0)
+    # Conv with padding=(0,0) on H (halo already provided in up_band).
+    # (halo accounts for kernel borrow; F.pad accounts for image edges).
     conv_band = F.conv2d(up_band, weight, bias=None, stride=(sh_st, sw_st), padding=(0, 0), dilation=(dh, dw), groups=groups)
     # P-NBX-TILED-CONV2D-SMALL-SCALE 2026-05-14: when halo_top>0
     # (internal band frontier), conv_band starts at the halo row

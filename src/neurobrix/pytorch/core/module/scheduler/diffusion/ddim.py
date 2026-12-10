@@ -128,6 +128,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
     def _resolve_alphas(self, timestep_val, device):
         """Return `(alpha_prod_t, alpha_prod_t_prev)` on `device` for the current step."""
         assert self._step_index is not None and self.timesteps is not None
+        # Previous timestep
         if self.timestep_spacing == "trailing":
             # Diffusers-DDIM convention (DDIM/CogVideoX): constant stride
             # prev = t - T // N, with prev < 0 → final_alpha and prev == 0 →
@@ -142,6 +143,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
             prev_timestep = 0 if self._step_index == len(self.timesteps) - 1 else int(self.timesteps[self._step_index + 1].item())
             alpha_prod_t_prev = self.alphas_cumprod[int(prev_timestep)] if prev_timestep > 0 else self.final_alpha_cumprod
         alpha_prod_t = self.alphas_cumprod[int(timestep_val)]
+        # Ensure on same device
         if alpha_prod_t.device != device:
             alpha_prod_t = alpha_prod_t.to(device)
             alpha_prod_t_prev = alpha_prod_t_prev.to(device)
@@ -149,6 +151,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
 
     def _predict_x0_eps(self, model_output, sample, sqrt_alpha_prod_t, sqrt_one_minus_alpha_prod_t):
         """Convert model output into `(pred_x0, pred_epsilon)` and apply thresholding/clipping."""
+        # Predict x0 based on prediction type
         if self.prediction_type == PredictionType.EPSILON:
             pred_x0 = (sample - sqrt_one_minus_alpha_prod_t * model_output) / sqrt_alpha_prod_t.clamp(min=1e-8)
             pred_epsilon = model_output
@@ -158,6 +161,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
         else:
             pred_x0 = model_output
             pred_epsilon = (sample - sqrt_alpha_prod_t * pred_x0) / sqrt_one_minus_alpha_prod_t.clamp(min=1e-8)
+        # Thresholding
         if self.thresholding:
             pred_x0 = self._threshold_sample(pred_x0)
         elif self.clip_sample:
@@ -192,7 +196,9 @@ class DDIMScheduler(DiffusionSchedulerBase):
             self._init_step_index(timestep)
 
         timestep_val = timestep.item() if isinstance(timestep, torch.Tensor) else timestep
+        # Alpha values
         alpha_prod_t, alpha_prod_t_prev = self._resolve_alphas(timestep_val, sample.device)
+        # Sqrt values
         sqrt_alpha_prod_t = alpha_prod_t ** 0.5
         sqrt_one_minus_alpha_prod_t = (1 - alpha_prod_t) ** 0.5
         sqrt_alpha_prod_t_prev = alpha_prod_t_prev ** 0.5
@@ -212,6 +218,7 @@ class DDIMScheduler(DiffusionSchedulerBase):
         # x_{t-1}
         prev_sample = sqrt_alpha_prod_t_prev * pred_x0 + pred_direction
 
+        # SAMPLE
         # Add noise if eta > 0
         if self.eta > 0:
             from neurobrix.pytorch import run_stream

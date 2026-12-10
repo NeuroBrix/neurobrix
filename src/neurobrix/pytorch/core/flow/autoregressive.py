@@ -344,6 +344,7 @@ class GraphLMSession:
 
     def _run_stateful_decode_step(self, input_ids: torch.Tensor, inputs_embeds: Optional[torch.Tensor], batch_size: int, device) -> None:
         """Execute one O(1) decode step using KV cache and/or hybrid recurrent state."""
+        # O(1) path: KV cache and/or hybrid recurrent state
         cache_len = self._advance_stateful_decode()
         seq_len = input_ids.shape[1]
         # Position IDs policy:
@@ -372,6 +373,8 @@ class GraphLMSession:
 
     def _run_unstateful_decode_step(self, input_ids: torch.Tensor, inputs_embeds: Optional[torch.Tensor], device) -> int:
         """Execute one O(n) fallback decode step over the accumulated context."""
+        # O(n) fallback: re-run full context
+        # Accumulate token IDs / embeds
         if self._accumulated_embeds is not None:
             embed_to_add = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
             # The new rows join the accumulated context where it lives
