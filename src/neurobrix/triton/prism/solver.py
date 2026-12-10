@@ -7992,7 +7992,7 @@ class PrismSolver:
         {routed component: the blocks whose experts a card holds whole} (`_spread_experts`) — those blocks' experts
         cross no host link (the hidden state's seam to that card is a few KB per token, under the link terms' noise)."""
         from neurobrix.triton.prism import time_estimate as TE
-        from neurobrix.triton.prism.work import component_work
+        from neurobrix.triton.prism.work import build_estimate_works, component_work
         if not any(getattr(d, "measured", None) for d in profile.devices):
             return {}
         plan_devices = devices          # the planner's device objects (the residency's), before the facts below
