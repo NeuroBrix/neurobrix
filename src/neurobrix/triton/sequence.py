@@ -3043,7 +3043,16 @@ class TritonSequence(SequenceSteps):
             # normal paths untouched. Contract + design: scoping doc
             # "Phase 4a".
             _parked = self.__dict__.pop("_deferred_weight_bind", None)
-            _inv = getattr(self, "_invariant", None)    # a kept one enters the replay's signature by address (`replay.signature`)
+            # The invariant state (state engine step 4): bit-identical invariant inputs skip their ops; any other run
+            # evaluates them and keeps the frontier. A calibration observes every op, so it evaluates. Runs BEFORE
+            # replay so a bit-identical repeat populates the kept frontier and updates `_kept_live` before
+            # `replay.signature` reads `inv.replay_identity`.
+            _inv = getattr(self, "_invariant", None)
+            from neurobrix.core.dtype import calibration as _cal_inv
+            if _inv is not None and _cal_inv.active_census(self.dag.get("component_name")) is not None:
+                _inv.release()
+                _inv = None
+            self._run_skip = self._inv_skip if _inv is not None and _inv.begin(self._arena) else None
             if _replay.ENABLED and getattr(self, "_deferred_at", None):
                 pass        # a parked input binds at its first reader; a frozen plan launches with every input bound
             elif (_replay.ENABLED
@@ -3066,13 +3075,6 @@ class TritonSequence(SequenceSteps):
                 # op-by-op path.
                 _log.debug("[LazyBind] late-bind fired (replay declined after would_replay said yes)")
                 self.bind_weights(_parked)
-            # The invariant state (state engine step 4): bit-identical invariant inputs skip their ops; any other run
-            # evaluates them and keeps the frontier. A calibration observes every op, so it evaluates.
-            from neurobrix.core.dtype import calibration as _cal_inv
-            if _inv is not None and _cal_inv.active_census(self.dag.get("component_name")) is not None:
-                _inv.release()
-                _inv = None
-            self._run_skip = self._inv_skip if _inv is not None and _inv.begin(self._arena) else None
             try:
                 if self._is_multi_device:
                     self._run_multi_device(skip_kills, pre_op_callback)
