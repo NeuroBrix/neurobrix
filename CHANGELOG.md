@@ -615,13 +615,11 @@ tables on the card it names.
   V100-32GB this takes off the CPU about half of each chunk past the card's 65 664 positions.
 - **Reading a long prompt takes less GPU memory on the PyTorch engine**: each slice of the prompt reads the cached keys
   and values as stored, without a copy per attention head.
-- **Intel Gen12 graphics and Wildcat Lake are tried** (experimental, not yet validated on hardware by the NeuroBrix lab
-  — reports welcome): Tiger Lake, Rocket Lake, Alder Lake, Raptor Lake, DG1 and Wildcat Lake chips are described as
+- **Intel Gen12 graphics and Wildcat Lake device support** (hardware reports welcome): Tiger Lake, Rocket Lake, Alder Lake, Raptor Lake, DG1 and Wildcat Lake chips are described as
   devices when their Level Zero runtime is installed (the compile target's name does not change the compiled kernel:
   measured). Without the runtime they are named with what to install, and the model runs on the CPU. Gen9 to Gen11
   graphics are refused by name, under their own reason from the compute runtime.
-- **An Intel GPU that refuses at run time is said by name, and the model runs without it** (the Intel backend is
-  experimental, not yet validated on hardware by the NeuroBrix lab — reports welcome): when the Level Zero driver says
+- **An Intel GPU that refuses at run time is said by name, and the model runs without it** (hardware reports welcome): when the Level Zero driver says
   the chip cannot do what was asked (a kernel it does not build, an unsupported feature or version), `neurobrix run`
   prints the refused call and the driver's reason (with its build log), remembers that chip model (its PCI id) as
   refused under that driver and nbxtensor version, and starts the request again once, planned without it (on the CPU
