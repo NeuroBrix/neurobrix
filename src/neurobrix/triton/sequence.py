@@ -3043,8 +3043,10 @@ class TritonSequence(SequenceSteps):
             # normal paths untouched. Contract + design: scoping doc
             # "Phase 4a".
             _parked = self.__dict__.pop("_deferred_weight_bind", None)
-            # The invariant state (state engine step 4) runs BEFORE replay so a bit-identical repeat populates
-            # the kept frontier and updates `_kept_live` before `replay.signature` reads `inv.replay_identity`.
+            # The invariant state (state engine step 4): bit-identical invariant inputs skip their ops; any other run
+            # evaluates them and keeps the frontier. A calibration observes every op, so it evaluates. Runs BEFORE
+            # replay so a bit-identical repeat populates the kept frontier and updates `_kept_live` before
+            # `replay.signature` reads `inv.replay_identity`.
             _inv = getattr(self, "_invariant", None)
             from neurobrix.core.dtype import calibration as _cal_inv
             if _inv is not None and _cal_inv.active_census(self.dag.get("component_name")) is not None:

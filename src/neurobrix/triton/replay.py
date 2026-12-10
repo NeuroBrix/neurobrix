@@ -427,7 +427,7 @@ def signature(seq) -> Optional[tuple]:
         ident = inv.replay_identity(seq._arena)
         if ident is None:
             return _decline(seq, "its invariant state is evaluated at this run (kept for the next)")
-        contrib.append(("invariant", bool(getattr(seq, "_run_skip", None))) + ident)
+        contrib.append(("invariant",) + ident)
     # v1 eligibility: in-graph RNG ops draw fresh values per step from
     # host-advanced generator state baked into launch scalars — a
     # recorded draw would replay ONE step's noise forever (battery
