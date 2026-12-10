@@ -130,3 +130,49 @@ def test_solver_estimate_times_threads_flow_and_component_dtypes(monkeypatch):
     assert out == {"single_gpu": 1.25}
     assert seen["flow"] == {"order": ["comp_a", "comp_b"]}
     assert seen["component_dtypes"] == {"comp_b": "float32"}
+
+
+def test_build_estimate_works_prices_float_weights_at_component_dtype_and_keeps_int_weights():
+    """build_estimate_works prices float weights at component_dtypes[comp] and leaves int weights at built width."""
+    from neurobrix.pytorch.prism.profiler import ActivationProfiler
+    from neurobrix.pytorch.prism.work import build_estimate_works
+
+    graph = {
+        "ops": {
+            "op0": {
+                "op_type": "aten::linear",
+                "input_tensor_ids": ["x", "w_f32", "w_i64"],
+                "output_tensor_ids": ["y"],
+                "attributes": {},
+            }
+        },
+        "tensors": {
+            "x": {"shape": [1, 4], "dtype": "float16"},
+            "w_f32": {"shape": [4, 4], "dtype": "float32", "is_parameter": True},
+            "w_i64": {"shape": [8], "dtype": "int64", "is_parameter": True},
+            "y": {"shape": [1, 4], "dtype": "float16"},
+        },
+        "execution_order": ["op0"],
+        "output_tensor_ids": ["y"],
+    }
+    solver = PrismSolver()
+    solver._neural_components = [SimpleNamespace(name="comp", graph=graph)]
+    solver._expert_topology = {}
+    works, runs, prompt, err = build_estimate_works(
+        solver,
+        SimpleNamespace(cache_path=None),
+        SimpleNamespace(steps=1, positional_symbol_map=lambda: {}),
+        dtype="float32",
+        uses={"comp": ("once", 1)},
+        held_blocks=None,
+        store_cache_mb=None,
+        ranked=[],
+        unloaded=set(),
+        profiler_cls=ActivationProfiler,
+        component_dtypes={"comp": "float16"},
+    )
+    assert err is None
+    assert runs == {"comp": 1}
+    assert prompt == {}
+    # 16 float32-built elements repriced to float16 (2 B) + 8 int64 elements kept at 8 B = 32 + 64 = 96 B.
+    assert works["comp"].weight_bytes == 16 * 2 + 8 * 8
