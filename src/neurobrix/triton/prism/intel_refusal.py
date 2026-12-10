@@ -1,5 +1,5 @@
 """An Intel GPU refused at RUN time (the owner, 2026-11-10 13:09; the reference GPU host + Apple silicon 14:3x, the reference GPU host's review 16:0x).
-The Intel backend is experimental — not yet validated on hardware by the NeuroBrix lab — so a chip whose Level Zero
+A chip whose Level Zero
 driver is present is TRIED, and a Level Zero error (`nbxtensor.device.level_zero().IntelDeviceError`: the call, the
 result by name, the build log, the device) is handled here, never silently and never said falsely:
 
@@ -34,7 +34,7 @@ _log = logging.getLogger(__name__)
 
 ENV = "NBX_INTEL_REFUSED"
 REPORT_URL = "https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml"
-LABEL = "experimental backend, not yet validated on hardware by the NeuroBrix lab"
+LABEL = "Intel Level Zero backend (hardware reports welcome)"
 #: the build log's share of the sentence, in characters (the whole log is in the error and in the daemon's log)
 LOG_CHARS = 300
 #: ze_result_t values (oneapi-src/level-zero include/ze_api.h, `ze_result_t`, each with its `[Core]` comment) that say

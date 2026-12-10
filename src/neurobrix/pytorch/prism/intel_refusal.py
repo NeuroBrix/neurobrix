@@ -22,7 +22,7 @@ _log = logging.getLogger(__name__)
 
 ENV = "NBX_INTEL_REFUSED"
 REPORT_URL = "https://github.com/NeuroBrix/neurobrix/issues/new?template=intel_gpu_report.yml"
-LABEL = "experimental backend, not yet validated on hardware by the NeuroBrix lab"
+LABEL = "Intel Level Zero backend (hardware reports welcome)"
 
 
 def _record_dir() -> Path:
