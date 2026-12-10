@@ -17,10 +17,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Mapping, Optional
+from neurobrix.pytorch import dtype_rules as _dtypes
 
-_FLOAT_ITEMSIZE = {"float16": 2, "fp16": 2, "half": 2, "bfloat16": 2, "bf16": 2,
-                   "float32": 4, "fp32": 4, "float": 4, "float64": 8, "fp64": 8, "double": 8,
-                   "float8_e4m3fn": 1, "float8_e5m2": 1, "fp8": 1}
 _PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::bmm", "aten::baddbmm", "aten::matmul", "aten::linear"})
 _CONVS = frozenset({"aten::convolution", "aten::_convolution", "aten::conv1d", "aten::conv2d", "aten::conv3d"})
 #: ops that move no bytes: a view of their input, read by whoever consumes it
@@ -112,9 +110,7 @@ def component_work(profiler, symbol_map: Dict[str, int], widths: Optional[Mappin
         if weight_dtype is not None and is_weight(tid):
             built = str((tensors[tid] or {}).get("dtype") or "").lower()
             if "float" in built or "bfloat" in built:
-                _b = _FLOAT_ITEMSIZE.get(str(weight_dtype).lower())
-                if _b is not None:
-                    return math.prod(int(d) for d in shape(tid)) * _b
+                return math.prod(int(d) for d in shape(tid)) * _dtypes().itemsize(weight_dtype)
         return profiler._compute_size(shape(tid), tensors[tid])
 
     w = Work()
