@@ -8022,7 +8022,7 @@ class PrismSolver:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
         works, runs, prompt, err = build_estimate_works(
             self, container, input_config, str(dtype), uses, held_blocks, store_cache_mb,
-            ranked, self._unloaded_by_request(container), ActivationProfiler,
+            ranked, self._unloaded_by_request(container), ActivationProfiler, self._component_dtypes,
         )
         if err is not None:
             return err

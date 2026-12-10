@@ -155,7 +155,7 @@ def build_estimate_works(solver, container, input_config, dtype: str, uses: Mapp
     """Build per-component Work, run counts, and prompt Work for PrismSolver._estimate_times."""
     import copy
     works, runs, prompt = {}, {}, {}
-    comp_dtypes = getattr(solver, "_component_dtypes", None) or {}
+    comp_dtypes = component_dtypes
     # a component the request never loads (`_unloaded_by_request`) does no work in it
     for comp in (c for c in getattr(solver, "_neural_components", []) or [] if c.name not in unloaded):
         prof = profiler_cls(comp.graph)
