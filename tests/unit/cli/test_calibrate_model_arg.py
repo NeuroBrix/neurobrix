@@ -114,3 +114,85 @@ def test_time_arms_preserves_original_model_arg_when_cmd_run_mutates_args(tmp_pa
         "ai-forever/Real-ESRGAN-RealESRGAN_x2",
         "ai-forever/Real-ESRGAN-RealESRGAN_x2",
     ]
+
+
+def test_time_arms_captures_logging_timing_populates_record_and_sets_accept_slow(tmp_path, monkeypatch, capsys):
+    """_time_arms captures logging-emitted [Timing], populates timing/prefer, and sets accept_slow=True."""
+    import logging
+
+    from neurobrix.cli.commands import run as run_cmd
+
+    class FakeRecord:
+        def __init__(self):
+            self.timing = {}
+            self.prefer = {"sm70": "conservative"}
+            self.saved = []
+
+        def save(self, path):
+            self.saved.append(Path(path))
+
+    rec = FakeRecord()
+    monkeypatch.setattr(cal_mod, "hardware_arch_key", lambda: "sm70")
+    monkeypatch.setattr(cal_mod.CalibrationRecord, "load", staticmethod(lambda _p: rec))
+
+    seen = []
+    timings = iter([0.500, 0.400])  # conservative=0.5s, calibrated=0.4s -> identical + faster -> calibrated
+    log_obj = logging.getLogger("neurobrix.test.time_arms")
+    old_level = log_obj.level
+    log_obj.setLevel(logging.INFO)
+
+    def fake_cmd_run(run_args):
+        seen.append(bool(getattr(run_args, "accept_slow", False)))
+        t = next(timings)
+        log_obj.info(f"[Timing] Total execution: {t:.3f}s")
+        Path(run_args.output).write_bytes(b"identical-bytes")
+        return 0
+
+    monkeypatch.setattr(run_cmd, "cmd_run", fake_cmd_run)
+    try:
+        args = SimpleNamespace(model="org/sana-1600m", output=str(tmp_path / "out.png"), accept_slow=False)
+        cal_cmd._time_arms(args, "sana-1600m", "image", [tmp_path / "rec.json"], reps=1)
+    finally:
+        log_obj.setLevel(old_level)
+
+    assert seen == [True, True]
+    assert rec.timing["sm70"] == {"conservative_s": 0.5, "calibrated_s": 0.4, "identical": True, "reps": 1}
+    assert "sm70" not in rec.prefer  # calibrated was faster so prefer.pop(arch)
+    assert rec.saved == [tmp_path / "rec.json"]
+
+    # Now verify identical + calibrated >= conservative sets prefer[arch] = "conservative".
+    timings2 = iter([0.300, 0.350])
+    monkeypatch.setattr(
+        run_cmd,
+        "cmd_run",
+        lambda ra: (
+            log_obj.info(f"[Timing] Total execution: {next(timings2):.3f}s"),
+            Path(ra.output).write_bytes(b"same"),
+            0,
+        )[-1],
+    )
+    log_obj.setLevel(logging.INFO)
+    try:
+        cal_cmd._time_arms(args, "sana-1600m", "image", [tmp_path / "rec.json"], reps=1)
+    finally:
+        log_obj.setLevel(old_level)
+    assert rec.prefer["sm70"] == "conservative"
+
+
+def test_time_arms_reports_last_error_line_on_failure(tmp_path, monkeypatch, capsys):
+    """When an arm fails, _time_arms prints the last captured output/log line alongside rc."""
+    import sys
+    from neurobrix.cli.commands import run as run_cmd
+
+    monkeypatch.setattr(cal_mod, "hardware_arch_key", lambda: "sm70")
+
+    def failing_cmd_run(_ra):
+        print("slow plan consent required", file=sys.stderr)
+        return 75
+
+    monkeypatch.setattr(run_cmd, "cmd_run", failing_cmd_run)
+    args = SimpleNamespace(model="org/sana-1600m", output=str(tmp_path / "out.png"))
+    cal_cmd._time_arms(args, "sana-1600m", "image", [tmp_path / "rec.json"], reps=1)
+    out = capsys.readouterr().out
+    assert "failed (75)" in out
+    assert "slow plan consent required" in out
