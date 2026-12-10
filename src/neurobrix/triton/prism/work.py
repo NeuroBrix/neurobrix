@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Mapping, Optional
+import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel
 
 _PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::bmm", "aten::baddbmm", "aten::matmul", "aten::linear"})
@@ -86,7 +87,7 @@ def op_flops(kind: str, ins: List[List[int]], outs: List[List[int]], attrs: Mapp
 
 
 def component_work(profiler, symbol_map: Dict[str, int], widths: Optional[Mapping[str, int]] = None,
-                   ops: Optional[Collection[str]] = None) -> Work:
+                   ops: Optional[Collection[str]] = None, weight_dtype: Optional[str] = None) -> Work:
     """The work of one run of the profiler's graph at `symbol_map`. `widths`: {tensor id: bytes per element} as the
     engine executes it, where the caller has it. `ops`: only these op uids (a stretch of the graph), else every op."""
     tensors = profiler.tensors
@@ -97,16 +98,20 @@ def component_work(profiler, symbol_map: Dict[str, int], widths: Optional[Mappin
             shapes[tid] = profiler._resolve_shape(tensors[tid], symbol_map) if tid in tensors else []
         return shapes[tid]
 
+    def is_weight(tid: str) -> bool:
+        meta = tensors.get(tid) or {}
+        return bool(meta.get("is_parameter") or meta.get("is_buffer") or meta.get("constant"))
+
     def size(tid: str) -> int:
         if tid not in tensors:
             return 0
         if widths and tid in widths:
             return numel(shape(tid)) * int(widths[tid])
+        if weight_dtype is not None and is_weight(tid):
+            built = str((tensors[tid] or {}).get("dtype") or "").lower()
+            if "float" in built or "bfloat" in built:
+                return numel(shape(tid)) * _itemsize.itemsize(weight_dtype)
         return profiler._compute_size(shape(tid), tensors[tid])
-
-    def is_weight(tid: str) -> bool:
-        meta = tensors.get(tid) or {}
-        return bool(meta.get("is_parameter") or meta.get("is_buffer") or meta.get("constant"))
 
     w = Work()
     weights_seen = set()

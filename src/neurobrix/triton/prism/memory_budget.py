@@ -37,8 +37,10 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
+import time
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from nbxtensor import memory as _nbx_memory
@@ -162,16 +164,7 @@ def describe(r: DeviceReading) -> str:
 
 
 # ----------------------------------------------------------------------------- readings
-def read_device_sharing(index: int) -> DeviceReading:
-    """The sharing facts of one card, read from the driver's own tool through the vendor's
-    seam (`neurobrix.triton.prism.autodetect.device_sharing`): its capacity and free memory, display activity, memory
-    other processes hold, the runtime's own context. The tool answers WITHOUT a context on the card: reading a card
-    through the runtime (`DeviceAllocator.free_memory_mb`) creates this process's context there, and a plan that then
-    never names the card kept it — 306 MiB on the second card of a two-card profile for a model planned on the first
-    (2026-11-10). The runtime is asked only when no seam answers; the card is then read as shared
-    (`measured=False`) — the plan rounds the free figure down, the safe side."""
-    from neurobrix.triton.prism import autodetect
-    facts = autodetect.device_sharing(index)
+def _reading_from_facts(index: int, facts: Optional[Mapping[str, Any]]) -> DeviceReading:
     if facts is not None and facts.get("total_mb") and facts.get("free_mb") is not None:
         return DeviceReading(kind="device", capacity_mb=float(facts["total_mb"]), free_mb=float(facts["free_mb"]),
                              display_active=bool(facts.get("display_active")),
@@ -179,6 +172,152 @@ def read_device_sharing(index: int) -> DeviceReading:
                              own_context_mb=float(facts.get("own_context_mb") or 0.0),
                              measured=True, source=str(facts.get("source") or ""))
     return _read_through_the_runtime(index, facts)
+
+
+def read_device_sharing(index: int, sharing_snapshot: Optional[Mapping[int, Any]] = None) -> DeviceReading:
+    """The sharing facts of one card, read from the driver's own tool through the vendor's
+    seam (`neurobrix.triton.prism.autodetect.device_sharing`): its capacity and free memory, display activity, memory
+    other processes hold, the runtime's own context. The tool answers WITHOUT a context on the card: reading a card
+    through the runtime (`DeviceAllocator.free_memory_mb`) creates this process's context there, and a plan that then
+    never names the card kept it — 306 MiB on the second card of a two-card profile for a model planned on the first
+    (2026-11-10). The runtime is asked only when no seam answers; the card is then read as shared
+    (`measured=False`) — the plan rounds the free figure down, the safe side."""
+    if sharing_snapshot is not None:
+        entry = sharing_snapshot.get(index)
+        if isinstance(entry, DeviceReading):
+            return entry
+        return _reading_from_facts(index, entry)
+    from neurobrix.triton.prism import autodetect
+    return _reading_from_facts(index, autodetect.device_sharing(index))
+
+
+_SHARING_SNAPSHOT_TTL_S = 2.0
+_SHARING_SNAPSHOT_CACHE: Dict[Tuple[int, Optional[str]], Tuple[float, Optional[Dict[int, Dict[str, Any]]]]] = {}
+
+
+def clear_device_sharing_cache() -> None:
+    """Drop cached batched `nvidia-smi` sharing snapshots."""
+    _SHARING_SNAPSHOT_CACHE.clear()
+
+
+def _query_nvidia_gpu_rows() -> Optional[Dict[int, Dict[str, Any]]]:
+    """Run `nvidia-smi --query-gpu=...` and parse per-board memory/display rows."""
+    q = subprocess.run(
+        ["nvidia-smi", "--query-gpu=index,uuid,display_active,memory.used,memory.total", "--format=csv,noheader,nounits"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if q.returncode != 0:
+        return None
+    rows: Dict[int, Dict[str, Any]] = {}
+    for line in q.stdout.strip().splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) >= 5 and parts[0].isdigit():
+            rows[int(parts[0])] = {
+                "uuid": parts[1],
+                "display": parts[2].lower() == "enabled",
+                "used_mb": float(parts[3]),
+                "total_mb": float(parts[4]),
+            }
+    return rows
+
+
+def _visible_nvidia_boards(rows: Dict[int, Dict[str, Any]]) -> List[Tuple[int, int]]:
+    """Map visible process-local GPU indices to physical `nvidia-smi` board indices."""
+    from neurobrix.core.runtime.device_visibility import mask_entries, visible_devices
+    from neurobrix.core.runtime.nvidia_nvml import nvidia_identifiers
+
+    entries = mask_entries()
+    if entries is None:
+        return [(b, b) for b in rows]
+    idents = {b: (row["uuid"],) for b, row in rows.items()}
+    if any(e.startswith("MIG-") for e in entries):
+        migs = nvidia_identifiers()
+        idents = {b: ids + migs.get(b, ())[1:] for b, ids in idents.items()}
+    boards = visible_devices(entries, idents)
+    return [(idx, b) for idx, b in enumerate(boards) if b in rows]
+
+
+def _query_nvidia_compute_apps() -> Dict[str, Tuple[float, float]]:
+    """Query `nvidia-smi --query-compute-apps=...` and aggregate `(own_mb, others_mb)` per GPU UUID."""
+    apps_by_uuid: Dict[str, Tuple[float, float]] = {}
+    apps = subprocess.run(
+        ["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,used_memory", "--format=csv,noheader,nounits"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if apps.returncode != 0:
+        return apps_by_uuid
+    me = os.getpid()
+    for line in apps.stdout.strip().splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) < 3 or not parts[1].isdigit():
+            continue
+        mb = float(parts[2]) if parts[2].replace(".", "", 1).isdigit() else 0.0
+        own_cur, others_cur = apps_by_uuid.get(parts[0], (0.0, 0.0))
+        if int(parts[1]) == me:
+            apps_by_uuid[parts[0]] = (own_cur + mb, others_cur)
+        else:
+            apps_by_uuid[parts[0]] = (own_cur, others_cur + mb)
+    return apps_by_uuid
+
+
+def _query_all_device_sharing() -> Optional[Dict[int, Dict[str, Any]]]:
+    """Query sharing facts for all visible NVIDIA boards in one batched `nvidia-smi` pass."""
+    try:
+        rows = _query_nvidia_gpu_rows()
+        if rows is None:
+            return None
+        if not rows:
+            return {}
+        visible_boards = _visible_nvidia_boards(rows)
+        apps_by_uuid = _query_nvidia_compute_apps()
+        snapshot: Dict[int, Dict[str, Any]] = {}
+        for idx, board in visible_boards:
+            r = rows[board]
+            own, others = apps_by_uuid.get(r["uuid"], (0.0, 0.0))
+            snapshot[idx] = {
+                "display_active": r["display"],
+                "held_by_others_mb": others,
+                "own_context_mb": own,
+                "total_mb": r["total_mb"],
+                "free_mb": r["total_mb"] - r["used_mb"],
+                "source": "nvidia-smi",
+            }
+        return snapshot
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+
+
+def read_all_device_sharing_facts(num_gpus: Optional[int] = None, *, refresh: bool = False) -> Optional[Dict[int, Dict[str, Any]]]:
+    """Batched raw sharing facts for all visible GPUs (cached briefly per process + `CUDA_VISIBLE_DEVICES`)."""
+    key = (os.getpid(), os.environ.get("CUDA_VISIBLE_DEVICES"))
+    now = time.monotonic()
+    if not refresh:
+        cached = _SHARING_SNAPSHOT_CACHE.get(key)
+        if cached is not None and (now - cached[0]) < _SHARING_SNAPSHOT_TTL_S:
+            snap = cached[1]
+            if snap is None:
+                return None
+            return {k: v for k, v in snap.items() if 0 <= k < num_gpus} if num_gpus is not None else dict(snap)
+    snap = _query_all_device_sharing()
+    _SHARING_SNAPSHOT_CACHE[key] = (now, snap)
+    if snap is None:
+        return None
+    return {k: v for k, v in snap.items() if 0 <= k < num_gpus} if num_gpus is not None else dict(snap)
+
+
+def read_all_device_sharing(num_gpus: Optional[int] = None, *,
+                            sharing_snapshot: Optional[Mapping[int, Any]] = None) -> Dict[int, DeviceReading]:
+    """Batched sharing readings for all visible GPUs from one `nvidia-smi` snapshot."""
+    if sharing_snapshot is not None:
+        return {
+            idx: (val if isinstance(val, DeviceReading) else _reading_from_facts(idx, val))
+            for idx, val in sharing_snapshot.items()
+            if num_gpus is None or 0 <= idx < num_gpus
+        }
+    snap = read_all_device_sharing_facts(num_gpus=num_gpus)
+    if snap is None:
+        return {} if num_gpus is None else {i: _read_through_the_runtime(i, None) for i in range(num_gpus)}
+    return {idx: _reading_from_facts(idx, facts) for idx, facts in snap.items()}
 
 
 def _read_through_the_runtime(index: int, facts) -> DeviceReading:

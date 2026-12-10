@@ -50,6 +50,11 @@ from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _b
                                                 rung_down_mb, describe as _describe_budget, read_device_sharing,
                                                 execution_door, host_budget_known)
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
+from neurobrix.triton.prism.plan_cache import (
+    build_component_works, cached_device_sharing, clear_solve_caches,
+    effective_rank, force_fp32_cached_get, force_fp32_cached_set,
+    init_solve_caches, lookup_memory_cache, resolve_lm_component, store_memory_cache,
+)
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
 
@@ -874,14 +879,18 @@ RANK_BASE = {1: 1000.0, 2: 800.0, 3: 600.0, 4: 400.0, 5: 200.0, 6: 10.0}   # ran
 RANK_FLOOR_SPAN = 99.0
 
 
+def _effective_rank(cand) -> int:
+    return effective_rank(cand, STRATEGY_RANK)
+
+
 def order_candidates(candidates, estimates):
     """`candidates`: (score, name, ...) tuples. Grouped by physical rank; inside a rank the estimated time decides, and
     equal estimates keep today's score order (the sort is stable); an unestimated candidate follows the estimated ones
     of its rank."""
     by_score = sorted(candidates, key=lambda c: -float(c[0]))
     out = []
-    for rank in sorted({STRATEGY_RANK.get(c[1], 9) for c in by_score}):
-        group = [c for c in by_score if STRATEGY_RANK.get(c[1], 9) == rank]
+    for rank in sorted({effective_rank(c, STRATEGY_RANK) for c in by_score}):
+        group = [c for c in by_score if effective_rank(c, STRATEGY_RANK) == rank]
         ests = {c[1]: (estimates or {}).get(c[1]) for c in group}
         out.extend(sorted(group, key=lambda c: (0, ests[c[1]]) if isinstance(ests[c[1]], float) else (1, 0.0)))
     return out
@@ -2555,12 +2564,10 @@ class PrismSolver:
                             .get("generation", {}).get("type", "") or "")
         is_image_vq = (gen_type == "autoregressive_image") and has_lm_config
 
-        if is_image_vq:
-            self._model_category = "image_vq"
-        elif family_kv_cache:
-            self._model_category = "llm"
-        else:
-            self._model_category = "diffusion"
+        self._model_category = (
+            "image_vq" if is_image_vq else "llm" if family_kv_cache
+            else "audio" if family in ("audio", "stt", "tts") else "diffusion"
+        )
 
         # A plan needs a decode cache exactly when the container declares the KV its flow's decoder keeps
         # (core/state/price.py, the build's `state` section): a flow that decodes with an undeclared component is
@@ -3866,6 +3873,7 @@ class PrismSolver:
         to a slow plan descends the ladder one rung each time a plan fails it (`RuntimeExecutor._replanned_plan`), down
         to CPU offload, then the CPU (the owner's rule 11: with the user's consent a run is never refused)."""
         self._oom_declined = frozenset(declined or ())
+        init_solve_caches(self)
         try:
             plan = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
             door = getattr(plan, "execution_door", None)
@@ -3921,6 +3929,7 @@ class PrismSolver:
             return busy
         finally:
             self.__dict__.pop("_declared_fusions", None)      # the fused graphs end with the planning (one graph each)
+            clear_solve_caches(self)
             self._oom_declined = frozenset()
 
     def _busy_readings(self, profile):
@@ -4244,6 +4253,10 @@ class PrismSolver:
         more fusion than strictly needed. For POINT 9 scope (v100-16g and
         v100-16g-x2-01 — both uniform 16 GiB), this caveat does not apply.
         """
+        cached, _mem_key = lookup_memory_cache(self, container, target_dtype_str, input_config, profile, component_dtypes)
+        if cached is not None:
+            return cached
+
         result = {}
         shard_sizes = container.get_shard_sizes()
         manifest = container.get_manifest()
@@ -4254,24 +4267,11 @@ class PrismSolver:
         needs_kv_cache = getattr(self, '_needs_kv_cache', False)
 
         # Identify which component is the language model (for KV cache budgeting)
-        lm_component_name = self._lm_component_name = None
-        if needs_kv_cache:
-            lm_config = self._read_lm_config(container)
-            if lm_config:
-                lm_component_name = lm_config.get("component_name")
-            if not lm_component_name:
-                # The component the flow decodes with, read from the flow (`lm_facts.decode_lm_component`):
-                # an omni model's thinker (`thinker.model`) carried the KV plan under no name, so the plan
-                # charged its KV cache to nobody and the expert store's grant took that room
-                # (Qwen3-Omni-30B 32g triton, 2026-10-13). The historical names stay as the last reading.
-                from neurobrix.core.runtime.lm_facts import decode_lm_component
-                comp_names = [c.name for c in components]
-                lm_component_name = decode_lm_component(self._flow_topology(container), comp_names)
-                if not lm_component_name:
-                    for candidate in ("language_model", "model", "llm"):
-                        if candidate in comp_names:
-                            lm_component_name = candidate
-                            break
+        lm_component_name = self._lm_component_name = resolve_lm_component(
+            self._read_lm_config(container) if needs_kv_cache else None,
+            self._flow_topology(container) if needs_kv_cache else {},
+            components, needs_kv_cache,
+        )
 
         # Kept: the post-scoring KV check must know which component's estimate carries the cache.
         self._lm_component_name = lm_component_name
@@ -4638,6 +4638,8 @@ class PrismSolver:
                 pool_ratio=pool_ratio,
                 kv_bytes=int(kv_estimate),
             )
+
+        store_memory_cache(self, _mem_key, result)
 
         return result
 
@@ -5157,7 +5159,8 @@ class PrismSolver:
             return None
         decoder, entry = declared
         defaults = self._read_defaults(container) or {}
-        per_token_bytes = self._kv_token_bytes(container, target_dtype)
+        kv_dtype = (getattr(self, "_component_dtypes", None) or {}).get(decoder) or target_dtype
+        per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
@@ -5178,7 +5181,7 @@ class PrismSolver:
             num_kv_heads=int(entry["kv_heads"]),
             k_head_dim=int(entry["k_dim"]),
             v_head_dim=int(entry["v_dim"]),
-            dtype=target_dtype,
+            dtype=kv_dtype,
             memory_bytes=size["memory_bytes"],
             per_token_bytes=per_token_bytes,
             initial_cache_len=size["initial_cache_len"],
@@ -5368,7 +5371,7 @@ class PrismSolver:
                                  measured=bool(getattr(host, "measured", False)), source=str(getattr(host, "source", "")))
         from nbxtensor.errors import NoGpuRuntime
         try:
-            r = read_device_sharing(dev.index)          # a driver that refuses raises DeviceQueryError: the plan refused
+            r = cached_device_sharing(self, dev.index, read_device_sharing)  # a driver that refuses raises DeviceQueryError: the plan refused
             # A card this process has not touched yet holds no context of ours, and the run creates one there the
             # moment it places anything on it: the profile's measured runtime context (the figure the census shadow
             # reads). Read as 0, every card but the first was budgeted 306 MB over what the run gets — the 4-card
@@ -5730,12 +5733,7 @@ class PrismSolver:
 
         Source: topology.json flow config.
         """
-        topology_path = container.cache_path / "topology.json" if container.cache_path else None
-        flow_config = {}
-        if topology_path and topology_path.exists():
-            with open(topology_path, encoding="utf-8") as f:
-                topo = json.load(f)
-                flow_config = topo.get("flow", {})
+        flow_config = (self._flow_topology(container) or {}).get("flow", {})
 
         manifest = container.get_manifest() or {}
         all_comps = set(manifest.get("components", {}).keys())
@@ -5788,6 +5786,8 @@ class PrismSolver:
         """
         if not devices:
             return None
+        if getattr(self, "_serve_mode", False):
+            return None
 
         largest = devices[0]
         persistent, transient = self._classify_lifecycle(container)
@@ -5795,17 +5795,24 @@ class PrismSolver:
         # is told which components it may release.
         self._lifecycle_transient = sorted(transient)
 
-        persistent_mb = sum(
-            comp_mem[n].weight_mb + comp_mem[n].activation_mb
-            for n in persistent if n in comp_mem
+        persistent_weights_mb = sum(
+            comp_mem[n].weight_mb for n in persistent if n in comp_mem
         )
+        persistent_max_act_mb = max(
+            (comp_mem[n].activation_mb for n in persistent if n in comp_mem),
+            default=0.0,
+        )
+        persistent_mb = persistent_weights_mb + persistent_max_act_mb
         transient_peaks = [
             comp_mem[n].weight_mb + comp_mem[n].activation_mb
             for n in transient if n in comp_mem
         ]
-        max_transient = max(transient_peaks) if transient_peaks else 0
+        max_transient = max(transient_peaks) if transient_peaks else 0.0
 
         peak = persistent_mb + max_transient
+        needs_kv = getattr(self, "_needs_kv_cache", False)
+        overhead_pct = 0.0 if needs_kv else 0.05
+        peak += peak * overhead_pct
 
         # HISTORY — the reserve this records is no longer applied here: since the 2026-09-21
         # memory law this gate holds the peak against the rung (`_effective_capacity_mb`), with no
@@ -5855,7 +5862,7 @@ class PrismSolver:
             # Attention components need 20% headroom
             is_attn = any(n in comp_name.lower() for n in ('transformer', 'dit', 'diffusion'))
             if is_attn:
-                min_required = max(required * 1.20, 20000)
+                min_required = required * 1.20
                 target = self._find_pipeline_device(min_required, fresh, last_device, profile)
                 if target is None:
                     return self._decline("component_placement", f"{comp_name} ({min_required:.0f} MB with its activation and the attention headroom) fits no card whole" + " — free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
@@ -7987,7 +7994,6 @@ class PrismSolver:
         {routed component: the blocks whose experts a card holds whole} (`_spread_experts`) — those blocks' experts
         cross no host link (the hidden state's seam to that card is a few KB per token, under the link terms' noise)."""
         from neurobrix.triton.prism import time_estimate as TE
-        from neurobrix.triton.prism.work import component_work
         if not any(getattr(d, "measured", None) for d in profile.devices):
             return {}
         plan_devices = devices          # the planner's device objects (the residency's), before the facts below
@@ -8013,40 +8019,13 @@ class PrismSolver:
                                        components=[c.name for c in (getattr(self, "_neural_components", []) or [])])
         except TE.MissingFact as exc:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
-        works, runs, prompt = {}, {}, {}
-        # a component the request never loads (`_unloaded_by_request`) does no work in it
-        unloaded = self._unloaded_by_request(container)
-        for comp in (c for c in getattr(self, "_neural_components", []) or [] if c.name not in unloaded):
-            prof = ActivationProfiler(comp.graph)
-            kind, n = uses.get(comp.name, ("once", 1))
-            w = component_work(prof, prof.build_symbol_map(input_config))
-            if kind == "token":                               # the prompt pass once, then one token per run
-                one = copy.copy(input_config)
-                one.seq_len = 1
-                prompt[comp.name], w = w, component_work(prof, prof.build_symbol_map(one))
-            # a routed component served off the card reads its experts over the host link at every use
-            topo = (getattr(self, "_expert_topology", None) or {}).get(comp.name)
-            if topo is not None and getattr(topo, "layers", None):
-                _held = (held_blocks or {}).get(comp.name) or set()
-                _left = [l for l in topo.layers if l.block not in _held]
-                per_token = sum(int(l.top_k) * int(l.expert_bytes) for l in _left)
-                if comp.name in (store_cache_mb or {}) and _left:
-                    # the home cache's misses, at the routing's measured reuse (`expert_topology.routing_reuse`): the
-                    # experts a token routes cross the host link only when the cache does not hold them
-                    from neurobrix.triton.prism.expert_topology import routing_reuse, hit_rate
-                    _curve = routing_reuse(getattr(container, "cache_path", None), comp.name)
-                    if not _curve:
-                        return {name: f"not estimated: {comp.name}'s expert cache misses need the routing's reuse curve "
-                                      f"(components/{comp.name}/profile.json routing_reuse), which the artifact does not state"
-                                for _s, name, _a, _d in ranked}
-                    _slot_mb = _left[0].expert_bytes / 2 ** 20 * getattr(self, "_expert_mult", {}).get(comp.name, 1.0)
-                    _slots = float(store_cache_mb[comp.name]) / _slot_mb / len(_left)
-                    per_token = int(sum(int(l.top_k) * int(l.expert_bytes) for l in _left) * (1.0 - hit_rate(_curve, _slots)))
-                w.expert_bytes_per_use = per_token
-                if comp.name in prompt:
-                    plen = int(getattr(input_config, "seq_len", 0) or 0)
-                    prompt[comp.name].expert_bytes_per_use = min(int(topo.routed_bytes), plen * per_token) if plen else int(topo.routed_bytes)
-            works[comp.name], runs[comp.name] = w, n
+        comp_dtypes = getattr(self, "_component_dtypes", None) or {}
+        works, runs, prompt, err = build_component_works(
+            self, container, input_config, str(dtype), uses, held_blocks, store_cache_mb,
+            ranked, comp_dtypes, self._unloaded_by_request(container),
+        )
+        if err is not None:
+            return err
         # The device links, from the profile's interconnect (and its stated PCIe fallback): bytes/s per pair.
         links = {}
         if getattr(profile, "topology", None) is not None:
@@ -8081,7 +8060,9 @@ class PrismSolver:
                                                   phases=loads_per_run,
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
                                                   stored=self._stored_dtype_major(container),
-                                                  held=held if name == "layer_streaming" else None))
+                                                  held=held if name == "layer_streaming" else None,
+                                                  component_dtypes=comp_dtypes,
+                                                  flow=flow))
                 if name == "layer_streaming":
                     out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host, str(dtype))
             except (TE.MissingFact, RuntimeError) as exc:
@@ -8146,8 +8127,9 @@ class PrismSolver:
                     continue
                 reads = slice_reads(total, int(c["count"]), int(c.get("margin", 0)), bool(c.get("cyclic")))
                 widen = sum(r[3] for r in reads) / total - 1.0
-                w = component_work(prof, smap, widths=sizing[2] or None, ops=ops)
-                per_use += widen * TE.compute_seconds(w, devices[dev], dtype)
+                comp_dtype = (getattr(self, "_component_dtypes", None) or {}).get(comp_name, dtype)
+                w = component_work(prof, smap, widths=sizing[2] or None, ops=ops, weight_dtype=comp_dtype)
+                per_use += widen * TE.compute_seconds(w, devices[dev], comp_dtype)
                 moved = int(c.get("host_moved_bytes", 0) or 0)
                 if moved:
                     if host is None or not host.slab_bps:
@@ -8433,6 +8415,10 @@ class PrismSolver:
             for comp_name, mem in gpu_comps:
                 shard_map = {s: fresh[gpu_idx].device_string for s in shard_sizes.get(comp_name, {})}
                 allocations[comp_name] = (fresh[gpu_idx].device_string, shard_map)
+
+        used = set(a[0] for a in allocations.values())
+        if len(used) < 2:
+            return None
 
         return allocations, fresh
 
@@ -9669,6 +9655,10 @@ class PrismSolver:
         ABSENCE (no manifest family, no flag annotation, policy disabled
         in the family YAML) still resolves to the empty set.
         """
+        cached = force_fp32_cached_get(self, container, profile)
+        if cached is not None:
+            return cached
+
         from neurobrix.core.runtime.registry_flags import get_component_flag
         manifest = container.get_manifest() or {}
         model_name = manifest.get("model_name")
@@ -9685,7 +9675,7 @@ class PrismSolver:
 
         # (2) Auto-detect (Ch8). Bypassable for diagnosis.
         if os.environ.get("NBX_DISABLE_AUTO_FP32", "0") == "1":
-            return forced
+            return force_fp32_cached_set(self, container, profile, forced)
         auto = self._auto_fp32_components(container, profile, family)
         # (3) A conv-cascade component the registry DECLARES fp16-safe
         # (`fp16_conv_cascade_safe`) is exempt from the auto pin: the pin
@@ -9704,7 +9694,7 @@ class PrismSolver:
                 model_name, comp.name, "fp16_conv_cascade_safe", default=False,
                 env_override="NBX_FP16_CONV_CASCADE_SAFE")
         }
-        return forced | (auto - declared_safe)
+        return force_fp32_cached_set(self, container, profile, forced | (auto - declared_safe))
 
     def _auto_fp32_components(self, container: "NBXContainer",
                               profile: "Optional[PrismProfile]",
