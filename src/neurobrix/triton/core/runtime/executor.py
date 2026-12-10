@@ -711,6 +711,7 @@ class RuntimeExecutor:
         assert self._input_synthesizer is not None, "input_synthesizer must be initialized"
 
         if flow_type == "iterative_process":
+            # Triton mode: use TritonCFGEngine (zero torch dependency)
             from neurobrix.triton.cfg.engine import TritonCFGEngine
             from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
             cfg_engine = TritonCFGEngine.from_topology(
