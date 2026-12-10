@@ -255,7 +255,7 @@
     5
    ],
    "src/neurobrix/pytorch/core/flow/audio.py::AudioEngine._execute_forward_stage": [
-    43,
+    42,
     6
    ],
    "src/neurobrix/pytorch/core/flow/audio.py::AudioEngine._reshape_output_for_connections": [

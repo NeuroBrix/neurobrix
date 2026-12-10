@@ -397,5 +397,6 @@ def sample_next_id(sampler: CombinedSampler, logits: torch.Tensor, context_ids) 
     `context_ids` (the ids the flow holds: generated ones for an embedding-fed decode). The row is copied first — the
     penalty scales in place and the logits stay the model's."""
     row = (logits[:, -1, :] if logits.dim() == 3 else logits).clone()
-    ids = torch.tensor([list(context_ids)], device=row.device) if context_ids else None
+    ids = (torch.tensor([list(context_ids)], device=row.device)
+           if (context_ids and getattr(sampler, "repetition_penalty", 1.0) != 1.0) else None)
     return int(sampler(row, input_ids=ids).reshape(-1)[0].item())
