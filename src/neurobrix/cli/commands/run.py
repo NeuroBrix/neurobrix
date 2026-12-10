@@ -923,8 +923,9 @@ def _pipeline_failed(exc, args, drain) -> None:
 
 
 def _execute(executor, inputs, args):
-    """The request's execution; asked with --profile-kernels [JSON], inside the library's kernel-time session
-    (nbxtensor.profile.kernel_times), its table printed (and written as JSON to the path given)."""
+    """The request's execution; asked with --profile-kernels [JSON] (Triton modes only; refused by name on PyTorch
+    modes), inside the library's kernel-time session (nbxtensor.profile.kernel_times), its table printed (and
+    written as JSON to the path given)."""
     if getattr(args, "profile_kernels", None) is None:
         return executor.execute(inputs)
     if executor.mode in _branch_door.PYTORCH_MODES:
