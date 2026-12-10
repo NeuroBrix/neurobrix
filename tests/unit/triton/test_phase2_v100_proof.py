@@ -75,7 +75,8 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
             "a": nbxtensor.from_numpy(a_np).to("cuda"),
             "w": nbxtensor.from_numpy(w_np).to("cuda"),
         })
-        out_off = seq_off.run()["out"].numpy()
+        seq_off.run()
+        out_off = seq_off._arena[seq_off._tid_to_slot["out"]].numpy().copy()
 
         # Fused (vertical plan attached)
         dag_on = copy.deepcopy(base_dag)
@@ -89,7 +90,8 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
             "a": nbxtensor.from_numpy(a_np).to("cuda"),
             "w": nbxtensor.from_numpy(w_np).to("cuda"),
         })
-        out_on = seq_on.run()["out"].numpy()
+        seq_on.run()
+        out_on = seq_on._arena[seq_on._tid_to_slot["out"]].numpy().copy()
 
         np.testing.assert_array_equal(out_on, out_off)
 
@@ -127,8 +129,8 @@ def test_v100_unseeded_rng_replay_draws_distinct_noise(monkeypatch):
     # Drive MEASURE -> RECORD -> VERIFY -> REPLAY x2
     draws = []
     for _ in range(5):
-        out = seq.run()["out"]
-        draws.append(out.numpy().copy())
+        seq.run()
+        draws.append(seq._arena[seq._tid_to_slot["out"]].numpy().copy())
 
     assert isinstance(seq._replay_plans[sig], replay.FrozenPlan)
     assert not np.array_equal(draws[-2], draws[-1])
