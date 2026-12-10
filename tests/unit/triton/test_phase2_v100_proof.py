@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import os
 
 import numpy as np
@@ -96,26 +97,27 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
         np.testing.assert_array_equal(out_on, out_off)
 
 
-def test_v100_unseeded_rng_replay_draws_distinct_noise(monkeypatch):
+def test_v100_unseeded_rng_replay_draws_distinct_noise(monkeypatch, caplog):
     """QA #2332-4(a): real TritonSequence + replay captures unseeded randn and draws distinct noise per step."""
     _require_cuda()
     from nbxtensor import DType
     from neurobrix.triton import replay
     from neurobrix.triton.sequence import TritonSequence
 
+    caplog.set_level(logging.DEBUG, logger="neurobrix.triton.replay")
     monkeypatch.delenv("NBX_FORCE_RAND_SEED", raising=False)
     dag = {
         "component_name": "v100_rng_replay_probe",
         "tensors": {
-            "x": {"shape": [4, 8], "dtype": "float32"},
-            "out": {"shape": [4, 8], "dtype": "float32", "is_output": True},
+            "x": {"shape": [1024, 1024], "dtype": "float32"},
+            "out": {"shape": [1024, 1024], "dtype": "float32", "is_output": True},
         },
         "ops": {
             "r": {
                 "op_type": "aten::randn",
                 "input_tensor_ids": [],
                 "output_tensor_ids": ["out"],
-                "attributes": {"args": [[4, 8]], "kwargs": {"dtype": {"type": "dtype", "value": "float32"}}},
+                "attributes": {"args": [[1024, 1024]], "kwargs": {"dtype": {"type": "dtype", "value": "float32"}}},
             },
         },
         "execution_order": ["r"],
@@ -132,5 +134,5 @@ def test_v100_unseeded_rng_replay_draws_distinct_noise(monkeypatch):
         seq.run()
         draws.append(seq._arena[seq._tid_to_slot["out"]].numpy().copy())
 
-    assert isinstance(seq._replay_plans[sig], replay.FrozenPlan)
+    assert isinstance(seq._replay_plans[sig], replay.FrozenPlan), caplog.text
     assert not np.array_equal(draws[-2], draws[-1])
