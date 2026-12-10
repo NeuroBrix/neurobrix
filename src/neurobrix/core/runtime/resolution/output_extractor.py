@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-from typing import Any, Dict, List, Optional
+from neurobrix import branch_door as _branch_door
+from typing import Any, Dict
 
 # Primary-output surface names, in preference order — the SINGLE source of
 # truth for "which named output is a component's principal output". Consumed
@@ -216,12 +216,13 @@ class OutputExtractor:
         Returns:
             Logits tensor
         """
+        is_output_tensor = _branch_door.module("core", "runtime.resolution.output_extractor").is_output_tensor
         for key in ["logits", "output_0", "output"]:
-            if key in output and is_torch_tensor(output[key]):
+            if key in output and is_output_tensor(output[key]):
                 return output[key]
 
         for key, val in output.items():
-            if is_torch_tensor(val):
+            if is_output_tensor(val):
                 return val
 
         raise RuntimeError(
@@ -239,12 +240,13 @@ class OutputExtractor:
         Returns:
             Embedding tensor
         """
+        is_output_tensor = _branch_door.module("core", "runtime.resolution.output_extractor").is_output_tensor
         for key in ["output", "embedding", "output_0", "hidden_states"]:
-            if key in output and is_torch_tensor(output[key]):
+            if key in output and is_output_tensor(output[key]):
                 return output[key]
 
         for key, val in output.items():
-            if is_torch_tensor(val):
+            if is_output_tensor(val):
                 return val
 
         raise RuntimeError(
@@ -262,12 +264,13 @@ class OutputExtractor:
         Returns:
             Image tensor (4D: [B, C, H, W])
         """
+        is_output_tensor = _branch_door.module("core", "runtime.resolution.output_extractor").is_output_tensor
         for key in ["output", "image", "output_0", "sample"]:
-            if key in output and is_torch_tensor(output[key]):
+            if key in output and is_output_tensor(output[key]):
                 return output[key]
 
         for key, val in output.items():
-            if is_torch_tensor(val) and len(val.shape) == 4:
+            if is_output_tensor(val) and len(val.shape) == 4:
                 return val
 
         raise RuntimeError(

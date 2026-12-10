@@ -90,3 +90,45 @@ def build_list_batched_passes(
 
     # Non-CFG: duplicate slot 0 into any extra slots required by a multi-slot graph
     return [_pack_slots([pos_cap] * slot_count)]
+
+
+def _mask_to_bool_numpy(mask_row: Any) -> Any:
+    """Convert a 1D mask (torch.Tensor or numpy/sequence) to a 1D bool ndarray."""
+    import numpy as np
+    arr = mask_row.detach().cpu().numpy() if isinstance(mask_row, torch.Tensor) else np.asarray(mask_row)
+    return np.asarray(arr).astype(bool).reshape(-1)
+
+
+def trim_caption_embedding(emb: Any, mask: Optional[Any] = None) -> List[Any]:
+    """Convert batched `[B, L_pad, D]` (or unbatched `[L_pad, D]`) embeddings into a
+    list of unbatched `[L_i, D]` torch.Tensors with padding tokens stripped via `mask`."""
+    if emb is None:
+        return []
+    if len(emb.shape) == 2:
+        items = [emb]
+        masks = [mask] if mask is not None else [None]
+    else:
+        batch = int(emb.shape[0])
+        items = [emb.narrow(0, i, 1).squeeze(0) for i in range(batch)]
+        if mask is not None and len(getattr(mask, "shape", ())) >= 2:
+            if hasattr(mask, "narrow"):
+                masks = [mask.narrow(0, i, 1).squeeze(0) for i in range(batch)]
+            else:
+                masks = [mask[i] for i in range(batch)]
+        else:
+            masks = [mask for _ in range(batch)]
+
+    trimmed: List[Any] = []
+    for row, m in zip(items, masks):
+        if m is None:
+            trimmed.append(row.contiguous())
+            continue
+        if isinstance(m, torch.Tensor):
+            bool_mask = m.bool()
+        else:
+            bool_mask = row.new_tensor(_mask_to_bool_numpy(m)).bool()
+        if int(bool_mask.sum().item()) == 0:
+            trimmed.append(row.narrow(0, 0, 1).contiguous())
+        else:
+            trimmed.append(row[bool_mask].contiguous())
+    return trimmed

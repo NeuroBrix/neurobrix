@@ -101,10 +101,7 @@
     "reason": "SEP-2 common hidden-route cleanup",
     "why": "common code still reaching torch, triton, or nbxtensor via branch_door.library, aten()/is_*_tensor helpers, sys.modules, import_module/find_spec, or embedded imports; SEP-2 removes them",
     "items": [
-      "core/flow/shared_steps.py",
       "core/runtime/graph_executor.py",
-      "core/runtime/resolution/list_batched_denoiser.py",
-      "core/runtime/resolution/output_extractor.py",
       "core/runtime/tensor_compat.py"
     ]
   }
