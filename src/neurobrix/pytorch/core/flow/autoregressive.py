@@ -579,21 +579,47 @@ class ImageStrategy(GenerationStrategy):
         self._use_cfg = cfg_weight > 1.0
         self._vq_token_offset = vq_token_offset
         self._defaults = defaults
+        self._head_in = get_graph_input_name(head_executor, "x")
+        self._head_batched_cfg = (self._head_declared_batch(head_executor, self._head_in) == 2)
 
     def create_generator(self, defaults: Dict, resolver: Any):
         from neurobrix.pytorch.core.module.autoregressive.generator import VQImageGenerator
         config = build_generator_config(defaults, resolver, gen_type="autoregressive_image")
         return VQImageGenerator(config)
 
+    @staticmethod
+    def _head_declared_batch(head_executor, head_in: str) -> int:
+        """Read declared batch dimension of `head_in` from `head_executor._dag` (ZERO FALLBACK)."""
+        dag = getattr(head_executor, "_dag", None)
+        if not isinstance(dag, dict):
+            raise RuntimeError("ZERO FALLBACK: gen_head executor has no _dag contract.")
+        tensors = dag.get("tensors")
+        if not isinstance(tensors, dict):
+            raise RuntimeError("ZERO FALLBACK: gen_head _dag has no tensors map.")
+        for tdata in tensors.values():
+            if tdata.get("is_input") and tdata.get("input_name") == head_in:
+                shape = tdata.get("shape")
+                if not isinstance(shape, (list, tuple)) or not shape:
+                    raise RuntimeError(f"ZERO FALLBACK: gen_head input {head_in!r} has no declared shape.")
+                return int(shape[0])
+        raise RuntimeError(f"ZERO FALLBACK: gen_head _dag has no input named {head_in!r}.")
+
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
         if self._use_cfg and last_hidden.shape[0] >= 2:
-            # Run head separately for cond/uncond (head built with batch=1)
-            logits_cond = self._run_head(last_hidden[0:1, ...], step_idx)
-            logits_uncond = self._run_head(last_hidden[1:2, ...], step_idx)
             # CFG guidance via the unified CFGEngine (single formula authority).
             # Identical to the prior inline `uncond + scale*(cond - uncond)`.
             # Lazy import avoids the cfg.engine<->flow circular import at load.
             from neurobrix.pytorch.core.cfg.engine import CFGEngine
+            if self._head_batched_cfg:
+                if last_hidden.shape[0] != 2:
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: batched CFG gen_head requires batch=2, got {tuple(last_hidden.shape)}."
+                    )
+                logits = self._run_head(last_hidden.contiguous(), step_idx)
+                return CFGEngine.apply_guidance(logits[0:1], logits[1:2], self._cfg_weight)
+            # Head built with batch=1: run cond/uncond separately.
+            logits_cond = self._run_head(last_hidden[0:1, ...], step_idx)
+            logits_uncond = self._run_head(last_hidden[1:2, ...], step_idx)
             return CFGEngine.apply_guidance(logits_cond, logits_uncond, self._cfg_weight)
         return self._run_head(last_hidden, step_idx)
 
@@ -668,8 +694,7 @@ class ImageStrategy(GenerationStrategy):
 
     def _run_head(self, hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
         """Run gen_head component on hidden states."""
-        input_name = get_graph_input_name(self._head, "x")
-        output = self._head.run({input_name: hidden})
+        output = self._head.run({self._head_in: hidden})
         logits = self._output_extractor.extract_logits(output)
         if logits.dim() == 3 and logits.shape[1] > 1:
             logits = logits[:, 0:1, :]
