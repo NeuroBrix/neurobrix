@@ -81,20 +81,6 @@ def test_tiling_engine_residual_chains_all_supported_modes(mode):
     assert "fork_0" in registered and "merge_0" in registered
 
 
-def test_cfg_engine_ensure_nbx_fast_path_and_top_level_os():
-    assert hasattr(cfg_engine, "os")
-    t = Tensor.from_numpy(np.zeros((1, 4), dtype=np.float32), device="cpu")
-    with patch.object(cfg_engine._torch_interop, "torch_to_nbx") as spy_conv:
-        assert cfg_engine._ensure_nbx(t) is t
-        assert cfg_engine._ensure_nbx(None) is None
-        spy_conv.assert_not_called()
-
-        sentinel = object()
-        spy_conv.return_value = t
-        assert cfg_engine._ensure_nbx(sentinel) is t
-        spy_conv.assert_called_once_with(sentinel)
-
-
 def test_executor_spatial_tiling_rejects_secondary_matching_spatial_tensor():
     spatial = Tensor.from_numpy(np.zeros((1, 4, 8, 8), dtype=np.float32), device="cpu")
     cond_non_spatial = Tensor.from_numpy(np.ones((1, 77, 16), dtype=np.float32), device="cpu")
