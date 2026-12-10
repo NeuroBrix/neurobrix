@@ -722,128 +722,55 @@ class AutoregressiveHandler(FlowHandler):
         self._active_session: Optional[GraphLMSession] = None
 
     @session_turn
-    def execute(self, kv_session) -> Dict[str, Any]:
-        """Execute autoregressive_generation flow — universal for all models. A serving session's request
-        (`ctx.kv_session`, core/state/kv_session.py) that fails leaves the session holding nothing."""
-        # ── SETUP ──────────────────────────────────────────
-        gen_info = self.ctx.pkg.topology.get("flow", {}).get("generation", {})
-        if not gen_info:
-            raise RuntimeError(
-                "ZERO FALLBACK: autoregressive_generation requires flow.generation info."
-            )
-        gen_type = gen_info.get("type")
-        if kv_session is not None and gen_type != "autoregressive_text":
-            raise RuntimeError(f"ZERO FALLBACK: a serving session keeps the KV cache of a text decode; this flow "
-                               f"generates '{gen_type}'")
+    def _run_decode_loop(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int) -> None:
+        """Run the token-by-token autoregressive decode loop after prefill."""
+        _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
+        for step_idx in generator:
+            logits = strategy.get_logits(hidden[:, -1:, :], step_idx)
+            _dump_path = os.environ.get("NBX_DUMP_LOGITS")
+            if _dump_path and step_idx == 0:
+                import json as _json_dl
+                flat = logits.detach().float().reshape(-1).cpu().tolist()
+                idx_sorted = sorted(range(len(flat)), key=lambda i: -flat[i])[:10]
+                with open(_dump_path, 'w', encoding="utf-8") as _f:
+                    # PyTorch path dump tag (compiled or sequential mode);
+                    # the matching triton-path dump in
+                    # triton/flow/autoregressive.py uses "triton".
+                    # Historical value "native" was renamed for vocabulary
+                    # consistency — see project guidelines "Execution Modes".
+                    # the whole first-token logits too: the identity proof of a prefill class (a row count
+                    # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
+                    _json_dl.dump({"engine": "compiled", "vocab_size": len(flat),
+                                   "top10": [(i, flat[i]) for i in idx_sorted],
+                                   "argmax": idx_sorted[0], "logits": flat}, _f)
+                log.debug(f"[NBX_DUMP_LOGITS] compiled dumped top10 to {_dump_path}")
+            # `flow.first_token` is stamped inside the step, at the per-token
+            # emit site every decoding flow shares (decode_progress.emit).
+            next_token, is_done = generator.step(logits, step_idx)
+            if _debug_decode and step_idx < 15:
+                h_last = hidden[0, -1, :].float()
+                l_last = logits[0, -1, :].float() if logits.dim() == 3 else logits[0, :].float()
+                top5_p, top5_i = torch.topk(torch.softmax(l_last, dim=-1), 5)
+                cache_info = session.kv_wrapper.get_cache_info() if session.kv_wrapper else {}
+                log.debug(f"  [DBG] step={step_idx} token={next_token.item()} h_norm={h_last.norm():.1f} "
+                          f"logit_max={l_last.max():.2f} top1_prob={top5_p[0]:.4f} top5={top5_i.tolist()} "
+                          f"cache_seq={cache_info.get('seq_len', '?')} pos_off={cache_info.get('position_offset', '?')}")
+            if is_done:
+                break
+            token_embed = strategy.embed_token(next_token, step_idx)
+            decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, token_embed, batch_size)
+            hidden = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
 
-        # Serve TTFT reconciliation instrument (NBX_PHASE_TRACE=1): one
-        # stamp per phase boundary; the prefill stamp waits for the GPU.
-        from neurobrix.core.runtime.phase_trace import mark as _phase_mark
-
-        def _dev_sync():  # every device the plan names (block_scatter rows span them), never another card
-            from neurobrix.core.device_utils import sync_plan
-            sync_plan(self.ctx.plan)
-
-        _mem_note = _phase_mem_note      # module-level: the session stamps use it too
-
-        session = self._create_session(gen_info)
-        self._active_session = session
-        _phase_mark("flow.session.created", _dev_sync, _mem_note)
-        strategy = self._create_strategy(gen_info, session)
-        generator: Any = strategy.create_generator(self.ctx.pkg.defaults, self.ctx.variable_resolver)
-        generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
-
-        device = self._parse_device()
-        generator.set_generation_params(device=torch.device(device))
-
-        input_ids = self._tokenize(gen_info, device)
-        batch_size = input_ids.shape[0]
-        _phase_mark("flow.tokenized", None, _mem_note)
-
-        # Pass prompt token IDs to generator for repetition penalty context.
-        # HuggingFace penalizes tokens from BOTH prompt and generated text.
-        prompt_ids = [int(t) for t in input_ids[0].tolist()]
-        generator.set_prompt_ids(prompt_ids)
-
-        _dev_sync()
-
-        # A serving session's cache already holds the positions its ids match (core/state/kv_session.py); only the
-        # rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
-        # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
-        # prefills in one pass
-        chunk = getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None) \
-            if kv_session is not None else None
-        if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
-            self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids)   # a parked continuation restored
-        start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
-
-        with reset_recurrent_on_error(session), torch.inference_mode():
-            # ── PREFILL ────────────────────────────────────
-            hidden = session.prefill(input_ids, batch_size, start=start, chunk=chunk)
-            _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
-
-            # ── DECODE LOOP ────────────────────────────────
-            _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
-            for step_idx in generator:
-
-                logits = strategy.get_logits(hidden[:, -1:, :], step_idx)
-                _dump_path = os.environ.get("NBX_DUMP_LOGITS")
-                if _dump_path and step_idx == 0:
-                    import json as _json_dl
-                    flat = logits.detach().float().reshape(-1).cpu().tolist()
-                    idx_sorted = sorted(range(len(flat)),
-                                        key=lambda i: -flat[i])[:10]
-                    top10 = [(i, flat[i]) for i in idx_sorted]
-                    with open(_dump_path, 'w', encoding="utf-8") as _f:
-                        # PyTorch path dump tag (compiled or sequential mode);
-                        # the matching triton-path dump in
-                        # triton/flow/autoregressive.py uses "triton".
-                        # Historical value "native" was renamed for vocabulary
-                        # consistency — see project guidelines "Execution Modes".
-                        # the whole first-token logits too: the identity proof of a prefill class (a row count
-                        # keyed by its bucket vs exactly) compares them bit for bit (2026-10-19)
-                        _json_dl.dump({"engine": "compiled",
-                                       "vocab_size": len(flat),
-                                       "top10": top10,
-                                       "argmax": idx_sorted[0],
-                                       "logits": flat}, _f)
-                    log.debug(f"[NBX_DUMP_LOGITS] compiled dumped top10 "
-                               f"to {_dump_path}")
-                # `flow.first_token` is stamped inside the step, at the per-token
-                # emit site every decoding flow shares (decode_progress.emit).
-                next_token, is_done = generator.step(logits, step_idx)
-
-                if _debug_decode and step_idx < 15:
-                    h_last = hidden[0, -1, :].float()
-                    l_last = logits[0, -1, :].float() if logits.dim() == 3 else logits[0, :].float()
-                    probs = torch.softmax(l_last, dim=-1)
-                    top5_p, top5_i = torch.topk(probs, 5)
-                    cache_info = session.kv_wrapper.get_cache_info() if session.kv_wrapper else {}
-                    log.debug(f"  [DBG] step={step_idx} token={next_token.item()} "
-                               f"h_norm={h_last.norm():.1f} logit_max={l_last.max():.2f} "
-                               f"top1_prob={top5_p[0]:.4f} top5={top5_i.tolist()} "
-                               f"cache_seq={cache_info.get('seq_len', '?')} "
-                               f"pos_off={cache_info.get('position_offset', '?')}")
-
-                if is_done:
-                    break
-
-                token_embed = strategy.embed_token(next_token, step_idx)
-                decode_ids, decode_embeds = strategy.prepare_decode_input(
-                    next_token, token_embed, batch_size,
-                )
-                hidden = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
-
-        _dev_sync()
-
-        # ── OUTPUT + CLEANUP ───────────────────────────────
+    def _finalize_execute(self, gen_info: Dict, session, generator, input_ids: torch.Tensor,
+                          prompt_ids: List[int], kv_session, start: int) -> Dict[str, Any]:
+        """Process generated tokens, release weights/cache per persistence, and record serving session."""
         generated_tokens = generator.get_generated_tokens()
-        strategy.process_output(generated_tokens, self.ctx)
-
+        session_strategy = getattr(self, "_active_strategy", None)
+        if session_strategy is not None:
+            session_strategy.process_output(generated_tokens, self.ctx)
         # Zero Outsider (ZO-0): SNAC codec built into the .nbx → run it as a stage
         # (no vendor `snac`, no HF download).
         self._run_snac_codec_decoder(generated_tokens)
-
         cache_len = session.kv_wrapper.get_cache_len() if session.kv_wrapper is not None else 0
         if not self.ctx.persistent_mode:
             # R30 mirror of the Triton flow: a non-persistent executor releases its language model through the
@@ -854,13 +781,65 @@ class AutoregressiveHandler(FlowHandler):
         session.cleanup(keep_cache=kv_session is not None)
         if kv_session is not None:
             from neurobrix.pytorch.kv_session import held_ids
-            generated = [int(t) for t in generated_tokens.flatten().tolist()] \
-                if hasattr(generated_tokens, "flatten") else [int(t) for t in generated_tokens]
+            generated = [int(t) for t in generated_tokens.flatten().tolist()]                 if hasattr(generated_tokens, "flatten") else [int(t) for t in generated_tokens]
             kv_session.record(held_ids(prompt_ids, generated, cache_len), start, len(prompt_ids),
                               session.prefilled_rows, session.padded_rows)
         self._unload_non_lm_weights(gen_info)
-
         return self._resolved_with_the_prefilled_ids(input_ids)
+
+    def execute(self, kv_session) -> Dict[str, Any]:
+        """Execute autoregressive_generation flow — universal for all models. A serving session's request
+        (`ctx.kv_session`, core/state/kv_session.py) that fails leaves the session holding nothing."""
+        # ── SETUP ──────────────────────────────────────────
+        gen_info = self.ctx.pkg.topology.get("flow", {}).get("generation", {})
+        if not gen_info:
+            raise RuntimeError("ZERO FALLBACK: autoregressive_generation requires flow.generation info.")
+        gen_type = gen_info.get("type")
+        if kv_session is not None and gen_type != "autoregressive_text":
+            raise RuntimeError(f"ZERO FALLBACK: a serving session keeps the KV cache of a text decode; this flow generates '{gen_type}'")
+        # Serve TTFT reconciliation instrument (NBX_PHASE_TRACE=1): one
+        # stamp per phase boundary; the prefill stamp waits for the GPU.
+        from neurobrix.core.runtime.phase_trace import mark as _phase_mark
+
+        def _dev_sync():  # every device the plan names (block_scatter rows span them), never another card
+            from neurobrix.core.device_utils import sync_plan
+            sync_plan(self.ctx.plan)
+
+        _mem_note = _phase_mem_note      # module-level: the session stamps use it too
+        session = self._create_session(gen_info)
+        self._active_session = session
+        _phase_mark("flow.session.created", _dev_sync, _mem_note)
+        strategy = self._create_strategy(gen_info, session)
+        self._active_strategy = strategy
+        generator: Any = strategy.create_generator(self.ctx.pkg.defaults, self.ctx.variable_resolver)
+        generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
+        device = self._parse_device()
+        generator.set_generation_params(device=torch.device(device))
+        input_ids = self._tokenize(gen_info, device)
+        batch_size = input_ids.shape[0]
+        _phase_mark("flow.tokenized", None, _mem_note)
+        # Pass prompt token IDs to generator for repetition penalty context.
+        # HuggingFace penalizes tokens from BOTH prompt and generated text.
+        prompt_ids = [int(t) for t in input_ids[0].tolist()]
+        generator.set_prompt_ids(prompt_ids)
+        _dev_sync()
+        # A serving session's cache already holds the positions its ids match (core/state/kv_session.py); only the
+        # rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
+        # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
+        # prefills in one pass
+        chunk = getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None)             if kv_session is not None else None
+        if kv_session is not None and self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
+            self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids)   # a parked continuation restored
+        start = reusable_prefix(kv_session.match(prompt_ids) if kv_session is not None else 0, session.recurrent_state)
+        with reset_recurrent_on_error(session), torch.inference_mode():
+            # ── PREFILL ────────────────────────────────────
+            hidden = session.prefill(input_ids, batch_size, start=start, chunk=chunk)
+            _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
+            # ── DECODE LOOP ────────────────────────────────
+            self._run_decode_loop(session, strategy, generator, hidden, batch_size)
+        _dev_sync()
+        # ── OUTPUT + CLEANUP ───────────────────────────────
+        return self._finalize_execute(gen_info, session, generator, input_ids, prompt_ids, kv_session, start)
 
     def _resolved_with_the_prefilled_ids(self, input_ids: torch.Tensor) -> Dict[str, Any]:
         """The flow's outputs (`resolve_all`), the contract's `global.input_ids` / `global.attention_mask` stated first as
@@ -912,180 +891,109 @@ class AutoregressiveHandler(FlowHandler):
             return devices_part.split(",")[0]
         return device_str
 
-    def _create_session(self, gen_info: Dict) -> GraphLMSession:
-        """Create GraphLMSession with executor, KV cache, and interceptors."""
-        from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
+    def _resolve_or_create_executor(self, lm_name: str, dag: Dict[str, Any]):
+        """Fetch or instantiate the GraphExecutor for `lm_name` and propagate persistent mode."""
         from neurobrix.core.runtime.factory import ExecutorFactory
-
-        from neurobrix.core.runtime.lm_facts import session_lm_name
-        lm_name = session_lm_name(gen_info, self.ctx.executors)
-        device = self._parse_device()
-
-        # Get dtype from Prism allocation
-        dtype = torch.float32
-        if hasattr(self.ctx.plan, 'get_allocation'):
-            comp_alloc = self.ctx.plan.get_allocation(lm_name)
-            if comp_alloc and hasattr(comp_alloc, 'dtype'):
-                from neurobrix.pytorch.core.dtype.config import get_torch_dtype
-                dtype = get_torch_dtype(comp_alloc.dtype)
-
-        # Get/create GraphExecutor
-        cache_path = Path(self.ctx.pkg.cache_path)
-        graph_path = cache_path / "components" / lm_name / "graph.json"
-
         executor = self.ctx.executors.get(lm_name)
-        # The session reads the graph's input table (names, position_ids
-        # rank, visual stubs, sdpa presence) from the executor's OWN parsed
-        # DAG once it exists — never from the file again. The 244 MB
-        # graph.json of a 30B MoE parses in 4 s on the NFS runtime cache;
-        # re-parsed per request it was 8.3 s of the 44.7 s serve TTFT at
-        # 8.3k context (2026-09-03 reconciliation, xlong int4 row).
-        dag = session_dag(executor, graph_path, lm_name)
         if executor is None:
             allocation = None
             if hasattr(self.ctx.plan, 'components') and self.ctx.plan.components:
                 allocation = self.ctx.plan.components.get(lm_name)
             elif hasattr(self.ctx.plan, 'allocations'):
-                for alloc in self.ctx.plan.allocations:
-                    if getattr(alloc, 'name', None) == lm_name:
-                        allocation = alloc
-                        break
+                allocation = next((a for a in self.ctx.plan.allocations if getattr(a, 'name', None) == lm_name), None)
             elif hasattr(self.ctx.plan, 'get_allocation'):
                 allocation = self.ctx.plan.get_allocation(lm_name)
-
             if allocation is None:
-                available = []
-                if hasattr(self.ctx.plan, 'components'):
-                    available = list(self.ctx.plan.components.keys())
-                raise RuntimeError(
-                    f"ZERO FALLBACK: No Prism allocation for '{lm_name}'.\n"
-                    f"Available: {available}"
-                )
-
+                available = list(self.ctx.plan.components.keys()) if hasattr(self.ctx.plan, 'components') else []
+                raise RuntimeError(f"ZERO FALLBACK: No Prism allocation for '{lm_name}'.\nAvailable: {available}")
             executor = ExecutorFactory.create(
-                component=lm_name,
-                allocation=allocation,
-                nbx_path=str(self.ctx.pkg.root_path),
-                dag=dag,
-                mode=self.ctx.mode,
-                skip_weights=True,
+                component=lm_name, allocation=allocation, nbx_path=str(self.ctx.pkg.root_path),
+                dag=dag, mode=self.ctx.mode, skip_weights=True,
             )
-
             # FGP mode detection
             strategy = getattr(allocation, 'strategy', '')
             strategy_str = strategy.value if hasattr(strategy, 'value') else str(strategy)
             if 'fgp' in strategy_str.lower():
                 executor._is_fgp_mode = True
-
             self.ctx.executors[lm_name] = executor
-
         # Propagate persistent mode from FlowContext to GraphExecutor
         # Must happen BEFORE first execute so cleanup() preserves weights
         if self.ctx.persistent_mode and hasattr(executor, '_persistent'):
             executor._persistent = True
+        return executor
 
-        # Ensure weights loaded (serve TTFT reconciliation stamps — R30
-        # mirror of the triton _create_session: weights_ensured / kv_ready)
-        from neurobrix.core.runtime.phase_trace import mark as _phase_mark
-
-        # Get lm_config
-        from neurobrix.core.runtime.lm_facts import lm_config_of
-        lm_config = lm_config_of(self.ctx.pkg.defaults, self.ctx.pkg.topology, lm_name)
-
-        # MoE config — values MUST come from lm_config (built by the build toolchain from model_registry.yml)
-        num_experts = lm_config.get("num_experts")
-        if num_experts is not None and num_experts > 1:
-            norm_topk = lm_config.get("norm_topk_prob")
-            if norm_topk is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: norm_topk_prob missing from lm_config for MoE model.\n"
-                    "Add to the build toolchain's model_registry.yml: moe.norm_topk_prob"
-                )
-            executor.set_moe_config(norm_topk_prob=norm_topk)
-
-        # The MoE is declared first: the load reads the graph that runs (a plan mapping the routed experts from
-        # their files reads them off the FUSED graph — core/runtime/expert_files.expert_loader_keys).
-        self._ensure_weights_loaded(lm_name)
-        _phase_mark("flow.session.weights_ensured", None, _phase_mem_note)
-        # Detect SDPA ops
+    def _setup_kv_cache(self, executor, lm_config: Dict[str, Any], dag: Dict[str, Any], device: str, dtype):
+        """Configure SDPA KV cache wrapper (or recompute oracle) and register op interceptors."""
+        import os as _os_kv
+        from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
         sdpa_op_types = {
             "aten::scaled_dot_product_attention",
             "aten::_scaled_dot_product_efficient_attention",
             "aten::_scaled_dot_product_flash_attention",
             "aten::_scaled_dot_product_cudnn_attention",
         }
-        graph_ops = dag.get("ops", {})
-        has_sdpa = any(op.get("op_type") in sdpa_op_types for op in graph_ops.values())
-
+        has_sdpa = any(op.get("op_type") in sdpa_op_types for op in dag.get("ops", {}).values())
         # NBX_KV_RECOMPUTE=1 (diagnostic, §8): run the O(n) accumulation path
         # instead of the KV cache — every decode step re-feeds the whole
         # context, exactly what the op-by-op triton dispatcher does, so a
         # per-pass op dump (NBX_DUMP_TIDS_PASS) has SAME-SHAPE operands on
         # both sides (D-TSEQ-ORPHEUS-STEP110: the KV engines dump [1, 1, …]
         # at pass k where triton-sequential dumps [1, k+prompt, …]).
-        import os as _os_kv
         kv_session = getattr(self.ctx, "kv_session", None)
         if not has_sdpa or _os_kv.environ.get("NBX_KV_RECOMPUTE") == "1":
             if kv_session is not None:
-                raise RuntimeError("ZERO FALLBACK: a serving session keeps the KV cache between turns, and this "
-                                   "decode runs without one (no attention in the graph, or NBX_KV_RECOMPUTE=1)")
+                raise RuntimeError("ZERO FALLBACK: a serving session keeps the KV cache between turns, and this decode runs without one (no attention in the graph, or NBX_KV_RECOMPUTE=1)")
             if has_sdpa:
                 log.debug("   [autoregressive] NBX_KV_RECOMPUTE=1: KV cache OFF, O(n) recompute reference")
-            kv_wrapper = None
-        else:
-            # The KV cache, behind the same gate as the Triton session (R30): a graph without
-            # SDPA, or the recompute reference, never asks for one. A serving session keeps its
-            # wrapper (and the positions its cache holds) from turn to turn on this executor.
-            kv_wrapper = kv_session.held(executor) if kv_session is not None else None
-            # A served session takes the executor's ONE served cache (R30 mirror of triton/flow/autoregressive.py's
-            # executor-scoped cache): the conversation it held before is parked in the KV host tier first, when one
-            # serves, then the cache is reset — so a conversation that left the cache can come back from the host (a
-            # new cache per session parked nothing: the reference GPU host's device cell, 2026-11-10 11:41).
-            served = executor.__dict__.get("_kv_served_wrapper") if kv_session is not None else None
-            if kv_wrapper is None and served is not None:
-                prev = served.cache.holder
-                if self.ctx.kv_tier is not None and prev is not None and not served.cache.spilled \
-                        and served.cache.tier_length():
-                    self.ctx.kv_tier.park(prev.token_ids, served.cache)
-                served.reset_for_new_sequence()
-                served.cache.holder = None
-                kv_wrapper = served
-            if kv_wrapper is None:
-                kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
-                                                      hardware=(getattr(executor, 'vendor', None), getattr(executor, 'arch', None)))
-                if kv_session is not None:            # a served session: past the plan's cache, the host spill (R30)
-                    from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
-                    log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,
-                                           getattr(self.ctx.plan, 'kv_cache_plan', None),
-                                           int(lm_config.get("max_position_embeddings") or 0)))
-                    kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
-                    executor.__dict__["_kv_served_wrapper"] = kv_wrapper
-            if kv_session is not None:
-                kv_session.bind(executor, kv_wrapper, kv_wrapper.cache)
-            # Register interceptors
-            if hasattr(executor, 'register_op_interceptors'):
-                interceptors = kv_wrapper.get_interceptors()
-                executor.register_op_interceptors(interceptors)
-            elif hasattr(executor, 'register_op_interceptor'):
-                interceptors = kv_wrapper.get_interceptors()
-                for sdpa_op, interceptor in interceptors.items():
-                    executor.register_op_interceptor(sdpa_op, interceptor)
+            return kv_session, None
+        # The KV cache, behind the same gate as the Triton session (R30): a graph without
+        # SDPA, or the recompute reference, never asks for one. A serving session keeps its
+        # wrapper (and the positions its cache holds) from turn to turn on this executor.
+        kv_wrapper = kv_session.held(executor) if kv_session is not None else None
+        # A served session takes the executor's ONE served cache (R30 mirror of triton/flow/autoregressive.py's
+        # executor-scoped cache): the conversation it held before is parked in the KV host tier first, when one
+        # serves, then the cache is reset — so a conversation that left the cache can come back from the host (a
+        # new cache per session parked nothing: the reference GPU host's device cell, 2026-11-10 11:41).
+        served = executor.__dict__.get("_kv_served_wrapper") if kv_session is not None else None
+        if kv_wrapper is None and served is not None:
+            prev = served.cache.holder
+            if self.ctx.kv_tier is not None and prev is not None and not served.cache.spilled and served.cache.tier_length():
+                self.ctx.kv_tier.park(prev.token_ids, served.cache)
+            served.reset_for_new_sequence()
+            served.cache.holder = None
+            kv_wrapper = served
+        if kv_wrapper is None:
+            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
+                                                  hardware=(getattr(executor, 'vendor', None), getattr(executor, 'arch', None)))
+            if kv_session is not None:            # a served session: past the plan's cache, the host spill (R30)
+                from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
+                log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,
+                                       getattr(self.ctx.plan, 'kv_cache_plan', None),
+                                       int(lm_config.get("max_position_embeddings") or 0)))
+                kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
+                executor.__dict__["_kv_served_wrapper"] = kv_wrapper
+        if kv_session is not None:
+            kv_session.bind(executor, kv_wrapper, kv_wrapper.cache)
+        # Register interceptors
+        if hasattr(executor, 'register_op_interceptors'):
+            executor.register_op_interceptors(kv_wrapper.get_interceptors())
+        elif hasattr(executor, 'register_op_interceptor'):
+            for sdpa_op, interceptor in kv_wrapper.get_interceptors().items():
+                executor.register_op_interceptor(sdpa_op, interceptor)
+        return kv_session, kv_wrapper
 
+    def _detect_session_graph_specs(self, dag: Dict[str, Any], lm_name: str):
+        """Inspect graph input specs, M-RoPE position rank, visual stubs, position policy, and hidden_dim."""
         # Detect graph inputs
         input_ids_list = dag.get('input_tensor_ids', [])
         graph_inputs = [tid.replace('input::', '') for tid in input_ids_list if tid.startswith('input::')]
         uses_embeds = 'inputs_embeds' in graph_inputs
-
         # position_ids rank from the graph's input spec: M-RoPE text
         # backbones declare [3, B, S] (temporal/height/width planes) —
         # the session lifts its 2-D text positions to that rank
         # (GraphLMSession._shape_positions). Data-driven, R15.
-        _pos_shape = (dag.get('tensors', {})
-                      .get('input::position_ids', {})
-                      .get('shape'))
-        position_ids_rank = (len(_pos_shape)
-                             if isinstance(_pos_shape, (list, tuple)) else 2)
-
+        _pos_shape = dag.get('tensors', {}).get('input::position_ids', {}).get('shape')
+        position_ids_rank = len(_pos_shape) if isinstance(_pos_shape, (list, tuple)) else 2
         # DeepStack-lineage visual inputs (Qwen3-VL/omni): declared build
         # shapes for visual_pos_masks / deepstack_visual_embeds.N so a
         # pure-text request feeds empty stubs (GraphLMSession._add_visual_
@@ -1093,38 +1001,67 @@ class AutoregressiveHandler(FlowHandler):
         visual_stub_specs = {
             tid[len('input::'):]: (spec or {}).get('shape')
             for tid, spec in dag.get('tensors', {}).items()
-            if ((tid == 'input::visual_pos_masks'
-                 or tid.startswith('input::deepstack_visual_embeds.'))
+            if ((tid == 'input::visual_pos_masks' or tid.startswith('input::deepstack_visual_embeds.'))
                 and isinstance((spec or {}).get('shape'), (list, tuple)))
         }
-
         # Detect position_ids policy: absolute vs relative
         # VQ-image autoregressive paths (Janus pattern) need absolute position_ids
         # regardless of which family they're packaged under (legacy "image",
         # current "multimodal"). Detection is data-driven via the topology's
         # flow.generation.type — INT arange detection is a defensive fallback
         # for models without that field.
-        family = self.ctx.pkg.manifest.get("family")
-        if family is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: 'family' missing from manifest.json. "
-                "Reimport the model."
-            )
+        if self.ctx.pkg.manifest.get("family") is None:
+            raise RuntimeError("ZERO FALLBACK: 'family' missing from manifest.json. Reimport the model.")
         gen_type = self.ctx.pkg.topology.get("flow", {}).get("generation", {}).get("type", "")
-        uses_int_arange = detect_int_arange_for_rope(dag)
-        uses_absolute_position = (gen_type == "autoregressive_image") or uses_int_arange
-
+        uses_absolute_position = (gen_type == "autoregressive_image") or detect_int_arange_for_rope(dag)
         # Get hidden_dim
         lm_extracted = self.ctx.pkg.topology.get("extracted_values", {}).get(lm_name, {})
-        hidden_dim = (
-            lm_extracted.get("hidden_size")
-            or self.ctx.pkg.defaults.get("lm_config", {}).get("hidden_size")
-        )
+        hidden_dim = lm_extracted.get("hidden_size") or self.ctx.pkg.defaults.get("lm_config", {}).get("hidden_size")
         if hidden_dim is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: 'hidden_size' not found for '{lm_name}'."
-            )
+            raise RuntimeError(f"ZERO FALLBACK: 'hidden_size' not found for '{lm_name}'.")
+        return graph_inputs, uses_embeds, position_ids_rank, visual_stub_specs, uses_absolute_position, hidden_dim
 
+    def _create_session(self, gen_info: Dict) -> GraphLMSession:
+        """Create GraphLMSession with executor, KV cache, and interceptors."""
+        from neurobrix.core.runtime.lm_facts import lm_config_of, session_lm_name
+        from neurobrix.core.runtime.phase_trace import mark as _phase_mark
+        lm_name = session_lm_name(gen_info, self.ctx.executors)
+        device = self._parse_device()
+        # Get dtype from Prism allocation
+        dtype = torch.float32
+        if hasattr(self.ctx.plan, 'get_allocation'):
+            comp_alloc = self.ctx.plan.get_allocation(lm_name)
+            if comp_alloc and hasattr(comp_alloc, 'dtype'):
+                from neurobrix.pytorch.core.dtype.config import get_torch_dtype
+                dtype = get_torch_dtype(comp_alloc.dtype)
+        # Get/create GraphExecutor
+        graph_path = Path(self.ctx.pkg.cache_path) / "components" / lm_name / "graph.json"
+        # The session reads the graph's input table (names, position_ids
+        # rank, visual stubs, sdpa presence) from the executor's OWN parsed
+        # DAG once it exists — never from the file again. The 244 MB
+        # graph.json of a 30B MoE parses in 4 s on the NFS runtime cache;
+        # re-parsed per request it was 8.3 s of the 44.7 s serve TTFT at
+        # 8.3k context (2026-09-03 reconciliation, xlong int4 row).
+        dag = session_dag(self.ctx.executors.get(lm_name), graph_path, lm_name)
+        executor = self._resolve_or_create_executor(lm_name, dag)
+        # Ensure weights loaded (serve TTFT reconciliation stamps — R30
+        # mirror of the triton _create_session: weights_ensured / kv_ready)
+        lm_config = lm_config_of(self.ctx.pkg.defaults, self.ctx.pkg.topology, lm_name)
+        # MoE config — values MUST come from lm_config (built by the build toolchain from model_registry.yml)
+        num_experts = lm_config.get("num_experts")
+        if num_experts is not None and num_experts > 1:
+            norm_topk = lm_config.get("norm_topk_prob")
+            if norm_topk is None:
+                raise RuntimeError("ZERO FALLBACK: norm_topk_prob missing from lm_config for MoE model.\nAdd to the build toolchain's model_registry.yml: moe.norm_topk_prob")
+            executor.set_moe_config(norm_topk_prob=norm_topk)
+        # The MoE is declared first: the load reads the graph that runs (a plan mapping the routed experts from
+        # their files reads them off the FUSED graph — core/runtime/expert_files.expert_loader_keys).
+        self._ensure_weights_loaded(lm_name)
+        _phase_mark("flow.session.weights_ensured", None, _phase_mem_note)
+        kv_session, kv_wrapper = self._setup_kv_cache(executor, lm_config, dag, device, dtype)
+        graph_inputs, uses_embeds, position_ids_rank, visual_stub_specs, uses_absolute_position, hidden_dim = (
+            self._detect_session_graph_specs(dag, lm_name)
+        )
         return self._finalize_session(
             executor, dag, kv_session, kv_wrapper, hidden_dim, graph_inputs,
             uses_embeds, uses_absolute_position, position_ids_rank,

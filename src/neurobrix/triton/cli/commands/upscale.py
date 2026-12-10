@@ -17,7 +17,12 @@ import json
 import sys
 import time
 from neurobrix import branch_door as _branch_door
-from neurobrix.cli.commands.upscale import find_input_variable, load_and_preprocess_image, log  # this file's pure names: one object, shared state
+import logging
+from neurobrix.core.module.vision.input_processor import (
+    find_upscale_input_variable as find_input_variable,
+    load_upscale_image as load_and_preprocess_image,
+)
+log = logging.getLogger("neurobrix.cli.commands.upscale")
 
 
 def _drain_device() -> None:
@@ -27,23 +32,22 @@ def _drain_device() -> None:
     drain_current()
 
 
-def cmd_upscale(args, execution_mode: str):
+def cmd_upscale(args, execution_mode: str, cli_ops=None):
     """The upscale of an engine mode of this branch, chosen and checked by the common entry
     (`neurobrix.cli.commands.upscale.cmd_upscale`)."""
+    if cli_ops is None:
+        raise RuntimeError("ZERO FALLBACK: cli_ops must be supplied by neurobrix.cli.commands.upscale.")
     from neurobrix.nbx import NBXContainer
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
     from neurobrix.triton.core.runtime.executor import RuntimeExecutor
     from neurobrix.triton.core.runtime.output_dispatch import save_image
-    from neurobrix.cli.utils import find_model, plan_why_unsaid
-    from neurobrix.cli.engine_choice import declare_for
 
     PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")   # the chosen branch's Prism
     get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
     launch_profile = _branch_door.names("prism", "loader", "launch_profile")[0]
 
-    from neurobrix.cli.utils import resolve_model_arg
-    args.model = resolve_model_arg(args.model)
-    nbx_path = find_model(args.model)
+    args.model = cli_ops["resolve_model_arg"](args.model)
+    nbx_path = cli_ops["find_model"](args.model)
 
     log.debug("[1/4] Loading container...")
     container = NBXContainer.load(str(nbx_path))
@@ -83,8 +87,8 @@ def cmd_upscale(args, execution_mode: str):
     # The choice, said out loud. Prism scores every viable strategy and takes
     # the fastest — invisible unless printed, and an engine that decides
     # without saying so is indistinguishable from one that decides badly.
-    if plan_why_unsaid(execution_plan):
-        log.debug(f"   Why:      {plan_why_unsaid(execution_plan)}")
+    if cli_ops["plan_why_unsaid"](execution_plan):
+        log.debug(f"   Why:      {cli_ops['plan_why_unsaid'](execution_plan)}")
     _cards = sorted({
         d for a in execution_plan.components.values()
         for d in (getattr(a, "devices", None) or [])
@@ -99,7 +103,8 @@ def cmd_upscale(args, execution_mode: str):
     loader = NBXRuntimeLoader()
     pkg = loader.load(str(nbx_path))
 
-    declare_for(execution_mode, hw_profile)        # the Triton branch's declaration only where a Triton kernel runs
+    from neurobrix.triton.dtype import declare_hardware_profile
+    declare_hardware_profile(hw_profile)        # the Triton branch's declaration only where a Triton kernel runs
     executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
 
     log.debug(f"[4/4] Running upscale ({execution_mode})...")
@@ -111,8 +116,7 @@ def cmd_upscale(args, execution_mode: str):
         _drain_device()
         wall = time.time() - t0
     except Exception as e:
-        from neurobrix.cli import fail
-        fail(e, what="the upscale failed: ")
+        cli_ops["fail"](e, what="the upscale failed: ")
 
     log.info(f"[Timing] Total execution: {wall:.2f}s")
 

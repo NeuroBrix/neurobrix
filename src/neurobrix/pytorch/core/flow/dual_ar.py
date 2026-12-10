@@ -34,41 +34,19 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             execution: forward
     """
 
-    @refuses_a_cloned_voice_without_its_clip
-    def execute(self) -> Dict[str, Any]:
-        """Execute DualAR pipeline."""
-        flow = self.ctx.pkg.topology.get("flow", {})
-        audio_config = flow.get("audio", {})
-        stages = audio_config.get("stages", [])
-        defaults = self.ctx.pkg.defaults
-
-        if not stages:
-            raise RuntimeError("ZERO FALLBACK: dual_ar flow requires at least one stage.")
-
-        # ── Step 1: Tokenize text input ──
-        from neurobrix.pytorch.core.flow.audio_utils import preprocess_text_input
-        preprocess_text_input(self.ctx)
-
-        # ── Step 2: DualAR generation (slow backbone + fast/depth transformer) ──
-        # Per position: slow backbone -> semantic token + hidden; then the fast
-        # transformer (separate `model.fast` component) generates the N acoustic
-        # codebooks by re-forwarding the growing codebook context under a causal
-        # mask (mirror of vendor decode_one_token_ar, no KV cache). The N codes
-        # per position are dequantized (codec.quantizer.decode) into the features
-        # the codec decoder consumes. Replaces the old text-embedding shortcut
-        # that fed the codec garbage (the 689 Hz carrier-tone bug).
+    def _setup_dual_ar(self, stages: List[Dict[str, Any]], defaults: Dict[str, Any]):
+        """Resolve sampling overrides, special tokens, model executors, and prompt IDs."""
         import json as _json
         from pathlib import Path as _Path
-        comp_name = stages[0]["component"]  # "model"
-        device = self.ctx.primary_device
+        from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
+        from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids
+        comp_name, device = stages[0]["component"], self.ctx.primary_device  # "model"
         # CLI sampling overrides (global.*) take precedence over the embedded
         # defaults, mirroring the autoregressive flow — --temperature 0 ⇒ greedy.
         _ov = self.ctx.variable_resolver.resolved
-        from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         max_tokens = decode_bound(max_tokens_of(_ov, defaults))
         temperature = _ov.get("global.temperature", defaults.get("temperature", 0.7))
         top_p = _ov.get("global.top_p", defaults.get("top_p", 0.8))
-
         # Special token ids from the embedded tokenizer (no hardcode): the
         # semantic-codebook offset and the stop token.
         st_path = _Path(self.ctx.nbx_path_str) / "modules" / "tokenizer" / "special_tokens.json"
@@ -77,65 +55,88 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         if semantic_begin_id is None:
             raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")
         im_end_id = special.get("<|im_end|>", defaults.get("eos_token_id"))
-
         self._ensure_weights_loaded(comp_name)
         slow_exec = self.ctx.executors[comp_name]
         fast_exec = self.ctx.executors.get("model.fast")
         if fast_exec is None:
-            raise RuntimeError("ZERO FALLBACK: DualAR requires the 'model.fast' component "
-                               "(rebuild its container with the fast-transformer split).")
+            raise RuntimeError("ZERO FALLBACK: DualAR requires the 'model.fast' component (rebuild its container with the fast-transformer split).")
         self._ensure_weights_loaded("model.fast")
-
         # Slow model input shape [B, N+1, T]
         dag = getattr(slow_exec, '_dag', None)
         n_rows = 11
         if dag:
             for _tid, spec in dag.get("tensors", {}).items():
-                if spec.get("input_name") == "inp":
-                    shape = spec.get("shape", [])
-                    if len(shape) >= 3:
-                        n_rows = shape[1] if isinstance(shape[1], int) else 11
+                if spec.get("input_name") == "inp" and len(spec.get("shape", [])) >= 3:
+                    sh1 = spec["shape"][1]
+                    n_rows = sh1 if isinstance(sh1, int) else 11
                     break
         num_codebooks = n_rows - 1  # acoustic codebooks (semantic + residual)
-        acoustic_cb_size = 1024     # residual codebook size (codec quantizer)
-
-        input_ids = self.ctx.variable_resolver.resolved.get("global.input_ids")
+        input_ids = _ov.get("global.input_ids")
         if input_ids is None:
             raise RuntimeError("ZERO FALLBACK: DualAR requires tokenized input_ids.")
         # Vendor builds ContentSequence(modality="interleave").append([TextPart(text)],
         # speaker=0): <|interleave|> + "<|speaker:0|>" (TEXT subwords) + the text tokens, no
         # leading BOS (fish_speech ContentSequence.encode_for_inference) — `dual_ar_prompt_ids`.
-        from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids
         prompt_ids = dual_ar_prompt_ids(input_ids.squeeze(0).tolist(), defaults.get("bos_token_id"),
                                         special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"))
         log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
+        return comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, im_end_id, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids
 
+    @staticmethod
+    def _run_fast_codebooks(fast_exec, hidden_pos: torch.Tensor, slow_token: int, semantic_begin_id: int,
+                            num_codebooks: int, acoustic_cb_size: int, temperature: float, top_p: float,
+                            sampler_rng, step_idx: int, device) -> List[int]:
+        """Generate the N-1 residual codebooks via the fast/depth transformer."""
+        from neurobrix.pytorch.core.flow.decode_topk import log_topk
+        # codebook 0 (semantic VQ code) is the slow token mapped into [0, 4096);
+        # the fast/depth transformer then generates the N-1 residual codebooks
+        # autoregressively, conditioned on the growing codebook context.
+        ctx = [max(0, slow_token - semantic_begin_id)]
+        for _ in range(1, num_codebooks):
+            ctx_t = torch.zeros(1, num_codebooks - 1, dtype=torch.long, device=device)
+            for j, v in enumerate(ctx):
+                ctx_t[0, j] = v
+            fout = fast_exec.run({"hidden": hidden_pos, "codebook_context": ctx_t})
+            flogits = fout.get("output") if isinstance(fout, dict) else fout
+            read_pos = len(ctx)  # depth position predicting the next codebook
+            cb_logits = flogits[:, read_pos, :acoustic_cb_size]
+            log_topk(cb_logits, step_idx, tag=f"codebook:{read_pos}")
+            sampled = draw_from_probabilities(
+                cb_logits[0].detach().float().cpu().numpy().astype(np.float64), temperature,
+                top_p=top_p, rng=sampler_rng)
+            ctx.append(sampled)
+        return ctx
+
+    def _run_dual_ar_loop(self, comp_name: str, slow_exec, fast_exec, prompt_ids: List[int], n_rows: int,
+                          num_codebooks: int, semantic_begin_id: int, im_end_id, max_tokens: int,
+                          temperature: float, top_p: float, defaults: Dict[str, Any], device):
+        """Run the slow+fast DualAR generation loop and pack acoustic codes into `[1, N, T]`."""
+        import os as _os_diag
+        from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
+        from neurobrix.pytorch.core.flow.decode_topk import log_topk
         log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens}, N={num_codebooks})...")
         start = time.perf_counter()
-
         # Grid columns: each is [semantic, cb_1..cb_N]. Prompt columns carry the
         # text token in row 0 and zero acoustic codes.
         grid_cols = [[pid] + [0] * num_codebooks for pid in prompt_ids]
-        acoustic_codes = []  # [num_codebooks] per generated position
+        acoustic_codes: List[List[int]] = []
         # Repetition penalty on the slow (semantic) head — vendor uses 1.2 with a
         # sliding window. Without it the AR loop never emits im_end (infinite loop).
+        _ov = self.ctx.variable_resolver.resolved
         rep_pen = _ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
         slow_history: List[int] = []
-        rep_window = 32
+        rep_window, acoustic_cb_size = 32, 1024  # residual codebook size (codec quantizer)
         # Deterministic shared-seed sampler RNG (R27/R28) — same seed + same numpy
         # algorithm as the triton dual_ar path, so the 4 modes draw identical
         # randoms and (at fp16-close logits) sample identical tokens. Greedy
         # (--temperature 0) remains the deterministic floor.
         _seed = _ov.get("global.seed")
         sampler_rng = np.random.RandomState(int(_seed) if _seed is not None else DUALAR_SEED)
-
         # Constrained decoding: the slow head may only emit semantic tokens or the
         # stop token (vendor masks non-semantic logits). 4096 semantic ids.
         sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + 4096
-
         # The slow decoder decodes on its KV cache (core/flow/decoder_cache); NBX_KV_RECOMPUTE=1 keeps
         # the whole-grid oracle.
-        from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, comp_name, max_tokens))
         for _ in range(max_tokens):
             # Feed the FULL grid (variable length). The slow model's seq dim is
@@ -143,8 +144,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             # sees the complete prompt+generation context (no fixed 23-window) —
             # this is what lets it emit im_end at the right time. O(n) re-forward
             # per step (the accepted decode_step "re-run full context" tier).
-            clen = len(grid_cols)
-            inp_t = torch.zeros(1, n_rows, clen, dtype=torch.long, device=device)
+            inp_t = torch.zeros(1, n_rows, len(grid_cols), dtype=torch.long, device=device)
             for ci, col in enumerate(grid_cols):
                 for ri, val in enumerate(col):
                     inp_t[0, ri, ci] = val
@@ -159,15 +159,11 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             hidden = out.get("hidden_states") if isinstance(out, dict) else None
             if logits is None or hidden is None:
                 raise RuntimeError("ZERO FALLBACK: slow model must output logits + hidden_states.")
-
             slow_logits = logits[:, pos, :].clone()
-            from neurobrix.pytorch.core.flow.decode_topk import log_topk
             log_topk(slow_logits, len(slow_history))
-            import os as _osdsl
-            _dsl = _osdsl.environ.get("NBX_DUALAR_DUMP_SLOGITS", "")
+            _dsl = _os_diag.environ.get("NBX_DUALAR_DUMP_SLOGITS", "")
             if _dsl and len(slow_history) == 0:
-                import numpy as _npdsl
-                _npdsl.save(_dsl, slow_logits.detach().float().cpu().numpy())
+                np.save(_dsl, slow_logits.detach().float().cpu().numpy())
             # Mask to semantic ids + stop token.
             mask = torch.full_like(slow_logits, float("-inf"))
             mask[:, sem_lo:sem_hi] = slow_logits[:, sem_lo:sem_hi]
@@ -175,75 +171,47 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 mask[:, im_end_id] = slow_logits[:, im_end_id]
             slow_token = draw_from_probabilities(
                 mask[0].detach().float().cpu().numpy().astype(np.float64), temperature, top_p=top_p,
-                repetition_penalty=rep_pen, seen_ids=slow_history[-rep_window:],
-                rng=sampler_rng)
-            import os as _os_dbg
-            if _os_dbg.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
+                repetition_penalty=rep_pen, seen_ids=slow_history[-rep_window:], rng=sampler_rng)
+            if _os_diag.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                 log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
             if im_end_id is not None and slow_token == im_end_id:
                 break
             slow_history.append(slow_token)
-
-            hidden_pos = hidden[:, pos, :]  # [1, dim]
-            # codebook 0 (semantic VQ code) is the slow token mapped into [0, 4096);
-            # the fast/depth transformer then generates the N-1 residual codebooks
-            # autoregressively, conditioned on the growing codebook context.
-            ctx = [max(0, slow_token - semantic_begin_id)]
-            for _ in range(1, num_codebooks):
-                ctx_t = torch.zeros(1, num_codebooks - 1, dtype=torch.long, device=device)
-                for j, v in enumerate(ctx):
-                    ctx_t[0, j] = v
-                fout = fast_exec.run({"hidden": hidden_pos, "codebook_context": ctx_t})
-                flogits = fout.get("output") if isinstance(fout, dict) else fout
-                read_pos = len(ctx)  # depth position predicting the next codebook
-                cb_logits = flogits[:, read_pos, :acoustic_cb_size]
-                log_topk(cb_logits, len(slow_history), tag=f"codebook:{read_pos}")
-                sampled = draw_from_probabilities(
-                    cb_logits[0].detach().float().cpu().numpy().astype(np.float64), temperature,
-                    top_p=top_p, rng=sampler_rng)
-                ctx.append(sampled)
-
+            ctx = self._run_fast_codebooks(fast_exec, hidden[:, pos, :], slow_token, semantic_begin_id,
+                                          num_codebooks, acoustic_cb_size, temperature, top_p, sampler_rng, len(slow_history), device)
             acoustic_codes.append(ctx)
             grid_cols.append([slow_token] + ctx)
-
-        elapsed = (time.perf_counter() - start) * 1000
-        log.debug(f"   [{comp_name}] Generated {len(acoustic_codes)} positions in {elapsed:.0f}ms")
+        log.debug(f"   [{comp_name}] Generated {len(acoustic_codes)} positions in {(time.perf_counter() - start) * 1000:.0f}ms")
         if not acoustic_codes:
             raise RuntimeError("ZERO FALLBACK: DualAR produced no audio frames.")
-
         if not self.ctx.persistent_mode:
             self._unload_component_weights(comp_name)
             self._unload_component_weights("model.fast")
             release_flow_memory(device)
+        return acoustic_codes
 
-        # ── Step 3: codes -> codec.quantizer.decode (RVQ dequantize) -> features ──
-        T = len(acoustic_codes)
-        codes = torch.zeros(1, num_codebooks, T, dtype=torch.long, device=device)
-        for t, ac in enumerate(acoustic_codes):
+    def _dequantize_and_decode(self, stages: List[Dict[str, Any]], num_codebooks: int, acoustic_codes: List[List[int]], device) -> None:
+        """Run codec.quantizer.decode and codec.decoder over generated acoustic codes."""
+        import os as _os_diag
+        codes = torch.zeros(1, num_codebooks, len(acoustic_codes), dtype=torch.long, device=device)
+        for t_idx, ac in enumerate(acoustic_codes):
             for r, v in enumerate(ac):
-                codes[0, r, t] = v
-
+                codes[0, r, t_idx] = v
         # ── Diagnostic harness (default-off, §8 retained-diag class) — fixed-codes
         # injection for op-level cross-engine (compiled vs sequential) codec diffs.
         # The backbone emits different codes per engine even at fixed seed, so a
         # plain fingerprint diff of the codec is confounded; dump once, then replay
         # IDENTICAL codes into both engines to isolate the codec compute divergence.
-        import os as _os_diag
         _dump_codes = _os_diag.environ.get("NBX_DUALAR_DUMP_CODES", "")
         _fixed_codes = _os_diag.environ.get("NBX_DUALAR_FIXED_CODES", "")
         if _dump_codes:
-            import numpy as _np_d
-            _np_d.save(_dump_codes, codes.detach().cpu().numpy())
+            np.save(_dump_codes, codes.detach().cpu().numpy())
             log.debug(f"   [diag] dumped codes {list(codes.shape)} -> {_dump_codes}")
         if _fixed_codes:
-            import numpy as _np_f
-            _arr = _np_f.load(_fixed_codes)
+            _arr = np.load(_fixed_codes)
             codes = torch.as_tensor(_arr, dtype=torch.long, device=device)
-            T = codes.shape[2]
-            acoustic_codes = [[int(codes[0, r, t]) for r in range(codes.shape[1])]
-                              for t in range(T)]
+            acoustic_codes = [[int(codes[0, r, t_i]) for r in range(codes.shape[1])] for t_i in range(codes.shape[2])]
             log.debug(f"   [diag] FIXED codes injected {list(codes.shape)} <- {_fixed_codes}")
-
         self._ensure_weights_loaded("codec.quantizer")
         q_exec = self.ctx.executors["codec.quantizer"]
         # codec.quantizer.decode is fully symbolic in the .nbx (born-at-source seq:
@@ -256,11 +224,9 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         log.debug(f"   [codec.quantizer] decode codes {list(codes.shape)} -> features {list(z.shape)}")
         _dump_z = _os_diag.environ.get("NBX_DUALAR_DUMP_Z", "")
         if _dump_z:
-            import numpy as _np_z
             _zc = z.detach().float().cpu().numpy()
-            _np_z.save(_dump_z, _zc)
-            log.debug(f"   [diag] z stats mean={_zc.mean():.5f} std={_zc.std():.5f} "
-                       f"absmax={abs(_zc).max():.5f} -> {_dump_z}")
+            np.save(_dump_z, _zc)
+            log.debug(f"   [diag] z stats mean={_zc.mean():.5f} std={_zc.std():.5f} absmax={abs(_zc).max():.5f} -> {_dump_z}")
         # Bind features as the decoder input. The topology reconcile wires the
         # decoder input via the connection `model.output_0 -> codec.decoder.x`
         # (the quantizer is inserted by this handler, so the decoder's InputResolver
@@ -274,7 +240,6 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         if not self.ctx.persistent_mode:
             self._unload_component_weights("codec.quantizer")
             release_flow_memory(device)
-
         # ── Step 4: codec.decoder (features -> waveform), single symbolic-seq pass ──
         # The DAC decoder is fully symbolic (unpad1d negative-end slice keeps the
         # upsampled length symbolic), so it runs the whole feature sequence at once —
@@ -290,10 +255,35 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 self._unload_component_weights(codec_name)
                 release_flow_memory(device)
 
+    @refuses_a_cloned_voice_without_its_clip
+    def execute(self) -> Dict[str, Any]:
+        """Execute DualAR pipeline."""
+        flow = self.ctx.pkg.topology.get("flow", {})
+        stages, defaults = flow.get("audio", {}).get("stages", []), self.ctx.pkg.defaults
+        if not stages:
+            raise RuntimeError("ZERO FALLBACK: dual_ar flow requires at least one stage.")
+        # ── Step 1: Tokenize text input ──
+        from neurobrix.pytorch.core.flow.audio_utils import postprocess_audio_output, preprocess_text_input
+        preprocess_text_input(self.ctx)
+        # ── Step 2: DualAR generation (slow backbone + fast/depth transformer) ──
+        # Per position: slow backbone -> semantic token + hidden; then the fast
+        # transformer (separate `model.fast` component) generates the N acoustic
+        # codebooks by re-forwarding the growing codebook context under a causal
+        # mask (mirror of vendor decode_one_token_ar, no KV cache). The N codes
+        # per position are dequantized (codec.quantizer.decode) into the features
+        # the codec decoder consumes. Replaces the old text-embedding shortcut
+        # that fed the codec garbage (the 689 Hz carrier-tone bug).
+        comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, im_end_id, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids = (
+            self._setup_dual_ar(stages, defaults)
+        )
+        acoustic_codes = self._run_dual_ar_loop(
+            comp_name, slow_exec, fast_exec, prompt_ids, n_rows, num_codebooks,
+            semantic_begin_id, im_end_id, max_tokens, temperature, top_p, defaults, device,
+        )
+        # ── Step 3 & 4: codes -> codec.quantizer.decode -> codec.decoder ──
+        self._dequantize_and_decode(stages, num_codebooks, acoustic_codes, device)
         # ── Step 5: Output waveform ──
-        from neurobrix.pytorch.core.flow.audio_utils import postprocess_audio_output
         postprocess_audio_output(self.ctx)
-
         return self._resolved_with_the_prefilled_ids(prompt_ids)
 
     def _try_chunked_forward(self, comp_name: str) -> bool:

@@ -55,32 +55,8 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             logits_source: lm_head | self
     """
 
-    def execute(self) -> Dict[str, Any]:
-        """Execute audio-LLM pipeline."""
-        flow = self.ctx.pkg.topology.get("flow", {})
-        audio_config = flow.get("audio", {})
-        stages = audio_config.get("stages", [])
-        defaults = self.ctx.pkg.defaults
-
-        # Separate stages by role
-        forward_stages = []
-        ar_stage = None
-        for s in stages:
-            if s.get("execution", "forward") == "autoregressive":
-                ar_stage = s
-            else:
-                forward_stages.append(s)
-
-        if ar_stage is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: audio_llm flow requires at least one 'autoregressive' stage."
-            )
-
-        # ── Step 1: Preprocess audio input ──
-        from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output, get_compute_dtype
-        preprocess_audio_input(self.ctx, audio_config, stages)
-
-        # ── Step 2: Forward stages (encoder, projector) ──
+    def _run_audio_forward_windows(self, audio_config: Dict[str, Any], forward_stages: List[Dict[str, Any]]) -> None:
+        """Run encoder/projector forward stages across audio windows and concatenate projector outputs."""
         # Long-form (D-AUDIOLLM-LONGFORM): `preprocess_audio_input` leaves
         # the recording's fixed 30 s windows on ctx._audio_windows; each
         # window runs the unchanged single-window stages in turn, and the
@@ -103,18 +79,15 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
                 if comp_name not in self.ctx.executors:
                     log.debug(f"   [{comp_name}] Skipped (not in executors)")
                     continue
-
                 log.debug(f"   [{comp_name}] Running forward pass...")
                 start = time.perf_counter()
                 self._ensure_weights_loaded(comp_name)
                 self._execute_component(comp_name, "forward", None)
                 elapsed = (time.perf_counter() - start) * 1000
                 log.debug(f"   [{comp_name}] Done in {elapsed:.0f}ms")
-
                 # Store output for downstream
                 self._store_output(comp_name)
                 self._reshape_output_for_connections(comp_name)
-
                 if not self.ctx.persistent_mode and _wi == len(_windows) - 1:
                     self._unload_component_weights(comp_name)
                     release_flow_memory(self.ctx.primary_device)
@@ -132,13 +105,15 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             log.debug(f"   [Audio] {len(_window_outputs)} windows → audio embeddings "
                        f"{tuple(_cat.shape)}")
 
-        # ── Step 3: Autoregressive LLM decode with audio embeddings ──
+    def _prepare_ar_decoder(self, ar_stage: Dict[str, Any], forward_stages: List[Dict[str, Any]], defaults: Dict[str, Any]):
+        """Resolve AR sampling bounds/contract, load LM weights, and build [prefix, audio, suffix] context."""
+        from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
+        from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler
+        from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS, sampler_config
+        from neurobrix.pytorch.core.flow.audio_utils import get_compute_dtype
         lm_name = ar_stage["component"]
         logits_source = ar_stage.get("logits_source", "lm_head")
-        dtype = get_compute_dtype(self.ctx)
-        device = self.ctx.primary_device
-
-        from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
+        dtype, device = get_compute_dtype(self.ctx), self.ctx.primary_device
         # The request's own budget first (global.max_tokens from the CLI /
         # serve request), the container default after — the mirror of the
         # autoregressive generator's resolver cascade (R30). A 600 s
@@ -155,76 +130,53 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > family file — core/module/sampling_contract.resolve_sampling); the request's --temperature and
         # --repetition-penalty are read, as every other decode reads them.
-        from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
-        from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "audio_llm (compiled)"))
         eos_token_id = defaults.get("eos_token_id")
         if eos_token_id is None:
             raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
-
         # Sampling-parameter contract: the sampler implements temperature, top-k, top-p and the repetition penalty;
         # anything else configured (min_p) is refused when asked, reported when inherited (core/module/sampling_contract).
-        from neurobrix.core.module.sampling_contract import (
-            enforce_sampling_support, SAMPLER_IMPLEMENTS)
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support(
-            "audio_llm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
-
+        enforce_sampling_support("audio_llm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
         self._ensure_weights_loaded(lm_name)
         embed_weight = self._get_embed_weight(lm_name)
-
         # Inject embed weight for weight-tied models
         if embed_weight is not None:
             executor = self.ctx.executors.get(lm_name)
-            if executor is not None and hasattr(executor, '_weights'):
-                dag = getattr(executor, '_dag', None)
-                if dag:
-                    tensors = dag.get("tensors", {})
-                    for tied_name in ("head.weight", "model.token_embed.weight"):
-                        if tied_name not in executor._weights and f"param::{tied_name}" in tensors:
-                            executor._weights[tied_name] = embed_weight
-
+            dag = getattr(executor, '_dag', None) if (executor is not None and hasattr(executor, '_weights')) else None
+            if dag:
+                tensors = dag.get("tensors", {})
+                for tied_name in ("head.weight", "model.token_embed.weight"):
+                    if tied_name not in executor._weights and f"param::{tied_name}" in tensors:
+                        executor._weights[tied_name] = embed_weight
         # Get audio embeddings from last forward stage
         audio_embeds = self._get_last_forward_output(forward_stages)
         if audio_embeds is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: Audio-LLM stage '{lm_name}' requires projected "
-                f"audio embeddings from forward stages, but none found."
-            )
+            raise RuntimeError(f"ZERO FALLBACK: Audio-LLM stage '{lm_name}' requires projected audio embeddings from forward stages, but none found.")
         if embed_weight is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: Audio-LLM stage '{lm_name}' requires embed_tokens weight."
-            )
-
+            raise RuntimeError(f"ZERO FALLBACK: Audio-LLM stage '{lm_name}' requires embed_tokens weight.")
         audio_embeds = audio_embeds.to(dtype=dtype)
         log.debug(f"   [{lm_name}] Audio-LLM mode: audio_embeds {audio_embeds.shape}")
-
         # Build prompt: prefix_embeds + audio_embeds + suffix_embeds
-        prefix_ids = defaults.get("stt_prefix_ids", [1])
-        suffix_ids = defaults.get("stt_suffix_ids", [])
-
-        # Every lookup in the table goes through `gather_rows`: gathered where
-        # the table lives (the host, under a `zero3` placement of the language
-        # model — granite-speech on a 16 GB card), delivered where the context
-        # lives. One rule for the prompt and for every decoded token.
-        def _embed(ids: List[int]) -> torch.Tensor:
-            return gather_rows(embed_weight, [ids],
-                               device=audio_embeds.device, dtype=dtype)
-
+        prefix_ids, suffix_ids = defaults.get("stt_prefix_ids", [1]), defaults.get("stt_suffix_ids", [])
         parts = []
         if prefix_ids:
-            parts.append(_embed(prefix_ids))
+            parts.append(gather_rows(embed_weight, [prefix_ids], device=audio_embeds.device, dtype=dtype))
         parts.append(audio_embeds)
         if suffix_ids:
-            parts.append(_embed(suffix_ids))
-
+            parts.append(gather_rows(embed_weight, [suffix_ids], device=audio_embeds.device, dtype=dtype))
         context_embeds = torch.cat(parts, dim=1) if len(parts) > 1 else audio_embeds
+        return lm_name, logits_source, dtype, device, max_tokens, sampler, eos_token_id, embed_weight, context_embeds
 
+    def _run_audio_ar_loop(self, lm_name: str, logits_source: str, embed_weight: torch.Tensor,
+                           context_embeds: torch.Tensor, sampler, max_tokens: int, eos_token_id: int, device, dtype) -> List[int]:
+        """Run KV-cached autoregressive decode loop over the audio-conditioned context."""
+        from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
+        from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
+        from neurobrix.pytorch.core.flow.decode_topk import log_topk
         log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()
         generated_ids: list = []
-
-        from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         for step in range(max_tokens):
             seq_len = context_embeds.shape[1]
@@ -233,22 +185,17 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             feed_embeds = _steps.feed(context_embeds, context_embeds[:, -1:])
             position_ids = torch.arange(seq_len - feed_embeds.shape[1], seq_len,
                                         dtype=torch.long, device=device).unsqueeze(0)
-
             self.ctx.variable_resolver.resolved["global.inputs_embeds"] = feed_embeds
             self.ctx.variable_resolver.resolved["inputs_embeds"] = feed_embeds
             self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids
             self.ctx.variable_resolver.resolved["position_ids"] = position_ids
-
             _steps.before_run()
             embed_weight = decoder_call(self.ctx, self._execute_component, lm_name, embed_weight, lambda: self._get_embed_weight(lm_name))
             _steps.after_run()
-
             output = self._get_component_output(lm_name)
             if output is None:
                 break
-
             logits = self._compute_logits(output, embed_weight, logits_source)
-            from neurobrix.pytorch.core.flow.decode_topk import log_topk
             log_topk(logits, step)
             next_token = sample_next_id(sampler, logits, generated_ids)
             generated_ids.append(next_token)
@@ -259,22 +206,42 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             decode_progress.record(step, len(generated_ids), next_token, _done or _stop)
             if next_token == eos_token_id or _stop:
                 break
-
+            # Every lookup in the table goes through `gather_rows`: gathered where
+            # the table lives (the host, under a `zero3` placement of the language
+            # model — granite-speech on a 16 GB card), delivered where the context
+            # lives. One rule for the prompt and for every decoded token.
             # Append new token embedding to context
-            context_embeds = torch.cat([context_embeds, _embed([next_token])], dim=1)
-
+            context_embeds = torch.cat([context_embeds, gather_rows(embed_weight, [[next_token]], device=context_embeds.device, dtype=dtype)], dim=1)
         elapsed = (time.perf_counter() - start) * 1000
         log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in {elapsed:.0f}ms")
+        return generated_ids
 
+    def execute(self) -> Dict[str, Any]:
+        """Execute audio-LLM pipeline."""
+        flow = self.ctx.pkg.topology.get("flow", {})
+        audio_config = flow.get("audio", {})
+        stages, defaults = audio_config.get("stages", []), self.ctx.pkg.defaults
+        # Separate stages by role
+        forward_stages = [s for s in stages if s.get("execution", "forward") != "autoregressive"]
+        ar_stage = next((s for s in stages if s.get("execution", "forward") == "autoregressive"), None)
+        if ar_stage is None:
+            raise RuntimeError("ZERO FALLBACK: audio_llm flow requires at least one 'autoregressive' stage.")
+        # ── Step 1: Preprocess audio input ──
+        from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output
+        preprocess_audio_input(self.ctx, audio_config, stages)
+        # ── Step 2: Forward stages (encoder, projector) ──
+        self._run_audio_forward_windows(audio_config, forward_stages)
+        # ── Step 3: Autoregressive LLM decode with audio embeddings ──
+        lm_name, logits_source, dtype, device, max_tokens, sampler, eos_token_id, embed_weight, context_embeds = (
+            self._prepare_ar_decoder(ar_stage, forward_stages, defaults)
+        )
+        generated_ids = self._run_audio_ar_loop(lm_name, logits_source, embed_weight, context_embeds, sampler, max_tokens, eos_token_id, device, dtype)
         self.ctx.variable_resolver.resolved["global.generated_token_ids"] = generated_ids
-
         if not self.ctx.persistent_mode:
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
-
         # ── Step 4: Decode tokens to text ──
         postprocess_text_output(self.ctx)
-
         return self.ctx.variable_resolver.resolve_all()
 
     # ─── Helpers ──────────────────────────────────────────────────────────────
