@@ -985,6 +985,409 @@
    },
    "excluded": []
   },
+  "(112, 128, True, True, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
+   "config": {
+    "kwargs": {
+     "BLOCK_SIZE_BATCH": 1
+    },
+    "num_warps": 1,
+    "num_stages": 2,
+    "num_ctas": 1,
+    "maxnreg": null
+   },
+   "proof": {
+    "date": "2026-12-10T02:58:24+00:00",
+    "engine_version": "0.7.11",
+    "backend": {
+     "triton": "3.8.0+git4a15f415.nbx1",
+     "name": "mps",
+     "backend_hash": "content-0c61dc742284af40"
+    },
+    "shape": [
+     112,
+     128,
+     true,
+     true,
+     true,
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32"
+    ],
+    "launches": 1,
+    "fp16_contract": false,
+    "launch_deviations": [
+     6.570975542822489e-08
+    ],
+    "deviation": 6.570975542822489e-08,
+    "tolerance": 0.0001,
+    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+    "machine": {
+     "platform": "macOS-27.2.1-arm64-arm-64bit",
+     "python": "3.12.0",
+     "hardware_profile": "auto-apple-m4-pro-18g",
+     "has_native_bf16": true,
+     "target": "mps-apple-m4-pro",
+     "device": {
+      "ordinal": 0,
+      "visible_devices": null,
+      "name": "Apple M4 Pro",
+      "memory_mb": 18186,
+      "unified": true
+     },
+     "clocks_mhz": null
+    },
+    "best_ms": 0.1556857510661164,
+    "second_ms": 0.1572990835937735,
+    "candidates": 32,
+    "accepted": 32,
+    "benched": 27,
+    "could_not_run": 0,
+    "seconds": {
+     "oracle": 0.0,
+     "runs": 0.597,
+     "bench": 19.633
+    },
+    "stability_witness": {
+     "open_ms": 3.089,
+     "close_ms": 3.144,
+     "drift": 0.0178,
+     "tolerance": 0.08,
+     "kernel": "matmul",
+     "shape": [
+      2048,
+      2048,
+      2048
+     ],
+     "chunk": 4,
+     "brackets": [
+      {
+       "what": "chunk 1 of 7",
+       "open_ms": 3.0732,
+       "close_ms": 3.069,
+       "drift": 0.0013,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 2 of 7",
+       "open_ms": 3.0659,
+       "close_ms": 3.0692,
+       "drift": 0.0011,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 3 of 7",
+       "open_ms": 3.0669,
+       "close_ms": 3.1801,
+       "drift": 0.0369,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 4 of 7",
+       "open_ms": 3.0806,
+       "close_ms": 3.0943,
+       "drift": 0.0044,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 5 of 7",
+       "open_ms": 3.0742,
+       "close_ms": 3.0911,
+       "drift": 0.0055,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 6 of 7",
+       "open_ms": 3.0661,
+       "close_ms": 3.0901,
+       "drift": 0.0078,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 7 of 7",
+       "open_ms": 3.0588,
+       "close_ms": 3.0782,
+       "drift": 0.0064,
+       "attempt": 1,
+       "contenders": 3
+      },
+      {
+       "what": "the final two",
+       "open_ms": 3.089,
+       "close_ms": 3.144,
+       "drift": 0.0178,
+       "attempt": 1,
+       "contenders": 2
+      }
+     ]
+    },
+    "built": {
+     "gpu": true,
+     "how": "no backend compilation fallback was raised during the certifying run",
+     "fallback": null
+    },
+    "bits_epoch": 1
+   },
+   "excluded": []
+  },
+  "(112, 512, False, False, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
+   "config": {
+    "kwargs": {
+     "BLOCK_SIZE_BATCH": 1
+    },
+    "num_warps": 1,
+    "num_stages": 2,
+    "num_ctas": 1,
+    "maxnreg": null
+   },
+   "proof": {
+    "date": "2026-12-10T02:58:44+00:00",
+    "engine_version": "0.7.11",
+    "backend": {
+     "triton": "3.8.0+git4a15f415.nbx1",
+     "name": "mps",
+     "backend_hash": "content-0c61dc742284af40"
+    },
+    "shape": [
+     112,
+     512,
+     false,
+     false,
+     true,
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32"
+    ],
+    "launches": 1,
+    "fp16_contract": false,
+    "launch_deviations": [
+     9.121505932440622e-08
+    ],
+    "deviation": 9.121505932440622e-08,
+    "tolerance": 0.0001,
+    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+    "machine": {
+     "platform": "macOS-27.2.1-arm64-arm-64bit",
+     "python": "3.12.0",
+     "hardware_profile": "auto-apple-m4-pro-18g",
+     "has_native_bf16": true,
+     "target": "mps-apple-m4-pro",
+     "device": {
+      "ordinal": 0,
+      "visible_devices": null,
+      "name": "Apple M4 Pro",
+      "memory_mb": 18186,
+      "unified": true
+     },
+     "clocks_mhz": null
+    },
+    "best_ms": 0.16267076648461323,
+    "second_ms": 0.1784878492209257,
+    "candidates": 16,
+    "accepted": 16,
+    "benched": 10,
+    "could_not_run": 0,
+    "seconds": {
+     "oracle": 0.0,
+     "runs": 0.401,
+     "bench": 7.877
+    },
+    "stability_witness": {
+     "open_ms": 3.0683,
+     "close_ms": 3.1251,
+     "drift": 0.0185,
+     "tolerance": 0.08,
+     "kernel": "matmul",
+     "shape": [
+      2048,
+      2048,
+      2048
+     ],
+     "chunk": 4,
+     "brackets": [
+      {
+       "what": "chunk 1 of 3",
+       "open_ms": 3.0832,
+       "close_ms": 3.0824,
+       "drift": 0.0003,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 2 of 3",
+       "open_ms": 3.0902,
+       "close_ms": 3.101,
+       "drift": 0.0035,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 3 of 3",
+       "open_ms": 3.0638,
+       "close_ms": 3.0763,
+       "drift": 0.0041,
+       "attempt": 1,
+       "contenders": 2
+      },
+      {
+       "what": "the final two",
+       "open_ms": 3.0683,
+       "close_ms": 3.1251,
+       "drift": 0.0185,
+       "attempt": 1,
+       "contenders": 2
+      }
+     ]
+    },
+    "built": {
+     "gpu": true,
+     "how": "no backend compilation fallback was raised during the certifying run",
+     "fallback": null
+    },
+    "bits_epoch": 1
+   },
+   "excluded": []
+  },
+  "(112, 512, True, True, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
+   "config": {
+    "kwargs": {
+     "BLOCK_SIZE_BATCH": 1
+    },
+    "num_warps": 1,
+    "num_stages": 2,
+    "num_ctas": 1,
+    "maxnreg": null
+   },
+   "proof": {
+    "date": "2026-12-10T02:58:35+00:00",
+    "engine_version": "0.7.11",
+    "backend": {
+     "triton": "3.8.0+git4a15f415.nbx1",
+     "name": "mps",
+     "backend_hash": "content-0c61dc742284af40"
+    },
+    "shape": [
+     112,
+     512,
+     true,
+     true,
+     true,
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32"
+    ],
+    "launches": 1,
+    "fp16_contract": false,
+    "launch_deviations": [
+     1.1305073270301743e-07
+    ],
+    "deviation": 1.1305073270301743e-07,
+    "tolerance": 0.0001,
+    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+    "machine": {
+     "platform": "macOS-27.2.1-arm64-arm-64bit",
+     "python": "3.12.0",
+     "hardware_profile": "auto-apple-m4-pro-18g",
+     "has_native_bf16": true,
+     "target": "mps-apple-m4-pro",
+     "device": {
+      "ordinal": 0,
+      "visible_devices": null,
+      "name": "Apple M4 Pro",
+      "memory_mb": 18186,
+      "unified": true
+     },
+     "clocks_mhz": null
+    },
+    "best_ms": 0.17122509682075285,
+    "second_ms": 0.17762359060748104,
+    "candidates": 16,
+    "accepted": 16,
+    "benched": 15,
+    "could_not_run": 0,
+    "seconds": {
+     "oracle": 0.0,
+     "runs": 0.414,
+     "bench": 11.034
+    },
+    "stability_witness": {
+     "open_ms": 3.0716,
+     "close_ms": 3.1358,
+     "drift": 0.0209,
+     "tolerance": 0.08,
+     "kernel": "matmul",
+     "shape": [
+      2048,
+      2048,
+      2048
+     ],
+     "chunk": 4,
+     "brackets": [
+      {
+       "what": "chunk 1 of 4",
+       "open_ms": 3.1097,
+       "close_ms": 3.0714,
+       "drift": 0.0123,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 2 of 4",
+       "open_ms": 3.0604,
+       "close_ms": 3.0873,
+       "drift": 0.0088,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 3 of 4",
+       "open_ms": 3.0739,
+       "close_ms": 3.0742,
+       "drift": 0.0001,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 4 of 4",
+       "open_ms": 3.0658,
+       "close_ms": 3.0761,
+       "drift": 0.0034,
+       "attempt": 1,
+       "contenders": 3
+      },
+      {
+       "what": "the final two",
+       "open_ms": 3.0716,
+       "close_ms": 3.1358,
+       "drift": 0.0209,
+       "attempt": 1,
+       "contenders": 2
+      }
+     ]
+    },
+    "built": {
+     "gpu": true,
+     "how": "no backend compilation fallback was raised during the certifying run",
+     "fallback": null
+    },
+    "bits_epoch": 1
+   },
+   "excluded": []
+  },
   "(114688, 256, True, True, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
    "config": {
     "kwargs": {
@@ -4504,6 +4907,119 @@
      ]
     },
     "reproven_from": "bits epoch none (triton 3.8.0+git4a15f415.nbx1 mps content-0c61)",
+    "built": {
+     "gpu": true,
+     "how": "no backend compilation fallback was raised during the certifying run",
+     "fallback": null
+    },
+    "bits_epoch": 1
+   },
+   "excluded": []
+  },
+  "(1664, 4096, False, False, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
+   "config": {
+    "kwargs": {
+     "BLOCK_SIZE_BATCH": 1
+    },
+    "num_warps": 4,
+    "num_stages": 2,
+    "num_ctas": 1,
+    "maxnreg": null
+   },
+   "proof": {
+    "date": "2026-11-28T16:08:17+00:00",
+    "engine_version": "0.6.17",
+    "backend": {
+     "triton": "3.8.0+git4a15f415.nbx1",
+     "name": "mps",
+     "backend_hash": "content-0c61dc742284af40"
+    },
+    "shape": [
+     1664,
+     4096,
+     false,
+     false,
+     true,
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32"
+    ],
+    "launches": 1,
+    "fp16_contract": false,
+    "launch_deviations": [
+     1.263854635348799e-07
+    ],
+    "deviation": 1.263854635348799e-07,
+    "tolerance": 0.0001,
+    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+    "machine": {
+     "platform": "macOS-27.2.1-arm64-arm-64bit",
+     "python": "3.12.0",
+     "hardware_profile": "auto-apple-m4-pro-18g",
+     "has_native_bf16": true,
+     "target": "mps-apple-m4-pro",
+     "device": {
+      "ordinal": 0,
+      "visible_devices": null,
+      "name": "Apple M4 Pro",
+      "memory_mb": 18186,
+      "unified": true
+     },
+     "clocks_mhz": null
+    },
+    "best_ms": 0.42904131627473674,
+    "second_ms": 0.43335433907745297,
+    "candidates": 8,
+    "accepted": 8,
+    "benched": 5,
+    "could_not_run": 0,
+    "seconds": {
+     "oracle": 0.024,
+     "runs": 2.604,
+     "bench": 2.033
+    },
+    "stability_witness": {
+     "open_ms": 3.0784,
+     "close_ms": 3.0646,
+     "drift": 0.0045,
+     "tolerance": 0.08,
+     "kernel": "matmul",
+     "shape": [
+      2048,
+      2048,
+      2048
+     ],
+     "chunk": 4,
+     "brackets": [
+      {
+       "what": "chunk 1 of 2",
+       "open_ms": 3.2376,
+       "close_ms": 3.1735,
+       "drift": 0.0198,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 2 of 2",
+       "open_ms": 3.2104,
+       "close_ms": 3.3374,
+       "drift": 0.0396,
+       "attempt": 1,
+       "contenders": 1
+      },
+      {
+       "what": "the final two",
+       "open_ms": 3.0784,
+       "close_ms": 3.0646,
+       "drift": 0.0045,
+       "attempt": 1,
+       "contenders": 2
+      }
+     ]
+    },
     "built": {
      "gpu": true,
      "how": "no backend compilation fallback was raised during the certifying run",
@@ -31953,6 +32469,119 @@
    },
    "excluded": []
   },
+  "(8704, 4096, False, False, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
+   "config": {
+    "kwargs": {
+     "BLOCK_SIZE_BATCH": 1
+    },
+    "num_warps": 4,
+    "num_stages": 2,
+    "num_ctas": 1,
+    "maxnreg": null
+   },
+   "proof": {
+    "date": "2026-11-28T16:08:21+00:00",
+    "engine_version": "0.6.17",
+    "backend": {
+     "triton": "3.8.0+git4a15f415.nbx1",
+     "name": "mps",
+     "backend_hash": "content-0c61dc742284af40"
+    },
+    "shape": [
+     8704,
+     4096,
+     false,
+     false,
+     true,
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32",
+     "fp32"
+    ],
+    "launches": 1,
+    "fp16_contract": false,
+    "launch_deviations": [
+     1.2478013305197732e-07
+    ],
+    "deviation": 1.2478013305197732e-07,
+    "tolerance": 0.0001,
+    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+    "machine": {
+     "platform": "macOS-27.2.1-arm64-arm-64bit",
+     "python": "3.12.0",
+     "hardware_profile": "auto-apple-m4-pro-18g",
+     "has_native_bf16": true,
+     "target": "mps-apple-m4-pro",
+     "device": {
+      "ordinal": 0,
+      "visible_devices": null,
+      "name": "Apple M4 Pro",
+      "memory_mb": 18186,
+      "unified": true
+     },
+     "clocks_mhz": null
+    },
+    "best_ms": 1.5149568977027104,
+    "second_ms": 1.5187370818236778,
+    "candidates": 8,
+    "accepted": 8,
+    "benched": 6,
+    "could_not_run": 0,
+    "seconds": {
+     "oracle": 0.12,
+     "runs": 1.923,
+     "bench": 1.502
+    },
+    "stability_witness": {
+     "open_ms": 3.1748,
+     "close_ms": 3.1125,
+     "drift": 0.0196,
+     "tolerance": 0.08,
+     "kernel": "matmul",
+     "shape": [
+      2048,
+      2048,
+      2048
+     ],
+     "chunk": 4,
+     "brackets": [
+      {
+       "what": "chunk 1 of 2",
+       "open_ms": 3.1943,
+       "close_ms": 3.0904,
+       "drift": 0.0325,
+       "attempt": 1,
+       "contenders": 4
+      },
+      {
+       "what": "chunk 2 of 2",
+       "open_ms": 3.0587,
+       "close_ms": 3.1236,
+       "drift": 0.0212,
+       "attempt": 1,
+       "contenders": 2
+      },
+      {
+       "what": "the final two",
+       "open_ms": 3.1748,
+       "close_ms": 3.1125,
+       "drift": 0.0196,
+       "attempt": 1,
+       "contenders": 2
+      }
+     ]
+    },
+    "built": {
+     "gpu": true,
+     "how": "no backend compilation fallback was raised during the certifying run",
+     "fallback": null
+    },
+    "bits_epoch": 1
+   },
+   "excluded": []
+  },
   "(896, 1024, True, True, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
    "config": {
     "kwargs": {
@@ -34100,232 +34729,6 @@
      ]
     },
     "reproven_from": "bits epoch none (triton 3.8.0+git4a15f415.nbx1 mps content-0c61)",
-    "built": {
-     "gpu": true,
-     "how": "no backend compilation fallback was raised during the certifying run",
-     "fallback": null
-    },
-    "bits_epoch": 1
-   },
-   "excluded": []
-  },
-  "(1664, 4096, False, False, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
-   "config": {
-    "kwargs": {
-     "BLOCK_SIZE_BATCH": 1
-    },
-    "num_warps": 4,
-    "num_stages": 2,
-    "num_ctas": 1,
-    "maxnreg": null
-   },
-   "proof": {
-    "date": "2026-11-28T16:08:17+00:00",
-    "engine_version": "0.6.17",
-    "backend": {
-     "triton": "3.8.0+git4a15f415.nbx1",
-     "name": "mps",
-     "backend_hash": "content-0c61dc742284af40"
-    },
-    "shape": [
-     1664,
-     4096,
-     false,
-     false,
-     true,
-     "fp32",
-     "fp32",
-     "fp32",
-     "fp32",
-     "fp32",
-     "fp32"
-    ],
-    "launches": 1,
-    "fp16_contract": false,
-    "launch_deviations": [
-     1.263854635348799e-07
-    ],
-    "deviation": 1.263854635348799e-07,
-    "tolerance": 0.0001,
-    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
-    "machine": {
-     "platform": "macOS-27.2.1-arm64-arm-64bit",
-     "python": "3.12.0",
-     "hardware_profile": "auto-apple-m4-pro-18g",
-     "has_native_bf16": true,
-     "target": "mps-apple-m4-pro",
-     "device": {
-      "ordinal": 0,
-      "visible_devices": null,
-      "name": "Apple M4 Pro",
-      "memory_mb": 18186,
-      "unified": true
-     },
-     "clocks_mhz": null
-    },
-    "best_ms": 0.42904131627473674,
-    "second_ms": 0.43335433907745297,
-    "candidates": 8,
-    "accepted": 8,
-    "benched": 5,
-    "could_not_run": 0,
-    "seconds": {
-     "oracle": 0.024,
-     "runs": 2.604,
-     "bench": 2.033
-    },
-    "stability_witness": {
-     "open_ms": 3.0784,
-     "close_ms": 3.0646,
-     "drift": 0.0045,
-     "tolerance": 0.08,
-     "kernel": "matmul",
-     "shape": [
-      2048,
-      2048,
-      2048
-     ],
-     "chunk": 4,
-     "brackets": [
-      {
-       "what": "chunk 1 of 2",
-       "open_ms": 3.2376,
-       "close_ms": 3.1735,
-       "drift": 0.0198,
-       "attempt": 1,
-       "contenders": 4
-      },
-      {
-       "what": "chunk 2 of 2",
-       "open_ms": 3.2104,
-       "close_ms": 3.3374,
-       "drift": 0.0396,
-       "attempt": 1,
-       "contenders": 1
-      },
-      {
-       "what": "the final two",
-       "open_ms": 3.0784,
-       "close_ms": 3.0646,
-       "drift": 0.0045,
-       "attempt": 1,
-       "contenders": 2
-      }
-     ]
-    },
-    "built": {
-     "gpu": true,
-     "how": "no backend compilation fallback was raised during the certifying run",
-     "fallback": null
-    },
-    "bits_epoch": 1
-   },
-   "excluded": []
-  },
-  "(8704, 4096, False, False, True, 'fp32', 'fp32', 'fp32', 'fp32', 'fp32', 'fp32')": {
-   "config": {
-    "kwargs": {
-     "BLOCK_SIZE_BATCH": 1
-    },
-    "num_warps": 4,
-    "num_stages": 2,
-    "num_ctas": 1,
-    "maxnreg": null
-   },
-   "proof": {
-    "date": "2026-11-28T16:08:21+00:00",
-    "engine_version": "0.6.17",
-    "backend": {
-     "triton": "3.8.0+git4a15f415.nbx1",
-     "name": "mps",
-     "backend_hash": "content-0c61dc742284af40"
-    },
-    "shape": [
-     8704,
-     4096,
-     false,
-     false,
-     true,
-     "fp32",
-     "fp32",
-     "fp32",
-     "fp32",
-     "fp32",
-     "fp32"
-    ],
-    "launches": 1,
-    "fp16_contract": false,
-    "launch_deviations": [
-     1.2478013305197732e-07
-    ],
-    "deviation": 1.2478013305197732e-07,
-    "tolerance": 0.0001,
-    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
-    "machine": {
-     "platform": "macOS-27.2.1-arm64-arm-64bit",
-     "python": "3.12.0",
-     "hardware_profile": "auto-apple-m4-pro-18g",
-     "has_native_bf16": true,
-     "target": "mps-apple-m4-pro",
-     "device": {
-      "ordinal": 0,
-      "visible_devices": null,
-      "name": "Apple M4 Pro",
-      "memory_mb": 18186,
-      "unified": true
-     },
-     "clocks_mhz": null
-    },
-    "best_ms": 1.5149568977027104,
-    "second_ms": 1.5187370818236778,
-    "candidates": 8,
-    "accepted": 8,
-    "benched": 6,
-    "could_not_run": 0,
-    "seconds": {
-     "oracle": 0.12,
-     "runs": 1.923,
-     "bench": 1.502
-    },
-    "stability_witness": {
-     "open_ms": 3.1748,
-     "close_ms": 3.1125,
-     "drift": 0.0196,
-     "tolerance": 0.08,
-     "kernel": "matmul",
-     "shape": [
-      2048,
-      2048,
-      2048
-     ],
-     "chunk": 4,
-     "brackets": [
-      {
-       "what": "chunk 1 of 2",
-       "open_ms": 3.1943,
-       "close_ms": 3.0904,
-       "drift": 0.0325,
-       "attempt": 1,
-       "contenders": 4
-      },
-      {
-       "what": "chunk 2 of 2",
-       "open_ms": 3.0587,
-       "close_ms": 3.1236,
-       "drift": 0.0212,
-       "attempt": 1,
-       "contenders": 2
-      },
-      {
-       "what": "the final two",
-       "open_ms": 3.1748,
-       "close_ms": 3.1125,
-       "drift": 0.0196,
-       "attempt": 1,
-       "contenders": 2
-      }
-     ]
-    },
     "built": {
      "gpu": true,
      "how": "no backend compilation fallback was raised during the certifying run",
