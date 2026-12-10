@@ -28,8 +28,7 @@ def device_and_dtype(inputs: dict) -> Tuple[Any, Any]:
     for val in inputs.values():
         if isinstance(val, Tensor):
             dev = val.device
-            idx = dev.index if dev is not None else None
-            return (f"cuda:{idx}" if idx is not None else None), val.dtype.name
+            return (str(dev) if dev is not None else None), val.dtype.name
         if is_torch_input(val):
             return str(val.device), str(val.dtype)
     return None, None

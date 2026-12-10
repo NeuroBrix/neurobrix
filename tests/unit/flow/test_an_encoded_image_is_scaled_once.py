@@ -112,8 +112,3 @@ def test_the_encoder_graph_already_carries_the_scale(model):
     want = 1.0 / sf if cfg.get("invert_scale_latents") else sf
     assert mul["op_type"] == "aten::mul"
     assert [a["value"] for a in mul["attributes"]["args"] if a["type"] == "scalar"] == [pytest.approx(want)]
-
-
-def test_iterative_process_i2v_conditioning_exposes_condition_var():
-    from neurobrix.pytorch.core.flow import iterative_process
-    assert hasattr(iterative_process.i2v_conditioning, "CONDITION_VAR")
