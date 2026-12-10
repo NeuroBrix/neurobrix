@@ -326,7 +326,8 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
         # Handles multimodal pooling (e.g., audio_tower [B,T,1280] -> MMP [B,T/4,5120])
         self._reshape_output_for_connections(comp_name)
 
-        if not self.ctx.persistent_mode and self.ctx.plan.loading_mode != "eager":
+        if not self.ctx.persistent_mode and (
+                self.ctx.plan.loading_mode != "eager" or comp_name in self.ctx.plan.transient_components):
             self._unload_component_weights(comp_name)
 
     # ─────────────────────────────────────────────────────────────
