@@ -46,9 +46,7 @@ def test_the_common_module_forwards_to_the_pytorch_branch_alone(rel):
     tree = ast.parse((SRC / rel).read_text(encoding="utf-8"))
     calls = [n.value for n in tree.body if isinstance(n, ast.Assign)
              and any(isinstance(t, ast.Name) and t.id == "__getattr__" for t in n.targets)]
-    assert len(calls) == 1 and isinstance(calls[0], ast.Call), f"{rel}: no module __getattr__ forward"
-    sides = [k.value.value for k in calls[0].keywords if k.arg == "fixed_side"]
-    assert sides == ["pytorch"], f"{rel}: its forward follows the running branch ({ast.unparse(calls[0])})"
+    assert calls == [], f"{rel}: still holds __getattr__ forward scaffold ({ast.unparse(calls[0])})"
 
 
 def test_the_triton_executor_builds_triton_handlers_alone():

@@ -55,7 +55,7 @@ def _expected(lat):
 @pytest.mark.parametrize("invert", [False, True])
 def test_the_compiled_condition_is_the_encoders_output_padded(tmp_path, invert):
     torch = pytest.importorskip("torch")
-    import neurobrix.core.runtime.resolution.i2v_conditioning as compiled_i2v
+    import neurobrix.pytorch.core.runtime.resolution.i2v_conditioning as compiled_i2v
     ctx = _ctx(tmp_path, invert)
     lat = _latent()
     ctx.variable_resolver.resolved["vae_encoder.output_0"] = torch.from_numpy(lat)

@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("torch")
 import torch
 
-from neurobrix.core.flow.audio_llm import project_on_table
+from neurobrix.pytorch.core.flow.audio_llm import project_on_table
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 
 

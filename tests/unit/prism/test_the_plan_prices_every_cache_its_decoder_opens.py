@@ -134,7 +134,7 @@ def test_both_sessions_refuse_a_plan_without_the_cache():
     without a cache is refused by name in both engines now."""
     import pytest
     from types import SimpleNamespace
-    from neurobrix.core.module.cache.factory import StateCacheFactory
+    from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
     from neurobrix.triton.flow.autoregressive import session_kv_params
     lmc = {"num_layers": 2, "num_heads": 2, "hidden_size": 16}
     with pytest.raises(RuntimeError, match="no KV cache"):

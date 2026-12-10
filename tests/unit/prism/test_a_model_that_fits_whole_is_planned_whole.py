@@ -259,7 +259,7 @@ def test_the_phases_are_the_release_order_the_handlers_have():
     """The door that turns red when a handler changes what it releases, and when: `RESIDENT_PHASES`
     is a reading of two `execute` bodies, and nothing else ties it to them."""
     import inspect
-    from neurobrix.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
     from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
     triton = inspect.getsource(TritonAutoregressiveHandler.execute)
     image = triton.index("if is_image:")

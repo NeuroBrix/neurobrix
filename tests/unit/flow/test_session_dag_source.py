@@ -8,7 +8,6 @@ Why it matters: the 30B MoE graph.json is 244 MB (4 s to parse); re-read
 per request it was 8.3 s of the 44.7 s serve TTFT at 8.3k context.
 """
 import json
-from pathlib import Path
 
 import pytest
 
@@ -57,5 +56,5 @@ def test_flow_registry_still_binds_the_handler_classes():
     between a decorator and its class silently re-binds the registry key to
     the helper (caught by the doctrine review, 2026-09-03)."""
     from neurobrix.core.flow import FLOW_REGISTRY
-    from neurobrix.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
     assert FLOW_REGISTRY["autoregressive_generation"] is AutoregressiveHandler
