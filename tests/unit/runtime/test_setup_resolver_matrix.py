@@ -262,7 +262,7 @@ def test_cache_is_read_unless_force_detect(tmp_path, monkeypatch):
 
 def test_b3_cuda_arch_runnable_same_major_minor_ge_and_ptx():
     """B3: sm_89 runs on sm_86, sm_61 runs on sm_60, sm_120 runs on compute_90/sm_90+PTX; sm_70 does not run on sm_75."""
-    from neurobrix.cli.commands.setup import cuda_arch_runnable
+    from neurobrix.core.runtime.setup_resolver import cuda_arch_runnable
     assert cuda_arch_runnable("sm_89", ["sm_75", "sm_80", "sm_86", "sm_90"]) is True
     assert cuda_arch_runnable("sm_61", ["sm_50", "sm_60", "sm_70"]) is True
     assert cuda_arch_runnable("sm_120", ["sm_80", "sm_90", "compute_90"]) is True
