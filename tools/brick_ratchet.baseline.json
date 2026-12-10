@@ -783,7 +783,7 @@
     2
    ],
    "src/neurobrix/triton/flow/tts_llm.py::TritonTTSLLMEngine.execute": [
-    275,
+    274,
     5
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._build_masked_splice_ids": [
@@ -911,7 +911,7 @@
     3
    ],
    "src/neurobrix/triton/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
-    372,
+    355,
     5
    ],
    "src/neurobrix/triton/prism/runtime_widths.py::runtime_dtypes": [
@@ -923,7 +923,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._compute_memory": [
-    241,
+    236,
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._detect_op_level_tiling_pairs": [
@@ -935,7 +935,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._estimate_times": [
-    94,
+    69,
     6
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._fail_error": [
@@ -1109,7 +1109,7 @@
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
    "src/neurobrix/pytorch/prism/solver.py": 5939,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6094,
+   "src/neurobrix/triton/prism/solver.py": 6069,
    "src/neurobrix/triton/sequence.py": 2383
   },
   "mute": [

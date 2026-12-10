@@ -255,8 +255,17 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         # Eager strategy (single_gpu) guarantees concurrent weight residency in VRAM;
         # lazy strategies unload via _unload_component_weights (which already releases
         # flow memory in executor.py, so a second release_flow_memory() is redundant).
-        if not self.ctx.persistent_mode and self.ctx.plan.loading_mode != "eager":
+        if self._should_unload_component(comp_name):
             self._unload_component_weights(comp_name)
+
+    def _should_unload_component(self, comp_name: str) -> bool:
+        """Return True when component weights should be unloaded after execution."""
+        if self.ctx.persistent_mode:
+            return False
+        return (
+            self.ctx.plan.loading_mode != "eager"
+            or comp_name in self.ctx.plan.transient_components
+        )
 
     def _try_chunked_forward(self, comp_name: str) -> bool:
         """Run a fixed-length decoder in build-length chunks (triton-pure mirror of
