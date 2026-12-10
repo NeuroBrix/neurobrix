@@ -1130,8 +1130,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             return
 
         if not force:
-            loading_mode = getattr(self.ctx.plan, 'loading_mode', 'lazy')
-            if loading_mode == "eager":
+            _plan = self.ctx.plan
+            if _plan.loading_mode == "eager" and comp_name not in _plan.transient_components:
                 return
 
         # Through the engine executor's own brick — the strategy's uninstall FIRST (a zero3 ratchet
