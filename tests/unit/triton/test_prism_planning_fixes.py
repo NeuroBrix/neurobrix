@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from neurobrix.triton.prism.solver import ComponentMemory, DeviceState, PrismSolver
-from neurobrix.triton.prism.time_estimate import DeviceFacts, execution_order_for, link_seconds
+from neurobrix.triton.prism.time_estimate import execution_order_for, link_seconds
 from neurobrix.triton.prism.work import Work, component_work
 
 
@@ -160,8 +160,6 @@ def test_link_seconds_follows_flow_execution_order():
     sec_dict = link_seconds("component_placement", allocs, works, uses, links)
     assert sec_flow == 2.0
     assert sec_dict == 4.0
-
-
 
 
 def test_build_estimate_works_and_estimate_times_arity():
