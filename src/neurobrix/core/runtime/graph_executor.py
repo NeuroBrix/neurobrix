@@ -1084,22 +1084,21 @@ class GraphExecutor:
         # concatenating the group's constant weights once at bind and
         # reading column bands of one wider mm. Runs AFTER cse so the
         # sibling sources are already canonicalised.
-        if os.environ.get("NBX_OPTIM_FUSION_HORIZONTAL") == "1":
-            from neurobrix.core.optim.passes.fusion_horizontal import (
-                PLAN_KEY as _FH_KEY, apply_fusion_horizontal,
-                plan_fusion_horizontal)
-            _fh_plan = plan_fusion_horizontal(self._dag)
-            if _fh_plan:
-                # Unlike the annotate-only passes, this one REWRITES the
-                # shared dag with ordinary ATen ops (cat + one wider mm +
-                # column-band slices), so both engines execute it through
-                # machinery they already have — no new kernel, no
-                # per-engine lowering to keep in sync.
-                _fh_removed = apply_fusion_horizontal(self._dag, _fh_plan)
-                self._dag[_FH_KEY] = _fh_plan
-                _log.debug(f"[Optim] fusion_horizontal: {_fh_plan['n_groups']} "
-                           f"sibling-matmul groups, {_fh_removed} launches "
-                           f"removed ({self._component_name})")
+        # fusion_vertical (Phase 3): OPT-IN (NBX_OPTIM_FUSION_VERTICAL=1)
+        # until its full-zoo byte gate passes. Planner only annotates
+        # (dag["_optim_fusion_vertical"]); the triton engine lowers at
+        # compile Phase -0.28, the compiled engine ignores (D2-legit),
+        # sequential paths are oracles and never lower annotations.
+        # Planning vertical fusion here (before const_fold planning) is
+        # free because neither planner reads the other's annotation
+        # (const_fold.py does not read _optim_fusion_vertical and
+        # plan_fusion_vertical does not read _optim_const_fold), and at
+        # compile the triton emitter lowers on the live ops after the
+        # const_fold partition is extracted.
+        from neurobrix.core.fusion import FusionEngine
+        _fp = FusionEngine().plan(self._dag)
+        if _fp.applied_horizontal_removed or _fp.horizontal_groups or _fp.vertical_groups:
+            _log.debug(f"[FusionEngine] h={_fp.horizontal_groups} removed={_fp.applied_horizontal_removed} v={_fp.vertical_groups} ({self._component_name})")
 
         # OptimizationEngine hook (Phase 2, scoping doc D1): THE choke
         # point where passes annotate the ONE in-memory graph all four
@@ -1123,21 +1122,6 @@ class GraphExecutor:
         # State engine step 4: the inputs the container declares invariant for this component (topology.json `state`,
         # kind `invariant`), stamped on the dag for both engines' sequences to plan from at compile.
         self._stamp_invariant_inputs()
-
-        # fusion_vertical (Phase 3): OPT-IN (NBX_OPTIM_FUSION_VERTICAL=1)
-        # until its full-zoo byte gate passes. Planner only annotates
-        # (dag["_optim_fusion_vertical"]); the triton engine lowers at
-        # compile Phase -0.28, the compiled engine ignores (D2-legit),
-        # sequential paths are oracles and never lower annotations.
-        if os.environ.get("NBX_OPTIM_FUSION_VERTICAL") == "1":
-            from neurobrix.core.optim.passes.fusion_vertical import (
-                PLAN_KEY as _FV_KEY, plan_fusion_vertical)
-            _fv_plan = plan_fusion_vertical(self._dag)
-            if _fv_plan:
-                self._dag[_FV_KEY] = _fv_plan
-                _log.debug(f"[Optim] fusion_vertical: "
-                           f"{len(_fv_plan['groups'])} matmul+epilogue "
-                           f"groups planned ({self._component_name})")
 
         # dead_code (Phase 3, rung 4): OPT-IN (NBX_OPTIM_DEAD_CODE=1).
         # The ENGINE-side counterpart of R19's build-side prune, and not
