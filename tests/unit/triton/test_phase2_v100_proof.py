@@ -113,12 +113,15 @@ def test_v100_unseeded_rng_replay_draws_distinct_noise(monkeypatch):
     }
     seq = TritonSequence(dag, device_idx=0, compute_dtype=DType.float16, stores_fp64=True)
     seq.compile()
-    assert replay.signature(seq) is not None
+    sig = replay.signature(seq)
+    assert sig is not None
 
+    # Drive MEASURE -> RECORD -> VERIFY -> REPLAY x2
     draws = []
-    for _ in range(3):
+    for _ in range(5):
         if not replay.maybe_run(seq, False, lambda: seq.run()):
             seq.run()
         draws.append(seq._arena[seq._tid_to_slot["out"]].to_numpy().copy())
 
-    assert not np.array_equal(draws[1], draws[2])
+    assert isinstance(seq._replay_plans[sig], replay.FrozenPlan)
+    assert not np.array_equal(draws[-2], draws[-1])

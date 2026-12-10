@@ -55,3 +55,19 @@ def test_vertical_unary_relu_tanh_sigmoid_and_lowering():
         assert drops == {"ep"} and rewire == {"e": "m"}
         assert dag["ops"]["mm"]["op_type"] == "custom::mm_epilogue"
         assert dag["ops"]["mm"]["attributes"]["kwargs"]["epilogue"]["value"] == name
+
+
+def test_sync_verify_rng_aligns_seed_for_nondet_only(monkeypatch):
+    import nbxtensor
+    seen = []
+    monkeypatch.setattr(nbxtensor, "manual_seed", lambda seed, device=None: seen.append((seed, device)))
+
+    det_seq = SimpleNamespace(device_idx=0, _replay_has_nondet=False)
+    assert replay._sync_verify_rng(det_seq) is None
+    assert seen == []
+
+    rng_seq = SimpleNamespace(device_idx=1, _replay_has_nondet=True)
+    chosen = replay._sync_verify_rng(rng_seq)
+    assert isinstance(chosen, int)
+    replay._sync_verify_rng(rng_seq, chosen)
+    assert seen == [(chosen, 1), (chosen, 1)]
