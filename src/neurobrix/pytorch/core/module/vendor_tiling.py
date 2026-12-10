@@ -41,7 +41,7 @@ def _ramp_tensor(
     """Return a broadcastable 1D linear ramp along `axis` in `calc_dtype` (opmath precision)."""
     w = torch.arange(0, n, device=device, dtype=calc_dtype) / float(n)
     if not rising:
-        w = (1.0 - w) if calc_dtype == torch.float64 else (torch.tensor(1.0, dtype=calc_dtype, device=device) - w)
+        w = 1.0 - w
     shape = [1] * rank
     shape[axis] = n
     return w.reshape(shape)
@@ -51,11 +51,14 @@ def _blend_edge(prev_tile: torch.Tensor, tile: torch.Tensor, rank: int, axis: in
     """Blend the leading `extent` slices of `tile` along `axis` with the trailing `extent` slices of `prev_tile`."""
     if extent <= 0:
         return
-    w = _ramp_tensor(extent, True, rank, axis, tile.device, calc_dtype=torch.float64)
+    op = torch.float64 if tile.dtype == torch.float64 else torch.float32
+    w64 = _ramp_tensor(extent, True, rank, axis, tile.device, calc_dtype=torch.float64)
+    wa = (1.0 - w64).to(op)
+    wb = w64.to(op)
     dst = at(rank, axis, slice(0, extent))
     src_start = int(prev_tile.shape[axis]) - extent
     src = at(rank, axis, slice(src_start, int(prev_tile.shape[axis])))
-    tile[dst] = (prev_tile[src] * (1.0 - w)).to(tile.dtype) + (tile[dst] * w).to(tile.dtype)
+    tile[dst] = (prev_tile[src].to(op) * wa).to(tile.dtype) + (tile[dst].to(op) * wb).to(tile.dtype)
 
 
 def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:

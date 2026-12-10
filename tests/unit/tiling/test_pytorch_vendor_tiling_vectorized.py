@@ -83,14 +83,14 @@ def _pixel_loop_mask_sum(x: torch.Tensor, decl: dict, run_tile) -> torch.Tensor:
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16, torch.float64])
-@pytest.mark.parametrize("shape", [(1, 3, 12, 14), (2, 4, 15, 13)])
-def test_pytorch_ramp_crop_bit_exact_vs_pixel_loop(dtype, shape):
+@pytest.mark.parametrize("shape,blend", [((1, 3, 12, 14), [4, 4]), ((2, 4, 15, 13), [5, 13])])
+def test_pytorch_ramp_crop_bit_exact_vs_pixel_loop(dtype, shape, blend):
     torch.manual_seed(0)
     z = torch.randn(shape, dtype=dtype)
     decl = {
         "tile": [8, 8],
         "stride": [5, 6],
-        "blend": [4, 4],
+        "blend": blend,
         "crop": [10, 12],
         "in_axes": [2, 3],
         "out_axes": [2, 3],
