@@ -4,6 +4,8 @@ The Triton loader keeps a zero3 component's non-block weights (embeddings, norms
 host bytes are zero; the grant then went to the blocks alone and the non-block weights sat beside it,
 priced nowhere. Qwen2.5-Coder-14B --triton on one V100-16GB held 9 blocks on top of them and ran out of
 memory at the second pass, short by 38 MB (2026-11-12 23:08)."""
+from types import SimpleNamespace
+
 from neurobrix.triton.strategies.zero3 import Zero3Strategy
 
 
@@ -11,8 +13,11 @@ class _W:
     """A weight as the ratchet reads it: where it lives and its bytes."""
 
     def __init__(self, device: str, nbytes: int):
-        self._device = device
+        self.device = SimpleNamespace(kind=device.split(":", 1)[0])
         self._nbytes = nbytes
+
+    def nbytes(self) -> int:
+        return self._nbytes
 
 
 def _layout(nonblock_device: str):

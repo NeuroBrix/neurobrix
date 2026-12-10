@@ -94,10 +94,13 @@ class FakeHostTensor:
     ) -> None:
         self.name = name
         self.is_cpu = is_cpu
-        self._device = "cpu" if is_cpu else "cuda"
+        self.device = SimpleNamespace(kind="cpu" if is_cpu else "cuda")
         self._pinned = pinned
         self._nbytes = 4096
         self.log = log if log is not None else []
+
+    def nbytes(self) -> int:
+        return self._nbytes
 
     @property
     def is_pinned(self) -> bool:      # the library's Tensor.is_pinned: a property
