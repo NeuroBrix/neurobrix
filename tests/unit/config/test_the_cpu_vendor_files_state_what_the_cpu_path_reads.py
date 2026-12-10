@@ -24,6 +24,7 @@ def test_every_cpu_vendor_file_states_the_keys_the_cpu_path_reads(path):
 
 
 def test_the_paged_cache_resolves_on_an_arm64_host():
+    pytest.importorskip("torch")
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state.price import paged_cache_params
     from neurobrix.pytorch.torch_dtypes import itemsize

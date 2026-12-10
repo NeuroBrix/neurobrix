@@ -99,8 +99,8 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
 AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "_convolution", "conv1d", "conv2d", "conv3d", "convolution",
     "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
-    "addmm", "addmv", "addr", "matmul", "einsum",
-    "mm", "mv", "bmm", "addbmm", "baddbmm",
+    "addmm", "addmm_epilogue", "addmv", "addr", "matmul", "einsum",
+    "mm", "mm_epilogue", "mv", "bmm", "addbmm", "baddbmm",
     "linear", "prelu", "div",
 })
 
@@ -436,7 +436,7 @@ class TritonDtypeEngine:
                 cast[tid] = tensor
                 continue
             target = self._target_dtype_for_input(tid, graph_tensors)
-            if target is not None and tensor.dtype != target:
+            if target is not None and tensor.nbx_dtype != target:
                 tensor = tensor.to(target)
             cast[tid] = tensor
         return cast

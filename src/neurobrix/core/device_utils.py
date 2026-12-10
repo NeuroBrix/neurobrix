@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from typing import Dict, Optional, Tuple
 
-from neurobrix.core.runtime.tensor_compat import aten
 from neurobrix import branch_door
 
 
@@ -79,12 +78,11 @@ def device_sync(device: Optional[str] = None) -> None:
     if device is None:
         return
     kind, idx = _parse_device(device)
-    if aten() is not None:
+    if branch_door.side() == "pytorch":
         _aten_side().sync(device, kind)
         return
     if kind == "cuda":
-        _nbx_device = branch_door.library("nbxtensor", "device")      # the Triton branch only (R34)
-        _nbx_device.drain(idx)
+        branch_door.module("device_ops", mode="triton").drain(idx)
 
 
 def plan_devices(plan) -> list:
@@ -114,12 +112,11 @@ def device_empty_cache(device: Optional[str] = None) -> None:
     if device is None:
         return
     kind, idx = _parse_device(device)
-    if aten() is not None:
+    if branch_door.side() == "pytorch":
         _aten_side().empty_cache(kind)
         return
     if kind == "cuda":
-        _nbx_memory = branch_door.library("nbxtensor", "memory")      # the Triton branch only (R34)
-        _nbx_memory.release_cached()
+        branch_door.module("device_ops", mode="triton").release_cached()
 
 
 def device_seed(device: Optional[str], seed: int) -> None:
@@ -129,7 +126,7 @@ def device_seed(device: Optional[str], seed: int) -> None:
     The Triton branch seeds its own streams from the same data-driven
     seed (``rng_stream.set_run_seed`` in its flows); nothing to do here.
     """
-    if aten() is None:
+    if branch_door.side() != "pytorch":
         return
     _aten_side().seed(None if device is None else _parse_device(device)[0], seed)
 
@@ -143,11 +140,10 @@ def device_memory_stats(device: Optional[str] = None) -> Dict[str, float]:
     if device is None:
         return empty
     kind, idx = _parse_device(device)
-    if aten() is not None:
+    if branch_door.side() == "pytorch":
         return _aten_side().memory_stats(device)
     if kind == "cuda":
-        memory_stats = branch_door.library("neurobrix.triton.device_ops", "memory_stats")
-        return memory_stats(idx)
+        return branch_door.module("device_ops", mode="triton").memory_stats(idx)
     return empty
 
 
@@ -155,7 +151,7 @@ def device_allocator_figures(device: Optional[str]) -> Dict[str, float]:
     """What the ATen branch's allocator on `device` reports, in MB, under the names it keeps: CUDA `allocated_mb`,
     `reserved_mb`, `peak_allocated_mb`; MPS `allocated_mb`, `driver_mb` (no reserved pool, no peak). Empty where the
     device has no torch allocator (the CPU, a process without torch). The diagnostic lines read only the keys present."""
-    if device is None or aten() is None:
+    if device is None or branch_door.side() != "pytorch":
         return {}
     return _aten_side().allocator_figures(device, _parse_device(device)[0])
 
@@ -163,7 +159,7 @@ def device_allocator_figures(device: Optional[str]) -> Dict[str, float]:
 def device_reset_peak(device: Optional[str]) -> Optional[Tuple[int, int]]:
     """Restart the ATen allocator's peak counters on `device`: (device index, the reserved peak in bytes before the
     restart), or None where the allocator keeps no peak (MPS, the CPU, a process without torch)."""
-    if device is None or aten() is None:
+    if device is None or branch_door.side() != "pytorch":
         return None
     return _aten_side().reset_peak(device, _parse_device(device)[0])
 

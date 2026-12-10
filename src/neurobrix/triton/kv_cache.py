@@ -139,8 +139,8 @@ class TritonAttentionInterceptor:
             # GQA: un-expand to KV heads for cache storage
             k_for_cache, v_for_cache = k, v
             if self._expanded_heads(q, k):
-                k_for_cache = one_head_per_group(k, self._num_kv_heads, self._gqa_group_size).contiguous()
-                v_for_cache = one_head_per_group(v, self._num_kv_heads, self._gqa_group_size).contiguous()
+                k_for_cache = one_head_per_group(k, self._num_kv_heads, self._gqa_group_size)
+                v_for_cache = one_head_per_group(v, self._num_kv_heads, self._gqa_group_size)
 
             if self._whole_pages:
                 return self._prefill_over_pages(q, k, v, k_for_cache, v_for_cache,
@@ -154,11 +154,11 @@ class TritonAttentionInterceptor:
             # docstring above: Flash Attention works in fp16/bf16, not fp32; prefill
             # uses is_causal=True with attn_mask=None so no mask cast is needed).
             target_dtype = self.cache.dtype
-            if q.dtype != target_dtype:
+            if q.nbx_dtype != target_dtype:
                 q = q.to(target_dtype)
-            if k.dtype != target_dtype:
+            if k.nbx_dtype != target_dtype:
                 k = k.to(target_dtype)
-            if v.dtype != target_dtype:
+            if v.nbx_dtype != target_dtype:
                 v = v.to(target_dtype)
             return scaled_dot_product_attention(
                 q, k, v, attn_mask=None, dropout_p=dropout_p,
@@ -300,8 +300,8 @@ class TritonAttentionInterceptor:
         triton-sequential oracle (full-context recompute, correct arange) passed.
         R33-pure: returns NBXTensor through the library's public aten::arange handler.
         """
-        import nbxtensor as nt
-        _create_arange = nt.arange
+        from neurobrix.triton.kernels.classification import kernel_for
+        _create_arange = kernel_for("aten::arange")
         if self._is_prefill and self._chunk_start > 0 and args and all(isinstance(a, (int, float)) for a in args[:2]) \
                 and len(args) <= 2:
             # a prefill chunk at a cached length: the window shifted by it on the host (a prefill is never replayed)
@@ -316,7 +316,7 @@ class TritonAttentionInterceptor:
             pos = self._device_positions(0, args[0]) if len(args) == 1 else self._device_positions(args[0], args[1])
             if pos is not None:
                 dt = kwargs.get("dtype")
-                return pos if dt is None or dt == pos.dtype else pos.to(dt)
+                return pos if dt is None or dt == pos.nbx_dtype else pos.to(dt)
         if cache_len > 0 and args and isinstance(args[0], (int, float)):
             # arange(end)        → [cache_len, cache_len+end)
             # arange(start, end) → [cache_len+start, cache_len+end)

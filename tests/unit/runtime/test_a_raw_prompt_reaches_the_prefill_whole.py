@@ -21,7 +21,8 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door
+RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
 BUILD_EXTENT, N = 23, 67
 
@@ -95,7 +96,7 @@ def test_the_contract_s_ids_are_the_prefilled_ones_on_both_branches(branch):
     from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
     if branch == "compiled":
         torch = pytest.importorskip("torch")
-        from neurobrix.core.flow.autoregressive import AutoregressiveHandler as Handler
+        from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler as Handler
         ids = torch.arange(N, dtype=torch.long).unsqueeze(0)
     else:
         np = pytest.importorskip("numpy")

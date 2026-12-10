@@ -73,7 +73,7 @@ def _make_ctx(stage, extra_flow=None, persistent=True):
 
 
 def test_pytorch_encoder_decoder_runs_head_component_proj_out(monkeypatch):
-    import torch
+    torch = pytest.importorskip("torch")
     import neurobrix.pytorch.core.flow.encoder_decoder as flow
     import neurobrix.core.module.sampling_contract as rules
 
@@ -187,7 +187,7 @@ def test_triton_encoder_decoder_runs_head_component_proj_out_and_transfers_devic
 
 
 def test_execute_unloads_head_component_when_non_persistent(monkeypatch):
-    import torch
+    torch = pytest.importorskip("torch")
     import neurobrix.pytorch.core.flow.encoder_decoder as core_flow
     import neurobrix.triton.flow.encoder_decoder as triton_flow
     import neurobrix.pytorch.core.flow.audio_utils as audio_utils
@@ -228,8 +228,8 @@ def test_execute_unloads_head_component_when_non_persistent(monkeypatch):
 
 
 def test_logits_source_head_refuses_missing_head_or_executor():
-    import torch
-    import neurobrix.core.flow.encoder_decoder as core_flow
+    torch = pytest.importorskip("torch")
+    import neurobrix.pytorch.core.flow.encoder_decoder as core_flow
     import neurobrix.triton.flow.encoder_decoder as triton_flow
 
     ctx = _make_ctx({"component": "model.decoder", "execution": "autoregressive", "logits_source": "head"})
@@ -262,8 +262,8 @@ def test_head_input_name_and_stage_section_resolution():
 
 
 def test_tied_and_self_logits_sources_preserved(monkeypatch):
-    import torch
-    import neurobrix.core.flow.encoder_decoder as core_flow
+    torch = pytest.importorskip("torch")
+    import neurobrix.pytorch.core.flow.encoder_decoder as core_flow
     import neurobrix.triton.flow.encoder_decoder as triton_flow
     import nbxtensor
 

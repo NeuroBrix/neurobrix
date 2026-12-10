@@ -44,11 +44,11 @@ def test_decode_bound_imports_without_the_runtime_stack():
 
 def test_lazy_names_still_resolve():
     out = _run(
-        "from neurobrix.core.module import SchedulerFactory, AutoregressiveFactory\n"
+        "from neurobrix.core.module import AutoregressiveFactory\n"
         "from neurobrix.core.runtime import RuntimeExecutor, ShapeResolutionError, GraphExecutor\n"
         "import neurobrix.core.runtime as r\n"
         "try:\n"
         "    r.NoSuchName\n"
         "except AttributeError:\n"
-        "    print('ok', SchedulerFactory.__name__, RuntimeExecutor.__name__)")
-    assert out == "ok SchedulerFactory RuntimeExecutor", out
+        "    print('ok', AutoregressiveFactory.__name__, RuntimeExecutor.__name__)")
+    assert out == "ok AutoregressiveFactory RuntimeExecutor", out

@@ -30,14 +30,4 @@ __all__ = [
     "HARDWARE_DTYPE_SUPPORT",
     "architecture_supports_dtype",
     "strip_aten_prefix",
-    # Converter
-    "safe_dtype_convert",
-    # DtypeEngine
-    "DtypeEngine",
 ]
-
-
-# SEP-b scaffold: names whose module moved to the PyTorch branch, read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__, "pytorch", members={"safe_dtype_convert": "converter", "DtypeEngine": "engine"})

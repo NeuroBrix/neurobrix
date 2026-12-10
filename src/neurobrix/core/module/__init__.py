@@ -12,21 +12,18 @@ CRITICAL: Autoregressive is NOT a scheduler. They are fundamentally different:
 - Autoregressive: Token-by-token LLM generation (N tokens, prompt -> tokens)
 """
 
-# PEP 562 lazy exports (D-CORE-MODULE-INIT-TORCH, 2026-09-02): the two
-# factories import torch (scheduler/base.py), and every
-# `from neurobrix.core.module.audio.<x> import …` executed by a TRITON flow
-# runs this init first — the shared numpy DSP (`mel_dsp`, `stt_longform`)
-# is torch-free but the package it lives in was not, and the static R33
-# grep cannot see a package init. The factories resolve on first attribute
-# access; a plain submodule import no longer touches torch.
+# PEP 562 lazy export (D-CORE-MODULE-INIT-TORCH, 2026-09-02): AutoregressiveFactory
+# lives in the PyTorch branch (`neurobrix.pytorch.core.module.autoregressive.factory`),
+# and every `from neurobrix.core.module.audio.<x> import …` executed by a TRITON flow
+# runs this init first — the shared numpy DSP (`mel_dsp`, `stt_longform`) is torch-free.
+# Resolving AutoregressiveFactory on first attribute access keeps plain submodule
+# imports such as `core.module.audio` torch-free.
 __all__ = [
-    "SchedulerFactory",
     "AutoregressiveFactory",
 ]
 
 _LAZY = {
-    "SchedulerFactory": "neurobrix.core.module.scheduler",
-    "AutoregressiveFactory": "neurobrix.core.module.autoregressive",
+    "AutoregressiveFactory": "neurobrix.pytorch.core.module.autoregressive.factory",
 }
 
 

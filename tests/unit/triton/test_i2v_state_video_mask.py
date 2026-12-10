@@ -24,9 +24,10 @@ from __future__ import annotations
 import json
 
 import numpy as np
-import torch
+import pytest
 
-import neurobrix.core.runtime.resolution.i2v_conditioning as compiled_i2v
+torch = pytest.importorskip("torch")
+import neurobrix.pytorch.core.runtime.resolution.i2v_conditioning as compiled_i2v
 import neurobrix.triton.i2v_conditioning as triton_i2v
 
 # ---------------------------------------------------------------------------
@@ -204,6 +205,12 @@ def test_triton_latent_t_mismatch_raises(tmp_path):
     except ValueError:
         raised = True
     assert raised, "triton latent_T-agreement guard did not raise"
+
+
+def test_iterative_process_i2v_conditioning_exposes_condition_var():
+    pytest.importorskip("torch")
+    from neurobrix.pytorch.core.flow import iterative_process
+    assert hasattr(iterative_process.i2v_conditioning, "CONDITION_VAR")
 
 
 if __name__ == "__main__":  # script-mode under a pytest-less GPU runtime venv

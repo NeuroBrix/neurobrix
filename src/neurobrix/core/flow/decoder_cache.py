@@ -47,7 +47,8 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
         from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan
         kv = decoder_cache_from_plan(getattr(ctx.plan, "kv_cache_plan", None),
                                      decoder_cache_facts(dag), max_tokens, dec_name)
-        from neurobrix.core.module.cache.factory import paged_params
+        from neurobrix import branch_door
+        paged_params = branch_door.module("core", "module.cache.factory", mode="compiled").paged_params
         page_tokens, async_release = paged_params(
             kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, dtype,
             (getattr(executor, "vendor", None), getattr(executor, "arch", None)),

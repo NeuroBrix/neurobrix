@@ -28,14 +28,16 @@ def test_a_pytorch_mode_is_refused_under_a_census_shadow(monkeypatch, mode):
 @pytest.mark.parametrize("mode", engines.PYTORCH_MODES)
 def test_a_pytorch_mode_runs_without_a_shadow(monkeypatch, mode):
     monkeypatch.delenv("NBX_CENSUS", raising=False)
-    monkeypatch.setattr(engines.importlib.util, "find_spec", lambda name: object())     # torch present
+    import importlib.util as _iu
+    monkeypatch.setattr(_iu, "find_spec", lambda name: object())     # torch present
     engines.require_engine(mode)
 
 
 @pytest.mark.parametrize("mode", engines.TRITON_MODES)
 def test_a_triton_mode_is_the_shadow_s_own(monkeypatch, mode):
     monkeypatch.setenv("NBX_CENSUS", "1")
-    monkeypatch.setattr(engines.importlib.util, "find_spec", lambda name: object())     # triton present
+    import importlib.util as _iu
+    monkeypatch.setattr(_iu, "find_spec", lambda name: object())     # triton present
     engines.require_engine(mode)
 
 

@@ -24,6 +24,7 @@ multiply (casting back to `tile.dtype` only when the tile is half-precision): `r
 while `mask_sum` computes `float32(1) - float32(arange) / float32(n)` to match `core/module/vendor_tiling.ramp`.
 """
 from __future__ import annotations
+from itertools import product
 from typing import Any, Callable, Dict, List, Sequence, Tuple
 import numpy as np
 import nbxtensor
@@ -143,6 +144,30 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
     return _cat(result_rows, oy)
 
 
+def _apply_overlap_ramps(
+    y: Any,
+    r: int,
+    out_axes: Any,
+    idx: tuple,
+    counts: list[int],
+    overlap: list[int],
+    ramp_cache: Dict[Tuple[int, int, bool, bool], Any],
+) -> None:
+    """Apply cached 1D linear overlap ramps along each tiled output axis."""
+    for ax, p, cnt, ov in zip(out_axes, idx, counts, overlap):
+        if ov <= 0:
+            continue
+        if p > 0:
+            head = at(r, ax, slice(0, ov))
+            w_rise = _ramp_tensor(ramp_cache, y, r, ax, ov, True, double_precision=False)
+            y[head] = _match_dtype(y[head] * w_rise, y.dtype)
+        if p < cnt - 1:
+            ax_len = int(y.shape[ax])
+            tail = at(r, ax, slice(ax_len - ov, ax_len))
+            w_fall = _ramp_tensor(ramp_cache, y, r, ax, ov, False, double_precision=False)
+            y[tail] = _match_dtype(y[tail] * w_fall, y.dtype)
+
+
 def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
     """Allegro's `tiled_decode` / `tiled_encode`. `decl`: tile_in, stride_in (the input's frames, rows, columns),
     tile_out, stride_out (the output's), in_axes, out_axes (time, height, width), out_scale (the output extent per
@@ -154,39 +179,24 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
         raise ValueError(f"vendor tiling: an input of {[int(x.shape[a]) for a in in_axes]} on its tiled axes is "
                          f"smaller than one tile of {list(ki)}")
     overlap = [k - s for k, s in zip(ko, so)]
-    out = None
-    rank_in = len(x.shape)
+    out, rank_in = None, len(x.shape)
     ramp_cache: Dict[Tuple[int, int, bool, bool], Any] = {}
-    for n in range(counts[0]):
-        for h in range(counts[1]):
-            for w in range(counts[2]):
-                idx = (n, h, w)
-                sl = [slice(None)] * rank_in
-                for a, k, s, p in zip(in_axes, ki, si, idx):
-                    sl[a] = slice(p * s, p * s + k)
-                y = run_tile(x[tuple(sl)].contiguous()).clone()
-                r = len(y.shape)
-                if out is None:
-                    shape = list(y.shape)
-                    for a, (num, den) in zip(out_axes, decl["out_scale"]):
-                        shape[a] = int(x.shape[in_axes[out_axes.index(a)]]) * num // den
-                    out = _zeros(y, shape)
-                for ax, p, cnt, ov in zip(out_axes, idx, counts, overlap):
-                    if ov <= 0:
-                        continue
-                    if p > 0:
-                        head = at(r, ax, slice(0, ov))
-                        w_rise = _ramp_tensor(ramp_cache, y, r, ax, ov, True, double_precision=False)
-                        y[head] = _match_dtype(y[head] * w_rise, y.dtype)
-                    if p < cnt - 1:
-                        ax_len = int(y.shape[ax])
-                        tail = at(r, ax, slice(ax_len - ov, ax_len))
-                        w_fall = _ramp_tensor(ramp_cache, y, r, ax, ov, False, double_precision=False)
-                        y[tail] = _match_dtype(y[tail] * w_fall, y.dtype)
-                osl = [slice(None)] * r
-                for a, k, s, p in zip(out_axes, ko, so, idx):
-                    osl[a] = slice(p * s, p * s + k)
-                out[tuple(osl)] = out[tuple(osl)] + y
+    for idx in product(range(counts[0]), range(counts[1]), range(counts[2])):
+        sl = [slice(None)] * rank_in
+        for a, k, s, p in zip(in_axes, ki, si, idx):
+            sl[a] = slice(p * s, p * s + k)
+        y = run_tile(x[tuple(sl)].contiguous()).clone()
+        r = len(y.shape)
+        if out is None:
+            shape = list(y.shape)
+            for a, (num, den) in zip(out_axes, decl["out_scale"]):
+                shape[a] = int(x.shape[in_axes[out_axes.index(a)]]) * num // den
+            out = _zeros(y, shape)
+        _apply_overlap_ramps(y, r, out_axes, idx, counts, overlap, ramp_cache)
+        osl = [slice(None)] * r
+        for a, k, s, p in zip(out_axes, ko, so, idx):
+            osl[a] = slice(p * s, p * s + k)
+        out[tuple(osl)] = out[tuple(osl)] + y
     return out
 
 

@@ -26,10 +26,3 @@ def diffusion_max_length(topology: dict, encoder_name: str, tokenizer_vals: dict
         return int(shapes["input_ids"][1])
     n = (tokenizer_vals or {}).get("max_sequence_length")
     return int(n) if n is not None else None
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.module.text.processor, neurobrix.triton.core.module.text.processor),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

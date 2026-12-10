@@ -42,7 +42,8 @@ def _streamed_base(mode, before=None):
     if before:
         base.register_op_uid_interceptors(before)
     from types import SimpleNamespace
-    from neurobrix.core.optim.passes.normalize import graph_fingerprint, normalize_for_branch
+    from neurobrix.core.optim.passes.normalize import graph_fingerprint
+    from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
     cut = normalize_for_branch(base._dag, base.mode, base.family, declared_moe=None)
     order = cut["execution_order"]
     split = order.index("aten.view::0")
@@ -144,7 +145,8 @@ def test_an_op_type_interceptor_registered_before_the_install_runs_in_the_pieces
     base = W._executor(mode)
     base.register_op_interceptors({"aten::mm": _recording_mm(calls)})
     from types import SimpleNamespace
-    from neurobrix.core.optim.passes.normalize import graph_fingerprint, normalize_for_branch
+    from neurobrix.core.optim.passes.normalize import graph_fingerprint
+    from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
     cut = normalize_for_branch(base._dag, base.mode, base.family, declared_moe=None)
     order = cut["execution_order"]
     split = order.index("aten.view::0")

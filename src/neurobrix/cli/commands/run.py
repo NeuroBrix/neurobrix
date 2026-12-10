@@ -283,6 +283,8 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` — the turn the
     daemon's `chat` plays — on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
+    if getattr(args, "profile_kernels", None) is not None:
+        refuse_profile_kernels_for_pytorch(executor.mode, args)
     from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
     from neurobrix.core.runtime.output_dispatch import extract_text
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
@@ -641,8 +643,9 @@ def _record_triton_growth(growth, cache_path, hw_profile):
     if growth is None:
         return None
     from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
-    _rg, _gdevs, _before = growth
-    grown = _rg.record(_rmn(cache_path), "triton", hw_profile.devices[0].architecture, _before, _rg.untracked_mb(_gdevs))
+    (_rg, _rg_triton), _gdevs, _before = growth
+    grown = _rg.record(_rmn(cache_path), "triton", hw_profile.devices[0].architecture,
+                       _before, _rg_triton.untracked_mb(_gdevs))
     if grown is not None:
         log.debug(f"[RuntimeGrowth] the triton runtime grew {grown:.0f} MB outside the allocator during this run "
                   f"(recorded for Prism)")
@@ -658,11 +661,11 @@ def growth_baseline(execution_mode, hw_profile):
     if _census_g.active() or not getattr(hw_profile, "devices", None) or any(
             getattr(d, "has_unified_memory", False) for d in hw_profile.devices):
         return None
-    _nbx_device = _branch_door.library("nbxtensor", "device")
     from neurobrix.core.runtime import runtime_growth as _rg
+    _rg_triton = _branch_door.module("core.runtime", "runtime_growth", mode=execution_mode)
     # the PROFILE's cards (rule 1): reading every visible card made the run open a context on each of them
-    _gdevs = [int(d.index) for d in hw_profile.devices if int(d.index) < _nbx_device.count()]
-    return (_rg, _gdevs, _rg.untracked_mb(_gdevs)) if _gdevs else None
+    _gdevs = _branch_door.module("cli", "commands.run", mode=execution_mode).device_indices(hw_profile)
+    return ((_rg, _rg_triton), _gdevs, _rg_triton.untracked_mb(_gdevs)) if _gdevs else None
 
 
 def run_device_peak(execution_mode, sampled_peak):
@@ -670,8 +673,7 @@ def run_device_peak(execution_mode, sampled_peak):
     reserved peak over every card, else the MPS sampler), the Triton branch through its allocator; None unread."""
     if execution_mode in ("compiled", "sequential"):
         return _branch_door.module("cli", "commands.run", mode=execution_mode).device_peak(sampled_peak)
-    _nbx_memory = _branch_door.library("nbxtensor", "memory")
-    return _nbx_memory.driver_bytes_peak()
+    return _branch_door.module("cli", "commands.run", mode=execution_mode).device_peak()
 
 
 def compiled_sampler(execution_mode):
@@ -703,8 +705,7 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
         is_oom = _branch_door.module("cli", "commands.run", mode=execution_mode).device_oom_test(hw_profile)
         record = lambda: _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
     else:
-        OutOfDeviceMemory = _branch_door.library("nbxtensor.errors", "OutOfDeviceMemory")
-        is_oom = lambda x: isinstance(x, OutOfDeviceMemory)
+        is_oom = _branch_door.module("cli", "commands.run", mode=execution_mode).device_oom_test()
         record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
 
     def solve(declined=()):
@@ -923,13 +924,24 @@ def _pipeline_failed(exc, args, drain) -> None:
     fail(exc, what="the pipeline failed: ", drain=drain)
 
 
+def refuse_profile_kernels_for_pytorch(mode: str, args) -> None:
+    """Refuse --profile-kernels by name for PyTorch modes before --turns or _execute runs."""
+    if getattr(args, "profile_kernels", None) is not None and mode in _branch_door.PYTORCH_MODES:
+        raise RuntimeError(
+            "ZERO FALLBACK: --profile-kernels is only supported on the Triton engine "
+            f"(--triton / --triton-sequential), not on PyTorch mode {mode!r}."
+        )
+
+
 def _execute(executor, inputs, args):
-    """The request's execution; asked with --profile-kernels [JSON], inside the library's kernel-time session
-    (nbxtensor.profile.kernel_times), its table printed (and written as JSON to the path given)."""
+    """The request's execution; asked with --profile-kernels [JSON] (Triton modes only; refused by name on PyTorch
+    modes), inside the library's kernel-time session (nbxtensor.profile.kernel_times), its table printed (and
+    written as JSON to the path given)."""
     if getattr(args, "profile_kernels", None) is None:
         return executor.execute(inputs)
-    profile = _branch_door.library("nbxtensor", "profile")
-    return profile.ranked_call(lambda: executor.execute(inputs), args.profile_kernels or None)
+    refuse_profile_kernels_for_pytorch(executor.mode, args)
+    return _branch_door.module("cli", "commands.run", mode=executor.mode).profiled_call(
+        lambda: executor.execute(inputs), args.profile_kernels or None)
 
 
 def cmd_run(args):
@@ -984,10 +996,9 @@ def cmd_run(args):
     # the runtime this run builds, imported only now: the executor resolves to the chosen branch's (nothing
     # branch-bound is imported before the choice)
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     if execution_mode in ("triton", "triton_sequential"):
-        prewarm_compiler = _branch_door.library("nbxtensor.device", "prewarm_compiler")
-        prewarm_compiler()          # Triton's 1.3 s cache key, computed while the model loads
+        _branch_door.module("cli", "commands.run", mode=execution_mode).prewarm_compiler()          # Triton's 1.3 s cache key, computed while the model loads
 
     # 1-2. Load NBX Container, validate mode/gates, and solve hardware allocation (shared with `neurobrix plan`)
     log.debug("[1/4] Loading NBX container...")
@@ -1269,8 +1280,7 @@ def cmd_run(args):
             from neurobrix.core.device_utils import sync_plan
             sync_plan(execution_plan)                 # the plan's devices, never the runtime's current one
         else:
-            drain_current = _branch_door.library("neurobrix.triton.device_ops", "drain_current")
-            drain_current()
+            _branch_door.module("cli", "commands.run", mode=execution_mode).drain_current()
 
     if turns is not None:
         return play_turns(args, turns, executor, pkg, execution_plan, inputs, _drain_device)
@@ -1310,8 +1320,8 @@ def cmd_run(args):
     from neurobrix.core.runtime.output_dispatch import (
         get_output_format,
         resolve_output_path,
-        save_output,
     )
+    save_output = _branch_door.module("core.runtime", "output_dispatch").save_output
 
     from neurobrix.kernels import census as _census_out
     if _census_out.active():

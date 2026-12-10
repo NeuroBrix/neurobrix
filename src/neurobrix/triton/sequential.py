@@ -369,7 +369,7 @@ class TritonSequentialDispatcher:
             is_index = ((base == "embedding" and idx == 1)
                         or (base in ("gather", "index_select", "index_add") and idx == 2)
                         or (base in ("scatter", "scatter_add") and idx == 2))
-            if is_index and hasattr(inp, 'dtype') and inp.dtype in (
+            if is_index and hasattr(inp, 'nbx_dtype') and inp.nbx_dtype in (
                     DType.float16, DType.float32, DType.bfloat16):
                 result[idx] = inp.to(DType.int64)
         return result

@@ -16,6 +16,7 @@ import pytest
 from nbxtensor import tensor as nt
 import nbxtensor.backend.runtime as _nbx_runtime
 
+pytest.importorskip("torch")
 import tools.nbx_torch_bridge as _ti
 
 

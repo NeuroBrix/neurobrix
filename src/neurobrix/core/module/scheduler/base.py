@@ -11,7 +11,7 @@ Enterprise Grade: ZERO DIFFUSERS DEPENDENCY at runtime.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Optional, Union, List, Tuple
+from typing import Dict, Any, Optional, Union
 from enum import Enum
 
 
@@ -292,7 +292,10 @@ class FlowSchedulerBase(ABC):
 def __getattr__(name):
     # Resolved on request, never at import: the samplers module is part of
     # the ATen branch (R33) and the scheduler base is loaded by both engines.
-    if name in ("SamplerBase", "SamplerConfig"):
-        from neurobrix.core.module.autoregressive import samplers
-        return getattr(samplers, name)
+    if name == "SamplerConfig":
+        from neurobrix.core.module.autoregressive.samplers import SamplerConfig
+        return SamplerConfig
+    if name == "SamplerBase":
+        from neurobrix import branch_door
+        return branch_door.module("core", "module.autoregressive.samplers", mode="compiled").SamplerBase
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

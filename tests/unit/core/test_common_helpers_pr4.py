@@ -56,6 +56,7 @@ def test_moved_modules_import_no_torch_and_no_nbxtensor():
 
 
 def test_numel_math_prod_matches_library_in_layer_partition_and_work():
+    pytest.importorskip("torch")
     from nbxtensor.shape import numel as lib_numel
     from neurobrix.pytorch.prism.layer_partition import tensor_bytes
     from neurobrix.pytorch.prism.work import op_flops

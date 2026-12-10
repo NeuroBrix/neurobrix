@@ -17,11 +17,12 @@ def test_the_replay_is_on_with_no_variable_set():
     assert out.stdout.strip().splitlines()[-1:] == ["True"], (out.stdout[-500:], out.stderr[-500:])
 
 
-def test_an_ineligible_sequence_is_refused_by_name_once(engine_log):
+def test_an_ineligible_sequence_is_refused_by_name_once(monkeypatch, engine_log):
     from neurobrix.triton import replay
     seq = SimpleNamespace(dag={"component_name": "decoder"}, _is_multi_device=False, _replay_ineligible=False,
                           _op_uid_interceptors={}, _op_interceptors={},
                           _ops=[SimpleNamespace(op_type="aten.randn"), SimpleNamespace(op_type="aten.mm")])
+    monkeypatch.setenv("NBX_FORCE_RAND_SEED", "42")
     assert replay.signature(seq) is None
     assert replay.signature(seq) is None
     said = [l for l in engine_log().splitlines() if l.startswith("[Replay] decoder: not replayed")]

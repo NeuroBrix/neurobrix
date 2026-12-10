@@ -5,7 +5,6 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -351,32 +350,18 @@ def maybe_log_topk(row, step: int, engine: str, stage: str) -> None:
         f.write("\n")
 
 
-def _nbx_tensor_cls():
-    """Return Tensor class if already loaded in this process, without importing nbxtensor."""
-    mod = sys.modules.get("nbxtensor")
-    return getattr(mod, "Tensor", None) if mod is not None else None
-
-
 # The Triton dual_ar and tts_llm handlers' tensor test (an NBXTensor, or anything shaped and typed).
 def _is_tensor(val) -> bool:
     """Check if val is any tensor type."""
-    cls = _nbx_tensor_cls()
-    if cls is not None and isinstance(val, cls):
+    if _branch_door.side() == "triton" and _branch_door.module("core", "flow.shared_steps", mode="triton").is_nbx_value(val):
         return True
     return hasattr(val, "shape") and hasattr(val, "dtype")
 
 
 # The Triton dual_ar and tts_llm handlers' host read: an NBXTensor is read as float32 through its `.to()` method.
 def float32_host(value):
-    """`value` as a numpy array: an NBXTensor cast to float32 then read with `numpy()`, a numpy array as it is,
-    a torch Tensor via `.detach().cpu().numpy()`, or anything else via `np.array`."""
-    import numpy as np
-    cls = _nbx_tensor_cls()
-    if cls is not None and isinstance(value, cls):
-        return value.to("float32").numpy()
-    if isinstance(value, np.ndarray):
-        return value
-    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.array(value)
+    """Routed to the active branch's `float32_host` (`pytorch.core.flow.shared_steps` or `triton.core.flow.shared_steps`)."""
+    return _branch_door.module("core", "flow.shared_steps").float32_host(value)
 
 
 def keep_hidden_tap(rows, resolved, lm_name, was_whole) -> None:
@@ -485,10 +470,3 @@ def inject_tied_embed_weight(ctx: Any, dec_name: str, embed_weight: Any) -> None
     for tied_name in ("head.weight", "model.token_embed.weight"):
         if tied_name not in weights and f"param::{tied_name}" in tensors:
             weights[tied_name] = embed_weight
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.flow.shared_steps, neurobrix.triton.core.flow.shared_steps),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

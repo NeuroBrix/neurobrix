@@ -31,6 +31,7 @@ def _meteor_lake(monkeypatch, tmp_path):
 
 
 def test_info_lists_an_intel_gpu_without_a_branch_chosen(monkeypatch, tmp_path):
+    pytest.importorskip("torch")
     _meteor_lake(monkeypatch, tmp_path)
     (gpu,) = info._devices()
     assert (gpu["brand"], gpu["architecture"], gpu["unified_memory"]) == ("intel", "mtl", True)
@@ -39,6 +40,7 @@ def test_info_lists_an_intel_gpu_without_a_branch_chosen(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("side", ["pytorch", "triton"])
 def test_each_autodetect_twin_reads_the_intel_precision_on_its_own_side(monkeypatch, tmp_path, side):
+    pytest.importorskip("torch")
     _meteor_lake(monkeypatch, tmp_path)
     asked = []
     real = loader._vendor_file_in_force

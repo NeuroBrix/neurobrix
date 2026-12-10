@@ -37,11 +37,3 @@ log = logging.getLogger(__name__)
 
 
 require = functools.partial(require_contract, "image_gen")   # this leg's contract block
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its PyTorch branch copy
-# (neurobrix.pytorch.core.flow.image_gen; the Triton image leg is neurobrix.triton.flow.image_gen), read through the
-# branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__, fixed_side="pytorch")

@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 
 import pytest
+pytest.importorskip("torch")
 import torch
 
 from neurobrix.pytorch.kernels.metadata_ops import _reshape

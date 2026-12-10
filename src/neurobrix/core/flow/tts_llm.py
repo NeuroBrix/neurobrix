@@ -30,11 +30,3 @@ log = logging.getLogger(__name__)
 # stochastic TTS (chatterbox t3 temperature sampling) is otherwise non-
 # reproducible and the four modes can't be cross-validated.
 TTS_LLM_SEED = 1234
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its PyTorch branch copy
-# (neurobrix.pytorch.core.flow.tts_llm; the Triton branch's own is neurobrix.triton.flow.tts_llm),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__, fixed_side="pytorch")
