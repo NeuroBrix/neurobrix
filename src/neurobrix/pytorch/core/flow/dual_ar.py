@@ -287,6 +287,56 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         postprocess_audio_output(self.ctx)
         return self._resolved_with_the_prefilled_ids(prompt_ids)
 
+    def _find_chunked_target(self, comp_name: str, dag: dict):
+        """Return `(graph_input_name, graph_seq_len, actual_input)` if input exceeds build-time seq_len, else None."""
+        graph_input_name, graph_seq_len = None, None
+        for _tid, spec in dag.get("tensors", {}).items():
+            iname = spec.get("input_name")
+            if not iname:
+                continue
+            shape = spec.get("shape", [])
+            if len(shape) == 3:
+                graph_seq_len = shape[2].get("trace_value", shape[2]) if isinstance(shape[2], dict) else shape[2]
+                graph_input_name = iname
+            break
+        if graph_input_name is None or not isinstance(graph_seq_len, int):
+            return None
+        # Find actual input tensor
+        resolved = self.ctx.variable_resolver.resolved
+        candidates = [resolved.get(f"global.{graph_input_name}"), resolved.get(graph_input_name)]
+        candidates.extend(
+            resolved.get(c.get("from", ""))
+            for c in self.ctx.pkg.topology.get("connections", [])
+            if c.get("to", "") == f"{comp_name}.{graph_input_name}"
+        )
+        actual_input = next((v for v in candidates if isinstance(v, torch.Tensor) and v.dim() == 3), None)
+        if actual_input is None or actual_input.shape[2] <= graph_seq_len:
+            return None
+        return graph_input_name, graph_seq_len, actual_input
+
+    def _run_chunked_waveform(self, comp_name: str, executor, graph_input_name: str, graph_seq_len: int, actual_input: torch.Tensor) -> None:
+        """Run `executor` over `graph_seq_len`-frame chunks and store the concatenated output waveform."""
+        actual_seq = actual_input.shape[2]
+        log.debug(f"   [{comp_name}] Chunked: {actual_seq} frames → {graph_seq_len}-frame blocks (actual_input shape={list(actual_input.shape)})")
+        waveform_chunks = []
+        for chunk_start in range(0, actual_seq, graph_seq_len):
+            chunk_end = min(chunk_start + graph_seq_len, actual_seq)
+            chunk = actual_input[:, :, chunk_start:chunk_end]
+            if chunk.shape[2] < graph_seq_len:
+                chunk = torch.nn.functional.pad(chunk, (0, graph_seq_len - chunk.shape[2]))
+            log.debug(f"     chunk [{chunk_start}:{chunk_end}] shape={list(chunk.shape)} dtype={chunk.dtype}")
+            output = executor.run({graph_input_name: chunk})
+            out_tensor = next(iter(output.values())) if isinstance(output, dict) else (output if isinstance(output, torch.Tensor) else None)
+            if out_tensor is not None:
+                if chunk_end - chunk_start < graph_seq_len and out_tensor.dim() >= 2:
+                    out_tensor = out_tensor[..., :int(out_tensor.shape[-1] * ((chunk_end - chunk_start) / graph_seq_len))]
+                waveform_chunks.append(out_tensor)
+        if waveform_chunks:
+            full_output = torch.cat(waveform_chunks, dim=-1)
+            self.ctx.variable_resolver.resolved[f"{comp_name}.output_0"] = full_output
+            self.ctx.variable_resolver.resolved["global.output_audio"] = full_output
+            log.debug(f"   [{comp_name}] Waveform: {list(full_output.shape)}")
+
     def _try_chunked_forward(self, comp_name: str) -> bool:
         """Run chunked forward if input seq_len exceeds graph's build-time seq_len."""
         executor = self.ctx.executors.get(comp_name)
@@ -297,80 +347,10 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         if dag is None:
             return False
 
-        graph_input_name = None
-        graph_seq_len = None
-        for _tid, spec in dag.get("tensors", {}).items():
-            iname = spec.get("input_name")
-            if iname:
-                shape = spec.get("shape", [])
-                if len(shape) == 3:
-                    graph_seq_len = shape[2]
-                    if isinstance(graph_seq_len, dict):
-                        graph_seq_len = graph_seq_len.get("trace_value", graph_seq_len)
-                    graph_input_name = iname
-                break
-
-        if graph_input_name is None or not isinstance(graph_seq_len, int):
+        target = self._find_chunked_target(comp_name, dag)
+        if target is None:
             return False
-
-        # Find actual input tensor
-        resolved = self.ctx.variable_resolver.resolved
-        actual_input = None
-        for key in [f"global.{graph_input_name}", graph_input_name]:
-            val = resolved.get(key)
-            if isinstance(val, torch.Tensor) and val.dim() == 3:
-                actual_input = val
-                break
-
-        if actual_input is None:
-            connections = self.ctx.pkg.topology.get("connections", [])
-            for conn in connections:
-                if conn.get("to", "") == f"{comp_name}.{graph_input_name}":
-                    val = resolved.get(conn.get("from", ""))
-                    if isinstance(val, torch.Tensor) and val.dim() == 3:
-                        actual_input = val
-                        break
-
-        if actual_input is None:
-            return False
-
-        actual_seq = actual_input.shape[2]
-        if actual_seq <= graph_seq_len:
-            return False
-
-        log.debug(f"   [{comp_name}] Chunked: {actual_seq} frames → {graph_seq_len}-frame blocks"
-                   f" (actual_input shape={list(actual_input.shape)})")
-        waveform_chunks = []
-
-        for chunk_start in range(0, actual_seq, graph_seq_len):
-            chunk_end = min(chunk_start + graph_seq_len, actual_seq)
-            chunk = actual_input[:, :, chunk_start:chunk_end]
-
-            if chunk.shape[2] < graph_seq_len:
-                pad_size = graph_seq_len - chunk.shape[2]
-                chunk = torch.nn.functional.pad(chunk, (0, pad_size))
-
-            log.debug(f"     chunk [{chunk_start}:{chunk_end}] shape={list(chunk.shape)} dtype={chunk.dtype}")
-            output = executor.run({graph_input_name: chunk})
-
-            if isinstance(output, dict):
-                out_tensor = next(iter(output.values()))
-            elif isinstance(output, torch.Tensor):
-                out_tensor = output
-            else:
-                out_tensor = None
-
-            if out_tensor is not None:
-                if chunk_end - chunk_start < graph_seq_len and out_tensor.dim() >= 2:
-                    ratio = (chunk_end - chunk_start) / graph_seq_len
-                    trim_len = int(out_tensor.shape[-1] * ratio)
-                    out_tensor = out_tensor[..., :trim_len]
-                waveform_chunks.append(out_tensor)
-
-        if waveform_chunks:
-            full_output = torch.cat(waveform_chunks, dim=-1)
-            self.ctx.variable_resolver.resolved[f"{comp_name}.output_0"] = full_output
-            self.ctx.variable_resolver.resolved["global.output_audio"] = full_output
-            log.debug(f"   [{comp_name}] Waveform: {list(full_output.shape)}")
+        graph_input_name, graph_seq_len, actual_input = target
+        self._run_chunked_waveform(comp_name, executor, graph_input_name, graph_seq_len, actual_input)
 
         return True

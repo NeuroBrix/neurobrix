@@ -1172,22 +1172,6 @@
   "reach": 424,
   "sep_c_copy": {
    "functions": {
-    "src/neurobrix/pytorch/core/flow/audio_llm.py::AudioLLMEngine._reshape_output_for_connections": [
-     46,
-     5
-    ],
-    "src/neurobrix/pytorch/core/flow/audio_utils.py::preprocess_audio_input": [
-     100,
-     3
-    ],
-    "src/neurobrix/pytorch/core/flow/autoregressive.py::GraphLMSession.decode_step": [
-     70,
-     4
-    ],
-    "src/neurobrix/pytorch/core/flow/dual_ar.py::DualAREngine._try_chunked_forward": [
-     70,
-     4
-    ],
     "src/neurobrix/pytorch/core/flow/encoder_decoder.py::EncoderDecoderEngine._decode_one_window": [
      112,
      3
@@ -1211,18 +1195,6 @@
     "src/neurobrix/pytorch/core/flow/tts_llm.py::TTSLLMEngine.execute": [
      305,
      6
-    ],
-    "src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py::DDIMScheduler.step": [
-     84,
-     2
-    ],
-    "src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py::EulerAncestralDiscreteScheduler.step": [
-     68,
-     3
-    ],
-    "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py::_fused_upsample_conv2d_torch": [
-     74,
-     2
     ]
    }
   },
