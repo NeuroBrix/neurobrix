@@ -12,7 +12,7 @@ from neurobrix.core.optim.passes.fusion_vertical import PLAN_KEY, plan_fusion_ve
 
 
 def _require_cuda():
-    if os.environ.get("CUDA_VISIBLE_DEVICES", "") == "":
+    if os.environ.get("CUDA_VISIBLE_DEVICES") == "":
         pytest.skip("CUDA_VISIBLE_DEVICES is empty (card-less run)")
     import nbxtensor
     if not nbxtensor.device.available():

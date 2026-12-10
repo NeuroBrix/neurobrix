@@ -1,14 +1,21 @@
-"""Unit tests for Task #2327: real is_rng_graph_capturable() replay gate & unary vertical epilogues."""
+"""Unit tests for Task #2327: real is_rng_graph_capturable() replay gate, unary vertical epilogues, and bf16 AMP wrapping."""
 from __future__ import annotations
 
 from types import SimpleNamespace
 
+import nbxtensor
+from nbxtensor import DType
+from nbxtensor.random import set_run_seed
+
 from neurobrix.core.optim.passes.fusion_vertical import plan_fusion_vertical
 from neurobrix.triton import replay
+from neurobrix.triton.dtype import TritonDtypeEngine
 from neurobrix.triton.fusion_vertical_lower import lower_fusion_vertical_groups
 
 
 def test_replay_captures_unpinned_rng_and_declines_pinned_rng(monkeypatch):
+    monkeypatch.delenv("NBX_FORCE_RAND_SEED", raising=False)
+    set_run_seed(None)
     seq = SimpleNamespace(
         dag={"component_name": "decoder"},
         _is_multi_device=False,
@@ -58,8 +65,8 @@ def test_vertical_unary_relu_tanh_sigmoid_and_lowering():
 
 
 def test_sync_verify_rng_aligns_seed_for_nondet_only(monkeypatch):
-    import nbxtensor
     seen = []
+    monkeypatch.setattr(replay._nbx_device, "gpu_backend", lambda: "cuda")
     monkeypatch.setattr(nbxtensor, "manual_seed", lambda seed, device=None: seen.append((seed, device)))
 
     det_seq = SimpleNamespace(device_idx=0, _replay_has_nondet=False)
@@ -70,5 +77,17 @@ def test_sync_verify_rng_aligns_seed_for_nondet_only(monkeypatch):
     chosen = replay._sync_verify_rng(rng_seq)
     assert isinstance(chosen, int)
     replay._sync_verify_rng(rng_seq, chosen)
-    expected_dev = f"{nbxtensor.device.gpu_backend()}:1"
-    assert seen == [(chosen, expected_dev), (chosen, expected_dev)]
+    assert seen == [(chosen, "cuda:1"), (chosen, "cuda:1")]
+
+
+def test_triton_dtype_engine_wraps_mm_epilogue_like_mm_under_native_bf16():
+    engine = TritonDtypeEngine(compute_dtype=DType.bfloat16, has_native_bf16=True, stores_fp64=True)
+
+    def _raw(*args, **kwargs):
+        return None
+
+    mm_wrapped = engine.wrap_op("mm", _raw, op_uid="u0", op_record={"op_uid": "u0", "op_type": "aten::mm"})
+    for short, full in (("mm", "aten::mm"), ("mm_epilogue", "custom::mm_epilogue"), ("addmm", "aten::addmm"), ("addmm_epilogue", "custom::addmm_epilogue")):
+        wrapped = engine.wrap_op(short, _raw, op_uid="u1", op_record={"op_uid": "u1", "op_type": full})
+        assert wrapped is not _raw, f"{full} was not wrapped under bf16 + native bf16"
+        assert wrapped.__name__ == mm_wrapped.__name__
