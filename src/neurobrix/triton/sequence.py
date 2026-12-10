@@ -564,8 +564,7 @@ class TritonSequence(SequenceSteps):
         if sym_ctx:
             self._symbol_resolver = SymbolResolver(sym_ctx)
 
-        # Phase 3: Liveness analysis
-        dead_at_op = self._compute_liveness(exec_order, ops_by_uid)
+        dead_at_op = __import__("neurobrix.triton.sequence_cache_hook", fromlist=["compile_with_disk_cache"]).compile_with_disk_cache(self, ops_by_uid, exec_order, lambda: self._compute_liveness(exec_order, ops_by_uid))
 
         # Phase 4: Compile each op
         for op_idx, op_uid in enumerate(exec_order):

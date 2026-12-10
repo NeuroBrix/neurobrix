@@ -1027,7 +1027,7 @@
     6
    ],
    "src/neurobrix/triton/replay.py::signature": [
-    77,
+    69,
     4
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._compile_arg": [
@@ -1205,6 +1205,7 @@
    "src/neurobrix/triton/core/runtime/resolution/__init__.py": "src/neurobrix/pytorch/core/runtime/resolution/__init__.py",
    "src/neurobrix/triton/core/runtime/resolution/input_synthesizer.py": "src/neurobrix/pytorch/core/runtime/resolution/input_synthesizer.py",
    "src/neurobrix/triton/core/runtime/resolution/list_batched_denoiser.py": "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py",
+   "src/neurobrix/triton/core/runtime/resolution/output_extractor.py": "src/neurobrix/pytorch/core/runtime/resolution/output_extractor.py",
    "src/neurobrix/triton/core/runtime/resolution/variable_resolver.py": "src/neurobrix/pytorch/core/runtime/resolution/variable_resolver.py",
    "src/neurobrix/triton/core/runtime/setup_resolver.py": "src/neurobrix/pytorch/core/runtime/setup_resolver.py",
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",

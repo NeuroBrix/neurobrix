@@ -46,7 +46,9 @@ the proof card beside the model's cards; a one-device host (a Mac) runs without 
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -253,6 +255,27 @@ def proving_card(proof_card: Optional[int], proof_ordinal: Optional[int]) -> str
     if proof_card is None:
         return "the launch card (no --proof-card: the library's rule, the launch's own card)"
     return f"the proof card {proof_card} (visible ordinal {proof_ordinal})"
+
+
+
+def stamp_key(stamp: dict) -> str:
+    """16-hex-char proof stamp key matching nbxtensor ew_tile_proof.json."""
+    return hashlib.sha256(json.dumps(stamp, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def alias_triton_stamp(doc: dict, src_triton: str, dst_triton: str) -> str:
+    """Clone a verified stamp with `generator.triton` updated from `src_triton` to `dst_triton`."""
+    stamps = doc.setdefault("stamps", {})
+    matches = [(k, v) for k, v in stamps.items()
+               if ((v.get("stamp") or {}).get("generator") or {}).get("triton") == src_triton]
+    if not matches:
+        raise KeyError(f"no stamp with generator.triton == {src_triton!r}")
+    _, src_block = matches[0]
+    new_block = copy.deepcopy(src_block)
+    new_block["stamp"]["generator"]["triton"] = dst_triton
+    new_key = stamp_key(new_block["stamp"])
+    stamps[new_key] = new_block
+    return new_key
 
 
 def draft_summary(draft: Path) -> List[str]:
