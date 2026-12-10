@@ -1,15 +1,9 @@
-"""`FusionEngine` — unified pure-Python fusion planner attached to the DAG."""
+"""`FusionEngine` — unified pure-Python fusion pass orchestrator."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
-from neurobrix.core.fusion.plan import FUSION_PLAN_KEY, FusionPlan
-from neurobrix.core.fusion.planners import (
-    plan_horizontal,
-    plan_rope,
-    plan_swiglu,
-    plan_vertical,
-)
 from neurobrix.core.fusion.registry import FUSION_REGISTRY, FusionPassRegistry
 from neurobrix.core.optim.passes.fusion_horizontal import (
     PLAN_KEY as _FH_KEY,
@@ -22,8 +16,18 @@ from neurobrix.core.optim.passes.fusion_vertical import (
 )
 
 
+@dataclass(frozen=True)
+class FusionRunSummary:
+    """Counts of lowered horizontal/vertical fusion groups for a single `FusionEngine.plan` run."""
+
+    policy_version: str
+    applied_horizontal_removed: int = 0
+    horizontal_groups: int = 0
+    vertical_groups: int = 0
+
+
 class FusionEngine:
-    """Produces a serializable `FusionPlan` and stamps compatibility keys onto `dag`."""
+    """Orchestrates enabled fusion passes and writes only the lowered DAG annotations."""
 
     def __init__(self, registry: FusionPassRegistry = FUSION_REGISTRY) -> None:
         self._registry = registry
@@ -34,28 +38,37 @@ class FusionEngine:
         *,
         env: Optional[Mapping[str, str]] = None,
         apply_horizontal: bool = True,
-    ) -> FusionPlan:
-        """Analyze `dag` with enabled passes, optionally apply horizontal mm batching, and stamp `_fusion_plan`."""
-        fp = FusionPlan(policy_version=self._registry.policy_version(env))
+    ) -> FusionRunSummary:
+        """Run enabled horizontal/vertical fusion passes on `dag` and clear stale keys when disabled."""
+        removed = 0
+        h_groups = 0
+        v_groups = 0
 
         if self._registry.is_enabled("fusion_horizontal", env):
-            if apply_horizontal:
-                mm_plan = plan_fusion_horizontal(dag)
-                if mm_plan:
-                    fp.applied_horizontal_removed = apply_fusion_horizontal(dag, mm_plan)
-                    dag[_FH_KEY] = mm_plan
-            fp.horizontal = plan_horizontal(dag)
+            mm_plan = plan_fusion_horizontal(dag)
+            if mm_plan:
+                h_groups = len(mm_plan.get("groups", ()))
+                dag[_FH_KEY] = mm_plan
+                if apply_horizontal:
+                    removed = apply_fusion_horizontal(dag, mm_plan)
+            else:
+                dag.pop(_FH_KEY, None)
+        else:
+            dag.pop(_FH_KEY, None)
 
         if self._registry.is_enabled("fusion_vertical", env):
-            fp.vertical = plan_vertical(dag)
-            fv_compat = plan_fusion_vertical(dag)
-            if fv_compat:
-                dag[_FV_KEY] = fv_compat
+            fv_plan = plan_fusion_vertical(dag)
+            if fv_plan:
+                v_groups = len(fv_plan.get("groups", ()))
+                dag[_FV_KEY] = fv_plan
+            else:
+                dag.pop(_FV_KEY, None)
+        else:
+            dag.pop(_FV_KEY, None)
 
-        if self._registry.is_enabled("swiglu", env):
-            fp.patterns.extend(plan_swiglu(dag))
-        if self._registry.is_enabled("rope", env):
-            fp.patterns.extend(plan_rope(dag))
-
-        dag[FUSION_PLAN_KEY] = fp.to_dict()
-        return fp
+        return FusionRunSummary(
+            policy_version=self._registry.policy_version(env),
+            applied_horizontal_removed=removed,
+            horizontal_groups=h_groups,
+            vertical_groups=v_groups,
+        )

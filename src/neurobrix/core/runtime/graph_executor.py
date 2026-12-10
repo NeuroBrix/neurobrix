@@ -1090,14 +1090,15 @@ class GraphExecutor:
         # compile Phase -0.28, the compiled engine ignores (D2-legit),
         # sequential paths are oracles and never lower annotations.
         # Planning vertical fusion here (before const_fold planning) is
-        # safe because plan_vertical only annotates without rewriting ops
-        # and const_fold only folds parameter-only subgraphs, never
-        # activation-carrying mm/addmm anchors or their unary epilogues.
+        # free because neither planner reads the other's annotation
+        # (const_fold.py does not read _optim_fusion_vertical and
+        # plan_fusion_vertical does not read _optim_const_fold), and at
+        # compile the triton emitter lowers on the live ops after the
+        # const_fold partition is extracted.
         from neurobrix.core.fusion import FusionEngine
         _fp = FusionEngine().plan(self._dag)
-        if _fp.applied_horizontal_removed or _fp.vertical or _fp.patterns:
-            _log.debug(f"[FusionEngine] horiz_removed={_fp.applied_horizontal_removed} "
-                       f"vertical={len(_fp.vertical)} patterns={len(_fp.patterns)} ({self._component_name})")
+        if _fp.applied_horizontal_removed or _fp.horizontal_groups or _fp.vertical_groups:
+            _log.debug(f"[FusionEngine] h={_fp.horizontal_groups} removed={_fp.applied_horizontal_removed} v={_fp.vertical_groups} ({self._component_name})")
 
         # OptimizationEngine hook (Phase 2, scoping doc D1): THE choke
         # point where passes annotate the ONE in-memory graph all four
