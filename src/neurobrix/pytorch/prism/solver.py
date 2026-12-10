@@ -7800,7 +7800,7 @@ class PrismSolver:
         {routed component: the blocks whose experts a card holds whole} (`_spread_experts`) — those blocks' experts
         cross no host link (the hidden state's seam to that card is a few KB per token, under the link terms' noise)."""
         from neurobrix.pytorch.prism import time_estimate as TE
-        from neurobrix.pytorch.prism.work import component_work
+        from neurobrix.pytorch.prism.work import build_estimate_works
         if not any(getattr(d, "measured", None) for d in profile.devices):
             return {}
         plan_devices = devices          # the planner's device objects (the residency's), before the facts below
@@ -7826,40 +7826,12 @@ class PrismSolver:
                                        components=[c.name for c in (getattr(self, "_neural_components", []) or [])])
         except TE.MissingFact as exc:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
-        works, runs, prompt = {}, {}, {}
-        # a component the request never loads (`_unloaded_by_request`) does no work in it
-        unloaded = self._unloaded_by_request(container)
-        for comp in (c for c in getattr(self, "_neural_components", []) or [] if c.name not in unloaded):
-            prof = ActivationProfiler(comp.graph)
-            kind, n = uses.get(comp.name, ("once", 1))
-            w = component_work(prof, prof.build_symbol_map(input_config))
-            if kind == "token":                               # the prompt pass once, then one token per run
-                one = copy.copy(input_config)
-                one.seq_len = 1
-                prompt[comp.name], w = w, component_work(prof, prof.build_symbol_map(one))
-            # a routed component served off the card reads its experts over the host link at every use
-            topo = (getattr(self, "_expert_topology", None) or {}).get(comp.name)
-            if topo is not None and getattr(topo, "layers", None):
-                _held = (held_blocks or {}).get(comp.name) or set()
-                _left = [l for l in topo.layers if l.block not in _held]
-                per_token = sum(int(l.top_k) * int(l.expert_bytes) for l in _left)
-                if comp.name in (store_cache_mb or {}) and _left:
-                    # the home cache's misses, at the routing's measured reuse (`expert_topology.routing_reuse`): the
-                    # experts a token routes cross the host link only when the cache does not hold them
-                    from neurobrix.pytorch.prism.expert_topology import routing_reuse, hit_rate
-                    _curve = routing_reuse(getattr(container, "cache_path", None), comp.name)
-                    if not _curve:
-                        return {name: f"not estimated: {comp.name}'s expert cache misses need the routing's reuse curve "
-                                      f"(components/{comp.name}/profile.json routing_reuse), which the artifact does not state"
-                                for _s, name, _a, _d in ranked}
-                    _slot_mb = _left[0].expert_bytes / 2 ** 20 * getattr(self, "_expert_mult", {}).get(comp.name, 1.0)
-                    _slots = float(store_cache_mb[comp.name]) / _slot_mb / len(_left)
-                    per_token = int(sum(int(l.top_k) * int(l.expert_bytes) for l in _left) * (1.0 - hit_rate(_curve, _slots)))
-                w.expert_bytes_per_use = per_token
-                if comp.name in prompt:
-                    plen = int(getattr(input_config, "seq_len", 0) or 0)
-                    prompt[comp.name].expert_bytes_per_use = min(int(topo.routed_bytes), plen * per_token) if plen else int(topo.routed_bytes)
-            works[comp.name], runs[comp.name] = w, n
+        works, runs, prompt, err = build_estimate_works(
+            self, container, input_config, str(dtype), uses, held_blocks, store_cache_mb,
+            ranked, self._unloaded_by_request(container), ActivationProfiler, self._component_dtypes,
+        )
+        if err is not None:
+            return err
         # The device links, from the profile's interconnect (and its stated PCIe fallback): bytes/s per pair.
         links = {}
         if getattr(profile, "topology", None) is not None:
