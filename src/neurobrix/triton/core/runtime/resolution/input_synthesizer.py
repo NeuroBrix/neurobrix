@@ -3,6 +3,7 @@ the three tensors a synthesis rule builds, as NBXTensors on the synthesized inpu
 Zero `torch` import (Red Line A1)."""
 from __future__ import annotations
 
+import sys
 from typing import Any, Callable, Optional, Tuple
 
 import numpy as np
@@ -12,8 +13,9 @@ from nbxtensor.dtype import parse_dtype as _nbx_dtype
 
 
 def is_torch_input(x: Any) -> bool:
-    """True for a torch-module tensor/object without importing torch."""
-    return getattr(type(x), "__module__", "").split(".")[0] == "torch"
+    """True for a torch.Tensor without importing torch (torch is already in sys.modules if one exists)."""
+    torch_mod = sys.modules.get("torch")
+    return torch_mod is not None and isinstance(x, torch_mod.Tensor)
 
 
 def is_branch_tensor(x: Any) -> bool:

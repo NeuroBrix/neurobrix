@@ -283,7 +283,8 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` — the turn the
     daemon's `chat` plays — on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
-    refuse_profile_kernels_for_pytorch(executor.mode, args)
+    if getattr(args, "profile_kernels", None) is not None:
+        refuse_profile_kernels_for_pytorch(executor.mode, args)
     from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
     from neurobrix.core.runtime.output_dispatch import extract_text
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
