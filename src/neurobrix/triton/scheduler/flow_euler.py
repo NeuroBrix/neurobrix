@@ -38,6 +38,7 @@ class TritonFlowEulerScheduler:
         self.num_inference_steps = None
         self._ts_np = None          # np.float64 [N] — internal
         self.timesteps = None       # list[Tensor [1]] — exposed to loop/CFG
+        self._timesteps_host = None # list[float] — host-side cache
         self.sigmas = None
         self._step_index = 0
 
@@ -58,6 +59,7 @@ class TritonFlowEulerScheduler:
             ts = 1.0 - ts
         self._ts_np = ts.copy()
         self.sigmas = ts.copy()
+        self._timesteps_host = [float(t) for t in self._ts_np]
         # Exposed as Tensor [1] floats (tensor-like timesteps for loop/CFG).
         self.timesteps = [Tensor.from_numpy(np.array([float(t)], dtype=np.float32))
                           for t in self._ts_np]
@@ -67,11 +69,24 @@ class TritonFlowEulerScheduler:
     def step_index(self):
         return self._step_index
 
+    def _resolve_timestep_host(self, timestep) -> float:
+        """Return host float timestep without D2H .item() when cached."""
+        if not isinstance(timestep, Tensor):
+            return float(timestep)
+        if self._timesteps_host is not None:
+            if self._step_index is not None and 0 <= self._step_index < len(self._timesteps_host):
+                return float(self._timesteps_host[self._step_index])
+            if self.timesteps is not None:
+                for idx, ts_tensor in enumerate(self.timesteps):
+                    if ts_tensor is timestep:
+                        return float(self._timesteps_host[idx])
+        return float(timestep.item())
+
     def step(self, model_output: Tensor, timestep, sample: Tensor,
              return_dict: bool = True, **kwargs):
         if self.num_inference_steps is None:
             raise RuntimeError("ZERO FALLBACK: set_timesteps() before step()")
-        t = float(timestep.item()) if isinstance(timestep, Tensor) else float(timestep)
+        t = self._resolve_timestep_host(timestep)
         if self._step_index < len(self._ts_np) - 1:
             t_next = float(self._ts_np[self._step_index + 1])
         else:

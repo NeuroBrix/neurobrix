@@ -707,7 +707,7 @@
     5
    ],
    "src/neurobrix/triton/flow/audio_llm.py::TritonAudioLLMEngine.execute": [
-    168,
+    167,
     5
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler._create_session": [
@@ -723,7 +723,7 @@
     4
    ],
    "src/neurobrix/triton/flow/dual_ar.py::TritonDualAREngine.execute": [
-    162,
+    161,
     4
    ],
    "src/neurobrix/triton/flow/encoder_decoder.py::TritonEncoderDecoderEngine._decode_one_window": [
@@ -739,7 +739,7 @@
     3
    ],
    "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_main_loop": [
-    239,
+    238,
     7
    ],
    "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_negative_encoding": [
@@ -787,7 +787,7 @@
     2
    ],
    "src/neurobrix/triton/flow/tts_llm.py::TritonTTSLLMEngine.execute": [
-    275,
+    274,
     5
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._build_masked_splice_ids": [
@@ -795,7 +795,7 @@
     2
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_mrope_masked_splice": [
-    367,
+    364,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_staged_splice": [
@@ -803,7 +803,7 @@
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine.execute": [
-    418,
+    411,
     5
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::_certify_loop": [

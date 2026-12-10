@@ -50,8 +50,9 @@ class TritonDDIMScheduler:
         self.final_alpha_cumprod = 1.0
 
         self.num_inference_steps = None
-        self._ts_np = None       # np.int64 [N]
-        self.timesteps = None    # list[Tensor [1]]
+        self._ts_np = None           # np.int64 [N]
+        self.timesteps = None        # list[Tensor [1]]
+        self._timesteps_host = None  # list[int] — host-side cache
         self._step_index = None
 
     def set_timesteps(self, num_inference_steps: int, device=None, **kwargs):
@@ -66,12 +67,26 @@ class TritonDDIMScheduler:
         else:
             self._ts_np = get_timesteps_np(self.timestep_spacing, num_inference_steps,
                                            self.num_train_timesteps).astype(np.int64)
+        self._timesteps_host = [int(t) for t in self._ts_np]
         self.timesteps = [Tensor.from_numpy(np.array([float(t)], dtype=np.float32))
                           for t in self._ts_np]
         self._step_index = None
 
+    def _resolve_timestep_host(self, timestep) -> int:
+        """Return host int timestep without D2H .item() when cached."""
+        if not isinstance(timestep, Tensor):
+            return int(timestep)
+        if self._timesteps_host is not None:
+            if self._step_index is not None and 0 <= self._step_index < len(self._timesteps_host):
+                return int(self._timesteps_host[self._step_index])
+            if self.timesteps is not None:
+                for idx, ts_tensor in enumerate(self.timesteps):
+                    if ts_tensor is timestep:
+                        return int(self._timesteps_host[idx])
+        return int(timestep.item())
+
     def _init_step_index(self, timestep):
-        t = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)
+        t = self._resolve_timestep_host(timestep)
         self._step_index = int(np.abs(self._ts_np - t).argmin())
 
     @property
@@ -101,7 +116,7 @@ class TritonDDIMScheduler:
         if self._step_index is None:
             self._init_step_index(timestep)
 
-        t = int(timestep.item()) if isinstance(timestep, Tensor) else int(timestep)
+        t = self._resolve_timestep_host(timestep)
         if self.timestep_spacing == "trailing":
             # Diffusers-DDIM convention (DDIM/CogVideoX): constant stride
             # prev = t - T // N (prev < 0 → final_alpha; prev == 0 → table[0]).

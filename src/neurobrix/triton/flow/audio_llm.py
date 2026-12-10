@@ -211,13 +211,10 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
+        seq_len, last_embed = int(context_embeds.shape[1]), context_embeds.narrow(1, int(context_embeds.shape[1]) - 1, 1)
         for _step in range(max_tokens):
-            seq_len = int(context_embeds.shape[1])
-            # A cached step hands the LM the one new token at its absolute position seq_len - 1;
-            # the prefill (and the recompute oracle) the whole context (triton/flow/decoder_cache).
-            feed_embeds = _steps.feed(context_embeds, context_embeds.narrow(1, seq_len - 1, 1))
-            position_ids = Tensor.from_numpy(
-                np.arange(seq_len - int(feed_embeds.shape[1]), seq_len, dtype=np.int64).reshape(1, -1))
+            feed_embeds = last_embed if _steps.one_token else _steps.feed(context_embeds, last_embed)
+            position_ids = Tensor.from_numpy(np.arange(seq_len - int(feed_embeds.shape[1]), seq_len, dtype=np.int64).reshape(1, -1))
 
             res = self.ctx.variable_resolver.resolved
             res["global.inputs_embeds"] = feed_embeds
@@ -247,10 +244,10 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             if next_token == eos_token_id or _stop:
                 break
 
-            token_embed = self._embed_ids(
-                [next_token], embed_weight, dtype)
-            context_embeds = nbxtensor.cat(
-                [context_embeds, token_embed], dim=1)
+            last_embed = self._embed_ids([next_token], embed_weight, dtype)
+            seq_len += int(last_embed.shape[1])
+            if _steps.wrapper is None:
+                context_embeds = nbxtensor.cat([context_embeds, last_embed], dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens "
                    f"in {(time.perf_counter() - start) * 1000:.0f}ms")

@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from neurobrix.triton.neurotax import SynonymRegistry
-from nbxtensor import Tensor
+import nbxtensor
+from nbxtensor import DType, Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory
 from nbxtensor.random import draw_from_masked_logits
 
@@ -48,6 +49,22 @@ _TTS_LLM_SEED = 1234
 # `input_embedding`, `embed_tokens`, `wte`, `shared` ...; the parser names every one `token_embed`.
 # It was `"embedding" in weight_name`, which the complete vocabulary (`input_embedding` -> `token_embed`) misses.
 _TOKEN_EMBED = SynonymRegistry.resolve("embed_tokens")
+
+
+def _prepare_speech_head(speech_head_w):
+    """Keep speech_head transposed on device in fp32 when it is a Tensor."""
+    if isinstance(speech_head_w, Tensor):
+        return speech_head_w.to(DType.float32).transpose(0, 1).contiguous(), None
+    return None, float32_host(speech_head_w).astype(np.float32).T
+
+
+def _project_speech_logits(out, speech_head_t, speech_head_np_t):
+    """Project the last hidden row via on-device mm when possible, returning [1, 1, vocab] fp32 numpy."""
+    if isinstance(out, Tensor) and speech_head_t is not None:
+        last_h = out.narrow(1, int(out.shape[1]) - 1, 1).reshape([1, int(out.shape[2])]).to(DType.float32)
+        return float32_host(nbxtensor.mm(last_h, speech_head_t)).reshape(1, 1, -1)
+    ht = float32_host(speech_head_t) if speech_head_np_t is None else speech_head_np_t
+    return float32_host(out)[:, -1:, :] @ ht
 
 
 class TritonTTSLLMEngine(ComponentFlowHandler):
@@ -179,7 +196,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         speech_emb_np = float32_host(speech_emb_w).astype(np.float32)
         text_pos_emb_np = float32_host(text_pos_emb_w).astype(np.float32) if text_pos_emb_w is not None else None
         speech_pos_emb_np = float32_host(speech_pos_emb_w).astype(np.float32) if speech_pos_emb_w is not None else None
-        speech_head_np = float32_host(speech_head_w).astype(np.float32)
+        speech_head_t, speech_head_np_t = _prepare_speech_head(speech_head_w)
 
         # -- CFG detection (DATA-DRIVEN, R30 mirror of core via the centralized
         #    engine). The t3_cfg backbone is built batch=1, so CFG runs
@@ -261,12 +278,13 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         _cond_steps = DecodeSteps(_kv, _kv.branch_state() if _kv is not None else None)
         _uncond_steps = DecodeSteps(_kv, _kv.new_branch() if _kv is not None else None)
 
-        def _t3_logits(ctx_np, steps=_cond_steps):
+        seq_len, last_embed_np = int(context_np.shape[1]), context_np[:, -1:, :]
+
+        def _t3_logits(ctx_or_last_np, cur_seq_len, steps=_cond_steps):
             """One batch=1 backbone forward + speech_head -> [1,1,vocab]: the whole context at the
             prefill, the one new speech token at its absolute position afterwards."""
-            seq_len = ctx_np.shape[1]
-            feed_np = steps.feed(ctx_np, ctx_np[:, -1:])
-            position_ids_np = np.arange(seq_len - feed_np.shape[1], seq_len, dtype=np.int64)[np.newaxis, :]
+            feed_np = steps.feed(ctx_or_last_np, ctx_or_last_np[:, -1:])
+            position_ids_np = np.arange(cur_seq_len - feed_np.shape[1], cur_seq_len, dtype=np.int64)[np.newaxis, :]
             context_nbx = Tensor.from_numpy(np.ascontiguousarray(feed_np).astype(np.float32))
             position_ids_nbx = Tensor.from_numpy(position_ids_np)
             self.ctx.variable_resolver.resolved["global.inputs_embeds"] = context_nbx
@@ -279,9 +297,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             out = _get_component_output(self.ctx, lm_name)
             if out is None:
                 return None
-            out_np = float32_host(out)
-            last_hidden = out_np[:, -1:, :]  # [1, 1, dim]
-            return last_hidden @ speech_head_np.T  # [1, 1, speech_vocab]
+            return _project_speech_logits(out, speech_head_t, speech_head_np_t)
 
         generated_ids: list = []
 
@@ -309,7 +325,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         _nsteps = len(_forced_seq) if _teacher else (0 if _force_ids else max_tokens)
         for step in range(_nsteps):
             # Conditional (and, under CFG, unconditional) forward(s) -> logits.
-            cond_logits_np = _t3_logits(context_np)
+            cond_logits_np = _t3_logits(last_embed_np if _cond_steps.one_token else context_np, seq_len)
             if cond_logits_np is not None:
                 from neurobrix.triton.flow.decode_topk import log_topk
                 log_topk(cond_logits_np, step)
@@ -318,7 +334,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             uncond_logits_np = None
             logits_np = cond_logits_np
             if do_cfg:
-                uncond_logits_np = _t3_logits(uncond_context_np, _uncond_steps)
+                uncond_logits_np = _t3_logits(last_embed_np if _uncond_steps.one_token else uncond_context_np, seq_len, _uncond_steps)
                 if uncond_logits_np is None:
                     break
                 # Pure CFG formula (cond=context, uncond=text-zeroed context).
@@ -347,8 +363,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 break
 
             # Embed new speech token for next step
-            token_embed = speech_emb_np[next_token:next_token + 1]  # [1, dim]
-            token_embed = token_embed[np.newaxis, :, :]  # [1, 1, dim]
+            token_embed = speech_emb_np[next_token:next_token + 1][np.newaxis, :, :]
             if speech_pos_emb_np is not None:
                 pos_idx = min(step + 1, speech_pos_emb_np.shape[0] - 1)
                 pos_emb = speech_pos_emb_np[pos_idx:pos_idx + 1]  # [1, dim]
@@ -357,15 +372,16 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             # A census shadow walks the context by bucket classes, not by tokens: the
             # positions up to the current bucket's top produce the keys this step produced,
             # so they are appended at once (triton/census.py::pace; 0 outside the shadow).
-            _skip = min(_triton_census.pace(int(context_np.shape[1])), max(0, _nsteps - len(generated_ids)))
+            _skip = min(_triton_census.pace(seq_len), max(0, _nsteps - len(generated_ids)))
             if _skip:
                 token_embed = np.repeat(token_embed, 1 + _skip, axis=1)
                 generated_ids.extend([next_token] * _skip)
-            # Grow both contexts in lockstep (shared speech sequence).
-            context_np = np.concatenate([context_np, token_embed], axis=1)
-            if do_cfg:
-                uncond_context_np = np.concatenate(
-                    [uncond_context_np, token_embed], axis=1)
+            seq_len += int(token_embed.shape[1])
+            last_embed_np = token_embed[:, -1:, :]
+            if _kv is None:
+                context_np = np.concatenate([context_np, token_embed], axis=1)
+                if do_cfg:
+                    uncond_context_np = np.concatenate([uncond_context_np, token_embed], axis=1)
             if _skip and len(generated_ids) >= _nsteps:
                 break
 
