@@ -74,7 +74,7 @@ def choose(mode: str) -> str:
     first, _CHOSEN[0] = _CHOSEN[0] is None, side
     if first and side == "triton":
         try:
-            _nbxtensor_host = library("neurobrix.triton._nbxtensor_host")
+            _nbxtensor_host = module("_nbxtensor_host")
             _nbxtensor_host.install()
         except BaseException:
             _CHOSEN[0] = None          # a refused choice chooses nothing

@@ -220,7 +220,7 @@ def stored_dtype(shards: Iterable[Path], keys: Iterable[str]) -> str:
 
 def _compiled_loader(root: Path, comp: str, used: List[Path]):
     import torch
-    from neurobrix.core.io import WeightLoader
+    from neurobrix.pytorch.core.io.weight_loader import WeightLoader
     # the compiled engine's device as torch names it on this machine (a CUDA card, or the Apple GPU)
     tdev = "cuda:0" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else None)
     if tdev is None:

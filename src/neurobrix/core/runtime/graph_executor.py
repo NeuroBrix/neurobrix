@@ -1976,7 +1976,7 @@ class GraphExecutor:
                     f"--triton, or use the full-precision build published "
                     f"next to this variant. (Chantier: compiled-mode "
                     f"encoded-weight execution.)")
-        from neurobrix.core.io import WeightLoader
+        WeightLoader = self._torch_side("core.io.weight_loader").WeightLoader
         held_weights = self._torch_side("strategies.pinned_block").held_weights     # a piece Prism holds in host RAM
         # The weights arrive in the dtype the component COMPUTES in — fp32 on
         # a host placement, the plan's dtype on a card — so the engine's

@@ -184,7 +184,7 @@ def test_prism_solver_both_branches_cap_kv_budget_and_serialize_max_context(side
 def test_pytorch_and_triton_session_kv_propagation():
     from neurobrix.pytorch.prism.solver import KVCachePlan as PtKVCachePlan
     from neurobrix.triton.prism.solver import KVCachePlan as TrKVCachePlan
-    from neurobrix.core.module.cache.factory import StateCacheFactory
+    from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
     from neurobrix.triton.flow.autoregressive import session_kv_params
     from neurobrix.core.state.kv_tier import served_reach
 

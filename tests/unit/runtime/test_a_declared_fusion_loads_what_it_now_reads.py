@@ -15,7 +15,7 @@ import json
 import torch
 
 from neurobrix.core.runtime.graph_executor import GraphExecutor
-import neurobrix.core.io as io_mod
+import neurobrix.pytorch.core.io.weight_loader as io_mod
 import neurobrix.core.runtime.graph.moe_fusion as M
 
 

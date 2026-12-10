@@ -29,7 +29,6 @@ _LAZY = {
     "VariableResolver": ".resolution.variable_resolver",
     "ExecutorFactory": ".factory",
     "GraphExecutor": ".graph_executor",
-    "WeightLoader": "neurobrix.core.io",
     "execute_metadata_op": "neurobrix.pytorch.kernels.metadata_ops",
     "SymbolicShapeResolver": ".shape_resolver",
     "ShapeResolutionError": ".shape_resolver",
@@ -37,6 +36,11 @@ _LAZY = {
 
 
 def __getattr__(name):
+    if name == "WeightLoader":
+        from neurobrix import branch_door
+        value = branch_door.module("core", "io.weight_loader", mode="compiled").WeightLoader
+        globals()[name] = value
+        return value
     module_name = _LAZY.get(name)
     if module_name is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

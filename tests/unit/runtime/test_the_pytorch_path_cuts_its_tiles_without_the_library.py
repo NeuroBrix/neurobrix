@@ -128,7 +128,7 @@ _CHILD = textwrap.dedent("""
     da._say(1, 8, 4096, 4096, 64 << 20, plan, 2)
 
     # the compiled paged KV cache: its page size and its pages
-    from neurobrix.core.module.cache.factory import paged_params
+    from neurobrix.pytorch.core.module.cache.factory import paged_params
     tokens, async_release = paged_params(4, 64, 64, "float32", ("cpu", "arm64"), SimpleNamespace(memory_bytes=64 << 20))
     assert tokens > 0 and async_release is False
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig

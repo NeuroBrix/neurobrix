@@ -38,15 +38,11 @@
   "door_bindings_of_local_imports": {
     "reason": "SEP-c: a door binding that replaced a function-local import",
     "why": "Each door binding (`x = branch_door.library(...)`) written where the function's own import stood: it is that function's body, as the import was (the slim scanner reads it so). Step c moves each read into its branch, to empty.",
-    "items": [
-      "src/neurobrix/branch_door.py::choose::_nbxtensor_host = library('neurobrix.triton._nbxtensor_host')"
-    ]
+    "items": []
   },
   "rule_common_hidden_routes": {
     "reason": "SEP-2 common hidden-route cleanup",
     "why": "common code still reaching torch, triton, or nbxtensor via branch_door.library, aten()/is_*_tensor helpers, sys.modules, import_module/find_spec, or embedded imports; SEP-2 removes them",
-    "items": [
-      "core/runtime/tensor_compat.py"
-    ]
+    "items": []
   }
 }

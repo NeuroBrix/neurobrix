@@ -528,10 +528,3 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
     return branch_door.module("core.runtime", "setup_resolver",
                               mode=_TWIN_MODE[plan.target_branch]).resolve_runtime_plan(probe, matrix,
                                                                                         plan.target_branch)
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.setup_resolver, neurobrix.triton.core.runtime.setup_resolver),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

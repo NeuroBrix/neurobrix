@@ -42,7 +42,7 @@ def test_the_joint_keys_are_the_parsers():
 
 
 def test_the_vocoder_token_table_is_found_by_its_canonical_token():
-    import neurobrix.core.flow.tts_llm as core_tts
+    import neurobrix.pytorch.core.flow.tts_llm as core_tts
     import neurobrix.triton.flow.tts_llm as triton_tts
     for mod in (core_tts, triton_tts):
         # chatterbox s3gen: partial `flow.input_embedding.weight` -> `acoustic.token_embed.weight`

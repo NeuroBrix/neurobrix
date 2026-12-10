@@ -26,7 +26,7 @@ _CONTRACT = {name: {"type": "tensor", "resolver": {"method": "module_output", "m
 _HANDLERS = {
     ("vlm", "compiled"): ("neurobrix.pytorch.core.flow.vlm", "VLMEngine"),
     ("vlm", "triton"): ("neurobrix.triton.flow.vlm", "TritonVLMEngine"),
-    ("dual_ar", "compiled"): ("neurobrix.core.flow.dual_ar", "DualAREngine"),
+    ("dual_ar", "compiled"): ("neurobrix.pytorch.core.flow.dual_ar", "DualAREngine"),
     ("dual_ar", "triton"): ("neurobrix.triton.flow.dual_ar", "TritonDualAREngine"),
     ("next_token_diffusion", "compiled"): ("neurobrix.pytorch.core.flow.next_token_diffusion", "NextTokenDiffusionEngine"),
     ("next_token_diffusion", "triton"): ("neurobrix.triton.flow.next_token_diffusion",
