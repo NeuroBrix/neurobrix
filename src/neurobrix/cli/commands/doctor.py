@@ -151,7 +151,7 @@ def check_compute_environment() -> list[str]:
     print(f"  Triton engine:  {triton_says}")
     _report_gpu_drivers()
     intel_refusal = _branch_door.names("prism", "", "intel_refusal")[0]
-    for line in intel_refusal.doctor_lines():        # the experimental Intel backend: its label, its run-time refusals
+    for line in intel_refusal.doctor_lines():        # the Level Zero backend label and its run-time refusals
         print(f"  {line}")
 
     if not _torch_present():

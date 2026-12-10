@@ -1,6 +1,6 @@
 # Intel wcl (Wildcat Lake, Xe3-LPG) — NeuroBrix's half of the device; the library's half is
-# nbxtensor/backend/devices/intel/wcl.yml (the owner,
-# 2026-11-10 13:09). Written 2026-11-10 from ptl_u.yml.
+# nbxtensor/backend/devices/intel/wcl.yml. Level Zero device support (the owner, 2026-11-10 13:09: tried when its Level
+# Zero driver is present). Written 2026-11-10 from ptl_u.yml.
 # validation_status: hand_curated_from_docs — no Intel card here; the memory rows are CDNA3's, not measured on it.
 # The token "cuda" is the engine's name for device memory on every backend (nbxtensor.backend.runtime.device_label).
 

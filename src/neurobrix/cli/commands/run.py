@@ -879,7 +879,7 @@ def plan_container(
 
 
 def run_command(args):
-    """`neurobrix run` as the command line enters it. An Intel GPU's refusal at run time (the experimental Level Zero
+    """`neurobrix run` as the command line enters it. An Intel GPU's refusal at run time (the Level Zero
     backend) is said by name, recorded, and the request started again once on the CPU (pytorch/prism/intel_refusal.py);
     anything else is the run's own."""
     from neurobrix.cli.engine_choice import asked_mode
