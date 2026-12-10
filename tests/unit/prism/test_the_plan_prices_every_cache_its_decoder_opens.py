@@ -118,7 +118,7 @@ def test_prism_prices_the_image_generation_cache_at_the_guidance_batch(tmp_path)
 
 
 def test_both_sessions_read_the_one_brick():
-    from neurobrix.core.flow import autoregressive as CA
+    from neurobrix.pytorch.core.flow import autoregressive as CA
     from neurobrix.triton.flow import autoregressive as TA
     assert TA.session_lm_config is F.lm_config_of
     src = textwrap.dedent(inspect.getsource(CA.AutoregressiveHandler._create_session)) \

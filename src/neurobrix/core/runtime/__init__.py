@@ -29,7 +29,7 @@ _LAZY = {
     "VariableResolver": ".resolution.variable_resolver",
     "ExecutorFactory": ".factory",
     "GraphExecutor": ".graph_executor",
-    "WeightLoader": "neurobrix.core.io",
+    "WeightLoader": "neurobrix.pytorch.core.io.weight_loader",
     "execute_metadata_op": "neurobrix.pytorch.kernels.metadata_ops",
     "SymbolicShapeResolver": ".shape_resolver",
     "ShapeResolutionError": ".shape_resolver",

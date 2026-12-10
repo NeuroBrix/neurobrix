@@ -232,12 +232,13 @@ def test_covered_python_is_what_a_build_covers_on_this_machine(monkeypatch):
     # qa 1608 m1: a build for another OS or architecture never names a Python setup would provision here
     import copy
     import neurobrix.core.runtime.setup_resolver as sr
+    import neurobrix.pytorch.core.runtime.setup_resolver as pt_sr
     mat = copy.deepcopy(sr.load_runtime_matrix())
-    cpu = next(b for b in mat["pytorch_builds"] if b["backend"] == "cpu" and b["release"] == sr.VALIDATED_TORCH)
+    cpu = next(b for b in mat["pytorch_builds"] if b["backend"] == "cpu" and b["release"] == pt_sr.VALIDATED_TORCH)
     mat["pytorch_builds"].append(dict(cpu, os_arches=["linux_aarch64"], python_versions=["3.98"]))
     plan = sr.resolve_runtime_plan(UNCOVERED_WINDOWS, matrix=mat)
     assert plan.refusal_scope == "python" and "3.98" not in plan.covered_python and plan.covered_python
-    assert "3.98" in sr._supported_pythons(mat, "cpu")       # the union over every build would have named it
+    assert "3.98" in pt_sr._supported_pythons(mat, "cpu")       # the union over every build would have named it
 
 
 def test_the_provisioned_environments_setup_is_asked_for_the_branch_being_set_up(tmp_path, posix):

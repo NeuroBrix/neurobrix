@@ -6,7 +6,7 @@ import types
 
 import pytest
 
-from neurobrix.core.flow import audio_llm as AL
+from neurobrix.pytorch.core.flow import audio_llm as AL
 
 
 class _Resolver:
