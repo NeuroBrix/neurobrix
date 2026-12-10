@@ -933,6 +933,7 @@ class PrismSolver:
     _strategies_tried: tuple = ()
     _layer_streaming_declined = None
     _rejected: tuple = ()
+    _component_dtypes: Dict[str, str] = {}  # immutable default: solve() replaces with a fresh dict
 
     def _margin_mb(self, capacity_mb: float) -> int:
         """The band the plan keeps back, and says it keeps back: the allocator's reserve
@@ -7799,8 +7800,7 @@ class PrismSolver:
         (`pytorch/prism/time_estimate.py`); {} when no device of the profile carries measured facts. `held_blocks`:
         {routed component: the blocks whose experts a card holds whole} (`_spread_experts`) — those blocks' experts
         cross no host link (the hidden state's seam to that card is a few KB per token, under the link terms' noise)."""
-        from neurobrix.pytorch.prism import time_estimate as TE
-        from neurobrix.pytorch.prism.work import build_estimate_works
+        from neurobrix.pytorch.prism import time_estimate as TE, work as _work
         if not any(getattr(d, "measured", None) for d in profile.devices):
             return {}
         plan_devices = devices          # the planner's device objects (the residency's), before the facts below
@@ -7826,7 +7826,7 @@ class PrismSolver:
                                        components=[c.name for c in (getattr(self, "_neural_components", []) or [])])
         except TE.MissingFact as exc:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
-        works, runs, prompt, err = build_estimate_works(
+        works, runs, prompt, err = _work.build_estimate_works(
             self, container, input_config, str(dtype), uses, held_blocks, store_cache_mb,
             ranked, self._unloaded_by_request(container), ActivationProfiler, self._component_dtypes,
         )
