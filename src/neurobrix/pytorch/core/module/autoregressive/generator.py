@@ -220,13 +220,10 @@ class AutoregressiveGenerator:
 
         # Build full token context for repetition penalty (prompt + generated).
         # HuggingFace penalizes tokens from the ENTIRE sequence, not just generated.
-        if getattr(self._sampler, "repetition_penalty", 1.0) != 1.0:
-            all_context = self._prompt_ids + self._state.generated_tokens
-            context_ids = (
-                torch.tensor([all_context], device=logits.device) if all_context else None
-            )
-        else:
-            context_ids = None
+        all_context = self._prompt_ids + self._state.generated_tokens
+        context_ids = (
+            torch.tensor([all_context], device=logits.device) if all_context else None
+        )
 
         # NBX_DECODE_TOPK=<jsonl>: per-step top-4 raw logits + top-2 margin
         # (src/neurobrix/project guidelines §8) — the measuring tool for a greedy
