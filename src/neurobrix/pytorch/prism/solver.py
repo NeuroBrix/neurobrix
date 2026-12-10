@@ -5610,9 +5610,9 @@ class PrismSolver:
         # is told which components it may release.
         self._lifecycle_transient = sorted(transient)
 
-        persistent_mb = sum(
-            comp_mem[n].weight_mb + comp_mem[n].activation_mb
-            for n in persistent if n in comp_mem
+        persistent_mb = (
+            sum(comp_mem[n].weight_mb for n in persistent if n in comp_mem)
+            + max((comp_mem[n].activation_mb for n in persistent if n in comp_mem), default=0.0)
         )
         transient_peaks = [
             comp_mem[n].weight_mb + comp_mem[n].activation_mb
@@ -5670,7 +5670,7 @@ class PrismSolver:
             # Attention components need 20% headroom
             is_attn = any(n in comp_name.lower() for n in ('transformer', 'dit', 'diffusion'))
             if is_attn:
-                min_required = max(required * 1.20, 20000)
+                min_required = required * 1.20
                 target = self._find_pipeline_device(min_required, fresh, last_device, profile)
                 if target is None:
                     return self._decline("component_placement", f"{comp_name} ({min_required:.0f} MB with its activation and the attention headroom) fits no card whole" + " — free per card: " + ", ".join(f"{d.device_string} {d.free_mb:.0f} MB" for d in fresh))
