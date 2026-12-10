@@ -45,7 +45,7 @@ def unload_sharded_weights(self, component_name: str) -> None:
         self._loaded_components.discard(component_name)
         for device in devices:
             self.synchronize_device(device)
-        self._release_device_cache(device)
+            self._release_device_cache(device)
 
 
 def _prepare_on_first_device(self, component_name: str, inputs: Dict[str, Any]) -> Dict[str, Any]:
