@@ -149,19 +149,17 @@ def component_work(profiler, symbol_map: Dict[str, int], widths: Optional[Mappin
     return w
 
 
-
 def build_estimate_works(solver, container, input_config, dtype: str, uses: Mapping[str, Any],
                          held_blocks: Optional[Mapping[str, set]], store_cache_mb: Optional[Mapping[str, float]],
                          ranked: list, unloaded: Collection[str], profiler_cls, component_dtypes):
     """Build per-component Work, run counts, and prompt Work for PrismSolver._estimate_times."""
     import copy
     works, runs, prompt = {}, {}, {}
-    comp_dtypes = component_dtypes
     # a component the request never loads (`_unloaded_by_request`) does no work in it
     for comp in (c for c in getattr(solver, "_neural_components", []) or [] if c.name not in unloaded):
         prof = profiler_cls(comp.graph)
         kind, n = uses.get(comp.name, ("once", 1))
-        comp_dtype = comp_dtypes.get(comp.name, dtype)
+        comp_dtype = component_dtypes.get(comp.name, dtype)
         w = component_work(prof, prof.build_symbol_map(input_config), weight_dtype=comp_dtype)
         if kind == "token":                               # the prompt pass once, then one token per run
             one = copy.copy(input_config)
