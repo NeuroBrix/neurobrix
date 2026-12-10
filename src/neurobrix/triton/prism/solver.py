@@ -942,6 +942,8 @@ class PrismSolver:
         #: MB the Triton loader's copies in flight hold of a unified pool, read from the container a solve plans
         #: (`_solve_at_rung`); None outside a solve — `_rung_part_mb` refuses to read it then.
         self._load_copies_mb: Optional[float] = None
+        #: Per-component runtime dtype map populated by `_resolve_component_dtypes` during `solve()`.
+        self._component_dtypes: Dict[str, str] = {}
         #: THE SPREAD OF THE DEVICE READING, measured, at a FIXED point in a
         #: FIXED computation — the same op of the same request, refused three
         #: times, and what the driver said free each time:
@@ -2153,7 +2155,7 @@ class PrismSolver:
         cache = self.__dict__.setdefault("_output_bytes_cache", {})
         if name not in cache:
             from neurobrix.triton.prism.profiler import ActivationProfiler
-            from neurobrix.triton.prism.work import build_estimate_works, component_work
+            from neurobrix.triton.prism.work import component_work
             comp = next((c for c in (getattr(self, "_neural_components", None) or []) if c.name == name), None)
             ic = getattr(self, "_input_config", None)
             if comp is None or ic is None:
@@ -5157,7 +5159,7 @@ class PrismSolver:
             return None
         decoder, entry = declared
         defaults = self._read_defaults(container) or {}
-        kv_dtype = (getattr(self, "_component_dtypes", None) or {}).get(decoder) or target_dtype
+        kv_dtype = self._component_dtypes.get(decoder) or target_dtype
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
@@ -7992,7 +7994,7 @@ class PrismSolver:
         {routed component: the blocks whose experts a card holds whole} (`_spread_experts`) — those blocks' experts
         cross no host link (the hidden state's seam to that card is a few KB per token, under the link terms' noise)."""
         from neurobrix.triton.prism import time_estimate as TE
-        from neurobrix.triton.prism.work import build_estimate_works, component_work
+        from neurobrix.triton.prism.work import build_estimate_works
         if not any(getattr(d, "measured", None) for d in profile.devices):
             return {}
         plan_devices = devices          # the planner's device objects (the residency's), before the facts below
@@ -8059,7 +8061,7 @@ class PrismSolver:
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
                                                   stored=self._stored_dtype_major(container),
                                                   held=held if name == "layer_streaming" else None,
-                                                  component_dtypes=getattr(self, "_component_dtypes", None) or {},
+                                                  component_dtypes=self._component_dtypes,
                                                   flow=flow))
                 if name == "layer_streaming":
                     out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host, str(dtype))
@@ -8079,7 +8081,7 @@ class PrismSolver:
             return {}
         kept = {k: copy.copy(self.__dict__[k]) for k in ("_zero3_residency", "_expert_mult") if k in self.__dict__}
         try:
-            plan = self._build_plan(allocs, component_memory, devices, getattr(self, "_component_dtypes", None) or {},
+            plan = self._build_plan(allocs, component_memory, devices, self._component_dtypes,
                                     profile, strategy)
             self._zero3_resident_budgets(container, plan, devices, profile)
         finally:
@@ -8125,7 +8127,7 @@ class PrismSolver:
                     continue
                 reads = slice_reads(total, int(c["count"]), int(c.get("margin", 0)), bool(c.get("cyclic")))
                 widen = sum(r[3] for r in reads) / total - 1.0
-                comp_dtype = (getattr(self, "_component_dtypes", None) or {}).get(comp_name, dtype)
+                comp_dtype = self._component_dtypes.get(comp_name, dtype)
                 w = component_work(prof, smap, widths=sizing[2] or None, ops=ops, weight_dtype=comp_dtype)
                 per_use += widen * TE.compute_seconds(w, devices[dev], comp_dtype)
                 moved = int(c.get("host_moved_bytes", 0) or 0)
@@ -8416,10 +8418,7 @@ class PrismSolver:
 
         used = sorted({a[0] for a in allocations.values()})
         if len(used) < 2:
-            return self._decline(
-                "component_placement",
-                f"component placement uses fewer than 2 devices ({', '.join(used) or 'none'})",
-            )
+            return self._decline("component_placement", f"component placement uses fewer than 2 devices ({', '.join(used) or 'none'})")
 
         return allocations, fresh
 

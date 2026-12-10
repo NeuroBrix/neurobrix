@@ -302,25 +302,8 @@ def _miss_bps(f: DeviceFacts, engine: Optional[str], comp: str, stored: Optional
     return f.h2d_bps
 
 
-def _triton_host_compute_seconds(w: Work, first: Optional[Work], n: int, passes: int,
-                                 devices: Mapping[str, DeviceFacts], host: Optional[HostFacts],
-                                 strategy: str, comp_dtype: str, engine: Optional[str]) -> float:
-    gpu_dev, f = next(iter(devices.items()))
-    if first is not None:
-        sec = n * decode_seconds(w, f, comp_dtype, engine, gpu_dev) + compute_seconds(first, f, comp_dtype)
-    else:
-        sec = n * compute_seconds(w, f, comp_dtype)
-    sec += passes * w.weight_bytes / f.h2d_bps
-    if strategy in STORAGE_EVERY_USE and host is not None and host.storage_bps is not None:
-        sec += passes * w.weight_bytes / host.storage_bps
-    return sec
-
-
 def _host_compute_seconds(comp: str, w: Work, first: Optional[Work], n: int, passes: int,
-                          devices: Mapping[str, DeviceFacts], host: Optional[HostFacts],
-                          strategy: str, comp_dtype: str, engine: Optional[str]) -> float:
-    if engine == "triton" and devices:
-        return _triton_host_compute_seconds(w, first, n, passes, devices, host, strategy, comp_dtype, engine)
+                          host: Optional[HostFacts], strategy: str) -> float:
     if host is None:
         raise MissingFact(f"{comp} is placed on the host and the host's facts are not measured")
     for key, v in (("host_matmul_gflops", host.matmul_flops), ("host_memory_gbps", host.memory_bps)):
@@ -363,7 +346,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
         comp_dtype = (component_dtypes or {}).get(comp, dtype)
         dev = _device_of(alloc)
         if dev.startswith("cpu"):
-            total += _host_compute_seconds(comp, w, first, n, passes, devices, host, strategy, comp_dtype, engine)
+            total += _host_compute_seconds(comp, w, first, n, passes, host, strategy)
             continue
         if dev not in devices:
             raise MissingFact(f"{comp} is placed on {dev!r}, whose facts are not measured")

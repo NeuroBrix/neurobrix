@@ -156,21 +156,25 @@ def build_estimate_works(solver, container, input_config, dtype: str, uses: Mapp
     import copy
     works, runs, prompt = {}, {}, {}
     comp_dtypes = getattr(solver, "_component_dtypes", None) or {}
+    # a component the request never loads (`_unloaded_by_request`) does no work in it
     for comp in (c for c in getattr(solver, "_neural_components", []) or [] if c.name not in unloaded):
         prof = profiler_cls(comp.graph)
         kind, n = uses.get(comp.name, ("once", 1))
         comp_dtype = comp_dtypes.get(comp.name, dtype)
         w = component_work(prof, prof.build_symbol_map(input_config), weight_dtype=comp_dtype)
-        if kind == "token":
+        if kind == "token":                               # the prompt pass once, then one token per run
             one = copy.copy(input_config)
             one.seq_len = 1
             prompt[comp.name], w = w, component_work(prof, prof.build_symbol_map(one), weight_dtype=comp_dtype)
+        # a routed component served off the card reads its experts over the host link at every use
         topo = (getattr(solver, "_expert_topology", None) or {}).get(comp.name)
         if topo is not None and getattr(topo, "layers", None):
             held = (held_blocks or {}).get(comp.name) or set()
             left = [l for l in topo.layers if l.block not in held]
             per_token = sum(int(l.top_k) * int(l.expert_bytes) for l in left)
             if comp.name in (store_cache_mb or {}) and left:
+                # the home cache's misses, at the routing's measured reuse (`expert_topology.routing_reuse`): the
+                # experts a token routes cross the host link only when the cache does not hold them
                 from neurobrix.triton.prism.expert_topology import hit_rate, routing_reuse
                 curve = routing_reuse(getattr(container, "cache_path", None), comp.name)
                 if not curve:
