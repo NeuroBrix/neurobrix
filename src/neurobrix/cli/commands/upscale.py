@@ -38,15 +38,21 @@ def cmd_upscale(args):
     from neurobrix.cli.engine_choice import choose_engine
     if (execution_mode := choose_engine(mode_as_flag(args), log)) is None:
         sys.exit(1)
-    from neurobrix.cli import fail
-    from neurobrix.cli.utils import find_model, plan_why_unsaid, resolve_model_arg
-    cli_ops = {
-        "resolve_model_arg": resolve_model_arg,
-        "find_model": find_model,
-        "plan_why_unsaid": plan_why_unsaid,
-        "fail": fail,
-    }
-    return _branch_door.module("cli.commands", "upscale").cmd_upscale(args, execution_mode, cli_ops=cli_ops)
+    mod = _branch_door.module("cli.commands", "upscale")
+    if execution_mode in ("triton", "triton_sequential"):
+        from neurobrix.cli import fail
+        from neurobrix.cli.utils import find_model, plan_why_unsaid, resolve_model_arg
+        return mod.cmd_upscale(
+            args,
+            execution_mode,
+            {
+                "resolve_model_arg": resolve_model_arg,
+                "find_model": find_model,
+                "plan_why_unsaid": plan_why_unsaid,
+                "fail": fail,
+            },
+        )
+    return mod.cmd_upscale(args, execution_mode)
 
 
 def mode_as_flag(args):

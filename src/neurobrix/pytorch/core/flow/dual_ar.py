@@ -66,9 +66,10 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         n_rows = 11
         if dag:
             for _tid, spec in dag.get("tensors", {}).items():
-                if spec.get("input_name") == "inp" and len(spec.get("shape", [])) >= 3:
-                    sh1 = spec["shape"][1]
-                    n_rows = sh1 if isinstance(sh1, int) else 11
+                if spec.get("input_name") == "inp":
+                    shape = spec.get("shape", [])
+                    if len(shape) >= 3:
+                        n_rows = shape[1] if isinstance(shape[1], int) else 11
                     break
         num_codebooks = n_rows - 1  # acoustic codebooks (semantic + residual)
         input_ids = _ov.get("global.input_ids")

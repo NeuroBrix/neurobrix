@@ -27,7 +27,7 @@ def _drain_device() -> None:
         torch.cuda.synchronize()
 
 
-def cmd_upscale(args, execution_mode: str, cli_ops=None):
+def cmd_upscale(args, execution_mode: str):
     """The upscale of an engine mode of this branch, chosen and checked by the common entry
     (`neurobrix.cli.commands.upscale.cmd_upscale`)."""
     from neurobrix.nbx import NBXContainer

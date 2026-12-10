@@ -32,11 +32,9 @@ def _drain_device() -> None:
     drain_current()
 
 
-def cmd_upscale(args, execution_mode: str, cli_ops=None):
+def cmd_upscale(args, execution_mode: str, cli_ops):
     """The upscale of an engine mode of this branch, chosen and checked by the common entry
     (`neurobrix.cli.commands.upscale.cmd_upscale`)."""
-    if cli_ops is None:
-        raise RuntimeError("ZERO FALLBACK: cli_ops must be supplied by neurobrix.cli.commands.upscale.")
     from neurobrix.nbx import NBXContainer
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
     from neurobrix.triton.core.runtime.executor import RuntimeExecutor

@@ -158,6 +158,10 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         audio_embeds = audio_embeds.to(dtype=dtype)
         log.debug(f"   [{lm_name}] Audio-LLM mode: audio_embeds {audio_embeds.shape}")
         # Build prompt: prefix_embeds + audio_embeds + suffix_embeds
+        # Every lookup in the table goes through `gather_rows`: gathered where
+        # the table lives (the host, under a `zero3` placement of the language
+        # model — granite-speech on a 16 GB card), delivered where the context
+        # lives. One rule for the prompt and for every decoded token.
         prefix_ids, suffix_ids = defaults.get("stt_prefix_ids", [1]), defaults.get("stt_suffix_ids", [])
         parts = []
         if prefix_ids:
@@ -206,10 +210,6 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             decode_progress.record(step, len(generated_ids), next_token, _done or _stop)
             if next_token == eos_token_id or _stop:
                 break
-            # Every lookup in the table goes through `gather_rows`: gathered where
-            # the table lives (the host, under a `zero3` placement of the language
-            # model — granite-speech on a 16 GB card), delivered where the context
-            # lives. One rule for the prompt and for every decoded token.
             # Append new token embedding to context
             context_embeds = torch.cat([context_embeds, gather_rows(embed_weight, [[next_token]], device=context_embeds.device, dtype=dtype)], dim=1)
         elapsed = (time.perf_counter() - start) * 1000
@@ -222,8 +222,13 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         audio_config = flow.get("audio", {})
         stages, defaults = audio_config.get("stages", []), self.ctx.pkg.defaults
         # Separate stages by role
-        forward_stages = [s for s in stages if s.get("execution", "forward") != "autoregressive"]
-        ar_stage = next((s for s in stages if s.get("execution", "forward") == "autoregressive"), None)
+        forward_stages = []
+        ar_stage = None
+        for s in stages:
+            if s.get("execution", "forward") == "autoregressive":
+                ar_stage = s
+            else:
+                forward_stages.append(s)
         if ar_stage is None:
             raise RuntimeError("ZERO FALLBACK: audio_llm flow requires at least one 'autoregressive' stage.")
         # ── Step 1: Preprocess audio input ──

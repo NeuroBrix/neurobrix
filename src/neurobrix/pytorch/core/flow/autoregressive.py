@@ -721,7 +721,6 @@ class AutoregressiveHandler(FlowHandler):
         self._output_extractor = output_extractor
         self._active_session: Optional[GraphLMSession] = None
 
-    @session_turn
     def _run_decode_loop(self, session, strategy, generator, hidden: torch.Tensor, batch_size: int) -> None:
         """Run the token-by-token autoregressive decode loop after prefill."""
         _debug_decode = os.environ.get("NBX_DEBUG_DECODE", "0") == "1"
@@ -761,13 +760,11 @@ class AutoregressiveHandler(FlowHandler):
             decode_ids, decode_embeds = strategy.prepare_decode_input(next_token, token_embed, batch_size)
             hidden = session.decode_step(decode_ids, inputs_embeds=decode_embeds)
 
-    def _finalize_execute(self, gen_info: Dict, session, generator, input_ids: torch.Tensor,
+    def _finalize_execute(self, gen_info: Dict, session, strategy, generator, input_ids: torch.Tensor,
                           prompt_ids: List[int], kv_session, start: int) -> Dict[str, Any]:
         """Process generated tokens, release weights/cache per persistence, and record serving session."""
         generated_tokens = generator.get_generated_tokens()
-        session_strategy = getattr(self, "_active_strategy", None)
-        if session_strategy is not None:
-            session_strategy.process_output(generated_tokens, self.ctx)
+        strategy.process_output(generated_tokens, self.ctx)
         # Zero Outsider (ZO-0): SNAC codec built into the .nbx → run it as a stage
         # (no vendor `snac`, no HF download).
         self._run_snac_codec_decoder(generated_tokens)
@@ -787,6 +784,7 @@ class AutoregressiveHandler(FlowHandler):
         self._unload_non_lm_weights(gen_info)
         return self._resolved_with_the_prefilled_ids(input_ids)
 
+    @session_turn
     def execute(self, kv_session) -> Dict[str, Any]:
         """Execute autoregressive_generation flow — universal for all models. A serving session's request
         (`ctx.kv_session`, core/state/kv_session.py) that fails leaves the session holding nothing."""
@@ -810,7 +808,6 @@ class AutoregressiveHandler(FlowHandler):
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
-        self._active_strategy = strategy
         generator: Any = strategy.create_generator(self.ctx.pkg.defaults, self.ctx.variable_resolver)
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         device = self._parse_device()
@@ -839,7 +836,7 @@ class AutoregressiveHandler(FlowHandler):
             self._run_decode_loop(session, strategy, generator, hidden, batch_size)
         _dev_sync()
         # ── OUTPUT + CLEANUP ───────────────────────────────
-        return self._finalize_execute(gen_info, session, generator, input_ids, prompt_ids, kv_session, start)
+        return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
 
     def _resolved_with_the_prefilled_ids(self, input_ids: torch.Tensor) -> Dict[str, Any]:
         """The flow's outputs (`resolve_all`), the contract's `global.input_ids` / `global.attention_mask` stated first as
@@ -1044,8 +1041,6 @@ class AutoregressiveHandler(FlowHandler):
         # 8.3k context (2026-09-03 reconciliation, xlong int4 row).
         dag = session_dag(self.ctx.executors.get(lm_name), graph_path, lm_name)
         executor = self._resolve_or_create_executor(lm_name, dag)
-        # Ensure weights loaded (serve TTFT reconciliation stamps — R30
-        # mirror of the triton _create_session: weights_ensured / kv_ready)
         lm_config = lm_config_of(self.ctx.pkg.defaults, self.ctx.pkg.topology, lm_name)
         # MoE config — values MUST come from lm_config (built by the build toolchain from model_registry.yml)
         num_experts = lm_config.get("num_experts")
@@ -1056,6 +1051,8 @@ class AutoregressiveHandler(FlowHandler):
             executor.set_moe_config(norm_topk_prob=norm_topk)
         # The MoE is declared first: the load reads the graph that runs (a plan mapping the routed experts from
         # their files reads them off the FUSED graph — core/runtime/expert_files.expert_loader_keys).
+        # Ensure weights loaded (serve TTFT reconciliation stamps — R30
+        # mirror of the triton _create_session: weights_ensured / kv_ready)
         self._ensure_weights_loaded(lm_name)
         _phase_mark("flow.session.weights_ensured", None, _phase_mem_note)
         kv_session, kv_wrapper = self._setup_kv_cache(executor, lm_config, dag, device, dtype)
