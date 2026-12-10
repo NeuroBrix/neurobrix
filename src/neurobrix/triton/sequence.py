@@ -32,6 +32,7 @@ from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_
 from .symbols import SymbolResolver, impossible_extent_context
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
+from .sequence_cache_hook import compile_with_disk_cache as _compile_with_disk_cache
 import logging
 _log = logging.getLogger(__name__)
 
@@ -560,11 +561,11 @@ class TritonSequence(SequenceSteps):
         self._categorize_and_assign_slots(tensors, ops_by_uid, graph_output_ids)
 
         # Phase 2: Symbolic context
-        sym_ctx = self.dag.get("symbolic_context", {})
-        if sym_ctx:
+        if sym_ctx := self.dag.get("symbolic_context", {}):
             self._symbol_resolver = SymbolResolver(sym_ctx)
 
-        dead_at_op = __import__("neurobrix.triton.sequence_cache_hook", fromlist=["compile_with_disk_cache"]).compile_with_disk_cache(self, ops_by_uid, exec_order, lambda: self._compute_liveness(exec_order, ops_by_uid))
+        # Phase 3: Compute liveness
+        dead_at_op, self._slot_last_use = _compile_with_disk_cache(self, ops_by_uid, exec_order, lambda: self._compute_liveness(exec_order, ops_by_uid))
 
         # Phase 4: Compile each op
         for op_idx, op_uid in enumerate(exec_order):
