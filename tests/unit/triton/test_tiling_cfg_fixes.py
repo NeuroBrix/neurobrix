@@ -1,7 +1,7 @@
-"""Unit tests for Triton spatial tiling, tiling_engine residual-chain modes, and cfg/engine fast paths."""
+"""Card-less unit tests for Triton spatial tiling conditioning and guard."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
