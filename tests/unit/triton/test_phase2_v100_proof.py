@@ -16,6 +16,10 @@ def _require_cuda():
     import nbxtensor
     if not nbxtensor.device.available():
         pytest.skip("No CUDA device available")
+    from neurobrix.triton.dtype import declare_hardware_profile
+    from neurobrix.triton.prism import load_profile
+    from neurobrix.triton.prism.autodetect import get_or_create_default_profile
+    declare_hardware_profile(load_profile(get_or_create_default_profile()))
 
 
 def test_v100_unary_epilogue_byte_parity(monkeypatch):
