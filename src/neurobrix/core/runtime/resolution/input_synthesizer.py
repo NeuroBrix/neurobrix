@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from neurobrix.core.runtime.tensor_compat import is_nbx_tensor, is_tensor, is_torch_tensor
 from typing import Any, Dict, List
 import logging
 from neurobrix import branch_door
@@ -106,10 +105,10 @@ class InputSynthesizer:
         # builds torch tensors in its own module, the Triton branch builds
         # numpy arrays that become NBXTensors (R33: no torch on that path).
         mode = getattr(self._variable_resolver, "mode", "compiled")
-        triton = mode in ("triton", "triton_sequential")
+        _synth_mod = branch_door.module("core", "runtime.resolution.input_synthesizer", mode=mode)
 
         def _tensor_like(v):
-            return is_tensor(v)
+            return _synth_mod.is_branch_tensor(v)
 
         # Get batch size from existing inputs
         batch_size = 1
@@ -120,19 +119,7 @@ class InputSynthesizer:
 
         # Get device and dtype from existing inputs, with data-driven fallback
         # ZERO HARDCODE: device from vendor config, dtype from topology
-        device = None
-        dtype = None
-        for val in inputs.values():
-            if is_torch_tensor(val):
-                device = val.device
-                dtype = val.dtype
-                break
-            if is_nbx_tensor(val):
-                dev = val.device
-                idx = dev.index if dev is not None else None
-                device = f"cuda:{idx}" if idx is not None else None
-                dtype = val.dtype.name
-                break
+        device, dtype = _synth_mod.device_and_dtype(inputs)
 
         # Fallback to plan/config if no tensors in inputs.
         # The Plan dataclass (`pytorch/prism/solver.py::Plan`) exposes
@@ -174,44 +161,7 @@ class InputSynthesizer:
         # No tensor given: the topology's dominant dtype, by name (the PyTorch branch reads it as a torch dtype)
         dominant_dtype = self._topology.get("extracted_values", {}).get("_global", {}).get("dominant_dtype", "float16")
 
-        # The two constructions of the rule table below: the Triton branch's here, the PyTorch branch's in its own
-        # module (`neurobrix.pytorch.core.runtime.resolution.input_synthesizer`).
-        if triton:
-            if dtype is None:
-                dtype = dominant_dtype
-            import numpy as np
-            Tensor = branch_door.library("nbxtensor", "Tensor")
-            _nbx_dtype = branch_door.library("nbxtensor.dtype", "parse_dtype")
-
-            def _np_dtype(name):
-                name = str(name).replace("torch.", "")
-                return np.float32 if name == "bfloat16" else np.dtype(name)
-
-            def _place(arr, dtype_name):
-                t = Tensor.from_numpy(np.ascontiguousarray(arr))
-                want = _nbx_dtype(str(dtype_name).replace("torch.", ""))
-                if t.dtype != want:
-                    t = t.to(want)
-                if device is not None and ":" in str(device):
-                    idx = int(str(device).split(":")[1])
-                    if idx != t.device.index or t.device.kind == "cpu":
-                        t = t.to_device(str(device))
-                return t
-
-            def _full2(row, n):
-                return _place(np.tile(np.asarray([row], dtype=_np_dtype(dtype)), (n, 1)), dtype)
-
-            def _filled(shape, value):
-                return _place(np.full(tuple(shape), value, dtype=_np_dtype(dtype)), dtype)
-
-            def _latent_ids(latent_h, latent_w, rule_dtype):
-                ids = np.zeros((latent_h, latent_w, 3), dtype=np.float32)
-                ids[..., 1] = ids[..., 1] + np.arange(latent_h, dtype=np.float32)[:, None]
-                ids[..., 2] = ids[..., 2] + np.arange(latent_w, dtype=np.float32)[None, :]
-                return _place(ids.reshape(-1, 3), rule_dtype or "float32")
-        else:
-            _full2, _filled, _latent_ids = branch_door.module(
-                "core", "runtime.resolution.input_synthesizer", mode=mode).synthesis_constructors(device, dtype, dominant_dtype)
+        _full2, _filled, _latent_ids = _synth_mod.synthesis_constructors(device, dtype, dominant_dtype)
 
         def _set_nested(d: Dict, key_path: str, value: Any) -> None:
             """Set value in nested dict using dot notation path."""
@@ -541,8 +491,10 @@ class InputSynthesizer:
                 if inp_name.endswith("_ids") and inp_name != "input_ids":
                     skip_inputs.add(inp_name)
 
+        _mode_t = getattr(self._variable_resolver, "mode", "compiled")
+        _synth_t = branch_door.module("core", "runtime.resolution.input_synthesizer", mode=_mode_t)
         for input_name, tensor in inputs.items():
-            if not is_torch_tensor(tensor):
+            if not _synth_t.is_torch_input(tensor):
                 continue
 
             if input_name in skip_inputs:
@@ -609,7 +561,7 @@ class InputSynthesizer:
                     mask_name = input_name.replace("hidden_states", "attention_mask")
                     if mask_name in inputs and mask_name != input_name:
                         mask = inputs[mask_name]
-                        if is_torch_tensor(mask) and len(mask.shape) >= 2:
+                        if _synth_t.is_torch_input(mask) and len(mask.shape) >= 2:
                             if mask.shape[1] > expected_seq:
                                 if complex_human_instruction and "encoder" in mask_name:
                                     # Use same select_index pattern as hidden_states

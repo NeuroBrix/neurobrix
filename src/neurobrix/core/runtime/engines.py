@@ -15,7 +15,6 @@ the Triton branch asks the question and stays torch-free.
 from __future__ import annotations
 
 import functools
-import importlib.util
 import os
 import sys
 from neurobrix import branch_door
@@ -64,18 +63,14 @@ def require_engine(mode: str) -> None:
             "device door, and run --compiled / --sequential WITHOUT NBX_CENSUS to get a real plan and a real refusal.\n"
             "  Giving mode 1 its own key-formation walk is owed (docs/reference/owed-proofs.md, 2026-09-24).")
     if mode in TRITON_MODES:
-        if importlib.util.find_spec("triton") is None:
-            mb = branch_door.library("nbxtensor.device", "metal_backend")()
-            TritonMetalNotInstalledError, ensure_triton_metal_or_raise = mb.TritonMetalNotInstalledError, mb.ensure_triton_metal_or_raise
-            try:
-                ensure_triton_metal_or_raise()      # an Apple GPU: the library's refusal names its Metal triton
-            except TritonMetalNotInstalledError as exc:
-                raise TritonBranchNotInstalledError(f"execution mode {mode!r}", str(exc)) from None
-            raise TritonBranchNotInstalledError(f"execution mode {mode!r}")
+        if not branch_door.package_installed("triton"):
+            branch_door.module("core", "runtime.engines", mode=mode).check_metal_or_raise(
+                mode, TritonBranchNotInstalledError
+            )
         return
     if mode not in PYTORCH_MODES:
         raise ValueError(f"execution mode {mode!r} is none of {PYTORCH_MODES + TRITON_MODES}")
-    if importlib.util.find_spec("torch") is None:
+    if not branch_door.package_installed("torch"):
         raise PyTorchBranchNotInstalledError(torch_missing_message(f"execution mode {mode!r}"))
 
 
@@ -109,7 +104,7 @@ def triton_missing_message(what: str) -> str:
         return (f"{what} runs on the Triton engine, and triton is not installed in this environment "
                 f"({sys.executable}).\n  neurobrix asks for it on {here}: pip install \"{req.name}{req.specifier}\"\n"
                 f"  Or run the PyTorch engine, which needs no triton: "
-                f"{'--compiled' if importlib.util.find_spec('torch') is not None else install} (or --sequential).")
+                f"{'--compiled' if branch_door.package_installed('torch') else install} (or --sequential).")
     return (f"{what} runs on the Triton engine, which needs triton, and PyPI publishes no triton for {here}: the Triton "
             f"engine does not run on this platform.\n  The PyTorch engine runs here: {install} (or --sequential).")
 

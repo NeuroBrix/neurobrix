@@ -33,3 +33,21 @@ def synthesis_constructors(device: Any, dtype: Any, dominant_dtype: str) -> Tupl
         return tensor
 
     return full2, filled, latent_ids
+
+
+def is_branch_tensor(x: Any) -> bool:
+    """True for a torch.Tensor."""
+    return isinstance(x, torch.Tensor)
+
+
+def is_torch_input(x: Any) -> bool:
+    """True for a torch.Tensor."""
+    return isinstance(x, torch.Tensor)
+
+
+def device_and_dtype(inputs: dict) -> Tuple[Any, Any]:
+    """Extract `(device, dtype)` from the first torch.Tensor in `inputs`, or `(None, None)`."""
+    for val in inputs.values():
+        if isinstance(val, torch.Tensor):
+            return val.device, val.dtype
+    return None, None

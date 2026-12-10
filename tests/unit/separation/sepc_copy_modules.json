@@ -51,17 +51,10 @@
       "src/neurobrix/cli/commands/doctor.py::_report_gpu_drivers::report = _branch_door.library('nbxtensor.backend.install_help', 'report')",
       "src/neurobrix/cli/commands/doctor.py::_report_gpu_drivers::blas = _branch_door.library('nbxtensor.backend.cpu', 'blas')",
       "src/neurobrix/cli/commands/doctor.py::check_compute_environment::torch = _branch_door.library('torch')",
-      "src/neurobrix/cli/commands/run.py::growth_baseline::_nbx_device = _branch_door.library('nbxtensor', 'device')",
-      "src/neurobrix/cli/commands/run.py::run_device_peak::_nbx_memory = _branch_door.library('nbxtensor', 'memory')",
-      "src/neurobrix/cli/commands/run.py::arm_replan::OutOfDeviceMemory = _branch_door.library('nbxtensor.errors', 'OutOfDeviceMemory')",
-      "src/neurobrix/cli/commands/run.py::_execute::profile = _branch_door.library('nbxtensor', 'profile')",
-      "src/neurobrix/cli/commands/run.py::cmd_run::prewarm_compiler = _branch_door.library('nbxtensor.device', 'prewarm_compiler')",
-      "src/neurobrix/cli/commands/run.py::cmd_run._drain_device::drain_current = _branch_door.library('neurobrix.triton.device_ops', 'drain_current')",
       "src/neurobrix/cli/engine_choice.py::triton_backend_refusal::TritonCPUNotInstalledError, ensure_triton_cpu_or_raise = _branch_door.library('nbxtensor.backend.cpu_backend', 'TritonCPUNotInstalledError', 'ensure_triton_cpu_or_raise')",
       "src/neurobrix/cli/engine_choice.py::triton_backend_refusal::TritonMetalNotInstalledError, ensure_triton_metal_or_raise = _branch_door.library('nbxtensor.backend.metal_backend', 'TritonMetalNotInstalledError', 'ensure_triton_metal_or_raise')",
       "src/neurobrix/cli/engine_choice.py::declare_for::declare_hardware_profile = _branch_door.library('neurobrix.triton.dtype', 'declare_hardware_profile')",
       "src/neurobrix/cli/engine_choice.py::declare_for::declare_proof_cards = _branch_door.library('nbxtensor.ops.ew_proof_child', 'declare_proof_cards')",
-      "src/neurobrix/core/runtime/engines.py::require_engine::TritonMetalNotInstalledError, ensure_triton_metal_or_raise = branch_door.library('nbxtensor.backend.metal_backend', 'TritonMetalNotInstalledError', 'ensure_triton_metal_or_raise')",
       "src/neurobrix/core/runtime/graph_executor.py::_save_inputs_if_asked::bf16_bits, bf16_bits_to_f32 = _branch_door.library('nbxtensor.dtype.convert', 'bf16_bits', 'bf16_bits_to_f32')",
       "src/neurobrix/core/runtime/graph_executor.py::_left_after_release::_nbx_memory = _branch_door.library('nbxtensor', 'memory')",
       "src/neurobrix/core/runtime/graph_executor.py::_cuda_peak_since_load::_nbx_memory = _branch_door.library('nbxtensor', 'memory')",
@@ -116,11 +109,7 @@
       "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.release_run_tensors::_nbx_memory = _branch_door.library('nbxtensor', 'memory')",
       "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._drop_triton_sequence::_nbx_memory = _branch_door.library('nbxtensor', 'memory')",
       "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._drop_triton_sequence::retire_sequence_plans = _branch_door.library('neurobrix.triton.replay', 'retire_sequence_plans')",
-      "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.cleanup::_nbx_memory = _branch_door.library('nbxtensor', 'memory')",
-      "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs::Tensor = branch_door.library('nbxtensor', 'Tensor')",
-      "src/neurobrix/core/runtime/resolution/input_synthesizer.py::InputSynthesizer.synthesize_missing_inputs::_nbx_dtype = branch_door.library('nbxtensor.dtype', 'parse_dtype')",
-      "src/neurobrix/core/runtime/tensor_compat.py::is_nbx_tensor::NBXTensor = branch_door.library('nbxtensor.tensor', 'NBXTensor')",
-      "src/neurobrix/kernels/torch_interop.py::torch_to_nbx::from_dlpack = branch_door.library('nbxtensor.interop', 'from_dlpack')"
+      "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.cleanup::_nbx_memory = _branch_door.library('nbxtensor', 'memory')"
     ]
   },
   "rule_common_hidden_routes": {
@@ -128,19 +117,14 @@
     "why": "common code still reaching torch, triton, or nbxtensor via branch_door.library, aten()/is_*_tensor helpers, sys.modules, import_module/find_spec, or embedded imports; SEP-2 removes them",
     "items": [
       "cli/commands/doctor.py",
-      "cli/commands/run.py",
       "cli/commands/setup.py",
       "cli/engine_choice.py",
       "core/device_utils.py",
       "core/dtype/calibration.py",
       "core/flow/shared_steps.py",
-      "core/runtime/engines.py",
       "core/runtime/graph_executor.py",
-      "core/runtime/resolution/input_synthesizer.py",
       "core/runtime/resolution/list_batched_denoiser.py",
-      "core/runtime/resolution/output_extractor.py",
-      "core/runtime/tensor_compat.py",
-      "kernels/torch_interop.py"
+      "core/runtime/resolution/output_extractor.py"
     ]
   }
 }
