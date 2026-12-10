@@ -1242,17 +1242,9 @@
      68,
      3
     ],
-    "src/neurobrix/pytorch/core/runtime/executor.py::RuntimeExecutor._create_flow_handler": [
-     125,
-     1
-    ],
     "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py::_fused_upsample_conv2d_torch": [
      74,
      2
-    ],
-    "src/neurobrix/triton/core/runtime/executor.py::RuntimeExecutor._create_flow_handler": [
-     125,
-     1
     ]
    }
   },

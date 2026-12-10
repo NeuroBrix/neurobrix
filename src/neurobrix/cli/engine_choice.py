@@ -98,18 +98,7 @@ def triton_backend_refusal() -> Optional[str]:
     from neurobrix.kernels import census as _census
     if _census.requested():
         return None
-    cpu_backend = _branch_door.library("nbxtensor.device", "cpu_backend")()
-    metal_backend = _branch_door.library("nbxtensor.device", "metal_backend")()
-    TritonCPUNotInstalledError, ensure_triton_cpu_or_raise = cpu_backend.TritonCPUNotInstalledError, cpu_backend.ensure_triton_cpu_or_raise
-    TritonMetalNotInstalledError, ensure_triton_metal_or_raise = metal_backend.TritonMetalNotInstalledError, metal_backend.ensure_triton_metal_or_raise
-    from neurobrix.core.paths import BackendOnClearedStorage, refuse_a_backend_on_cleared_storage
-    try:
-        ensure_triton_metal_or_raise()          # Apple GPUs: the out-of-tree Metal backend
-        refuse_a_backend_on_cleared_storage()   # the workshop's rule on the selected Metal backend
-        ensure_triton_cpu_or_raise()            # a CPU-only profile: triton-cpu is a separate package
-    except (TritonMetalNotInstalledError, TritonCPUNotInstalledError, BackendOnClearedStorage) as exc:
-        return str(exc)
-    return None
+    return _branch_door.module("cli_support", mode="triton").triton_backend_refusal()
 
 
 def declare_for(mode: str, hw_profile, plan=None, proof_card=None) -> None:
@@ -123,11 +112,11 @@ def declare_for(mode: str, hw_profile, plan=None, proof_card=None) -> None:
     by name (no proof runs there)."""
     TRITON_ENGINES = _branch_door.names("prism", "runtime_widths", "TRITON_ENGINES")[0]
     if mode in TRITON_ENGINES:
-        declare_hardware_profile = _branch_door.library("neurobrix.triton.dtype", "declare_hardware_profile")
-        declare_hardware_profile(hw_profile)
+        _branch_door.module("dtype", mode="triton").declare_hardware_profile(hw_profile)
         if plan is not None:
-            declare_proof_cards = _branch_door.library("nbxtensor.tuning", "declare_proof_cards")
-            declare_proof_cards(run_cards(plan, proof_card, hw_profile))
+            _branch_door.module("cli_support", mode="triton").declare_proof_cards(
+                run_cards(plan, proof_card, hw_profile)
+            )
     elif proof_card is not None:
         raise ValueError(f"--proof-card {proof_card}: the element-wise proofs run in the Triton modes only, not in "
                          f"--{mode.replace('_', '-')}")

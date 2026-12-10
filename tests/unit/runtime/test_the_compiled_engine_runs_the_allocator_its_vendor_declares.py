@@ -30,7 +30,8 @@ except ModuleNotFoundError:            # python 3.10
     import tomli as tomllib
 
 from neurobrix.pytorch.core.runtime import torch_allocator as TA
-from neurobrix.core.runtime.executor import RuntimeExecutor
+from neurobrix import branch_door as _branch_door
+RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 from neurobrix.pytorch.core.io.weight_loader import WeightLoader
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)

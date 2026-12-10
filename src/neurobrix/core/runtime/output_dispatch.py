@@ -480,10 +480,3 @@ def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
                 f"ZERO FALLBACK: ffmpeg exited rc=0 but wrote an empty file {output_path!r} "
                 f"({T} frames, {W}x{H}, fps={fps})"
             )
-
-
-# SEP-b scaffold: the names of this file bound to a library live in its branch copies (neurobrix.pytorch.core.runtime.output_dispatch, neurobrix.triton.core.runtime.output_dispatch),
-# read through the branch door on first use
-from neurobrix.branch_door import forward  # noqa: E402
-
-__getattr__ = forward(__name__)

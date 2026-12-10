@@ -175,3 +175,19 @@ def test_the_release_is_called_as_the_library_states_it():
     from nbxtensor.memory.device_context import ContextRelease
     assert list(inspect.signature(device.release_device_context).parameters) == ["index"]
     assert {"status", "reason"} <= set(ContextRelease.__slots__)
+
+
+def test_count_failure_logs_and_reraises_instead_of_returning_empty(monkeypatch, caplog):
+    from neurobrix import branch_door
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
+    from nbxtensor import device
+    from neurobrix.cli import device_release
+
+    def _boom():
+        raise RuntimeError("driver unavailable")
+
+    monkeypatch.setattr(device, "count", _boom)
+    with caplog.at_level("WARNING"):
+        with pytest.raises(RuntimeError, match="driver unavailable"):
+            device_release.give_back(None)
+    assert "Devices not given back before the command starts again" in caplog.text

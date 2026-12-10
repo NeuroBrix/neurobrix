@@ -22,6 +22,8 @@ vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).
 Python float (1 - y / blend).
 """
 from __future__ import annotations
+
+from itertools import product
 from typing import Any, Callable, Dict, List, Sequence
 import nbxtensor
 from neurobrix.core.runtime.tensor_compat import is_nbx_tensor as _is_nbx  # noqa: E402 — the one NBXTensor test
@@ -106,7 +108,6 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
     """Allegro's `tiled_decode` / `tiled_encode`. `decl`: tile_in, stride_in (the input's frames, rows, columns),
     tile_out, stride_out (the output's), in_axes, out_axes (time, height, width), out_scale (the output extent per
     input unit on each axis, as a fraction [num, den])."""
-    from itertools import product
     ki, si, ko, so = decl["tile_in"], decl["stride_in"], decl["tile_out"], decl["stride_out"]
     in_axes, out_axes = decl["in_axes"], decl["out_axes"]
     counts = [(int(x.shape[a]) - k) // s + 1 for a, k, s in zip(in_axes, ki, si)]

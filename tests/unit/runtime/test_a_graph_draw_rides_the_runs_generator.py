@@ -110,7 +110,8 @@ def test_an_unknown_op_is_refused_by_name():
 # ─────────────────────────────── the executor arms it per request ───────────────────────────────
 
 def test_the_executor_arms_the_resolver_generator_for_the_request_and_disarms_after():
-    from neurobrix.core.runtime.executor import RuntimeExecutor
+    from neurobrix import branch_door as _branch_door
+    RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 
     seen = {}

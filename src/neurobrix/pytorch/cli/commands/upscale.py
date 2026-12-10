@@ -32,7 +32,7 @@ def _solve_upscale_plan(args, execution_mode: str):
     from neurobrix.nbx import NBXContainer
     from neurobrix.cli.utils import find_model, plan_why_unsaid, resolve_model_arg
 
-    PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")
+    PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")   # the chosen branch's Prism
     get_or_create_default_profile = _branch_door.names("prism", "autodetect", "get_or_create_default_profile")[0]
     launch_profile = _branch_door.names("prism", "loader", "launch_profile")[0]
 
@@ -63,6 +63,9 @@ def _solve_upscale_plan(args, execution_mode: str):
 
     execution_plan = PrismSolver().solve_smart(container, hw_profile, InputConfig(batch_size=1, height=in_h, width=in_w, dtype="float32"), mode=execution_mode)
     log.debug(f"   Strategy: {execution_plan.strategy}")
+    # The choice, said out loud. Prism scores every viable strategy and takes
+    # the fastest — invisible unless printed, and an engine that decides
+    # without saying so is indistinguishable from one that decides badly.
     if plan_why_unsaid(execution_plan):
         log.debug(f"   Why:      {plan_why_unsaid(execution_plan)}")
     _cards = sorted({d for a in execution_plan.components.values() for d in (getattr(a, "devices", None) or [])})
@@ -84,7 +87,7 @@ def cmd_upscale(args, execution_mode: str):
 
     nbx_path, family, hw_profile, execution_plan, input_var, pixel_values, (orig_h, orig_w) = _solve_upscale_plan(args, execution_mode)
     pkg = NBXRuntimeLoader().load(str(nbx_path))
-    declare_for(execution_mode, hw_profile)
+    declare_for(execution_mode, hw_profile)        # the Triton branch's declaration only where a Triton kernel runs
     executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
 
     log.debug(f"[4/4] Running upscale ({execution_mode})...")
@@ -99,6 +102,10 @@ def cmd_upscale(args, execution_mode: str):
         fail(e, what="the upscale failed: ")
 
     log.info(f"[Timing] Total execution: {wall:.2f}s")
+    # The contract is input x scale exactly. The scale lookup and the
+    # crop live in save_image — ONE point of truth for both entry
+    # points (D-UPSCALE-SERVING-CROP); this caller only passes the
+    # original size it owns.
     saved = save_image(outputs, args.output, family, executor, pkg, orig_hw=(orig_h, orig_w))
     print(f"SAVED: {saved}")
     return 0
