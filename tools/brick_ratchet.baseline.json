@@ -1095,7 +1095,7 @@
     3
    ],
    "src/neurobrix/triton/strategies/zero3.py::Zero3Strategy._build_ratchet_state": [
-    87,
+    86,
     2
    ],
    "src/neurobrix/triton/weight_loader.py::load_component_weights": [
@@ -1161,7 +1161,7 @@
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.core.runtime.resolution.vace_spec._vae_latent_stats",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 424,
+  "reach": 421,
   "sep_c_copy": {
    "functions": {}
   },

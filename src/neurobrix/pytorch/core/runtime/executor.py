@@ -1227,10 +1227,20 @@ class RuntimeExecutor:
         if output is None and tiling is not None:
             spatial_input = self._find_spatial_input(comp_inputs)
             if spatial_input is not None and tiling.should_tile(spatial_input):
-                input_name = next(iter(comp_inputs.keys()))
+                spatial_key = next(k for k, v in comp_inputs.items() if v is spatial_input)
+                H, W = int(spatial_input.shape[-2]), int(spatial_input.shape[-1])
+                for k, v in comp_inputs.items():
+                    if k == spatial_key:
+                        continue
+                    if hasattr(v, "shape") and len(v.shape) >= 3 and (int(v.shape[-2]), int(v.shape[-1])) == (H, W):
+                        raise ValueError(
+                            f"ZERO FALLBACK: spatial tiling cannot pass secondary spatial tensor "
+                            f"{k!r} {tuple(v.shape)} matching tiled input {spatial_key!r} ({H}x{W}) whole"
+                        )
 
                 def execute_tile(tile):
-                    result = executor.run({input_name: tile})
+                    tile_inputs = {**comp_inputs, spatial_key: tile}
+                    result = self._execute_component_inputs(comp_name, phase, executor, tile_inputs)
                     if isinstance(result, dict):
                         result = next(iter(result.values()))
                     return result
@@ -1239,28 +1249,33 @@ class RuntimeExecutor:
 
         # Standard execution if tiling didn't happen
         if output is None:
-            if self._is_tp_component(comp_name):
-                assert self.strategy is not None, "strategy must be initialized for TP components"
-                output = self.strategy.execute_component(comp_name, phase, comp_inputs)
-            elif self._component_manages_own_residency(comp_name) and self.strategy is not None:
-                # Zero3 components: delegate to strategy for pinned memory + GPU transfer
-                output = self.strategy.execute_component(comp_name, phase, comp_inputs)
-            elif self._is_hybrid_strategy() and self.strategy is not None:
-                # Hybrid placement strategies (lazy_sequential with mixed
-                # CPU/GPU, cpu_execution, any strategy where different
-                # components live on different devices) MUST go through
-                # `strategy.execute_component` so the strategy can transfer
-                # inputs to the destination component's device. Otherwise
-                # inputs produced on cuda:0 by one component would arrive
-                # on the consumer's CPU dispatcher unchanged and ATen would
-                # either hang in implicit transfer or raise a device-
-                # mismatch error. P-RUNTIME-HYBRID-DEVICE-DISPATCH
-                # 2026-05-12.
-                output = self.strategy.execute_component(comp_name, phase, comp_inputs)
-            else:
-                output = executor.run(comp_inputs)
+            output = self._execute_component_inputs(comp_name, phase, executor, comp_inputs)
 
         return output
+
+    def _execute_component_inputs(
+        self, comp_name: str, phase: str, executor, comp_inputs: Dict[str, Any]
+    ) -> Any:
+        """Route component execution through the active managed strategy when required."""
+        if self._is_tp_component(comp_name):
+            assert self.strategy is not None, "strategy must be initialized for TP components"
+            return self.strategy.execute_component(comp_name, phase, comp_inputs)
+        if self._component_manages_own_residency(comp_name) and self.strategy is not None:
+            # Zero3 components: delegate to strategy for pinned memory + GPU transfer
+            return self.strategy.execute_component(comp_name, phase, comp_inputs)
+        if self._is_hybrid_strategy() and self.strategy is not None:
+            # Hybrid placement strategies (lazy_sequential with mixed
+            # CPU/GPU, cpu_execution, any strategy where different
+            # components live on different devices) MUST go through
+            # `strategy.execute_component` so the strategy can transfer
+            # inputs to the destination component's device. Otherwise
+            # inputs produced on cuda:0 by one component would arrive
+            # on the consumer's CPU dispatcher unchanged and ATen would
+            # either hang in implicit transfer or raise a device-
+            # mismatch error. P-RUNTIME-HYBRID-DEVICE-DISPATCH
+            # 2026-05-12.
+            return self.strategy.execute_component(comp_name, phase, comp_inputs)
+        return executor.run(comp_inputs)
 
     def _is_tp_component(self, comp_name: str) -> bool:
         """Check if component uses Tensor Parallel allocation."""
