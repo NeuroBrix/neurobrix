@@ -60,25 +60,25 @@ class RecurrentGraphSpec:
         return not self.gdr_ops and not self.conv_ops
 
 
-def _arg_tensor_id(arg: Any) -> Optional[str]:
+def arg_tensor_id(arg: Any) -> Optional[str]:
     if isinstance(arg, dict) and arg.get("type") == "tensor":
         return arg.get("tensor_id")
     return None
 
 
-def _arg_scalar(arg: Any) -> Tuple[bool, Any]:
-    if isinstance(arg, dict):
-        if arg.get("type") == "scalar":
-            return True, arg.get("value")
-        return False, None
-    return True, arg
+def arg_scalar(arg: Any) -> Tuple[bool, Any]:
+    if isinstance(arg, dict) and arg.get("type") == "scalar":
+        return True, arg.get("value")
+    if isinstance(arg, (int, float, bool)):
+        return True, arg
+    return False, None
 
 
 def _op_args(op: Dict[str, Any]) -> List[Any]:
     return (op.get("attributes") or {}).get("args") or []
 
 
-def _op_input_tids(op: Dict[str, Any]) -> List[str]:
+def op_input_tids(op: Dict[str, Any]) -> List[str]:
     tids = op.get("input_tensor_ids")
     if tids:
         return list(tids)
@@ -101,7 +101,7 @@ def _op_input_tids(op: Dict[str, Any]) -> List[str]:
     return found
 
 
-def _op_output_tids(op: Dict[str, Any], uid: str, tensors: Dict[str, Any]) -> List[str]:
+def op_output_tids(op: Dict[str, Any], uid: str, tensors: Dict[str, Any]) -> List[str]:
     tids = op.get("output_tensor_ids")
     if tids:
         return list(tids)
@@ -133,7 +133,7 @@ def _extract_conv_params(
     attrs = op.get("attributes") or {}
     if len(args) < 2:
         return None
-    x_tid, w_tid = _arg_tensor_id(args[0]), _arg_tensor_id(args[1])
+    x_tid, w_tid = arg_tensor_id(args[0]), arg_tensor_id(args[1])
     w_shape = _tensor_shape(w_tid, tensors) if (x_tid and w_tid) else None
     if not w_shape or len(w_shape) != 3:
         return None
@@ -145,14 +145,14 @@ def _extract_conv_params(
         stride_l = _arg_int_list(args[3]) if len(args) > 3 else _arg_int_list(attrs.get("stride", 1))
         pad_l = _arg_int_list(args[4]) if len(args) > 4 else _arg_int_list(attrs.get("padding", 0))
         dil_l = _arg_int_list(args[5]) if len(args) > 5 else _arg_int_list(attrs.get("dilation", 1))
-        ok_g, groups = _arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("groups", 1))
+        ok_g, groups = arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("groups", 1))
         transposed = False
     else:
         stride_l = _arg_int_list(args[3]) if len(args) > 3 else _arg_int_list(attrs.get("stride", [1]))
         pad_l = _arg_int_list(args[4]) if len(args) > 4 else _arg_int_list(attrs.get("padding", [0]))
         dil_l = _arg_int_list(args[5]) if len(args) > 5 else _arg_int_list(attrs.get("dilation", [1]))
-        ok_t, transposed = _arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("transposed", False))
-        ok_g, groups = _arg_scalar(args[8]) if len(args) > 8 else (True, attrs.get("groups", 1))
+        ok_t, transposed = arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("transposed", False))
+        ok_g, groups = arg_scalar(args[8]) if len(args) > 8 else (True, attrs.get("groups", 1))
         if not ok_t:
             return None
 
@@ -180,14 +180,14 @@ def _has_causal_tail_slice(
             sargs = _op_args(cop)
             if len(sargs) < 4:
                 continue
-            ok_d, sdim = _arg_scalar(sargs[1])
-            ok_s, sstart = _arg_scalar(sargs[2])
+            ok_d, sdim = arg_scalar(sargs[1])
+            ok_s, sstart = arg_scalar(sargs[2])
             if not (ok_d and ok_s and sdim in (2, -1) and sstart == 0):
                 continue
-            ok_e, send = _arg_scalar(sargs[3])
+            ok_e, send = arg_scalar(sargs[3])
             if ok_e and send == -k_minus_1:
                 return True
-            couts = _op_output_tids(cop, cuid, tensors)
+            couts = op_output_tids(cop, cuid, tensors)
             c_shape = _tensor_shape(couts[0], tensors) if couts else None
             if x_shape and c_shape and len(x_shape) == 3 and len(c_shape) == 3 and x_shape[2] == c_shape[2]:
                 return True
@@ -213,7 +213,7 @@ def _match_causal_conv(
     k_minus_1 = kernel_size - 1
 
     if padding == k_minus_1 and _has_causal_tail_slice(
-        _op_output_tids(op, conv_uid, tensors), x_tid, k_minus_1, ops, tensors, consumers_of
+        op_output_tids(op, conv_uid, tensors), x_tid, k_minus_1, ops, tensors, consumers_of
     ):
         return CausalConvSpec(op_uid=conv_uid, kernel_size=kernel_size, channels=channels, mode="pad_and_slice")
 
@@ -239,9 +239,9 @@ def _build_graph_index(
         op = ops.get(uid)
         if not op:
             continue
-        for tid in _op_output_tids(op, uid, tensors):
+        for tid in op_output_tids(op, uid, tensors):
             producer_of[tid] = uid
-        for tid in dict.fromkeys(_op_input_tids(op)):
+        for tid in dict.fromkeys(op_input_tids(op)):
             consumers_of.setdefault(tid, []).append(uid)
     return producer_of, consumers_of
 
@@ -273,7 +273,7 @@ def _find_upstream_causal_convs(
             continue
         if ptype not in _UPSTREAM_WALK_OPS:
             continue
-        for prev_tid in _op_input_tids(pop):
+        for prev_tid in op_input_tids(pop):
             if prev_tid not in visited:
                 visited.add(prev_tid)
                 queue.append((prev_tid, depth + 1))
@@ -307,7 +307,7 @@ def discover_recurrent_ops(dag: Dict[str, Any]) -> RecurrentGraphSpec:
             scale=float(scale_raw) if scale_raw is not None else None,
         ))
         conv_specs.extend(_find_upstream_causal_convs(
-            _op_input_tids(op)[:3], ops, tensors, producer_of, consumers_of, seen_convs
+            op_input_tids(op)[:3], ops, tensors, producer_of, consumers_of, seen_convs
         ))
 
     return RecurrentGraphSpec(gdr_ops=tuple(gdr_specs), conv_ops=tuple(conv_specs))

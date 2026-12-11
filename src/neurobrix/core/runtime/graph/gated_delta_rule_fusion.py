@@ -27,18 +27,12 @@ _COPY_CLONE_OPS = frozenset({"aten::clone", "aten::_to_copy", "aten::contiguous"
 # Graph inspection helpers (pure stdlib)
 # ---------------------------------------------------------------------------
 
-def arg_tensor_id(arg: Any) -> Optional[str]:
-    if isinstance(arg, dict) and arg.get("type") == "tensor":
-        return arg.get("tensor_id")
-    return None
-
-
-def arg_scalar(arg: Any) -> Tuple[bool, Any]:
-    if isinstance(arg, dict) and arg.get("type") == "scalar":
-        return True, arg.get("value")
-    if isinstance(arg, (int, float, bool)):
-        return True, arg
-    return False, None
+from neurobrix.core.state.recurrent_spec import (
+    arg_scalar,
+    arg_tensor_id,
+    op_input_tids,
+    op_output_tids,
+)
 
 
 def _arg_list(arg: Any) -> Optional[List[Any]]:
@@ -52,37 +46,6 @@ def _arg_list(arg: Any) -> Optional[List[Any]]:
 
 def _op_args(op: Dict[str, Any]) -> List[Any]:
     return op.get("attributes", {}).get("args", [])
-
-
-def op_input_tids(op: Dict[str, Any]) -> List[str]:
-    tids = op.get("input_tensor_ids")
-    if tids:
-        return list(tids)
-    found: List[str] = []
-
-    def _walk(x: Any) -> None:
-        if isinstance(x, dict):
-            if x.get("type") == "tensor" and "tensor_id" in x:
-                found.append(x["tensor_id"])
-            else:
-                for v in x.values():
-                    _walk(v)
-        elif isinstance(x, list):
-            for v in x:
-                _walk(v)
-
-    attrs = op.get("attributes") or {}
-    _walk(attrs.get("args", []))
-    _walk(attrs.get("kwargs", {}))
-    return found
-
-
-def op_output_tids(op: Dict[str, Any], uid: str, tensors: Dict[str, Any]) -> List[str]:
-    tids = op.get("output_tensor_ids")
-    if tids:
-        return list(tids)
-    cand = f"{uid}::out_0"
-    return [cand] if cand in tensors else []
 
 
 def _tensor_shape(tid: str, tensors: Dict[str, Any]) -> Optional[List[int]]:

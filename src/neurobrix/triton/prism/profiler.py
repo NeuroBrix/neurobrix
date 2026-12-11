@@ -733,6 +733,8 @@ class ActivationProfiler:
         has_embeds = "input::inputs_embeds" in (self.dag.get("input_tensor_ids") or ())
         out: Set[str] = set()
         for sid, info in syms.items():
+            if not isinstance(info, dict):
+                continue
             if info.get("source") == "input::inputs_embeds::dim_0" or (has_embeds and info.get("name") == "batch"):
                 out.add(sid)
         return out

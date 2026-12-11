@@ -1,11 +1,13 @@
 """Zero-Torch unit tests for Triton Prism stateful-interceptor MIX guard & batch binding."""
 from __future__ import annotations
 
+import subprocess
 import sys
+from pathlib import Path
 
 from neurobrix.core.state.recurrent_spec import recurrent_intercepted_op_uids
 from neurobrix.triton.prism.chunked_region import MIX, SDPA_OP_TYPES, SLICE, TokenAxis
-from neurobrix.triton.prism.layer_partition import LayerPartitioner
+import neurobrix.triton.prism.layer_partition as lp_mod
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 
 
@@ -81,10 +83,21 @@ def _make_explicit_left_pad_recurrent_graph(include_gdr: bool = True):
 
 
 def test_layer_partitioner_default_wiring_guards_kv_sdpa_and_explicit_left_pad():
-    assert "torch" not in sys.modules
+    src_root = str(Path(__file__).resolve().parents[3] / "src")
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "import neurobrix.triton.prism.chunked_region, neurobrix.triton.prism.layer_partition; "
+            "assert \"torch\" not in sys.modules",
+            src_root,
+        ],
+        check=True,
+    )
     # 1) Non-inputs_embeds KV-cached graph: cached_keys=True triggers SDPA_OP_TYPES by default
     g_sdpa = _make_sdpa_graph()
-    lp_cached = LayerPartitioner(g_sdpa, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True, cached_keys=True)
+    lp_cached = lp_mod.LayerPartitioner(g_sdpa, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True, cached_keys=True)
     ax = lp_cached._axis("S", 1)
     assert ax.verdicts[1].kind == MIX
     assert ax.verdicts[1].reason == "stateful runtime interceptor"
@@ -93,22 +106,25 @@ def test_layer_partitioner_default_wiring_guards_kv_sdpa_and_explicit_left_pad()
         assert not (r.first <= 1 <= r.last)
 
     # Without cached_keys, non-KV SDPA is NOT marked stateful runtime interceptor
-    lp_uncached = LayerPartitioner(g_sdpa, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True, cached_keys=False)
+    lp_uncached = lp_mod.LayerPartitioner(g_sdpa, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True, cached_keys=False)
     assert lp_uncached._axis("S", 1).verdicts[1].reason != "stateful runtime interceptor"
 
     # 2) Explicit left-pad recurrent graph: op_pad & op_gdr marked MIX via defaults; op_conv not in intercepted UIDs
     g_rec = _make_explicit_left_pad_recurrent_graph(include_gdr=True)
     assert recurrent_intercepted_op_uids(g_rec) == frozenset({"op_pad", "op_gdr"})
-    lp_rec = LayerPartitioner(g_rec, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True)
+    lp_rec = lp_mod.LayerPartitioner(g_rec, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True)
     ax_rec = lp_rec._axis("S", 1)
     assert ax_rec.verdicts[0].kind == MIX and ax_rec.verdicts[0].reason == "stateful runtime interceptor"  # op_pad
     assert ax_rec.verdicts[2].kind == MIX and ax_rec.verdicts[2].reason == "stateful runtime interceptor"  # op_gdr
     assert ax_rec.verdicts[1].reason != "stateful runtime interceptor"
+    regions_rec, _ = lp_rec._chunk_regions(1024, 1 << 20)
+    for r in (regions_rec or ()):
+        assert not (r.first <= 0 <= r.last) and not (r.first <= 2 <= r.last)
 
     # 3) Stateless depthwise conv1d (no GDR) is NOT marked MIX
     g_stateless = _make_explicit_left_pad_recurrent_graph(include_gdr=False)
     assert recurrent_intercepted_op_uids(g_stateless) == frozenset()
-    lp_stateless = LayerPartitioner(g_stateless, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True)
+    lp_stateless = lp_mod.LayerPartitioner(g_stateless, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True)
     ax_st = lp_stateless._axis("S", 1)
     for v in ax_st.verdicts:
         assert v.reason != "stateful runtime interceptor"
@@ -165,7 +181,6 @@ def test_triton_profiler_embeds_batch_binding():
 
 def test_triton_solver_passes_cached_keys_to_layer_partitioner(monkeypatch):
     from types import SimpleNamespace
-    import neurobrix.triton.prism.layer_partition as lp_mod
     import neurobrix.triton.prism.solver as solver_mod
 
     seen_cached_keys = []

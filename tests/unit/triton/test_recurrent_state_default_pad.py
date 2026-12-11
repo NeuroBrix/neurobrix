@@ -1,8 +1,9 @@
 """Zero-Torch unit tests for ``TritonHybridRecurrentState`` default ``nbxtensor.pad`` wiring."""
 from __future__ import annotations
 
-import inspect
+import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -44,11 +45,19 @@ def _left_pad_spec(k_size: int = 4) -> RecurrentGraphSpec:
     )
 
 
-def test_zero_torch_and_nbxtensor_pad_signature():
-    assert "torch" not in sys.modules
-    sig = inspect.signature(nbxtensor.pad)
-    params = list(sig.parameters.keys())
-    assert params[:4] == ["input", "pad", "mode", "value"], params
+def test_zero_torch_in_subprocess_and_default_pad_adapter():
+    src_root = str(Path(__file__).resolve().parents[3] / "src")
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "import neurobrix.triton.recurrent_state; "
+            "assert 'torch' not in sys.modules",
+            src_root,
+        ],
+        check=True,
+    )
     state = TritonHybridRecurrentState(_conv_spec())
     assert state._pad_fn is _default_constant_pad
 

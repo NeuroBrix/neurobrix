@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from neurobrix.core.state.recurrent_spec import recurrent_intercepted_op_uids
 from neurobrix.pytorch.prism.chunked_region import MIX, SDPA_OP_TYPES, SLICE, TokenAxis
-from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
+import neurobrix.pytorch.prism.layer_partition as lp_mod
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
 
 
@@ -80,7 +80,7 @@ def _make_explicit_left_pad_recurrent_graph(include_gdr: bool = True):
 
 def test_pytorch_layer_partitioner_default_wiring_guards_kv_and_recurrent():
     g_sdpa = _make_sdpa_graph("S")
-    lp_cached = LayerPartitioner(g_sdpa, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True, cached_keys=True)
+    lp_cached = lp_mod.LayerPartitioner(g_sdpa, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True, cached_keys=True)
     ax = lp_cached._axis("S", 1)
     assert ax.verdicts[1].kind == MIX
     assert ax.verdicts[1].reason == "stateful runtime interceptor"
@@ -90,21 +90,21 @@ def test_pytorch_layer_partitioner_default_wiring_guards_kv_and_recurrent():
 
     # Non-KV-cached DiT/VAE batch slicing (s0=2): SDPA slices cleanly along batch axis
     g_dit = _make_sdpa_graph("s0")
-    lp_dit = LayerPartitioner(g_dit, symbol_map={"s0": 2}, compute_dtype_bytes=2, token_split=True, beyond_walls=True, cached_keys=False)
+    lp_dit = lp_mod.LayerPartitioner(g_dit, symbol_map={"s0": 2}, compute_dtype_bytes=2, token_split=True, beyond_walls=True, cached_keys=False)
     ax_dit = lp_dit._axis("s0", 1)
     assert ax_dit.verdicts[1].kind == SLICE
 
     # Explicit left-pad recurrent graph: op_pad & op_gdr marked MIX via defaults
     g_rec = _make_explicit_left_pad_recurrent_graph(include_gdr=True)
     assert recurrent_intercepted_op_uids(g_rec) == frozenset({"op_pad", "op_gdr"})
-    lp_rec = LayerPartitioner(g_rec, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True)
+    lp_rec = lp_mod.LayerPartitioner(g_rec, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True)
     ax_rec = lp_rec._axis("S", 1)
     assert ax_rec.verdicts[0].kind == MIX and ax_rec.verdicts[0].reason == "stateful runtime interceptor"
     assert ax_rec.verdicts[2].kind == MIX and ax_rec.verdicts[2].reason == "stateful runtime interceptor"
 
     # Stateless depthwise conv1d (no GDR) is NOT marked MIX
     g_stateless = _make_explicit_left_pad_recurrent_graph(include_gdr=False)
-    lp_stateless = LayerPartitioner(g_stateless, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True)
+    lp_stateless = lp_mod.LayerPartitioner(g_stateless, symbol_map={"S": 1024}, compute_dtype_bytes=2, token_split=True, beyond_walls=True)
     for v in lp_stateless._axis("S", 1).verdicts:
         assert v.reason != "stateful runtime interceptor"
 
@@ -157,7 +157,6 @@ def test_pytorch_profiler_embeds_batch_binding():
 
 def test_pytorch_solver_passes_cached_keys_to_layer_partitioner(monkeypatch):
     from types import SimpleNamespace
-    import neurobrix.pytorch.prism.layer_partition as lp_mod
     import neurobrix.pytorch.prism.solver as solver_mod
 
     seen_cached_keys = []
