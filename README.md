@@ -33,10 +33,10 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
   profile and the model's container: one GPU, several GPUs, streamed through GPU memory, or offloaded to the host. A
   request that does not fit is refused with the figures, never silently degraded.
 - **One engine for every family.** A mixture-of-experts language model, a speech recognizer and a video diffusion model
-  run through the same engine from the same `.nbx` container: 54 models on the
+  run through the same engine from the same `.nbx` container: 54+ models on the
   [hub](https://neurobrix.org/models), no pipeline per model.
-- **No PyTorch underneath, if you want.** The Triton engine runs on [nbxtensor](https://github.com/NeuroBrix/nbxtensor),
-  our tensor library, with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
+- **No PyTorch underneath, if you want.** NeuroBrix 0.8.0 runs its Triton engine on [nbxtensor](https://github.com/NeuroBrix/nbxtensor) (>=0.2.0),
+  our tensor library, with constrained decoding via [nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) (>=0.1.2), with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
   the same container, so each can be checked against the other.
 
 ## Runs on hardware you own
@@ -471,6 +471,7 @@ design rules (no hard-coded model values, no silent fallbacks, no model-specific
 runtime) and the review process. Security issues follow [SECURITY.md](./SECURITY.md) and are
 not filed as public issues.
 
+- Contact: [contact@neurobrix.org](mailto:contact@neurobrix.org)
 - Issues and pull requests: [GitHub](https://github.com/NeuroBrix/neurobrix/issues), mirrored on
   [GitLab](https://gitlab.com/neurobrix/Neurobrix)
 - Model hub: [neurobrix.org/models](https://neurobrix.org/models)
