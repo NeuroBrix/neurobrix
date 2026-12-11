@@ -84809,6 +84809,522 @@
      "bits_epoch": 1
     }
    ]
+  },
+  "(10752, 512, 'fp32', 'fp32')": {
+   "config": {
+    "kwargs": {
+     "BLOCK_SIZE_BATCH": 16,
+     "BLOCK_SIZE_FEAT": 64
+    },
+    "maxnreg": null,
+    "num_ctas": 1,
+    "num_stages": 3,
+    "num_warps": 4
+   },
+   "excluded": [],
+   "proof": {
+    "accepted": 48,
+    "backend": {
+     "name": "cuda",
+     "triton": "3.8.0"
+    },
+    "benched": 46,
+    "best_ms": 0.03571658723064406,
+    "bits_epoch": 1,
+    "built": {
+     "fallback": null,
+     "gpu": true,
+     "how": "no backend compilation fallback was raised during the certifying run"
+    },
+    "candidates": 48,
+    "could_not_run": 0,
+    "date": "2026-12-11T07:04:34+00:00",
+    "deviation": 1.397908460324578e-07,
+    "engine_version": "0.7.11",
+    "fp16_contract": false,
+    "launch_deviations": [
+     1.397908460324578e-07
+    ],
+    "launches": 1,
+    "machine": {
+     "clocks_mhz": {
+      "0": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "1": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "2": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "3": {
+       "graphics": 1290,
+       "memory": 877
+      }
+     },
+     "device": {
+      "memory_mb": 16384,
+      "name": "Tesla V100-SXM2-16GB",
+      "ordinal": 0,
+      "unified": false,
+      "visible_devices": "1"
+     },
+     "hardware_profile": "auto-v100-16gb-16g",
+     "has_native_bf16": false,
+     "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+     "python": "3.10.12",
+     "target": "cuda-70"
+    },
+    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+    "second_ms": 0.03591395653370354,
+    "seconds": {
+     "bench": 14.457,
+     "oracle": 0.017,
+     "runs": 6.509
+    },
+    "shape": [
+     10752,
+     512,
+     "fp32",
+     "fp32"
+    ],
+    "stability_witness": null,
+    "tolerance": 0.0001
+   },
+   "variants": {
+    "32g": {
+     "config": {
+      "kwargs": {
+       "BLOCK_SIZE_BATCH": 16,
+       "BLOCK_SIZE_FEAT": 64
+      },
+      "maxnreg": null,
+      "num_ctas": 1,
+      "num_stages": 3,
+      "num_warps": 4
+     },
+     "excluded": [],
+     "proof": {
+      "accepted": 48,
+      "backend": {
+       "name": "cuda",
+       "triton": "3.8.0"
+      },
+      "benched": 43,
+      "best_ms": 0.03873927092086003,
+      "bits_epoch": 1,
+      "built": {
+       "fallback": null,
+       "gpu": true,
+       "how": "no backend compilation fallback was raised during the certifying run"
+      },
+      "candidates": 48,
+      "could_not_run": 0,
+      "date": "2026-12-11T07:05:28+00:00",
+      "deviation": 1.0384427096661523e-07,
+      "engine_version": "0.7.11",
+      "fp16_contract": false,
+      "launch_deviations": [
+       1.0384427096661523e-07
+      ],
+      "launches": 1,
+      "machine": {
+       "clocks_mhz": {
+        "0": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "1": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "2": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "3": {
+         "graphics": 1290,
+         "memory": 877
+        }
+       },
+       "device": {
+        "memory_mb": 32768,
+        "name": "Tesla V100-SXM2-32GB",
+        "ordinal": 0,
+        "unified": false,
+        "visible_devices": "3"
+       },
+       "hardware_profile": "auto-v100-32gb-32g",
+       "has_native_bf16": false,
+       "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+       "python": "3.10.12",
+       "target": "cuda-70"
+      },
+      "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+      "second_ms": 0.03882601683283538,
+      "seconds": {
+       "bench": 13.072,
+       "oracle": 0.018,
+       "runs": 6.62
+      },
+      "shape": [
+       10752,
+       512,
+       "fp32",
+       "fp32"
+      ],
+      "stability_witness": null,
+      "tolerance": 0.0001
+     }
+    }
+   }
+  },
+  "(18432, 512, 'fp32', 'fp32')": {
+   "config": {
+    "kwargs": {
+     "BLOCK_SIZE_BATCH": 16,
+     "BLOCK_SIZE_FEAT": 64
+    },
+    "maxnreg": null,
+    "num_ctas": 1,
+    "num_stages": 3,
+    "num_warps": 4
+   },
+   "excluded": [],
+   "proof": {
+    "accepted": 48,
+    "backend": {
+     "name": "cuda",
+     "triton": "3.8.0"
+    },
+    "benched": 43,
+    "best_ms": 0.05353303093744336,
+    "bits_epoch": 1,
+    "built": {
+     "fallback": null,
+     "gpu": true,
+     "how": "no backend compilation fallback was raised during the certifying run"
+    },
+    "candidates": 48,
+    "could_not_run": 0,
+    "date": "2026-12-11T07:04:45+00:00",
+    "deviation": 1.3230037548224275e-07,
+    "engine_version": "0.7.11",
+    "fp16_contract": false,
+    "launch_deviations": [
+     1.3230037548224275e-07
+    ],
+    "launches": 1,
+    "machine": {
+     "clocks_mhz": {
+      "0": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "1": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "2": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "3": {
+       "graphics": 1290,
+       "memory": 877
+      }
+     },
+     "device": {
+      "memory_mb": 16384,
+      "name": "Tesla V100-SXM2-16GB",
+      "ordinal": 0,
+      "unified": false,
+      "visible_devices": "1"
+     },
+     "hardware_profile": "auto-v100-16gb-16g",
+     "has_native_bf16": false,
+     "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+     "python": "3.10.12",
+     "target": "cuda-70"
+    },
+    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+    "second_ms": 0.053540443944066395,
+    "seconds": {
+     "bench": 10.455,
+     "oracle": 0.031,
+     "runs": 0.094
+    },
+    "shape": [
+     18432,
+     512,
+     "fp32",
+     "fp32"
+    ],
+    "stability_witness": null,
+    "tolerance": 0.0001
+   },
+   "variants": {
+    "32g": {
+     "config": {
+      "kwargs": {
+       "BLOCK_SIZE_BATCH": 8,
+       "BLOCK_SIZE_FEAT": 256
+      },
+      "maxnreg": null,
+      "num_ctas": 1,
+      "num_stages": 3,
+      "num_warps": 8
+     },
+     "excluded": [],
+     "proof": {
+      "accepted": 48,
+      "backend": {
+       "name": "cuda",
+       "triton": "3.8.0"
+      },
+      "benched": 38,
+      "best_ms": 0.057345650775823744,
+      "bits_epoch": 1,
+      "built": {
+       "fallback": null,
+       "gpu": true,
+       "how": "no backend compilation fallback was raised during the certifying run"
+      },
+      "candidates": 48,
+      "could_not_run": 0,
+      "date": "2026-12-11T07:05:38+00:00",
+      "deviation": 1.012271851065732e-07,
+      "engine_version": "0.7.11",
+      "fp16_contract": false,
+      "launch_deviations": [
+       1.012271851065732e-07
+      ],
+      "launches": 1,
+      "machine": {
+       "clocks_mhz": {
+        "0": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "1": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "2": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "3": {
+         "graphics": 1290,
+         "memory": 877
+        }
+       },
+       "device": {
+        "memory_mb": 32768,
+        "name": "Tesla V100-SXM2-32GB",
+        "ordinal": 0,
+        "unified": false,
+        "visible_devices": "3"
+       },
+       "hardware_profile": "auto-v100-32gb-32g",
+       "has_native_bf16": false,
+       "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+       "python": "3.10.12",
+       "target": "cuda-70"
+      },
+      "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+      "second_ms": 0.05738738637569369,
+      "seconds": {
+       "bench": 9.173,
+       "oracle": 0.033,
+       "runs": 0.097
+      },
+      "shape": [
+       18432,
+       512,
+       "fp32",
+       "fp32"
+      ],
+      "stability_witness": null,
+      "tolerance": 0.0001
+     }
+    }
+   }
+  },
+  "(524288, 128, 'fp32', 'fp32')": {
+   "config": {
+    "kwargs": {
+     "BLOCK_SIZE_BATCH": 8,
+     "BLOCK_SIZE_FEAT": 64
+    },
+    "maxnreg": null,
+    "num_ctas": 1,
+    "num_stages": 3,
+    "num_warps": 8
+   },
+   "excluded": [],
+   "proof": {
+    "accepted": 24,
+    "backend": {
+     "name": "cuda",
+     "triton": "3.8.0"
+    },
+    "benched": 20,
+    "best_ms": 0.32172218679396575,
+    "bits_epoch": 1,
+    "built": {
+     "fallback": null,
+     "gpu": true,
+     "how": "no backend compilation fallback was raised during the certifying run"
+    },
+    "candidates": 24,
+    "could_not_run": 0,
+    "date": "2026-12-11T07:04:49+00:00",
+    "deviation": 1.0770884891148785e-07,
+    "engine_version": "0.7.11",
+    "fp16_contract": false,
+    "launch_deviations": [
+     1.0770884891148785e-07
+    ],
+    "launches": 1,
+    "machine": {
+     "clocks_mhz": {
+      "0": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "1": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "2": {
+       "graphics": 1290,
+       "memory": 877
+      },
+      "3": {
+       "graphics": 1290,
+       "memory": 877
+      }
+     },
+     "device": {
+      "memory_mb": 16384,
+      "name": "Tesla V100-SXM2-16GB",
+      "ordinal": 0,
+      "unified": false,
+      "visible_devices": "1"
+     },
+     "hardware_profile": "auto-v100-16gb-16g",
+     "has_native_bf16": false,
+     "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+     "python": "3.10.12",
+     "target": "cuda-70"
+    },
+    "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+    "second_ms": 0.32192000523209574,
+    "seconds": {
+     "bench": 1.788,
+     "oracle": 0.23,
+     "runs": 0.205
+    },
+    "shape": [
+     524288,
+     128,
+     "fp32",
+     "fp32"
+    ],
+    "stability_witness": null,
+    "tolerance": 0.0001
+   },
+   "variants": {
+    "32g": {
+     "config": {
+      "kwargs": {
+       "BLOCK_SIZE_BATCH": 64,
+       "BLOCK_SIZE_FEAT": 64
+      },
+      "maxnreg": null,
+      "num_ctas": 1,
+      "num_stages": 3,
+      "num_warps": 4
+     },
+     "excluded": [],
+     "proof": {
+      "accepted": 24,
+      "backend": {
+       "name": "cuda",
+       "triton": "3.8.0"
+      },
+      "benched": 20,
+      "best_ms": 0.33508430383144283,
+      "bits_epoch": 1,
+      "built": {
+       "fallback": null,
+       "gpu": true,
+       "how": "no backend compilation fallback was raised during the certifying run"
+      },
+      "candidates": 24,
+      "could_not_run": 0,
+      "date": "2026-12-11T07:05:41+00:00",
+      "deviation": 1.1513446966772702e-07,
+      "engine_version": "0.7.11",
+      "fp16_contract": false,
+      "launch_deviations": [
+       1.1513446966772702e-07
+      ],
+      "launches": 1,
+      "machine": {
+       "clocks_mhz": {
+        "0": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "1": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "2": {
+         "graphics": 1290,
+         "memory": 877
+        },
+        "3": {
+         "graphics": 1290,
+         "memory": 877
+        }
+       },
+       "device": {
+        "memory_mb": 32768,
+        "name": "Tesla V100-SXM2-32GB",
+        "ordinal": 0,
+        "unified": false,
+        "visible_devices": "3"
+       },
+       "hardware_profile": "auto-v100-32gb-32g",
+       "has_native_bf16": false,
+       "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+       "python": "3.10.12",
+       "target": "cuda-70"
+      },
+      "oracle": "fp64: the op in float64 (numpy), the reference bank's definition",
+      "second_ms": 0.33511931417334795,
+      "seconds": {
+       "bench": 1.771,
+       "oracle": 0.236,
+       "runs": 0.199
+      },
+      "shape": [
+       524288,
+       128,
+       "fp32",
+       "fp32"
+      ],
+      "stability_witness": null,
+      "tolerance": 0.0001
+     }
+    }
+   }
   }
  }
 }
