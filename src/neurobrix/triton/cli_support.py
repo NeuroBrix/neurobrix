@@ -86,9 +86,12 @@ def triton_engine_status(mac_triton_hint: str, hidden_said_fn, apple_silicon_fn)
         import nbxtensor
         import triton
     except ImportError as exc:
+        import sys
         if apple_silicon_fn():
             return False, f"not installed ({exc}): {mac_triton_hint}"
-        return False, f"not installed ({exc}): pip install neurobrix"
+        if sys.platform == "win32":
+            return False, "not available on Windows (no Triton wheel on PyPI; PyTorch engine is used)"
+        return False, f"not installed ({exc}): install nbxtensor and its Triton runtime for this platform"
     from nbxtensor import device as _nbx_device
 
     triton_floor = _nbx_device.backend_floor()

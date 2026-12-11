@@ -110,7 +110,6 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
     torch\\lib (official runtime, no admin/UAC, core/runtime/win_vc_runtime.py) and the build verified again. None when
     it is verified, else the exit code."""
     ok, detail = _verify_installed(plan)
-    print(f"Verification: {detail}")
     if not ok and is_windows_vcredist_error(detail):
         torch_lib = branch_door.module("torch_version", mode="compiled").find_torch_lib_dir()   # imports no torch
         if torch_lib is None:
@@ -130,7 +129,7 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
             return 1
         print(f"Installed {len(copied)} verified Microsoft C++ runtime DLL(s) into {torch_lib}.")
         ok, detail = _verify_installed(plan)
-        print(f"Verification: {detail}")
+    print(f"Verification: {detail}")
     if not ok:
         print("Verification failed: installed build does not match this hardware.", file=sys.stderr)
         return 1

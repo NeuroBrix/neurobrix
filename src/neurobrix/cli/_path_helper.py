@@ -16,13 +16,16 @@ def get_scripts_dir() -> str:
     # Global/venv installs
     global_scripts = sysconfig.get_path("scripts")
 
-    # Check which one actually has neurobrix
+    # Check which one actually has neurobrix (.exe on Windows)
+    names = ("neurobrix.exe", "neurobrix") if sys.platform == "win32" else ("neurobrix",)
     for d in (own_scripts, global_scripts, user_scripts):
-        if d and os.path.isfile(os.path.join(d, "neurobrix")):
+        if d and any(os.path.isfile(os.path.join(d, n)) for n in names):
             return d
 
-    # Fallback: return whichever exists
-    return user_scripts or global_scripts or ""
+    # Fallback: return whichever exists (prefer venv scripts when inside a venv)
+    if sys.prefix != sys.base_prefix:
+        return own_scripts or global_scripts or user_scripts or ""
+    return user_scripts or global_scripts or own_scripts or ""
 
 
 def check_cli_on_path() -> None:
