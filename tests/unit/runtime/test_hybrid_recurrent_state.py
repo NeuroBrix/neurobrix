@@ -528,8 +528,8 @@ def test_discover_recurrent_ops_both_conv_modes():
     "torch_import_under_triton", sorted(p.relative_to(_SRC_ROOT / "triton").as_posix()
                                         for p in (_SRC_ROOT / "triton").rglob("*.py"))))
 def test_ast_pure_stdlib_discovery_and_zero_torch_in_triton(rel):
-    # Pure stdlib in recurrent_state.py: the standard library, and the graph readers of the gated delta rule's fusion
-    # pass (one definition of each), a module held to pure stdlib itself (test_gated_delta_rule_fusion.py)
+    # Pure stdlib in core/state/recurrent_spec.py; recurrent_state.py and gated_delta_rule_fusion.py both import
+    # the single definition of the graph readers and specs from core/state/recurrent_spec.py.
     stdlib = sys.stdlib_module_names
     spec_path = _SRC_ROOT / "core/state/recurrent_spec.py"
     for node in ast.walk(ast.parse(spec_path.read_text())):

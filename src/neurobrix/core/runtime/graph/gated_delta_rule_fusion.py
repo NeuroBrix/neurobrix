@@ -15,6 +15,13 @@ import logging
 import math
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from neurobrix.core.state.recurrent_spec import (
+    arg_scalar,
+    arg_tensor_id,
+    op_input_tids,
+    op_output_tids,
+)
+
 logger = logging.getLogger(__name__)
 
 FUSED_OP = "custom::gated_delta_rule"
@@ -26,13 +33,6 @@ _COPY_CLONE_OPS = frozenset({"aten::clone", "aten::_to_copy", "aten::contiguous"
 # ---------------------------------------------------------------------------
 # Graph inspection helpers (pure stdlib)
 # ---------------------------------------------------------------------------
-
-from neurobrix.core.state.recurrent_spec import (
-    arg_scalar,
-    arg_tensor_id,
-    op_input_tids,
-    op_output_tids,
-)
 
 
 def _arg_list(arg: Any) -> Optional[List[Any]]:
