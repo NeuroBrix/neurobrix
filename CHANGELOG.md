@@ -6,8 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.8.1] - 2026-12-12
 ### Fixed
-- **PyTorch Prism `lazy_sequential` phase overflow check**: guard against `expert_store_floor` returning `None` on dense components so dense models decline cleanly instead of raising `TypeError`.
+- **Phase-overflow demotion on streaming dense components**: fixed a crash in both execution branches when a streaming component has no expert floor, so dense components decline cleanly instead of raising an error.
 
 ## [0.8.0] - 2026-12-11
 ### Added
