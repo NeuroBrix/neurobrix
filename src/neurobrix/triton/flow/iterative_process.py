@@ -279,7 +279,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     finalized = handler.finalize_embeddings(
                         hidden_state=hidden_state,
                         attention_mask=pos_mask,
-                        tokenizer_config=tokenizer_vals
+                        tokenizer_config=tokenizer_vals, has_chi_prefix=True
                     )
                     # Update the stored embedding with finalized version
                     self.ctx.variable_resolver.set(hidden_key, finalized["hidden_state"])
