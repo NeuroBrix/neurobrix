@@ -6,6 +6,7 @@ All tests run 100 % on CPU without GPU.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -171,7 +172,10 @@ def test_list_batched_spec_refuses_non_contiguous_slots():
 
 
 def test_list_batched_spec_on_real_zimage_container_if_present():
-    container = Path("/mnt/nvme_ai_work/built_models_1127/Z-Image-Turbo/Z-Image-Turbo")
+    env_dir = os.environ.get("NBX_TEST_ZIMAGE_CONTAINER", "")
+    if not env_dir:
+        pytest.skip("NBX_TEST_ZIMAGE_CONTAINER not set")
+    container = Path(env_dir)
     if not (container / "topology.json").exists():
         pytest.skip("Z-Image-Turbo container not present on this host")
     topo = json.loads((container / "topology.json").read_text())

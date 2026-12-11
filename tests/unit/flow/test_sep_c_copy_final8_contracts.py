@@ -1,4 +1,4 @@
-"""Regression tests for QA #2267 and #2271 (PR #286):
+"""Regression tests for PR #286:
 1. AutoregressiveHandler.execute keeps @session_turn (0-arg call + kv_session.forget on failure).
 2. AutoregressiveHandler._run_decode_loop drops prefill hidden tensor before decode ends (weakref).
 3. AudioLLMEngine._run_audio_ar_loop drops swapped embed_weight before loop ends (weakref).

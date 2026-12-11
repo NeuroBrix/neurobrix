@@ -8,7 +8,7 @@
     nothing runs, the container read from the NAS catalogue: kilobytes): on this UNIFIED host a cell holds
     `planned_memory_mb` (the device plan) PLUS `host_footprint.total_bytes`, from one pool; it is compared with the
     memory really available now (`nbxtensor.backend.host_memory.memory_state`) minus the harness's headroom share (1/16 of the
-    host). The harness reserves only the host footprint (told to the Dell 2026-10-03).
+    host). The harness reserves only the host footprint.
 Exit 0 = run; 1 = WITHHELD, keys missing (a census defect, certify first); 2 = WITHHELD for memory now (need and
 available printed; replayed when the memory is there). usage: precheck_keys_v2.py <tree> <model> <modes csv>"""
 import json, os, subprocess, sys

@@ -1,4 +1,4 @@
-"""Unit tests for Task #2327: real is_rng_graph_capturable() replay gate, unary vertical epilogues, and bf16 AMP wrapping."""
+"""Unit tests for real is_rng_graph_capturable() replay gate, unary vertical epilogues, and bf16 AMP wrapping."""
 from __future__ import annotations
 
 from types import SimpleNamespace

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,10 +38,8 @@ from neurobrix.pytorch.core.runtime.graph.gated_delta_rule_torch import execute_
 from neurobrix.kernels.classification import ATEN_CLASSIFICATION, OpExecution
 from neurobrix.triton.gated_delta_rule import execute_gated_delta_rule
 
-_QWEN38_GRAPH = Path(
-    "/mnt/nvme_ai_work/built_models_1127/Qwen3.8-27B/Qwen3.8-27B/"
-    "components/model.language_model/graph.json"
-)
+_QWEN38_ENV = os.environ.get("NBX_TEST_QWEN38_GRAPH", "")
+_QWEN38_GRAPH = Path(_QWEN38_ENV) if _QWEN38_ENV else None
 _SRC_ROOT = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 
@@ -523,7 +522,7 @@ def test_fusion_on_synthetic_minimal_graph():
     assert len(dag["execution_order"]) == n_after
 
 
-@pytest.mark.skipif(not _QWEN38_GRAPH.exists(), reason="Qwen3.8-27B graph.json not mounted")
+@pytest.mark.skipif(_QWEN38_GRAPH is None or not _QWEN38_GRAPH.exists(), reason="NBX_TEST_QWEN38_GRAPH not set or graph.json absent")
 def test_fusion_on_real_qwen38_27b_graph():
     with _QWEN38_GRAPH.open() as f:
         dag = json.load(f)

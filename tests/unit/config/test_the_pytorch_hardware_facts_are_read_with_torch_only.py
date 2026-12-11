@@ -1,5 +1,5 @@
 """THE PYTORCH BRANCH's hardware facts (pytorch/prism/hardware_facts.py): read with torch's own calls only, never
-through nbxtensor (red line 34, ORCH 03:24), and resolved stated > read > measured once > launch > policy by the
+through nbxtensor (architecture boundary), and resolved stated > read > measured once > launch > policy by the
 PyTorch twin of the rule (red line 8: the Triton twin's tests are
 test_hardware_facts_are_read_once_and_resolve_after_the_stated.py). No card: torch's answers are stand-ins, the V100
 ones recorded on the rack's cards (cudaDeviceProp: sharedMemPerBlock 49152, sharedMemPerBlockOptin 98304, 80 SMs,

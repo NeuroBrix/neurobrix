@@ -57,7 +57,7 @@ memory.compiled_allocator_low_watermark_ratio:
   per_backend: {metal: 0.2}
   source: "the MPS allocator's low watermark validated on the M4 Pro (apple_m4_pro.yml states its own)"
 
-# DOCUMENTED CONSTANTS: a fact no call states on a backend, with its vendor's documentation as source (ORCH 03:20 (3):
+# DOCUMENTED CONSTANTS: a fact no call states on a backend, with its vendor's documentation as source (source tag
 # `documented:<vendor URL>`, ranked below a read). torch states neither a cache line nor a transaction granule, so the
 # PyTorch branch takes these. The Triton branch reads the card first: the HSA cache line on AMD (refused per fact on a
 # host with no HSA runtime, then this policy answers), and the library's documented CUDA and Intel figures, which rank

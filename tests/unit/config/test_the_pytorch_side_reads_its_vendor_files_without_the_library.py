@@ -100,7 +100,7 @@ def test_the_policies_answer_the_pytorch_side_as_the_library_s_half_did(path, mo
 
 def test_a_process_that_chose_no_branch_is_refused_its_vendor_files_by_name():
     """No branch chosen and no prism loader's declaration: which half of a vendor file to read is unknown, so the read
-    is refused by name — never the engine's half alone in silence, never the Triton side by default (ORCH 06/12)."""
+    is refused by name — never the engine's half alone in silence, never the Triton side by default."""
     assert branch_door.chosen() is None and loader._DECLARED_TO[0] is None      # tests/conftest.py resets both
     with pytest.raises(RuntimeError, match="NO BRANCH CHOSEN"):
         loader._side()

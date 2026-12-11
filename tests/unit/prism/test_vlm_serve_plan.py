@@ -16,6 +16,7 @@ Covers:
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 from unittest.mock import patch
 
@@ -239,12 +240,11 @@ def test_non_vlm_spatial_graph_without_height_still_refuses(branch, tmp_path):
         profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
 
 
-DEVSTRAL_CONTAINER = pathlib.Path(
-    "/mnt/nvme_ai_work/built_models_1127/Devstral-Small-2-24B/Devstral-Small-2-24B-Instruct-2512"
-)
+_DEVSTRAL_ENV = os.environ.get("NBX_TEST_DEVSTRAL_CONTAINER", "")
+DEVSTRAL_CONTAINER = pathlib.Path(_DEVSTRAL_ENV) if _DEVSTRAL_ENV else None
 
 
-@pytest.mark.skipif(not DEVSTRAL_CONTAINER.exists(), reason="Devstral-Small-2-24B container not present locally")
+@pytest.mark.skipif(DEVSTRAL_CONTAINER is None or not DEVSTRAL_CONTAINER.exists(), reason="NBX_TEST_DEVSTRAL_CONTAINER not set or container absent")
 @pytest.mark.parametrize(("branch", "mode"), (("pytorch", "compiled"), ("triton", "triton")))
 def test_real_devstral_container_solve_served_cpu_only(branch, mode):
     from neurobrix.nbx import NBXContainer

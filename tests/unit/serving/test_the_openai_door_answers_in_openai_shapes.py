@@ -836,7 +836,7 @@ def test_a_history_its_container_keeps_none_of_is_a_named_400_before_it_runs(mak
 
 
 def test_a_history_compacted_before_the_ceiling_is_announced_in_the_reply(make):
-    # nbxq 1664 (owner 03/12): a request carrying its history (NeuroBrix Studio) past the session's ceiling is
+    # Context ceiling policy: a request carrying its history (NeuroBrix Studio) past the session's ceiling is
     # compacted by the turn (serving/session.fit_conversation) and the reply says it, with the summary the client can
     # adopt: the non-streamed body and the last streamed chunk carry `compaction`; a reply without one carries none
     said = {"compacted_messages": 4, "summary": "the earlier conversation, summarised"}
