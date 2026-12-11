@@ -6336,12 +6336,23 @@ class PrismSolver:
         # MiniCPM-o-4_5 triton on a V100-16GB planned its decode phase at 15 477 MB (model 14 218 + head 1 259) against
         # a 14 321 MB part and died loading the head (gate ebm 16g, 2026-10-27; zero3 ran it before 83b1c3d9).
         # A unified device reads its phases in the host-side check (`_peak_loaded_bytes`).
+        from neurobrix.triton.prism.lazy_demotion import resolve_lazy_phase_overflow
         mem_of = dict(sorted_comps)
+        _ops = {
+            "tiling": self._component_tiling,
+            "stream": self._component_stream,
+            "tiled_mb": self._tiled_component_mb,
+            "comp_dtype": self._get_component_dtype,
+            "whole_mb": self._whole_component_mb,
+            "live_act_mb": self._live_activation_mb,
+            "phase_peak": self._phase_peak_carried_mb,
+            "drain_floor": self._deferred_drain_floor_mb,
+            "expert_floor": self._expert_store_floor,
+            "place_comp": self._place_component,
+        }
         for dev in devices:
             if getattr(getattr(dev, "spec", None), "has_unified_memory", False):
                 continue
-            from neurobrix.triton.prism.lazy_demotion import resolve_lazy_phase_overflow
-            _ops = {"tiling": self._component_tiling, "stream": self._component_stream, "tiled_mb": self._tiled_component_mb, "comp_dtype": self._get_component_dtype, "whole_mb": self._whole_component_mb, "live_act_mb": self._live_activation_mb, "phase_peak": self._phase_peak_carried_mb, "drain_floor": self._deferred_drain_floor_mb, "expert_floor": self._expert_store_floor, "place_comp": self._place_component}
             if not resolve_lazy_phase_overflow(_ops, container, allocations, mem_of, dev, devices, shard_sizes, profile):
                 return None
 
