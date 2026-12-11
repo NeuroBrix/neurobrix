@@ -41,7 +41,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
+from typing import Iterable, Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 FREE, SLICE, CONTRACT, MIX = "free", "slice", "contract", "mix"
 #: A group norm over the axis: its statistics read every row of its input, then each output row is its input row's.
@@ -396,6 +396,7 @@ _SDPA_FLAGS = {
     "_scaled_dot_product_cudnn_attention": (6, 5),
 }
 _SDPA = frozenset(_SDPA_FLAGS)
+SDPA_OP_TYPES = _SDPA
 
 
 def _short(op_type: str) -> str:
@@ -427,9 +428,13 @@ def _norm_dim(d: Any, rank: int) -> Optional[int]:
 class TokenAxis:
     """The layout of one symbol across a whole graph, and every op's verdict for it."""
 
-    def __init__(self, graph: Dict[str, Any], sym: str, unit: int = 1):
+    def __init__(self, graph: Dict[str, Any], sym: str, unit: int = 1,
+                 intercepted_op_types: Optional[Iterable[str]] = None,
+                 intercepted_op_uids: Optional[Iterable[str]] = None):
         self.graph = graph
         self.sym = sym
+        self.intercepted_op_types: FrozenSet[str] = frozenset(_short(str(t)) for t in (intercepted_op_types or ()))
+        self.intercepted_op_uids: FrozenSet[str] = frozenset(str(u) for u in (intercepted_op_uids or ()))
         #: The axis is sliced in units of `unit` of the symbol (`axis_units`): S stands for symbol / unit, and
         #: every symbol the graph divides is read in its own unit (`symbol_units`, `mono_of_unit`) so a view's
         #: extents relate exactly. 1: the symbols themselves, no reading in units.
@@ -543,10 +548,13 @@ class TokenAxis:
         for i, uid in enumerate(self.order):
             op = self.ops.get(uid) or {}
             outs = list(op.get("output_tensor_ids") or [])
-            try:
-                v, lays = self._rule(op)
-            except _Mix as exc:
-                v, lays = Verdict(MIX, str(exc)), {}
+            if uid in self.intercepted_op_uids or _short(str(op.get("op_type") or "")) in self.intercepted_op_types:
+                v, lays = Verdict(MIX, "stateful runtime interceptor"), {}
+            else:
+                try:
+                    v, lays = self._rule(op)
+                except _Mix as exc:
+                    v, lays = Verdict(MIX, str(exc)), {}
             if v.kind == SLICE:
                 lost = [t for t in outs if t not in lays and not self.carries(t)
                         and (self.readers.get(t) or t in self.graph_outputs)]

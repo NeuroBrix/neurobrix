@@ -1,4 +1,4 @@
-"""`FusionEngine` — unified pure-Python fusion pass orchestrator."""
+"""`FusionEngine` — unified pure-Python fusion pass coordinator."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -26,7 +26,7 @@ class FusionRunSummary:
 
 
 class FusionEngine:
-    """Orchestrates enabled fusion passes and writes only the lowered DAG annotations."""
+    """Coordinates enabled fusion passes and writes only the lowered DAG annotations."""
 
     def plan(
         self,
