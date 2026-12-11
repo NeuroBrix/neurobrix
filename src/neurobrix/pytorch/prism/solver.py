@@ -6156,27 +6156,8 @@ class PrismSolver:
         for dev in devices:
             if getattr(getattr(dev, "spec", None), "has_unified_memory", False):
                 continue
-            # an allocation here is (device string, shard map): "cuda:0" a component held on the card, "zero3:cuda:0"
-            # one whose blocks stream (it holds its activations); any other form (an expert store, shards) has its
-            # resident part settled only when the plan is built — the phases are then not judged here
-            costs, judged = {}, True
-            for n, a in allocations.items():
-                where = a[0] if isinstance(a, tuple) else str(a)
-                if where == dev.device_string:
-                    tiling, stream = (self._component_tiling or {}).get(n), (self._component_stream or {}).get(n)
-                    if tiling is not None:
-                        held = self._tiled_component_mb(container, n, mem_of[n], dev, tiling)
-                    elif stream is not None:
-                        held = (mem_of[n].weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, n))
-                                + float(stream["activation_bytes"]) / (1024 * 1024))
-                    else:
-                        held = self._whole_component_mb(container, n, mem_of[n], dev)
-                    costs[n] = int(held * 1024 * 1024)
-                elif where == f"zero3:{dev.device_string}":
-                    costs[n] = int(self._live_activation_mb(mem_of[n]) * 1024 * 1024)
-                elif dev.device_string in where:
-                    judged = False
-            if not judged or len(costs) < 2:
+            costs = self._lazy_phase_costs(container, allocations, mem_of, dev)
+            if costs is None:
                 continue
             peak_mb = self._phase_peak_carried_mb(container, costs)
             # the card's budget less the smallest drain the Triton hot loop keeps (`_deferred_drain_floor_mb`, 0 under
@@ -6185,6 +6166,30 @@ class PrismSolver:
             # OOM) declines; Janus-Pro-7B's 15 034 (the run held 14 717) stays lazy. The single-component part
             # (`_usable_mb`, 12 670) declined Janus too and made it 3.7x slower under zero3.
             room = float(dev.budget_mb) - self._deferred_drain_floor_mb(dev)
+            while peak_mb > room:
+                whole_on_dev = [
+                    n for n, a in allocations.items()
+                    if (a[0] if isinstance(a, tuple) else str(a)) == dev.device_string
+                    and (self._component_tiling or {}).get(n) is None
+                    and (self._component_stream or {}).get(n) is None
+                ]
+                if not whole_on_dev:
+                    break
+                n_big = max(whole_on_dev, key=lambda n: costs[n])
+                demoted = self._place_component(
+                    container, n_big, mem_of[n_big], devices, shard_sizes, profile, allow_whole=False
+                )
+                mult = dev.get_cost_multiplier(self._get_component_dtype(container, n_big))
+                is_routed_moe = self._expert_store_floor(n_big, mem_of[n_big].weight_mb * mult, mult)[1] > 0
+                if demoted is None or (demoted[0] == f"zero3:{dev.device_string}" and not is_routed_moe):
+                    break
+                allocations[n_big] = demoted
+                costs = self._lazy_phase_costs(container, allocations, mem_of, dev)
+                if costs is None:
+                    break
+                peak_mb = self._phase_peak_carried_mb(container, costs)
+            if costs is None:
+                continue
             if peak_mb > room:
                 logging.getLogger(__name__).debug(
                     "Prism: lazy_sequential declined on %s — the flow's dearest phase holds %.0f MB (its components "
@@ -6195,6 +6200,29 @@ class PrismSolver:
         if not self._host_ram_ledger(allocations, mem_of, devices, profile, container, strategy="lazy_sequential").fits:
             return None
         return allocations, fresh
+
+    def _lazy_phase_costs(self, container, allocations: Dict, mem_of: Dict, dev: "DeviceState") -> Optional[Dict[str, int]]:
+        """Per-component byte costs on `dev` for `_try_lazy_sequential`, or None if unjudged or fewer than 2."""
+        costs, judged = {}, True
+        for n, a in allocations.items():
+            where = a[0] if isinstance(a, tuple) else str(a)
+            if where == dev.device_string:
+                tiling, stream = (self._component_tiling or {}).get(n), (self._component_stream or {}).get(n)
+                if tiling is not None:
+                    held = self._tiled_component_mb(container, n, mem_of[n], dev, tiling)
+                elif stream is not None:
+                    held = (mem_of[n].weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, n))
+                            + float(stream["activation_bytes"]) / (1024 * 1024))
+                else:
+                    held = self._whole_component_mb(container, n, mem_of[n], dev)
+                costs[n] = int(held * 1024 * 1024)
+            elif where == f"zero3:{dev.device_string}":
+                costs[n] = int(self._live_activation_mb(mem_of[n]) * 1024 * 1024)
+            elif dev.device_string in where:
+                judged = False
+        if not judged or len(costs) < 2:
+            return None
+        return costs
 
     # =========================================================================
     # RECURSIVE CASCADE — Component & Block Level
@@ -7183,6 +7211,7 @@ class PrismSolver:
         devices: List[DeviceState],
         shard_sizes: Dict,
         profile: "PrismProfile",
+        allow_whole: bool = True,
     ) -> Optional[Tuple[str, Dict[str, str]]]:
         """
         Recursive cascade for a single component.
@@ -7208,7 +7237,8 @@ class PrismSolver:
         # the Triton hot loop; the device then drains at the room left, `_assign_drain_cliffs`). No flat `oom_reserve_mb` is subtracted here — this comment said so
         # until 2026-09-24 and the code never did; the fraction is the only headroom. And its
         # weights are ONE arena, within the device's largest allocation (`_arena_over_allocation`).
-        if (required <= self._whole_usable_mb(largest)
+        if (allow_whole
+                and required <= self._whole_usable_mb(largest)
                 and self._arena_over_allocation(container, comp_name, mem, largest) is None):
             shard_map = {s: largest.device_string for s in shard_sizes.get(comp_name, {})}
             return (largest.device_string, shard_map)
