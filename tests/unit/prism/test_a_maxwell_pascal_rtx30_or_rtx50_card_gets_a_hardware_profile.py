@@ -158,7 +158,7 @@ def _triton_solver():
 
 def test_an_rtx30_triton_plan_reads_amperes_values(monkeypatch, tmp_path):
     """cc 8.6 resolves to ampere on the Triton branch too: the plan's dead-tensor queue and arena factor are ampere's.
-    BY DESIGN (ORCH, 1815): ampere.yml no longer states Volta's queue figures (copied, never measured on Ampere): its
+    BY DESIGN: ampere.yml no longer states Volta's queue figures (copied, never measured on Ampere): its
     cliff is the policy's fraction of the card's memory and its pressure floor, owed by a measure, is absent: the plan
     leaves no floor (0, logged uncertified once, as on Ada: memory_budget.deferred_drain_floor_of)."""
     import types

@@ -1,4 +1,4 @@
-"""Behavioral tests for Windows cp1252 vs UTF-8 encoding fixes (issue #131, nbxq 1863)."""
+"""Behavioral tests for Windows cp1252 vs UTF-8 encoding fixes (issue #131)."""
 from __future__ import annotations
 
 import builtins

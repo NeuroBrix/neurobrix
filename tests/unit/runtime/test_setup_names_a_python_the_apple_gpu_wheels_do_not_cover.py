@@ -78,7 +78,7 @@ def test_the_plan_follows_the_librarys_table_not_a_list_of_its_own(monkeypatch):
     assert refused.action == "refused" and "3.15" in refused.refusal_reason
 
 
-# The plan says WHETHER a refusal depends on the Python (contract read by NeuroBrix Studio, Orchestrator 03/12 13:0x):
+# The plan says WHETHER a refusal depends on the Python (contract read by NeuroBrix Studio):
 # refusal_scope "python" with covered_python (the versions, "major.minor", ascending) when another Python would be
 # planned; "machine" for every other refusal; null when the plan is not refused. One field, the engine its one owner.
 CPU = DetectedDevice(vendor="cpu", name="CPU", arch="cpu")

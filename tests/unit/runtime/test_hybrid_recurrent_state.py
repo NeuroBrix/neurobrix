@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Dict, Tuple
@@ -44,10 +45,8 @@ from neurobrix.pytorch.core.runtime.graph.recurrent_state_torch import TorchHybr
 from neurobrix.triton.recurrent_state import TritonHybridRecurrentState
 
 _SRC_ROOT = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
-_QWEN38_GRAPH = Path(
-    "/mnt/nvme_ai_work/built_models_1127/Qwen3.8-27B/Qwen3.8-27B/"
-    "components/model.language_model/graph.json"
-)
+_QWEN38_ENV = os.environ.get("NBX_TEST_QWEN38_GRAPH", "")
+_QWEN38_GRAPH = Path(_QWEN38_ENV) if _QWEN38_ENV else None
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +241,7 @@ def test_fused_gdr_matches_unfused_chunk_reference():
     assert max_diff < 1e-4, f"Fused vs unfused mismatch: {max_diff}"
 
 
-@pytest.mark.skipif(not _QWEN38_GRAPH.exists(), reason="Qwen3.8-27B graph.json not mounted")
+@pytest.mark.skipif(_QWEN38_GRAPH is None or not _QWEN38_GRAPH.exists(), reason="NBX_TEST_QWEN38_GRAPH not set or graph.json absent")
 def test_real_qwen38_layer0_unfused_vs_fused_prefill_parity_and_discovery():
     dag = json.load(_QWEN38_GRAPH.open())
     dag_fused = copy.deepcopy(dag)

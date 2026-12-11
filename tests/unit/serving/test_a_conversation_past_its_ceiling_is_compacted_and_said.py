@@ -1,5 +1,5 @@
-"""A kept conversation that reaches the end of its context is COMPACTED, announced, never refused (owner 03/12/2026
-17:2x, nbxq 1664): before the turn that would pass the session's ceiling, the oldest turns are replaced by the model's
+"""A kept conversation that reaches the end of its context is COMPACTED, announced, never refused:
+before the turn that would pass the session's ceiling, the oldest turns are replaced by the model's
 own summary, the system messages and the latest turns kept verbatim, and the reply says it. One brick
 (serving/session.fit_conversation) for the served chat and `run --turns` (play_turn) and the OpenAI door
 (InferenceEngine.complete_turn / check_context). Refused by name only where nothing can be done: the system messages
@@ -160,7 +160,7 @@ def test_an_empty_summary_is_refused_by_name_never_a_conversation_compacted_into
 
 
 def test_a_client_rebuilds_the_compacted_request_from_the_reply_alone():
-    # ORCH 17:33 (NeuroBrix Studio composes nothing): system messages + the reply's head + what followed the first
+    # Client contract (NeuroBrix Studio composes nothing): system messages + the reply's head + what followed the first
     # `replaces` non-system messages it sent IS the conversation the engine ran, message for message
     sent = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "a" * 10}, {"role": "assistant", "content": "ok"},
             {"role": "user", "content": "b" * 10}, {"role": "assistant", "content": "ok"},

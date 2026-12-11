@@ -1,4 +1,4 @@
-"""Orchestrator ruling of 22/11/2026 17:43, line 1: the serving process opens no context on a card its plan does not
+"""Process isolation invariant: the serving process opens no context on a card its plan does not
 name. A generated profile's runtime card facts (`runtime_total_mb`, `runtime_context_mb`) are READ once in a short child
 that sees ONE card (`neurobrix.pytorch.one_card_env.one_device_env`, torch's runtime's variables, R34), through
 the runtime's own reads (its total, the driver's per-process accounting: torch's and NVML's in the PyTorch twin, R34), written to the profile and read

@@ -44,7 +44,7 @@ _ADDED_AUTOTUNE_BUCKETS_VENDORS = frozenset({("nvidia", "ada"), ("nvidia", "turi
 #: - keys read by nothing, deleted from every file (a provenance text became a comment);
 _DEAD_KEYS = ("sdpa_smem_safety", "gpu_family", "memory.compiled_conv3d_workspace_source",
               # the compiled runtime base keyed to library 0.1.11 (volta, apple_m4_pro): a compiled figure is read under
-              # its torch release only, so no reader matched it (ORCH 06/12, card 1877)
+              # its torch release only, so no reader matched it
               "measured.runtime_base_mb.compiled")
 #: - the keys a class now resolves from a policy (config/vendors/policies.yml) or no longer states, by class: the
 #:   Volta queue figures copied into every AMD and Intel file are deleted (the policy holds them, as a fraction of the
@@ -63,7 +63,7 @@ _RESOLVED_ANEW = {
 #: measured on a real card (V100, M4 Pro) and the two NVIDIA data-centre classes the fingerprint has always held.
 _UNCHANGED = {("nvidia", "volta"), ("nvidia", "ampere"), ("nvidia", "hopper"), ("apple", "apple_m4_pro"),
               ("apple", "apple_silicon")}
-#: - BY DESIGN (ORCH, 1815): Ampere and Hopper stated the four Volta queue figures byte for byte (cliff 2 GB, floor
+#: - BY DESIGN: Ampere and Hopper stated the four Volta queue figures byte for byte (cliff 2 GB, floor
 #:   256 MiB, reserve 6 GiB, interval 8; commit b9e6ff8c0), never measured on those cards: deleted. The cliff and the
 #:   reserve now resolve from the policies (a fraction of the card's memory), the floor and the interval are owed by a
 #:   measure; their fingerprints are main's less those four keys. Volta keeps its own.

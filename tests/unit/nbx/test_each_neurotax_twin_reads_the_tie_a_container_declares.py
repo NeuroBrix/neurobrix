@@ -34,8 +34,7 @@ SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TWINS = (pt_tie, tr_tie)
 COPIES = [Path(p).expanduser() for p in (
     os.environ.get("NBX_TIE_COPIES", ""),
-    "~/Mounts/Super-Models/_agents/transfer/builder_copies/tie_1124",
-    "/mnt/agents_transfer/builder_copies/tie_1124") if p]
+    "~/Mounts/Super-Models/_agents/transfer/builder_copies/tie_1124") if p]
 CACHES = [Path(p).expanduser() for p in ("~/Mounts/Super-NeuroBrix-Cache", "~/.neurobrix/cache")]
 
 

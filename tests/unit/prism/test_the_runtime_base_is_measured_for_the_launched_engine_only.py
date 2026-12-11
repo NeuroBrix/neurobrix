@@ -1,4 +1,4 @@
-"""Orchestrator ruling of 22/11/2026 17:43, line 3: the runtime base (`cpu.runtime_base_mb`) stays measured in a child,
+"""Runtime-base invariant: the runtime base (`cpu.runtime_base_mb`) stays measured in a child,
 and only the child of the engine branch being launched, at its first launch, kept; the other branch's base is measured
 the first time THAT branch is launched (before: both children at the profile's generation, 7.4 s of a first launch,
 the Triton child compiling kernels for an engine the launch never ran).

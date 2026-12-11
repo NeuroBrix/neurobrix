@@ -327,7 +327,7 @@ def test_m2_prism_reads_routing_record_once_and_hands_decision_to_plan(solver_mo
 def test_119_held_pieces_counted_directly_in_host_ram_ledger(solver_mod, topo_mod, mode, monkeypatch, tmp_path):
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
     monkeypatch.setattr(solver_mod, "can_drop_pages", lambda: True)
-    """ORCH 02:5x: PR #119 held pieces (ExecutionPlan.layer_stream_host_held and HostHeldPieces) are counted
+    """Held pieces (ExecutionPlan.layer_stream_host_held and HostHeldPieces) are counted
     directly in the ONE host-RAM ledger alongside zero3 / lazy_sequential+zero3 / expert_store holders."""
     from neurobrix.core.runtime.host_held import HostHeldPieces
 

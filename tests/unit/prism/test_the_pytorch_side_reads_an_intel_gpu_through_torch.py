@@ -1,4 +1,4 @@
-"""The PyTorch side reads an Intel GPU through torch alone (red line R34; ORCH order for card 1877, 0.7.11).
+"""The PyTorch side reads an Intel GPU through torch alone.
 
 `pytorch/prism/autodetect._parse_xpu` asked the library's Level Zero binding for each Intel GPU's facts
 (`nbxtensor.backend.level_zero.gpu_facts`) and the library's device files for the architecture of its PCI id

@@ -1,5 +1,5 @@
 """A device mask that names one card twice, or mixes the two forms, is read as the CUDA runtime reads it — measured, not
-guessed (CodeRabbit review 6172033297 on #44; nbxq 1597 follow-up, ORCH 03/12 17:54).
+guessed (CodeRabbit review 6172033297 on #44).
 
 Measured on the Dell (Tesla V100-SXM2, driver 535.309.01, torch.cuda.device_count() in a fresh process per mask,
 cardq job 1597-cuda-mask, 03/12/2026 17:53), card 0 = GPU-369eee83-..., another board = GPU-cac23197-...:

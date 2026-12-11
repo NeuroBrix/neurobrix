@@ -100,7 +100,7 @@ def test_with_no_mode_flag_and_no_torch_the_run_takes_the_triton_engine_and_says
 def test_with_no_mode_flag_the_run_takes_the_triton_engine_whether_torch_is_installed_or_not(monkeypatch):
     """On a machine with a GPU in sight the default engine is Triton (owner via the supervisor, 23/11/2026 16:00, orders
     row 251): torch installed or not, a run that names no mode takes `triton` and says so; the PyTorch branch runs on
-    its flag. With no GPU the default is the PyTorch engine (Orchestrator 03/12 11:4x, task 1597: the Triton branch
+    its flag. With no GPU the default is the PyTorch engine (the Triton branch
     computes on a device), tested in test_a_cpu_only_machine_defaults_to_the_pytorch_engine.py."""
     from neurobrix.core.runtime import engines
     import importlib.util as U

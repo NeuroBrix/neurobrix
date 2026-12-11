@@ -1,4 +1,4 @@
-"""Orchestrator ruling of 22/11/2026 17:43, line 4: the reload probe (the per-piece reload rate a streamed plan is
+"""Reload-probe invariant: the reload probe (the per-piece reload rate a streamed plan is
 priced with, `time_estimate.reload_bps`) runs only when Prism prices a STREAMED candidate — measured once and kept —
 never at every first launch (TinyLlama on a 16 GB card owed one, 3.3 s, and its os.stat ended the launch rc 1).
 

@@ -1,4 +1,4 @@
-"""Orchestrator ruling of 22/11/2026 17:43, line 5: the host's GEMM and copy (`host_matmul_gflops`, `host_memory_gbps`)
+"""Host measurement invariant: the host's GEMM and copy (`host_matmul_gflops`, `host_memory_gbps`)
 are measured only when a plan placing a component on the host is priced — once, and kept in the generated profile —
 never at every first launch; a plan that places nothing on the host is priced without them.
 
