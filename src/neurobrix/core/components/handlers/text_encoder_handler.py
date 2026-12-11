@@ -160,7 +160,7 @@ class TextEncoderComponentHandler(ComponentHandler):
 
         if complex_human_instruction and isinstance(complex_human_instruction, list):
             chi_prompt = "\n".join(complex_human_instruction)
-            processed = chi_prompt + prompt
+            processed = chi_prompt + prompt.lower().strip()
             return processed
 
         return prompt
@@ -169,7 +169,9 @@ class TextEncoderComponentHandler(ComponentHandler):
         self,
         hidden_state: Any,
         attention_mask: Optional[Any] = None,
-        tokenizer_config: Optional[Dict[str, Any]] = None
+        tokenizer_config: Optional[Dict[str, Any]] = None,
+        *,
+        has_chi_prefix: bool = True,
     ) -> Dict[str, Any]:
         """
         Finalize embeddings after encoding.
@@ -215,17 +217,17 @@ class TextEncoderComponentHandler(ComponentHandler):
             # and NBXTensor and produces a single contiguous output ready
             # for downstream ops.
             orig_seq_len = hidden_state.shape[1]
-            tail_len = max_sequence_length - 1
-            tail_start = orig_seq_len - tail_len
+            keep_rest = max_sequence_length - 1
+            slice_start = (orig_seq_len - keep_rest) if has_chi_prefix else 1
             first_token = hidden_state.narrow(1, 0, 1)
-            last_chunk = hidden_state.narrow(1, tail_start, tail_len)
-            hidden_state = _cat([first_token, last_chunk], dim=1)
+            rest_chunk = hidden_state.narrow(1, slice_start, keep_rest)
+            hidden_state = _cat([first_token, rest_chunk], dim=1)
 
             # Apply same slicing to attention_mask if present
             if attention_mask is not None and attention_mask.shape[1] > max_sequence_length:
                 mask_first = attention_mask.narrow(1, 0, 1)
-                mask_last = attention_mask.narrow(1, tail_start, tail_len)
-                attention_mask = _cat([mask_first, mask_last], dim=1)
+                mask_rest = attention_mask.narrow(1, slice_start, keep_rest)
+                attention_mask = _cat([mask_first, mask_rest], dim=1)
 
         # Zero the padded text embeddings (data-driven via tokenizer_config flag).
         # T5/UMT5 encoders emit NON-ZERO embeddings for pad tokens; a DiT that

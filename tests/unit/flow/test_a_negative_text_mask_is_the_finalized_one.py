@@ -23,6 +23,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from neurobrix import branch_door
+
 torch = pytest.importorskip("torch")
 
 from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderComponentHandler
@@ -93,6 +96,7 @@ def _run_negative_encoding(monkeypatch, module_name, tokenizer_cfg, encoded_len,
         def tokenize_negative(self, device, encoder_name="text_encoder", negative_prompt=""):
             return ids, mask
 
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["pytorch"])
     side = module_name.split(".")[1]                  # the branch of the flow this parameter runs
     monkeypatch.setattr(f"neurobrix.{side}.core.module.text.processor.TextProcessor", _TextProcessor)
     if hasattr(flow, "_torch_interop"):                # the Triton flow converts at its boundary; the stand-ins pass through
@@ -191,3 +195,86 @@ def test_the_site_walk_is_seen_failing_on_a_bare_read():
         "    if neg_mask is None or neg_mask.shape[-1] != neg_hidden.shape[1]:\n"
         "        neg_mask = 1\n")
     assert [guarded for _, guarded in _negative_mask_reads(bare)] == [False]
+
+
+@pytest.mark.parametrize("module_name", FLOWS)
+def test_a_non_empty_negative_prompt_under_chi_keeps_head_positions(monkeypatch, module_name):
+    """Non-empty negative prompt under CHI has no CHI prefix: keep positions [0..max_sequence_length)."""
+    cfg = {"complex_human_instruction": ["an instruction"], "max_sequence_length": 300}
+    r = _run_negative_encoding(monkeypatch, module_name, cfg, encoded_len=519, attended=4)
+    hidden, mask = r.get("text_encoder.negative_hidden_state"), r.get("text_encoder.negative_attention_mask")
+    assert tuple(hidden.shape) == (1, 300, 8)
+    assert tuple(mask.shape) == (1, 300)
+    assert int(mask.sum()) == 4
+    assert [int(mask[0, i]) for i in range(5)] == [1, 1, 1, 1, 0]
+
+
+def test_preprocess_prompt_lowercases_and_strips_under_chi():
+    cfg = {"complex_human_instruction": ["line1", "line2"]}
+    out = TextEncoderComponentHandler.preprocess_prompt("  A Cute Cat  ", cfg)
+    assert out == "line1\nline2a cute cat"
+    assert TextEncoderComponentHandler.preprocess_prompt("  A Cute Cat  ", {}) == "  A Cute Cat  "
+
+
+def test_finalize_embeddings_chi_prefix_true_vs_false_torch(monkeypatch):
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["pytorch"])
+    cfg = {"complex_human_instruction": ["an instruction"], "max_sequence_length": 4}
+    hidden = torch.arange(1 * 6 * 2, dtype=torch.float32).reshape(1, 6, 2)
+    mask = torch.tensor([[1, 1, 1, 0, 1, 1]])
+    pos = TextEncoderComponentHandler.finalize_embeddings(
+        None, hidden, mask, cfg, has_chi_prefix=True
+    )
+    assert [int(pos["hidden_state"][0, i, 0]) for i in range(4)] == [0, 6, 8, 10]
+    assert [int(pos["attention_mask"][0, i]) for i in range(4)] == [1, 0, 1, 1]
+
+    neg = TextEncoderComponentHandler.finalize_embeddings(
+        None, hidden, mask, cfg, has_chi_prefix=False
+    )
+    assert [int(neg["hidden_state"][0, i, 0]) for i in range(4)] == [0, 2, 4, 6]
+    assert [int(neg["attention_mask"][0, i]) for i in range(4)] == [1, 1, 1, 0]
+
+
+@pytest.mark.parametrize(
+    "proc_path",
+    [
+        "neurobrix.pytorch.core.module.text.processor:TextProcessor",
+        "neurobrix.triton.core.module.text.processor:TextProcessor",
+    ],
+)
+@pytest.mark.parametrize(
+    "tok_vals,with_chat,expected_text",
+    [
+        ({"complex_human_instruction": ["inst"]}, False, "bad quality"),
+        ({}, False, "  Bad Quality  "),
+        ({"complex_human_instruction": ["inst"], "use_chat_template": True}, True, "<chat>  Bad Quality  </chat>"),
+    ],
+)
+def test_both_processors_tokenize_negative_normalize_only_under_chi_without_chat(
+    proc_path, tok_vals, with_chat, expected_text
+):
+    mod_name, cls_name = proc_path.split(":")
+    proc_cls = getattr(importlib.import_module(mod_name), cls_name)
+
+    class _Tok:
+        def __init__(self):
+            self.seen = []
+
+        def has_chat_template(self):
+            return with_chat
+
+        def apply_chat_template(self, messages, **_kw):
+            return f"<chat>{messages[0]['content']}</chat>"
+
+        def __call__(self, text, max_length=None):
+            self.seen.append((text, max_length))
+            return {"input_ids": [[0] * (max_length or 4)], "attention_mask": [[1] * (max_length or 4)]}
+
+    tok = _Tok()
+    topology = {
+        "components": {"text_encoder": {"shapes": {"input_ids": [1, 16]}}},
+        "extracted_values": {"tokenizer": tok_vals},
+    }
+    proc = proc_cls(tokenizer=tok, defaults={}, topology=topology, variable_resolver=None)
+    proc._place = lambda val, _dev: val
+    proc.tokenize_negative("cpu", "text_encoder", negative_prompt="  Bad Quality  ")
+    assert tok.seen == [(expected_text, 16)]
