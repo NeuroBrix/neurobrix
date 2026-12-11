@@ -63,7 +63,8 @@ def resolve_lazy_phase_overflow(ops: Dict, container, allocations: Dict, mem_of:
         n_big = max(whole_on_dev, key=lambda n: costs[n])
         attempted.add(n_big)
         mult = dev.get_cost_multiplier(ops["comp_dtype"](container, n_big))
-        if ops["expert_floor"](n_big, mem_of[n_big].weight_mb * mult, mult)[1] <= 0:
+        floor = ops["expert_floor"](n_big, mem_of[n_big].weight_mb * mult, mult)
+        if floor is None or floor[1] <= 0:
             break
         demoted = ops["place_comp"](container, n_big, mem_of[n_big], devices, shard_sizes, profile, allow_whole=False)
         if demoted is None or demoted[0] != f"zero3:{dev.device_string}":
