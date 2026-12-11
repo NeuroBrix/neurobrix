@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import nbxtensor
+import nbxtensor._impl.ops.shape_wrappers as _shape_wrappers
 
 from neurobrix.core.runtime.graph.recurrent_state import CausalConvSpec, RecurrentGraphSpec
 from neurobrix.triton.recurrent_state import TritonHybridRecurrentState, _default_constant_pad
@@ -52,8 +53,10 @@ def test_zero_torch_and_nbxtensor_pad_signature():
     assert state._pad_fn is _default_constant_pad
 
 
-def test_default_pad_never_passes_value_as_mode_cardless():
-    """Calling the real ``nbxtensor.pad`` via ``_default_constant_pad`` must never raise mode=0.0 error."""
+def test_default_pad_passes_constant_mode_through_real_nbxtensor_pad(monkeypatch):
+    """Real ``nbxtensor.pad`` -> ``pad_wrapper`` validates ``mode == \"constant\"``; positional ``0.0`` must fail."""
+    calls = []
+
     class _FakeTensor:
         shape = (1, 2, 2)
         dtype = "float32"
@@ -69,6 +72,12 @@ def test_default_pad_never_passes_value_as_mode_cardless():
         def clone(self):
             return self
 
+    def _stub_constant_pad_nd(x, pad_list, value=0.0):
+        calls.append((list(pad_list), float(value)))
+        return x
+
+    monkeypatch.setattr(_shape_wrappers, "constant_pad_nd_wrapper", _stub_constant_pad_nd)
+
     spec = _conv_spec(k_size=4)
     state = TritonHybridRecurrentState(
         spec,
@@ -77,14 +86,10 @@ def test_default_pad_never_passes_value_as_mode_cardless():
         _narrow_clone_fn=lambda x, d, s, l: x,
     )
     conv_fn = state._make_conv_pad_and_slice_interceptor(spec.conv_ops[0])
-    # Prefill with real_l (2) < k_m1 (3) hits self._pad_fn(x_real, [k_m1 - real_l, 0], 0.0)
-    try:
-        conv_fn(_FakeTensor(), None)
-    except NotImplementedError as exc:
-        pytest.fail(f"nbxtensor.pad received numeric value as mode: {exc}")
-    except Exception:
-        # DeviceUnreadable / attribute error inside real constant_pad_nd_wrapper on fake tensor is expected cardless.
-        pass
+    # Prefill real_l (2) < k_m1 (3) -> pad [1, 0], value 0.0
+    conv_fn(_FakeTensor(), None)
+    # Decode with prev is not None -> pad [0, 3], value 0.0
+    conv_fn(_FakeTensor(), None)
 
     lp_spec = _left_pad_spec(k_size=4)
     lp_state = TritonHybridRecurrentState(
@@ -93,12 +98,9 @@ def test_default_pad_never_passes_value_as_mode_cardless():
         _narrow_clone_fn=lambda x, d, s, l: x,
     )
     lp_fn = lp_state._make_explicit_left_pad_interceptor(lp_spec.conv_ops[0])
-    try:
-        lp_fn(_FakeTensor(), [3, 0], 0.0)
-    except NotImplementedError as exc:
-        pytest.fail(f"nbxtensor.pad received numeric value as mode: {exc}")
-    except Exception:
-        pass
+    lp_fn(_FakeTensor(), [3, 0], 0.5)
+
+    assert calls == [([1, 0], 0.0), ([0, 3], 0.0), ([3, 0], 0.5), ([1, 0], 0.5)]
 
 
 def test_recurrent_state_real_nbxtensor_pad_prefill_and_decode_on_device():
@@ -107,31 +109,26 @@ def test_recurrent_state_real_nbxtensor_pad_prefill_and_decode_on_device():
     if DeviceAllocator.device_count() <= 0:
         pytest.skip("requires GPU device for real nbxtensor.pad execution")
 
-    # 1) conv_pad_and_slice: prefill (real_l < k_m1 and real_l >= k_m1) + decode (prev is not None)
-    spec = _conv_spec(k_size=4)  # k_m1 = 3
+    spec = _conv_spec(k_size=4)
     w = nbxtensor.Tensor.from_numpy(np.ones((2, 1, 4), dtype=np.float32))
     state = TritonHybridRecurrentState(spec)
     conv_fn = state._make_conv_pad_and_slice_interceptor(spec.conv_ops[0])
 
-    # Prefill real_l = 2 < k_m1 = 3
     x_short = nbxtensor.Tensor.from_numpy(np.ones((1, 2, 2), dtype=np.float32))
     y_short = conv_fn(x_short, w, None, 1, 3, 1, 2)
     assert tuple(state.conv_states["conv_0"].shape) == (1, 2, 3)
     assert y_short.shape[0] == 1 and y_short.shape[1] == 2
 
-    # Decode with prev is not None (exercises right-pad by k_m1)
     x_dec = nbxtensor.Tensor.from_numpy(np.ones((1, 2, 1), dtype=np.float32))
     y_dec = conv_fn(x_dec, w, None, 1, 0, 1, 2)
     assert tuple(y_dec.shape) == (1, 2, 4)
     assert tuple(state.conv_states["conv_0"].shape) == (1, 2, 3)
 
-    # Prefill real_l = 5 >= k_m1 = 3
     state.reset()
     x_long = nbxtensor.Tensor.from_numpy(np.ones((1, 2, 5), dtype=np.float32))
     _ = conv_fn(x_long, w, None, 1, 3, 1, 2)
     assert tuple(state.conv_states["conv_0"].shape) == (1, 2, 3)
 
-    # 2) explicit_left_pad: prefill (real_l < k_m1 and real_l >= k_m1) + decode (prev is not None)
     lp_spec = _left_pad_spec(k_size=4)
     lp_state = TritonHybridRecurrentState(lp_spec)
     lp_fn = lp_state._make_explicit_left_pad_interceptor(lp_spec.conv_ops[0])

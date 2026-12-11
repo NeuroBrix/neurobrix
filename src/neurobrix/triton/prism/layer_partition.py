@@ -38,7 +38,7 @@ from __future__ import annotations
 
 
 from dataclasses import dataclass, field
-from typing import Iterable, Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel as _numel
@@ -192,41 +192,6 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     return bool(held)
 
 
-def _upstream_conv_pad_uids(ops: Dict[str, Any], producer: Dict[str, str], conv_op: Dict[str, Any]) -> Set[str]:
-    out: Set[str] = set()
-    for ctid in conv_op.get("input_tensor_ids") or ():
-        cpuid = producer.get(ctid)
-        if cpuid and (ops.get(cpuid) or {}).get("op_type") == "aten::constant_pad_nd":
-            out.add(cpuid)
-    return out
-
-
-def _stateful_recurrent_op_uids(graph: Dict[str, Any]) -> FrozenSet[str]:
-    """Return UIDs of ``custom::gated_delta_rule`` ops and upstream causal conv1d/pad ops."""
-    ops = graph.get("ops") or {}
-    gdr_uids = [uid for uid, op in ops.items() if (op or {}).get("op_type") == "custom::gated_delta_rule"]
-    if not gdr_uids:
-        return frozenset()
-    producer = {tid: uid for uid, op in ops.items() for tid in ((op or {}).get("output_tensor_ids") or ())}
-    for tid, meta in (graph.get("tensors") or {}).items():
-        if isinstance(meta, dict) and meta.get("producer_op_uid"):
-            producer.setdefault(tid, str(meta["producer_op_uid"]))
-    uids: Set[str] = set(gdr_uids)
-    seen, stack = set(gdr_uids), list(gdr_uids)
-    while stack:
-        in_tids = (ops.get(stack.pop()) or {}).get("input_tensor_ids") or ()
-        puids = [producer[t] for t in in_tids if t in producer and producer[t] not in seen]
-        for puid in puids:
-            seen.add(puid)
-            pop = ops.get(puid) or {}
-            ptype = str(pop.get("op_type") or "")
-            if ptype in ("aten::convolution", "aten::_convolution", "aten::conv1d"):
-                uids.add(puid)
-                uids.update(_upstream_conv_pad_uids(ops, producer, pop))
-            elif not ptype.startswith("custom::"):
-                stack.append(puid)
-    return frozenset(uids)
-
 class LayerPartitioner:
     """Partition one component graph into budget-sized segments."""
 
@@ -241,14 +206,19 @@ class LayerPartitioner:
                  intercepted_op_uids: Optional[Iterable[str]] = None,
                  cached_keys: bool = False):
         self._dag = graph
-        if intercepted_op_types is None and (cached_keys or flow_embeds_into(graph)):
-            from neurobrix.triton.prism.chunked_region import SDPA_OP_TYPES
-            self._intercepted_op_types = SDPA_OP_TYPES
+        if intercepted_op_types is None:
+            if cached_keys or flow_embeds_into(graph):
+                from neurobrix.triton.prism.chunked_region import SDPA_OP_TYPES
+                self._intercepted_op_types: FrozenSet[str] = SDPA_OP_TYPES
+            else:
+                self._intercepted_op_types = frozenset()
         else:
-            self._intercepted_op_types = frozenset(intercepted_op_types or ())
-        self._intercepted_op_uids = (
-            _stateful_recurrent_op_uids(graph) if intercepted_op_uids is None else frozenset(intercepted_op_uids)
-        )
+            self._intercepted_op_types = frozenset(intercepted_op_types)
+        if intercepted_op_uids is None:
+            from neurobrix.core.state.recurrent_spec import recurrent_intercepted_op_uids
+            self._intercepted_op_uids: FrozenSet[str] = recurrent_intercepted_op_uids(graph)
+        else:
+            self._intercepted_op_uids = frozenset(intercepted_op_uids)
         # What the engine's allocator holds over the walked activations while a piece runs: the Triton arena and its
         # pool park freed blocks inside segments that still hold a live one (`memory.triton_arena_activation_factor`,
         # the device's measured fact, passed by the solver under the Triton engines — the rule a component held whole

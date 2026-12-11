@@ -41,7 +41,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field
-from typing import Iterable, Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 FREE, SLICE, CONTRACT, MIX = "free", "slice", "contract", "mix"
 #: A group norm over the axis: its statistics read every row of its input, then each output row is its input row's.
@@ -433,8 +433,10 @@ class TokenAxis:
                  intercepted_op_uids: Optional[Iterable[str]] = None):
         self.graph = graph
         self.sym = sym
-        self.intercepted_op_types: FrozenSet[str] = frozenset(_short(str(t)) for t in (intercepted_op_types or ()))
-        self.intercepted_op_uids: FrozenSet[str] = frozenset(str(u) for u in (intercepted_op_uids or ()))
+        types_in = () if intercepted_op_types is None else intercepted_op_types
+        self.intercepted_op_types: FrozenSet[str] = frozenset(_short(str(t)) for t in types_in)
+        uids_in = () if intercepted_op_uids is None else intercepted_op_uids
+        self.intercepted_op_uids: FrozenSet[str] = frozenset(str(u) for u in uids_in)
         #: The axis is sliced in units of `unit` of the symbol (`axis_units`): S stands for symbol / unit, and
         #: every symbol the graph divides is read in its own unit (`symbol_units`, `mono_of_unit`) so a view's
         #: extents relate exactly. 1: the symbols themselves, no reading in units.

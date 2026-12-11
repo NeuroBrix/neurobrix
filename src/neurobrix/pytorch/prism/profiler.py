@@ -15,7 +15,7 @@ Formula: Required_VRAM = Weights + Peak_Activations + Overhead
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Any, Optional, Union
+from typing import Any, Dict, List, Optional, Set, Union
 from dataclasses import dataclass
 
 from neurobrix.pytorch import dtype_rules as _dtypes
@@ -706,6 +706,21 @@ class ActivationProfiler:
             f"this model states no default output {what} and the request names none: pass {flag} "
             f"(the request's {name if name != 'time' else 'num_frames'} field when served)")
 
+    def _apply_cut_extents(self, symbol_map: Dict[str, int], syms: Dict[str, Any], input_config: InputConfig) -> None:
+        if getattr(input_config, "cut_extents", None):
+            for sid, info in syms.items():
+                if isinstance(info, dict) and info.get("name") in input_config.cut_extents:
+                    symbol_map[sid] = int(input_config.cut_extents[info["name"]])
+
+    def _embeds_batch_sids(self, syms: Dict[str, Any]) -> Set[str]:
+        """Return batch symbol ids bound to ``input::inputs_embeds`` (request batch, not trace_value)."""
+        has_embeds = "input::inputs_embeds" in (self.dag.get("input_tensor_ids") or ())
+        out: Set[str] = set()
+        for sid, info in syms.items():
+            if info.get("source") == "input::inputs_embeds::dim_0" or (has_embeds and info.get("name") == "batch"):
+                out.add(sid)
+        return out
+
     def build_symbol_map(self, input_config: InputConfig,
                          placement_floor: bool = False, flow: bool = True) -> Dict[str, int]:
         """Symbol map for THIS graph: positional base + name-driven overrides.
@@ -786,6 +801,7 @@ class ActivationProfiler:
         # overflow from the placement cascade). Strictly additive: False for
         # every non-downsampler / causal-encoder graph, whose bindings are
         # byte-identical to before.
+        embeds_batch_sids = self._embeds_batch_sids(syms)
         flow_ovr = (input_config.flow.overrides(self.dag, input_config)
                     if flow and getattr(input_config, "flow", None) is not None else {})
         pixel_space = is_downscale_graph(self.dag)
@@ -817,8 +833,8 @@ class ActivationProfiler:
                 # its validated single_gpu+tiling plan to weight_sharding
                 # (R23 regression caught by the legacy-vs-new plan probe).
                 # Matches the legacy concrete-shape behavior exactly.
-                symbol_map[sid] = built if isinstance(built, int) else (
-                    input_config.batch_size)
+                symbol_map[sid] = input_config.batch_size if sid in embeds_batch_sids else (
+                    built if isinstance(built, int) else input_config.batch_size)
             elif name == "time" and input_config.chunk_frames is not None:
                 symbol_map[sid] = int(input_config.chunk_frames)
             elif name in ("time", "height", "width"):
@@ -843,6 +859,7 @@ class ActivationProfiler:
             # fell from lazy_sequential to cpu_streaming (2026-09-29).
             if (placement_floor and isinstance(built, int)
                     and name not in ("time", "height", "width")
+                    and sid not in embeds_batch_sids
                     and sid in symbol_map
                     and isinstance(symbol_map[sid], int)
                     and symbol_map[sid] < built):
@@ -855,9 +872,7 @@ class ActivationProfiler:
         for sid, v in flow_ovr.items():
             symbol_map[sid] = int(v)
         if getattr(input_config, "cut_extents", None):
-            for sid, info in syms.items():
-                if isinstance(info, dict) and info.get("name") in input_config.cut_extents:
-                    symbol_map[sid] = int(input_config.cut_extents[info["name"]])
+            self._apply_cut_extents(symbol_map, syms, input_config)
         return symbol_map
 
     def sample_symbol_map(self) -> Dict[str, int]:
