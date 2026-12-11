@@ -128,8 +128,6 @@ Changelog = "https://github.com/NeuroBrix/neurobrix/blob/main/CHANGELOG.md"
 [project.scripts]
 neurobrix = "neurobrix.cli:main"
 
-[tool.hatch.metadata]
-
 [tool.hatch.build.targets.wheel]
 packages = ["src/neurobrix"]
 # A processor's source sub-package (its reader, its tests, its equality report) never ships: the engine fetches the

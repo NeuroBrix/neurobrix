@@ -33,10 +33,11 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
   profile and the model's container: one GPU, several GPUs, streamed through GPU memory, or offloaded to the host. A
   request that does not fit is refused with the figures, never silently degraded.
 - **One engine for every family.** A mixture-of-experts language model, a speech recognizer and a video diffusion model
-  run through the same engine from the same `.nbx` container: 54+ models on the
+  run through the same engine from the same `.nbx` container: 54 models on the
   [hub](https://neurobrix.org/models), no pipeline per model.
 - **No PyTorch underneath, if you want.** NeuroBrix 0.8.0 runs its Triton engine on [nbxtensor](https://github.com/NeuroBrix/nbxtensor) (>=0.2.0),
-  our tensor library, with constrained decoding via [nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) (>=0.1.2), with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
+  our tensor library, and uses [nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) (>=0.1.2) for
+  constrained decoding, with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
   the same container, so each can be checked against the other.
 
 ## Runs on hardware you own
