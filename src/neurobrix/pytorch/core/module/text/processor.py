@@ -312,6 +312,9 @@ class TextProcessor:
                 [{"role": "user", "content": negative_prompt}],
                 **ct_kwargs,
             )
+        neg_chi = neg_tok_vals.get("complex_human_instruction")
+        if neg_chi and isinstance(neg_chi, list) and not neg_use_chat:
+            negative_prompt = negative_prompt.lower().strip()
         neg_tokens = self._tokenizer(text=negative_prompt, max_length=neg_max_length)
         neg_input_ids = self._place(neg_tokens["input_ids"], device)
         neg_attention_mask = self._place(neg_tokens["attention_mask"], device)

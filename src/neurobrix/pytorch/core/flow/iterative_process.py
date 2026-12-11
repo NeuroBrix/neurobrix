@@ -352,7 +352,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             finalized = handler.finalize_embeddings(
                 hidden_state=neg_hidden_state,
                 attention_mask=neg_attention_mask,  # REQUIRED for zero_pad_embeddings
-                tokenizer_config=tokenizer_vals
+                tokenizer_config=tokenizer_vals, has_chi_prefix=False,
             )
             neg_hidden_state = finalized["hidden_state"]
             # The mask goes with the embedding it masks: a finalization that changes the
