@@ -38,7 +38,7 @@ from __future__ import annotations
 
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel as _numel
@@ -201,8 +201,24 @@ class LayerPartitioner:
                  compute_dtype_bytes: Optional[int] = None,
                  widths: Optional[Dict[str, int]] = None,
                  token_split: bool = False, swap_values: bool = False, beyond_walls: bool = False,
-                 op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0):
+                 op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0,
+                 intercepted_op_types: Optional[Iterable[str]] = None,
+                 intercepted_op_uids: Optional[Iterable[str]] = None,
+                 cached_keys: bool = False):
         self._dag = graph
+        if intercepted_op_types is None:
+            if cached_keys or flow_embeds_into(graph):
+                from neurobrix.triton.prism.chunked_region import SDPA_OP_TYPES
+                self._intercepted_op_types: FrozenSet[str] = SDPA_OP_TYPES
+            else:
+                self._intercepted_op_types = frozenset()
+        else:
+            self._intercepted_op_types = frozenset(intercepted_op_types)
+        if intercepted_op_uids is None:
+            from neurobrix.core.state.recurrent_spec import recurrent_intercepted_op_uids
+            self._intercepted_op_uids: FrozenSet[str] = recurrent_intercepted_op_uids(graph)
+        else:
+            self._intercepted_op_uids = frozenset(intercepted_op_uids)
         # What the engine's allocator holds over the walked activations while a piece runs: the Triton arena and its
         # pool park freed blocks inside segments that still hold a live one (`memory.triton_arena_activation_factor`,
         # the device's measured fact, passed by the solver under the Triton engines — the rule a component held whole
@@ -871,7 +887,11 @@ class LayerPartitioner:
     def _axis(self, sym: str, unit: int = 1):
         from neurobrix.triton.prism.chunked_region import TokenAxis
         if (sym, unit) not in self._axes:
-            self._axes[(sym, unit)] = TokenAxis(self._dag, sym, unit)
+            self._axes[(sym, unit)] = TokenAxis(
+                self._dag, sym, unit,
+                intercepted_op_types=self._intercepted_op_types,
+                intercepted_op_uids=self._intercepted_op_uids,
+            )
         return self._axes[(sym, unit)]
 
     def _op_symbols(self) -> Dict[str, Any]:

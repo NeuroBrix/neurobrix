@@ -24,6 +24,11 @@ def _default_narrow_clone(x: Any, dim: int, start: int, length: int) -> Any:
     return x.narrow(dim, start, length).contiguous().clone()
 
 
+def _default_constant_pad(x: Any, pad_list: Any, value: float = 0.0) -> Any:
+    """Adapter for ``nbxtensor.pad`` accepting ``(tensor, pad, value)``."""
+    return nbxtensor.pad(x, pad_list, mode="constant", value=float(value))
+
+
 class TritonHybridRecurrentState(HybridRecurrentState):
     """Manages recurrent and causal-conv1d state across Triton forward calls."""
 
@@ -40,7 +45,7 @@ class TritonHybridRecurrentState(HybridRecurrentState):
         super().__init__(spec)
         self._gdr_fn = _gdr_fn or execute_gated_delta_rule
         self._conv1d_fn = _conv1d_fn or nbxtensor.nn.functional.conv1d
-        self._pad_fn = _pad_fn or nbxtensor.pad
+        self._pad_fn = _pad_fn or _default_constant_pad
         self._cat_fn = _cat_fn or nbxtensor.cat
         self._narrow_clone_fn = _narrow_clone_fn or _default_narrow_clone
 

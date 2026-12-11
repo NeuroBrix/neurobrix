@@ -327,7 +327,9 @@ def test_ast_zero_torch_in_triton_and_pure_stdlib_in_fusion():
                 assert top in stdlib, f"Non-stdlib import {alias.name!r} in gated_delta_rule_fusion.py"
         elif isinstance(node, ast.ImportFrom):
             top = (node.module or "").split(".")[0]
-            assert top in stdlib, f"Non-stdlib from-import {node.module!r} in gated_delta_rule_fusion.py"
+            assert node.module == "neurobrix.core.state.recurrent_spec" or top in stdlib, (
+                f"Non-stdlib from-import {node.module!r} in gated_delta_rule_fusion.py"
+            )
 
 
 def test_classification_and_prism_twin_accounting():

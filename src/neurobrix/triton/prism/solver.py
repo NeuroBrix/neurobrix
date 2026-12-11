@@ -9165,7 +9165,7 @@ class PrismSolver:
                                 _extra[_uid] = _extra.get(_uid, 0) + int(_b)
                 _cutter = LayerPartitioner(graph, _piece_sizes, symbol_map=_sizing[0],
                                            compute_dtype_bytes=_sizing[1], widths=_sizing[2],
-                                           op_extra=_extra or None,
+                                           op_extra=_extra or None, cached_keys=(self._cached_keys(container, comp_name, self._input_config) is not None),
                                            # the allocator's hold over the walked activations, the device's measured
                                            # fact, as a component held whole is priced (`_live_activation_mb`)
                                            activation_factor=(self._triton_arena_factor(target)
