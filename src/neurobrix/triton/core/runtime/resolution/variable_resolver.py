@@ -73,7 +73,8 @@ def allocate_nbx(
         fill_value = resolver_node.get("fill_value")
         if fill_value is None:
             raise RuntimeError(f"Variable '{name}' uses init='full' but no 'fill_value' specified")
-        np_dt = np.float32 if str(dt).endswith("bfloat16") else np.dtype(str(dt).split(".")[-1].rstrip("_"))
+        dt_name = dt.name.rstrip("_")
+        np_dt = np.float32 if dt_name == "bfloat16" else np.dtype(dt_name)
         return nbxtensor.Tensor.from_numpy(np.full(tuple(shape), fill_value, dtype=np_dt)).to(dt)
     raise RuntimeError(
         f"Variable '{name}' has unknown init type '{init_type}'.\n"

@@ -40,8 +40,8 @@ def synthesis_constructors(device: Any, dtype: Any, dominant_dtype: str) -> Tupl
         dtype = dominant_dtype
 
     def _np_dtype(name):
-        name = str(name).replace("torch.", "")
-        return np.float32 if name == "bfloat16" else np.dtype(name)
+        dt_name = _nbx_dtype(name).name.rstrip("_")
+        return np.float32 if dt_name == "bfloat16" else np.dtype(dt_name)
 
     def _place(arr, dtype_name):
         t = Tensor.from_numpy(np.ascontiguousarray(arr))
