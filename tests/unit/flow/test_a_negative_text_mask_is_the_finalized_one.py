@@ -232,3 +232,49 @@ def test_finalize_embeddings_chi_prefix_true_vs_false_torch(monkeypatch):
     )
     assert [int(neg["hidden_state"][0, i, 0]) for i in range(4)] == [0, 2, 4, 6]
     assert [int(neg["attention_mask"][0, i]) for i in range(4)] == [1, 1, 1, 0]
+
+
+@pytest.mark.parametrize(
+    "proc_path",
+    [
+        "neurobrix.pytorch.core.module.text.processor:TextProcessor",
+        "neurobrix.triton.core.module.text.processor:TextProcessor",
+    ],
+)
+@pytest.mark.parametrize(
+    "tok_vals,with_chat,expected_text",
+    [
+        ({"complex_human_instruction": ["inst"]}, False, "bad quality"),
+        ({}, False, "  Bad Quality  "),
+        ({"complex_human_instruction": ["inst"], "use_chat_template": True}, True, "<chat>  Bad Quality  </chat>"),
+    ],
+)
+def test_both_processors_tokenize_negative_normalize_only_under_chi_without_chat(
+    proc_path, tok_vals, with_chat, expected_text
+):
+    mod_name, cls_name = proc_path.split(":")
+    proc_cls = getattr(importlib.import_module(mod_name), cls_name)
+
+    class _Tok:
+        def __init__(self):
+            self.seen = []
+
+        def has_chat_template(self):
+            return with_chat
+
+        def apply_chat_template(self, messages, **_kw):
+            return f"<chat>{messages[0]['content']}</chat>"
+
+        def __call__(self, text, max_length=None):
+            self.seen.append((text, max_length))
+            return {"input_ids": [[0] * (max_length or 4)], "attention_mask": [[1] * (max_length or 4)]}
+
+    tok = _Tok()
+    topology = {
+        "components": {"text_encoder": {"shapes": {"input_ids": [1, 16]}}},
+        "extracted_values": {"tokenizer": tok_vals},
+    }
+    proc = proc_cls(tokenizer=tok, defaults={}, topology=topology, variable_resolver=None)
+    proc._place = lambda val, _dev: val
+    proc.tokenize_negative("cpu", "text_encoder", negative_prompt="  Bad Quality  ")
+    assert tok.seen == [(expected_text, 16)]
