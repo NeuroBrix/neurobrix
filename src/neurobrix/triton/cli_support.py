@@ -88,7 +88,7 @@ def triton_engine_status(mac_triton_hint: str, hidden_said_fn, apple_silicon_fn)
     except ImportError as exc:
         if apple_silicon_fn():
             return False, f"not installed ({exc}): {mac_triton_hint}"
-        return False, f"not installed ({exc}); the PyTorch engine runs here"
+        return False, f"not installed ({exc})"
     from nbxtensor import device as _nbx_device
 
     triton_floor = _nbx_device.backend_floor()

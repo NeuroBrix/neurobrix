@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -56,7 +55,7 @@ def test_get_scripts_dir_finds_windows_exe_in_own_scripts(monkeypatch, tmp_path)
     assert Path(_path_helper.get_scripts_dir()) == venv_scripts
 
 
-def test_triton_engine_status_windows_and_linux_hints(monkeypatch):
+def test_triton_engine_status_reports_missing_package_without_claims(monkeypatch):
     real_import = builtins.__import__
 
     def fake_import(name, *args, **kwargs):
@@ -67,6 +66,7 @@ def test_triton_engine_status_windows_and_linux_hints(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", fake_import)
     ok, msg = cli_support.triton_engine_status("mac-hint", lambda: "", lambda: False)
     assert not ok
+    assert "not installed" in msg
     assert "pip install neurobrix" not in msg
+    assert "PyTorch" not in msg
     assert "Windows" not in msg
-    assert "PyTorch engine runs here" in msg
