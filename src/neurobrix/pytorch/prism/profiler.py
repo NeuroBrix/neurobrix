@@ -706,6 +706,22 @@ class ActivationProfiler:
             f"this model states no default output {what} and the request names none: pass {flag} "
             f"(the request's {name if name != 'time' else 'num_frames'} field when served)")
 
+    def _embeds_batch_sids(self, syms: Dict[str, Any], input_config: InputConfig,
+                           symbol_map: Dict[str, int]) -> set:
+        """Bind batch symbols on inputs_embeds graphs to input_config.batch_size."""
+        if not isinstance(input_config.batch_size, int) or input_config.batch_size <= 0:
+            return set()
+        uses_embeds = "input::inputs_embeds" in (self.dag.get("input_tensor_ids") or [])
+        bound = set()
+        for sid, info in syms.items():
+            if not isinstance(info, dict):
+                continue
+            if info.get("source") == "input::inputs_embeds::dim_0" or (
+                    uses_embeds and info.get("name") == "batch"):
+                symbol_map[sid] = int(input_config.batch_size)
+                bound.add(sid)
+        return bound
+
     def build_symbol_map(self, input_config: InputConfig,
                          placement_floor: bool = False, flow: bool = True) -> Dict[str, int]:
         """Symbol map for THIS graph: positional base + name-driven overrides.
@@ -789,6 +805,7 @@ class ActivationProfiler:
         flow_ovr = (input_config.flow.overrides(self.dag, input_config)
                     if flow and getattr(input_config, "flow", None) is not None else {})
         pixel_space = is_downscale_graph(self.dag)
+        embeds_sids = self._embeds_batch_sids(syms, input_config, symbol_map)
         for sid, info in syms.items():
             if not isinstance(info, dict):
                 continue
@@ -809,16 +826,8 @@ class ActivationProfiler:
                     continue
                 # "time" without a runtime num_frames: fall through to the
                 # standard binding below (build value).
-            if name == "batch":
-                # Build value, NOT input_config.batch_size: the build baked
-                # each component's true batch semantics (VAE decode batch=1,
-                # CFG-built transformers batch=2). Binding the CFG batch here
-                # doubled every Sana 4Kpx VAE activation estimate and flipped
-                # its validated single_gpu+tiling plan to weight_sharding
-                # (R23 regression caught by the legacy-vs-new plan probe).
-                # Matches the legacy concrete-shape behavior exactly.
-                symbol_map[sid] = built if isinstance(built, int) else (
-                    input_config.batch_size)
+            if sid in embeds_sids: pass
+            elif name == "batch": symbol_map[sid] = built if isinstance(built, int) else input_config.batch_size
             elif name == "time" and input_config.chunk_frames is not None:
                 symbol_map[sid] = int(input_config.chunk_frames)
             elif name in ("time", "height", "width"):
@@ -842,7 +851,7 @@ class ActivationProfiler:
             # asked for 60: a 104x104 grid, the transformer 18.04 GiB instead of 10.41, and the plan
             # fell from lazy_sequential to cpu_streaming (2026-09-29).
             if (placement_floor and isinstance(built, int)
-                    and name not in ("time", "height", "width")
+                    and name not in ("time", "height", "width") and sid not in embeds_sids
                     and sid in symbol_map
                     and isinstance(symbol_map[sid], int)
                     and symbol_map[sid] < built):

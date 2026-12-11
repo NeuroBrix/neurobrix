@@ -8976,7 +8976,7 @@ class PrismSolver:
                                                               else 1.0),
                                            token_split=bool(getattr(self, "_token_split", False)),
                                            swap_values=bool(getattr(self, "_swap_values", False)),
-                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)))
+                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), kv_cached=self._cached_keys(container, comp_name, getattr(self, "_input_config", None)) is not None)
                 # One piece's weights are one arena: bounded by the device's largest allocation, in
                 # the partitioner's stored bytes (the arena holds them at the device's cost multiplier).
                 _mult = target.get_cost_multiplier(self._get_component_dtype(container, comp_name))

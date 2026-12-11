@@ -39,7 +39,7 @@ from __future__ import annotations
 import math
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 from neurobrix.pytorch import dtype_rules as _dtypes
 
 
@@ -191,7 +191,10 @@ class LayerPartitioner:
                  compute_dtype_bytes: Optional[int] = None,
                  widths: Optional[Dict[str, int]] = None,
                  token_split: bool = False, swap_values: bool = False, beyond_walls: bool = False,
-                 op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0):
+                 op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0,
+                 kv_cached: bool = False,
+                 intercepted_op_types: Optional[Iterable[str]] = None,
+                 intercepted_op_uids: Optional[Iterable[str]] = None):
         self._dag = graph
         # What the engine's allocator holds over the walked activations while a piece runs: the Triton arena and its
         # pool park freed blocks inside segments that still hold a live one (`memory.triton_arena_activation_factor`,
@@ -220,6 +223,14 @@ class LayerPartitioner:
         # Tensors the runtime keeps past their last reader (the strategy's protected ids): a sliced
         # stretch must hand them out whole.
         self.protected: FrozenSet[str] = frozenset()
+        from neurobrix.pytorch.prism.chunked_region import (
+            SDPA_INTERCEPTED_TYPES, recurrent_intercepted_op_uids)
+        self._intercepted_op_types: FrozenSet[str] = (
+            (SDPA_INTERCEPTED_TYPES if (kv_cached or flow_embeds_into(graph)) else frozenset())
+            if intercepted_op_types is None else frozenset(intercepted_op_types))
+        self._intercepted_op_uids: FrozenSet[str] = (
+            recurrent_intercepted_op_uids(graph)
+            if intercepted_op_uids is None else frozenset(intercepted_op_uids))
         self._axes: Dict[str, Any] = {}
         self._op_syms: Optional[Dict[str, Any]] = None
         self._pass_peak_memo: Dict[Tuple[Tuple[str, ...], str, int], int] = {}
@@ -786,7 +797,10 @@ class LayerPartitioner:
     def _axis(self, sym: str, unit: int = 1):
         from neurobrix.pytorch.prism.chunked_region import TokenAxis
         if (sym, unit) not in self._axes:
-            self._axes[(sym, unit)] = TokenAxis(self._dag, sym, unit)
+            self._axes[(sym, unit)] = TokenAxis(
+                self._dag, sym, unit,
+                intercepted_op_types=self._intercepted_op_types,
+                intercepted_op_uids=self._intercepted_op_uids)
         return self._axes[(sym, unit)]
 
     def _op_symbols(self) -> Dict[str, Any]:

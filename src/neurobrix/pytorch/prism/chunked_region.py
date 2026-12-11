@@ -41,7 +41,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 FREE, SLICE, CONTRACT, MIX = "free", "slice", "contract", "mix"
 #: A group norm over the axis: its statistics read every row of its input, then each output row is its input row's.
@@ -396,6 +396,45 @@ _SDPA_FLAGS = {
     "_scaled_dot_product_cudnn_attention": (6, 5),
 }
 _SDPA = frozenset(_SDPA_FLAGS)
+SDPA_INTERCEPTED_TYPES = _SDPA | frozenset(f"aten::{n}" for n in _SDPA)
+
+
+def recurrent_intercepted_op_uids(graph: Dict[str, Any]) -> FrozenSet[str]:
+    """Return op UIDs for stateful recurrent ops (GDR, causal depthwise 1D conv, and their pad ops)."""
+    ops = graph.get("ops") or {}
+    tensors = graph.get("tensors") or {}
+    producer_of: Dict[str, str] = {}
+    for uid, op in ops.items():
+        if isinstance(op, dict):
+            for tid in op.get("output_tensor_ids") or ():
+                producer_of.setdefault(tid, uid)
+    uids: Set[str] = set()
+    for uid, op in ops.items():
+        if not isinstance(op, dict):
+            continue
+        ty = str(op.get("op_type") or "")
+        if ty == "custom::gated_delta_rule":
+            uids.add(uid)
+            continue
+        if ty not in ("aten::conv1d", "aten::convolution"):
+            continue
+        args = (op.get("attributes") or {}).get("args") or []
+        if len(args) < 2:
+            continue
+        x_a, w_a = args[0], args[1]
+        x_tid = x_a.get("tensor_id") if isinstance(x_a, dict) else None
+        w_tid = w_a.get("tensor_id") if isinstance(w_a, dict) else None
+        w_shape = (tensors.get(w_tid) or {}).get("shape") if w_tid else None
+        if not (isinstance(x_tid, str) and isinstance(w_shape, (list, tuple)) and len(w_shape) == 3):
+            continue
+        ch, in_pg, k = int(w_shape[0]), int(w_shape[1]), int(w_shape[2])
+        if ch <= 0 or in_pg != 1 or k <= 1:
+            continue
+        uids.add(uid)
+        pad_uid = producer_of.get(x_tid)
+        if pad_uid and (ops.get(pad_uid) or {}).get("op_type") == "aten::constant_pad_nd":
+            uids.add(pad_uid)
+    return frozenset(uids)
 
 
 def _short(op_type: str) -> str:
@@ -427,9 +466,13 @@ def _norm_dim(d: Any, rank: int) -> Optional[int]:
 class TokenAxis:
     """The layout of one symbol across a whole graph, and every op's verdict for it."""
 
-    def __init__(self, graph: Dict[str, Any], sym: str, unit: int = 1):
+    def __init__(self, graph: Dict[str, Any], sym: str, unit: int = 1,
+                 intercepted_op_types: Optional[Iterable[str]] = None,
+                 intercepted_op_uids: Optional[Iterable[str]] = None):
         self.graph = graph
         self.sym = sym
+        self._intercepted_op_types: FrozenSet[str] = frozenset(intercepted_op_types or ())
+        self._intercepted_op_uids: FrozenSet[str] = frozenset(intercepted_op_uids or ())
         #: The axis is sliced in units of `unit` of the symbol (`axis_units`): S stands for symbol / unit, and
         #: every symbol the graph divides is read in its own unit (`symbol_units`, `mono_of_unit`) so a view's
         #: extents relate exactly. 1: the symbols themselves, no reading in units.
@@ -543,10 +586,16 @@ class TokenAxis:
         for i, uid in enumerate(self.order):
             op = self.ops.get(uid) or {}
             outs = list(op.get("output_tensor_ids") or [])
-            try:
-                v, lays = self._rule(op)
-            except _Mix as exc:
-                v, lays = Verdict(MIX, str(exc)), {}
+            raw_ty = str(op.get("op_type") or "")
+            if (uid in self._intercepted_op_uids
+                    or raw_ty in self._intercepted_op_types
+                    or _short(raw_ty) in self._intercepted_op_types):
+                v, lays = Verdict(MIX, "stateful runtime interceptor"), {}
+            else:
+                try:
+                    v, lays = self._rule(op)
+                except _Mix as exc:
+                    v, lays = Verdict(MIX, str(exc)), {}
             if v.kind == SLICE:
                 lost = [t for t in outs if t not in lays and not self.carries(t)
                         and (self.readers.get(t) or t in self.graph_outputs)]
