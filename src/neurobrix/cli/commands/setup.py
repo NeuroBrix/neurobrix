@@ -125,7 +125,7 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
         try:
             copied = install_applocal_vc_runtime(matrix, os_arch=probe.os_arch, torch_lib_dir=torch_lib)
         except (WinVCRuntimeError, OSError) as exc:
-            print(f"Failed to deploy app-local Microsoft C++ runtime: {exc}", file=sys.stderr)
+            print(f"Failed to deploy app-local Microsoft C++ runtime: {exc} (initial probe: {detail})", file=sys.stderr)
             return 1
         print(f"Installed {len(copied)} verified Microsoft C++ runtime DLL(s) into {torch_lib}.")
         ok, detail = _verify_installed(plan)

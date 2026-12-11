@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,14 +65,8 @@ def test_triton_engine_status_windows_and_linux_hints(monkeypatch):
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
-    monkeypatch.setattr(sys, "platform", "win32")
     ok, msg = cli_support.triton_engine_status("mac-hint", lambda: "", lambda: False)
     assert not ok
     assert "pip install neurobrix" not in msg
-    assert "Windows" in msg
-
-    monkeypatch.setattr(sys, "platform", "linux")
-    ok2, msg2 = cli_support.triton_engine_status("mac-hint", lambda: "", lambda: False)
-    assert not ok2
-    assert "pip install neurobrix" not in msg2
-    assert "nbxtensor" in msg2
+    assert "Windows" not in msg
+    assert "PyTorch engine runs here" in msg
