@@ -99,6 +99,8 @@ def test_lazy_sequential_demotes_routed_moe_and_keeps_lm_head_resident(cls, dev_
         (False, lambda comp, s_sizes: ("cuda:0", {s: "cuda:1" for s in s_sizes.get(comp, {})})),
         (False, lambda comp, s_sizes: ("cpu", {s: "cpu" for s in s_sizes.get(comp, {})})),
         (True, lambda comp, s_sizes: ("cuda:0", {s: "cuda:1" for s in s_sizes.get(comp, {})})),
+        (True, lambda comp, s_sizes: ("cuda:1", {s: "cuda:1" for s in s_sizes.get(comp, {})})),
+        (True, lambda comp, s_sizes: ("cpu", {s: "cpu" for s in s_sizes.get(comp, {})})),
     ],
 )
 def test_lazy_sequential_declines_non_zero3_or_dense_demotions(cls, dev_cls, routed_moe, demote_override):
