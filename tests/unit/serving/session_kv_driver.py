@@ -132,7 +132,7 @@ def main() -> int:
     res["split_kv"] = kv_shas(split, len(full))
     # the KV host tier (when the daemon has one): a FRESH session over the same conversation parks the split one and
     # restores its whole pages, prefilling only the rest — its bytes must be the full prefill's. Then the tier is off,
-    # so the reference below is a full prefill, never a restore (the Dell 2026-11-10 11:36: with the tier on, the
+    # so the reference below is a full prefill, never a restore (with the tier on, the
     # reference restored the parked turn and the test compared the tier with itself).
     # Only on a CHUNKED session: a chunk-less turn's rows cross every length with every key length, which the census
     # states as not derived (derived_census._session_chunks) — a restore there would meet uncertified keys (the Dell

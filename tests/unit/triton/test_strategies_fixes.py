@@ -1,4 +1,4 @@
-"""Unit tests for triton/strategies fixes (task 2401)."""
+"""Unit tests for triton/strategies fixes."""
 from __future__ import annotations
 
 from types import SimpleNamespace

@@ -1,4 +1,4 @@
-"""The compiled engine's conv3d workspace on the M4 Pro is a MEASURED law with its source (the Dell 2026-11-05 00:20, decision 3.20):
+"""The compiled engine's conv3d workspace on the M4 Pro is a MEASURED law with its source:
 the fraction of the input, the MPS heap floor, and the measurement that gave them. What this test does if a value loses its source or
 the floor is dropped: RED — a number in a vendor file without its measurement is a hand-written value."""
 from pathlib import Path

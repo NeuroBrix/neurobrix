@@ -32,9 +32,8 @@ from neurobrix.triton.neurotax import tie as tr_tie
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TWINS = (pt_tie, tr_tie)
-COPIES = [Path(p).expanduser() for p in (
-    os.environ.get("NBX_TIE_COPIES", ""),
-    "~/Mounts/Super-Models/_agents/transfer/builder_copies/tie_1124") if p]
+# Optional local copy root override (set NBX_TIE_COPIES to test against local builder copies).
+COPIES = [Path(p).expanduser() for p in (os.environ.get("NBX_TIE_COPIES", ""),) if p]
 CACHES = [Path(p).expanduser() for p in ("~/Mounts/Super-NeuroBrix-Cache", "~/.neurobrix/cache")]
 
 

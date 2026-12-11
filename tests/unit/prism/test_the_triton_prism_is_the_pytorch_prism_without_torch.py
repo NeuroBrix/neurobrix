@@ -49,7 +49,7 @@ TRITON_ONLY = {
     # named refusal); the library half merge exists only on the Triton side
     "hardware_facts.py": {"_library_reader", "_library_version", "_reader_absent", "_refusal", "merge_vendor_file"},
     # a Level Zero refusal is a verdict on the Triton kernels, which torch XPU never builds: the PyTorch side meets
-    # none, so it says, records, applies and drops none (R34, card 1877)
+    # none, so it says, records, applies and drops none (R34)
     "intel_refusal.py": {"_versions", "refused_devices", "sentence", "record", "recorded", "stale"},
     # the largest single allocation bounds the Triton engine's arena only (`solver._max_allocation_mb`): the PyTorch
     # loader does not refuse a unified device whose profile lacks it (torch states none for an Intel GPU)

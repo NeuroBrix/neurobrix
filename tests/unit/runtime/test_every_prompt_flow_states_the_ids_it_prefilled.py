@@ -1,6 +1,6 @@
 """Every flow that tokenizes a prompt states, before `resolve_all`, the ids it prefilled: the tokenizer is not called again.
 
-qa of 98b6a0f7f1b3 (task 1340): once the executor no longer gave a decoder's build extent ([1, 23]) to a tokenizer
+Once the executor no longer gave a decoder's build extent ([1, 23]) to a tokenizer
 without its own text encoder, a contract resolving `global.input_ids` / `global.attention_mask` through the tokenizer
 module had `resolve_all` tokenize the container's default prompt padded to the vendor's model_max_length (granite's
 2**63 - 1): a MemoryError after the answer. The autoregressive flow was given `_resolved_with_the_prefilled_ids`; the

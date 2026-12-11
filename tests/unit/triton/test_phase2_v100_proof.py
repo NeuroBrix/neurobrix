@@ -1,4 +1,4 @@
-"""Card-gated V100 proofs for Task #2327 / QA #2332-4 (R6)."""
+"""Card-gated V100 proofs for TritonSequence replay and epilogue fusion (R6)."""
 from __future__ import annotations
 
 import copy
@@ -24,7 +24,7 @@ def _require_cuda():
 
 
 def test_v100_unary_epilogue_byte_parity(monkeypatch):
-    """QA #2332-4(b): real TritonSequence fused vs unfused byte-identity for relu/tanh/sigmoid."""
+    """Real TritonSequence fused vs unfused byte-identity for relu/tanh/sigmoid."""
     _require_cuda()
     import nbxtensor
     from nbxtensor import DType
@@ -98,7 +98,7 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
 
 
 def test_v100_unseeded_rng_replay_draws_distinct_noise(monkeypatch, caplog):
-    """QA #2332-4(a): real TritonSequence + replay captures unseeded randn and draws distinct noise per step."""
+    """Real TritonSequence + replay captures unseeded randn and draws distinct noise per step."""
     _require_cuda()
     from nbxtensor import DType
     from neurobrix.triton import replay

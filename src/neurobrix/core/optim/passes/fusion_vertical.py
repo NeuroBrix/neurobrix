@@ -21,7 +21,7 @@ oracles and never lower optimization annotations.
 v1 scope (deposit-probe 2026-08-10, validation_outputs/
 optim_fusion_vertical/deposit_probe): unary epilogues silu / gelu on
 mm / addmm anchors. Extended in #293 to relu / tanh / sigmoid
-(nbxtensor codes 4-6 at 0e2c3ffce; V100 fp16 byte parity, Dell #2343). The scouted "linear+bias -> addmm" quick win
+(nbxtensor codes 4-6; V100 fp16 byte parity). The scouted "linear+bias -> addmm" quick win
 measured ~0 on the reference rows (bias'd linears build as aten::addmm
 already; aten::linear is absent from the zoo graphs) — the launches
 live in the activation epilogues instead: Ming denoiser 51/step,

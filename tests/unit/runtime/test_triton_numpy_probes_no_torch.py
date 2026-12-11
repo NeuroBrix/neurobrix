@@ -1,4 +1,4 @@
-"""Regression test for QA #2261 minor: Triton numpy probes must never import torch."""
+"""Regression test: Triton numpy probes must never import torch."""
 from __future__ import annotations
 
 import importlib.util

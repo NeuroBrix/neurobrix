@@ -56,7 +56,7 @@ def _backend_of(cls) -> str:
     """The backend a driver needs to answer at all — `TritonExtDriver` reads
     triton-ext's metadata through `triton_apple_backend`, which is not installed
     on a CUDA rig, so its `trailing_buffers` raises ModuleNotFoundError there
-    rather than answering. Measured on the Dell 2026-09-20 (merged tree, card 1):
+    rather than answering. Measured baseline:
     the protocol cells below raised on that import and read as the driver
     inventing a buffer. A driver for a backend that is absent is skipped by name,
     never counted red for the absence."""

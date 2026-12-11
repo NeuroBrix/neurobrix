@@ -1,4 +1,4 @@
-"""The fp16-only fp32-output op sets come from one pure-Python brick in core/dtype/op_classes.py (#1963).
+"""The fp16-only fp32-output op sets come from one pure-Python brick in core/dtype/op_classes.py.
 
 Verifies:
 1. core/dtype/op_classes.py imports with neither torch nor nbxtensor (RED_LINES 1-4).

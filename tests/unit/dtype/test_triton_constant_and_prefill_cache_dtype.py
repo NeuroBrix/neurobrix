@@ -1,4 +1,4 @@
-"""Regression tests for Triton constant conversion and prefill KV cache dtype alignment (#1963)."""
+"""Regression tests for Triton constant conversion and prefill KV cache dtype alignment."""
 from __future__ import annotations
 
 from types import SimpleNamespace

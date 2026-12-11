@@ -496,7 +496,7 @@ def test_plan_inputs_matches_full_container_in_both_twins(tmp_path, monkeypatch)
 def test_ruling_plan_inputs_extract_is_standalone_and_strict_rfc8259_json(tmp_path):
     import ast
     extract_mod = Path(__file__).resolve().parents[3] / "src/neurobrix/nbx/plan_inputs_extract.py"
-    assert extract_mod.is_file(), "standalone plan_inputs_extract.py must exist for Hub #1832 vendoring"
+    assert extract_mod.is_file(), "standalone plan_inputs_extract.py must exist for standalone vendoring"
     tree = ast.parse(extract_mod.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

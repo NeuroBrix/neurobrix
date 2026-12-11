@@ -274,7 +274,7 @@ def hidden_routes_of(path: Path):
                 yield key
 
 
-# R33 permanent contract (QA #2257-2): core/runtime/tensor_compat.py reads sys.modules only and never imports
+# R33 permanent contract: core/runtime/tensor_compat.py reads sys.modules only and never imports
 # torch or nbxtensor, so sys.modules.get(...) there is an explicit contract, not a hidden library route.
 _SYS_MODULES_ONLY_COMMON = frozenset({"core/runtime/tensor_compat.py"})
 

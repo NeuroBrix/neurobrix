@@ -285,7 +285,7 @@ def test_m7_one_host_ram_ledger_accounts_all_holders_and_extras(solver_mod, topo
     lm_mem = _mem(solver_mod, WEIGHT_MB, a=2_000, o=700)
     aux_mem = _mem(solver_mod, 5_000, a=9_000, o=100)  # > usable_mb whole -> lands zero3:cuda:0, holds 5000 MB on host
     assert s._try_lazy_sequential([("lm", lm_mem), ("aux", aux_mem)], {}, devs, {}, prof, None) is None
-    # Ledger API directly with extensible extra_mb (for #119 held pieces / #1820 decoded constants)
+    # Ledger API directly with extensible extra_mb (for #119 held pieces and decoded constants)
     ledger_mod = __import__(f"neurobrix.{mode if mode == 'triton' else 'pytorch'}.prism.host_ram_ledger",
                             fromlist=["price_host_ram_ledger"])
     led = ledger_mod.price_host_ram_ledger(

@@ -249,25 +249,25 @@
         "path": "src/neurobrix/pytorch/prism/autodetect.py",
         "what": "ctypes.create_string_buffer",
         "count": 1,
-        "reason": "hardware detection, not tensor work: the buffer Windows' GetLogicalProcessorInformationEx fills with the cores' efficiency classes, for the machine profile (Orchestrateur 2026-11-13 04:00, (d))"
+        "reason": "hardware detection, not tensor work: the buffer Windows' GetLogicalProcessorInformationEx fills with the cores' efficiency classes, for the machine profile"
       },
       {
         "path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py",
         "what": "_arena.clear_intermediates(",
         "count": 1,
-        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"
+        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps"
       },
       {
         "path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py",
         "what": "_arena.clear_inputs(",
         "count": 1,
-        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"
+        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps"
       },
       {
         "path": "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py",
         "what": "_arena.clear_all(",
         "count": 1,
-        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps (Orchestrateur 2026-11-13 05:08, (C))"
+        "reason": "the compiled (torch) engine's own TensorArena (pytorch/core/runtime/graph/compiled_sequence.py:242-280) is a plain holder of torch tensors torch allocates: a slot list cleared by region, no reuse or aliasing policy, no pointer, no sizing (its size is a slot count); torch frees what no holder keeps"
       }
     ]
   }
