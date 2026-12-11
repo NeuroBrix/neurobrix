@@ -1103,9 +1103,9 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1967,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2481,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5916,
+   "src/neurobrix/pytorch/prism/solver.py": 5893,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6082,
+   "src/neurobrix/triton/prism/solver.py": 6059,
    "src/neurobrix/triton/sequence.py": 2383
   },
   "mute": [
@@ -1224,6 +1224,7 @@
    "src/neurobrix/triton/prism/kept_launch_facts.py": "src/neurobrix/pytorch/prism/kept_launch_facts.py",
    "src/neurobrix/triton/prism/launch_lines.py": "src/neurobrix/pytorch/prism/launch_lines.py",
    "src/neurobrix/triton/prism/layer_partition.py": "src/neurobrix/pytorch/prism/layer_partition.py",
+   "src/neurobrix/triton/prism/lazy_demotion.py": "src/neurobrix/pytorch/prism/lazy_demotion.py",
    "src/neurobrix/triton/prism/load_ceiling.py": "src/neurobrix/pytorch/prism/load_ceiling.py",
    "src/neurobrix/triton/prism/loader.py": "src/neurobrix/pytorch/prism/loader.py",
    "src/neurobrix/triton/prism/loop_state.py": "src/neurobrix/pytorch/prism/loop_state.py",

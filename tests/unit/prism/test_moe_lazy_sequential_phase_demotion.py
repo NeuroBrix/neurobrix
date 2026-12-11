@@ -11,7 +11,7 @@ from neurobrix.triton.prism.solver import DeviceState as TritonDeviceState
 from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver
 
 
-def _make_solver(cls, dev_cls, *, routed_moe: bool):
+def _make_solver(cls, dev_cls, *, routed_moe: bool, demote_override=None):
     solver = cls()
     solver._mode = "triton" if cls is TritonPrismSolver else "compiled"
     solver._component_tiling = {}
@@ -45,10 +45,23 @@ def _make_solver(cls, dev_cls, *, routed_moe: bool):
     solver._deferred_drain_floor_mb = lambda _d: 256.0
     solver._phase_peak_carried_mb = lambda _c, costs: sum(costs.values()) / (1024 * 1024)
     solver._zero3_window_mb = lambda _c, _n: 512.0
-    solver._expert_store_floor = (
-        lambda name, _w, _m: (1700.0, 200.0, 16.5) if name == "model" and routed_moe else (0.0, 0.0, 0.0)
-    )
+
+    def _floor(name, _w, _m):
+        if name == "model" and routed_moe:
+            return (1700.0, 200.0, 16.5)
+        return (0.0, 0.0, 0.0)
+
+    solver._expert_store_floor = _floor
     solver._host_ram_ledger = lambda *_a, **_kw: SimpleNamespace(fits=True)
+    if demote_override is not None:
+        orig_place = solver._place_component
+
+        def _wrapped_place(container, comp_name, mem, devices, s_sizes, profile, allow_whole=True):
+            if not allow_whole:
+                return demote_override(comp_name, s_sizes)
+            return orig_place(container, comp_name, mem, devices, s_sizes, profile, allow_whole=allow_whole)
+
+        solver._place_component = _wrapped_place
     container = SimpleNamespace(components={"model": None, "lm_head": None})
     profile = SimpleNamespace(devices=[dev.spec])
     return solver, sorted_comps, [dev], shard_sizes, profile, container
@@ -79,9 +92,18 @@ def test_lazy_sequential_demotes_routed_moe_and_keeps_lm_head_resident(cls, dev_
         (PyTorchPrismSolver, PyTorchDeviceState),
     ],
 )
-def test_lazy_sequential_declines_dense_phase_overflow(cls, dev_cls):
+@pytest.mark.parametrize(
+    "routed_moe,demote_override",
+    [
+        (False, None),
+        (False, lambda comp, s_sizes: ("cuda:0", {s: "cuda:1" for s in s_sizes.get(comp, {})})),
+        (False, lambda comp, s_sizes: ("cpu", {s: "cpu" for s in s_sizes.get(comp, {})})),
+        (True, lambda comp, s_sizes: ("cuda:0", {s: "cuda:1" for s in s_sizes.get(comp, {})})),
+    ],
+)
+def test_lazy_sequential_declines_non_zero3_or_dense_demotions(cls, dev_cls, routed_moe, demote_override):
     solver, sorted_comps, devices, shard_sizes, profile, container = _make_solver(
-        cls, dev_cls, routed_moe=False
+        cls, dev_cls, routed_moe=routed_moe, demote_override=demote_override
     )
     res = solver._try_lazy_sequential(sorted_comps, dict(sorted_comps), devices, shard_sizes, profile, container)
     assert res is None
