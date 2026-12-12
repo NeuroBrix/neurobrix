@@ -590,9 +590,10 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     assert not is_fully_disk_streamed("missing", sizes_by_comp, disk_plan, is_block_key)
 
     class _ExecStub:
-        def __init__(self):
+        def __init__(self, dag=None):
             self._weights = {}
             self.weight_loader = None
+            self._dag = dag or {}
 
         @staticmethod
         def non_block_keys(nbx_path, component):
@@ -608,7 +609,7 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     strat._nbx_path = lambda _comp: str(nbx_dir)
 
     lm_exec = _ExecStub()
-    head_exec = _ExecStub()
+    head_exec = _ExecStub({"tensors": {"param::weight": {}}})
     strat._wire_disk_stream_sources("llm.model", lm_exec)
     assert strat.install_for_executor("llm.lm_head", head_exec) is True
 

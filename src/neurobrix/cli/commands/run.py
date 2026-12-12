@@ -10,7 +10,6 @@ DATA-DRIVEN DESIGN:
 ZERO HARDCODE: Defaults cascade from CLI > runtime/defaults.json > family config
 """
 
-import inspect
 import os as _os_dbg
 import sys
 import json
@@ -798,23 +797,10 @@ def _say_the_plan(args, planned: dict) -> int:
     return 0
 
 
-def require_ssd_stream_support(target, execution_mode: str, ssd_stream_budget_mb: int) -> dict:
-    """Validate `ssd_stream_budget_mb` and return kwargs if positive, refusing unsupported targets cleanly."""
-    budget_mb = int(ssd_stream_budget_mb or 0)
-    if budget_mb < 0:
-        raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {budget_mb}")
-    if budget_mb == 0:
-        return {}
-    if "ssd_stream_budget_mb" not in inspect.signature(target).parameters:
-        raise ValueError(
-            f"--ssd-stream-budget-mb is not supported by mode {execution_mode!r} on this branch yet"
-        )
-    return {"ssd_stream_budget_mb": budget_mb}
-
-
 def _solve(container, hw_profile, input_config, execution_mode: str, replan: bool, context,
            *, ssd_stream_budget_mb: int = 0):
     """(plan, input config): a serving session's plan at `context` (the prism's `solve_served`), else the request's."""
+    from neurobrix.core.state.price import require_ssd_stream_support
     if context is not None:
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
         kw = require_ssd_stream_support(solve_served, execution_mode, ssd_stream_budget_mb)

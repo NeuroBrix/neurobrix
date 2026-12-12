@@ -156,7 +156,7 @@ class InferenceEngine:
 
     def _plan_and_gate_slow(self, hw_profile, input_config):
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
-        from neurobrix.cli.commands.run import require_ssd_stream_support
+        from neurobrix.core.state.price import require_ssd_stream_support
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
         kw = require_ssd_stream_support(solve_served, self.mode, self.ssd_stream_budget_mb)
         plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode, **kw)

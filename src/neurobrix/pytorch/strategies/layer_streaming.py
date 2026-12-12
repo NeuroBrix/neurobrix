@@ -741,9 +741,9 @@ class LayerStreamingStrategy(ExecutionStrategy):
         flow = (topology or {}).get("flow") or {}
         vlm_info = flow.get("vlm") or {}
         gen_info = flow.get("generation") or {}
-        head_comp = vlm_info.get("head_component") or gen_info.get("head_component") or "lm_head"
+        head_comp = vlm_info.get("head_component") or gen_info.get("head_component")
 
-        if head_key is None and component_name == head_comp:
+        if head_key is None and head_comp and component_name == head_comp:
             dag_tensors = ((getattr(executor, "_dag", None) or {}).get("tensors") or {})
             dag_2d = [
                 tid[len("param::"):]
@@ -755,13 +755,6 @@ class LayerStreamingStrategy(ExecutionStrategy):
             ]
             if len(dag_2d) == 1:
                 head_key = dag_2d[0]
-            else:
-                meta_2d = [
-                    k for k in sorted(streamed_keys)
-                    if k != embed_key and len((tensors_meta.get(k) or {}).get("shape") or ()) == 2
-                ]
-                if len(meta_2d) == 1:
-                    head_key = meta_2d[0]
         return embed_key, head_key
 
     def _wire_disk_stream_sources(self, component_name: str, executor: Any) -> Dict[str, int]:
