@@ -291,7 +291,7 @@ def accel_runtime_kwargs_from(obj) -> dict:
             exec_mode = "compiled"
         elif getattr(obj, "sequential", False):
             exec_mode = "sequential"
-    spec = validate_speculative_option(getattr(obj, "speculative", "none"))
+    spec = validate_speculative_option(getattr(obj, "speculative", "none"), execution_mode=exec_mode)
     qw = validate_weight_quant_option(getattr(obj, "quantize_weights", "none"), execution_mode=exec_mode)
     out = {}
     if spec != "none":

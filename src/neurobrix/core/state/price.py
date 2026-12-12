@@ -267,13 +267,18 @@ ALLOWED_SPECULATIVE_MODES = ("none", "ngram")
 ALLOWED_WEIGHT_QUANT_MODES = ("none", "int8")
 
 
-def validate_speculative_option(mode: Optional[str]) -> str:
-    """Validate `--speculative` option (`none` or `ngram`; refuses `eagle3` / unknown modes)."""
+def validate_speculative_option(mode: Optional[str], *, execution_mode: Optional[str] = None) -> str:
+    """Validate `--speculative` option (`none` or `ngram` on PyTorch; refuses `ngram` on Triton and `eagle3`)."""
     norm = str("none" if mode is None else mode).strip().lower()
     if norm not in ALLOWED_SPECULATIVE_MODES:
         raise ValueError(
             f"ZERO FALLBACK: unsupported --speculative={mode!r}; "
             f"expected one of {ALLOWED_SPECULATIVE_MODES}"
+        )
+    if norm == "ngram" and execution_mode in ("triton", "triton-sequential"):
+        raise ValueError(
+            f"ZERO FALLBACK: --speculative ngram is not supported on {execution_mode!r} "
+            "(0.46x control without FrozenPlan CUDA Graph); use --compiled"
         )
     return norm
 

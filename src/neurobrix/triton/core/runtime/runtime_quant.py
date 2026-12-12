@@ -188,6 +188,7 @@ def _try_warm_nbxq1_load(
     krsc: Optional[Set[str]],
     load_fn: Callable,
     t0: float,
+    shard_map: Optional[Dict[str, str]] = None,
 ) -> Optional[Tuple[Dict[str, Any], int, float]]:
     cached_index, saved_bytes = _read_cached_index(root, norm_mode, group_size)
     if not cached_index or not all((root / rel).is_file() for rel in cached_index.values()):
@@ -198,7 +199,7 @@ def _try_warm_nbxq1_load(
         }
         remaining = set(only_quant) - set(cached_index.keys())
         if remaining:
-            out_weights.update(load_fn(nbx_path, component, device_idx, compute_dtype, only=remaining, krsc=krsc))
+            out_weights.update(load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=remaining, krsc=krsc))
         _log.info(
             f"[RuntimeQuant] active: mode={norm_mode} quantized_tensors={len(cached_index)} "
             f"cache_hits={len(cached_index)} saved_mb={saved_bytes / (1024 * 1024):.1f} "
@@ -356,6 +357,7 @@ def load_or_quantize_triton_linear_weights(
     cache_dir: Optional[Path] = None,
     krsc: Optional[Set[str]] = None,
     load_fn: Optional[Callable] = None,
+    shard_map: Optional[Dict[str, str]] = None,
 ) -> Tuple[Dict[str, Any], int, float]:
     """Load cached NBXQ1 weights directly to GPU or quantize via CPU staging without keeping dense FP16 on GPU."""
     t0 = time.perf_counter()
@@ -371,7 +373,8 @@ def load_or_quantize_triton_linear_weights(
         load_fn = load_component_weights
     from neurobrix.nbx.weight_presence import read_weights_index
 
-    dev_str = f"cuda:{device_idx}"
+    from nbxtensor.backend.runtime import gpu_backend
+    dev_str = f"{gpu_backend()}:{device_idx}"
     index_tensors = read_weights_index(component, Path(nbx_path) / "components" / component)
     fp = _fingerprint_from_index(
         model_name, component, norm_mode, int(group_size), compute_dtype.name, only_quant, index_tensors
@@ -379,7 +382,7 @@ def load_or_quantize_triton_linear_weights(
     if fp is not None:
         warm = _try_warm_nbxq1_load(
             Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp),
-            norm_mode, int(group_size), dev_str, only_quant, nbx_path, component, device_idx, compute_dtype, krsc, load_fn, t0
+            norm_mode, int(group_size), dev_str, only_quant, nbx_path, component, device_idx, compute_dtype, krsc, load_fn, t0, shard_map=shard_map
         )
         if warm is not None:
             return warm
@@ -417,6 +420,7 @@ def load_triton_weights_split(
     only: Optional[Set[str]],
     krsc: Optional[Set[str]],
     load_fn: Callable,
+    shard_map: Optional[Dict[str, str]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Load non-linear weights onto GPU and quantized linear weights via NBXQ1/CPU staging."""
     qw_mode = str(quantize_weights or "none").strip().lower()
@@ -426,13 +430,13 @@ def load_triton_weights_split(
         only_quant = set(only) & set(only_quant)
     only_dense = (set(only) - only_quant) if only is not None else None
     loaded = (
-        load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=None, only=only_dense, krsc=krsc)
+        load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=only_dense, krsc=krsc)
         if (only_dense is None or len(only_dense) > 0)
         else {}
     )
     q_weights, _, _ = load_or_quantize_triton_linear_weights(
         nbx_path, component, device_idx, compute_dtype, only_quant, qw_mode,
-        model_name=str(model_name or ""), krsc=krsc, load_fn=load_fn,
+        model_name=str(model_name or ""), krsc=krsc, load_fn=load_fn, shard_map=shard_map,
     )
     return loaded, q_weights
 
@@ -508,8 +512,9 @@ def load_triton_component_or_quant(
     join_fn: Callable,
 ) -> Dict[str, Any]:
     """Load component weights on GPU, splitting quantized linear weights when enabled."""
-    if qw_mode != "none" and not shard_map:
-        loaded, qw = load_triton_weights_split(qw_mode, dag, model_name, consumed_fn, nbx_path, component, device_idx, compute_dtype, only, krsc, load_fn)
+    is_cpu_offload = bool(shard_map) and all(str(v).lower() == "cpu" for v in shard_map.values())
+    if qw_mode != "none" and not is_cpu_offload:
+        loaded, qw = load_triton_weights_split(qw_mode, dag, model_name, consumed_fn, nbx_path, component, device_idx, compute_dtype, only, krsc, load_fn, shard_map=shard_map)
         loaded.update(join_fn(loaded, qw))
         return loaded
     return load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=only, krsc=krsc)

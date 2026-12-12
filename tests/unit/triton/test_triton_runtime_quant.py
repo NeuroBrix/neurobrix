@@ -154,3 +154,56 @@ def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_pat
     assert n2 == 1 and qt2 == 0.0
     assert len(calls) == 1
     assert calls[0][1] == {"layers.0.bias"}
+
+
+def test_load_triton_component_or_quant_with_cuda_shard_map(tmp_path, monkeypatch):
+    import numpy as np
+    from nbxtensor import DType, Tensor
+    import neurobrix.nbx.weight_presence as wp_mod
+    from neurobrix.triton.core.runtime.runtime_quant import load_triton_component_or_quant
+
+    comp_dir = tmp_path / "model"
+    (comp_dir / "components" / "model").mkdir(parents=True)
+    monkeypatch.setattr(
+        wp_mod,
+        "read_weights_index",
+        lambda _c, _d: {
+            "embed.weight": {"shape": [16, 64], "dtype": "float16"},
+            "layers.0.q.weight": {"shape": [16, 64], "dtype": "float16"},
+        },
+    )
+    import nbxtensor.backend.runtime as rt_mod
+    monkeypatch.setattr(rt_mod, "gpu_backend", lambda: "cpu")
+    import neurobrix.triton.core.runtime.runtime_quant as rq_mod
+    orig_load_qw = rq_mod.load_quantized_weight
+    monkeypatch.setattr(rq_mod, "load_quantized_weight", lambda p, device="cpu": orig_load_qw(p, device="cpu"))
+    monkeypatch.setattr(rq_mod, "_quant_cache_root", lambda: tmp_path / "qcache")
+
+    calls = []
+
+    def _fake_load(_nbx_path, _comp, _dev, _dt, shard_map=None, only=None, **_kw):
+        calls.append((shard_map, set(only or ())))
+        rng = np.random.default_rng(1)
+        out = {}
+        for k in (only or ()):
+            out[k] = Tensor.from_numpy(rng.normal(0.0, 0.2, (16, 64)).astype(np.float16), device="cpu")
+        return out
+
+    loaded = load_triton_component_or_quant(
+        "int8",
+        {"ops": {"aten.mm::0": {"op_type": "aten.mm", "input_tensor_ids": ["x", "param::layers.0.q.weight"]}}},
+        "tiny",
+        lambda lin_ids, _p, _c: {"layers.0.q.weight"},
+        str(comp_dir),
+        "model",
+        0,
+        DType.float16,
+        {"__all__": "cuda:0"},
+        {"embed.weight", "layers.0.q.weight"},
+        None,
+        _fake_load,
+        lambda a, b: b,
+    )
+    assert "layers.0.q.weight" in loaded and "embed.weight" in loaded
+    assert calls[0] == ({"__all__": "cuda:0"}, {"embed.weight"})
+    assert calls[1] == ({"__all__": "cpu"}, {"layers.0.q.weight"})
