@@ -1,4 +1,4 @@
-"""One JSON record per read command — the contract a client reads.
+"""One JSON record per read command - the contract a client reads.
 
 `--json` on a read command prints exactly one JSON object on stdout and
 nothing else there; every human line of the same command goes to stderr.
@@ -61,7 +61,7 @@ def human_lines_to_stderr(enabled: bool):
 
 
 def event(command: str, name: str, record: Dict[str, Any] | None = None) -> None:
-    """One NDJSON line on stdout — a long-running command's progress
+    """One NDJSON line on stdout - a long-running command's progress
     (Studio request 5): `{"schema": "neurobrix.<command>/<v>", "event": name, ...}`,
     compact, one object per line, flushed at once so a client reads it as
     it happens. The record's other keys are the event's own; the terminal
@@ -76,7 +76,7 @@ def event(command: str, name: str, record: Dict[str, Any] | None = None) -> None
 
 
 class NdjsonProgress:
-    """A progress bar that speaks NDJSON — the `tqdm` interface the download
+    """A progress bar that speaks NDJSON - the `tqdm` interface the download
     brick drives (`total`, `initial`, `update`, `close`), emitting an `event`
     (`download`, `verify`, `extract`) with the real byte counts at most once
     per `every` seconds and always at close. `clock` is injected for tests."""

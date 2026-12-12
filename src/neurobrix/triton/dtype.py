@@ -337,6 +337,7 @@ from neurobrix.core.flow.base import resolve_compute_dtype  # noqa: E402,F401  (
 # construction.
 _SELF_MANAGED_OPS: FrozenSet[str] = frozenset({
     "mm", "bmm", "addmm",
+    "geglu_fused", "residual_rms_norm_fused",
     # fusion_vertical fused anchors: route through mm()/addmm() and
     # inherit their self-managed accumulation-overflow doctrine. A
     # wrap_op passthrough here would silently strip the mm-class dtype
@@ -531,6 +532,11 @@ class TritonDtypeEngine:
         self._activations_fp16_safe = bool(safe)
         self._fp32_op_uids = frozenset(fp32_op_uids or ())
         self._narrow_op_uids = frozenset(narrow_op_uids or ())
+
+    @property
+    def fp32_op_uids(self):
+        """Return op UIDs pinned to fp32 computation."""
+        return getattr(self, "_fp32_op_uids", set())
 
     def wrap_op(self, op_name: str, func: Callable, op_uid: Optional[str] = None,
                 op_record: Optional[dict] = None) -> Callable:

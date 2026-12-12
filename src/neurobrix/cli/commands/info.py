@@ -1,5 +1,5 @@
 """
-neurobrix info/inspect — System information and NBX inspection commands.
+neurobrix info/inspect - System information and NBX inspection commands.
 """
 
 import sys
@@ -11,7 +11,7 @@ from neurobrix import branch_door as _branch_door
 
 
 # The compute branches whose installed version `info` reports, read from the
-# package metadata: discovery imports no branch (Studio request 1 — a start-up
+# package metadata: discovery imports no branch (Studio request 1 - a start-up
 # call answers in the time of the OS probes, not of a framework import).
 _BRANCH_DISTRIBUTIONS = ("torch", "triton")
 
@@ -41,7 +41,7 @@ def _branches() -> dict:
 
 def info_record(args) -> dict:
     """What `info` knows, as one record: the engine's version, where things live
-    on disk, the installed models, the hardware profiles, the compute stack —
+    on disk, the installed models, the hardware profiles, the compute stack -
     read from the same sources the human listing reads (Studio request 1:
     machine-readable discovery without loading a model)."""
     from neurobrix.nbx.spec import MAX_SUPPORTED_NBX_CONTAINER_VERSION, MIN_SUPPORTED_NBX_CONTAINER_VERSION
@@ -146,8 +146,8 @@ def cmd_inspect(args):
 
     nbx_path = Path(args.nbx_path)
     if not nbx_path.exists():
-        # `inspect <model-name>` is the signature people reach for — it was
-        # documented that way and it reads naturally — but only a path was
+        # `inspect <model-name>` is the signature people reach for - it was
+        # documented that way and it reads naturally - but only a path was
         # accepted, so a model name answered "File not found: <name>" with no
         # hint that a path was wanted (hub walkthrough, 2026-09-03). Resolve a
         # name against the installed models before giving up.

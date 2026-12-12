@@ -1,5 +1,5 @@
 """
-neurobrix run — Execute inference using NBX Engine.
+neurobrix run - Execute inference using NBX Engine.
 
 DATA-DRIVEN DESIGN:
 - CLI does NO business logic
@@ -197,7 +197,7 @@ def _try_warm_path(args) -> bool:
                                             "top_k", "top_p", "max_tokens", "chat_mode") if getattr(args, k) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
-    # cold path ships them to the flow. Mode resolves once, here — the
+    # cold path ships them to the flow. Mode resolves once, here - the
     # binary-output path block below reuses it.
     # the family decides the mode and the output, as on the cold path: a daemon that states none is refused by name
     family = status.get("family")
@@ -240,7 +240,7 @@ def _try_warm_path(args) -> bool:
         client.close()
         sys.exit(1)
 
-    # Display result — data-driven by family output_format (resolved above)
+    # Display result - data-driven by family output_format (resolved above)
     timing = result.get("timing", {})
     total_s = timing.get("total_s", 0)
 
@@ -284,8 +284,8 @@ def load_turns(args):
 
 
 def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int:
-    """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` — the turn the
-    daemon's `chat` plays — on this run's executor and plan: the cache is the session's between turns, each turn
+    """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` - the turn the
+    daemon's `chat` plays - on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
     if getattr(args, "profile_kernels", None) is not None:
         refuse_profile_kernels_for_pytorch(executor.mode, args)
@@ -349,7 +349,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
 def request_decode_bound(args, cached_defaults=None):
     """The positions a RUN's cache floor is priced for beyond the package's prompt margin (Prism `InputConfig.max_tokens`):
     the request's --max-tokens plus its prompt's and system prompt's UTF-8 bytes, a bound on its text tokens (a token is at least one byte;
-    the template's special tokens sit in the margin). None — the package's declared max_tokens — when the request names
+    the template's special tokens sit in the margin). None - the package's declared max_tokens - when the request names
     no --max-tokens, decodes something other than text (runtime/defaults.json `type`), or carries an image, video or
     audio input: their positions (Ming's apple, 243) are no request
     fact here. Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
@@ -433,10 +433,10 @@ def _request_image_hw(args, cache_path):
     """The (height, width) an image request plans at; None without an image.
 
     A conditioning image (I2V, `input_processor.is_conditioning_image`): the container's size policy's, by the
-    reader the run fits the image with (`input_processor.conditioning_image_size`) — a size the request names is
+    reader the run fits the image with (`input_processor.conditioning_image_size`) - a size the request names is
     checked there, and the image's own size is never the run's. Any other image (an upscaler's input, a VLM's):
     the IMAGE's own size when the request names none. Without this the cascade fell through to a cached or
-    family default and Prism planned the SAME memory whatever was asked of it — measured 2026-09-17 on
+    family default and Prism planned the SAME memory whatever was asked of it - measured 2026-09-17 on
     hat-s-x4: apple_448.png and apple_160x112.png both planned 278 MB, a 22.4x difference in pixels, while the
     per-cell memory gate fed that number could not refuse a cell that held 8408 MB live. If the file cannot be
     read, REFUSE: planning on a declared default for a request of unknown size is how that plan came out."""
@@ -460,7 +460,7 @@ def _request_image_hw(args, cache_path):
             f"({_img_path!r}: {type(_e).__name__}: {_e}), so its height and "
             f"width are unknown. Planning on a declared default for a "
             f"request of unknown size is what this refusal exists to "
-            f"prevent — pass --height/--width, or give a readable image."
+            f"prevent - pass --height/--width, or give a readable image."
         ) from _e
 
 
@@ -483,7 +483,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     """The InputConfig Prism plans a request with: the request's own facts (--height, --width,
     the input image's size, the prompt as a batch of one, guidance doubling the batch), then the
     container's defaults, the family's, the container's own output size and VAE scale, the
-    manifest's dtype — in that order (`_rt`). One implementation: `cmd_run` plans with it, and the
+    manifest's dtype - in that order (`_rt`). One implementation: `cmd_run` plans with it, and the
     derived census (tools/derived_census.py) binds a component's symbols from it without running
     anything."""
     InputConfig = _branch_door.names("prism", "", "InputConfig")[0]
@@ -491,13 +491,13 @@ def request_input_config(args, manifest: dict, family, cache_path):
     cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
     # Resolution for the Prism activation estimate MUST match the resolution the
-    # executor actually generates at — otherwise Prism over/under-estimates the VAE
+    # executor actually generates at - otherwise Prism over/under-estimates the VAE
     # activation and mis-decides tiling/placement. The executor's merged_defaults
     # fall back to the FAMILY config (config/families/<family>.yml), not just the
     # per-model defaults.json. run.py read only defaults.json + a hardcoded 1024
     # fallback, so for video (family default 512x512) Prism estimated the VAE at
     # 1024x1024 (8x the real activation) and force-tiled a VAE that fits natively
-    # — producing tile seams. Mirror the executor's fallback chain: args ->
+    # - producing tile seams. Mirror the executor's fallback chain: args ->
     # defaults.json -> family config -> 1024.
     from neurobrix.core.config import get_family_defaults as _get_family_defaults
     _fam_defaults = _get_family_defaults(family) if family else {}
@@ -507,10 +507,10 @@ def request_input_config(args, manifest: dict, family, cache_path):
 
     # OPTIONAL: a speech model, a TTS or an LLM has no spatial extent. Requiring
     # height/width of every model refused whisper, Kokoro and TinyLlama outright
-    # — the same over-reach as demanding a VAE scale from a model with no VAE.
+    # - the same over-reach as demanding a VAE scale from a model with no VAE.
     # Where a spatial request exists the image supplies them, so they are never
     # silently absent for the models that need them.
-    # The container's own output size — the SAME authority the executor renders at when
+    # The container's own output size - the SAME authority the executor renders at when
     # the request names none (`resolution.container_size`, 2026-09-21): a plan budgeted
     # at the VAE's build extent while the flow decoded 81 frames at 480x832 asked 24.8 GB
     # at one conv against a 19.7 GB plan. A request-side fact still outranks it.
@@ -531,7 +531,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # Resolution binning (the vendor's `use_resolution_binning`, recorded under
     # `flow.resolution_binning`): the executor classifies the request to its trained bin before
     # anything is sized (`executor._build_merged_defaults` -> `bin_request`), so the whole pipeline
-    # runs at the bin. The plan is sized at the same bin, by the same function — Sana-1024 was
+    # runs at the bin. The plan is sized at the same bin, by the same function - Sana-1024 was
     # planned at 320 x 512 and ran at 768 x 1280 (the census walk, 2026-09-29).
     if height is not None and width is not None and _topo_path.exists():
         height, width = binned_size(args, _topo_path, height, width)
@@ -560,7 +560,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     batch_size, guidance_passes, dtype = request_batch_and_dtype(args, cached_defaults, _fam_defaults, manifest, _single)
 
     # The text's length where the flow's own preprocessing makes it without a tokenizer:
-    # a phonemizer container (the audio flow's condition — `phoneme_vocab` declared, no
+    # a phonemizer container (the audio flow's condition - `phoneme_vocab` declared, no
     # tokenizer module) runs its text components at len(phoneme ids), computed by the SAME
     # function the flow calls (`g2p.phoneme_ids`). Without it every `seq_len` symbol bound to
     # its build extent: Kokoro planned 23 phonemes and ran 94 (census 2026-09-28).
@@ -577,7 +577,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
                                                 cached_defaults))[1])
     # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
     # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
-    # to it — without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens
+    # to it - without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens
     # (TinyLlama ~0.01 GiB planned, 652 MB held by the Triton arena, 2026-11-08). The same rule the derived census reads
     # (`core/runtime/prompt_length.prompt_tokens`); `run_prompt_tokens` refuses by name a prompt past the window.
     elif (_prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
@@ -586,7 +586,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None))
 
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
-    # text axis, a FLUX denoiser's packed inputs) — `pytorch.prism.flow_bindings`, one for the plan
+    # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
     # and the derived census.
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
@@ -618,7 +618,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         temporal_compression=temporal_compression,
     )
 
-    # The loop must keep its state's shape at THIS request, read from its graph — refused by name before anything
+    # The loop must keep its state's shape at THIS request, read from its graph - refused by name before anything
     # loads (pytorch/prism/loop_state.py: Allegro at 360x640 ran a step and died in the scheduler, 45 vs 44).
     if _flow is not None:
         refuse_a_state_the_loop_cannot_keep = _branch_door.names("prism", "loop_state", "refuse_a_state_the_loop_cannot_keep")[0]
@@ -1092,7 +1092,7 @@ def cmd_run(args):
 
     log.debug(f"   Strategy: {execution_plan.strategy}")
     # The choice, said out loud. Prism scores every viable strategy and takes
-    # the fastest — invisible unless printed, and an engine that decides
+    # the fastest - invisible unless printed, and an engine that decides
     # without saying so is indistinguishable from one that decides badly.
     if plan_why_unsaid(execution_plan):
         log.debug(f"   Why:      {plan_why_unsaid(execution_plan)}")
@@ -1141,7 +1141,7 @@ def cmd_run(args):
     if getattr(args, 'input_image', None):
         # Image input routed through the shared CLI/daemon brick (mirror
         # of AudioInputProcessor; numpy DSP core shared with the triton
-        # path, R34) — single source of truth, output_dispatch pattern.
+        # path, R34) - single source of truth, output_dispatch pattern.
         from neurobrix.core.module.vision.input_processor import (
             prepare_image_inputs,
         )
@@ -1155,7 +1155,7 @@ def cmd_run(args):
             # The frame count cmd_run already resolved, NOT a second read of
             # the raw argument: without `--frames` that re-derivation was 0, so
             # `pad_to_num_frames` was 0 and the still image stayed a ONE-frame
-            # clip for every model declaring `pad_image_to_num_frames` —
+            # clip for every model declaring `pad_image_to_num_frames` -
             # whatever its container declared (Allegro-TI2V 88, the Wan I2V
             # pair 81, VACE 81). Allegro-TI2V's VAE compresses time by 4 and
             # refused the extent-1 clip outright; the others simply conditioned
@@ -1166,13 +1166,13 @@ def cmd_run(args):
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "
                       f"(request {getattr(args, 'num_frames', None)!r}, container {cached_defaults.get('num_frames')!r})")
         # Upscaler metadata, not a runtime input: the image's size before the window pad, handed to the save
-        # (`output_dispatch.save_image`, the crop every entry point shares — `nbx upscale` and the server pass it
+        # (`output_dispatch.save_image`, the crop every entry point shares - `nbx upscale` and the server pass it
         # too). Dropped here until 2026-10-21, `run` saved the pad's mirrored rows: HAT-S at 150x100 returned
         # 640x448 with the apple's reflection under it, not 600x400.
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
     if getattr(args, 'input_video', None):
-        # Video understanding input — the video variant of the build's
+        # Video understanding input - the video variant of the build's
         # declared image preprocessing (native_patch_grid →
         # native_patch_grid_video). Emits the vendor model_input_names
         # (pixel_values_videos / video_grid_thw) plus the per-video
@@ -1196,7 +1196,7 @@ def cmd_run(args):
             inputs[f"global.{_k}"] = _v
 
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
-    # [V * (1 - M), V * M] — inactive and reactive — stacked on the batch axis, and the brick
+    # [V * (1 - M), V * M] - inactive and reactive - stacked on the batch axis, and the brick
     # folds the pixel mask M into the mask channels. No --input-image: V is zeros and M ones
     # (the all-generate path); an image: V is its padded clip and its frame is the kept one.
     # Data-driven by the transformer's vace_control_conditioning flag.
@@ -1267,7 +1267,7 @@ def cmd_run(args):
                 # A list or an object, as JSON. The one runtime variable that
                 # needs it is `global.input_token_ids`: the serving path sets
                 # it programmatically, and a measurement that must land on an
-                # EXACT context length — the head_dim cell of the protocol —
+                # EXACT context length - the head_dim cell of the protocol -
                 # cannot get there through a text prompt, because the number
                 # of tokens a sentence becomes is the tokenizer's to decide.
                 import json as _json_set
@@ -1305,7 +1305,7 @@ def cmd_run(args):
     # GATED ON THE MODE, because the surface it configures belongs to the
     # Triton wrappers and the ATen path never touches them. Importing that
     # module pulls the kernel op modules, which carry real @triton.jit
-    # decorators and cannot exist without a Triton wheel — and macOS has
+    # decorators and cannot exist without a Triton wheel - and macOS has
     # none. Measured 2026-09-10 by blocking the module: a compiled run died
     # with `No module named 'triton'` AFTER Prism had chosen `single_gpu`
     # and the engine had printed `Engine: COMPILED`, so a fresh Mac could
@@ -1320,7 +1320,7 @@ def cmd_run(args):
 
     def _drain_device():
         # The wall clock below brackets the device work: each engine drains
-        # its own device — the ATen branch through torch, the Triton branch
+        # its own device - the ATen branch through torch, the Triton branch
         # through the allocator's runtime (R33: no torch in that process).
         if execution_mode in ("compiled", "sequential"):
             from neurobrix.core.device_utils import sync_plan
@@ -1354,7 +1354,7 @@ def cmd_run(args):
     _record_compiled_growth(_sampled_peak, cache_path, hw_profile)
     _record_triton_growth(_growth, cache_path, hw_profile)
 
-    # 7. Save output — DATA-DRIVEN by family YAML output_format
+    # 7. Save output - DATA-DRIVEN by family YAML output_format
     family = pkg.manifest.get("family")
     if family is None:
         raise RuntimeError(
@@ -1372,7 +1372,7 @@ def cmd_run(args):
     from neurobrix.kernels import census as _census_out
     if _census_out.active():
         # A shadow run has no artefact to write: its product is the key record.
-        log.debug("[census] shadow run complete — keys recorded, no output written")
+        log.debug("[census] shadow run complete - keys recorded, no output written")
         return 0
     fmt = get_output_format(family)
 

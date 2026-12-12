@@ -15,7 +15,7 @@
     0
    ],
    "src/neurobrix/cli/__init__.py::create_parser": [
-    318,
+    301,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [
@@ -1054,10 +1054,6 @@
     78,
     3
    ],
-   "src/neurobrix/triton/sequence.py::TritonSequence._fuse_swiglu_ops": [
-    97,
-    2
-   ],
    "src/neurobrix/triton/sequence.py::TritonSequence._maybe_trace_nan": [
     27,
     5
@@ -1106,7 +1102,7 @@
    "src/neurobrix/pytorch/prism/solver.py": 5904,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6070,
-   "src/neurobrix/triton/sequence.py": 2383
+   "src/neurobrix/triton/sequence.py": 2296
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",

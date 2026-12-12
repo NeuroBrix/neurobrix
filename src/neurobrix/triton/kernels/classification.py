@@ -12,6 +12,10 @@ from neurobrix.core.aten_names import canonical_aten
 def kernel_for(op_type: str):
     """The library kernel of a built graph's op (`aten::multiply`, `custom::rms_norm`, `mul`), its ATen alias resolved
     first — the alias table is the engine's knowledge of built graphs, never the library's — or None."""
+    from neurobrix.triton.fusion_store import resolve_fused_kernel
+    fused_fn = resolve_fused_kernel(op_type)
+    if fused_fn is not None:
+        return fused_fn
     from nbxtensor.tuning import resolve_op
     bare = op_type.split("::")[-1] if "::" in op_type else op_type
     canon = canonical_aten(bare)

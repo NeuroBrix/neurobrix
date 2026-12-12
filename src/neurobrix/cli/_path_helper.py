@@ -1,4 +1,4 @@
-"""PATH diagnostic helper — guides users when `neurobrix` CLI isn't on PATH."""
+"""PATH diagnostic helper - guides users when `neurobrix` CLI isn't on PATH."""
 
 import os
 import sys

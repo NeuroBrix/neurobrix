@@ -1,4 +1,4 @@
-"""`neurobrix autotune` — the certified autotune directory's tool.
+"""`neurobrix autotune` - the certified autotune directory's tool.
 
     neurobrix autotune certify --profile <profile> [--vendor <vendor>]   (the census table of the card's memory class)
                                [--out DIR] [--kernels a,b] [--limit N] [--only-missing]
@@ -25,7 +25,7 @@ def _checkpointer_holds(repo: Path) -> bool:
     """True when a `certified_checkpoint.py` process holds THIS repository.
 
     Read from /proc rather than through `pgrep`, so the check cannot match its own command
-    line — the self-match that has cost this session three shells (exit 144)."""
+    line - the self-match that has cost this session three shells (exit 144)."""
     import os
     target = str(repo)
     if os.path.isdir("/proc"):
@@ -45,7 +45,7 @@ def _checkpointer_holds(repo: Path) -> bool:
         return False
     # No /proc (macOS, the BSDs). `os.listdir("/proc")` used to raise here, and the certifier
     # died with "[Errno 2] No such file or directory: '/proc'" the moment a checkpointer was
-    # finally holding the repository — the door could not see, so nothing could be certified
+    # finally holding the repository - the door could not see, so nothing could be certified
     # on this platform at all (2026-09-22).
     #
     # `ps` is the only process table there is here, so the self-match the /proc walk was
@@ -75,11 +75,11 @@ def _checkpointer_holds(repo: Path) -> bool:
 
 
 def _refuse_without_a_checkpointer(allowed: bool) -> str:
-    """The refusal, or "" — a DOOR, not a report (`docs/reference/proving-by-doors.md`).
+    """The refusal, or "" - a DOOR, not a report (`docs/reference/proving-by-doors.md`).
 
     The harmful STATE is a certification writing proofs into the directory while nothing
-    carries them to a remote. On 2026-09-22 eleven hours of stage two — 2 497 entries across
-    seven files — stood in the working tree alone with no checkpoint commit and no checkpoint
+    carries them to a remote. On 2026-09-22 eleven hours of stage two - 2 497 entries across
+    seven files - stood in the working tree alone with no checkpoint commit and no checkpoint
     ref on either remote, which is precisely the loss `tools/certified_checkpoint.py` was
     written against after the mains cuts of 2026-09-11, 09-12 and 09-13. It did not run
     because nothing STARTED it, and a brick that must be remembered is a brick that will be
@@ -93,7 +93,7 @@ def _refuse_without_a_checkpointer(allowed: bool) -> str:
     py = "python"
     return (
         "REFUSED: no certified checkpointer holds this repository, so a cut would cost this\n"
-        "whole pass — the certifier writes its proofs entry by entry and nothing else carries\n"
+        "whole pass - the certifier writes its proofs entry by entry and nothing else carries\n"
         "them anywhere (2026-09-11, 09-12, 09-13, and again 09-22 with 2 497 entries).\n"
         "Start one and re-run:\n"
         f"  {py} tools/certified_checkpoint.py --repo {repo} \\\n"

@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import nbxtensor
 from nbxtensor import (
@@ -32,8 +32,13 @@ from neurobrix.core.paths import engine_home
 from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.core.state.quant_cache_layout import (
     acquire_file_lock,
+    atomic_write_bytes,
+    read_dropped_marker,
+    refuse_if_shards_dropped,
     release_file_lock,
+    shared_component_lock,
     triton_quant_cache_limits,
+    unlink_extracted_shards_under_lock,
 )
 
 _log = logging.getLogger("neurobrix.triton.runtime_quant")
@@ -336,6 +341,7 @@ def _write_nbxq1_manifest(
     n_quant: int,
     saved_bytes: int,
     new_index: Dict[str, str],
+    nbx_path: str = "",
 ) -> None:
     manifest_tmp = root / f"manifest.{os.getpid()}.tmp"
     index_tmp = root / f"weights_index.{os.getpid()}.tmp"
@@ -350,6 +356,7 @@ def _write_nbxq1_manifest(
                 "compute_dtype": compute_dtype_name,
                 "model": model_name,
                 "component": component,
+                "nbx_path": str(Path(nbx_path).resolve()) if nbx_path else "",
                 "num_weights": n_quant,
                 "saved_bytes": saved_bytes,
             },
@@ -467,6 +474,7 @@ def _quantize_eligible_map(
     component: str,
     dev_str: str,
     pretrans_keys: Optional[Set[str]] = None,
+    nbx_path: str = "",
 ) -> Tuple[int, int, float]:
     root.mkdir(parents=True, exist_ok=True)
     new_index: Dict[str, str] = {}
@@ -484,7 +492,7 @@ def _quantize_eligible_map(
         n_quant += 1
         saved_bytes += saved
         quant_time_s += qt
-    _write_nbxq1_manifest(root, norm_mode, group_size, compute_dtype_name, model_name, component, n_quant, saved_bytes, new_index)
+    _write_nbxq1_manifest(root, norm_mode, group_size, compute_dtype_name, model_name, component, n_quant, saved_bytes, new_index, nbx_path=nbx_path)
     return n_quant, saved_bytes, quant_time_s
 
 
@@ -503,6 +511,7 @@ def load_or_quantize_triton_linear_weights(
     load_fn: Optional[Callable] = None,
     shard_map: Optional[Dict[str, str]] = None,
     pretrans_keys: Optional[Set[str]] = None,
+    resolved_root_out: Optional[List[Path]] = None,
 ) -> Tuple[Dict[str, Any], int, float]:
     """Load cached NBXQ1 weights directly to GPU or quantize via CPU staging without keeping dense FP16 on GPU."""
     t0 = time.perf_counter()
@@ -531,11 +540,14 @@ def load_or_quantize_triton_linear_weights(
             device_idx, compute_dtype, krsc, load_fn, t0, shard_map=shard_map,
         )
         if warm is not None:
+            if resolved_root_out is not None:
+                resolved_root_out.append(warm_root)
             return warm
 
     return _cold_quantize_and_log(
         nbx_path, component, device_idx, compute_dtype, only_quant, norm_mode, gs,
         dev_str, fp, model_name, cache_dir, krsc, load_fn, pretrans_keys, t0,
+        resolved_root_out=resolved_root_out,
     )
 
 
@@ -555,6 +567,7 @@ def _cold_quantize_and_log(
     load_fn: Callable,
     pretrans_keys: Optional[Set[str]],
     t0: float,
+    resolved_root_out: Optional[List[Path]] = None,
 ) -> Tuple[Dict[str, Any], int, float]:
     loaded_q = load_fn(
         nbx_path, component, device_idx, compute_dtype, shard_map={"__all__": "cpu"}, only=only_quant, krsc=krsc
@@ -568,12 +581,14 @@ def _cold_quantize_and_log(
     root = Path(cache_dir) if cache_dir is not None else (_quant_cache_root() / fp)
     n_quant, saved_bytes, quant_time_s = _quantize_eligible_map(
         eligible, out_weights, root, norm_mode, gs, compute_dtype.name,
-        model_name, component, dev_str, pretrans_keys=pretrans_keys,
+        model_name, component, dev_str, pretrans_keys=pretrans_keys, nbx_path=nbx_path,
     )
     if kept_arenas is not None and any(not isinstance(v, QuantizedWeight) for v in out_weights.values()):
         out_weights["_arenas"] = kept_arenas
     else:
         del kept_arenas
+    if resolved_root_out is not None:
+        resolved_root_out.append(root)
     if cache_dir is None:
         _evict_quant_cache(_quant_cache_root(), keep_dir=root)
     _log.info(
@@ -597,6 +612,7 @@ def load_triton_weights_split(
     krsc: Optional[Set[str]],
     load_fn: Callable,
     shard_map: Optional[Dict[str, str]] = None,
+    resolved_root_out: Optional[List[Path]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Load non-linear weights onto GPU and quantized linear weights via NBXQ1/CPU staging."""
     qw_mode = validate_weight_quant_option(quantize_weights, execution_mode="triton")
@@ -624,6 +640,7 @@ def load_triton_weights_split(
     q_weights, _, _ = load_or_quantize_triton_linear_weights(
         nbx_path, component, device_idx, compute_dtype, only_quant, qw_mode,
         model_name=str(model_name or ""), krsc=krsc, load_fn=load_fn, shard_map=shard_map, pretrans_keys=pretrans_keys,
+        resolved_root_out=resolved_root_out,
     )
     return loaded, q_weights
 
@@ -662,6 +679,115 @@ def wrap_compiled_op(dtype_engine: Any, use_quantized: bool, bare_name: str, fun
     return maybe_wrap_quantized_op(use_quantized, bare_name, wrapped)
 
 
+def _save_triton_nonquant_cache(root: Path, dense_weights: Dict[str, Any]) -> None:
+    import numpy as np
+
+    arrays: Dict[str, Any] = {}
+    meta: Dict[str, str] = {}
+    for k, t in dense_weights.items():
+        if k == "_arenas" or not isinstance(t, Tensor):
+            continue
+        dt = parse_dtype(t.dtype)
+        meta[k] = dt.name
+        t_cpu = t.to("cpu")
+        arrays[k] = t_cpu.view(DType.int16).numpy() if dt == DType.bfloat16 else t_cpu.numpy()
+    if not meta:
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    tmp_npz = root / f"nonquant.{os.getpid()}.tmp.npz"
+    with tmp_npz.open("wb") as fh:
+        np.savez(fh, **arrays)
+    os.replace(tmp_npz, root / "nonquant.npz")
+    atomic_write_bytes(root / "nonquant_meta.json", json.dumps(meta, indent=2).encode("utf-8"))
+
+
+def _load_triton_nonquant_cache(root: Path, dev_str: str) -> Dict[str, Any]:
+    import numpy as np
+
+    meta_path = root / "nonquant_meta.json"
+    npz_path = root / "nonquant.npz"
+    if not (meta_path.is_file() and npz_path.is_file()):
+        return {}
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    out: Dict[str, Any] = {}
+    with np.load(npz_path, allow_pickle=False) as data:
+        for k, dt_name in meta.items():
+            dt = parse_dtype(dt_name)
+            arr = data[k]
+            out[k] = (
+                Tensor.from_numpy_as(arr, dt, device=dev_str)
+                if dt == DType.bfloat16
+                else Tensor.from_numpy(arr, device=dev_str)
+            )
+    return out
+
+
+def _load_dropped_triton_cache(
+    marker: dict,
+    nbx_path: str,
+    component: str,
+    device_idx: int,
+    compute_dtype: Any,
+    qw_mode: str,
+    join_fn: Callable,
+) -> Dict[str, Any]:
+    fp = str(marker.get("fingerprint") or "").strip()
+    if not fp:
+        raise RuntimeError(f"ZERO FALLBACK: incomplete .shards_dropped.json for {component!r} (missing fingerprint)")
+    root = _quant_cache_root() / fp
+    gs = _default_group_size()
+    index_map, _ = _read_cached_index(root, qw_mode, gs)
+    if not index_map:
+        raise RuntimeError(
+            f"ZERO FALLBACK: original shards for {component!r} were dropped, and Triton NBXQ1 cache at {root} is missing"
+        )
+    dev_str = f"{gpu_backend()}:{device_idx}"
+    qw_weights: Dict[str, Any] = {}
+    for k, fname in index_map.items():
+        qw_path = root / fname
+        if not qw_path.is_file():
+            raise RuntimeError(f"ZERO FALLBACK: missing cached weight {qw_path} after --drop-original-weights")
+        qw_weights[k] = load_quantized_weight(qw_path, device=dev_str)
+    loaded = _load_triton_nonquant_cache(root, dev_str)
+    loaded.update(join_fn(loaded, qw_weights))
+    _log.info(
+        f"[RuntimeQuant] active: mode={qw_mode} quantized_tensors={len(qw_weights)} "
+        f"cache_hits={len(qw_weights)} dropped_shards=True"
+    )
+    return loaded
+
+
+def _require_quant_mode_for_drop(drop_original_weights: bool, qw_mode: str) -> None:
+    if drop_original_weights and qw_mode == "none":
+        raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
+
+
+def _drop_triton_shards_if_ready(
+    nbx_path: str,
+    component: str,
+    qw_mode: str,
+    compute_dtype: Any,
+    loaded: Dict[str, Any],
+    cache_dir: Optional[Path] = None,
+) -> None:
+    if cache_dir is None or not (cache_dir / "manifest.json").is_file() or not (cache_dir / "weights_index.json").is_file():
+        raise RuntimeError(
+            f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: incomplete quant cache at {cache_dir}"
+        )
+    idx = json.loads((cache_dir / "weights_index.json").read_text(encoding="utf-8"))
+    if not idx or not all((cache_dir / fname).is_file() for fname in idx.values()):
+        raise RuntimeError(
+            f"ZERO FALLBACK: cannot --drop-original-weights for {component!r}: missing quantized shards in {cache_dir}"
+        )
+    _save_triton_nonquant_cache(cache_dir, loaded)
+    unlink_extracted_shards_under_lock(
+        nbx_path, component,
+        fingerprint=cache_dir.name,
+        mode=qw_mode,
+        dtype_label=getattr(compute_dtype, "name", str(compute_dtype)),
+    )
+
+
 def load_triton_component_or_quant(
     qw_mode: str,
     dag: Optional[dict],
@@ -676,21 +802,47 @@ def load_triton_component_or_quant(
     krsc: Optional[Set[str]],
     load_fn: Callable,
     join_fn: Callable,
+    *,
+    drop_original_weights: bool = False,
 ) -> Dict[str, Any]:
     """Load component weights on GPU, splitting quantized linear weights when enabled."""
     is_cpu_offload = bool(shard_map) and all(str(v).lower().startswith("cpu") for v in shard_map.values())
-    if qw_mode != "none":
-        if is_cpu_offload:
-            raise RuntimeError(
-                f"ZERO FALLBACK: --quantize-weights={qw_mode} is not supported with all-CPU shard_map"
+    _require_quant_mode_for_drop(drop_original_weights, qw_mode)
+    if qw_mode == "none":
+        refuse_if_shards_dropped(
+            nbx_path, component, requested_mode="none",
+            requested_dtype=getattr(compute_dtype, "name", str(compute_dtype)),
+        )
+        return load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=only, krsc=krsc)
+    if is_cpu_offload:
+        raise RuntimeError(
+            f"ZERO FALLBACK: --quantize-weights={qw_mode} is not supported with all-CPU shard_map"
+        )
+    drop_roots: List[Path] = []
+    marker = read_dropped_marker(nbx_path, component) if (nbx_path and component) else None
+    if marker is not None:
+        drop_mode = str(marker.get("mode") or "").strip().lower()
+        drop_dt = str(marker.get("torch_dtype") or "").split(".")[-1].lower()
+        req_dt = getattr(compute_dtype, "name", str(compute_dtype)).split(".")[-1].lower()
+        if qw_mode != drop_mode or (req_dt and drop_dt and req_dt != drop_dt):
+            refuse_if_shards_dropped(
+                nbx_path, component, requested_mode=qw_mode,
+                requested_dtype=getattr(compute_dtype, "name", str(compute_dtype)),
             )
+        return _load_dropped_triton_cache(marker, nbx_path, component, device_idx, compute_dtype, qw_mode, join_fn)
+    with shared_component_lock(nbx_path, component):
         loaded, qw = load_triton_weights_split(
             qw_mode, dag, model_name, consumed_fn, nbx_path, component,
             device_idx, compute_dtype, only, krsc, load_fn, shard_map=shard_map,
+            resolved_root_out=drop_roots,
         )
         loaded.update(join_fn(loaded, qw))
-        return loaded
-    return load_fn(nbx_path, component, device_idx, compute_dtype, shard_map=shard_map, only=only, krsc=krsc)
+    if drop_original_weights and nbx_path and component and only is None:
+        _drop_triton_shards_if_ready(
+            nbx_path, component, qw_mode, compute_dtype, loaded,
+            cache_dir=(drop_roots[-1] if drop_roots else None),
+        )
+    return loaded
 
 
 def load_triton_weights_entry(
@@ -710,8 +862,11 @@ def load_triton_weights_entry(
     held_fn: Callable,
     load_fn: Callable,
     join_fn: Callable,
+    *,
+    drop_original_weights: bool = False,
 ) -> Dict[str, Any]:
     """Dispatch component weight load with ZERO FALLBACK guards for runtime quantization."""
+    _require_quant_mode_for_drop(drop_original_weights, qw_mode)
     if qw_mode != "none" and host_held is not None:
         raise RuntimeError(
             f"ZERO FALLBACK: --quantize-weights={qw_mode} is not supported with host-held layer streaming"
@@ -726,6 +881,7 @@ def load_triton_weights_entry(
         return load_triton_component_or_quant(
             qw_mode, dag, model_id, consumed_fn, nbx_path, component,
             device_idx, compute_dtype, shard_map, effective_only, krsc, load_fn, join_fn,
+            drop_original_weights=drop_original_weights,
         )
     return load_fn(
         nbx_path, component, device_idx, compute_dtype,

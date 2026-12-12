@@ -69,7 +69,7 @@ from neurobrix.core.slow_consent import request_consent
 from neurobrix.serving.engine import InferenceEngine
 from neurobrix.serving.operations import OperationTable, Operation, serving_settings
 from neurobrix.serving.fault_watchdog import abort_on_sticky_fault
-from neurobrix.serving.worker import InferenceWorker
+from neurobrix.serving.worker import InferenceWorker, PrefixKey, request_prefix_key
 from neurobrix.serving.protocol import (
     SOCKET_PATH, PID_PATH, LOG_PATH, DAEMON_DIR,
     IPC_FAMILY, IS_WINDOWS, INSTANCE,
@@ -918,10 +918,10 @@ class ServingDaemon:
                                    name=f"nbx-watch-{op.op_id}", daemon=True)
         watcher.start()
         state, result = self.run_operation(op, lambda: self._call_engine(method, params),
-                                           deliver)
+                                           deliver, prefix_key=request_prefix_key(method, params))
         return self._work_reply(op, state, result)
 
-    def run_operation(self, op: Operation, work, deliver=None):
+    def run_operation(self, op: Operation, work, deliver=None, *, prefix_key: Optional[PrefixKey] = None):
         """Run `work` (a zero-argument engine call) for the open operation `op`
         on the inference worker, behind every job queued before it; returns
         `(state, result)` — state None when the operation was stopped while it
@@ -990,7 +990,7 @@ class ServingDaemon:
             finally:
                 events.put(end)
 
-        job = self._worker.submit(_body, name=op.op_id)
+        job = self._worker.submit(_body, name=op.op_id, prefix_key=prefix_key)
         while True:
             item = events.get()
             if item is end:
