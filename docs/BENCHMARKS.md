@@ -1,14 +1,14 @@
-# NeuroBrix — Benchmarks
+# NeuroBrix - Benchmarks
 
 *Every number on this page is a cell of one dated register, written by the benchmark itself; nothing is estimated,
 extrapolated or rounded in our favour. Where the Triton engine is slower than the PyTorch engine, the number is here.*
 
-**Register:** `benchmarks/results/showcase_2026-11-08_v0.6.2.tsv` — measured 2026-11-07/08, NeuroBrix **0.6.2** (commit `99d17b0`), 18 models x 2 engines x 2 cards, medians of 3 runs.
+**Register:** `benchmarks/results/showcase_2026-11-08_v0.6.2.tsv` - measured 2026-11-07/08, NeuroBrix **0.6.2** (commit `99d17b0`), 18 models x 2 engines x 2 cards, medians of 3 runs.
 
 These figures are those of NeuroBrix 0.6.2, measured 2026-11-07/08. This page has not been measured again on a later version.
 
 **What "run" means here.** Every time compared on this page is the *run* time: the end-to-end time of the command
-minus the engine's own weight-load time — start-up, planning, generation and writing the output, the part the two
+minus the engine's own weight-load time - start-up, planning, generation and writing the output, the part the two
 engines execute differently. Loading reads the same weight files for both engines (each through its own loader); its
 time is set mostly by the storage the files come from, so it is given apart, in the tables and in the register.
 
@@ -26,10 +26,10 @@ time is set mostly by the storage the files come from, so it is given apart, in 
   spread repeated runs by up to 2x, most of all for the 30B models whose weights stream from host memory, so it was
   replaced by this one. The spread column gives the fastest and slowest of the three runs of each cell.
 - **3 runs per cell, the median kept.** The three outputs of every cell are byte-identical (deterministic).
-- **Short requests** — the release gate's: 32 new tokens for language models, 8 steps at the sizes given for images, 2-4
+- **Short requests** - the release gate's: 32 new tokens for language models, 8 steps at the sizes given for images, 2-4
   steps for video. They measure the engine at the floor of a request; a longer request moves every number.
 - **Measured**: *run* = the time after the weights are loaded (the command's end-to-end time minus the engine's own load
-  time: start-up, plan, generation, writing the output) — the engines differ here; *load* = the engine's load time, set
+  time: start-up, plan, generation, writing the output) - the engines differ here; *load* = the engine's load time, set
   by the storage; *first token* = time to the first generated token (language models); *tok/s* = decode rate;
   *peak* = the card's memory peak.
 

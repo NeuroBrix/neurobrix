@@ -104,7 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-download placement planning (`neurobrix plan` and `/v1/plan`) handles containers whose graph exceeds 1 GiB or is stored uncompressed above 64 MiB**: plan preview of a graph above 1 GiB (up to 2 GiB), or a remote stored graph above 64 MiB, now works by streaming component members in bounded chunks and releasing each buffer after decoding, while still refusing graphs above 2 GiB.
 - **The routing alignment settings of mixture-of-experts models are shipped and listed in the census.**
 - **A component whose weights stream to the GPU is planned within the memory it is given, at the size it is loaded in**: the share of its weights kept on the card was sized for a two-block streaming window even when that share could not hold the weights outside its blocks, which then cross the card one at a time beside a block, so the plan could exceed the card by its own figures; a model stored in float32 and run in float16 had its window counted at twice its loaded size. A re-plan after an out-of-memory that moves to a plan loading components one phase at a time reloads only what that phase holds, and a strategy already set aside in the run no longer stops the planner from trying one guidance branch per pass; a component made of a single block is counted once, two such components held together leave room for each other's streaming window, a mixture-of-experts component that can run with its experts cached on the GPU is no longer turned away for a window of whole blocks it does not stream while one that cannot is counted at that window (planned within the memory it is given, or refused by name, instead of running out of memory with nothing kept on the card), a component whose streaming window is wider than the memory left to it once the KV cache and the components held beside it are counted is no longer planned with nothing of it on the card: the planner moves to the next plan, or refuses by name when none is left, and a re-plan that runs one guidance branch per pass runs the interrupted step that way. A plan made before the download (`neurobrix plan`, `/v1/plan`) counts that window at the size it is loaded in as well, as the run does.
-- **A run that accepted a slow plan is never refused while a slower plan can run it**: on a GPU another program held all but a few hundred MB of, the plan chosen for the free memory streamed a component's weights to the card but counted only its working memory, not the largest piece it moves at once (a 1.1 GB embedding table), and ran out of memory; and a run that ran out of memory stopped when the re-plan gave the same plan again. A plan now counts the largest piece it moves onto the card, and with `--accept-slow` a run that runs out of memory steps down to the next slower plan each time — streamed, CPU offload, then the CPU on the PyTorch engine — instead of stopping. Without it the run stops as before and says that `--accept-slow` lets it continue; a slower plan chosen mid-run asks the same slow-plan consent as a planned one. A slow-plan consent given with a request to a running server (`--accept-slow` on `run` or `chat`, or the HTTP consent header or field) now counts for that request's descent too, and for no other request, while a server started with `--accept-slow` consents for every request as before. A consent given to a server's pending slow plan covers that plan only while it stays loaded: a re-plan after an out-of-memory, a reload or an unload asks again, a consent sent while a re-plan replaces the plan covers that request alone and never the new plan, a server started with `--accept-slow` keeps its consent when it loads the model again after an Intel GPU refuses it, and every response the server's HTTP interface gives under a slow plan names it in the `X-NeuroBrix-Slow-Plan` header, streamed or not. When no plan of the Triton engine fits the memory free on the GPU (it computes on the GPU in every plan), a run on the default engine now asks the slow-plan consent for the CPU plan of the PyTorch engine, naming that engine (exit 75 without it, a structured answer from `serve`), and with it runs again under `--compiled`, saying so in one line, after giving the GPU back (the memory the Triton engine held on the GPU is released before the PyTorch engine starts, a run on the PyTorch engine never going through the tensor library to give anything back, so a GPU with little free memory no longer refuses the PyTorch engine its own start; the engine installs the tensor library that gives a GPU back this way); a run that asked for `--triton` is refused in one message, without a traceback, giving what the plan needs on the GPU against what is free and naming `--compiled`, instead of saying the model cannot run on this machine. A refusal never gives a negative usable figure: when what the run keeps aside exceeds what is free, it says what is free, what is kept aside and that nothing is usable. The same applies on a GPU nothing else uses, when a component does not fit it under the Triton engine even tiled (a video model at 720x1280 on a 16 GB GPU), as long as the PyTorch engine's CPU plan fits the host RAM. Every refusal for memory now opens with "No plan fits", gives what the plan needs against what is free (GPU or host RAM) and says what runs it, and never says the model cannot run on this machine; a run that runs out of GPU memory again after its re-plan says the same. The busy-GPU warning now names the plan that actually runs (`cpu_execution` when every component runs on the CPU), and is said once; the slow-plan warning gives its time estimate alone, and says the run may take a very long time only when it has no estimate. The PyTorch engine's CPU plan is also offered when the Triton engine runs out of GPU memory during a run and its re-plan finds no plan there, and is offered only when it fits the host RAM (a host RAM reading under the smallest step is too little, never "not measured"); a server request asked for the slow-plan consent mid-way whose GPU then fails to synchronise is answered with the server error naming both, not the consent alone.
+- **A run that accepted a slow plan is never refused while a slower plan can run it**: on a GPU another program held all but a few hundred MB of, the plan chosen for the free memory streamed a component's weights to the card but counted only its working memory, not the largest piece it moves at once (a 1.1 GB embedding table), and ran out of memory; and a run that ran out of memory stopped when the re-plan gave the same plan again. A plan now counts the largest piece it moves onto the card, and with `--accept-slow` a run that runs out of memory steps down to the next slower plan each time - streamed, CPU offload, then the CPU on the PyTorch engine - instead of stopping. Without it the run stops as before and says that `--accept-slow` lets it continue; a slower plan chosen mid-run asks the same slow-plan consent as a planned one. A slow-plan consent given with a request to a running server (`--accept-slow` on `run` or `chat`, or the HTTP consent header or field) now counts for that request's descent too, and for no other request, while a server started with `--accept-slow` consents for every request as before. A consent given to a server's pending slow plan covers that plan only while it stays loaded: a re-plan after an out-of-memory, a reload or an unload asks again, a consent sent while a re-plan replaces the plan covers that request alone and never the new plan, a server started with `--accept-slow` keeps its consent when it loads the model again after an Intel GPU refuses it, and every response the server's HTTP interface gives under a slow plan names it in the `X-NeuroBrix-Slow-Plan` header, streamed or not. When no plan of the Triton engine fits the memory free on the GPU (it computes on the GPU in every plan), a run on the default engine now asks the slow-plan consent for the CPU plan of the PyTorch engine, naming that engine (exit 75 without it, a structured answer from `serve`), and with it runs again under `--compiled`, saying so in one line, after giving the GPU back (the memory the Triton engine held on the GPU is released before the PyTorch engine starts, a run on the PyTorch engine never going through the tensor library to give anything back, so a GPU with little free memory no longer refuses the PyTorch engine its own start; the engine installs the tensor library that gives a GPU back this way); a run that asked for `--triton` is refused in one message, without a call stack, giving what the plan needs on the GPU against what is free and naming `--compiled`, instead of saying the model cannot run on this machine. A refusal never gives a negative usable figure: when what the run keeps aside exceeds what is free, it says what is free, what is kept aside and that nothing is usable. The same applies on a GPU nothing else uses, when a component does not fit it under the Triton engine even tiled (a video model at 720x1280 on a 16 GB GPU), as long as the PyTorch engine's CPU plan fits the host RAM. Every refusal for memory now opens with "No plan fits", gives what the plan needs against what is free (GPU or host RAM) and says what runs it, and never says the model cannot run on this machine; a run that runs out of GPU memory again after its re-plan says the same. The busy-GPU warning now names the plan that actually runs (`cpu_execution` when every component runs on the CPU), and is said once; the slow-plan warning gives its time estimate alone, and says the run may take a very long time only when it has no estimate. The PyTorch engine's CPU plan is also offered when the Triton engine runs out of GPU memory during a run and its re-plan finds no plan there, and is offered only when it fits the host RAM (a host RAM reading under the smallest step is too little, never "not measured"); a server request asked for the slow-plan consent mid-way whose GPU then fails to synchronise is answered with the server error naming both, not the consent alone.
 - **A warm server that re-plans after a device out-of-memory frees the card first**: the components a warm server keeps loaded between requests stayed on the card through the release before the re-plan, so the new plan was made against memory they still held. They are now released for the re-plan, and the server's warm or cold decision for the new plan applies afterwards (a refused re-plan leaves it as it was).
 - **A model whose weights stay in host memory runs on when the system refuses to page-lock them**: on the PyTorch engine, a plan that keeps a model's weights in host memory and copies them to the card as it runs stopped with a "cudaHostRegister ... failed" error when the system refused to page-lock them; the weights now stay in ordinary memory, with the same values, and the run goes on. A PyTorch build without CUDA no longer asks for page-locking at all.
 - **An image model plans at every size it supports**: planning some image sizes stopped with "activation profiling failed for component 'vae'" when no single operation of the decoder outgrew the card but its large additions were priced in place (Z-Image-Turbo at 1536x1536 on a 32 GB card, both engines). The decoder is now priced whole at those sizes and the plan is made.
@@ -125,13 +125,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RMS normalisation on the Triton engine rounds as the PyTorch engine does for a half-precision weight**: a weight the engine keeps in float32 for speed now rounds the normalised row to the precision the model declares for it, so a bf16 Llama-family model's first layers give the PyTorch engine's exact values. Requires the matching nbxtensor change.
 - **Constrained decoding works on Windows on ARM**: `pip install neurobrix` now installs the grammar engine there too (nbxgrammar 0.1.2 publishes a native Windows ARM64 wheel), and asks nbxgrammar 0.1.2 or later everywhere.
 - **`neurobrix autotune status` says what each memory class is served**: a Volta setting certified on a 16 GB card now serves a 32 GB card and the reverse (one chip, one clock), except for a key too large for the smaller card; the status counts what each class is served beside what each proved, and the catalogue reports follow.
-- **`neurobrix autotune certify` gives a failed key's memory back before the next key**: the failure's traceback kept the key's operands alive, so the release after it could not return them and the keys after it ran short of device memory.
+- **`neurobrix autotune certify` gives a failed key's memory back before the next key**: the failure's call stack kept the key's operands alive, so the release after it could not return them and the keys after it ran short of device memory.
 - **`neurobrix autotune certify` works on every GPU family**: on a profile no census table ships for (an RTX 40 card, for example) it stopped with "there is no census table"; it now certifies the keys your own `--triton` runs swept and kept on this machine, says how many and where, and marks those certificates as made from the local store. With nothing swept yet it says which run to do first.
 - **`neurobrix info --json` says which container versions this engine loads**: `supported_container_versions` (`min`, `max`), read from the range the loader checks, so a front end can offer to update an outdated model or the engine before loading anything.
 - **A MoE router that selects its experts on choice scores and cannot be fused is refused with the whole reason**: the refusal named only the dispatch the matcher could not bind; it now also says the router selects on choice scores, what marks them (the score function, the choice bias, the group geometry) and that only the choice-score matcher may fuse it, as GLM-4.7-Flash's 46 routers are.
 - **`neurobrix autotune certify` always reads the Triton engine's hardware profile and memory figures**: the certification proves the Triton engine's kernels, but it took the hardware profile and the process memory it prices each key against from whichever engine the machine would run by default, so on Windows (where the default engine is the PyTorch one) it read the PyTorch engine's. It now always reads the Triton engine's own.
 - **`neurobrix clean --store` removes the leftovers of a broken download, and `--cache` removes only the installed models it counts**: `--store` removed only the `.nbx` archives, leaving the partial download (`.nbx.part`) and an archive kept aside as unverified (`.nbx.unverified`); it now removes all three and says how many of each and their size. `--cache` removed every folder in the cache (another import's staging tree, the processors' folder) while stating the size of the models alone, and a symbolic link in the cache stopped it halfway; it now removes exactly the installed models it counts and names everything it keeps, with why. `clean` now refuses, deleting nothing, while an import is installing, downloading or checking an archive, or while `neurobrix serve` runs (for `--cache`), and looks again after you confirm: what started or changed while the prompt waited is seen, and only what is unchanged is removed. A model is renamed aside before it is deleted, so a delete that fails never leaves half a model under its name; what could not be removed is named, and the next `clean` finishes it.
-- **`neurobrix clean` has `--dry-run` and `--json`**: `--dry-run` says what would be deleted, with sizes, and deletes nothing (nor creates anything); `--json` (with `-y` or `--dry-run`) prints one record of what was, or would be, removed, what was kept and why, and what failed — an error (a missing home, a file that cannot be removed) is a record too, with a non-zero exit.
+- **`neurobrix clean` has `--dry-run` and `--json`**: `--dry-run` says what would be deleted, with sizes, and deletes nothing (nor creates anything); `--json` (with `-y` or `--dry-run`) prints one record of what was, or would be, removed, what was kept and why, and what failed - an error (a missing home, a file that cannot be removed) is a record too, with a non-zero exit.
 - **`neurobrix setup` shows the commands it runs as they can be pasted**: an argument holding a space (a path under a folder with a space in its name, a version marker) was printed unquoted, so the printed line ran something else when pasted; the command lines `setup` prints and the errors it raises are now quoted for the shell of the machine: cmd and PowerShell quoting on Windows, POSIX quoting elsewhere.
 - **A container of an older format is refused with the engine's real version and a command that works**: the refusal said "NeuroBrix 0.7.0 requires ..." whatever version was running, and told to run `neurobrix import <org>/<model>`. It now names the running version and, for a model installed from the hub, gives its exact commands (`neurobrix remove acme/Model && neurobrix import acme/Model`); when the hub name is not known it names the model to remove and says to import it again from the hub.
 - **An import stopped after its download finished does not download again**: when `neurobrix import` was stopped while it checked or extracted a finished archive, the next run downloaded the whole container again from zero. It now checks the archive already in the store and, when its sha256 is the hub's, extracts it with no byte downloaded again; an older archive left there by a previous import (the hub keeps the file name across versions) is replaced by a fresh download.
@@ -185,13 +185,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pinned `nbxtensor==0.1.16` (Windows WDDM device-level NVML context memory delta and Triton-free imports on the `--compiled` / PyTorch path).
 - **Windows WDDM `ProfileFactMissing: runtime_context_mb` (`{pytorch,triton}/prism/autodetect.py`)**: `runtime_card_facts()` now delegates to `nbxtensor.backend.process_memory.measure_runtime_context()`, populating both `runtime_total_mb` and `runtime_context_mb` on Windows WDDM GPUs (such as GeForce RTX 4070) where NVML reports per-process `usedGpuMemory` as `N/A`, while preserving exact per-process NVML on Linux/TCC.
 - **`neurobrix serve --compiled` without `triton` / `triton-windows` installed**: hardware profiling (`launch_profile` / `chunk_rule` / `DeviceAllocator`) and serving daemon / KV host tier (`KVTier` / `HostPages`) now run cleanly on `--compiled` without requiring `triton`.
-- **Clean platform check (`neurobrix setup`, `neurobrix doctor`)**: on a machine the local engine does not run on, both commands now exit non-zero cleanly without a traceback, with one plain message; updated `README.md` and `docs/getting-started/installation.md` with `neurobrix setup` and macOS notes.
+- **Clean platform check (`neurobrix setup`, `neurobrix doctor`)**: on a machine the local engine does not run on, both commands now exit non-zero cleanly without a call stack, with one plain message; updated `README.md` and `docs/getting-started/installation.md` with `neurobrix setup` and macOS notes.
 
 ## [0.7.8] - 2026-12-02
 ### Fixed
 - Pinned `nbxtensor==0.1.15` (explicit Windows `triton-windows>=3.5.0` error hints on floor and `PTXASError` import failures).
 - **Windows default engine (`core/runtime/engines.py`)**: default to `--compiled` (PyTorch) on Windows (`win32`) to match Windows packaging while keeping `--triton` as the default on Linux and macOS; explicit engine flags always win.
-- **Uncertified profiles never refused on `--triton` or `--compiled` conv3d (`{triton,pytorch}/prism/memory_budget.py`, `{triton,pytorch}/prism/op_workspace.py`)**: when an uncertified NVIDIA profile (`ada`, `turing`, `blackwell`, `blackwell_consumer`) omits `memory.deferred_drain_cliff_bytes` or `memory.compiled_conv3d_workspace_*`, Prism runs on the uncertified path (0 retained drain cliff with immediate drain — slower until measured — and 0 extra conv3d workspace when both conv3d keys are absent, logged once per profile; half-stated conv3d workspace profiles remain refused) instead of refusing the card.
+- **Uncertified profiles never refused on `--triton` or `--compiled` conv3d (`{triton,pytorch}/prism/memory_budget.py`, `{triton,pytorch}/prism/op_workspace.py`)**: when an uncertified NVIDIA profile (`ada`, `turing`, `blackwell`, `blackwell_consumer`) omits `memory.deferred_drain_cliff_bytes` or `memory.compiled_conv3d_workspace_*`, Prism runs on the uncertified path (0 retained drain cliff with immediate drain - slower until measured - and 0 extra conv3d workspace when both conv3d keys are absent, logged once per profile; half-stated conv3d workspace profiles remain refused) instead of refusing the card.
 - **`neurobrix doctor` CUDA compatibility clarity (`cli/commands/doctor.py`, `core/runtime/setup_resolver.py`)**: accurately distinguish PTX compatibility (`runs via sm_XX+PTX` for `+PTX`/`compute_XX` tokens) from same-major binary compatibility (`runs via sm_XX binary`), treat architecture-specific `a`-suffix tokens (`sm_90a`, `sm_100a`) as exact-arch only, and keep exact install remedies for truly unsupported architectures.
 - **NVIDIA vendor profile docs (`config/vendors/nvidia/{ada,turing,blackwell,blackwell_consumer}.yml`)**: updated header notes to reflect that `autotune.buckets` is supplied by the merged `nbxtensor` library half and uncertified keys run.
 
@@ -387,7 +387,7 @@ video models that decode their frames in a stream run under the Triton engine ag
   architecture, the engine now names the device it could not place, instead of failing later on a profile called
   "None".
 - **A hub that does not answer is said by name.** `neurobrix import` and `neurobrix hub` print the hub's address, why
-  it did not answer (no connection, an HTTP error, a reply that is not JSON) and what to do, then exit 1: no traceback,
+  it did not answer (no connection, an HTTP error, a reply that is not JSON) and what to do, then exit 1: no call stack,
   and no download tried from another source.
 
 ## [0.6.15] - 2026-11-13
@@ -579,11 +579,11 @@ cards, a dense model split over two cards, and a model streamed layer by layer o
   tensors from card to card, through nbxtensor 0.1.3's expandable pool.
 
 - **A model streamed layer by layer on a small card answers right.** TinyLlama on a 1 600 MB card, Triton engine: a
-  replayed run mirrors exactly what its recorded run moved — the positions and the attention calls — so every layer's
+  replayed run mirrors exactly what its recorded run moved - the positions and the attention calls - so every layer's
   keys and values land in their own place.
 
 - **The engine's messages speak of building containers.** A refusal or an error that named how a container was made
-  says "build" where it used another word — "its build-time value", "a container built for --mode image", "rebuild its
+  says "build" where it used another word - "its build-time value", "a container built for --mode image", "rebuild its
   container": 77 messages reworded. No behaviour changes; a script that matched the old text of a message must follow.
 
 ## [0.6.7] - 2026-11-11
@@ -610,10 +610,10 @@ tables on the card it names.
 ### Changed
 - **A long prompt sent to `neurobrix serve` is read several times faster on the PyTorch engine.** The daemon takes the
   largest slice of the prompt its memory plan holds without giving up anything it keeps on the GPU (128 tokens a slice
-  in 0.6.5). The working memory a slice needs — it grows with the slice and with everything already cached — is one
+  in 0.6.5). The working memory a slice needs - it grows with the slice and with everything already cached - is one
   reserve the plan states and the engine keeps to, and the plan chooses the slice with it. Measured on two V100-32GB
   with Qwen3-Coder-30B-A3B: a 19 931-token prompt answered in 42 s instead of 322 s, a 79 931-token one in 9 min instead
-  of 39 min, same answers. Starting the daemon takes up to six more planning passes — about four minutes for that model.
+  of 39 min, same answers. Starting the daemon takes up to six more planning passes - about four minutes for that model.
 - **A prompt longer than the GPU's cache is read faster**: the part of a long prompt beyond the card's cache passes back
   through the GPU block by block (same result), within the reserve above. On the 79 931-token turn measured on two
   V100-32GB this takes off the CPU about half of each chunk past the card's 65 664 positions.
@@ -645,7 +645,7 @@ tables on the card it names.
 - **NeuroBrix holds memory only on the GPUs its plan uses.** On a machine with several GPUs, a run's contexts and memory
   sit on the plan's cards alone, on both engines (about 300 MB left free on every other GPU; 306 MB on a V100 with the
   PyTorch engine): synchronisations name the plan's devices; the runtime's growth is read on the profile's cards; what
-  crosses GPUs — a model's intermediate states — passes through host memory (since PyTorch 2.10, a tensor copied from
+  crosses GPUs - a model's intermediate states - passes through host memory (since PyTorch 2.10, a tensor copied from
   one GPU to another initialises every visible GPU); the memory planner reads the driver's own tool; the weight loader
   prepares its uploads on the GPU written; and, without `--hardware`, the look NeuroBrix takes at the machine's GPUs at
   every launch touches none of them (what the runtime sees and takes on each GPU is read once, in a separate short
@@ -654,7 +654,7 @@ tables on the card it names.
   visible, a model planned on one on 1 (2). Results unchanged; a long prompt on a model split across two GPUs reads
   about 8 % slower (45.6 s against 42.3 s for 19 931 tokens), decoding is unchanged.
 - **`neurobrix serve` plans memory for the request it will get**, by the same rule as `neurobrix run`: one item per
-  request, doubled only where the model's guidance is in force, in the dtype the container declares — a chat model for
+  request, doubled only where the model's guidance is in force, in the dtype the container declares - a chat model for
   one prompt, an upscaler for one image.
 - **The memory plan reserves the projection onto the vocabulary for the last token only**, as both engines compute it:
   1.2 MB less per prompt token for a 151 936-token vocabulary, so a long prompt given to `serve` or `run` keeps the
@@ -663,9 +663,9 @@ tables on the card it names.
 - **A chat model's output layer is counted once in the memory plan** on the PyTorch engine, as the engine holds it: a
   sixth of 0.6.5's reservation for a 151 936-token vocabulary.
 - **A model has one name everywhere, and every message says it.** After `neurobrix import`, `run --model` with another
-  name that leads to the installed model — its folder name, or the name typed at `import` when the hub records the model
+  name that leads to the installed model - its folder name, or the name typed at `import` when the hub records the model
   under another one (`Efficient-Large-Model/Sana_1600M_1024px_MultiLing` is
-  `Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers`) — answers with one message naming the name to use. The
+  `Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers`) - answers with one message naming the name to use. The
   "installed models" list prints the names `--model` accepts, and `import` says when the hub's name is not the one
   typed. Every model name in the documentation's commands is the name `run` accepts (the benchmark's commands, the
   guides' serving and removal examples, the upscaler table, and `neurobrix remove --help`).
@@ -723,7 +723,7 @@ tables on the card it names.
   card's cache into host memory and is answered: 39 minutes on two V100-32GB (625 chunks, the host's share of the
   attention included).
 - **A mixture-of-experts language model on two cards runs at the cards' speed, served or run**: on two V100-32GB the
-  plan holds the routed experts on both cards — Qwen3-Coder-30B-A3B decodes at 0.33 s a token through `run` (6.7 s a
+  plan holds the routed experts on both cards - Qwen3-Coder-30B-A3B decodes at 0.33 s a token through `run` (6.7 s a
   token with every block streamed from host memory). A served session keeps the model loaded between requests (a
   64-token answer: about 170 s -> 55 s), and its context cache is sized after the room the experts need (served: about
   31 s for 64 tokens; a served context of 65 664 tokens on two V100-32GB, with the experts on the cards). A hardware
@@ -775,19 +775,19 @@ tables on the card it names.
   on the server from the format the model's own chat template declares, and a thinking model's reasoning in
   `reasoning_content`), `/v1/completions`, `/v1/images/generations`, `/v1/audio/speech` and
   `/v1/audio/transcriptions`, each served when the loaded model's family has that flow. It is the same daemon as the
-  Unix socket — one model, one queue, one inference thread for both — so an OpenAI client and `neurobrix chat` share
+  Unix socket - one model, one queue, one inference thread for both - so an OpenAI client and `neurobrix chat` share
   the warm weights. A parameter the engine does not honour (`stop`, `logprobs`, `n` > 1, a forced `tool_choice`, ...)
   is refused by name in the OpenAI error object, never ignored; a request beyond `serving.http_max_queued` waiting
   ones gets 429; an address other than loopback needs `--api-key-file`; a port already taken is refused naming the
   process that holds it. `/v1/embeddings` answers that no installed family declares an embedding output.
   Constrained decoding (a forced `tool_choice`, `parallel_tool_calls: false`) and embeddings are served from 0.6.5.
 - **`neurobrix run --turns FILE`**: a JSON list of user messages played as one chat session through the same session
-  code the daemon runs, each answer printed with the tokens its turn matched and prefilled — a multi-turn
+  code the daemon runs, each answer printed with the tokens its turn matched and prefilled - a multi-turn
   conversation validated through the entry point.
 
 ### Changed
-- **A model has one name, its hub name** (`<org>/<name>`): `neurobrix import` records it beside the installed model —
-  also when the model is already installed, without downloading — and `--model` (`run`, `serve`, `upscale`), `remove`,
+- **A model has one name, its hub name** (`<org>/<name>`): `neurobrix import` records it beside the installed model -
+  also when the model is already installed, without downloading - and `--model` (`run`, `serve`, `upscale`), `remove`,
   `neurobrix list` and the HTTP API use it. For a model whose name is recorded, the short directory name is refused,
   naming the hub name; there is no second name. A model installed before 0.6.3 keeps its directory name until `neurobrix
   import <org>/<name>` is run once for it, and `list` and every use say so in one line. `list --json` is schema 2:
@@ -797,21 +797,21 @@ tables on the card it names.
   ships beside the LICENSE (supported and funded by Neural Network Holding Ltd, commercial distribution by WizWorks OÜ).
 - **The PyTorch engine's memory reserve on a device whose runtime growth is measured is that measure**: where the
   compiled engine's growth during a run is a fact (measured for the model, or declared by the device's vendor file), it
-  is the one reserve the plan keeps — the fixed private reserve is not taken a second time, and a component may use the
+  is the one reserve the plan keeps - the fixed private reserve is not taken a second time, and a component may use the
   whole budget instead of a fixed 92 % of it. Devices without the fact are planned as before.
-- **A command prints what its user needs, and nothing else.** stdout carries the result only — the generated text, the
-  transcript, `SAVED: <path>`, the table — and stderr a few status lines: the engine in use, the run time, a line when a
+- **A command prints what its user needs, and nothing else.** stdout carries the result only - the generated text, the
+  transcript, `SAVED: <path>`, the table - and stderr a few status lines: the engine in use, the run time, a line when a
   first launch measures the machine once, a warning, an error in one line with its remedy. A successful `run` prints its
   2 or 3 lines of result (45 to 50 lines in 0.6.2); `import`, `hub`, `list`, `doctor`, `serve`, `chat` and `stop` print
   without banners, separators or an echo of the request, and `--help` lists the user's commands only (`--help -v` adds
-  the developer ones). The engine's developer lines — the plan, the loaders, the replay, the kernel directory, the
-  `[Timings]` and `[Peak]` lines — are shown with `-v` / `--verbose`, an error's full Python stack with `-vv`, both with
+  the developer ones). The engine's developer lines - the plan, the loaders, the replay, the kernel directory, the
+  `[Timings]` and `[Peak]` lines - are shown with `-v` / `--verbose`, an error's full Python stack with `-vv`, both with
   `NBX_LOG=debug`; `import neurobrix` and `import nbxtensor` stay silent and install no logging handler. A serving
   daemon's log keeps every line.
 - **`--json` prints its record on one line**; the content is unchanged.
 - **The CLI reference is generated from the command-line parser**: `docs/reference/cli.md` is written by
-  `tools/cli_reference.py` from `neurobrix`'s own parser — every command, the developer ones marked, every flag with its
-  default and help — and a test holds the page and the parser equal. The sampling order, what a command prints, the
+  `tools/cli_reference.py` from `neurobrix`'s own parser - every command, the developer ones marked, every flag with its
+  default and help - and a test holds the page and the parser equal. The sampling order, what a command prints, the
   storage layout and the debug variables are in `docs/cli_usage.md`.
 - **`python -m nbxtensor install-metal` reuses the pinned Metal wheels already installed** (131 MB) and says so in one
   line.
@@ -859,7 +859,7 @@ tables on the card it names.
   on a new machine (mochi-1-preview on an M4 Pro) completes at its first launch. In `neurobrix serve` such a request is
   answered with the named refusal and the daemon stays loaded (its re-plan comes in 0.6.5).
 - **A laptop whose GPU no backend drives runs on its CPU**: the first launch reads the machine with what the operating
-  system ships — the PCI bus on Linux, Win32_VideoController on Windows, no vendor tool — and names each GPU with its
+  system ships - the PCI bus on Linux, Win32_VideoController on Windows, no vendor tool - and names each GPU with its
   platform and whether it is integrated. An Intel GPU a backend can drive (Lunar Lake, Meteor Lake, Arrow Lake, Panther
   Lake, Arc, Data Center Max, through Level Zero) is described as the device states it; an integrated one as unified
   memory, planned as one pool with the host the way Apple chips are. Any other GPU (Tiger Lake, Alder Lake, Raptor Lake;
@@ -909,9 +909,9 @@ tables on the card it names.
   model whose plan loads it on demand (a lazy or streamed plan) holds one load at a time, request after request, on a 16
   GB card as on a 32 GB one (deepseek-moe-16b-chat).
 - **Cold serving / `run --turns`: the fp32 constants stay fp32 after a reload** (Triton engine). A component whose
-  weights are released after a request and loaded again — every request after the first on a cold-serving plan (a lazy
+  weights are released after a request and loaded again - every request after the first on a cold-serving plan (a lazy
   or streamed plan in `neurobrix serve`), each turn after the first of `run --turns`, any second request on one executor
-  — binds the constants its plan holds in fp32 (normalisation weights) in fp32 again, under the plan's own precision
+  - binds the constants its plan holds in fp32 (normalisation weights) in fp32 again, under the plan's own precision
   contract, so every call reads them as they are and a replayed decode finds its slots (TinyLlama, the second turn of
   `run --turns`).
 - **The kernel census writes no lock file into the package**: the table's write lock is taken on its directory and
@@ -1003,9 +1003,9 @@ kept.
   overrides it); the census input records name the files they read relative to the engine's home (`home:`); the
   certified directory's proofs carry no host name (85 723 removed, and the certifier writes none).
 - **A first run on a busy storage reads serially**: at its first launch the engine measures how many parallel reads the
-  machine's model cache serves best; where no stable read rate is found (a storage another reader is using — a clean
+  machine's model cache serves best; where no stable read rate is found (a storage another reader is using - a clean
   container whose cache is a network mount), the run reads serially, its launch line says so ("io workers: 1 for this
-  run — ...; measured again at the next run"), and the profile keeps no count, so the next run measures again.
+  run - ...; measured again at the next run"), and the profile keeps no count, so the next run measures again.
 
 ## [0.6.0] - 2026-11-07
 
