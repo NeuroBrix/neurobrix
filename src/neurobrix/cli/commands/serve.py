@@ -288,6 +288,8 @@ def accel_runtime_kwargs_from(obj) -> dict:
         out["speculative"] = spec
     if qw != "none":
         out["quantize_weights"] = qw
+    if bool(getattr(obj, "drop_original_weights", False)):
+        out["drop_original_weights"] = True
     return out
 
 

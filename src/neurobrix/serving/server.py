@@ -193,6 +193,7 @@ class ServingDaemon:
         chunked_prefill_tokens: int = 0,
         speculative: str = "none",
         quantize_weights: str = "none",
+        drop_original_weights: bool = False,
     ):
         from neurobrix.core.state.price import validate_max_context, validate_ssd_stream_budget_mb
         max_context = validate_max_context(max_context)
@@ -212,6 +213,8 @@ class ServingDaemon:
             self._kv_runtime_kw["speculative"] = _spec
         if _qw != "none":
             self._kv_runtime_kw["quantize_weights"] = _qw
+        if bool(drop_original_weights):
+            self._kv_runtime_kw["drop_original_weights"] = True
         self._http = http
         self._engine = (engine if engine is not None
                         else self._build_engine(InferenceEngine, model_name, hardware_id, mode, max_context))

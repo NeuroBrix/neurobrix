@@ -52,7 +52,7 @@ class RuntimeExecutor:
     kv_tier = None      # the serving daemon's KV host tier (core/state/kv_tier.py), set by serving per instance
 
     def __init__(self, runtime_package: RuntimePackage, execution_plan: Any, mode: str = "compiled",
-                 keep_host_tier: bool = False, speculative: str = "none", quantize_weights: str = "none"):
+                 keep_host_tier: bool = False, speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False):
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
@@ -121,6 +121,7 @@ class RuntimeExecutor:
         self.chunked_prefill_tokens = 0
         self.speculative = str(speculative or "none")
         self.quantize_weights = str(quantize_weights or "none")
+        self.drop_original_weights = bool(drop_original_weights)
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
@@ -306,6 +307,7 @@ class RuntimeExecutor:
         bound_to_imposed_rung(self.plan, declared=configure_memory_fraction(self.plan))
         for _ge in self.executors.values():
             _ge.quantize_weights = str(getattr(self, "quantize_weights", "none") or "none")
+            _ge.drop_original_weights = bool(getattr(self, "drop_original_weights", False))
         self._setup_modules()
         self._setup_executors()
         self._init_strategy()
@@ -897,6 +899,7 @@ class RuntimeExecutor:
         # access at the first cross-device fused-MoE; D9 layer 2).
         executor._persistent = self._persistent_mode
         executor.quantize_weights = str(getattr(self, "quantize_weights", "none") or "none")
+        executor.drop_original_weights = bool(getattr(self, "drop_original_weights", False))
         return executor
 
     def _get_allocation(self, comp_name: str) -> Optional[Any]:
@@ -939,6 +942,7 @@ class RuntimeExecutor:
         qmode = str(getattr(self, "quantize_weights", "none") or "none")
         for comp_name, ge in self.executors.items():
             ge.quantize_weights = qmode
+            ge.drop_original_weights = bool(getattr(self, "drop_original_weights", False))
             alloc = self._get_allocation(comp_name)
             if alloc is not None:
                 allocations[comp_name] = self._allocation_entry(alloc)

@@ -124,7 +124,8 @@ class InferenceEngine:
                  defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0,
                  kv_quant: str = "none", hicache_l2_mb: int = 0,
                  hicache_l3_dir: Optional[str] = None, chunked_prefill_tokens: int = 0,
-                 speculative: str = "none", quantize_weights: str = "none"):
+                 speculative: str = "none", quantize_weights: str = "none",
+                 drop_original_weights: bool = False):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
         self.hardware_id = hardware_id
@@ -139,6 +140,7 @@ class InferenceEngine:
         from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
         self._speculative = validate_speculative_option(speculative)
         self._quantize_weights = validate_weight_quant_option(quantize_weights)
+        self._drop_original_weights = bool(drop_original_weights)
 
         self._pkg = None           # RuntimePackage (immutable)
         self._plan = None          # ExecutionPlan (immutable)
@@ -168,6 +170,7 @@ class InferenceEngine:
         executor.chunked_prefill_tokens = self._kv_opts["chunked_prefill_tokens"]
         executor.speculative = self._speculative
         executor.quantize_weights = self._quantize_weights
+        executor.drop_original_weights = self._drop_original_weights
         return executor
 
     def _plan_and_gate_slow(self, hw_profile, input_config):

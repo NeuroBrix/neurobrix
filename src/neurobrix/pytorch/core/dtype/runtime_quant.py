@@ -167,10 +167,17 @@ def quantize_tensor(
     )
 
 
+def _apply_group_hadamard(x: torch.Tensor, group_size: int) -> torch.Tensor:
+    """Apply orthonormal Walsh-Hadamard transform along the last dim of `x` in `group_size` blocks."""
+    orig_shape = x.shape
+    return walsh_hadamard_transform(x.reshape(-1, int(group_size))).reshape(orig_shape).to(dtype=x.dtype)
+
+
 def dequantize_tensor(
     qw: QuantizedWeight,
     *,
     out_dtype: Optional[torch.dtype] = None,
+    apply_hadamard: bool = True,
 ) -> torch.Tensor:
     """Restore a `QuantizedWeight` to `out_dtype` (or `qw.orig_dtype`)."""
     target_dtype = out_dtype if out_dtype is not None else qw.orig_dtype
@@ -182,15 +189,20 @@ def dequantize_tensor(
         lo = (qw.data & 0x0F).to(torch.int8) - 8
         hi = ((qw.data >> 4) & 0x0F).to(torch.int8) - 8
         unpacked = torch.stack((lo, hi), dim=-1).reshape(-1, qw.group_size).float() * qw.scale
-        if qw.hadamard:
+        if apply_hadamard and qw.hadamard:
             unpacked = walsh_hadamard_transform(unpacked)
         w = unpacked.reshape(qw.orig_shape).to(dtype=target_dtype)
     return w.t() if qw.pretransposed and w.ndim == 2 else w
 
 
-def _materialize_weight(weight: Union[torch.Tensor, QuantizedWeight], dtype: torch.dtype) -> torch.Tensor:
+def _materialize_weight(
+    weight: Union[torch.Tensor, QuantizedWeight],
+    dtype: torch.dtype,
+    *,
+    apply_hadamard: bool = True,
+) -> torch.Tensor:
     if isinstance(weight, QuantizedWeight):
-        return dequantize_tensor(weight, out_dtype=dtype)
+        return dequantize_tensor(weight, out_dtype=dtype, apply_hadamard=apply_hadamard)
     return weight.to(dtype=dtype) if weight.dtype != dtype else weight
 
 
@@ -199,14 +211,20 @@ def quantized_linear(
     weight: Union[torch.Tensor, QuantizedWeight],
     bias: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """Apply a linear projection using either a dense `torch.Tensor` or a `QuantizedWeight`."""
+    """Apply linear projection; for `hadamard` weights, rotate `x` instead of `W`."""
+    if isinstance(weight, QuantizedWeight) and weight.hadamard and not weight.pretransposed:
+        x = _apply_group_hadamard(x, weight.group_size)
+        return F.linear(x, _materialize_weight(weight, x.dtype, apply_hadamard=False), bias)
     return F.linear(x, _materialize_weight(weight, x.dtype), bias)
 
 
 def quantized_mm(a: torch.Tensor, b: Union[torch.Tensor, QuantizedWeight]) -> torch.Tensor:
-    """Fast-path `torch.mm` for dense tensors; dequantize `QuantizedWeight` on the fly."""
+    """Fast-path `torch.mm` for dense tensors; rotate activation `a` for pretransposed Hadamard `b`."""
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.mm(a, b)
+    if isinstance(b, QuantizedWeight) and b.hadamard and b.pretransposed and not isinstance(a, QuantizedWeight):
+        a_rot = _apply_group_hadamard(a, b.group_size)
+        return torch.ops.aten.mm(a_rot, _materialize_weight(b, a_rot.dtype, apply_hadamard=False))
     dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
     return torch.ops.aten.mm(_materialize_weight(a, dtype), _materialize_weight(b, dtype))
 
@@ -219,17 +237,23 @@ def quantized_addmm(
     beta: float = 1,
     alpha: float = 1,
 ) -> torch.Tensor:
-    """Fast-path `torch.addmm` for dense tensors; dequantize `QuantizedWeight` on the fly."""
+    """Fast-path `torch.addmm` for dense tensors; rotate activation `a` for pretransposed Hadamard `b`."""
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.addmm(bias, a, b, beta=beta, alpha=alpha)
+    if isinstance(b, QuantizedWeight) and b.hadamard and b.pretransposed and not isinstance(a, QuantizedWeight):
+        a_rot = _apply_group_hadamard(a, b.group_size)
+        return torch.ops.aten.addmm(bias, a_rot, _materialize_weight(b, a_rot.dtype, apply_hadamard=False), beta=beta, alpha=alpha)
     dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
     return torch.ops.aten.addmm(bias, _materialize_weight(a, dtype), _materialize_weight(b, dtype), beta=beta, alpha=alpha)
 
 
 def quantized_matmul(a: torch.Tensor, b: Union[torch.Tensor, QuantizedWeight]) -> torch.Tensor:
-    """Fast-path `torch.matmul` for dense tensors; dequantize `QuantizedWeight` on the fly."""
+    """Fast-path `torch.matmul` for dense tensors; rotate activation `a` for pretransposed Hadamard `b`."""
     if not isinstance(b, QuantizedWeight) and not isinstance(a, QuantizedWeight):
         return torch.ops.aten.matmul(a, b)
+    if isinstance(b, QuantizedWeight) and b.hadamard and b.pretransposed and not isinstance(a, QuantizedWeight):
+        a_rot = _apply_group_hadamard(a, b.group_size)
+        return torch.ops.aten.matmul(a_rot, _materialize_weight(b, a_rot.dtype, apply_hadamard=False))
     dtype = a.dtype if isinstance(a, torch.Tensor) else b.dtype
     return torch.ops.aten.matmul(_materialize_weight(a, dtype), _materialize_weight(b, dtype))
 
