@@ -97,7 +97,7 @@ def advise_nocache_fd(fd: int) -> bool:
     return False
 
 
-_MS_INVALIDATE = 0x0002
+_MS_INVALIDATE = getattr(mmap, "MS_INVALIDATE", 2)
 _PROT_READ = getattr(mmap, "PROT_READ", 1)
 _MAP_SHARED = getattr(mmap, "MAP_SHARED", 1)
 

@@ -42,8 +42,7 @@ from neurobrix.pytorch.prism.per_card_kv import (
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.pytorch.prism import load_ceiling, slow_plan as SP
-from neurobrix.pytorch.prism.disk_stream_plan import resolve_flow_read_budget, validate_ssd_stream_budget_mb
+from neurobrix.pytorch.prism import disk_stream_plan as _dsp, load_ceiling, slow_plan as SP
 from neurobrix.pytorch.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from neurobrix.core.host_memory import MemoryState, memory_state
 from neurobrix.pytorch.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -889,7 +888,7 @@ class PrismSolver:
         # `memory_budget.budget_mb`) already hedges, 909 MB of Apple silicon's pool and 819 MB of a V100-16GB taken from
         # every plan (Apple silicon, 2026-10-25 18:10: 17 277 where the device declares 18 186). The budget is the pool's
         # declared figure less MEASURED facts (the owner, 15:16); the coefficient is gone.
-        self.overhead_factor, self.ssd_stream_budget_mb = overhead_factor, validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
+        self.overhead_factor, self.ssd_stream_budget_mb = overhead_factor, _dsp.validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
         # Driver/library overhead reserve. Value + empirical derivation:
         # PRISM_DEFAULTS["oom_reserve_mb"] (config/system.py). Where it is READ today (2026-09-24):
         # the single-GPU KV-cache budget in the post-scoring check, and `_margin_mb` (the margin a
@@ -8865,7 +8864,7 @@ class PrismSolver:
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
             _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
-            flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = resolve_flow_read_budget(
+            flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = _dsp.resolve_flow_read_budget(
                 _read, sizes_by_comp, is_block_key, _avail_flow, ssd_stream_budget_mb=self.ssd_stream_budget_mb
             )
             if segment_budget <= 0:
@@ -9706,7 +9705,11 @@ class PrismSolver:
             loading_mode = "lazy"
 
         # Determine primary dtype
-        primary_dtype = "float32" if "float32" in comp_dtypes.values() else "float16"
+        primary_dtype = "float16"
+        for dt in comp_dtypes.values():
+            if dt == "float32":
+                primary_dtype = "float32"
+                break
 
         return ExecutionPlan(
             components=components,
@@ -9722,8 +9725,7 @@ class PrismSolver:
                 dict(getattr(self, "_time_estimates", {}) or {}).get(strategy)),
             time_estimates=dict(getattr(self, "_time_estimates", {}) or {}),
             cpu_ram_mb=profile.cpu.ram_mb if profile.cpu else 0,
-            refused_devices=list(getattr(profile, "refused_devices", None) or []),
-            disk_stream_tensors=dict(getattr(self, "_layer_stream_disk_tensors", None) or {}),
+            refused_devices=list(getattr(profile, "refused_devices", None) or []), disk_stream_tensors=dict(getattr(self, "_layer_stream_disk_tensors", None) or {}),
         )
 
     # =========================================================================

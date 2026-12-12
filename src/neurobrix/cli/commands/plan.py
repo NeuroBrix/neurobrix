@@ -106,8 +106,9 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         batch_size=overrides.get("batch_size"),
         speaker=overrides.get("speaker"),
         mode=overrides.get("mode"),
-        no_resolution_binning=bool(overrides.get("no_resolution_binning", False)),
+        no_resolution_binning=bool(overrides.get("no_resolution_binning", "ssd_stream_budget_mb", False)),
         scoring=overrides.get("scoring"),
+        ssd_stream_budget_mb=int(overrides.get("ssd_stream_budget_mb", 0) or 0),
     )
 
 

@@ -74,6 +74,7 @@ def _add_serve_tuning_flags(serve_parser):
                               help='Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings)')
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(serve_parser)
+    _add_ssd_stream_argument(serve_parser)
 
 
 def _add_chat_serving_flags(chat_parser):
@@ -268,6 +269,7 @@ def _add_plan_subparser(subparsers):
     add_engine_flags(p)
     from neurobrix.cli.slow_consent import add_accept_slow_argument
     add_accept_slow_argument(p)   # the engine switch's consent, as `run` asks it
+    _add_ssd_stream_argument(p)
     p.add_argument('--height', type=int, default=None, help='Planned output height in pixels')
     p.add_argument('--width', type=int, default=None, help='Planned output width in pixels')
     p.add_argument('--steps', type=int, default=None, help='Planned denoising/inference steps')
