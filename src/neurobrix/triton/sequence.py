@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from .fusion_store import apply_fusion_store_passes, fuse_swiglu_ops as _store_fuse_swiglu_ops
+from .fusion_store import apply_sequence_fusion_passes, fuse_swiglu_ops as _store_fuse_swiglu_ops
 
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
@@ -523,15 +523,8 @@ class TritonSequence(SequenceSteps):
         # CompiledSequence Phase -0.38.
         self._apply_cse_plan(tensors, exec_order)
 
-        # Phase -0.3: Fuse SwiGLU (silu + mul) into custom::swiglu_fused.
-        # Collapses 2 elem ops → 1 kernel launch, and the fused kernel reads
-        # gate/up once each + writes output once (vs silu writing intermediate
-        # + mul reading/writing). Saves ~22 ops/step for Llama-style FFNs.
-        # NBX_DISABLE_SWIGLU_FUSION=1 — diagnostic gate to isolate fused-swiglu
-        # numerical divergence (custom::swiglu_fused fp32-intermediate vs the
-        # unfused silu→fp16-store→mul chain the op-by-op path runs).
-        apply_sequence_fusion_passes(
-            self.dag, tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids, self._fuse_swiglu_ops)
+        # Phase -0.3: Triton Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm).
+        apply_sequence_fusion_passes(self.dag, tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
 
         # Phase -0.28: fusion_vertical lowering (optim Phase 3) — fold
         # planner-annotated matmul+unary-epilogue groups into

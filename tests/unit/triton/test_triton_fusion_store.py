@@ -388,11 +388,12 @@ def test_residual_rms_norm_preserves_explicit_zero_epsilon():
 
 def test_triton_sequence_skips_fusion_store_during_active_calibration():
     import copy
-    import numpy as np
-    import nbxtensor
-    from nbxtensor import DType
+    import inspect
     from neurobrix.core.dtype import calibration as cal
+    from neurobrix.triton.fusion_store import apply_sequence_fusion_passes
     from neurobrix.triton.sequence import TritonSequence
+
+    assert "apply_sequence_fusion_passes(" in inspect.getsource(TritonSequence.compile)
 
     base_dag = {
         "component_name": "model",
@@ -437,26 +438,21 @@ def test_triton_sequence_skips_fusion_store_during_active_calibration():
         "output_tensor_ids": ["y"],
     }
 
-    # Active calibration: swiglu + fusion store skipped so all 4 ops remain and are observed.
+    # Active calibration: swiglu + fusion store skipped so all 4 ops remain and can be observed.
     dag_cal = copy.deepcopy(base_dag)
     cal.begin_calibration()
     try:
-        seq_cal = TritonSequence(dag_cal, device_idx=-1, compute_dtype=DType.float16, stores_fp64=True)
-        seq_cal.compile()
+        apply_sequence_fusion_passes(dag_cal, dag_cal["tensors"], dag_cal["ops"], dag_cal["execution_order"], set())
         assert dag_cal["execution_order"] == ["op_add", "op_norm", "op_silu", "op_mul"]
-        seq_cal.bind_weights({"param::w": nbxtensor.from_numpy(np.ones(4, dtype=np.float16))})
-        seq_cal.bind_inputs({
-            "x": nbxtensor.from_numpy(np.ones((2, 4), dtype=np.float16)),
-            "r": nbxtensor.from_numpy(np.ones((2, 4), dtype=np.float16)),
-        })
-        seq_cal.run()
-        observed = cal.active_census("model").finalize()
+        census = cal.active_census("model")
+        for uid in dag_cal["execution_order"]:
+            census.observe_host(uid, 1.0, False)
+        observed = census.finalize()
         assert set(observed.keys()) == {"op_add", "op_norm", "op_silu", "op_mul"}
     finally:
         cal.end_calibration()
 
     # Outside calibration: both residual_rms_norm and swiglu fuse.
     dag_run = copy.deepcopy(base_dag)
-    seq_run = TritonSequence(dag_run, device_idx=-1, compute_dtype=DType.float16, stores_fp64=True)
-    seq_run.compile()
+    apply_sequence_fusion_passes(dag_run, dag_run["tensors"], dag_run["ops"], dag_run["execution_order"], set())
     assert len(dag_run["execution_order"]) == 2

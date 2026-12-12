@@ -523,13 +523,16 @@ def apply_sequence_fusion_passes(
     tensors: Dict[str, Any],
     ops_by_uid: Dict[str, Any],
     exec_order: List[str],
-    fp32_op_uids: Optional[Set[str]] = None,
-    fuse_swiglu_fn: Optional[Callable[..., Any]] = None,
+    fp32_op_uids: Optional[Set[str]],
 ) -> None:
-    """Run Triton sequence fusion passes unless a calibration census is active."""
+    """Run Triton sequence fusion passes (SwiGLU + fusion store) unless a calibration census is active.
+
+    NBX_DISABLE_SWIGLU_FUSION=1 is the diagnostic gate to isolate fused SwiGLU
+    from the unfused silu -> fp16-store -> mul chain.
+    """
     from neurobrix.core.dtype import calibration as _cal
     if _cal.active_census(dag.get("component_name")) is not None:
         return
-    if fuse_swiglu_fn is not None and os.environ.get("NBX_DISABLE_SWIGLU_FUSION") != "1":
-        fuse_swiglu_fn(tensors, ops_by_uid, exec_order, fp32_op_uids)
-    return apply_fusion_store_passes(tensors, ops_by_uid, exec_order, fp32_op_uids)
+    if os.environ.get("NBX_DISABLE_SWIGLU_FUSION") != "1":
+        fuse_swiglu_ops(tensors, ops_by_uid, exec_order, fp32_op_uids)
+    apply_fusion_store_passes(tensors, ops_by_uid, exec_order, fp32_op_uids)
