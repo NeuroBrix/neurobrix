@@ -374,3 +374,20 @@ def test_vlm_shared_steps_disk_stream_embed_ref_and_logits(tmp_path: Path, monke
     logits = vlm._compute_logits(hidden, ref, "embed_weight_tied", None)
     assert logits.shape == (1, 1, 4)
     np.testing.assert_allclose(logits.numpy()[0], np.ones((1, 4), dtype=np.float32) @ emb.T)
+
+def test_read_mapped_tensor_transfers_to_named_device_not_dtype_noop(tmp_path: Path, monkeypatch):
+    import neurobrix.triton.mapped_pages as mp_mod
+
+    shard = tmp_path / "model.safetensors"
+    arr = np.arange(8, dtype=np.float32).reshape(2, 4)
+    offsets = _write_safetensors(shard, {"w": ("F32", (2, 4), arr.tobytes())})
+    maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
+
+    seen = []
+    def fake_to_named_device(tensor, dev_str):
+        seen.append((str(tensor.device), dev_str, tensor.shape))
+        return tensor
+
+    monkeypatch.setattr(mp_mod, "to_named_device", fake_to_named_device)
+    read_mapped_tensor(maps, str(shard), offsets["w"], (2, 4), "F32", device="cuda:0")
+    assert seen == [("cpu:0", "cuda:0", (2, 4))]

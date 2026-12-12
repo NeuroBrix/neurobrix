@@ -12,6 +12,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import numpy as np
 
 import nbxtensor
+from nbxtensor.backend.device_names import to_named_device
 from nbxtensor.io import SF_DTYPE_INFO
 from neurobrix.triton.mapped_pages import ShardMaps, can_drop_pages, read_mapped_tensor
 
@@ -49,7 +50,7 @@ def stream_embedding_rows(
         )
     if not rows:
         empty = nbxtensor.from_numpy(np.empty((0, hidden_dim), dtype=np.float32), device="cpu").to(dtype=info[1])
-        return empty if dev_str.startswith("cpu") else empty.to(dev_str)
+        return empty if dev_str.startswith("cpu") else to_named_device(empty, dev_str)
     return nbxtensor.cat(rows, dim=0) if len(rows) > 1 else rows[0]
 
 
