@@ -95,6 +95,27 @@ def _exceeds(value: Optional[float], bound: float) -> bool:
     return value is not None and math.isfinite(value) and value > bound
 
 
+def has_floating_output(output_tensor_ids: Any, tensors: Dict[str, Any]) -> bool:
+    """Return True unless every output tensor is known to have a non-floating dtype.
+
+    Fail closed (True) when tensor metadata or dtype is absent so unobserved ops
+    without metadata remain conservative fp32.
+    """
+    if not output_tensor_ids or not tensors:
+        return True
+    for tid in output_tensor_ids:
+        meta = tensors.get(tid)
+        if not isinstance(meta, dict):
+            return True
+        dtype = meta.get("dtype")
+        if not dtype:
+            return True
+        norm = str(dtype).lower().replace("torch.", "")
+        if "float" in norm or "complex" in norm:
+            return True
+    return False
+
+
 def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
                              bound: float) -> FrozenSet[str]:
     """op_uids to compute AND store in fp32 under the contract.
@@ -103,9 +124,11 @@ def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
     producer's recorded magnitude exceeds the bound; a metadata op with an
     over-range input passes that state to its outputs even when it was not
     itself recorded. A compute op is pinned when its own output exceeds the
-    bound or when any input it reads is over range (casting that input to
-    the compute dtype would overflow before the op even runs)."""
+    bound, when any input it reads is over range (casting that input to
+    the compute dtype would overflow before the op even runs), or when a
+    floating/unknown-dtype compute op has no observation in max_abs."""
     ops = dag.get("ops") or {}
+    tensors = dag.get("tensors") or {}
     order = dag.get("execution_order") or list(ops)
     over: set = set()
     pinned: set = set()
@@ -117,7 +140,7 @@ def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
         outs = op.get("output_tensor_ids") or []
         ins = op.get("input_tensor_ids") or []
         reads_over = any(t in over for t in ins)
-        unobserved = uid not in max_abs
+        unobserved = uid not in max_abs and has_floating_output(outs, tensors)
         own = _exceeds(max_abs.get(uid), bound)
         if own or (reads_over and not pinnable(op_type)):
             over.update(outs)

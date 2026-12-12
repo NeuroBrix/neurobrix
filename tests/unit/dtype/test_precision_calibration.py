@@ -145,3 +145,22 @@ def test_bind_freezes_the_signature_before_the_executor_rewrites_its_graph():
                                       passes=1, reference="conservative",
                                       graph_signature=census.signature)
     assert rec.graph_signature == frozen and rec.matches(_dag()) and not rec.matches(dag)
+
+
+def test_non_floating_unobserved_ops_are_not_pinned_conservative_fp32():
+    dag = {
+        "execution_order": ["aten.tril::0", "aten.add::0", "aten.mm::0"],
+        "tensors": {
+            "m": {"dtype": "bool"},
+            "y": {"dtype": "float32"},
+        },
+        "ops": {
+            "aten.tril::0": {"op_type": "aten::tril", "input_tensor_ids": [], "output_tensor_ids": ["m"]},
+            "aten.add::0": {"op_type": "aten::add", "input_tensor_ids": ["x"], "output_tensor_ids": ["y"]},
+            "aten.mm::0": {"op_type": "aten::mm", "input_tensor_ids": ["y"], "output_tensor_ids": ["z"]},
+        },
+    }
+    pinned = cal.islands_from_calibration(dag, {"aten.add::0": 1.0}, bound=16376.0)
+    assert "aten.tril::0" not in pinned
+    assert "aten.add::0" not in pinned
+    assert "aten.mm::0" in pinned

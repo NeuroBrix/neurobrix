@@ -386,6 +386,9 @@ def apply_sequence_fusion_store(
     op_interceptors: Dict[str, Any],
 ) -> Dict[str, int]:
     """Apply the PyTorch Kernel Fusion Store to a ``CompiledSequence`` during ``compile()``."""
+    from neurobrix.core.dtype import calibration as _cal
+    if _cal.active_census(dag.get("component_name")) is not None:
+        return {"norm_cast": 0, "swiglu": 0, "geglu": 0, "residual_rms_norm": 0}
     counts = apply_pytorch_fusion_store(
         tensors,
         ops_metadata,

@@ -498,3 +498,75 @@ def test_norm_cast_excluded_op_types():
         excluded_op_types=frozenset({"aten::_to_copy"}),
     )
     assert counts["norm_cast"] == 0
+
+
+def test_compiled_sequence_skips_fusion_store_during_active_calibration():
+    import copy
+    import torch
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
+
+    base_dag = _make_base_dag(
+        ops={
+            "op_add": {
+                "op_type": "aten::add",
+                "input_tensor_ids": ["x", "r"],
+                "output_tensor_ids": ["h"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "r"}]},
+            },
+            "op_norm": {
+                "op_type": "custom::rms_norm",
+                "input_tensor_ids": ["h", "param::w"],
+                "output_tensor_ids": ["n"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "h"}, {"type": "tensor", "tensor_id": "param::w"}], "epsilon": 1e-6},
+            },
+            "op_silu": {
+                "op_type": "aten::silu",
+                "input_tensor_ids": ["n"],
+                "output_tensor_ids": ["s"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "n"}]},
+            },
+            "op_mul": {
+                "op_type": "aten::mul",
+                "input_tensor_ids": ["s", "n"],
+                "output_tensor_ids": ["y"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "s"}, {"type": "tensor", "tensor_id": "n"}]},
+            },
+        },
+        execution_order=["op_add", "op_norm", "op_silu", "op_mul"],
+        tensors={
+            "x": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "r": {"shape": [2, 4], "dtype": "float16", "is_input": True},
+            "param::w": {"shape": [4], "dtype": "float16", "is_weight": True},
+            "h": {"shape": [2, 4], "dtype": "float16"},
+            "n": {"shape": [2, 4], "dtype": "float16"},
+            "s": {"shape": [2, 4], "dtype": "float16"},
+            "y": {"shape": [2, 4], "dtype": "float16", "is_output": True},
+        },
+        input_ids=["x", "r"],
+        output_ids=["y"],
+    )
+    base_dag["component_name"] = "model"
+    weights = {"param::w": torch.ones(4, dtype=torch.float16)}
+
+    # Active calibration: fusion store skipped so all 4 constituent ops run and are observed.
+    dag_cal = copy.deepcopy(base_dag)
+    cal.begin_calibration()
+    try:
+        seq_cal = CompiledSequence(dag_cal, torch.device("cpu"), torch.float32, amp_enabled=False)
+        seq_cal.compile()
+        assert dag_cal["execution_order"] == ["op_add", "op_norm", "op_silu", "op_mul"]
+        seq_cal.bind_weights(weights)
+        seq_cal.bind_inputs({"x": torch.ones(2, 4, dtype=torch.float16), "r": torch.ones(2, 4, dtype=torch.float16)})
+        seq_cal.run()
+        census = cal.active_census("model")
+        observed = census.finalize()
+        assert set(observed.keys()) == {"op_add", "op_norm", "op_silu", "op_mul"}
+    finally:
+        cal.end_calibration()
+
+    # Outside calibration: fusion store still fuses residual+RMSNorm and SwiGLU.
+    dag_run = copy.deepcopy(base_dag)
+    seq_run = CompiledSequence(dag_run, torch.device("cpu"), torch.float32, amp_enabled=False)
+    seq_run.compile()
+    assert len(dag_run["execution_order"]) == 2
